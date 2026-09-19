@@ -140,7 +140,17 @@ def missing_migration_paths_for(
 
 
 def source_manifest_paths(root: Path) -> tuple[Path, ...]:
-    return tuple(sorted(root.glob("*/plugin.json"), key=lambda path: str(path)))
+    paths = list(root.glob("*/plugin.json"))
+    for group in root.glob("*"):
+        manifest = group / "plugin.json"
+        if (
+            group.is_dir()
+            and not group.is_symlink()
+            and not manifest.exists()
+            and not manifest.is_symlink()
+        ):
+            paths.extend(group.glob("*/plugin.json"))
+    return tuple(sorted(paths, key=lambda path: str(path)))
 
 
 def source_manifest_conflicts(

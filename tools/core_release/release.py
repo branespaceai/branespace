@@ -138,8 +138,8 @@ def _core_legal_spec(args: argparse.Namespace, *, output: Path) -> ComplianceSpe
         strict_public=True,
         redistribute_wheelhouse=False,
         core_source_license=_REPOSITORY_ROOT / "LICENSE",
-        core_source_notice=_REPOSITORY_ROOT / "NOTICE",
-        core_source_copyright=_REPOSITORY_ROOT / "COPYRIGHT",
+        core_source_notice=_REPOSITORY_ROOT / "docs/legal/NOTICE",
+        core_source_copyright=_REPOSITORY_ROOT / "docs/legal/COPYRIGHT",
         core_source_licensing=_REPOSITORY_ROOT / "LICENSING.md",
     )
 

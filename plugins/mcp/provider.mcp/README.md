@@ -5,6 +5,29 @@ This plugin owns the concrete MCP wire protocol behind the existing
 connection settings, credentials, default endpoint, or automatic source selection.
 Each call requires a host-created remote connection context.
 
+## Source checkout layout
+
+Both MCP plugins now live under `plugins/mcp/`. Keep the repository's `plugins`
+directory as the explicit catalog root. Existing installations bound to the old
+flat manifest paths require normal release replacement and activation; restarting
+alone cannot rebind their saved release identity.
+
+For each previously installed MCP plugin you choose to keep enabled, substitute
+its canonical ID (`ai.branespace.integration.mcp` or `ai.branespace.provider.mcp`),
+your existing home, and the absolute repository catalog path:
+
+```text
+branespace plugins install PLUGIN_ID --home HOME_PATH --plugin-source-root CATALOG
+branespace plugins enable PLUGIN_ID --home HOME_PATH
+branespace plugins activate PLUGIN_ID --home HOME_PATH --plugin-source-root CATALOG
+```
+
+Then restart a source-development Core with that same home and catalog. Existing
+connection records remain in the home; follow any current connection or permission
+review requested by Core. No automatic release rebinding or permission grant occurs.
+
+## Runtime behavior
+
 The gateway registers one inert client for the three explicit connection types
 owned by MCP Connections: public HTTPS, static Bearer HTTPS, and OAuth. Core derives
 the client's catalog and invocation policy digests from the exact mounted
@@ -74,6 +97,6 @@ test seam and separately verify a real TLS handshake and wrong-hostname
 rejection. Synthetic bearer contexts do not establish production grants, vault
 custody, OAuth lifecycle, catalog publication, or Run authority. Those joins are
 owned by Core's source/client selection, OAuth, catalog, Profile, and Run
-services. See the [R&D setup guide](../../docs/development/agent-tools-and-mcp.md)
+services. See the [R&D setup guide](../../../docs/development/agent-tools-and-mcp.md)
 for the combined workflow. No live account or installed home is needed for
 the disposable tests.

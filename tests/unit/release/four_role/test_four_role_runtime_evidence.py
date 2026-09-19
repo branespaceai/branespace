@@ -559,9 +559,10 @@ sys.stdout.flush()
                 )
             (root / "branespace/release_identity").mkdir(parents=True)
             shutil.copy2(PROJECT_ROOT / "pyproject.toml", root / "pyproject.toml")
+            (root / "docs/vision").mkdir(parents=True)
             shutil.copy2(
-                PROJECT_ROOT / "VISION.md",
-                root / "VISION.md",
+                PROJECT_ROOT / "docs/vision/VISION.md",
+                root / "docs/vision/VISION.md",
             )
             shutil.copy2(
                 PROJECT_ROOT / "branespace/__init__.py",

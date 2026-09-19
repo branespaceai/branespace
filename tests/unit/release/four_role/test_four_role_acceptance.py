@@ -644,9 +644,9 @@ class FourRoleAcceptanceTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary).resolve()
             lock_value = _lock_fixture()
-            server_lock = PROJECT_ROOT / "locks/pylock.server-macos-arm64-py314.toml"
+            server_lock = PROJECT_ROOT / "docs/release/locks/pylock.server-macos-arm64-py314.toml"
             server_bytes = server_lock.read_bytes()
-            dev_lock = PROJECT_ROOT / "locks/pylock.dev-macos-arm64-py314.toml"
+            dev_lock = PROJECT_ROOT / "docs/release/locks/pylock.dev-macos-arm64-py314.toml"
             dev_bytes = dev_lock.read_bytes()
             lock_value["dependency_locks"]["server_macos_arm64_py314"]["sha256"] = _digest(
                 server_bytes
@@ -656,9 +656,9 @@ class FourRoleAcceptanceTests(unittest.TestCase):
             lock_path.write_bytes(canonical_json_bytes(lock_value))
             lock = load_four_role_lock(lock_path)
             core = root / "core"
-            (core / "locks").mkdir(parents=True)
-            (core / lock.server_dependency_lock_path).write_bytes(server_bytes)
-            (core / lock.dev_dependency_lock_path).write_bytes(dev_bytes)
+            (core / "docs/release/locks").mkdir(parents=True)
+            (core / "docs/release" / lock.server_dependency_lock_path).write_bytes(server_bytes)
+            (core / "docs/release" / lock.dev_dependency_lock_path).write_bytes(dev_bytes)
             workspace = root / "workspace"
             workspace.mkdir()
             config = _minimal_config(core=core, workspace=workspace)

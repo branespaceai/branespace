@@ -1,6 +1,6 @@
 schema_version = 2
-test_count = 10002
-test_id_sha256 = "345b3d7610afa86e85c66acc4fa66e861fc4996efefc7e5175134a22998468d3"
+test_count = 10009
+test_id_sha256 = "c9b15511101480d358d59bd66c1075ade8e03606eb62917754c580ecd661014f"
 live_test_id = "tests.integration.models.providers.test_ollama_embedding_provider_runtime.OllamaEmbeddingLiveSmokeTests.test_qwen3_embedding_0_6b"
 
 [lanes.unit]
@@ -8,28 +8,28 @@ test_count = 2216
 test_id_sha256 = "d59f2ff275773d6cf9e12e447c51683e1c8e147aada5d129da13d14d68890e76"
 
 [lanes.contract]
-test_count = 916
-test_id_sha256 = "7c79c79840a1b1dfd801d9ec53a6b64e17d5d178d582813c5e99ddc0a9d82cdf"
+test_count = 922
+test_id_sha256 = "dfba6bf021b7829029ad94feb135eaa628715e3f17c96d8d5b1e6bdb43b48855"
 
 [lanes.architecture]
 test_count = 495
 test_id_sha256 = "14da15e07c83027e7e0abd77e5194fb0a9218e9b41e861e401cd2dc20c53a077"
 
 [lanes.fast]
-test_count = 3627
-test_id_sha256 = "7642c3fb172bd07975afd2e2f98b9071461282f466d2f54db79f1909fa922f27"
+test_count = 3633
+test_id_sha256 = "6cbb7d8cc1e7f2358147ef1dbdfc3d201f124d70729334cc92fffdae942e7811"
 
 [lanes.integration]
-test_count = 5612
-test_id_sha256 = "02732edb6f036a4484fd6f503b465f4b1f98102f2068250c35ab0fa5d10c238b"
+test_count = 5613
+test_id_sha256 = "168c38796650f983086bcaa601f4c022c9654b1960f7c1f37c5fccaa54c9dc9e"
 
 [lanes.system]
 test_count = 762
 test_id_sha256 = "e518a5edee807a9d4f28d23d171408cb0da964ec6ecfba37c868c66827c01dd7"
 
 [lanes.extended]
-test_count = 6374
-test_id_sha256 = "79c1c4f25982267bab5598765dcc1a299955ec709a37a8d48d5a24a70ca5eb28"
+test_count = 6375
+test_id_sha256 = "f19f149a9775c14118e9e90969738c5e781d01ba7fae8d24e08a4f9e9ce8461c"
 
 [lanes.live]
 test_count = 1
@@ -139,6 +139,7 @@ test_id_sha256 = "d0468b1101958087ae2f22cd50f6961c29ac6e386996b7f41e136daad8c24a
 "tests.contract.domain_records.test_external_authority_capability_contract" = "contract"
 "tests.contract.domain_records.test_external_authority_generic_exclusions" = "contract"
 "tests.contract.domain_records.test_plugin_local_authority_contract" = "contract"
+"tests.contract.extensions.catalogs.discovery.test_grouped_plugin_sources" = "contract"
 "tests.contract.extensions.catalogs.discovery.test_plugin_connection_type_catalog" = "contract"
 "tests.contract.extensions.catalogs.discovery.test_plugin_contract_catalog" = "contract"
 "tests.contract.extensions.catalogs.discovery.test_plugin_metadata_facet_schema_catalog" = "contract"

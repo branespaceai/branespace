@@ -8,7 +8,7 @@ dynamic = ["version"]
 description = "Local-first plugin-oriented semantic AI operating substrate."
 readme = "README.md"
 license = "AGPL-3.0-only"
-license-files = ["LICENSE", "COPYRIGHT", "LICENSING.md", "NOTICE"]
+license-files = ["LICENSE", "docs/legal/COPYRIGHT", "LICENSING.md", "docs/legal/NOTICE"]
 requires-python = ">=3.14,<3.15"
 dependencies = []
 
@@ -75,5 +75,5 @@ source_line_warning = 800
 source_line_hard_limit = 1000
 package_direct_child_review = 16
 package_direct_child_hard_limit = 32
-exception_ledger = "architecture-exceptions.toml"
+exception_ledger = "tools/repository/architecture-exceptions.toml"
 exception_max_days = 180

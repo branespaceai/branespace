@@ -98,7 +98,7 @@ nor authority; this register governs every location.
 | Design or feasibility spec | Exploration, alternatives, unresolved questions | Non-authoritative |
 | Implementation plan | Ordered implementation, migration, and verification work | Non-authoritative |
 | Audit report | Findings, reconciliation evidence, and follow-up | Non-authoritative |
-| Product vision | Enduring why, north star, and engineering philosophy in `VISION.md` | Informative; ADRs govern concrete decisions |
+| Product vision | Enduring why, north star, and engineering philosophy in `docs/vision/VISION.md` | Informative; ADRs govern concrete decisions |
 
 Prefer no normative companion. Permit at most one when exact mechanical detail
 would obscure the decision. The ADR must declare it on one closed
@@ -144,6 +144,11 @@ otherwise it merely builds on the prior decision.
   invariant makes earlier generalization unavoidable.
 
 ## Current Decision Spine
+
+ADR-007's 2026-09-19 layout amendment permits one directory level for related
+plugins inside an explicitly supplied source catalog. Flat catalogs, inert
+discovery, manifest containment, duplicate-ID conflicts, and lifecycle authority
+are unchanged; plugin directories and deeper descendants are never traversed.
 
 ADR-167 establishes one kernel-owned, event-backed operational-failure lifecycle
 for declared plugin failures and safe host fallback observations. The bounded

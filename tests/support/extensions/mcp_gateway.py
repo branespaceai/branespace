@@ -136,7 +136,8 @@ def stage_gateway(root, *, include_sources=False, include_catalog_caller=False):
         *(("core.remote_tool_catalog_caller",) if include_catalog_caller else ()),
     ):
         source = plugins / name
-        shutil.copytree(REPOSITORY_ROOT / "plugins" / name, source, dirs_exist_ok=True)
+        catalog = "plugins/mcp" if name in {"provider.mcp", "integration.mcp"} else "plugins"
+        shutil.copytree(REPOSITORY_ROOT / catalog / name, source, dirs_exist_ok=True)
         if name == "core.tools":
             continue
         path = source / "plugin.json"

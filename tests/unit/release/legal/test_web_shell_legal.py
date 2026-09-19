@@ -685,9 +685,10 @@ def _write_source(
     (shell_web / "package.json").write_bytes(package_json)
     (shell_web / "package-lock.json").write_bytes(package_lock)
     (source / "LICENSE").write_bytes(_PROJECT_LICENSE)
-    (source / "COPYRIGHT").write_bytes(_PROJECT_COPYRIGHT)
+    (source / "docs/legal").mkdir(parents=True)
+    (source / "docs/legal/COPYRIGHT").write_bytes(_PROJECT_COPYRIGHT)
     (source / "LICENSING.md").write_bytes(_PROJECT_LICENSING)
-    (source / "NOTICE").write_bytes(_PROJECT_NOTICE)
+    (source / "docs/legal/NOTICE").write_bytes(_PROJECT_NOTICE)
     _git(source, "init", "--quiet")
     _git(source, "add", "--all")
     _git(

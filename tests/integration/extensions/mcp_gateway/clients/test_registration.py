@@ -7,6 +7,11 @@ from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
 
+from branespace.app.services.extensions.management.lifecycle.commands import (
+    activate_plugin,
+    enable_plugin,
+    install_plugin,
+)
 from branespace.app.services.extensions.runtime import (
     RuntimeRegistrationContext,
     load_plugin_runtime_providers,
@@ -59,7 +64,7 @@ class RemoteRegistrationTests(unittest.TestCase):
     def fixture(self, plugin=PLUGIN):
         contribution = self.contributions[plugin]
         directory = "provider.mcp" if plugin == PLUGIN else "integration.mcp"
-        path = REPOSITORY_ROOT / "plugins" / directory / "plugin.json"
+        path = REPOSITORY_ROOT / "plugins/mcp" / directory / "plugin.json"
         manifest = PluginManifest.from_mapping(json.loads(path.read_text()))
         activated = ActivatedPluginManifest(
             plugin,
@@ -109,7 +114,7 @@ class RemoteRegistrationTests(unittest.TestCase):
 
     def source_fixture(self, change, *, authentication="none"):
         activated, inputs = self.fixture(OWNER)
-        raw = json.loads((REPOSITORY_ROOT / "plugins/integration.mcp/plugin.json").read_text())
+        raw = json.loads((REPOSITORY_ROOT / "plugins/mcp/integration.mcp/plugin.json").read_text())
         facet = next(
             item
             for item in self.contributions[OWNER].remote_sources
@@ -195,6 +200,57 @@ class RemoteRegistrationTests(unittest.TestCase):
                 with self.assertRaises(ConnectionCommandError):
                     create_connection(**arguments, settings={"endpoint": endpoint})
             self.assertEqual(list_connections(home=arguments["home"]), before)
+
+    def test_grouped_sources_require_explicit_replacement_and_preserve_connections(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary).resolve()
+            runtime, _ = load_gateway(root, include_sources=True)
+            home, catalog = root / "home", root / "plugins"
+            revisions = {
+                item.plugin_id: item.runtime_artifact_revision
+                for item in runtime.function_tool_contributions
+            }
+            created = create_connection(
+                home=home,
+                plugin_source_roots=(catalog,),
+                connection_type_id=OWNER + ".public",
+                display_name="Relocated MCP",
+                settings={"endpoint": "https://mcp.example/endpoint"},
+                secret_refs={},
+                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+            )
+            before = get_connection(home=home, connection_id=created.connection_id)
+            group = catalog / "mcp"
+            group.mkdir()
+            for name in ("integration.mcp", "provider.mcp"):
+                (catalog / name).rename(group / name)
+            unavailable = load_plugin_runtime_providers(home=home, plugin_source_roots=(catalog,))
+            self.assertEqual(unavailable.provider_handlers, ())
+
+            for plugin_id in (OWNER, PLUGIN):
+                arguments = {
+                    "home": home,
+                    "plugin_id": plugin_id,
+                    "plugin_source_roots": (catalog,),
+                    "command_origin": LOCAL_CLI_COMMAND_ORIGIN,
+                }
+                installed = install_plugin(**arguments)
+                self.assertTrue(installed.release_replaced)
+                self.assertFalse(installed.enabled)
+                enable_plugin(**arguments)
+                activated = activate_plugin(**arguments)
+                self.assertTrue(activated.activated, activated)
+                self.assertEqual(activated.runtime_artifact_revision, revisions[plugin_id])
+
+            restored = load_plugin_runtime_providers(home=home, plugin_source_roots=(catalog,))
+            self.assertEqual(
+                {item.capability_name for item in restored.provider_handlers},
+                {"mcp.catalog.read", "mcp.tool.invoke"},
+            )
+            self.assertEqual(
+                {item.plugin_id for item in restored.function_tool_contributions}, {OWNER, PLUGIN}
+            )
+            self.assertEqual(get_connection(home=home, connection_id=created.connection_id), before)
 
     def test_missing_duplicated_wrong_owner_handler_or_sidecar_rejects_entire_client(self):
         for name in ("providers", "handlers", "sidecars"):

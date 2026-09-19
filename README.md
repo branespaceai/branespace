@@ -24,7 +24,7 @@ The implementation follows one rule above all:
 The kernel owns stable primitives and safety boundaries. Concrete intelligence,
 memory strategies, model providers, tools, channels, computer resources, and
 future device interfaces belong in plugins. Read the [vision and
-philosophy](VISION.md) for the fuller reasoning behind that direction.
+philosophy](docs/vision/VISION.md) for the fuller reasoning behind that direction.
 
 ## Project status
 
@@ -374,7 +374,7 @@ Memory content, raw computer output, or live handoff tokens in reports.
 
 ## Documentation
 
-- [Vision and philosophy](VISION.md) — why branespace exists and what its
+- [Vision and philosophy](docs/vision/VISION.md) — why branespace exists and what its
   architecture is trying to preserve.
 - [Architecture Decision Register](docs/adr/README.md) — current durable
   decisions and their authority model.

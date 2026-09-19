@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Final, Literal
 
 PROJECT_ROOT: Final = Path(__file__).resolve().parents[2]
-DEFAULT_MANIFEST_PATH: Final = PROJECT_ROOT / "test-tiers.toml"
+DEFAULT_MANIFEST_PATH: Final = PROJECT_ROOT / "tools/repository/test-tiers.toml"
 
 TestCategory = Literal["unit", "contract", "architecture", "integration", "system"]
 LaneName = Literal[

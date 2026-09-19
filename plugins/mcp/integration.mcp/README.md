@@ -1,5 +1,9 @@
 # MCP Connections
 
+The source directory is now `plugins/mcp/integration.mcp`; the catalog root
+remains `plugins`. Existing installations from the old flat path need the
+[explicit replacement and activation steps](../provider.mcp/README.md#source-checkout-layout).
+
 This R&D integration declares three connection types: public HTTPS MCP, HTTPS
 MCP with the single named `bearer_token` vault requirement, and OAuth MCP for a
 public client. The first two also have inert Agent tool source facets. The
@@ -76,7 +80,7 @@ Registration and selection alone do not connect an account or grant tool use.
 Uncertain token requests are not resent automatically; reconciliation only
 finishes already-proven local publication.
 
-See the [Agent tools and OAuth guide](../../docs/development/agent-tools-and-mcp.md)
+See the [Agent tools and OAuth guide](../../../docs/development/agent-tools-and-mcp.md)
 for setup, Profile permissions, remembered MCP consent, and recovery. These are
 source-development workflows with disposable integration evidence, not a
 qualified release or proof that a particular remote service is compatible.

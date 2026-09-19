@@ -72,7 +72,8 @@ class OAuthSourceSetupTests(unittest.TestCase):
         initialize_database(cls.home)
         for name in ("core.connections", "integration.mcp"):
             source = cls.roots[0] / name
-            shutil.copytree(REPOSITORY_ROOT / "plugins" / name, source)
+            catalog = "plugins/mcp" if name in {"provider.mcp", "integration.mcp"} else "plugins"
+            shutil.copytree(REPOSITORY_ROOT / catalog / name, source)
             path = source / "plugin.json"
             manifest = PluginManifest.from_mapping(json.loads(path.read_text()))
             staged = stage_plugin_runtime_artifacts(

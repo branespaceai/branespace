@@ -124,7 +124,7 @@ class MetadataAdapterContractTests(unittest.TestCase):
             api.oauth_metadata_runtime_contribution_digest(value)
 
     def activation(self, manifest=None):
-        path = REPOSITORY_ROOT / "plugins/integration.mcp/plugin.json"
+        path = REPOSITORY_ROOT / "plugins/mcp/integration.mcp/plugin.json"
         manifest = (
             PluginManifest.from_mapping(json.loads(path.read_text()))
             if manifest is None
@@ -209,7 +209,7 @@ class MetadataAdapterContractTests(unittest.TestCase):
         ):
             with self.subTest(fields=tuple(changes)), self.assertRaises(ValueError):
                 self.materialize(context, replace(activated, **changes))
-        data = json.loads((REPOSITORY_ROOT / "plugins/integration.mcp/plugin.json").read_text())
+        data = json.loads((REPOSITORY_ROOT / "plugins/mcp/integration.mcp/plugin.json").read_text())
         data["connection_types"][0]["settings_schema"]["properties"]["endpoint"]["maxLength"] = 2047
         with self.assertRaises(ValueError):
             self.materialize(context, self.activation(PluginManifest.from_mapping(data)))

@@ -39,7 +39,7 @@ def validate_release_compatibility_lock(
     _require_core_runtime_pin(lock, runtime_pin=runtime_pin)
     expected = read_pinned_file(
         closeout,
-        PurePosixPath("locks/compatibility-lock.json"),
+        PurePosixPath("docs/release/locks/compatibility-lock.json"),
     )
     if canonical_json_bytes(lock) != expected:
         raise ReleaseValidationError("compatibility lock is not the exact closeout Git blob")

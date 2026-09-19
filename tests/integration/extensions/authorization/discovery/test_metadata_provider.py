@@ -72,7 +72,8 @@ class OAuthMetadataProviderTests(unittest.TestCase):
         plugins = root / "plugins"
         for name in ("core.connections", "integration.mcp"):
             source = plugins / name
-            shutil.copytree(REPOSITORY_ROOT / "plugins" / name, source)
+            catalog = "plugins/mcp" if name in {"provider.mcp", "integration.mcp"} else "plugins"
+            shutil.copytree(REPOSITORY_ROOT / catalog / name, source)
             manifest_path = source / "plugin.json"
             manifest = PluginManifest.from_mapping(json.loads(manifest_path.read_text()))
             revision = stage_plugin_runtime_artifacts(

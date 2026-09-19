@@ -8,7 +8,7 @@ from typing import Final
 
 _REPOSITORY_MARKERS: Final = (
     Path("pyproject.toml"),
-    Path("VISION.md"),
+    Path("docs/vision/VISION.md"),
     Path("branespace/__init__.py"),
 )
 

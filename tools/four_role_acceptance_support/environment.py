@@ -67,14 +67,14 @@ def validate_installed_runtime(
         require_isolated_release_interpreter(context="four-role acceptance")
     except ReleaseValidationError as exc:
         raise FourRoleAcceptanceError("Four-role interpreter startup is not isolated.") from exc
-    server_lock = config.core.repository / lock.server_dependency_lock_path
+    server_lock = config.core.repository / "docs/release" / lock.server_dependency_lock_path
     server_lock_bytes = _read_regular_file(server_lock, label="server dependency lock")
     if (
         "sha256:" + hashlib.sha256(server_lock_bytes).hexdigest()
         != lock.server_dependency_lock_sha256
     ):
         raise FourRoleAcceptanceError("Server dependency lock does not match the release lock.")
-    dev_lock = config.core.repository / lock.dev_dependency_lock_path
+    dev_lock = config.core.repository / "docs/release" / lock.dev_dependency_lock_path
     dev_lock_bytes = _read_regular_file(dev_lock, label="development dependency lock")
     if "sha256:" + hashlib.sha256(dev_lock_bytes).hexdigest() != lock.dev_dependency_lock_sha256:
         raise FourRoleAcceptanceError(

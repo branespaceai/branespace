@@ -154,9 +154,10 @@ class WebShellArtifactFixture:
         self.project_licensing = b"# Fixture licensing policy\n"
         self.project_notice = b"Branespace fixture project NOTICE\n"
         (self.source_repository / "LICENSE").write_bytes(self.project_license)
-        (self.source_repository / "COPYRIGHT").write_bytes(self.project_copyright)
+        (self.source_repository / "docs/legal").mkdir(parents=True)
+        (self.source_repository / "docs/legal/COPYRIGHT").write_bytes(self.project_copyright)
         (self.source_repository / "LICENSING.md").write_bytes(self.project_licensing)
-        (self.source_repository / "NOTICE").write_bytes(self.project_notice)
+        (self.source_repository / "docs/legal/NOTICE").write_bytes(self.project_notice)
         self.project_legal_policy = _fixture_project_legal_policy(
             license_bytes=self.project_license,
             copyright_bytes=self.project_copyright,

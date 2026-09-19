@@ -49,7 +49,8 @@ class OAuthMcpCatalogTests(unittest.TestCase):
         source_fixture.OAuthDiscoverySourceTests.setUpClass.__func__(cls)
         for name in ("core.tools", "provider.mcp", "core.remote_tool_catalog_caller"):
             source = cls.roots[0] / name
-            shutil.copytree(REPOSITORY_ROOT / "plugins" / name, source)
+            catalog = "plugins/mcp" if name in {"provider.mcp", "integration.mcp"} else "plugins"
+            shutil.copytree(REPOSITORY_ROOT / catalog / name, source)
             if name == "core.tools":
                 continue
             path = source / "plugin.json"

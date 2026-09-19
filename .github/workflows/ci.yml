@@ -82,7 +82,7 @@ jobs:
           python -m pip install
           --no-deps
           --only-binary=:all:
-          -r locks/pylock.dev-macos-arm64-py314.toml
+          -r docs/release/locks/pylock.dev-macos-arm64-py314.toml
 
       - name: Install Core without resolving dependencies
         run: python -m pip install --no-deps --no-build-isolation -e .

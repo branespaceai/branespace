@@ -21,7 +21,11 @@ class CoreReleaseLegalAgplTests(unittest.TestCase):
     def test_repository_project_legal_anchor_matches_owner_selection(self) -> None:
         repository = REPOSITORY_ROOT
         observed = {
-            name: hashlib.sha256((repository / name).read_bytes()).hexdigest()
+            name: hashlib.sha256(
+                (
+                    repository / ("docs/legal" if name in {"COPYRIGHT", "NOTICE"} else "") / name
+                ).read_bytes()
+            ).hexdigest()
             for name in PROJECT_LEGAL_DIGESTS
         }
         self.assertEqual(observed, PROJECT_LEGAL_DIGESTS)

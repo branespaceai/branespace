@@ -152,7 +152,7 @@ CLOSEOUT_DOCUMENT = (
 )
 CLOSEOUT_DIFF_ALLOWLIST = frozenset(
     {
-        "locks/compatibility-lock.json",
+        "docs/release/locks/compatibility-lock.json",
         CLOSEOUT_DOCUMENT[0],
     }
 )
@@ -201,7 +201,7 @@ def construct_release_bundle(
     validate_closeout_derivation(closeout, runtime_pin=runtime_pin)
     pinned_lock = _read_pinned_file(
         closeout,
-        PurePosixPath("locks/compatibility-lock.json"),
+        PurePosixPath("docs/release/locks/compatibility-lock.json"),
     )
     if pinned_lock != lock_bytes:
         raise ReleaseValidationError("compatibility lock is not the exact closeout Git blob")
@@ -320,7 +320,7 @@ def verify_qualified_release_bundle(
     )
     pinned_lock = _read_pinned_file(
         closeout,
-        PurePosixPath("locks/compatibility-lock.json"),
+        PurePosixPath("docs/release/locks/compatibility-lock.json"),
     )
     if lock_bytes != pinned_lock or lock_bytes != canonical_json_bytes(lock):
         raise ReleaseValidationError("bundle lock is not the exact closeout Git blob")
@@ -405,8 +405,8 @@ def _verify_dependency_lock_sources(
 ) -> None:
     records = _mapping(lock["dependency_locks"], label="dependency_locks")
     sources = {
-        "server_macos_arm64_py314": "locks/pylock.server-macos-arm64-py314.toml",
-        "dev_macos_arm64_py314": "locks/pylock.dev-macos-arm64-py314.toml",
+        "server_macos_arm64_py314": "docs/release/locks/pylock.server-macos-arm64-py314.toml",
+        "dev_macos_arm64_py314": "docs/release/locks/pylock.dev-macos-arm64-py314.toml",
     }
     for role, source in sources.items():
         record = _mapping(records[role], label=f"dependency_locks.{role}")
@@ -591,8 +591,8 @@ def _stage_dependency_locks(
 ) -> None:
     records = _mapping(lock["dependency_locks"], label="dependency_locks")
     sources = {
-        "server_macos_arm64_py314": "locks/pylock.server-macos-arm64-py314.toml",
-        "dev_macos_arm64_py314": "locks/pylock.dev-macos-arm64-py314.toml",
+        "server_macos_arm64_py314": "docs/release/locks/pylock.server-macos-arm64-py314.toml",
+        "dev_macos_arm64_py314": "docs/release/locks/pylock.dev-macos-arm64-py314.toml",
     }
     for role, source_relative in sources.items():
         contents = _read_pinned_file(core, PurePosixPath(source_relative))

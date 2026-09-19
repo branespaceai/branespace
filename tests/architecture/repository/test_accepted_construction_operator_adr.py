@@ -219,7 +219,7 @@ class AcceptedConstructionOperatorAdrTests(unittest.TestCase):
                     )
                     self.assertNotIn("construct_exact_subject", source, path)
 
-        bundled_provider_manifests = tuple((PROJECT_ROOT / "plugins").glob("*/plugin.json"))
+        bundled_provider_manifests = tuple((PROJECT_ROOT / "plugins").rglob("plugin.json"))
         self.assertTrue(bundled_provider_manifests)
         for manifest in bundled_provider_manifests:
             self.assertNotIn(

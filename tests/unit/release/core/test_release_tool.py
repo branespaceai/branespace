@@ -543,7 +543,7 @@ class ReleaseToolTests(unittest.TestCase):
         runtime_entries = {"branespace/app/cli/main/__init__.py": stable}
         closeout_entries = {
             "branespace/app/cli/main/__init__.py": ("100644", "blob", "2" * 40),
-            "locks/compatibility-lock.json": ("100644", "blob", "3" * 40),
+            "docs/release/locks/compatibility-lock.json": ("100644", "blob", "3" * 40),
             "docs/release/qualification/0.1.0rc1-acceptance-audit.json": (
                 "100644",
                 "blob",

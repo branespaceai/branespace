@@ -83,13 +83,13 @@ class ProjectMetadataTests(unittest.TestCase):
         self.assertEqual(project["license"], "AGPL-3.0-only")
         self.assertEqual(
             project["license-files"],
-            ["LICENSE", "COPYRIGHT", "LICENSING.md", "NOTICE"],
+            ["LICENSE", "docs/legal/COPYRIGHT", "LICENSING.md", "docs/legal/NOTICE"],
         )
         expected = {
             "LICENSE": "57c8ff33c9c0cfc3ef00e650a1cc910d7ee479a8bc509f6c9209a7c2a11399d6",
-            "COPYRIGHT": "c1e3e4911dd6d7218257bb156f9f54d7b0ad80103217eb83144d002a797cd579",
+            "docs/legal/COPYRIGHT": "c1e3e4911dd6d7218257bb156f9f54d7b0ad80103217eb83144d002a797cd579",
             "LICENSING.md": "b44d754120b72103cbc92d7c1e8a8b413ea58f605ff065e981bcdd968c5bfde6",
-            "NOTICE": "666ae43416381478c1aff5835178eb6bce932b82c66285886a669add436afc91",
+            "docs/legal/NOTICE": "666ae43416381478c1aff5835178eb6bce932b82c66285886a669add436afc91",
             "LICENSES/AGPL-3.0-only.txt": (
                 "57c8ff33c9c0cfc3ef00e650a1cc910d7ee479a8bc509f6c9209a7c2a11399d6"
             ),

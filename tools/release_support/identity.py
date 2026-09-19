@@ -86,8 +86,8 @@ SERVER_CLEAN_SHUTDOWN_MARKERS: Final = (
     "Finished server process",
 )
 
-SERVER_LOCK: Final = REPOSITORY_ROOT / "locks/pylock.server-macos-arm64-py314.toml"
-DEV_LOCK: Final = REPOSITORY_ROOT / "locks/pylock.dev-macos-arm64-py314.toml"
+SERVER_LOCK: Final = REPOSITORY_ROOT / "docs/release/locks/pylock.server-macos-arm64-py314.toml"
+DEV_LOCK: Final = REPOSITORY_ROOT / "docs/release/locks/pylock.dev-macos-arm64-py314.toml"
 SERVER_LOCK_SHA256: Final = "ed03974eb1f183800c82367cf45f3a48c7ef5a4eb4d45917d84448be6208a6c4"
 DEV_LOCK_SHA256: Final = "143c76369203ec476f824eb9be92d9a1ffda243e3753cf19e75a9e7541c365a9"
 

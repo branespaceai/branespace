@@ -167,7 +167,7 @@ class PluginSourceCatalogTests(unittest.TestCase):
             write_manifest(first_root / "a.plugin" / "plugin.json", plugin_id="ai.branespace.a")
             write_manifest(second_root / "m.plugin" / "plugin.json", plugin_id="ai.branespace.m")
             write_manifest(
-                second_root / "nested" / "ignored.plugin" / "plugin.json",
+                second_root / "nested" / "deeper" / "ignored.plugin" / "plugin.json",
                 plugin_id="ai.branespace.ignored",
             )
 

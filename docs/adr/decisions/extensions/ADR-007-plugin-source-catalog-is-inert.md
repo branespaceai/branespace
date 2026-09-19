@@ -6,6 +6,10 @@ Date: 2026-06-12
 
 Accepted
 
+In-place amendment on 2026-09-19: source catalogs may use one directory level
+to group related plugins while retaining the same explicitly supplied root.
+Flat catalogs remain valid; discovery is still inert and bounded.
+
 Amended by ADR-165 on 2026-09-09 for plugin-declared skill resources and the
 optional Run-bound skill-reading context. It adds no effect authority or generic
 provider invoker; existing public execution packages retain their bytes.
@@ -37,9 +41,15 @@ versioned sources, while test probes are fixtures outside the product catalog.
 This custody rule does not make any discovered manifest trusted or active.
 
 Discovery reads `root/*/plugin.json` strictly as data from explicitly supplied
-roots. Roots and records are ordered deterministically; invalid manifests are
-bounded errors, and duplicate canonical plugin IDs are conflicts rather than
-implicit winners.
+roots. A regular, non-symlink child directory without a `plugin.json` entry may
+also group plugins at `root/*/*/plugin.json`. Discovery stops at either depth
+when a `plugin.json` entry is present, including an invalid manifest or broken
+manifest symlink; it never descends inside a plugin or beyond that one grouping
+level. A symlinked group must instead be supplied explicitly as a source root.
+Every resolved manifest must remain inside its explicit root before it is read.
+Roots and records are ordered deterministically; invalid manifests are bounded
+errors, and duplicate canonical plugin IDs are conflicts rather than implicit
+winners. Group names confer no identity, authority, or lifecycle state.
 
 Discovery performs no installation, enablement, activation, migration,
 runtime import, provider registration, setting validation, projection start,

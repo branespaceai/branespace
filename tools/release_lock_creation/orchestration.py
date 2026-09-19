@@ -49,11 +49,11 @@ from tools.release_support.inputs import validate_release_inputs
 
 DEPENDENCY_LOCKS = {
     "server_macos_arm64_py314": (
-        "locks/pylock.server-macos-arm64-py314.toml",
+        "docs/release/locks/pylock.server-macos-arm64-py314.toml",
         "locks/pylock.server-macos-arm64-py314.toml",
     ),
     "dev_macos_arm64_py314": (
-        "locks/pylock.dev-macos-arm64-py314.toml",
+        "docs/release/locks/pylock.dev-macos-arm64-py314.toml",
         "locks/pylock.dev-macos-arm64-py314.toml",
     ),
 }
