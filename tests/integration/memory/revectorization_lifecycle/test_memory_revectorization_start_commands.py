@@ -12,12 +12,12 @@ from typing import Any
 from unittest.mock import patch
 
 import branespace.app.services.memory.revectorizations.operator.start as start_commands
+from branespace.app.services.extensions.management.settings import replace_plugin_settings
 from branespace.app.services.memory.revectorizations.operator.start import (
     _start_memory_revectorization_from_local_http,
     preview_memory_revectorization,
     start_memory_revectorization_from_local_operator,
 )
-from branespace.app.services.plugin_management.settings import replace_plugin_settings
 from branespace.data_layer.sqlite.database.manager import (
     connect_existing_database,
     database_path,

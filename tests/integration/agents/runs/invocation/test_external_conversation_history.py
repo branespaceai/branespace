@@ -7,21 +7,21 @@ import uuid
 from contextlib import closing
 from pathlib import Path
 
-from branespace.app.services.agent_runs.core import grant_agent_run_model_authority
-from branespace.app.services.agent_runs.core.commands import (
+from branespace.app.services.agents.runs.core import grant_agent_run_model_authority
+from branespace.app.services.agents.runs.core.commands import (
     _invoke_agent_run_from_local_http_with_id,
 )
-from branespace.app.services.agent_runs.core.context import (
+from branespace.app.services.agents.runs.core.context import (
     AgentRunConversationHistorySource,
     AgentRunConversationHistorySourceMessage,
 )
-from branespace.app.services.agent_runs.sequential.execution.foreground.artifact_handoff import (
+from branespace.app.services.agents.runs.sequential.execution.foreground.artifact_handoff import (
     SequentialGeneratedArtifactHandoff,
 )
-from branespace.app.services.agent_sessions.runtime.sequential_runtime import (
+from branespace.app.services.agents.sessions.runtime.sequential_runtime import (
     ProductionAgentSessionSequentialRunner,
 )
-from branespace.app.services.plugin_runtime import load_plugin_runtime_providers
+from branespace.app.services.extensions.runtime import load_plugin_runtime_providers
 from branespace.data_layer.sqlite.database.manager import (
     connect_database,
     database_path,

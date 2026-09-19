@@ -5,10 +5,10 @@ from copy import deepcopy
 from dataclasses import asdict
 from unittest.mock import patch
 
-from branespace.app.services.agent_runs.function_tools.inspection.runs import (
+from branespace.app.services.agents.runs.function_tools.inspection.runs import (
     inspect_function_tool_run,
 )
-from branespace.app.services.agent_sessions.runtime.function_tool_execution import (
+from branespace.app.services.agents.sessions.runtime.function_tool_execution import (
     execute_function_tool_cli_turn,
 )
 from branespace.surfaces.http.features.agents.sequential_presets.function_tool_grant_schemas import (

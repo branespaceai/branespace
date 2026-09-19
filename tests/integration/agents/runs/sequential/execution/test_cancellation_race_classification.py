@@ -5,10 +5,10 @@ from contextlib import closing, contextmanager
 from dataclasses import replace as dataclass_replace
 from unittest.mock import patch
 
-from branespace.app.services.agent_runs.sequential.execution.lifecycle import (
+from branespace.app.services.agents.runs.sequential.execution.lifecycle import (
     cancellation as cancellation_module,
 )
-from branespace.app.services.agent_runs.sequential.execution.lifecycle.cancellation import (
+from branespace.app.services.agents.runs.sequential.execution.lifecycle.cancellation import (
     SEQUENTIAL_CANCELLATION_UNAVAILABLE_REASON,
     SequentialAgentRunCancellationCoordinator,
 )

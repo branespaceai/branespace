@@ -26,32 +26,32 @@ from branespace.app.cli.sequential.sequential_agent_runs import (
 from branespace.app.runtime.computer.execution_terminal import (
     open_local_computer_execution_controlling_terminal,
 )
-from branespace.app.services.agent_runs.function_tools.preparation.owner import (
+from branespace.app.services.agents.runs.function_tools.preparation.owner import (
     prepare_function_tool_cli_initial_run,
 )
-from branespace.app.services.agent_sessions.context.function_tool_context import (
+from branespace.app.services.agents.sequential_presets.function_tool_authority import (
+    FunctionToolProfileAuthority,
+)
+from branespace.app.services.agents.sessions.context.function_tool_context import (
     prepare_function_tool_cli_turn,
 )
-from branespace.app.services.agent_sessions.lifecycle.commands import AgentSessionService
-from branespace.app.services.agent_sessions.lifecycle.submission import (
+from branespace.app.services.agents.sessions.lifecycle.commands import AgentSessionService
+from branespace.app.services.agents.sessions.lifecycle.submission import (
     submit_function_tool_cli_turn,
 )
-from branespace.app.services.agent_sessions.runtime.function_tool_execution import (
+from branespace.app.services.agents.sessions.runtime.function_tool_execution import (
     execute_function_tool_cli_turn,
     fail_unpublished_function_tool_turn,
 )
-from branespace.app.services.agent_sessions.runtime.function_tool_preparation import (
+from branespace.app.services.agents.sessions.runtime.function_tool_preparation import (
     prepare_function_tool_cli_roles,
 )
 from branespace.app.services.computer_executions.custody.gates import (
     ComputerExecutionProcessGates,
 )
-from branespace.app.services.connections.catalog.authority import RemoteCatalogAuthority
-from branespace.app.services.connections.catalog.discovery import RemoteCatalogDiscovery
-from branespace.app.services.plugin_runtime import load_and_mount_plugin_runtime
-from branespace.app.services.sequential_agent_run_composition_presets.function_tool_authority import (
-    FunctionToolProfileAuthority,
-)
+from branespace.app.services.extensions.runtime import load_and_mount_plugin_runtime
+from branespace.app.services.governance.connections.catalog.authority import RemoteCatalogAuthority
+from branespace.app.services.governance.connections.catalog.discovery import RemoteCatalogDiscovery
 from branespace.bootstrap.adapters.secrets.registry import default_secret_vault_registry
 from branespace.bootstrap.home.paths import resolve_home
 from branespace.kernel.domain.agents.sessions.session_turns import AgentSessionTurnAttachment

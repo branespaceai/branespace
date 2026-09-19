@@ -6,18 +6,18 @@ from typing import Any
 from unittest import TestCase
 from unittest.mock import patch
 
-from branespace.app.services.agent_runs.sequential.callbacks.native.preparation import (
+from branespace.app.services.agents.runs.sequential.callbacks.native.preparation import (
     prepare_sequential_native_tool,
 )
-from branespace.app.services.agent_tools.native.provider_options import (
+from branespace.app.services.agents.tools.native.provider_options import (
     list_available_agent_tool_provider_options,
     resolve_agent_tool_provider_option,
 )
-from branespace.app.services.plugin_runtime.facets.agent_tool_facets import (
+from branespace.app.services.extensions.runtime.facets.agent_tool_facets import (
     AgentToolProviderAuthorityDescriptor,
     AgentToolProviderOptionsResolverReference,
 )
-from branespace.app.services.plugin_runtime.loading.dtos import (
+from branespace.app.services.extensions.runtime.loading.dtos import (
     ActivatedPluginManifestDigest,
     ProviderContractSidecarResult,
     ProviderHandlerReference,
@@ -46,7 +46,7 @@ _CONNECTION_TYPE_ID = "example.search.brave.api"
 _SECRET_REF = "os:connection-brave-api-key"
 _SECOND_SECRET_REF = "os:connection-brave-organization-token"
 
-MODULE = "branespace.app.services.agent_tools.native.provider_options"
+MODULE = "branespace.app.services.agents.tools.native.provider_options"
 
 
 class AgentToolProviderOptionsTests(TestCase):
@@ -152,7 +152,7 @@ class AgentToolProviderOptionsTests(TestCase):
             _source_discovery=source,
             _activation_candidates=(),
         )
-        context_module = "branespace.app.services.runtime_connection_context.queries"
+        context_module = "branespace.app.services.governance.connection_context.queries"
         with (
             _ready_connection() as (connection_type, default, contract),
             patch(
@@ -186,7 +186,7 @@ class AgentToolProviderOptionsTests(TestCase):
         runtime = _runtime([])
         source = SourcePluginDiscovery()
         with patch(
-            "branespace.app.services.agent_runs.sequential.callbacks.native.preparation.resolve_agent_tool_provider_option",
+            "branespace.app.services.agents.runs.sequential.callbacks.native.preparation.resolve_agent_tool_provider_option",
             return_value=None,
         ) as resolve:
             self.assertIsNone(

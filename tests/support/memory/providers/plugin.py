@@ -6,6 +6,18 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from branespace.app.services.extensions.management.lifecycle.commands import (
+    activate_plugin,
+    enable_plugin,
+    install_plugin,
+)
+from branespace.app.services.extensions.management.settings import replace_plugin_settings
+from branespace.app.services.extensions.runtime import (
+    MountedPluginRuntime,
+    PluginRuntimeLoadingResult,
+    load_plugin_runtime_providers,
+    mount_plugin_runtime,
+)
 from branespace.app.services.memory.operation_contracts.active_generation_pin_values import (
     MEMORY_ACTIVE_GENERATION_PIN_RESULT_SCHEMA_ID,
     _MemoryObservePrebindingSelection,
@@ -21,18 +33,6 @@ from branespace.app.services.memory.operation_contracts.dtos import (
 from branespace.app.services.models.embedding.bindings import (
     ModelEmbeddingOperationBindingContext,
     resolve_model_embedding_operation_binding,
-)
-from branespace.app.services.plugin_management.lifecycle.commands import (
-    activate_plugin,
-    enable_plugin,
-    install_plugin,
-)
-from branespace.app.services.plugin_management.settings import replace_plugin_settings
-from branespace.app.services.plugin_runtime import (
-    MountedPluginRuntime,
-    PluginRuntimeLoadingResult,
-    load_plugin_runtime_providers,
-    mount_plugin_runtime,
 )
 from branespace.data_layer.sqlite.extensions.plugins.migrations import (
     connect_plugin_database,

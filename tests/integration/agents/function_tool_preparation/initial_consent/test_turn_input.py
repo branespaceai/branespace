@@ -7,21 +7,21 @@ import unittest
 from contextlib import closing
 from unittest.mock import patch
 
-from branespace.app.services.agent_runs.function_tools.inspection.runs import (
+from branespace.app.services.agents.conversations.contracts.identities import (
+    CORE_MESSAGE_HAS_CONTENT_OBJECT_RELATION_TYPE,
+)
+from branespace.app.services.agents.runs.function_tools.inspection.runs import (
     inspect_function_tool_run,
 )
-from branespace.app.services.agent_runs.function_tools.preparation.authority import (
+from branespace.app.services.agents.runs.function_tools.preparation.authority import (
     capture_function_tool_initial_authority,
 )
-from branespace.app.services.agent_runs.function_tools.preparation.initial import (
+from branespace.app.services.agents.runs.function_tools.preparation.initial import (
     FunctionToolInitialConsentUnavailable,
     prepare_function_tool_initial_consent,
 )
-from branespace.app.services.agent_runs.function_tools.preparation.owner import (
+from branespace.app.services.agents.runs.function_tools.preparation.owner import (
     prepare_function_tool_cli_initial_run,
-)
-from branespace.app.services.conversations.contracts.identities import (
-    CORE_MESSAGE_HAS_CONTENT_OBJECT_RELATION_TYPE,
 )
 from branespace.data_layer.sqlite.database.manager import connect_existing_database, database_path
 from branespace.data_layer.sqlite.substrate.relations.store import SQLiteRelationStore
@@ -100,7 +100,7 @@ class FunctionToolTurnInputTests(unittest.TestCase):
         owner = prepare_function_tool_cli_initial_run(self.f.prepared)
         self.addCleanup(owner.close)
         with patch(
-            "branespace.app.services.agent_runs.function_tools.preparation.owner.LocalSequentialRunInitialChallengePresenter.present",
+            "branespace.app.services.agents.runs.function_tools.preparation.owner.LocalSequentialRunInitialChallengePresenter.present",
             return_value=True,
         ):
             initialized = owner.present_and_consume()

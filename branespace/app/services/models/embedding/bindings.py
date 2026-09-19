@@ -8,6 +8,24 @@ from typing import Any
 from branespace.app.runtime.plugins.artifacts import (
     verify_plugin_runtime_artifact_stage,
 )
+from branespace.app.services.extensions.runtime import (
+    ActivatedPluginManifestDigest,
+    ModelProviderOptionsResolverReference,
+    PluginRuntimeLoadingResult,
+)
+from branespace.app.services.extensions.runtime.facets.model_embedding_artifact_facets import (
+    ModelEmbeddingProviderRuntimeArtifactFacet,
+)
+from branespace.app.services.extensions.runtime.loading.queries import (
+    _ExactProviderRuntimeRouteSeal,
+    _require_exact_provider_runtime_route_identity,
+    _revalidate_exact_provider_runtime_route,
+    _seal_exact_provider_runtime_route,
+)
+from branespace.app.services.extensions.runtime.mounted.mounted_currentness import (
+    _capture_published_runtime_participant,
+    _PublishedRuntimeParticipant,
+)
 from branespace.app.services.models.embedding.binding_evidence import (
     _SHA256_DIGEST_PATTERN as _SHA256_DIGEST_PATTERN,
 )
@@ -102,24 +120,6 @@ from branespace.app.services.models.embedding.provider_artifact_compatibility im
 from branespace.app.services.models.provider_options import resolve_model_provider_option
 from branespace.app.services.models.provider_options.queries import (
     _resolve_model_provider_option_with_captured_resolver,
-)
-from branespace.app.services.plugin_runtime import (
-    ActivatedPluginManifestDigest,
-    ModelProviderOptionsResolverReference,
-    PluginRuntimeLoadingResult,
-)
-from branespace.app.services.plugin_runtime.facets.model_embedding_artifact_facets import (
-    ModelEmbeddingProviderRuntimeArtifactFacet,
-)
-from branespace.app.services.plugin_runtime.loading.queries import (
-    _ExactProviderRuntimeRouteSeal,
-    _require_exact_provider_runtime_route_identity,
-    _revalidate_exact_provider_runtime_route,
-    _seal_exact_provider_runtime_route,
-)
-from branespace.app.services.plugin_runtime.mounted.mounted_currentness import (
-    _capture_published_runtime_participant,
-    _PublishedRuntimeParticipant,
 )
 from branespace.bootstrap.home.paths import resolve_home
 from branespace.kernel.domain.models.model_embedding import (

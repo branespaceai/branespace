@@ -4,7 +4,7 @@ from collections.abc import Iterable, Mapping
 from pathlib import Path
 from typing import Any
 
-from branespace.app.services.connections import (
+from branespace.app.services.governance.connections import (
     CONNECTION_DEFAULT_SET_COMMAND,
     ConnectionCommandError,
     ConnectionCommandResult,
@@ -14,7 +14,7 @@ from branespace.app.services.connections import (
     list_connections,
     resolve_global_default_connection,
 )
-from branespace.app.services.local_access.http_connections import (
+from branespace.app.services.governance.local_access.http_connections import (
     LocalHttpConnectionCommandResult,
     create_connection_from_local_http,
     delete_connection_from_local_http,

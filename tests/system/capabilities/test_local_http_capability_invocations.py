@@ -6,14 +6,16 @@ from datetime import UTC, datetime
 from pathlib import Path
 from unittest.mock import patch
 
-from branespace.app.services.capabilities.invocation_preflights import (
+from branespace.app.services.governance.capabilities.invocation_preflights import (
     LOCAL_HTTP_MODEL_INFERENCE_UNSUPPORTED_REASON,
 )
-from branespace.app.services.local_access.command_idempotency import CommandIdempotencyCommandError
-from branespace.app.services.local_access.http_capability_invocations import (
+from branespace.app.services.governance.local_access.command_idempotency import (
+    CommandIdempotencyCommandError,
+)
+from branespace.app.services.governance.local_access.http_capability_invocations import (
     invoke_capability_from_local_http,
 )
-from branespace.app.services.permissions.commands import grant_permission
+from branespace.app.services.governance.permissions.commands import grant_permission
 from branespace.bootstrap.home.paths import ensure_home
 from branespace.data_layer.sqlite.database.manager import database_path
 from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
@@ -59,7 +61,7 @@ class LocalHttpCapabilityInvocationTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = Path(tmpdir) / ".branespace"
             with patch(
-                "branespace.app.services.local_access.http_capability_invocations.commands."
+                "branespace.app.services.governance.local_access.http_capability_invocations.commands."
                 "prepare_local_http_capability_provider_invocation"
             ) as prepare:
                 result = invoke_capability_from_local_http(
@@ -127,7 +129,7 @@ class LocalHttpCapabilityInvocationTests(unittest.TestCase):
 
             with (
                 patch(
-                    "branespace.app.services.local_access.http_capability_invocations.commands."
+                    "branespace.app.services.governance.local_access.http_capability_invocations.commands."
                     "complete_command_idempotency",
                     side_effect=CommandIdempotencyCommandError("stale reservation"),
                 ),

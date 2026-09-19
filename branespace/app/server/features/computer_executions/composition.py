@@ -20,7 +20,7 @@ from branespace.app.services.computer_executions.direct.queries import (
     inspect_computer_execution_operation,
     list_mounted_computer_resources,
 )
-from branespace.app.services.plugin_runtime import MountedPluginRuntime
+from branespace.app.services.extensions.runtime import MountedPluginRuntime
 from branespace.bootstrap.home.paths import resolve_home
 from branespace.kernel.domain.computer.executions.execution_results import (
     ComputerExecutionDirectResult,

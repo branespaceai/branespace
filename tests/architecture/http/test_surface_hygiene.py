@@ -606,8 +606,8 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         forbidden_prefixes = (
             "branespace.kernel.domain.governance.commands",
             "branespace.kernel.services.commands",
-            "branespace.app.services.plugin_management.lifecycle.commands",
-            "branespace.app.services.permissions.commands",
+            "branespace.app.services.extensions.management.lifecycle.commands",
+            "branespace.app.services.governance.permissions.commands",
         )
         offenders = []
         for path in http_route_source_paths():

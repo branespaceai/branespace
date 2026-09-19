@@ -14,7 +14,7 @@ from branespace.app.services.computer_executions.direct.dtos import (
 from branespace.app.services.computer_executions.persistence.operations import (
     ComputerExecutionDuplicateClassification,
 )
-from branespace.app.services.plugin_runtime.computer.computer_mounts import (
+from branespace.app.services.extensions.runtime.computer.computer_mounts import (
     MountedComputerResourceIdentityDrift,
     MountedComputerResourceIdentityDriftCode,
     MountedComputerResourcesUnavailable,

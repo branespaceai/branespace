@@ -12,12 +12,12 @@ from pathlib import Path
 from typing import Any
 from unittest.mock import patch
 
-from branespace.app.services.plugin_management.lifecycle.commands import (
+from branespace.app.services.extensions.management.lifecycle.commands import (
     activate_plugin,
     enable_plugin,
     install_plugin,
 )
-from branespace.app.services.plugin_runtime import (
+from branespace.app.services.extensions.runtime import (
     ModelEmbeddingProviderAuthorityDescriptor,
     ModelEmbeddingProviderRuntimeArtifactFacet,
     ModelProviderOptionsResolverReference,
@@ -28,11 +28,11 @@ from branespace.app.services.plugin_runtime import (
     RuntimeRegistrationContext,
     load_plugin_runtime_providers,
 )
-from branespace.app.services.plugin_runtime.loading import commands as plugin_runtime_commands
-from branespace.app.services.plugin_runtime.loading import (
+from branespace.app.services.extensions.runtime.loading import commands as plugin_runtime_commands
+from branespace.app.services.extensions.runtime.loading import (
     contribution_materialization as plugin_runtime_materialization,
 )
-from branespace.app.services.plugin_runtime.loading import contribution_publication
+from branespace.app.services.extensions.runtime.loading import contribution_publication
 from branespace.bootstrap.home.paths import ensure_home
 from branespace.data_layer.sqlite.database.manager import initialize_database
 from branespace.kernel.domain.extensions.plugins import PluginManifest

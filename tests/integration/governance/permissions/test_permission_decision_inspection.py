@@ -6,11 +6,11 @@ from contextlib import closing
 from pathlib import Path
 from unittest.mock import patch
 
-from branespace.app.services.permissions.commands import grant_permission
-from branespace.app.services.permissions.decision_queries import (
+from branespace.app.services.extensions.runtime import load_plugin_runtime_providers
+from branespace.app.services.governance.permissions.commands import grant_permission
+from branespace.app.services.governance.permissions.decision_queries import (
     inspect_permission_decision,
 )
-from branespace.app.services.plugin_runtime import load_plugin_runtime_providers
 from branespace.bootstrap.home.paths import ensure_home
 from branespace.data_layer.sqlite.database.manager import (
     connect_database,
@@ -208,7 +208,7 @@ class PermissionDecisionInspectionTests(unittest.TestCase):
             )
 
             with patch(
-                "branespace.app.services.permissions.decision_queries."
+                "branespace.app.services.governance.permissions.decision_queries."
                 "load_plugin_runtime_providers",
                 side_effect=AssertionError("runtime loader must not be called"),
             ):

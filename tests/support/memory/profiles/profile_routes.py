@@ -5,7 +5,7 @@ import shutil
 from pathlib import Path
 
 import branespace.app.services.memory.operation_coordination.plans.runtime_evidence as memory_operation_plans
-from branespace.app.services.plugin_runtime import load_plugin_runtime_providers
+from branespace.app.services.extensions.runtime import load_plugin_runtime_providers
 from branespace.kernel.domain.capabilities.contract_primitives import (
     CAPABILITY_CONTRACT_SCHEMA_LANGUAGE,
 )

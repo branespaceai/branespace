@@ -7,7 +7,7 @@ import unittest
 from contextlib import contextmanager
 from unittest.mock import patch
 
-from branespace.app.services.connections.catalog import credentials
+from branespace.app.services.governance.connections.catalog import credentials
 from branespace.data_layer.sqlite.governance.authorizations.ceremonies import (
     SQLiteAuthorizationCeremonyStore,
 )

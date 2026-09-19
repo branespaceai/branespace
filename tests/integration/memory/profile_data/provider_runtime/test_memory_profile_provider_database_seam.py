@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any
 from unittest.mock import patch
 
+from branespace.app.services.extensions.management.lifecycle.commands import disable_plugin
 from branespace.app.services.memory.provider_databases import commands, queries
 from branespace.app.services.memory.provider_databases.commands import (
     _MemoryProfileProviderDatabaseOperation,
@@ -20,7 +21,6 @@ from branespace.app.services.memory.provider_databases.queries import (
     _prepare_memory_profile_provider_database,
     _revalidate_prepared_memory_profile_provider_database,
 )
-from branespace.app.services.plugin_management.lifecycle.commands import disable_plugin
 from branespace.data_layer.sqlite.extensions.plugins.provider_database import (
     MEMORY_PROVIDER_DATABASE_UNAVAILABLE_REASON,
     MemoryProviderDatabaseUnavailable,

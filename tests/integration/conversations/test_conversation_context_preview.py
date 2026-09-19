@@ -7,14 +7,14 @@ from contextlib import closing
 from pathlib import Path
 from unittest.mock import patch
 
-import branespace.app.services.conversations.turns.context_preview as context_preview_service
-from branespace.app.services.conversations import (
+import branespace.app.services.agents.conversations.turns.context_preview as context_preview_service
+from branespace.app.services.agents.conversations import (
     ConversationCommandError,
     append_text_message,
     create_text_message,
     preview_context_for_conversation,
 )
-from branespace.app.services.conversations.contracts.identities import (
+from branespace.app.services.agents.conversations.contracts.identities import (
     CORE_CONVERSATION_HAS_MESSAGE_RELATION_TYPE,
     CORE_MESSAGE_BRANE_TYPE,
     CORE_MESSAGE_HAS_CONTENT_OBJECT_RELATION_TYPE,

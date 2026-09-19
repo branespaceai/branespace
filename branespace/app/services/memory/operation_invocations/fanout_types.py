@@ -10,6 +10,7 @@ from dataclasses import (
 from pathlib import Path
 from uuid import UUID
 
+from branespace.app.services.extensions.runtime import MountedPluginRuntime
 from branespace.app.services.memory.operation_coordination.plans.models import (
     PreparedMemoryObservePlan,
     PreparedMemoryRecallPlan,
@@ -18,7 +19,6 @@ from branespace.app.services.memory.operation_coordination.plans.preparation imp
     revalidate_prepared_memory_observe_plan,
     revalidate_prepared_memory_recall_plan,
 )
-from branespace.app.services.plugin_runtime import MountedPluginRuntime
 from branespace.kernel.domain.governance.commands import (
     LOCAL_CLI_COMMAND_ORIGIN,
     LOCAL_HTTP_COMMAND_ORIGIN,

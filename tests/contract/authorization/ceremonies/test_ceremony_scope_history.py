@@ -139,7 +139,7 @@ class CeremonyScopeHistoryTests(unittest.TestCase):
             OAuthCeremonyApproval(payload)
 
     def test_decoded_history_cannot_replace_a_current_review_or_renew_an_expired_one(self):
-        from branespace.app.services.authorizations.ceremony.review import (
+        from branespace.app.services.governance.authorizations.ceremony.review import (
             OAuthCeremonyReview,
             OAuthDiscoveryReviewUnavailable,
         )

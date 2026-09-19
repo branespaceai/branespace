@@ -4,6 +4,7 @@ from collections.abc import Callable
 from contextlib import suppress
 from pathlib import Path
 
+from branespace.app.services.extensions.runtime import MountedPluginRuntime
 from branespace.app.services.memory.operation_authority.invocation_events import (
     _record_memory_observe_persistence_denied_outcome,
     _record_memory_operation_intent,
@@ -71,7 +72,6 @@ from branespace.app.services.memory.operation_invocations.observe_outcomes impor
     _validate_structural_inputs,
     _validated_response,
 )
-from branespace.app.services.plugin_runtime import MountedPluginRuntime
 from branespace.kernel.domain.models.model_inference import MODEL_INFER_STRUCTURED_CONTRACT_ID
 from branespace.kernel.ports.substrate.secrets import SecretVault
 from branespace.kernel.ports.substrate.transactions import TransactionOutcomeUnknownError

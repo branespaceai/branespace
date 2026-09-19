@@ -10,10 +10,10 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import suppress
 from datetime import UTC, datetime
 
-from branespace.app.services.agent_runs.sequential.execution.foreground.activity import (
+from branespace.app.services.agents.runs.sequential.execution.foreground.activity import (
     _bind_sequential_agent_activity_sink,
 )
-from branespace.app.services.agent_runs.sequential.http.challenge.custody import (
+from branespace.app.services.agents.runs.sequential.http.challenge.custody import (
     SequentialHttpCancellationCommand,
     SequentialHttpChallengeAbandonReason,
     SequentialHttpChallengeCustodyManager,
@@ -33,23 +33,23 @@ from branespace.app.services.agent_runs.sequential.http.challenge.custody import
     SequentialHttpOperationApprovalQueryState,
     SequentialHttpStartCommand,
 )
-from branespace.app.services.agent_runs.sequential.http.challenge.lane import (
+from branespace.app.services.agents.runs.sequential.http.challenge.lane import (
     _TypedReply,
 )
-from branespace.app.services.agent_runs.sequential.http.commands.idempotency import (
+from branespace.app.services.agents.runs.sequential.http.commands.idempotency import (
     SequentialHttpIdempotencyCoordinator,
 )
-from branespace.app.services.agent_runs.sequential.http.owner.live_inspection import (
+from branespace.app.services.agents.runs.sequential.http.owner.live_inspection import (
     SequentialHttpLiveInspectionProbe,
     _mint_sequential_http_live_inspection_probe,
 )
-from branespace.app.services.agent_runs.sequential.preparation.initial.challenge import (
+from branespace.app.services.agents.runs.sequential.preparation.initial.challenge import (
     SequentialRunInitialChallengePreparationState,
 )
-from branespace.app.services.agent_runs.sequential.preparation.initial.results import (
+from branespace.app.services.agents.runs.sequential.preparation.initial.results import (
     LocalHttpSequentialRunPreparationReason,
 )
-from branespace.app.services.local_access.web_shell_presenter import (
+from branespace.app.services.governance.local_access.web_shell_presenter import (
     WebShellPresenterProof,
 )
 from branespace.kernel.domain.agents.sequential.admission.sequential_command_results import (

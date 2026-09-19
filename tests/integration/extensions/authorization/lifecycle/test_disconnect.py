@@ -3,10 +3,12 @@
 import unittest
 from unittest.mock import patch
 
-from branespace.app.services.authorizations.ceremony import discovery
-from branespace.app.services.authorizations.custody import credentials as credential_custody
-from branespace.app.services.authorizations.custody.pending import OAuthPrivateVault
-from branespace.app.services.authorizations.lifecycle.disconnect import (
+from branespace.app.services.governance.authorizations.ceremony import discovery
+from branespace.app.services.governance.authorizations.custody import (
+    credentials as credential_custody,
+)
+from branespace.app.services.governance.authorizations.custody.pending import OAuthPrivateVault
+from branespace.app.services.governance.authorizations.lifecycle.disconnect import (
     OAuthDisconnectUnavailable,
     disconnect_oauth_authorization,
 )
@@ -20,7 +22,7 @@ class OAuthDisconnectTests(OAuthDiscoveryScenario, unittest.TestCase):
     def test_connection_deletion_waits_for_proven_oauth_cleanup(self):
         from contextlib import closing
 
-        from branespace.app.services.connections.lifecycle.commands import (
+        from branespace.app.services.governance.connections.lifecycle.commands import (
             ConnectionCommandError,
             delete_connection,
         )
@@ -289,10 +291,10 @@ class LegacyToolCustodyRecoveryTests(unittest.TestCase):
         from types import SimpleNamespace
 
         from branespace.app.runtime.oauth import writer_owner as oauth_writer_owner
-        from branespace.app.services.agent_tools.execution.local import (
+        from branespace.app.services.agents.tools.execution.local import (
             ToolInvocationOutcomeUnknown,
         )
-        from branespace.app.services.authorizations.lifecycle import reconciliation
+        from branespace.app.services.governance.authorizations.lifecycle import reconciliation
         from branespace.data_layer.sqlite.agents.delegations import function_tool_turns
         from branespace.data_layer.sqlite.agents.delegations.tool_invocations import (
             SQLiteToolInvocationStore,
@@ -472,7 +474,7 @@ server.shutdown();server.server_close();connection.close()
         self.h.connection.close()
         module_names = (
             "branespace.app.runtime.oauth.writer_owner",
-            "branespace.app.services.authorizations.lifecycle.reconciliation",
+            "branespace.app.services.governance.authorizations.lifecycle.reconciliation",
             "branespace.app.cli.commands.common.oauth_authorizations",
         )
         paths = {name: importlib.import_module(name).__file__ for name in module_names}

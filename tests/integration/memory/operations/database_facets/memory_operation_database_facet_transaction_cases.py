@@ -10,6 +10,7 @@ import branespace.app.services.memory.operation_databases.database_facets as dat
 from branespace.app.runtime.plugins.artifacts import (
     verify_plugin_runtime_artifact_stage,
 )
+from branespace.app.services.extensions.management.lifecycle.commands import disable_plugin
 from branespace.app.services.memory.operation_databases.database_facets import (
     _MEMORY_OPERATION_DATABASE_FACET_UNAVAILABLE_REASON,
     _MemoryOperationDatabaseFacetUnavailable,
@@ -25,7 +26,6 @@ from branespace.app.services.memory.provider_databases.commands import (
 from branespace.app.services.memory.provider_databases.dtos import (
     MemoryProviderDatabaseOperationSnapshot,
 )
-from branespace.app.services.plugin_management.lifecycle.commands import disable_plugin
 from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
 from tests.support.memory.operations import operation_plans as plan_fixtures
 from tests.support.memory.operations.operation_database import (

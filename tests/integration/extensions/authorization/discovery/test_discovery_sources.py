@@ -8,13 +8,13 @@ from dataclasses import replace
 from unittest.mock import patch
 from uuid import uuid4
 
-from branespace.app.services.authorizations.ceremony.sources import (
+from branespace.app.services.extensions.management.lifecycle.commands import disable_plugin
+from branespace.app.services.governance.authorizations.ceremony.sources import (
     OAuthDiscoverySourceUnavailable,
     inspect_oauth_discovery_source,
     resolve_oauth_discovery_source,
 )
-from branespace.app.services.connections import update_connection
-from branespace.app.services.plugin_management.lifecycle.commands import disable_plugin
+from branespace.app.services.governance.connections import update_connection
 from branespace.data_layer.sqlite.database.manager import connect_existing_database, database_path
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.ports.substrate.transactions import TransactionScopeError

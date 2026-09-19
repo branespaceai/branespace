@@ -8,7 +8,7 @@ from dataclasses import replace
 from types import MappingProxyType
 from unittest.mock import patch
 
-from branespace.app.services.agent_runs.sequential.memory.preparation import (
+from branespace.app.services.agents.runs.sequential.memory.preparation import (
     outer_prebinding as outer_owner,
 )
 from branespace.app.services.memory.operation_authority import caller_execution_identity as owner

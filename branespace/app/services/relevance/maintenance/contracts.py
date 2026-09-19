@@ -8,15 +8,15 @@ from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import Any, Protocol
 
-from branespace.app.services.domain_records.authority import (
+from branespace.app.services.extensions.domain_records.authority import (
     ResolvedDomainRecordAuthority,
 )
-from branespace.app.services.domain_records.catalog import ActivatedDomainRecordType
+from branespace.app.services.extensions.domain_records.catalog import ActivatedDomainRecordType
+from branespace.app.services.extensions.runtime.facets.relevance_projection_worker_facets import (
+    RelevanceProjectionWorkerRuntimeFacet,
+)
 from branespace.app.services.models.embedding.bound_invocations import (
     _PresealedModelEmbeddingChild,
-)
-from branespace.app.services.plugin_runtime.facets.relevance_projection_worker_facets import (
-    RelevanceProjectionWorkerRuntimeFacet,
 )
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
 from branespace.kernel.domain.models.model_embedding import MODEL_EMBED_DOCUMENT_PURPOSE

@@ -24,7 +24,7 @@ from tests.support.architecture.source_references import (
 
 class ArchitectureBoundaryTests(unittest.TestCase):
     def test_generic_permission_grant_command_policy_remains_cli_only(self) -> None:
-        path = PACKAGE_ROOT / "app" / "services" / "permissions" / "commands.py"
+        path = PACKAGE_ROOT / "app/services/governance/permissions/commands.py"
         source = path.read_text(encoding="utf-8")
         tree = ast.parse(source)
         self.assertIn("PERMISSION_GRANTS_GRANT_COMMAND", source)
@@ -51,11 +51,11 @@ class ArchitectureBoundaryTests(unittest.TestCase):
     ) -> None:
         allowed_calls = {
             (
-                PACKAGE_ROOT / "app" / "services" / "permissions" / "commands.py",
+                PACKAGE_ROOT / "app/services/governance/permissions/commands.py",
                 "grant_permission",
             ),
             (
-                PACKAGE_ROOT / "app" / "services" / "permissions" / "recovery_commands.py",
+                PACKAGE_ROOT / "app/services/governance/permissions/recovery_commands.py",
                 "_recover_system_permission_gate_prompt_after_admission",
             ),
         }
@@ -95,7 +95,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         )
         self.assertEqual(missing_callers, ())
 
-        command_path = PACKAGE_ROOT / "app" / "services" / "permissions" / "commands.py"
+        command_path = PACKAGE_ROOT / "app/services/governance/permissions/commands.py"
         command_tree = ast.parse(command_path.read_text(encoding="utf-8"))
         helper_definitions = tuple(
             node
@@ -120,14 +120,14 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             assert assignment_source is not None
             self.assertNotIn("_grant_permission_through_lifecycle", assignment_source)
 
-        package_init = PACKAGE_ROOT / "app" / "services" / "permissions" / "__init__.py"
+        package_init = PACKAGE_ROOT / "app/services/governance/permissions/__init__.py"
         init_source = package_init.read_text(encoding="utf-8")
         self.assertNotIn("_grant_permission_through_lifecycle", init_source)
 
     def test_fixed_local_http_permission_recovery_command_is_not_generic_grant(
         self,
     ) -> None:
-        path = PACKAGE_ROOT / "app" / "services" / "permissions" / "recovery_commands.py"
+        path = PACKAGE_ROOT / "app/services/governance/permissions/recovery_commands.py"
         source = path.read_text(encoding="utf-8")
         tree = ast.parse(source)
         command = find_function_definition(
@@ -308,7 +308,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         self.assertTrue(ast_node_position_before(promptability_calls[0], grant_lifecycle_calls[0]))
 
     def test_permission_recovery_command_is_fixed_subject_cli_only(self) -> None:
-        service_path = PACKAGE_ROOT / "app" / "services" / "permissions" / "recovery_commands.py"
+        service_path = PACKAGE_ROOT / "app/services/governance/permissions/recovery_commands.py"
         source = service_path.read_text(encoding="utf-8")
         self.assertNotIn("__kwdefaults__", source)
         tree = ast.parse(source)
@@ -513,12 +513,12 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             "branespace.app.cli",
             "branespace.surfaces",
             "branespace.data_layer",
-            "branespace.app.services.capabilities.invocations",
-            "branespace.app.services.local_access.http_capability_invocations",
-            "branespace.app.services.local_access.command_idempotency",
-            "branespace.app.services.capabilities.invocation_envelopes",
-            "branespace.app.services.capabilities.invocation_traces",
-            "branespace.app.services.plugin_management.lifecycle",
+            "branespace.app.services.governance.capabilities.invocations",
+            "branespace.app.services.governance.local_access.http_capability_invocations",
+            "branespace.app.services.governance.local_access.command_idempotency",
+            "branespace.app.services.governance.capabilities.invocation_envelopes",
+            "branespace.app.services.governance.capabilities.invocation_traces",
+            "branespace.app.services.extensions.management.lifecycle",
             "branespace.data_layer.sqlite.extensions.plugins",
             "plugins",
             "sqlite3",

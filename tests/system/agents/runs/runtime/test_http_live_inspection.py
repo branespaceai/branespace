@@ -12,47 +12,47 @@ from unittest.mock import patch
 from fastapi.testclient import TestClient
 from httpx import Response
 
-import branespace.app.services.agent_runs.sequential.callbacks.model.facts as model_facts
+import branespace.app.services.agents.runs.sequential.callbacks.model.facts as model_facts
 from branespace.app.server.application import main as server_main
 from branespace.app.server.features.agents.agent_runs.sequential_composition import (
     AppSequentialAgentRunsHttpEndpoint,
 )
-from branespace.app.services.agent_runs.sequential.execution.coordinator.coordinator import (
+from branespace.app.services.agents.runs.sequential.execution.coordinator.coordinator import (
     SequentialAgentRunCoordinator,
 )
-from branespace.app.services.agent_runs.sequential.execution.foreground.execution import (
+from branespace.app.services.agents.runs.sequential.execution.foreground.execution import (
     _open_sequential_http_live_execution_slot,
 )
-from branespace.app.services.agent_runs.sequential.http.challenge.live_control import (
+from branespace.app.services.agents.runs.sequential.http.challenge.live_control import (
     _SequentialHttpLiveControlSlot,
 )
-from branespace.app.services.agent_runs.sequential.http.commands.sqlite_metadata import (
+from branespace.app.services.agents.runs.sequential.http.commands.sqlite_metadata import (
     SQLiteSequentialHttpDurableMetadataAdapter,
 )
-from branespace.app.services.agent_runs.sequential.http.owner.live_execution import (
+from branespace.app.services.agents.runs.sequential.http.owner.live_execution import (
     _ProductionSequentialHttpLiveRunControl,
     _TerminalSettlement,
 )
-from branespace.app.services.agent_runs.sequential.http.owner.live_inspection import (
+from branespace.app.services.agents.runs.sequential.http.owner.live_inspection import (
     SQLiteSequentialHttpLiveInspector,
 )
-from branespace.app.services.agent_runs.sequential.http.owner.production_owner import (
+from branespace.app.services.agents.runs.sequential.http.owner.production_owner import (
     SequentialHttpConsumedRunIdentity,
 )
-from branespace.app.services.agent_runs.sequential.inspection.inspection import (
+from branespace.app.services.agents.runs.sequential.inspection.inspection import (
     SequentialAgentRunInspection,
     SequentialAgentRunInspector,
 )
-from branespace.app.services.agent_runs.sequential.inspection.sqlite import (
+from branespace.app.services.agents.runs.sequential.inspection.sqlite import (
     SQLiteSequentialInspectionSnapshotReader,
 )
-from branespace.app.services.agent_runs.sequential.preparation.initial import (
+from branespace.app.services.agents.runs.sequential.preparation.initial import (
     cli_approval as cli_approval,
 )
-from branespace.app.services.agent_runs.sequential.preparation.initial.cli_approval import (
+from branespace.app.services.agents.runs.sequential.preparation.initial.cli_approval import (
     approve_sequential_run_challenge_from_local_controlling_terminal,
 )
-from branespace.app.services.plugin_runtime.computer.computer_mounts import (
+from branespace.app.services.extensions.runtime.computer.computer_mounts import (
     ComputerResourceOperationHandoff,
 )
 from branespace.data_layer.sqlite.agents.delegations.store import (

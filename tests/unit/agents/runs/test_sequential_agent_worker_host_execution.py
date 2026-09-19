@@ -5,17 +5,17 @@ import pickle
 import threading
 import unittest
 
-from branespace.app.services.agent_runs.sequential.execution.host.session import (
+from branespace.app.services.agents.runs.sequential.execution.host.session import (
     SequentialAgentWorkerHostSessionUnavailable,
 )
-from branespace.app.services.agent_runs.sequential.execution.host.session_execution import (
+from branespace.app.services.agents.runs.sequential.execution.host.session_execution import (
     SequentialAgentCancellationAttemptReservation,
     SequentialAgentCancellationContinuation,
 )
-from branespace.app.services.agent_runs.sequential.execution.lifecycle.cancellation import (
+from branespace.app.services.agents.runs.sequential.execution.lifecycle.cancellation import (
     SequentialCancellationResult,
 )
-from branespace.app.services.agent_runs.sequential.execution.lifecycle.live_cancellation import (
+from branespace.app.services.agents.runs.sequential.execution.lifecycle.live_cancellation import (
     SequentialAgentLiveCancellationUnavailable,
     _create_sequential_agent_live_cancellation_control_slot,
     _SequentialAgentRunLiveCancellationControl,

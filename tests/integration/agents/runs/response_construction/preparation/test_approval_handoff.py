@@ -13,30 +13,30 @@ from contextlib import suppress
 from pathlib import Path
 from unittest.mock import patch
 
-from branespace.app.services.agent_runs.sequential.construction.initial import (
+from branespace.app.services.agents.runs.sequential.construction.initial import (
     approval_abandon as approval_abandon,
 )
-from branespace.app.services.agent_runs.sequential.construction.initial import (
+from branespace.app.services.agents.runs.sequential.construction.initial import (
     approved_session_handoff as approval_handoff,
 )
-from branespace.app.services.agent_runs.sequential.construction.initial import (
+from branespace.app.services.agents.runs.sequential.construction.initial import (
     challenge as challenge_service,
 )
-from branespace.app.services.agent_runs.sequential.construction.initial import (
+from branespace.app.services.agents.runs.sequential.construction.initial import (
     challenge_persistence as persistence,
 )
-from branespace.app.services.agent_runs.sequential.construction.initial.challenge import (
+from branespace.app.services.agents.runs.sequential.construction.initial.challenge import (
     ApprovedSequentialRunResponseConstructionInitialChallenge,
     SequentialRunResponseConstructionInitialChallengeResult,
     SequentialRunResponseConstructionInitialChallengeState,
 )
-from branespace.app.services.agent_runs.sequential.construction.session import (
+from branespace.app.services.agents.runs.sequential.construction.session import (
     initialization as session_service,
 )
-from branespace.app.services.agent_runs.sequential.construction.session.cleanup import (
+from branespace.app.services.agents.runs.sequential.construction.session.cleanup import (
     SequentialResponseConstructionSessionInitializationHandoff,
 )
-from branespace.app.services.agent_runs.sequential.construction.session.initialization import (
+from branespace.app.services.agents.runs.sequential.construction.session.initialization import (
     _initialize_approved_sequential_response_construction_agent_session,
 )
 from branespace.kernel.domain.agents.construction.sequential_response_construction_challenge_states import (
@@ -360,7 +360,7 @@ class SequentialResponseConstructionApprovalHandoffTests(unittest.TestCase):
             source = destination._source
             currentness = destination._currentness
             memory_owner = destination._memory_owner
-            from branespace.app.services.agent_runs.sequential.construction.initial import (
+            from branespace.app.services.agents.runs.sequential.construction.initial import (
                 challenge_memory as challenge_memory,
             )
 

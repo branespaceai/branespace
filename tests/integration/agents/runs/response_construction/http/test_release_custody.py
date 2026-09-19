@@ -9,33 +9,33 @@ from datetime import UTC, datetime
 from pathlib import Path
 from unittest.mock import patch
 
-from branespace.app.services.agent_runs.sequential.http.challenge import (
+from branespace.app.services.agents.runs.sequential.http.challenge import (
     custody as http_challenge_custody,
 )
-from branespace.app.services.agent_runs.sequential.http.challenge import lane as lane_module
-from branespace.app.services.agent_runs.sequential.http.challenge.contracts import (
+from branespace.app.services.agents.runs.sequential.http.challenge import lane as lane_module
+from branespace.app.services.agents.runs.sequential.http.challenge.contracts import (
     HTTP_OWNER_UNAVAILABLE,
     SequentialHttpChallengeLaneState,
     SequentialHttpChallengeOwnerUnavailableError,
     SequentialHttpResponseConstructionStartCommand,
     SequentialHttpStartCommand,
 )
-from branespace.app.services.agent_runs.sequential.http.challenge.idempotency_gates import (
+from branespace.app.services.agents.runs.sequential.http.challenge.idempotency_gates import (
     SequentialHttpResponseConstructionStartPreflight,
     _new_response_construction_start_preflight,
 )
-from branespace.app.services.agent_runs.sequential.http.challenge.lane import (
+from branespace.app.services.agents.runs.sequential.http.challenge.lane import (
     _SequentialHttpChallengeLane,
     _TypedReply,
 )
-from branespace.app.services.agent_runs.sequential.http.challenge.lane_contracts import (
+from branespace.app.services.agents.runs.sequential.http.challenge.lane_contracts import (
     _ResponseConstructionStartPreflightEnvelope,
 )
-from branespace.app.services.agent_runs.sequential.http.commands.idempotency import (
+from branespace.app.services.agents.runs.sequential.http.commands.idempotency import (
     SequentialHttpFreshRowDisposition,
     SequentialHttpIdempotencyCoordinator,
 )
-from branespace.app.services.agent_runs.sequential.http.construction import (
+from branespace.app.services.agents.runs.sequential.http.construction import (
     release_custody as release_custody_module,
 )
 from branespace.kernel.domain.agents.construction.sequential_response_construction import (

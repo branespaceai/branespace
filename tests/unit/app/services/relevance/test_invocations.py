@@ -7,8 +7,11 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from branespace.app.services.domain_records.authority import (
+from branespace.app.services.extensions.domain_records.authority import (
     ResolvedDomainRecordAuthority,
+)
+from branespace.app.services.governance.connection_context import (
+    RuntimeConnectionResolutionError,
 )
 from branespace.app.services.relevance.query import invocations as invocations_module
 from branespace.app.services.relevance.query.invocations import (
@@ -27,9 +30,6 @@ from branespace.app.services.relevance.sources.routes import (
     ActivatedRelevanceSource,
     RelevanceProviderSelection,
     resolve_relevance_route,
-)
-from branespace.app.services.runtime_connection_context import (
-    RuntimeConnectionResolutionError,
 )
 from branespace.data_layer.sqlite.relevance.projections.provider_database import (
     RelevanceProviderDatabaseUnavailable,
@@ -701,12 +701,12 @@ class RelevanceQueryInvocationTests(unittest.TestCase):
 
         with (
             patch(
-                "branespace.app.services.runtime_connection_context.queries."
+                "branespace.app.services.governance.connection_context.queries."
                 "resolve_activated_connection_type",
                 return_value=SimpleNamespace(plugin_id=_SOURCE_PLUGIN_ID),
             ),
             patch(
-                "branespace.app.services.runtime_connection_context.queries."
+                "branespace.app.services.governance.connection_context.queries."
                 "resolve_global_default_connection",
                 return_value=default,
             ),
@@ -807,12 +807,12 @@ class RelevanceQueryInvocationTests(unittest.TestCase):
         vault = SimpleNamespace(read_secret=lambda _ref: SecretValue(secret_value))
         with (
             patch(
-                "branespace.app.services.runtime_connection_context.queries."
+                "branespace.app.services.governance.connection_context.queries."
                 "resolve_activated_connection_type",
                 return_value=SimpleNamespace(plugin_id=_SOURCE_PLUGIN_ID),
             ),
             patch(
-                "branespace.app.services.runtime_connection_context.queries."
+                "branespace.app.services.governance.connection_context.queries."
                 "resolve_global_default_connection",
                 return_value=default,
             ),

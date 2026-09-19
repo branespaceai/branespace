@@ -6,7 +6,7 @@ from contextlib import closing
 from pathlib import Path
 from unittest.mock import patch
 
-from branespace.app.services.capabilities.invocation_traces import (
+from branespace.app.services.governance.capabilities.invocation_traces import (
     TRACE_RECORDED_STATE,
     invoke_capability_provider_with_trace,
     list_capability_invocation_traces,
@@ -420,7 +420,7 @@ class CapabilityInvocationTraceInspectionTests(unittest.TestCase):
             )
 
             with patch(
-                "branespace.app.services.capabilities.invocation_traces.queries."
+                "branespace.app.services.governance.capabilities.invocation_traces.queries."
                 "read_event_results_by_type_after",
                 return_value=(
                     EventReadResult(
@@ -470,7 +470,7 @@ class CapabilityInvocationTraceInspectionTests(unittest.TestCase):
 
             with (
                 patch(
-                    "branespace.app.services.capabilities.invocation_traces.queries."
+                    "branespace.app.services.governance.capabilities.invocation_traces.queries."
                     "parse_capability_invocation_trace_payload_union",
                     side_effect=RuntimeError("programming failure should not be diagnostic"),
                 ),

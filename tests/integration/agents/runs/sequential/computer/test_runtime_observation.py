@@ -14,27 +14,27 @@ from unittest.mock import patch
 
 from branespace.app.runtime.plugins.artifacts import verify_plugin_runtime_artifact_stage
 from branespace.app.runtime.plugins.snapshot_imports import RuntimeArtifactModuleLoader
-from branespace.app.services.agent_runs.sequential.callbacks.computer.execution.resource_profile import (
+from branespace.app.services.agents.runs.sequential.callbacks.computer.execution.resource_profile import (
     prepare_sequential_run_computer_resource,
 )
-from branespace.app.services.agent_runs.sequential.execution.currentness import (
+from branespace.app.services.agents.runs.sequential.execution.currentness import (
     computer as computer_module,
 )
-from branespace.app.services.agent_runs.sequential.execution.currentness.contracts import (
+from branespace.app.services.agents.runs.sequential.execution.currentness.contracts import (
     SEQUENTIAL_EXECUTION_CURRENT,
     SEQUENTIAL_EXECUTION_CURRENTNESS_DENIED,
     SEQUENTIAL_EXECUTION_CURRENTNESS_UNAVAILABLE,
 )
-from branespace.app.services.models.inference.bound_invocations import _PresealedModelInferenceChild
-from branespace.app.services.plugin_management.lifecycle.commands import disable_plugin
-from branespace.app.services.plugin_runtime import (
+from branespace.app.services.extensions.management.lifecycle.commands import disable_plugin
+from branespace.app.services.extensions.runtime import (
     load_plugin_runtime_providers,
     mount_plugin_runtime,
 )
-from branespace.app.services.plugin_runtime.loading import runtime_loading
-from branespace.app.services.plugin_runtime.mounted.mounted_currentness import (
+from branespace.app.services.extensions.runtime.loading import runtime_loading
+from branespace.app.services.extensions.runtime.mounted.mounted_currentness import (
     _MountedRuntimeNamespaceChanged,
 )
+from branespace.app.services.models.inference.bound_invocations import _PresealedModelInferenceChild
 from branespace.data_layer.sqlite.database.manager import connect_existing_database, database_path
 from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
 from branespace.kernel.domain.agents.runs.agent_run_contracts import AgentRunInitiator
@@ -279,12 +279,12 @@ def _computer_harness():
         manager = _FakeSupervisorManager()
         with (
             patch(
-                "branespace.app.services.plugin_runtime.computer.computer_mount_state."
+                "branespace.app.services.extensions.runtime.computer.computer_mount_state."
                 "ComputerProviderSupervisorManager",
                 return_value=manager,
             ),
             patch(
-                "branespace.app.services.plugin_runtime.computer.computer_mount_state."
+                "branespace.app.services.extensions.runtime.computer.computer_mount_state."
                 "resolve_local_macos_computer_host_facts",
                 return_value=_host_facts(),
             ),

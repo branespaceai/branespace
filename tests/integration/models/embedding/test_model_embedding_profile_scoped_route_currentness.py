@@ -11,8 +11,7 @@ from pathlib import Path
 from typing import Any
 from unittest.mock import patch
 
-from branespace.app.services.models.embedding import bindings
-from branespace.app.services.plugin_runtime import (
+from branespace.app.services.extensions.runtime import (
     ActivatedPluginManifestDigest,
     ModelEmbeddingProviderAuthorityDescriptor,
     ModelProviderOptionsResolverReference,
@@ -21,6 +20,7 @@ from branespace.app.services.plugin_runtime import (
     ProviderHandlerReference,
     mount_plugin_runtime,
 )
+from branespace.app.services.models.embedding import bindings
 from branespace.kernel.domain.governance.permissions import RiskClass
 from branespace.kernel.domain.models.model_embedding import MODEL_EMBED_CAPABILITY_NAME
 from branespace.kernel.services.capabilities.registry import (

@@ -6,16 +6,16 @@ from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 
-from branespace.app.services.capabilities.invocations.dtos import (
-    PreparedCapabilityProviderInvocation,
-)
-from branespace.app.services.capabilities.invocations.queries import (
-    _invoke_untyped_prepared_capability_provider,
-    invoke_provider_handler,
-)
-from branespace.app.services.plugin_runtime import (
+from branespace.app.services.extensions.runtime import (
     PluginRuntimeLoadingResult,
     ProviderHandlerReference,
+)
+from branespace.app.services.governance.capabilities.invocations.dtos import (
+    PreparedCapabilityProviderInvocation,
+)
+from branespace.app.services.governance.capabilities.invocations.queries import (
+    _invoke_untyped_prepared_capability_provider,
+    invoke_provider_handler,
 )
 from branespace.kernel.domain.capabilities.capability_invocations import (
     CapabilityInvocationRequestEnvelope,

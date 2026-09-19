@@ -8,6 +8,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from branespace.app.runtime.plugins.sources import discover_source_plugins
+from branespace.app.services.extensions.runtime import ProviderContractSidecarResult
 from branespace.app.services.models.embedding.bindings import (
     MODEL_EMBED_BINDING_SCHEMA_ID,
     MODEL_EMBED_BINDING_UNAVAILABLE_REASON,
@@ -15,7 +16,6 @@ from branespace.app.services.models.embedding.bindings import (
     resolve_model_embedding_binding,
     resolve_model_embedding_operation_binding,
 )
-from branespace.app.services.plugin_runtime import ProviderContractSidecarResult
 from branespace.kernel.domain.governance.permissions import RiskClass
 from branespace.kernel.domain.models.model_embedding import (
     MODEL_EMBED_CAPABILITY_NAME,

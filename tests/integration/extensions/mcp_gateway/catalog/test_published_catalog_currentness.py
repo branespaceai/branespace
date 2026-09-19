@@ -8,17 +8,17 @@ from pathlib import Path
 from unittest.mock import PropertyMock, patch
 from uuid import uuid4
 
-from branespace.app.services.connections.catalog import authority as authority_owner
-from branespace.app.services.connections.catalog import client_options as options_owner
-from branespace.app.services.connections.catalog.runtime_observation import (
-    _CatalogRuntimeObservation,
-)
-from branespace.app.services.connections.lifecycle import contract_resolution
-from branespace.app.services.plugin_management.lifecycle.commands import (
+from branespace.app.services.extensions.management.lifecycle.commands import (
     disable_plugin,
     enable_plugin,
 )
-from branespace.app.services.plugin_runtime import load_plugin_runtime_providers
+from branespace.app.services.extensions.runtime import load_plugin_runtime_providers
+from branespace.app.services.governance.connections.catalog import authority as authority_owner
+from branespace.app.services.governance.connections.catalog import client_options as options_owner
+from branespace.app.services.governance.connections.catalog.runtime_observation import (
+    _CatalogRuntimeObservation,
+)
+from branespace.app.services.governance.connections.lifecycle import contract_resolution
 from tests.support.connections.fixtures import last_event_sequence
 
 from . import test_catalog_caller_runtime as fixture

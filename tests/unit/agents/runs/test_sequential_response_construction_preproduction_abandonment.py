@@ -11,20 +11,20 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-from branespace.app.services.agent_runs.sequential.construction.local_cli.runtime import (
+from branespace.app.services.agents.runs.sequential.construction.local_cli.runtime import (
     fence as fence_module,
 )
-from branespace.app.services.agent_runs.sequential.construction.local_cli.runtime import (
+from branespace.app.services.agents.runs.sequential.construction.local_cli.runtime import (
     prelaunch_abandonment as abandonment,
 )
-from branespace.app.services.agent_runs.sequential.construction.local_cli.runtime.fence import (
+from branespace.app.services.agents.runs.sequential.construction.local_cli.runtime.fence import (
     _open_local_cli_sequential_response_construction_runtime_fence,
     _require_local_cli_sequential_response_construction_runtime_scope,
 )
-from branespace.app.services.agent_runs.sequential.construction.local_cli.runtime.prelaunch_abandonment import (
+from branespace.app.services.agents.runs.sequential.construction.local_cli.runtime.prelaunch_abandonment import (
     _abandon_local_cli_sequential_response_construction_preproduction,
 )
-from branespace.app.services.agent_runs.sequential.construction.production.execution import (
+from branespace.app.services.agents.runs.sequential.construction.production.execution import (
     _open_local_cli_sequential_response_construction_production_execution_owner,
 )
 from branespace.app.services.computer_executions.custody.gates import (
@@ -34,8 +34,8 @@ from branespace.app.services.computer_executions.custody.primitives import (
     ComputerExecutionProcessGateShutdownResult,
     ComputerExecutionProcessGateShutdownState,
 )
-from branespace.app.services.plugin_runtime.loading.queries import PluginRuntimeLoadingResult
-from branespace.app.services.plugin_runtime.mounted.mount import (
+from branespace.app.services.extensions.runtime.loading.queries import PluginRuntimeLoadingResult
+from branespace.app.services.extensions.runtime.mounted.mount import (
     MountedPluginRuntime,
     mount_plugin_runtime,
 )

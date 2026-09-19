@@ -6,7 +6,7 @@ from contextlib import closing
 from json import dumps
 from pathlib import Path
 
-from branespace.app.services.plugin_management.lifecycle.commands import (
+from branespace.app.services.extensions.management.lifecycle.commands import (
     activate_plugin,
     disable_plugin,
     enable_plugin,
@@ -29,7 +29,7 @@ HTTP_ORIGIN = "local.http"
 
 class PluginCommandAdmissionTests(unittest.TestCase):
     def test_plugin_command_constants_are_exported(self) -> None:
-        import branespace.app.services.plugin_management.lifecycle as plugins
+        import branespace.app.services.extensions.management.lifecycle as plugins
 
         self.assertEqual(plugins.PLUGIN_INSTALL_COMMAND, "kernel.plugins.install")
         self.assertEqual(plugins.PLUGIN_ENABLE_COMMAND, "kernel.plugins.enable")

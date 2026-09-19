@@ -24,17 +24,17 @@ from tests.support.architecture.source_references import (
 class ArchitectureBoundaryTests(unittest.TestCase):
     def test_mounted_runtime_host_identity_is_confined_to_explicit_host_custody(self) -> None:
         allowed_paths = {
-            Path("app/services/plugin_runtime/mounted/mount.py"),
+            Path("app/services/extensions/runtime/mounted/mount.py"),
             # The Memory-aware evidence leaf binds agent/model roles to one exact host.
-            Path("app/services/agent_runs/memory_aware/outer_evidence.py"),
+            Path("app/services/agents/runs/memory_aware/outer_evidence.py"),
             # The composite owner revalidates that exact host before each effect.
-            Path("app") / "services" / "agent_runs" / "memory_aware" / "execution.py",
+            Path("app/services/agents/runs/memory_aware/execution.py"),
             # Final profile preparation revalidates every lane against that host.
-            Path("app/services/agent_runs/memory_aware/profile_preparation.py"),
+            Path("app/services/agents/runs/memory_aware/profile_preparation.py"),
             # The private coordinator cross-checks the selected child against that host.
-            Path("app") / "services" / "agent_runs" / "memory_aware" / "coordinator.py",
+            Path("app/services/agents/runs/memory_aware/coordinator.py"),
             # ADR-123 confines all sequential raw host access to one private custody seam.
-            Path("app/services/agent_runs/sequential/execution/host/custody.py"),
+            Path("app/services/agents/runs/sequential/execution/host/custody.py"),
             # ADR-124 seals construction operators to one exact mounted host generation.
             Path("app/services/construction_flows/runtime_fence.py"),
             Path("app/services/memory/provider_databases/queries.py"),
@@ -48,7 +48,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             # ADR-131 binds one secret-capable account catalog read to that host.
             Path("app/services/models/provider_account_catalog/queries.py"),
             # ADR-133 compares and publishes one closed onboarding generation.
-            Path("app/services/plugin_runtime/mounted/onboarding_expansion.py"),
+            Path("app/services/extensions/runtime/mounted/onboarding_expansion.py"),
             # ADR-121 binds cutover checks to the exact reacquired mounted host.
             Path("app/services/memory/revectorizations/provider/checkpoints.py"),
             # ADR-121 validates the exact mounted host before reacquiring a context.
@@ -70,31 +70,31 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             Path("app/services/relevance/maintenance/planning.py"),
             Path("app/services/relevance/runtime/production.py"),
             # ADR-154: exact external-record provider route sealing and revalidation.
-            Path("app/services/domain_records/external_authority.py"),
+            Path("app/services/extensions/domain_records/external_authority.py"),
             # ADR-159: saved finite Profile configuration, with live mounted custody.
-            Path("app/services/sequential_agent_run_composition_presets/function_tools.py"),
-            Path("app/services/sequential_agent_run_composition_presets/function_tool_choices.py"),
-            Path("app/services/agent_tools/preparation/model.py"),
-            Path("app/services/agent_tools/preparation/profile.py"),
-            Path("app/services/agent_tools/preparation/options.py"),
-            Path("app/services/agent_tools/preparation/agent.py"),
+            Path("app/services/agents/sequential_presets/function_tools.py"),
+            Path("app/services/agents/sequential_presets/function_tool_choices.py"),
+            Path("app/services/agents/tools/preparation/model.py"),
+            Path("app/services/agents/tools/preparation/profile.py"),
+            Path("app/services/agents/tools/preparation/options.py"),
+            Path("app/services/agents/tools/preparation/agent.py"),
             # ADR-148/159: exact native tool binding, options and invocation authority.
-            Path("app/services/agent_tools/native/bound_invocations.py"),
-            Path("app/services/agent_tools/native/provider_options.py"),
+            Path("app/services/agents/tools/native/bound_invocations.py"),
+            Path("app/services/agents/tools/native/provider_options.py"),
             # ADR-160: current OAuth provider/package/authorization joins before effects.
-            Path("app/services/authorizations/lifecycle/readiness.py"),
-            Path("app/services/authorizations/registration/setup.py"),
-            Path("app/services/authorizations/lifecycle/refresh.py"),
-            Path("app/services/authorizations/registration/selections.py"),
-            Path("app/services/authorizations/ceremony/discovery.py"),
-            Path("app/services/authorizations/registration/clients.py"),
+            Path("app/services/governance/authorizations/lifecycle/readiness.py"),
+            Path("app/services/governance/authorizations/registration/setup.py"),
+            Path("app/services/governance/authorizations/lifecycle/refresh.py"),
+            Path("app/services/governance/authorizations/registration/selections.py"),
+            Path("app/services/governance/authorizations/ceremony/discovery.py"),
+            Path("app/services/governance/authorizations/registration/clients.py"),
             # ADR-159/160: command-local MCP catalog and authorization observations.
-            Path("app/services/connections/catalog/authority.py"),
-            Path("app/services/connections/catalog/client_options.py"),
-            Path("app/services/connections/catalog/runtime_observation.py"),
-            Path("app/services/connections/catalog/sources.py"),
+            Path("app/services/governance/connections/catalog/authority.py"),
+            Path("app/services/governance/connections/catalog/client_options.py"),
+            Path("app/services/governance/connections/catalog/runtime_observation.py"),
+            Path("app/services/governance/connections/catalog/sources.py"),
             # ADR-016/118, amended by ADR-159: exact mounted generation invalidation.
-            Path("app/services/plugin_runtime/mounted/mounted_currentness.py"),
+            Path("app/services/extensions/runtime/mounted/mounted_currentness.py"),
         }
         offenders = []
 
@@ -244,7 +244,7 @@ class MountedComputerResourcesArchitectureTests(unittest.TestCase):
                 self.assertNotIn(forbidden, source)
 
     def test_computer_mount_uses_only_the_exact_facet_and_host_scope(self) -> None:
-        mount_path = PACKAGE_ROOT / "app/services/plugin_runtime/computer/computer_mounts.py"
+        mount_path = PACKAGE_ROOT / "app/services/extensions/runtime/computer/computer_mounts.py"
         mount_paths = (
             mount_path,
             mount_path.with_name("computer_mount_state.py"),
@@ -255,11 +255,11 @@ class MountedComputerResourcesArchitectureTests(unittest.TestCase):
             "branespace.app.runtime.computer.host",
             "branespace.app.runtime.computer.supervisor",
             "branespace.app.runtime.computer.close_evidence",
-            "branespace.app.services.plugin_runtime.computer.computer_challenge_preparation_handoff",
-            "branespace.app.services.plugin_runtime.facets.computer_facets",
-            "branespace.app.services.plugin_runtime.computer.computer_mount_state",
-            "branespace.app.services.plugin_runtime.computer.computer_stop_evidence",
-            "branespace.app.services.plugin_runtime.mounted.scopes",
+            "branespace.app.services.extensions.runtime.computer.computer_challenge_preparation_handoff",
+            "branespace.app.services.extensions.runtime.facets.computer_facets",
+            "branespace.app.services.extensions.runtime.computer.computer_mount_state",
+            "branespace.app.services.extensions.runtime.computer.computer_stop_evidence",
+            "branespace.app.services.extensions.runtime.mounted.scopes",
             "branespace.kernel.domain.computer.resources.computer_resources",
             "branespace.kernel.domain.computer.resources.execution_bindings",
             "branespace.kernel.domain.computer.resources.execution_limits_policies",
@@ -321,7 +321,7 @@ class MountedComputerResourcesArchitectureTests(unittest.TestCase):
     ) -> None:
         allowed_paths = {
             Path("app/runtime/computer/host.py"),
-            Path("app/services/plugin_runtime/computer/computer_mount_state.py"),
+            Path("app/services/extensions/runtime/computer/computer_mount_state.py"),
         }
         offenders = []
         for path in (PACKAGE_ROOT / "app").rglob("*.py"):
@@ -334,9 +334,9 @@ class MountedComputerResourcesArchitectureTests(unittest.TestCase):
         self.assertEqual(offenders, [])
 
     def test_computer_facet_and_mount_capsule_are_not_package_root_exports(self) -> None:
-        package_source = (
-            PACKAGE_ROOT / "app" / "services" / "plugin_runtime" / "__init__.py"
-        ).read_text(encoding="utf-8")
+        package_source = (PACKAGE_ROOT / "app/services/extensions/runtime/__init__.py").read_text(
+            encoding="utf-8"
+        )
         runtime_package_source = (PACKAGE_ROOT / "app" / "runtime" / "__init__.py").read_text(
             encoding="utf-8"
         )

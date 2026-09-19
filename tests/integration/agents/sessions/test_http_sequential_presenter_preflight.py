@@ -7,7 +7,7 @@ from pathlib import Path
 from fastapi.testclient import TestClient
 
 from branespace.app.server.features.agents.agent_sessions import AppAgentSessionEndpoint
-from branespace.app.services.sequential_agent_run_composition_presets import (
+from branespace.app.services.agents.sequential_presets import (
     create_sequential_agent_run_composition_preset_v5,
 )
 from tests.integration.agents.sessions.test_agent_sessions import (

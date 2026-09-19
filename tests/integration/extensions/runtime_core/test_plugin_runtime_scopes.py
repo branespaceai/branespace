@@ -6,13 +6,13 @@ from pathlib import Path
 from threading import Barrier, Event, Thread
 from unittest.mock import patch
 
-from branespace.app.services.plugin_runtime import (
+from branespace.app.services.extensions.runtime import (
     PLUGIN_RUNTIME_OPERATION_SCOPE_UNAVAILABLE_REASON,
     PluginRuntimeLoadingResult,
     PluginRuntimeOperationScopeUnavailable,
     mount_plugin_runtime,
 )
-from branespace.app.services.plugin_runtime.computer import computer_mount_state
+from branespace.app.services.extensions.runtime.computer import computer_mount_state
 from branespace.kernel.services.capabilities.registry import ActiveCapabilityRegistry
 
 

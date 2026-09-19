@@ -7,6 +7,10 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
+from branespace.app.services.extensions.runtime import (
+    PluginRuntimeLoadingResult,
+    mount_plugin_runtime,
+)
 from branespace.app.services.memory.management import (
     MemoryManagerOutcomeUnknown,
     MemoryManagerService,
@@ -20,10 +24,6 @@ from branespace.app.services.memory.provider_databases.dtos import (
     MemoryProviderDatabaseSessionMode,
     MemoryProviderDatabaseSessionOutcome,
     MemoryProviderDatabaseSessionSnapshot,
-)
-from branespace.app.services.plugin_runtime import (
-    PluginRuntimeLoadingResult,
-    mount_plugin_runtime,
 )
 from branespace.kernel.domain.memory.memory_management import (
     MemoryItemForgetRequest,

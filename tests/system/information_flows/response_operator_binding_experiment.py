@@ -13,7 +13,7 @@ from branespace.app.runtime.plugins.artifacts import (
     stage_plugin_runtime_artifacts,
 )
 from branespace.app.runtime.plugins.sources import discover_source_plugins
-from branespace.app.services.plugin_runtime import (
+from branespace.app.services.extensions.runtime import (
     load_plugin_runtime_providers,
     mount_plugin_runtime,
 )

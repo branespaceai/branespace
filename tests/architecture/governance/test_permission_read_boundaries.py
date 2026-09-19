@@ -35,14 +35,14 @@ class ArchitectureBoundaryTests(unittest.TestCase):
     def test_permission_grant_audit_query_is_read_only_and_transport_neutral(
         self,
     ) -> None:
-        audit_path = PACKAGE_ROOT / "app" / "services" / "permissions" / "audit_queries.py"
+        audit_path = PACKAGE_ROOT / "app/services/governance/permissions/audit_queries.py"
         forbidden_import_roots = (
             "branespace.app.server",
             "branespace.app.cli",
             "branespace.surfaces",
-            "branespace.app.services.permissions.commands",
-            "branespace.app.services.plugin_runtime",
-            "branespace.app.services.capabilities.invocations",
+            "branespace.app.services.governance.permissions.commands",
+            "branespace.app.services.extensions.runtime",
+            "branespace.app.services.governance.capabilities.invocations",
             "branespace.data_layer.sqlite.governance.permissions",
             "branespace.data_layer.sqlite.extensions.plugins",
             "branespace.data_layer.sqlite.governance.command_idempotency",
@@ -222,8 +222,8 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         self,
     ) -> None:
         query_paths = (
-            PACKAGE_ROOT / "app/services/capabilities/admissions/queries.py",
-            PACKAGE_ROOT / "app" / "services" / "permissions" / "decision_queries.py",
+            PACKAGE_ROOT / "app/services/governance/capabilities/admissions/queries.py",
+            PACKAGE_ROOT / "app/services/governance/permissions/decision_queries.py",
         )
 
         for query_path in query_paths:
@@ -235,17 +235,17 @@ class ArchitectureBoundaryTests(unittest.TestCase):
     def test_permission_promptability_query_is_read_only_and_transport_neutral(
         self,
     ) -> None:
-        query_path = PACKAGE_ROOT / "app" / "services" / "permissions" / "promptability_queries.py"
+        query_path = PACKAGE_ROOT / "app/services/governance/permissions/promptability_queries.py"
         forbidden_import_roots = (
             "branespace.app.server",
             "branespace.app.cli",
             "branespace.surfaces",
-            "branespace.app.services.permissions.commands",
-            "branespace.app.services.capabilities.invocations",
-            "branespace.app.services.local_access.http_capability_invocations",
-            "branespace.app.services.local_access.command_idempotency",
-            "branespace.app.services.capabilities.invocation_envelopes",
-            "branespace.app.services.capabilities.invocation_traces",
+            "branespace.app.services.governance.permissions.commands",
+            "branespace.app.services.governance.capabilities.invocations",
+            "branespace.app.services.governance.local_access.http_capability_invocations",
+            "branespace.app.services.governance.local_access.command_idempotency",
+            "branespace.app.services.governance.capabilities.invocation_envelopes",
+            "branespace.app.services.governance.capabilities.invocation_traces",
             "branespace.kernel.services.permissions.grants",
             "branespace.data_layer.sqlite.governance.command_idempotency",
             "branespace.data_layer.sqlite.substrate.events",

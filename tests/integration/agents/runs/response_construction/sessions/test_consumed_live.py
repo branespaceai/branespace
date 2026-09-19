@@ -8,23 +8,23 @@ from pathlib import Path
 from threading import RLock, Thread
 from unittest.mock import patch
 
-from branespace.app.services.agent_runs.sequential.construction.initial.challenge import (
+from branespace.app.services.agents.runs.sequential.construction.initial.challenge import (
     PreparedLocalCliSequentialResponseConstructionRun,
     _mint_prepared_local_cli_sequential_response_construction_run,
 )
-from branespace.app.services.agent_runs.sequential.construction.initial.memory_owner import (
+from branespace.app.services.agents.runs.sequential.construction.initial.memory_owner import (
     SequentialResponseConstructionBoundMemoryRunCustody,
 )
-from branespace.app.services.agent_runs.sequential.construction.production.launch_owner import (
+from branespace.app.services.agents.runs.sequential.construction.production.launch_owner import (
     _open_sequential_response_construction_production_launch_owner,
 )
-from branespace.app.services.agent_runs.sequential.construction.session import (
+from branespace.app.services.agents.runs.sequential.construction.session import (
     consumed_live as consumed_live_module,
 )
-from branespace.app.services.agent_runs.sequential.construction.session import (
+from branespace.app.services.agents.runs.sequential.construction.session import (
     initialization as session_service,
 )
-from branespace.app.services.agent_runs.sequential.construction.session.consumed_live import (
+from branespace.app.services.agents.runs.sequential.construction.session.consumed_live import (
     SequentialRunResponseConstructionConsumedLiveCustody,
     _SequentialRunResponseConstructionConsumedLiveIdentityFacts,
     _SequentialRunResponseConstructionOperationFacts,
@@ -541,7 +541,7 @@ class SequentialResponseConstructionConsumedLiveSecurityTests(unittest.TestCase)
             self.assertIsNot(type(current), SequentialRunResponseConstructionPrepareResult)
             self.assertIsNot(type(current), SequentialRunChallengeToken)
             if type(current).__module__ != (
-                "branespace.app.services.agent_runs.sequential.construction.session.consumed_live"
+                "branespace.app.services.agents.runs.sequential.construction.session.consumed_live"
             ):
                 continue
             for name in getattr(type(current), "__slots__", ()):

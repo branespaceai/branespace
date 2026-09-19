@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any
 from unittest import mock
 
-from branespace.app.services.plugin_management.lifecycle.commands import (
+from branespace.app.services.extensions.management.lifecycle.commands import (
     activate_plugin,
     disable_plugin,
     enable_plugin,

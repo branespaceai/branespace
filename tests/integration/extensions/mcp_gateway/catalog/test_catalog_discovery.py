@@ -11,16 +11,16 @@ from pathlib import Path
 from threading import Thread
 from unittest.mock import patch
 
-from branespace.app.services.connections import create_connection, update_connection
-from branespace.app.services.connections.catalog.authority import RemoteCatalogAuthority
-from branespace.app.services.connections.catalog.context import (
+from branespace.app.services.extensions.runtime import mount_plugin_runtime
+from branespace.app.services.governance.connections import create_connection, update_connection
+from branespace.app.services.governance.connections.catalog.authority import RemoteCatalogAuthority
+from branespace.app.services.governance.connections.catalog.context import (
     RemoteCatalogContextUnavailable,
 )
-from branespace.app.services.connections.catalog.discovery import (
+from branespace.app.services.governance.connections.catalog.discovery import (
     RemoteCatalogDiscovery,
     RemoteCatalogDiscoveryUnavailable,
 )
-from branespace.app.services.plugin_runtime import mount_plugin_runtime
 from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
 from tests.support.connections.fixtures import last_event_sequence
 from tests.support.extensions.mcp_gateway import (

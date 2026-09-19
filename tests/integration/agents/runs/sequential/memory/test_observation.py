@@ -7,7 +7,7 @@ from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
 
-from branespace.app.services.agent_runs.sequential.memory.execution.observation import (
+from branespace.app.services.agents.runs.sequential.memory.execution.observation import (
     SEQUENTIAL_AGENT_EVENT_SOURCE,
     SEQUENTIAL_OBSERVATION_CLAIM_EVENT_TYPE,
     SEQUENTIAL_OBSERVATION_TERMINAL_EVENT_TYPE,
@@ -19,7 +19,7 @@ from branespace.app.services.agent_runs.sequential.memory.execution.observation 
     _observation_claim_payload,
     _SequentialMemoryObservationClaimRevalidator,
 )
-from branespace.app.services.agent_runs.sequential.memory.execution.observation_adapter import (
+from branespace.app.services.agents.runs.sequential.memory.execution.observation_adapter import (
     SequentialADR121MemoryObserveOwner,
     SequentialSQLiteMemoryObservationLedger,
     _observe_lane_state,

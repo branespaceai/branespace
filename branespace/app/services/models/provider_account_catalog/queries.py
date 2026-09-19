@@ -6,16 +6,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from branespace.app.services.capabilities.invocations.results import (
-    provider_payload_contains_revealed_secret,
-)
-from branespace.app.services.models.provider_options.queries import (
-    _exact_activation,
-    _exact_model_authority,
-    _require_identifier,
-    _validated_provider_sidecars,
-)
-from branespace.app.services.plugin_runtime import (
+from branespace.app.services.extensions.runtime import (
     ActivatedPluginManifestDigest,
     ModelEmbeddingProviderAuthorityDescriptor,
     ModelInferenceProviderAuthorityDescriptor,
@@ -26,8 +17,17 @@ from branespace.app.services.plugin_runtime import (
     ProviderHandlerReference,
     runtime_admission_unavailable_reason,
 )
-from branespace.app.services.runtime_connection_context import (
+from branespace.app.services.governance.capabilities.invocations.results import (
+    provider_payload_contains_revealed_secret,
+)
+from branespace.app.services.governance.connection_context import (
     ProviderAccountCatalogContext,
+)
+from branespace.app.services.models.provider_options.queries import (
+    _exact_activation,
+    _exact_model_authority,
+    _require_identifier,
+    _validated_provider_sidecars,
 )
 from branespace.bootstrap.adapters.secrets.registry import default_secret_vault_registry
 from branespace.bootstrap.home.paths import resolve_home

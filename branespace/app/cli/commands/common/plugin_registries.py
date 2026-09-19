@@ -8,11 +8,11 @@ from typing import Any
 
 from branespace.app.cli.commands.common.administration import parse_positive_cli_int
 from branespace.app.cli.presenters.rendering_values import format_cli_value, yes_no
-from branespace.app.services.plugin_registry.contracts import (
+from branespace.app.services.extensions.registry.contracts import (
     REGISTRY_CATALOG_DEFAULT_PAGE_SIZE,
     REGISTRY_CATALOG_MAX_PAGE_SIZE,
 )
-from branespace.app.services.plugin_registry_sources import (
+from branespace.app.services.extensions.registry_sources import (
     PluginRegistrySourceCommandError,
     PluginRegistrySourceCommandOutcomeUnknown,
     PluginRegistrySourceQueryError,
@@ -25,7 +25,7 @@ from branespace.app.services.plugin_registry_sources import (
     probe_plugin_registry_source,
     replace_plugin_registry_source,
 )
-from branespace.app.services.plugin_registry_sources.dtos import (
+from branespace.app.services.extensions.registry_sources.dtos import (
     PluginRegistryCatalogItemResult,
     PluginRegistryCatalogPageResult,
     PluginRegistryProbeResult,

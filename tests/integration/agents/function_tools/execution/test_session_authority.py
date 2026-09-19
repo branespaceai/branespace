@@ -12,10 +12,10 @@ from dataclasses import replace
 from datetime import timedelta
 from unittest.mock import patch
 
-from branespace.app.services.agent_runs.sequential.callbacks.model.contracts import (
+from branespace.app.services.agents.runs.sequential.callbacks.model.contracts import (
     SequentialAgentModelCallbackUnavailable,
 )
-from branespace.app.services.agent_runs.sequential.preparation.session.fixture_initialization import (
+from branespace.app.services.agents.runs.sequential.preparation.session.fixture_initialization import (
     _initialize_sequential_agent_session_for_test_fixture,
 )
 from branespace.data_layer.sqlite.agents.delegations.store import (

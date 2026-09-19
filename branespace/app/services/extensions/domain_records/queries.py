@@ -1,0 +1,858 @@
+from __future__ import annotations
+
+import base64
+import json
+from collections.abc import Iterable, Mapping
+from pathlib import Path
+from typing import Any
+
+from branespace.app.services.extensions.domain_records.catalog import (
+    ActivatedDomainRecordType,
+    DomainRecordCatalogUnavailable,
+    list_activated_domain_record_types,
+    resolve_activated_domain_record_type,
+)
+from branespace.app.services.extensions.domain_records.dtos import (
+    DomainRecordDisplayResult,
+    DomainRecordPageResult,
+    DomainRecordReadResult,
+    DomainRecordRelevanceSource,
+    DomainRecordSemanticRow,
+    DomainRecordSemanticSnapshot,
+)
+from branespace.bootstrap.adapters.object_store.local.store import LocalObjectStore
+from branespace.data_layer.sqlite.database.manager import (
+    DATABASE_OPERATION_ERRORS,
+    DatabaseConnection,
+    connect_readonly_database,
+    database_path,
+)
+from branespace.data_layer.sqlite.extensions.domain_records.store import (
+    DomainRecordCurrentRow,
+    DomainRecordLifecycleState,
+    DomainRecordProjectionConflict,
+    SQLiteDomainRecordProjectionStore,
+)
+from branespace.data_layer.sqlite.serialization.json_codec import (
+    JsonCodecError,
+    decode_json,
+    encode_canonical_json,
+)
+from branespace.data_layer.sqlite.substrate.branes.store import SQLiteBraneStore
+from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
+from branespace.data_layer.sqlite.substrate.relations.store import SQLiteRelationStore
+from branespace.kernel.domain.extensions.domain_records import (
+    DomainRecordTypeDeclaration,
+    DomainRecordValidationError,
+    project_domain_record_text,
+    validate_domain_record_action_id,
+    validate_domain_record_uuid,
+)
+from branespace.kernel.domain.substrate.branes import (
+    BraneValidationError,
+    RelationParticipant,
+    RelationTargetType,
+)
+from branespace.kernel.domain.substrate.events import Event
+from branespace.kernel.domain.substrate.objects import (
+    ObjectId,
+    ObjectNotFoundError,
+    ObjectStoreIntegrityError,
+)
+
+MAX_DOMAIN_RECORD_PAGE_ITEMS = 50
+MAX_DOMAIN_RECORD_CURSOR_BYTES = 1_024
+
+
+class DomainRecordQueryRejected(ValueError):
+    pass
+
+
+class DomainRecordQueryUnavailable(RuntimeError):
+    pass
+
+
+def list_domain_record_types(
+    *,
+    app_home: Path,
+    plugin_source_roots: Iterable[Path],
+) -> tuple[ActivatedDomainRecordType, ...]:
+    return list_activated_domain_record_types(
+        app_home=app_home,
+        plugin_source_roots=plugin_source_roots,
+    )
+
+
+def read_domain_record(
+    *,
+    app_home: Path,
+    plugin_source_roots: Iterable[Path],
+    declaring_plugin_id: str,
+    record_type_id: str,
+    declaration_digest: str,
+    record_id: str,
+) -> DomainRecordReadResult | None:
+    source_roots = tuple(plugin_source_roots)
+    activated = resolve_activated_domain_record_type(
+        app_home=app_home,
+        plugin_source_roots=source_roots,
+        declaring_plugin_id=declaring_plugin_id,
+        record_type_id=record_type_id,
+        declaration_digest=declaration_digest,
+    )
+    reference_target_types = _reference_target_brane_types(
+        app_home=app_home,
+        plugin_source_roots=source_roots,
+        activated=activated,
+    )
+    validate_domain_record_uuid("record_id", record_id)
+    connection = connect_readonly_database(database_path(app_home))
+    exact_document: Mapping[str, Any] | None = None
+    try:
+        store = SQLiteDomainRecordProjectionStore(connection)
+        row = store.get(
+            declaring_plugin_id=declaring_plugin_id,
+            record_type_id=record_type_id,
+            record_id=record_id,
+        )
+        corpus_revision, _ = store.corpus_revision()
+        if row is not None:
+            _require_row_matches_declaration(row, activated)
+            exact_document = _read_exact_document(
+                app_home,
+                row=row,
+                activated=activated,
+            )
+            _require_graph_matches_declaration(
+                connection,
+                row=row,
+                activated=activated,
+                document=exact_document,
+                reference_target_types=reference_target_types,
+            )
+    finally:
+        connection.close()
+    if row is None:
+        return None
+    if exact_document is None:
+        raise DomainRecordQueryUnavailable(
+            "The domain-record content could not be proven current and valid."
+        )
+    document = exact_document if row.lifecycle_state is DomainRecordLifecycleState.ACTIVE else None
+    return DomainRecordReadResult(
+        record=_display_result(row),
+        version_brane_id=row.current_version_brane_id,
+        document=document,
+        corpus_revision=corpus_revision,
+    )
+
+
+def read_domain_record_relevance_source(
+    *,
+    app_home: Path,
+    plugin_source_roots: Iterable[Path],
+    declaring_plugin_id: str,
+    record_type_id: str,
+    declaration_digest: str,
+    record_id: str,
+) -> DomainRecordRelevanceSource | None:
+    """Read the exact current canonical version for projection maintenance.
+
+    This is deliberately separate from ``read_domain_record`` because
+    projection maintenance needs one flat DTO containing the exact durable
+    version plus its materialization and event-currentness inputs.
+    """
+
+    source_roots = tuple(plugin_source_roots)
+    activated = resolve_activated_domain_record_type(
+        app_home=app_home,
+        plugin_source_roots=source_roots,
+        declaring_plugin_id=declaring_plugin_id,
+        record_type_id=record_type_id,
+        declaration_digest=declaration_digest,
+    )
+    reference_target_types = _reference_target_brane_types(
+        app_home=app_home,
+        plugin_source_roots=source_roots,
+        activated=activated,
+    )
+    validate_domain_record_uuid("record_id", record_id)
+    connection = connect_readonly_database(database_path(app_home))
+    exact_document: Mapping[str, Any] | None = None
+    try:
+        store = SQLiteDomainRecordProjectionStore(connection)
+        row = store.get(
+            declaring_plugin_id=declaring_plugin_id,
+            record_type_id=record_type_id,
+            record_id=record_id,
+        )
+        corpus_revision, _ = store.corpus_revision()
+        if row is not None:
+            _require_row_matches_declaration(row, activated)
+            exact_document = _read_exact_document(
+                app_home,
+                row=row,
+                activated=activated,
+            )
+            _require_graph_matches_declaration(
+                connection,
+                row=row,
+                activated=activated,
+                document=exact_document,
+                reference_target_types=reference_target_types,
+            )
+    finally:
+        connection.close()
+    if row is None:
+        return None
+    if exact_document is None:
+        raise DomainRecordQueryUnavailable(
+            "The domain-record content could not be proven current and valid."
+        )
+    document = exact_document if row.lifecycle_state is DomainRecordLifecycleState.ACTIVE else None
+    return DomainRecordRelevanceSource(
+        declaring_plugin_id=row.declaring_plugin_id,
+        record_type_id=row.record_type_id,
+        declaration_digest=row.declaration_digest,
+        record_id=row.record_id,
+        revision=row.revision,
+        current_version_brane_id=row.current_version_brane_id,
+        lifecycle_state=row.lifecycle_state.value,
+        document=document,
+        corpus_revision=corpus_revision,
+        changed_event_sequence=row.changed_event_sequence,
+    )
+
+
+def query_domain_records(
+    *,
+    app_home: Path,
+    plugin_source_roots: Iterable[Path],
+    declaring_plugin_id: str,
+    record_type_id: str,
+    declaration_digest: str,
+    limit: int,
+    cursor: str | None,
+) -> DomainRecordPageResult:
+    if type(limit) is not int or not 1 <= limit <= MAX_DOMAIN_RECORD_PAGE_ITEMS:
+        raise DomainRecordQueryRejected("limit must be between one and fifty.")
+    source_roots = tuple(plugin_source_roots)
+    activated = resolve_activated_domain_record_type(
+        app_home=app_home,
+        plugin_source_roots=source_roots,
+        declaring_plugin_id=declaring_plugin_id,
+        record_type_id=record_type_id,
+        declaration_digest=declaration_digest,
+    )
+    reference_target_types = _reference_target_brane_types(
+        app_home=app_home,
+        plugin_source_roots=source_roots,
+        activated=activated,
+    )
+    after_sequence, after_record_id = _decode_cursor(
+        cursor,
+        declaring_plugin_id=declaring_plugin_id,
+        record_type_id=record_type_id,
+        declaration_digest=declaration_digest,
+    )
+    connection = connect_readonly_database(database_path(app_home))
+    try:
+        store = SQLiteDomainRecordProjectionStore(connection)
+        rows = store.list_page(
+            declaring_plugin_id=declaring_plugin_id,
+            record_type_id=record_type_id,
+            declaration_digest=declaration_digest,
+            limit=limit + 1,
+            after_changed_event_sequence=after_sequence,
+            after_record_id=after_record_id,
+        )
+        corpus_revision, _ = store.corpus_revision()
+        for row in rows:
+            _require_row_matches_declaration(row, activated)
+            document = _read_exact_document(app_home, row=row, activated=activated)
+            _require_graph_matches_declaration(
+                connection,
+                row=row,
+                activated=activated,
+                document=document,
+                reference_target_types=reference_target_types,
+            )
+    finally:
+        connection.close()
+    visible = rows[:limit]
+    next_cursor = None
+    if len(rows) > limit:
+        last = visible[-1]
+        next_cursor = _encode_cursor(
+            declaring_plugin_id=declaring_plugin_id,
+            record_type_id=record_type_id,
+            declaration_digest=declaration_digest,
+            changed_event_sequence=last.changed_event_sequence,
+            record_id=last.record_id,
+        )
+    return DomainRecordPageResult(
+        declaring_plugin_id=declaring_plugin_id,
+        record_type_id=record_type_id,
+        declaration_digest=declaration_digest,
+        corpus_revision=corpus_revision,
+        records=tuple(_display_result(row) for row in visible),
+        next_cursor=next_cursor,
+    )
+
+
+def read_domain_record_semantic_snapshot(
+    *,
+    app_home: Path,
+    plugin_source_roots: Iterable[Path],
+    limit: int = 257,
+) -> DomainRecordSemanticSnapshot:
+    try:
+        activated = list_activated_domain_record_types(
+            app_home=app_home,
+            plugin_source_roots=plugin_source_roots,
+        )
+        active_by_key = {
+            (item.declaring_plugin_id, item.declaration.record_type_id): item for item in activated
+        }
+        connection = connect_readonly_database(database_path(app_home))
+        try:
+            store = SQLiteDomainRecordProjectionStore(connection)
+            rows = store.list_semantic_snapshot(limit=limit)
+            corpus_revision, latest_event_sequence = store.corpus_revision()
+            verified_rows: list[tuple[DomainRecordCurrentRow, ActivatedDomainRecordType]] = []
+            for row in rows:
+                declaration = active_by_key.get((row.declaring_plugin_id, row.record_type_id))
+                if declaration is None or (
+                    row.declaration_digest != declaration.declaration_digest
+                ):
+                    continue
+                _require_row_matches_declaration(row, declaration)
+                document = _read_exact_document(
+                    app_home,
+                    row=row,
+                    activated=declaration,
+                )
+                _require_graph_matches_declaration(
+                    connection,
+                    row=row,
+                    activated=declaration,
+                    document=document,
+                    reference_target_types=_reference_target_brane_types_from_catalog(
+                        activated=declaration,
+                        active_by_key=active_by_key,
+                    ),
+                )
+                verified_rows.append((row, declaration))
+        finally:
+            connection.close()
+        projected: list[DomainRecordSemanticRow] = []
+        for row, _declaration in verified_rows:
+            projected.append(
+                DomainRecordSemanticRow(
+                    declaring_plugin_id=row.declaring_plugin_id,
+                    record_type_id=row.record_type_id,
+                    declaration_digest=row.declaration_digest,
+                    record_id=row.record_id,
+                    revision=row.revision,
+                    current_version_brane_id=row.current_version_brane_id,
+                    content_object_id=row.content_object_id,
+                    label=row.label,
+                    summary=row.summary,
+                    semantic_text=row.semantic_text,
+                    created_event_sequence=row.created_event_sequence,
+                    changed_event_sequence=row.changed_event_sequence,
+                    changed_at=row.changed_event_at,
+                )
+            )
+    except DomainRecordQueryUnavailable:
+        raise
+    except (
+        DomainRecordCatalogUnavailable,
+        DomainRecordValidationError,
+        DomainRecordProjectionConflict,
+        *DATABASE_OPERATION_ERRORS,
+    ) as exc:
+        raise DomainRecordQueryUnavailable(
+            "The domain-record semantic snapshot is unavailable."
+        ) from exc
+    return DomainRecordSemanticSnapshot(
+        corpus_revision=corpus_revision,
+        latest_event_sequence=latest_event_sequence,
+        rows=tuple(projected),
+    )
+
+
+def _display_result(row: DomainRecordCurrentRow) -> DomainRecordDisplayResult:
+    return DomainRecordDisplayResult(
+        declaring_plugin_id=row.declaring_plugin_id,
+        record_type_id=row.record_type_id,
+        declaration_digest=row.declaration_digest,
+        record_id=row.record_id,
+        revision=row.revision,
+        lifecycle_state=row.lifecycle_state.value,
+        label=row.label,
+        summary=row.summary,
+        created_event_sequence=row.created_event_sequence,
+        created_at=row.created_event_at,
+        changed_event_sequence=row.changed_event_sequence,
+        changed_at=row.changed_event_at,
+    )
+
+
+def _require_row_matches_declaration(
+    row: DomainRecordCurrentRow,
+    activated: ActivatedDomainRecordType,
+) -> None:
+    declaration = activated.declaration
+    if (
+        row.declaring_plugin_id != activated.declaring_plugin_id
+        or row.record_type_id != declaration.record_type_id
+        or row.declaration_digest != activated.declaration_digest
+        or row.stable_brane_type != declaration.stable_brane_type
+        or row.version_brane_type != declaration.version_brane_type
+    ):
+        raise DomainRecordQueryUnavailable(
+            "The domain-record projection does not match its activated declaration."
+        )
+
+
+def _require_graph_matches_declaration(
+    connection: DatabaseConnection,
+    *,
+    row: DomainRecordCurrentRow,
+    activated: ActivatedDomainRecordType,
+    document: Mapping[str, Any],
+    reference_target_types: Mapping[str, str],
+) -> None:
+    declaration = activated.declaration
+    try:
+        branes = SQLiteBraneStore(connection)
+        stable = branes.get_brane(row.record_id)
+        version = branes.get_brane(row.current_version_brane_id)
+        relations = SQLiteRelationStore(connection)
+        version_relation = relations.find_relation_by_type_and_participants(
+            relation_type=declaration.has_version_relation_type,
+            participants=(
+                RelationParticipant(
+                    role="record",
+                    target_type=RelationTargetType.BRANE,
+                    target_id=row.record_id,
+                    position=1,
+                ),
+                RelationParticipant(
+                    role="version",
+                    target_type=RelationTargetType.BRANE,
+                    target_id=row.current_version_brane_id,
+                    position=2,
+                ),
+            ),
+        )
+        content_relation = relations.find_relation_by_type_and_participants(
+            relation_type=declaration.version_content_relation_type,
+            participants=(
+                RelationParticipant(
+                    role="version",
+                    target_type=RelationTargetType.BRANE,
+                    target_id=row.current_version_brane_id,
+                    position=1,
+                ),
+                RelationParticipant(
+                    role="content",
+                    target_type=RelationTargetType.OBJECT,
+                    target_id=row.content_object_id,
+                    position=2,
+                ),
+            ),
+        )
+        events = SQLiteEventStore(connection)
+        created_event = events.get_event(row.created_event_id)
+        changed_event = events.get_event(row.changed_event_id)
+    except (BraneValidationError, ValueError, *DATABASE_OPERATION_ERRORS) as exc:
+        raise DomainRecordQueryUnavailable(
+            "The domain-record graph cannot be proven current and valid."
+        ) from exc
+    if (
+        stable is None
+        or stable.brane_type != declaration.stable_brane_type
+        or version is None
+        or version.brane_type != declaration.version_brane_type
+        or version_relation is None
+        or content_relation is None
+        or created_event is None
+        or changed_event is None
+    ):
+        raise DomainRecordQueryUnavailable(
+            "The domain-record graph does not match its activated declaration."
+        )
+    created_version_id, created_content_object_id = _require_lifecycle_event(
+        created_event,
+        expected_event_type=declaration.created_event_type,
+        expected_event_sequence=row.created_event_sequence,
+        expected_event_at=row.created_event_at,
+        expected_revision=1,
+        row=row,
+        activated=activated,
+    )
+    expected_changed_event_type = (
+        declaration.tombstoned_event_type
+        if row.lifecycle_state is DomainRecordLifecycleState.TOMBSTONED
+        else (
+            declaration.created_event_type if row.revision == 1 else declaration.replaced_event_type
+        )
+    )
+    changed_version_id, changed_content_object_id = _require_lifecycle_event(
+        changed_event,
+        expected_event_type=expected_changed_event_type,
+        expected_event_sequence=row.changed_event_sequence,
+        expected_event_at=row.changed_event_at,
+        expected_revision=row.revision,
+        row=row,
+        activated=activated,
+    )
+    if (
+        changed_version_id != row.current_version_brane_id
+        or changed_content_object_id != row.content_object_id
+    ):
+        raise DomainRecordQueryUnavailable(
+            "The domain-record changed fact does not match its current projection."
+        )
+    if (
+        created_version_id == row.current_version_brane_id
+        and created_content_object_id != row.content_object_id
+    ):
+        raise DomainRecordQueryUnavailable(
+            "The domain-record created fact does not match its version graph."
+        )
+    _require_version_graph(
+        branes=branes,
+        relations=relations,
+        declaration=declaration,
+        record_id=row.record_id,
+        version_id=created_version_id,
+        content_object_id=created_content_object_id,
+    )
+    _require_reference_graph(
+        branes=branes,
+        relations=relations,
+        declaration=declaration,
+        version_id=row.current_version_brane_id,
+        document=document,
+        reference_target_types=reference_target_types,
+    )
+
+
+def _require_reference_graph(
+    *,
+    branes: SQLiteBraneStore,
+    relations: SQLiteRelationStore,
+    declaration: DomainRecordTypeDeclaration,
+    version_id: str,
+    document: Mapping[str, Any],
+    reference_target_types: Mapping[str, str],
+) -> None:
+    try:
+        for reference in declaration.record_references:
+            target_id = document.get(reference.field)
+            if target_id is None:
+                continue
+            target = branes.get_brane(str(target_id))
+            expected_brane_type = reference_target_types.get(reference.field)
+            relation = relations.find_relation_by_type_and_participants(
+                relation_type=reference.relation_type,
+                participants=(
+                    RelationParticipant(
+                        role="version",
+                        target_type=RelationTargetType.BRANE,
+                        target_id=version_id,
+                        position=1,
+                    ),
+                    RelationParticipant(
+                        role="target_record",
+                        target_type=RelationTargetType.BRANE,
+                        target_id=str(target_id),
+                        position=2,
+                    ),
+                ),
+            )
+            if (
+                target is None
+                or expected_brane_type is None
+                or target.brane_type != expected_brane_type
+                or relation is None
+            ):
+                raise DomainRecordQueryUnavailable(
+                    "The domain-record reference graph does not match canonical content."
+                )
+    except (BraneValidationError, ValueError, *DATABASE_OPERATION_ERRORS) as exc:
+        raise DomainRecordQueryUnavailable(
+            "The domain-record reference graph cannot be proven current and valid."
+        ) from exc
+
+
+def _reference_target_brane_types(
+    *,
+    app_home: Path,
+    plugin_source_roots: Iterable[Path],
+    activated: ActivatedDomainRecordType,
+) -> Mapping[str, str]:
+    if not activated.declaration.record_references:
+        return {}
+    active = list_activated_domain_record_types(
+        app_home=app_home,
+        plugin_source_roots=plugin_source_roots,
+    )
+    by_type = {(item.declaring_plugin_id, item.declaration.record_type_id): item for item in active}
+    return _reference_target_brane_types_from_catalog(
+        activated=activated,
+        active_by_key=by_type,
+    )
+
+
+def _reference_target_brane_types_from_catalog(
+    *,
+    activated: ActivatedDomainRecordType,
+    active_by_key: Mapping[tuple[str, str], ActivatedDomainRecordType],
+) -> Mapping[str, str]:
+    target_types: dict[str, str] = {}
+    for reference in activated.declaration.record_references:
+        target = active_by_key.get((activated.declaring_plugin_id, reference.target_record_type_id))
+        if target is None:
+            raise DomainRecordQueryUnavailable(
+                "The domain-record reference declaration is unavailable."
+            )
+        target_types[reference.field] = target.declaration.stable_brane_type
+    return target_types
+
+
+def _require_lifecycle_event(
+    event: Event,
+    *,
+    expected_event_type: str,
+    expected_event_sequence: int,
+    expected_event_at: str,
+    expected_revision: int,
+    row: DomainRecordCurrentRow,
+    activated: ActivatedDomainRecordType,
+) -> tuple[str, str]:
+    try:
+        event_type = event.event_type
+        sequence = event.sequence
+        created_at = event.created_at
+        payload = event.payload
+        if not isinstance(payload, Mapping):
+            raise TypeError
+        if set(payload) != {
+            "schema_version",
+            "declaring_plugin_id",
+            "record_type_id",
+            "declaration_digest",
+            "action_id",
+            "record_id",
+            "revision",
+            "version_brane_id",
+            "content_object_id",
+        }:
+            raise ValueError
+        validate_domain_record_action_id(payload["action_id"])
+        version_id = validate_domain_record_uuid(
+            "event version_brane_id",
+            payload["version_brane_id"],
+        )
+        content_object_id = ObjectId(payload["content_object_id"]).value
+    except (AttributeError, DomainRecordValidationError, TypeError, ValueError) as exc:
+        raise DomainRecordQueryUnavailable("The domain-record lifecycle fact is invalid.") from exc
+    if (
+        event_type != expected_event_type
+        or sequence != expected_event_sequence
+        or created_at != expected_event_at
+        or payload["schema_version"] != 1
+        or payload["declaring_plugin_id"] != activated.declaring_plugin_id
+        or payload["record_type_id"] != activated.declaration.record_type_id
+        or payload["declaration_digest"] != activated.declaration_digest
+        or payload["record_id"] != row.record_id
+        or payload["revision"] != expected_revision
+    ):
+        raise DomainRecordQueryUnavailable(
+            "The domain-record lifecycle fact does not match its current projection."
+        )
+    return version_id, content_object_id
+
+
+def _require_version_graph(
+    *,
+    branes: SQLiteBraneStore,
+    relations: SQLiteRelationStore,
+    declaration: DomainRecordTypeDeclaration,
+    record_id: str,
+    version_id: str,
+    content_object_id: str,
+) -> None:
+    try:
+        version = branes.get_brane(version_id)
+        has_version_relation = relations.find_relation_by_type_and_participants(
+            relation_type=declaration.has_version_relation_type,
+            participants=(
+                RelationParticipant(
+                    role="record",
+                    target_type=RelationTargetType.BRANE,
+                    target_id=record_id,
+                    position=1,
+                ),
+                RelationParticipant(
+                    role="version",
+                    target_type=RelationTargetType.BRANE,
+                    target_id=version_id,
+                    position=2,
+                ),
+            ),
+        )
+        content_relation = relations.find_relation_by_type_and_participants(
+            relation_type=declaration.version_content_relation_type,
+            participants=(
+                RelationParticipant(
+                    role="version",
+                    target_type=RelationTargetType.BRANE,
+                    target_id=version_id,
+                    position=1,
+                ),
+                RelationParticipant(
+                    role="content",
+                    target_type=RelationTargetType.OBJECT,
+                    target_id=content_object_id,
+                    position=2,
+                ),
+            ),
+        )
+    except (BraneValidationError, ValueError, *DATABASE_OPERATION_ERRORS) as exc:
+        raise DomainRecordQueryUnavailable(
+            "The domain-record version graph cannot be proven current and valid."
+        ) from exc
+    if (
+        version is None
+        or version.brane_type != declaration.version_brane_type
+        or has_version_relation is None
+        or content_relation is None
+    ):
+        raise DomainRecordQueryUnavailable(
+            "The domain-record version graph does not match its lifecycle fact."
+        )
+
+
+def _read_exact_document(
+    app_home: Path,
+    *,
+    row: DomainRecordCurrentRow,
+    activated: ActivatedDomainRecordType,
+) -> Mapping[str, Any]:
+    try:
+        content = LocalObjectStore(root=app_home / "objects").get_bounded(
+            ObjectId(row.content_object_id),
+            max_bytes=65_536,
+        )
+        if content is None:
+            raise DomainRecordQueryUnavailable("The domain-record object exceeds its limit.")
+        decoded = decode_json(content.decode("utf-8", errors="strict"))
+        if encode_canonical_json(decoded).encode("utf-8") != content:
+            raise DomainRecordQueryUnavailable("The domain-record object is not canonical.")
+        if not isinstance(decoded, dict) or set(decoded) != {"record_schema_id", "value"}:
+            raise DomainRecordQueryUnavailable("The domain-record object envelope is invalid.")
+        if decoded["record_schema_id"] != activated.declaration.record_schema_id:
+            raise DomainRecordQueryUnavailable("The domain-record schema identity has drifted.")
+        document = decoded["value"]
+        label, summary, semantic_text = project_domain_record_text(
+            activated.declaration,
+            document,
+        )
+    except (
+        UnicodeDecodeError,
+        JsonCodecError,
+        DomainRecordValidationError,
+        ObjectNotFoundError,
+        ObjectStoreIntegrityError,
+    ) as exc:
+        raise DomainRecordQueryUnavailable(
+            "The domain-record object cannot be proven current and valid."
+        ) from exc
+    if (label, summary, semantic_text) != (row.label, row.summary, row.semantic_text):
+        raise DomainRecordQueryUnavailable(
+            "The domain-record projection does not match canonical content."
+        )
+    if not isinstance(document, Mapping):
+        raise DomainRecordQueryUnavailable("The domain-record document is invalid.")
+    return document
+
+
+def _encode_cursor(
+    *,
+    declaring_plugin_id: str,
+    record_type_id: str,
+    declaration_digest: str,
+    changed_event_sequence: int,
+    record_id: str,
+) -> str:
+    value = {
+        "schema_version": 1,
+        "declaring_plugin_id": declaring_plugin_id,
+        "record_type_id": record_type_id,
+        "declaration_digest": declaration_digest,
+        "changed_event_sequence": changed_event_sequence,
+        "record_id": record_id,
+    }
+    encoded = encode_canonical_json(value).encode("utf-8")
+    return base64.urlsafe_b64encode(encoded).decode("ascii").rstrip("=")
+
+
+def _decode_cursor(
+    cursor: str | None,
+    *,
+    declaring_plugin_id: str,
+    record_type_id: str,
+    declaration_digest: str,
+) -> tuple[int | None, str | None]:
+    if cursor is None:
+        return None, None
+    if (
+        type(cursor) is not str
+        or not cursor
+        or len(cursor.encode("ascii", errors="ignore")) > (MAX_DOMAIN_RECORD_CURSOR_BYTES)
+    ):
+        raise DomainRecordQueryRejected("cursor is invalid.")
+    try:
+        padding = "=" * (-len(cursor) % 4)
+        raw = base64.b64decode(cursor + padding, altchars=b"-_", validate=True)
+        value = json.loads(raw, object_pairs_hook=_reject_duplicate_pairs)
+    except UnicodeEncodeError, ValueError, json.JSONDecodeError, RecursionError:
+        raise DomainRecordQueryRejected("cursor is invalid.") from None
+    expected_keys = {
+        "schema_version",
+        "declaring_plugin_id",
+        "record_type_id",
+        "declaration_digest",
+        "changed_event_sequence",
+        "record_id",
+    }
+    if not isinstance(value, dict) or set(value) != expected_keys:
+        raise DomainRecordQueryRejected("cursor is invalid.")
+    if (
+        value["schema_version"] != 1
+        or value["declaring_plugin_id"] != declaring_plugin_id
+        or value["record_type_id"] != record_type_id
+        or value["declaration_digest"] != declaration_digest
+        or type(value["changed_event_sequence"]) is not int
+        or value["changed_event_sequence"] < 1
+    ):
+        raise DomainRecordQueryRejected("cursor does not match the requested declaration.")
+    try:
+        record_id = validate_domain_record_uuid("cursor record_id", value["record_id"])
+    except DomainRecordValidationError:
+        raise DomainRecordQueryRejected("cursor is invalid.") from None
+    return value["changed_event_sequence"], record_id
+
+
+def _reject_duplicate_pairs(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    result: dict[str, Any] = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("duplicate cursor member")
+        result[key] = value
+    return result

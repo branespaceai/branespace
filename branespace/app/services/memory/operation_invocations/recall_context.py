@@ -14,6 +14,10 @@ from threading import (
 )
 from typing import Any
 
+from branespace.app.services.extensions.runtime import (
+    MountedPluginRuntime,
+    PluginRuntimeOperationScope,
+)
 from branespace.app.services.memory.operation_authority.authority_checks import (
     _inspect_current_memory_recall_authority,
     _MemoryOperationAuthorityInspectionState,
@@ -37,10 +41,6 @@ from branespace.app.services.memory.operation_databases.database_facets import (
 from branespace.app.services.models.embedding.bound_invocations import (
     _invoke_presealed_model_embedding,
     _PresealedModelEmbeddingChild,
-)
-from branespace.app.services.plugin_runtime import (
-    MountedPluginRuntime,
-    PluginRuntimeOperationScope,
 )
 from branespace.kernel.domain.governance.commands import (
     LOCAL_CLI_COMMAND_ORIGIN,

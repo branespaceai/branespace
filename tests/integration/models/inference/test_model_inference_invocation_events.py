@@ -4,7 +4,9 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from branespace.app.services.capabilities.invocations import CapabilityProviderInvocationResult
+from branespace.app.services.governance.capabilities.invocations import (
+    CapabilityProviderInvocationResult,
+)
 from branespace.app.services.models.inference.invocation_events import (
     MODEL_GENERIC_RESPONSE_INVALID_REASON,
     MODEL_PROVIDER_ERROR_TYPE,

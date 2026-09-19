@@ -7,10 +7,10 @@ from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 
-from branespace.app.services.capabilities.invocation_preflights import (
+from branespace.app.services.governance.capabilities.invocation_preflights import (
     LOCAL_HTTP_MODEL_INFERENCE_UNSUPPORTED_REASON,
 )
-from branespace.app.services.local_access.http_command_authority import (
+from branespace.app.services.governance.local_access.http_command_authority import (
     LocalHttpCommandAuthorityVerifier,
 )
 from branespace.data_layer.sqlite.database.manager import database_path
@@ -46,7 +46,7 @@ class HttpCapabilityInvocationLocalHttpPreflightSurfaceTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = Path(tmpdir) / ".branespace"
             with patch(
-                "branespace.app.services.capabilities.invocation_preflights.queries."
+                "branespace.app.services.governance.capabilities.invocation_preflights.queries."
                 "inspect_capability_admission"
             ) as inspect_admission:
                 response = TestClient(

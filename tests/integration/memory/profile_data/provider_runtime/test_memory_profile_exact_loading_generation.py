@@ -7,6 +7,10 @@ from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
 
+from branespace.app.services.extensions.runtime import (
+    MountedPluginRuntime,
+    PluginRuntimeLoadingResult,
+)
 from branespace.app.services.memory.operation_authority.caller_evidence import (
     _MemoryProfileScopedCallerUnavailable,
 )
@@ -36,10 +40,6 @@ from branespace.app.services.memory.operation_coordination.active_generation imp
 from branespace.app.services.memory.operation_coordination.active_generation.plan_admission import (
     _admit_memory_observe_profile_plan,
     _admit_memory_recall_profile_plan,
-)
-from branespace.app.services.plugin_runtime import (
-    MountedPluginRuntime,
-    PluginRuntimeLoadingResult,
 )
 from tests.support.memory.profiles import profile_scoped_callers as profile_fixtures
 

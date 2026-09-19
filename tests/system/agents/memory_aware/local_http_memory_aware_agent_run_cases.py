@@ -7,12 +7,14 @@ from pathlib import Path
 from typing import Any
 from unittest.mock import patch
 
-from branespace.app.services.agent_runs.core import AgentRunInvocationResult
-from branespace.app.services.agent_runs.memory_aware import (
+from branespace.app.services.agents.runs.core import AgentRunInvocationResult
+from branespace.app.services.agents.runs.memory_aware import (
     MemoryAwareAgentRunInvocationResult,
 )
-from branespace.app.services.local_access.command_idempotency import reserve_command_idempotency
-from branespace.app.services.local_access.http_memory_aware_agent_runs.commands import (
+from branespace.app.services.governance.local_access.command_idempotency import (
+    reserve_command_idempotency,
+)
+from branespace.app.services.governance.local_access.http_memory_aware_agent_runs.commands import (
     idempotency_selector_payload,
 )
 from branespace.kernel.domain.agents.memory_aware.memory_aware_primitives import (

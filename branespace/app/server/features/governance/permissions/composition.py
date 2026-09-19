@@ -2,7 +2,12 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from branespace.app.services.permissions import (
+from branespace.app.services.extensions.runtime import (
+    MountedPluginRuntime,
+    PluginRuntimeLoadingResult,
+    current_runtime_loading_result,
+)
+from branespace.app.services.governance.permissions import (
     InvalidPermissionGrantAuditEntry,
     PermissionDecisionInspectionResult,
     PermissionGrantAuditEntry,
@@ -15,11 +20,6 @@ from branespace.app.services.permissions import (
     list_permission_grant_audit_entries,
     list_permission_grants,
     recover_system_permission_gate_prompt_from_local_http,
-)
-from branespace.app.services.plugin_runtime import (
-    MountedPluginRuntime,
-    PluginRuntimeLoadingResult,
-    current_runtime_loading_result,
 )
 from branespace.kernel.domain.governance.commands import LOCAL_HTTP_COMMAND_ORIGIN
 from branespace.surfaces.http.features.governance.permissions.contracts import (

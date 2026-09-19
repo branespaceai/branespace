@@ -17,7 +17,7 @@ from queue import Queue
 from threading import BoundedSemaphore, Lock, Thread
 from urllib.parse import urlsplit
 
-from branespace.app.services.connections.network.public_addresses import (
+from branespace.app.services.governance.connections.network.public_addresses import (
     PUBLIC_ADDRESS_RULES,
     require_public_address,
 )

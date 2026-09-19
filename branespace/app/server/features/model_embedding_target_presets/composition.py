@@ -3,7 +3,12 @@ from __future__ import annotations
 from collections.abc import Iterable
 from pathlib import Path
 
-from branespace.app.services.model_embedding_target_presets import (
+from branespace.app.services.extensions.runtime import (
+    MountedPluginRuntime,
+    PluginRuntimeLoadingResult,
+    current_runtime_loading_result,
+)
+from branespace.app.services.models.embedding_presets import (
     ModelEmbeddingTargetPresetAvailabilityResult,
     ModelEmbeddingTargetPresetCommandConflict,
     ModelEmbeddingTargetPresetCommandError,
@@ -21,11 +26,6 @@ from branespace.app.services.model_embedding_target_presets import (
     list_model_embedding_target_presets,
     replace_model_embedding_target_preset,
     set_default_model_embedding_target_preset,
-)
-from branespace.app.services.plugin_runtime import (
-    MountedPluginRuntime,
-    PluginRuntimeLoadingResult,
-    current_runtime_loading_result,
 )
 from branespace.kernel.domain.governance.commands import LOCAL_HTTP_COMMAND_ORIGIN
 from branespace.surfaces.http.features.model_embedding_target_presets.contracts import (

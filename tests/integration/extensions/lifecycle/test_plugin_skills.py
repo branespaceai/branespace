@@ -16,11 +16,13 @@ from branespace.app.server.features.extensions.plugin_management.composition imp
 from branespace.app.server.features.extensions.plugin_management.skills import (
     AppSkillManagementEndpoint,
 )
-from branespace.app.services.plugin_management.skills.catalog import installed_skills
-from branespace.app.services.plugin_management.skills.invocation import resolve_explicit_skills
-from branespace.app.services.plugin_management.skills.packages import new_skill_document
-from branespace.app.services.plugin_management.skills.provenance import skill_provenance_recorder
-from branespace.app.services.plugin_management.skills.run_resources import RunSkillResources
+from branespace.app.services.extensions.management.skills.catalog import installed_skills
+from branespace.app.services.extensions.management.skills.invocation import resolve_explicit_skills
+from branespace.app.services.extensions.management.skills.packages import new_skill_document
+from branespace.app.services.extensions.management.skills.provenance import (
+    skill_provenance_recorder,
+)
+from branespace.app.services.extensions.management.skills.run_resources import RunSkillResources
 from branespace.bootstrap.home.paths import ensure_home
 from branespace.data_layer.sqlite.database.manager import (
     connect_database,

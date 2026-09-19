@@ -10,6 +10,7 @@ from tests.support.architecture.import_references import (
 from tests.support.architecture.paths import (
     PACKAGE_ROOT,
     PROJECT_ROOT,
+    app_service_package_paths,
     python_source_files,
 )
 from tests.support.architecture.source_references import (
@@ -56,7 +57,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         self,
     ) -> None:
         preparation_module = (
-            "branespace.app.services.agent_runs.sequential.execution.coordinator.preparation"
+            "branespace.app.services.agents.runs.sequential.execution.coordinator.preparation"
         )
         production_seam = "_prepare_consumed_live_sequential_agent_run_execution"
         fixture_seam = "_prepare_preconsent_sequential_agent_run_execution_for_repository_test"
@@ -101,11 +102,11 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                     callers[called_name].add(relative_path)
 
         production_bridge = {
-            "branespace/app/services/agent_runs/sequential/execution/coordinator/production_preparation.py"
+            "branespace/app/services/agents/runs/sequential/execution/coordinator/production_preparation.py"
         }
         fixture_adapter = {"tests/support/agents/sequential/execution_preparation.py"}
         preparation_owner = {
-            "branespace/app/services/agent_runs/sequential/execution/coordinator/preparation.py"
+            "branespace/app/services/agents/runs/sequential/execution/coordinator/preparation.py"
         }
 
         self.assertEqual(importers[production_seam], production_bridge)
@@ -118,7 +119,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         self.assertEqual(callers[shared_minter], preparation_owner)
 
         preparation_path = PACKAGE_ROOT / (
-            "app/services/agent_runs/sequential/execution/coordinator/preparation.py"
+            "app/services/agents/runs/sequential/execution/coordinator/preparation.py"
         )
         preparation_tree = ast.parse(preparation_path.read_text(encoding="utf-8"))
         defined_functions = {
@@ -133,16 +134,16 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         self,
     ) -> None:
         protected = {
-            "branespace.app.services.agent_runs.sequential.execution.coordinator.coordinator": {
+            "branespace.app.services.agents.runs.sequential.execution.coordinator.coordinator": {
                 "SequentialAgentRunCoordinator",
             },
             (
-                "branespace.app.services.agent_runs.sequential.execution.coordinator.production_preparation"
+                "branespace.app.services.agents.runs.sequential.execution.coordinator.production_preparation"
             ): {
                 "_claim_consumed_sequential_run_for_worker_launch",
                 "_launch_and_prepare_sequential_agent_run_execution",
             },
-            "branespace.app.services.agent_runs.sequential.execution.lifecycle.live_cancellation": {
+            "branespace.app.services.agents.runs.sequential.execution.lifecycle.live_cancellation": {
                 "_create_sequential_agent_live_cancellation_control_slot",
             },
         }
@@ -172,12 +173,16 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 if called_name in callers:
                     callers[called_name].add(relative_path)
 
-        facade = {"branespace/app/services/agent_runs/sequential/execution/foreground/execution.py"}
+        facade = {
+            "branespace/app/services/agents/runs/sequential/execution/foreground/execution.py"
+        }
         self.assertTrue(all(paths == facade for paths in importers.values()))
         self.assertTrue(all(paths == facade for paths in callers.values()))
 
     def test_http_command_authority_service_owns_verifier_implementation(self) -> None:
-        service_package = PACKAGE_ROOT / "app/services/local_access/http_command_authority"
+        service_package = (
+            PACKAGE_ROOT / "app/services/governance/local_access/http_command_authority"
+        )
         service_source = (service_package / "service.py").read_text(encoding="utf-8")
         commands_source = (service_package / "commands.py").read_text(encoding="utf-8")
 
@@ -269,19 +274,23 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         )
         offenders = []
         dto_paths = {
-            *(PACKAGE_ROOT / "app" / "services").glob("*/dtos.py"),
-            PACKAGE_ROOT / "app/services/agent_sessions/contracts/dtos.py",
+            *(
+                package / "dtos.py"
+                for package in app_service_package_paths()
+                if (package / "dtos.py").is_file()
+            ),
+            PACKAGE_ROOT / "app/services/agents/sessions/contracts/dtos.py",
             PACKAGE_ROOT / "app/services/computer_executions/direct/dtos.py",
-            PACKAGE_ROOT / "app/services/connections/lifecycle/dtos.py",
-            PACKAGE_ROOT / "app/services/conversations/contracts/dtos.py",
-            PACKAGE_ROOT / "app/services/plugin_runtime/loading/dtos.py",
+            PACKAGE_ROOT / "app/services/governance/connections/lifecycle/dtos.py",
+            PACKAGE_ROOT / "app/services/agents/conversations/contracts/dtos.py",
+            PACKAGE_ROOT / "app/services/extensions/runtime/loading/dtos.py",
         }
         for path in sorted(dto_paths):
             for imported_name in imported_module_names(path):
                 # Transport-neutral DTOs may name kernel domain contracts.
                 if imports_forbidden_prefix(imported_name, ("branespace.kernel.domain",)):
                     continue
-                if path == PACKAGE_ROOT / "app/services/plugin_runtime/loading/dtos.py" and (
+                if path == PACKAGE_ROOT / "app/services/extensions/runtime/loading/dtos.py" and (
                     imports_forbidden_prefix(
                         imported_name, ("branespace.kernel.services.capabilities.registry",)
                     )
@@ -293,7 +302,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         self.assertEqual(offenders, [])
 
     def test_agent_session_history_has_explicit_reads_and_no_transaction_owner(self) -> None:
-        path = PACKAGE_ROOT / "app/services/agent_sessions/context/history.py"
+        path = PACKAGE_ROOT / "app/services/agents/sessions/context/history.py"
         tree = ast.parse(path.read_text(encoding="utf-8"))
         functions = {node.name: node for node in tree.body if isinstance(node, ast.FunctionDef)}
         materializer = functions["_materialize_bounded_conversation_history"]
@@ -303,8 +312,8 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             ["branes", "relations", "objects", "conversation_id", "candidates"],
         )
         forbidden_imports = (
-            "branespace.app.services.agent_sessions.lifecycle",
-            "branespace.app.services.agent_sessions.runtime",
+            "branespace.app.services.agents.sessions.lifecycle",
+            "branespace.app.services.agents.sessions.runtime",
             "branespace.data_layer.sqlite.database",
             "branespace.data_layer.sqlite.substrate.events",
             "branespace.data_layer.sqlite.transactions",

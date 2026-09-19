@@ -11,10 +11,10 @@ import unittest
 from contextlib import contextmanager
 from unittest.mock import patch
 
-from branespace.app.services.agent_runs.function_tools.execution.cli_presenter import (
+from branespace.app.services.agents.runs.function_tools.execution.cli_presenter import (
     FunctionToolCliOperationPresenter,
 )
-from branespace.app.services.agent_tools.authority.operation_approval import (
+from branespace.app.services.agents.tools.authority.operation_approval import (
     FunctionToolOperationApprovals,
 )
 from branespace.kernel.domain.extensions.runtime import MoveState
@@ -63,7 +63,7 @@ class FunctionToolCliWorkerTests(unittest.TestCase):
 
         with (
             patch(
-                "branespace.app.services.agent_runs.function_tools.execution.cli_presenter."
+                "branespace.app.services.agents.runs.function_tools.execution.cli_presenter."
                 "open_local_computer_execution_controlling_terminal",
                 side_effect=terminal,
             ),

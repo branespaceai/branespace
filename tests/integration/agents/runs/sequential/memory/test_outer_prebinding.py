@@ -9,23 +9,32 @@ from threading import RLock
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from branespace.app.services.agent_runs.sequential.callbacks.computer.execution.resource_profile import (
+from branespace.app.services.agents.runs.sequential.callbacks.computer.execution.resource_profile import (
     prepare_sequential_run_computer_resource,
 )
-from branespace.app.services.agent_runs.sequential.memory.preparation import (
+from branespace.app.services.agents.runs.sequential.memory.preparation import (
     generation_fence as generation_fence_module,
 )
-from branespace.app.services.agent_runs.sequential.memory.preparation import (
+from branespace.app.services.agents.runs.sequential.memory.preparation import (
     outer_prebinding as outer_module,
 )
-from branespace.app.services.agent_runs.sequential.memory.preparation.initial_owner import (
+from branespace.app.services.agents.runs.sequential.memory.preparation.initial_owner import (
     _capture_sequential_memory_prebinding_admission_for_initial_challenge,
 )
-from branespace.app.services.agent_runs.sequential.memory.preparation.outer_prebinding import (
+from branespace.app.services.agents.runs.sequential.memory.preparation.outer_prebinding import (
     _AgentRunSequentialMemoryOuterPrebindingUnavailable,
     _begin_sequential_memory_profile_caller_construction_pair,
     _mint_sequential_memory_profile_caller_execution_identity,
     _prepare_agent_run_sequential_memory_outer_prebinding,
+)
+from branespace.app.services.extensions.runtime import (
+    ActivatedPluginManifestDigest,
+    ProviderHandlerReference,
+    load_plugin_runtime_providers,
+    mount_plugin_runtime,
+)
+from branespace.app.services.extensions.runtime.facets.requirement_normalization import (
+    AgentRunSequentialWorkerRuntimeFacet,
 )
 from branespace.app.services.memory.operation_authority.caller_evidence import (
     _MemoryProfileScopedCallerUnavailable,
@@ -61,15 +70,6 @@ from branespace.app.services.memory.operation_coordination.active_generation.adm
 from branespace.app.services.memory.operation_coordination.active_generation.plan_admission import (
     _admit_memory_observe_profile_plan,
     _admit_memory_recall_profile_plan,
-)
-from branespace.app.services.plugin_runtime import (
-    ActivatedPluginManifestDigest,
-    ProviderHandlerReference,
-    load_plugin_runtime_providers,
-    mount_plugin_runtime,
-)
-from branespace.app.services.plugin_runtime.facets.requirement_normalization import (
-    AgentRunSequentialWorkerRuntimeFacet,
 )
 from branespace.kernel.domain.agents.memory_aware.memory_aware_requirements import (
     AgentRunMemoryAwareRuntimeRequirementDescriptor,

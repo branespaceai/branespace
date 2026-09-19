@@ -8,6 +8,19 @@ from typing import Any
 from uuid import uuid4
 
 from branespace.app.runtime.plugins.sources import discover_source_plugins
+from branespace.app.services.extensions.management.settings import (
+    PluginSettingsInspectResult,
+    PluginSettingsSnapshotResult,
+    get_plugin_settings,
+)
+from branespace.app.services.extensions.management.settings.commands import (
+    resolve_activated_plugin_settings_schema,
+)
+from branespace.app.services.extensions.runtime import (
+    MemoryActiveGenerationPinResolverReference,
+    MountedPluginRuntime,
+    PluginRuntimeLoadingResult,
+)
 from branespace.app.services.memory.operation_authority.caller_owners import (
     _MemoryObserveProfilePlanAdmissionLease,
     _MemoryRecallProfilePlanAdmissionLease,
@@ -81,19 +94,6 @@ from branespace.app.services.models.embedding.bindings import (
     _resolve_compatible_profile_scoped_model_embedding_operation_binding,
     _resolve_profile_scoped_model_embedding_operation_binding,
     resolve_model_embedding_operation_binding,
-)
-from branespace.app.services.plugin_management.settings import (
-    PluginSettingsInspectResult,
-    PluginSettingsSnapshotResult,
-    get_plugin_settings,
-)
-from branespace.app.services.plugin_management.settings.commands import (
-    resolve_activated_plugin_settings_schema,
-)
-from branespace.app.services.plugin_runtime import (
-    MemoryActiveGenerationPinResolverReference,
-    MountedPluginRuntime,
-    PluginRuntimeLoadingResult,
 )
 from branespace.kernel.domain.extensions.plugin_settings import (
     PluginSettingsSchemaArtifact,

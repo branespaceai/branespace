@@ -51,9 +51,9 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             PACKAGE_ROOT / "app" / "runtime" / "plugins/manifest_io.py",
             PACKAGE_ROOT / "app" / "runtime" / "plugins/sources.py",
             PACKAGE_ROOT / "app" / "runtime" / "inspection/status.py",
-            PACKAGE_ROOT / "app/services/capabilities/catalog/queries.py",
-            PACKAGE_ROOT / "app/services/plugin_management/contract_inspection/queries.py",
-            PACKAGE_ROOT / "app/services/plugin_management/settings_schemas/queries.py",
+            PACKAGE_ROOT / "app/services/governance/capabilities/catalog/queries.py",
+            PACKAGE_ROOT / "app/services/extensions/management/contract_inspection/queries.py",
+            PACKAGE_ROOT / "app/services/extensions/management/settings_schemas/queries.py",
             PACKAGE_ROOT / "kernel" / "services" / "capabilities" / "catalog.py",
             PACKAGE_ROOT
             / "kernel"

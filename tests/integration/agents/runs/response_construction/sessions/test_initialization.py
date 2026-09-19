@@ -11,46 +11,46 @@ from pickle import dumps
 from threading import Event
 from unittest.mock import patch
 
-from branespace.app.services.agent_runs.sequential.construction.initial import (
+from branespace.app.services.agents.runs.sequential.construction.initial import (
     challenge_persistence as persistence,
 )
-from branespace.app.services.agent_runs.sequential.construction.initial.challenge import (
+from branespace.app.services.agents.runs.sequential.construction.initial.challenge import (
     _open_approved_sequential_response_construction_initial_challenge,
 )
-from branespace.app.services.agent_runs.sequential.construction.initial.challenge_persistence import (
+from branespace.app.services.agents.runs.sequential.construction.initial.challenge_persistence import (
     SequentialRunResponseConstructionChallengeConsumptionReceipt,
 )
-from branespace.app.services.agent_runs.sequential.construction.initial.currentness import (
+from branespace.app.services.agents.runs.sequential.construction.initial.currentness import (
     SequentialRunResponseConstructionInitialCurrentnessResult,
 )
-from branespace.app.services.agent_runs.sequential.construction.initial.memory_owner import (
+from branespace.app.services.agents.runs.sequential.construction.initial.memory_owner import (
     SequentialResponseConstructionBoundMemoryRunCustody,
 )
-from branespace.app.services.agent_runs.sequential.construction.session import (
+from branespace.app.services.agents.runs.sequential.construction.session import (
     cleanup as cleanup_service,
 )
-from branespace.app.services.agent_runs.sequential.construction.session import (
+from branespace.app.services.agents.runs.sequential.construction.session import (
     initialization as session_service,
 )
-from branespace.app.services.agent_runs.sequential.construction.session.cleanup import (
+from branespace.app.services.agents.runs.sequential.construction.session.cleanup import (
     SequentialResponseConstructionSessionInitializationHandoff,
     SequentialRunResponseConstructionSessionCleanupCustody,
     _settle_sequential_response_construction_session_cleanup,
 )
-from branespace.app.services.agent_runs.sequential.construction.session.consumed_live import (
+from branespace.app.services.agents.runs.sequential.construction.session.consumed_live import (
     SequentialRunResponseConstructionConsumedLiveCustody,
 )
-from branespace.app.services.agent_runs.sequential.construction.session.initialization import (
+from branespace.app.services.agents.runs.sequential.construction.session.initialization import (
     _initialize_approved_sequential_response_construction_agent_session,
 )
-from branespace.app.services.agent_runs.sequential.preparation.session import (
+from branespace.app.services.agents.runs.sequential.preparation.session import (
     readback as session_readback,
 )
-from branespace.app.services.agent_runs.sequential.preparation.session.consumption_authority import (
+from branespace.app.services.agents.runs.sequential.preparation.session.consumption_authority import (
     _memory_consumption_authority_facts,
     _memory_consumption_authority_is_current_in_current_transaction,
 )
-from branespace.app.services.agent_runs.sequential.preparation.session.contracts import (
+from branespace.app.services.agents.runs.sequential.preparation.session.contracts import (
     _delegation_scope_seed_for_response_construction_consumed_challenge,
 )
 from branespace.data_layer.sqlite.database.manager import (

@@ -5,7 +5,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from branespace.app.services.agent_runs.memory_aware.authority import (
+from branespace.app.services.agents.runs.memory_aware.authority import (
     _AgentRunMemoryAwareAuthorityState,
     _inspect_agent_run_memory_aware_outer_authority,
 )

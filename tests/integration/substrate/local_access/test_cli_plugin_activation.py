@@ -259,7 +259,7 @@ class BranespaceCliTests(LocalCliTestCase):
     def test_equivalent_source_root_spellings_keep_release_current_through_restart_loading(
         self,
     ) -> None:
-        from branespace.app.services.plugin_runtime import (
+        from branespace.app.services.extensions.runtime import (
             PluginRuntimeLoadState,
             load_plugin_runtime_providers,
         )

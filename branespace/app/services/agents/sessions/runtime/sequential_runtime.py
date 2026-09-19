@@ -1,0 +1,717 @@
+"""Generic ADR-147 conversation bridge into the ADR-123 sequential runtime."""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Mapping
+from contextlib import closing, suppress
+from dataclasses import dataclass, field
+from pathlib import Path
+from threading import Lock
+from typing import Any, NoReturn, Protocol
+
+from branespace.app.services.agents.runs.core import (
+    AgentRunBindingError,
+    AgentRunModelAuthorityError,
+    prepare_agent_run_surface_binding,
+    require_prepared_agent_run_conversation_history_authority_in_transaction,
+)
+from branespace.app.services.agents.runs.core.context import (
+    AgentRunConversationHistorySource,
+)
+from branespace.app.services.agents.runs.sequential.execution.foreground.artifact_handoff import (
+    SequentialGeneratedArtifactHandoff,
+)
+from branespace.app.services.agents.runs.sequential.http.challenge.contracts import (
+    SequentialHttpOperationApprovalDecisionCommand,
+    SequentialHttpOperationApprovalDecisionResult,
+    SequentialHttpOperationApprovalQueryResult,
+    SequentialHttpStartCommand,
+)
+from branespace.app.services.agents.runs.sequential.http.challenge.custody import (
+    SequentialHttpChallengeCustodyManager,
+)
+from branespace.app.services.agents.runs.sequential.http.commands.commands import (
+    SequentialHttpAgentRunCommandCoordinator,
+)
+from branespace.app.services.agents.runs.sequential.preparation.initial.challenge import (
+    SequentialRunInitialChallengePreparationState,
+)
+from branespace.app.services.agents.runs.sequential.preparation.initial.persistence import (
+    apply_implicit_per_operation_sequential_run_challenge_approval_with_receipt,
+    read_durable_sequential_run_challenge,
+)
+from branespace.app.services.agents.runs.sequential.preparation.initial.results import (
+    LocalHttpSequentialRunPreparationReason,
+)
+from branespace.app.services.agents.sequential_presets.legacy_computer_selection import (
+    LegacyV4ComputerSelectionLineageUnavailable,
+    resolve_legacy_v4_computer_selection_from_managed_lineage,
+)
+from branespace.app.services.agents.sessions.context.operation_workspace import (
+    AgentSessionOperationWorkspace,
+)
+from branespace.app.services.agents.sessions.context.turn_context import (
+    conversation_context as _conversation_context,
+)
+from branespace.app.services.agents.sessions.context.turn_context import (
+    operation_workspace as _operation_workspace,
+)
+from branespace.app.services.agents.sessions.context.turn_context import (
+    turn_binding as _turn_binding,
+)
+from branespace.app.services.computer_executions.direct.queries import (
+    ComputerExecutionQueryUnavailableError,
+    durable_quarantined_computer_resource_lock_ids,
+)
+from branespace.app.services.extensions.runtime import (
+    PluginRuntimeLoadingResult,
+    PluginRuntimeOperationScopeUnavailable,
+)
+from branespace.app.services.extensions.runtime.computer.computer_mount_state import (
+    MountedComputerResourcesUnavailable,
+)
+from branespace.app.services.extensions.runtime.computer.computer_mounts import (
+    MountedComputerResourceCatalog,
+)
+from branespace.app.services.governance.local_access.web_shell_presenter import (
+    InMemoryWebShellPresenterRegistry,
+    WebShellPresenterSessionBinding,
+)
+from branespace.bootstrap.home.paths import resolve_home
+from branespace.data_layer.sqlite.agents.conversation_turns.run_limits import (
+    read_sequential_conversation_run_limits,
+)
+from branespace.data_layer.sqlite.agents.conversation_turns.store import (
+    SQLiteAgentSessionTurnStore,
+)
+from branespace.data_layer.sqlite.agents.sequential_presets.store import (
+    SQLiteSequentialAgentRunCompositionPresetStore,
+)
+from branespace.data_layer.sqlite.database.manager import (
+    connect_existing_database,
+    connect_readonly_database,
+    database_path,
+)
+from branespace.kernel.domain.agents.presets.composition_presets import (
+    AgentRunCompositionPresetStatus,
+)
+from branespace.kernel.domain.agents.presets.sequential_composition_presets import (
+    SequentialAgentRunCompositionPresetDocumentV4,
+    SequentialAgentRunCompositionPresetDocumentV5,
+)
+from branespace.kernel.domain.agents.runs.agent_run_artifacts import (
+    AgentRunNativeImageArtifactDrafts,
+)
+from branespace.kernel.domain.agents.runs.agent_run_primitives import (
+    AGENT_RUN_SINGLE_MOVE_CONVERSATION_HISTORY_CONTEXTUAL_EXECUTION_PROFILE,
+    AGENT_RUN_SINGLE_MOVE_CONVERSATION_HISTORY_MODEL_ONLY_EXECUTION_PROFILE,
+)
+from branespace.kernel.domain.agents.sequential.admission.sequential_command_results import (
+    AgentRunSequentialCommandResultState,
+)
+from branespace.kernel.domain.agents.sequential.admission.sequential_run_challenge_primitives import (
+    SEQUENTIAL_RUN_ACTOR_ID,
+    SEQUENTIAL_RUN_CHALLENGE_LIFETIME_SECONDS,
+    SEQUENTIAL_RUN_PREPARE_REQUEST_SCHEMA_ID,
+    SEQUENTIAL_RUN_PREPARE_REQUEST_V2_SCHEMA_ID,
+    SequentialRunApprovalDecisionResultState,
+)
+from branespace.kernel.domain.agents.sequential.admission.sequential_run_challenges import (
+    SequentialRunPrepareRequest,
+    SequentialRunSupervisedChallengeState,
+)
+from branespace.kernel.domain.agents.sequential.contracts.sequential_contract_primitives import (
+    AgentRunSequentialContractValidationError,
+)
+from branespace.kernel.domain.agents.sessions.session_run_limits import (
+    SequentialConversationRunLimits,
+)
+from branespace.kernel.domain.agents.sessions.session_turns import (
+    AGENT_SESSION_SEQUENTIAL_CONTEXTUAL_TOOLS_EXECUTION_PROFILE,
+    AGENT_SESSION_SEQUENTIAL_TOOLS_EXECUTION_PROFILE,
+    AgentSessionTurnRecord,
+    AgentSessionTurnState,
+)
+from branespace.kernel.domain.governance.commands import LOCAL_HTTP_COMMAND_ORIGIN
+from branespace.kernel.ports.governance.permissions import ScopedPermissionGrantStore
+
+_TURN_BINDING_METADATA_KEY = "branespace.conversation_turn.v1"
+_CONVERSATION_CONTEXT_METADATA_KEY = "branespace.conversation_context.v1"
+_OPERATION_WORKSPACE_METADATA_KEY = "branespace.operation_workspace.v1"
+_NATIVE_TOOL_PRESET_FIELDS = (
+    "image_generation_provider_id",
+    "image_generation_provider_plugin_id",
+    "image_generation_model_id",
+    "web_search_provider_id",
+    "web_search_provider_plugin_id",
+    "web_search_model_id",
+)
+_DELEGATION_LIFETIME_SECONDS = 1_800
+
+
+@dataclass(frozen=True, slots=True)
+class AgentSessionSequentialRunResult:
+    state: str
+    reason_code: str
+    agent_run_invocation_id: str | None = None
+    job_id: str | None = None
+    run_id: str | None = None
+    response_payload: Mapping[str, Any] | None = None
+    outcome_unknown: bool = False
+    generated_artifacts: AgentRunNativeImageArtifactDrafts = field(
+        default_factory=AgentRunNativeImageArtifactDrafts,
+        repr=False,
+    )
+
+    def __post_init__(self) -> None:
+        artifacts = self.generated_artifacts
+        if type(artifacts) is not AgentRunNativeImageArtifactDrafts:
+            raise ValueError("generated image artifact provenance is invalid.")
+        if artifacts and self.state != "succeeded":
+            raise ValueError("only successful sequential runs may return generated artifacts.")
+        object.__setattr__(self, "generated_artifacts", artifacts)
+
+    def __reduce__(self) -> NoReturn:
+        raise TypeError("sequential conversation Run results are nonserializable.")
+
+    def __reduce_ex__(self, protocol: int) -> NoReturn:
+        del protocol
+        raise TypeError("sequential conversation Run results are nonserializable.")
+
+
+class AgentSessionSequentialContextUnavailable(RuntimeError):
+    """Raised when the persistent conversation-context grant is not current."""
+
+
+class AgentSessionSequentialRunner(Protocol):
+    def revalidate_conversation_history_authority(
+        self,
+        *,
+        claimed: AgentSessionTurnRecord,
+        grants: ScopedPermissionGrantStore,
+    ) -> None: ...
+
+    def invoke(
+        self,
+        *,
+        claimed: AgentSessionTurnRecord,
+        goal_text_blocks: tuple[str, ...],
+        artifact_blocks: tuple[Mapping[str, Any], ...],
+        conversation_history: AgentRunConversationHistorySource,
+        workspace: AgentSessionOperationWorkspace,
+        activity_sink: Callable[[str, Mapping[str, Any]], None],
+    ) -> AgentSessionSequentialRunResult: ...
+
+
+class AgentSessionSequentialControl(Protocol):
+    def resolve_presenter_session_for_turn_submission(
+        self,
+        *,
+        web_presenter_session_id: str,
+        shell_origin: str,
+        authority_scope: str,
+        delegation_lifetime_seconds: int = _DELEGATION_LIFETIME_SECONDS,
+    ) -> str | None: ...
+
+    def challenge_id_for_turn(self, *, turn_id: str) -> str | None: ...
+
+
+class ProductionAgentSessionSequentialRunner:
+    """Run one sealed conversation turn with no task-specific interpretation."""
+
+    def __init__(
+        self,
+        *,
+        app_home: Path,
+        authority_scope: str,
+        host_generation_id: str,
+        shell_origin: str,
+        presenter_registry: InMemoryWebShellPresenterRegistry,
+        runtime_snapshot: PluginRuntimeLoadingResult,
+        computer_resources: MountedComputerResourceCatalog,
+        challenge_custody: SequentialHttpChallengeCustodyManager,
+        command_coordinator: SequentialHttpAgentRunCommandCoordinator,
+        generated_artifact_handoff: SequentialGeneratedArtifactHandoff,
+    ) -> None:
+        self._app_home = resolve_home(app_home)
+        self._authority_scope = authority_scope
+        self._host_generation_id = host_generation_id
+        self._shell_origin = shell_origin
+        self._presenter_registry = presenter_registry
+        self._runtime_snapshot = runtime_snapshot
+        self._computer_resources = computer_resources
+        self._challenge_custody = challenge_custody
+        self._command_coordinator = command_coordinator
+        if type(generated_artifact_handoff) is not SequentialGeneratedArtifactHandoff:
+            raise TypeError("generated artifact handoff is invalid")
+        self._generated_artifact_handoff = generated_artifact_handoff
+        self._lock = Lock()
+        self._challenge_by_turn: dict[str, str] = {}
+
+    def revalidate_conversation_history_authority(
+        self,
+        *,
+        claimed: AgentSessionTurnRecord,
+        grants: ScopedPermissionGrantStore,
+    ) -> None:
+        profile = (
+            AGENT_RUN_SINGLE_MOVE_CONVERSATION_HISTORY_CONTEXTUAL_EXECUTION_PROFILE
+            if claimed.attachments
+            else AGENT_RUN_SINGLE_MOVE_CONVERSATION_HISTORY_MODEL_ONLY_EXECUTION_PROFILE
+        )
+        try:
+            prepared = prepare_agent_run_surface_binding(
+                runtime_snapshot=self._runtime_snapshot,
+                command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
+                agent_provider_id=claimed.conversation_authority_agent_provider_id,
+                model_provider_id=claimed.selection.model_provider_id,
+                model_id=claimed.selection.model_id,
+                execution_profile=profile,
+            )
+            if (
+                prepared.agent_provider_plugin_id
+                != claimed.conversation_authority_agent_provider_plugin_id
+                or prepared.model_provider_plugin_id != claimed.selection.model_provider_plugin_id
+            ):
+                raise RuntimeError("conversation context provider ownership changed")
+            require_prepared_agent_run_conversation_history_authority_in_transaction(
+                grants=grants,
+                runtime_snapshot=self._runtime_snapshot,
+                prepared=prepared,
+            )
+        except (AgentRunBindingError, AgentRunModelAuthorityError, RuntimeError) as exc:
+            raise AgentSessionSequentialContextUnavailable(
+                "sequential conversation context authority is unavailable."
+            ) from exc
+
+    def invoke(
+        self,
+        *,
+        claimed: AgentSessionTurnRecord,
+        goal_text_blocks: tuple[str, ...],
+        artifact_blocks: tuple[Mapping[str, Any], ...],
+        conversation_history: AgentRunConversationHistorySource,
+        workspace: AgentSessionOperationWorkspace,
+        activity_sink: Callable[[str, Mapping[str, Any]], None],
+    ) -> AgentSessionSequentialRunResult:
+        if claimed.execution_profile not in {
+            AGENT_SESSION_SEQUENTIAL_TOOLS_EXECUTION_PROFILE,
+            AGENT_SESSION_SEQUENTIAL_CONTEXTUAL_TOOLS_EXECUTION_PROFILE,
+        }:
+            return AgentSessionSequentialRunResult(
+                state="unavailable",
+                reason_code="sequential_run_preparation_unavailable",
+            )
+        web_presenter_session_id = claimed.web_presenter_session_id
+        if web_presenter_session_id is None:
+            return AgentSessionSequentialRunResult(
+                state="unavailable",
+                reason_code="web_operation_presenter_unavailable",
+            )
+        try:
+            run_limits = self._run_limits(claimed)
+        except Exception:
+            return AgentSessionSequentialRunResult(
+                state="unavailable", reason_code="sequential_run_preparation_unavailable"
+            )
+        if (
+            self._resolve_web_presenter_session(
+                web_presenter_session_id=web_presenter_session_id,
+                delegation_lifetime_seconds=run_limits.delegation_lifetime_seconds,
+            )
+            is None
+        ):
+            return AgentSessionSequentialRunResult(
+                state="unavailable",
+                reason_code="web_operation_presenter_unavailable",
+            )
+        preset = self._current_preset(claimed)
+        request_payload: dict[str, Any] = {
+            "schema_version": 1,
+            "goal": [{"type": "text", "text": block} for block in goal_text_blocks],
+            "metadata": {
+                _TURN_BINDING_METADATA_KEY: _turn_binding(claimed),
+                _CONVERSATION_CONTEXT_METADATA_KEY: (_conversation_context(conversation_history)),
+                _OPERATION_WORKSPACE_METADATA_KEY: _operation_workspace(workspace),
+            },
+        }
+        tools_profile = claimed.execution_profile in {
+            AGENT_SESSION_SEQUENTIAL_TOOLS_EXECUTION_PROFILE,
+            AGENT_SESSION_SEQUENTIAL_CONTEXTUAL_TOOLS_EXECUTION_PROFILE,
+        }
+        # The earlier successor resolution proves liveness only. Preparation
+        # must receive the durable request-bound root and revalidate its chain.
+        try:
+            prepare_payload = {
+                "schema_id": (
+                    SEQUENTIAL_RUN_PREPARE_REQUEST_V2_SCHEMA_ID
+                    if tools_profile
+                    else SEQUENTIAL_RUN_PREPARE_REQUEST_SCHEMA_ID
+                ),
+                "schema_version": 1,
+                "agent_provider_id": claimed.selection.agent_provider_id,
+                "model_provider_id": claimed.selection.model_provider_id,
+                "model_id": claimed.selection.model_id,
+                "presenter_session_id": web_presenter_session_id,
+                "memory_mode": preset.document.memory_mode.value,
+                "memory_recall_provider_id": preset.document.memory_recall_provider_id,
+                "memory_observe_provider_id": preset.document.memory_observe_provider_id,
+                "memory_scope_id": preset.document.memory_scope_id,
+                "resource_reference": self._resolve_computer_resource_reference(preset),
+                "computer_cwd": str(workspace.work),
+                "computer_predicates": [
+                    {
+                        "schema_id": "computer.execute.predicate.run_delegated.v1",
+                        "schema_version": 1,
+                        "predicate_ordinal": 1,
+                        "approval_requirement": "per_operation",
+                        "predicate_kind": "exact_executable",
+                        "executable": "/usr/bin/env",
+                    }
+                ],
+                **run_limits.payload(),
+                "request": request_payload,
+            }
+            if tools_profile:
+                prepare_payload.update(_preset_native_tool_fields(preset.document))
+            request = SequentialRunPrepareRequest(prepare_payload)
+        except (
+            AgentRunSequentialContractValidationError,
+            ComputerExecutionQueryUnavailableError,
+            LegacyV4ComputerSelectionLineageUnavailable,
+            MountedComputerResourcesUnavailable,
+            PluginRuntimeOperationScopeUnavailable,
+        ):
+            # No challenge or Agent Run can exist before this closed envelope
+            # validates, so this failure is known rather than outcome-unknown.
+            return AgentSessionSequentialRunResult(
+                state="unavailable",
+                reason_code="sequential_run_preparation_unavailable",
+            )
+        preparation = self._challenge_custody.prepare_conversation(
+            request,
+            artifact_inputs=artifact_blocks,
+        )
+        if (
+            preparation.state is not SequentialRunInitialChallengePreparationState.PREPARED
+            or preparation.prepare_result is None
+        ):
+            reason_code = (
+                "memory_active_generation_vector_space_mismatch"
+                if preparation.reason
+                is LocalHttpSequentialRunPreparationReason.MEMORY_ACTIVE_GENERATION_VECTOR_SPACE_MISMATCH
+                else "sequential_run_preparation_unavailable"
+            )
+            return AgentSessionSequentialRunResult(
+                state="unavailable",
+                reason_code=reason_code,
+            )
+        prepared = preparation.prepare_result
+        challenge_id = prepared.challenge_packet.challenge_id
+        with self._lock:
+            if claimed.turn_id in self._challenge_by_turn:
+                return AgentSessionSequentialRunResult(
+                    state="outcome_unknown",
+                    reason_code="sequential_turn_challenge_conflict",
+                    outcome_unknown=True,
+                )
+            self._challenge_by_turn[claimed.turn_id] = challenge_id
+        handoff_invocation_id: str | None = None
+        try:
+            durable = read_durable_sequential_run_challenge(
+                app_home=self._app_home,
+                challenge_id=challenge_id,
+            )
+            if durable is None:
+                raise RuntimeError("prepared challenge is unavailable")
+            receipt = apply_implicit_per_operation_sequential_run_challenge_approval_with_receipt(
+                app_home=self._app_home,
+                expected=durable,
+                prepare_result=prepared,
+                authority_revalidator=lambda connection: self._revalidate_turn(
+                    connection,
+                    claimed=claimed,
+                    prepare_request=request,
+                    conversation_history=conversation_history,
+                    workspace=workspace,
+                ),
+            )
+            if receipt.challenge.state is not SequentialRunSupervisedChallengeState.APPROVED:
+                raise RuntimeError("prepared challenge was not approved")
+            classified = self._challenge_custody.classify_initial_approval(
+                challenge_id=challenge_id,
+            )
+            if classified.state is not SequentialRunApprovalDecisionResultState.APPROVED:
+                raise RuntimeError("challenge owner did not retain approved custody")
+            candidate_invocation_id = prepared.plan.payload["invocation_id"]
+            try:
+                self._generated_artifact_handoff.expect(
+                    invocation_id=candidate_invocation_id,
+                    operation_workspace=workspace,
+                )
+            except Exception:
+                return AgentSessionSequentialRunResult(
+                    state="unavailable",
+                    reason_code="generated_artifact_handoff_unavailable",
+                )
+            handoff_invocation_id = candidate_invocation_id
+            _emit_activity_best_effort(
+                activity_sink,
+                "status",
+                {
+                    "message": (
+                        "The Agent is working. Each computer operation will wait for "
+                        "your exact approval."
+                    )
+                },
+            )
+            result = self._command_coordinator.start(
+                command=SequentialHttpStartCommand(
+                    challenge_packet=prepared.challenge_packet,
+                ),
+                verified_authority_scope=self._authority_scope,
+                idempotency_key=f"conversation-turn-{claimed.turn_id}",
+                activity_sink=activity_sink,
+            )
+            response = None if result.response is None else result.response.payload
+            generated_artifacts = AgentRunNativeImageArtifactDrafts()
+            if result.state is AgentRunSequentialCommandResultState.SUCCEEDED:
+                if result.invocation_id is None or result.job_id is None or result.run_id is None:
+                    raise RuntimeError("successful sequential Run identity is unavailable")
+                generated_artifacts = self._generated_artifact_handoff.claim_proven_success(
+                    invocation_id=result.invocation_id,
+                    job_id=result.job_id,
+                    run_id=result.run_id,
+                )
+                handoff_invocation_id = None
+            return AgentSessionSequentialRunResult(
+                state=result.state.value,
+                reason_code=result.reason_code or result.state.value,
+                agent_run_invocation_id=result.invocation_id,
+                job_id=result.job_id,
+                run_id=result.run_id,
+                response_payload=response,
+                outcome_unknown=(
+                    result.state is AgentRunSequentialCommandResultState.OUTCOME_UNKNOWN
+                ),
+                generated_artifacts=generated_artifacts,
+            )
+        except Exception:
+            return AgentSessionSequentialRunResult(
+                state="outcome_unknown",
+                reason_code="sequential_run_custody_uncertain",
+                outcome_unknown=True,
+            )
+        finally:
+            if handoff_invocation_id is not None:
+                self._generated_artifact_handoff.abandon(
+                    invocation_id=handoff_invocation_id,
+                )
+            with self._lock:
+                self._challenge_by_turn.pop(claimed.turn_id, None)
+
+    def pending_operation(
+        self,
+        *,
+        turn_id: str,
+        presenter_session_id: str,
+    ) -> SequentialHttpOperationApprovalQueryResult | None:
+        with self._lock:
+            challenge_id = self._challenge_by_turn.get(turn_id)
+        if challenge_id is None:
+            return None
+        return self._challenge_custody.get_computer_operation_approval(
+            challenge_id=challenge_id,
+            presenter_session_id=presenter_session_id,
+        )
+
+    def resolve_presenter_session_for_turn_submission(
+        self,
+        *,
+        web_presenter_session_id: str,
+        shell_origin: str,
+        authority_scope: str,
+        delegation_lifetime_seconds: int = _DELEGATION_LIFETIME_SECONDS,
+    ) -> str | None:
+        if shell_origin != self._shell_origin or authority_scope != self._authority_scope:
+            return None
+        presenter = self._resolve_web_presenter_session(
+            web_presenter_session_id=web_presenter_session_id,
+            delegation_lifetime_seconds=delegation_lifetime_seconds,
+        )
+        return None if presenter is None else presenter.presenter_session_id
+
+    def _resolve_web_presenter_session(
+        self,
+        *,
+        web_presenter_session_id: str,
+        delegation_lifetime_seconds: int = _DELEGATION_LIFETIME_SECONDS,
+    ) -> WebShellPresenterSessionBinding | None:
+        limits = SequentialConversationRunLimits(
+            delegation_lifetime_seconds=delegation_lifetime_seconds
+        )
+        return self._presenter_registry.resolve_active_successor(
+            presenter_session_id=web_presenter_session_id,
+            shell_origin=self._shell_origin,
+            actor_id=SEQUENTIAL_RUN_ACTOR_ID,
+            authority_scope=self._authority_scope,
+            host_generation_id=self._host_generation_id,
+            minimum_remaining_seconds=(
+                SEQUENTIAL_RUN_CHALLENGE_LIFETIME_SECONDS + limits.delegation_lifetime_seconds
+            ),
+        )
+
+    def _run_limits(self, claimed, *, connection=None):
+        if connection is not None:
+            return read_sequential_conversation_run_limits(connection, claimed=claimed)
+        with closing(connect_readonly_database(database_path(self._app_home))) as connection:
+            return read_sequential_conversation_run_limits(connection, claimed=claimed)
+
+    def challenge_id_for_turn(self, *, turn_id: str) -> str | None:
+        with self._lock:
+            return self._challenge_by_turn.get(turn_id)
+
+    def decide_operation(
+        self,
+        *,
+        turn_id: str,
+        command: SequentialHttpOperationApprovalDecisionCommand,
+    ) -> SequentialHttpOperationApprovalDecisionResult | None:
+        with self._lock:
+            challenge_id = self._challenge_by_turn.get(turn_id)
+        if challenge_id is None:
+            return None
+        return self._challenge_custody.decide_computer_operation_approval(
+            challenge_id=challenge_id,
+            command=command,
+        )
+
+    def _current_preset(self, claimed: AgentSessionTurnRecord):
+        with closing(connect_existing_database(database_path(self._app_home))) as connection:
+            preset = SQLiteSequentialAgentRunCompositionPresetStore(connection).get(
+                claimed.selection.preset_id
+            )
+        if (
+            preset is None
+            or preset.status is not AgentRunCompositionPresetStatus.ACTIVE
+            or preset.revision != claimed.selection.preset_revision
+            or preset.document.agent_provider_id != claimed.selection.agent_provider_id
+            or preset.document.agent_provider_plugin_id
+            != claimed.selection.agent_provider_plugin_id
+            or preset.document.model_provider_id != claimed.selection.model_provider_id
+            or preset.document.model_provider_plugin_id
+            != claimed.selection.model_provider_plugin_id
+        ):
+            raise RuntimeError("sealed sequential preset is unavailable")
+        return preset
+
+    def _resolve_computer_resource_reference(self, preset) -> str:
+        document = preset.document
+        quarantine_ids = durable_quarantined_computer_resource_lock_ids(home=self._app_home)
+        if type(document) is SequentialAgentRunCompositionPresetDocumentV5:
+            selection_id = document.computer_selection_id
+        elif type(document) is SequentialAgentRunCompositionPresetDocumentV4:
+            try:
+                selection_id = (
+                    self._computer_resources.resolve_current_selection_id_for_resource_reference(
+                        resource_reference=document.computer_resource_reference,
+                        durable_quarantined_physical_resource_lock_ids=quarantine_ids,
+                    )
+                )
+            except MountedComputerResourcesUnavailable:
+                selection_id = resolve_legacy_v4_computer_selection_from_managed_lineage(
+                    home=self._app_home,
+                    preset_id=preset.preset_id,
+                    preset_revision=preset.revision,
+                    computer_resource_reference=document.computer_resource_reference,
+                )
+        else:
+            raise AgentRunSequentialContractValidationError(
+                "sequential preset computer selection is unavailable"
+            )
+        return self._computer_resources.resolve_current_resource_reference_for_selection(
+            selection_id=selection_id,
+            durable_quarantined_physical_resource_lock_ids=quarantine_ids,
+        )
+
+    def _revalidate_turn(
+        self,
+        connection,
+        *,
+        claimed: AgentSessionTurnRecord,
+        prepare_request: SequentialRunPrepareRequest,
+        conversation_history: AgentRunConversationHistorySource,
+        workspace: AgentSessionOperationWorkspace,
+    ) -> None:
+        current = SQLiteAgentSessionTurnStore(connection).get(claimed.turn_id)
+        preset = SQLiteSequentialAgentRunCompositionPresetStore(connection).get(
+            claimed.selection.preset_id
+        )
+        if (
+            current != claimed
+            or current.state is not AgentSessionTurnState.RUNNING
+            or current.execution_profile
+            not in {
+                AGENT_SESSION_SEQUENTIAL_TOOLS_EXECUTION_PROFILE,
+                AGENT_SESSION_SEQUENTIAL_CONTEXTUAL_TOOLS_EXECUTION_PROFILE,
+            }
+            or preset is None
+            or preset.status is not AgentRunCompositionPresetStatus.ACTIVE
+            or preset.revision != claimed.selection.preset_revision
+            or prepare_request.payload["agent_provider_id"] != claimed.selection.agent_provider_id
+            or prepare_request.payload["model_provider_id"] != claimed.selection.model_provider_id
+            or prepare_request.payload["model_id"] != claimed.selection.model_id
+            or {
+                name: prepare_request.payload[name]
+                for name in ("computer_allowance", "delegation_lifetime_seconds")
+            }
+            != self._run_limits(claimed, connection=connection).payload()
+            or prepare_request.payload["resource_reference"]
+            != self._resolve_computer_resource_reference(preset)
+            or (
+                prepare_request.payload["schema_id"] == SEQUENTIAL_RUN_PREPARE_REQUEST_V2_SCHEMA_ID
+                and {
+                    field_name: prepare_request.payload[field_name]
+                    for field_name in _NATIVE_TOOL_PRESET_FIELDS
+                }
+                != _preset_native_tool_fields(preset.document)
+            )
+            or prepare_request.payload["request"]["metadata"]
+            != {
+                _TURN_BINDING_METADATA_KEY: _turn_binding(claimed),
+                _CONVERSATION_CONTEXT_METADATA_KEY: (_conversation_context(conversation_history)),
+                _OPERATION_WORKSPACE_METADATA_KEY: _operation_workspace(workspace),
+            }
+        ):
+            raise RuntimeError("durable conversation turn selection changed")
+
+
+def _preset_native_tool_fields(
+    document: object,
+) -> dict[str, str | None]:
+    if type(document) not in {
+        SequentialAgentRunCompositionPresetDocumentV4,
+        SequentialAgentRunCompositionPresetDocumentV5,
+    }:
+        raise AgentRunSequentialContractValidationError(
+            "tool-capable sequential preset is unavailable"
+        )
+    return {field_name: getattr(document, field_name) for field_name in _NATIVE_TOOL_PRESET_FIELDS}
+
+
+def _emit_activity_best_effort(
+    sink: Callable[[str, Mapping[str, Any]], None],
+    kind: str,
+    payload: Mapping[str, Any],
+) -> None:
+    with suppress(BaseException):
+        sink(kind, payload)
+
+
+__all__ = (
+    "AgentSessionSequentialControl",
+    "AgentSessionSequentialContextUnavailable",
+    "AgentSessionSequentialRunResult",
+    "AgentSessionSequentialRunner",
+    "ProductionAgentSessionSequentialRunner",
+)

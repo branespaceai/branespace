@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from branespace.app.services.agent_run_composition_presets import (
+from branespace.app.services.agents.composition_presets import (
     AgentRunCompositionPresetCommandError,
     AgentRunCompositionPresetCommandOutcomeUnknown,
     AgentRunCompositionPresetQueryError,
@@ -14,64 +14,14 @@ from branespace.app.services.agent_run_composition_presets import (
     list_agent_run_composition_presets,
     set_default_agent_run_composition_preset,
 )
-from branespace.app.services.agent_runs.sequential.inspection.option_values import (
+from branespace.app.services.agents.runs.sequential.inspection.option_values import (
     SequentialRunCompositionOptionsState,
     SequentialRunMemoryScopeCandidate,
 )
-from branespace.app.services.agent_runs.sequential.inspection.options import (
+from branespace.app.services.agents.runs.sequential.inspection.options import (
     query_sequential_run_composition_options,
 )
-from branespace.app.services.connections import (
-    ConnectionCommandError,
-    ConnectionQueryError,
-    onboard_connection,
-    resolve_global_default_connection,
-)
-from branespace.app.services.connections.lifecycle.contract_resolution import (
-    ConnectionContractResolutionError,
-    validate_connection_settings_non_secret_metadata,
-)
-from branespace.app.services.model_embedding_target_presets import (
-    ModelEmbeddingTargetPresetCommandError,
-    ModelEmbeddingTargetPresetCommandOutcomeUnknown,
-    ModelEmbeddingTargetPresetQueryError,
-    create_model_embedding_target_preset,
-    list_model_embedding_target_presets,
-    set_default_model_embedding_target_preset,
-)
-from branespace.app.services.plugin_management.lifecycle import (
-    PluginActivationCommandError,
-    PluginInstallError,
-    PluginLifecycleChangeError,
-    PluginLifecycleExpectedIdentity,
-    activate_plugin,
-    disable_plugin,
-    enable_plugin,
-    install_plugin,
-    list_plugins,
-)
-from branespace.app.services.plugin_management.settings import (
-    PluginSettingsCommandError,
-    PluginSettingsNotFoundError,
-    PluginSettingsQueryError,
-    get_plugin_settings,
-    replace_plugin_settings,
-)
-from branespace.app.services.plugin_management.settings.commands import (
-    PluginSettingsContractResolutionError,
-)
-from branespace.app.services.plugin_runtime.mounted.mount import (
-    MountedPluginRuntime,
-    mount_plugin_runtime,
-)
-from branespace.app.services.plugin_runtime.mounted.onboarding_expansion import (
-    ONBOARDING_RUNTIME_PLUGIN_IDS,
-    OnboardingRuntimeExpansionError,
-    expand_mounted_onboarding_runtime,
-    load_ephemeral_onboarding_runtime,
-)
-from branespace.app.services.secrets import SecretCommandError
-from branespace.app.services.sequential_agent_run_composition_presets import (
+from branespace.app.services.agents.sequential_presets import (
     SequentialAgentRunCompositionPresetCommandError,
     SequentialAgentRunCompositionPresetCommandOutcomeUnknown,
     SequentialAgentRunCompositionPresetQueryError,
@@ -82,6 +32,56 @@ from branespace.app.services.sequential_agent_run_composition_presets import (
     replace_sequential_agent_run_composition_preset_family_v5,
     replace_sequential_agent_run_composition_preset_v5,
     set_default_sequential_agent_run_composition_preset,
+)
+from branespace.app.services.extensions.management.lifecycle import (
+    PluginActivationCommandError,
+    PluginInstallError,
+    PluginLifecycleChangeError,
+    PluginLifecycleExpectedIdentity,
+    activate_plugin,
+    disable_plugin,
+    enable_plugin,
+    install_plugin,
+    list_plugins,
+)
+from branespace.app.services.extensions.management.settings import (
+    PluginSettingsCommandError,
+    PluginSettingsNotFoundError,
+    PluginSettingsQueryError,
+    get_plugin_settings,
+    replace_plugin_settings,
+)
+from branespace.app.services.extensions.management.settings.commands import (
+    PluginSettingsContractResolutionError,
+)
+from branespace.app.services.extensions.runtime.mounted.mount import (
+    MountedPluginRuntime,
+    mount_plugin_runtime,
+)
+from branespace.app.services.extensions.runtime.mounted.onboarding_expansion import (
+    ONBOARDING_RUNTIME_PLUGIN_IDS,
+    OnboardingRuntimeExpansionError,
+    expand_mounted_onboarding_runtime,
+    load_ephemeral_onboarding_runtime,
+)
+from branespace.app.services.governance.connections import (
+    ConnectionCommandError,
+    ConnectionQueryError,
+    onboard_connection,
+    resolve_global_default_connection,
+)
+from branespace.app.services.governance.connections.lifecycle.contract_resolution import (
+    ConnectionContractResolutionError,
+    validate_connection_settings_non_secret_metadata,
+)
+from branespace.app.services.governance.secrets import SecretCommandError
+from branespace.app.services.models.embedding_presets import (
+    ModelEmbeddingTargetPresetCommandError,
+    ModelEmbeddingTargetPresetCommandOutcomeUnknown,
+    ModelEmbeddingTargetPresetQueryError,
+    create_model_embedding_target_preset,
+    list_model_embedding_target_presets,
+    set_default_model_embedding_target_preset,
 )
 from branespace.kernel.domain.agents.presets.composition_presets import (
     AgentRunCompositionPresetDocument,
@@ -1178,7 +1178,7 @@ def _ensure_standard_sequential_preset(
             preset_id=managed_preset_id,
         )
     except SequentialAgentRunCompositionPresetQueryNotFound:
-        from branespace.app.services.sequential_agent_run_composition_presets.function_tools import (
+        from branespace.app.services.agents.sequential_presets.function_tools import (
             FunctionToolPresetNotFound,
             FunctionToolPresetService,
         )
@@ -1298,7 +1298,7 @@ def _resolve_managed_v4_computer_selection_from_lineage(
 ) -> ComputerSelectionId | None:
     # Keep this import lazy: the lineage reader uses onboarding's provider
     # catalog, while onboarding's public package imports this command module.
-    from branespace.app.services.sequential_agent_run_composition_presets.legacy_computer_selection import (
+    from branespace.app.services.agents.sequential_presets.legacy_computer_selection import (
         LegacyV4ComputerSelectionLineageUnavailable,
         resolve_legacy_v4_computer_selection_from_managed_lineage,
     )

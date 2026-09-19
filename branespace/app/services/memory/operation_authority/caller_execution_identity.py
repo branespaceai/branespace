@@ -38,10 +38,10 @@ from .prepared_pair_snapshot import (
 )
 
 if TYPE_CHECKING:
-    from branespace.app.services.agent_runs.memory_aware.bindings import (
+    from branespace.app.services.agents.runs.memory_aware.bindings import (
         _AgentRunMemoryAwareOuterPrebinding,
     )
-    from branespace.app.services.agent_runs.sequential.memory.preparation.outer_prebinding import (
+    from branespace.app.services.agents.runs.sequential.memory.preparation.outer_prebinding import (
         _AgentRunSequentialMemoryOuterPrebinding,
     )
 
@@ -164,7 +164,7 @@ class _MemoryProfileCallerExecutionIdentity:
             branch = self.__branch
             outer = self.__outer_prebinding
         if branch == "sequential":
-            from branespace.app.services.agent_runs.sequential.memory.preparation.outer_prebinding import (
+            from branespace.app.services.agents.runs.sequential.memory.preparation.outer_prebinding import (
                 _AgentRunSequentialMemoryOuterPrebinding,
             )
 
@@ -208,7 +208,7 @@ class _MemoryProfileCallerExecutionIdentity:
                     observe_plan=observe_plan,
                 )
             else:
-                from branespace.app.services.agent_runs.sequential.memory.preparation.outer_prebinding import (
+                from branespace.app.services.agents.runs.sequential.memory.preparation.outer_prebinding import (
                     _AgentRunSequentialMemoryOuterPrebinding,
                 )
 
@@ -269,7 +269,7 @@ class _MemoryProfileCallerExecutionIdentity:
         self, *, outer_prebinding, binding, authority_scope, recall_plan, observe_plan
     ):
         """Read immutable published facts after checking exact live custody."""
-        from branespace.app.services.agent_runs.sequential.memory.preparation.outer_prebinding import (
+        from branespace.app.services.agents.runs.sequential.memory.preparation.outer_prebinding import (
             _AgentRunSequentialMemoryOuterPrebinding,
         )
 
@@ -687,7 +687,7 @@ def _validate_legacy_identity(
     recall_plan: object,
     observe_plan: object,
 ) -> None:
-    from branespace.app.services.agent_runs.memory_aware.bindings import (
+    from branespace.app.services.agents.runs.memory_aware.bindings import (
         _AgentRunMemoryAwareOuterPrebinding,
     )
 
@@ -771,7 +771,7 @@ def _validate_sequential_identity_structure(
     recall_plan: object,
     observe_plan: object,
 ):
-    from branespace.app.services.agent_runs.sequential.memory.preparation.outer_prebinding import (
+    from branespace.app.services.agents.runs.sequential.memory.preparation.outer_prebinding import (
         _AgentRunSequentialMemoryOuterPrebinding,
     )
 
@@ -896,7 +896,7 @@ def _normalized_sequential_agent_role_view(value) -> tuple[object, ...]:
 
 
 def _revoke_sequential_outer(outer_prebinding: object) -> None:
-    from branespace.app.services.agent_runs.sequential.memory.preparation.outer_prebinding import (
+    from branespace.app.services.agents.runs.sequential.memory.preparation.outer_prebinding import (
         _AgentRunSequentialMemoryOuterPrebinding,
     )
 

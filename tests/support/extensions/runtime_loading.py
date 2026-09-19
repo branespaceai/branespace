@@ -52,7 +52,7 @@ def runtime_result_for_single_activated_plugin(
     risk_class: str = "low",
     plugin_id: str = "ai.branespace.fixture.activated",
 ):
-    from branespace.app.services.plugin_runtime import load_plugin_runtime_providers
+    from branespace.app.services.extensions.runtime import load_plugin_runtime_providers
 
     with tempfile.TemporaryDirectory() as tmpdir:
         root = Path(tmpdir)

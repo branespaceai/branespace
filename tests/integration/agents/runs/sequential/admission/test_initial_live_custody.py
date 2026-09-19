@@ -12,44 +12,44 @@ from pathlib import Path
 from unittest.mock import patch
 from uuid import uuid4
 
-from branespace.app.services.agent_runs.sequential.callbacks.model.contracts import (
+from branespace.app.services.agents.runs.sequential.callbacks.model.contracts import (
     SequentialBoundModelEffectCustody,
 )
-from branespace.app.services.agent_runs.sequential.execution.coordinator.production_preparation import (
+from branespace.app.services.agents.runs.sequential.execution.coordinator.production_preparation import (
     _claim_consumed_sequential_run_for_worker_launch,
     _launch_and_prepare_sequential_agent_run_execution,
 )
-from branespace.app.services.agent_runs.sequential.execution.currentness.computer import (
+from branespace.app.services.agents.runs.sequential.execution.currentness.computer import (
     SequentialFixtureComputerCurrentnessProof,
 )
-from branespace.app.services.agent_runs.sequential.execution.currentness.contracts import (
+from branespace.app.services.agents.runs.sequential.execution.currentness.contracts import (
     SEQUENTIAL_EXECUTION_CURRENTNESS_DENIED,
     SEQUENTIAL_EXECUTION_CURRENTNESS_UNAVAILABLE,
 )
-from branespace.app.services.agent_runs.sequential.memory.preparation.initial_owner import (
+from branespace.app.services.agents.runs.sequential.memory.preparation.initial_owner import (
     SequentialBoundMemoryInitialOwner,
     _mint_sequential_bound_memory_initial_owner,
 )
-from branespace.app.services.agent_runs.sequential.preparation.initial import (
+from branespace.app.services.agents.runs.sequential.preparation.initial import (
     challenge as challenge_service,
 )
-from branespace.app.services.agent_runs.sequential.preparation.initial import (
+from branespace.app.services.agents.runs.sequential.preparation.initial import (
     persistence as challenge_persistence,
 )
-from branespace.app.services.agent_runs.sequential.preparation.initial.challenge import (
+from branespace.app.services.agents.runs.sequential.preparation.initial.challenge import (
     PreparedSequentialRunInitialChallenge,
     SequentialRunInitialChallengeState,
     _prepare_local_cli_sequential_run_initial_challenge,
     _present_and_initialize_local_cli_sequential_run,
 )
-from branespace.app.services.agent_runs.sequential.preparation.initial.currentness import (
+from branespace.app.services.agents.runs.sequential.preparation.initial.currentness import (
     SequentialRunInitialCurrentnessCustody,
     _capture_sequential_run_initial_currentness_custody,
 )
-from branespace.app.services.agent_runs.sequential.preparation.initial.persistence import (
+from branespace.app.services.agents.runs.sequential.preparation.initial.persistence import (
     read_durable_sequential_run_challenge,
 )
-from branespace.app.services.agent_runs.sequential.preparation.session import (
+from branespace.app.services.agents.runs.sequential.preparation.session import (
     initialization as session_service,
 )
 from branespace.app.services.computer_executions.custody.gates import (
@@ -265,7 +265,7 @@ class SequentialAgentInitialLiveCustodyTests(unittest.TestCase):
         ):
             before = _lifecycle_counts(arranged.base.app_home)
             with patch(
-                "branespace.app.services.agent_runs.sequential.preparation.initial.currentness._inspect_sequential_agent_runtime_currentness",
+                "branespace.app.services.agents.runs.sequential.preparation.initial.currentness._inspect_sequential_agent_runtime_currentness",
                 return_value=SEQUENTIAL_EXECUTION_CURRENTNESS_UNAVAILABLE,
             ):
                 result = _present(arranged)
@@ -306,7 +306,7 @@ class SequentialAgentInitialLiveCustodyTests(unittest.TestCase):
         ):
             before = _lifecycle_counts(arranged.base.app_home)
             with patch(
-                "branespace.app.services.agent_runs.sequential.preparation.initial.currentness.read_plugin_settings",
+                "branespace.app.services.agents.runs.sequential.preparation.initial.currentness.read_plugin_settings",
                 side_effect=PluginSettingsReadError("injected read failure"),
             ):
                 result = _present(arranged)
@@ -788,7 +788,7 @@ def _present(arranged: _LiveArrangement):
             ),
         ),
         patch(
-            "branespace.app.services.agent_runs.sequential.preparation.initial.presenter.open_local_computer_execution_controlling_terminal",
+            "branespace.app.services.agents.runs.sequential.preparation.initial.presenter.open_local_computer_execution_controlling_terminal",
             return_value=_ApprovingTerminal(),
         ),
         patch.object(
@@ -827,7 +827,7 @@ def _live_drift(
         return
     if code is SequentialRunSupervisedChallengeInvalidationCode.AGENT_BINDING_CHANGED:
         with patch(
-            "branespace.app.services.agent_runs.sequential.preparation.initial.currentness._inspect_sequential_agent_runtime_currentness",
+            "branespace.app.services.agents.runs.sequential.preparation.initial.currentness._inspect_sequential_agent_runtime_currentness",
             return_value=SEQUENTIAL_EXECUTION_CURRENTNESS_DENIED,
         ):
             yield

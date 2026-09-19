@@ -4,32 +4,32 @@ from collections.abc import Iterable, Mapping
 from pathlib import Path
 from typing import Any
 
-from branespace.app.services.capabilities.catalog import (
+from branespace.app.services.extensions.runtime import (
+    MountedPluginRuntime,
+    PluginRuntimeLoadingResult,
+    current_runtime_loading_result,
+)
+from branespace.app.services.governance.capabilities.catalog import (
     CapabilityCatalogResult,
     list_capabilities,
 )
-from branespace.app.services.capabilities.invocation_preflights import (
+from branespace.app.services.governance.capabilities.invocation_preflights import (
     CapabilityInvocationPreflightInspectionResult,
     CapabilityInvocationPreflightProviderResult,
     inspect_capability_invocation_preflight,
     inspect_local_http_capability_invocation_preflight,
 )
-from branespace.app.services.capabilities.invocation_traces import (
+from branespace.app.services.governance.capabilities.invocation_traces import (
     CapabilityInvocationTraceEntry,
     CapabilityInvocationTraceListResult,
     InvalidCapabilityInvocationTraceEntry,
     list_capability_invocation_traces,
 )
-from branespace.app.services.local_access.http_capability_invocations import (
+from branespace.app.services.governance.local_access.http_capability_invocations import (
     CapabilityInvocationEnvelopeMetadata,
     CapabilityInvocationResponseData,
     LocalHttpCapabilityInvocationResult,
     invoke_capability_from_local_http,
-)
-from branespace.app.services.plugin_runtime import (
-    MountedPluginRuntime,
-    PluginRuntimeLoadingResult,
-    current_runtime_loading_result,
 )
 from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
 from branespace.surfaces.http.features.governance.capabilities.contracts import (

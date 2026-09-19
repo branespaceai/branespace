@@ -36,11 +36,45 @@ _GOVERNED_MODEL_INFERENCE_SCAN_BOUNDARIES = (
         ("branespace", "app", "server", "features", "agents", "agent_runs"),
         _CONVERSATION_IDENTITY_TERMS,
     ),
-    (("branespace", "app", "services", "agent_runs"), _CONVERSATION_IDENTITY_TERMS),
-    (("branespace", "app", "services", "agent_sessions"), _CONVERSATION_IDENTITY_TERMS),
-    (("branespace", "app", "services", "conversations"), _CONVERSATION_IDENTITY_TERMS),
     (
-        ("branespace", "app", "services", "local_access", "http_agent_runs"),
+        (
+            "branespace",
+            "app",
+            "services",
+            "agents",
+            "runs",
+        ),
+        _CONVERSATION_IDENTITY_TERMS,
+    ),
+    (
+        (
+            "branespace",
+            "app",
+            "services",
+            "agents",
+            "sessions",
+        ),
+        _CONVERSATION_IDENTITY_TERMS,
+    ),
+    (
+        (
+            "branespace",
+            "app",
+            "services",
+            "agents",
+            "conversations",
+        ),
+        _CONVERSATION_IDENTITY_TERMS,
+    ),
+    (
+        (
+            "branespace",
+            "app",
+            "services",
+            "governance",
+            "local_access",
+            "http_agent_runs",
+        ),
         _CONVERSATION_IDENTITY_TERMS,
     ),
     (
@@ -80,7 +114,13 @@ _GOVERNED_MODEL_INFERENCE_SCAN_BOUNDARIES = (
         _CONVERSATION_IDENTITY_TERMS,
     ),
     (
-        ("branespace", "app", "services", "spatial_semantic_neighborhoods"),
+        (
+            "branespace",
+            "app",
+            "services",
+            "relevance",
+            "spatial_neighborhoods",
+        ),
         _SPATIAL_PROVIDER_AND_MESSAGE_TERMS,
     ),
     (
@@ -113,13 +153,13 @@ _GOVERNED_MODEL_INFERENCE_SCAN_BOUNDARIES = (
 _GOVERNED_MODEL_INFERENCE_SCAN_FILES = {
     # ADR-159: accepted turns, exact Run consent, and remembered operation consent.
     Path("branespace/app/cli/sequential/function_tool_run.py"): {"conversation_id"},
-    Path("branespace/app/services/agent_tools/authority/operation_approval.py"): {
+    Path("branespace/app/services/agents/tools/authority/operation_approval.py"): {
         "conversation_id"
     },
-    Path("branespace/app/services/agent_tools/authority/remembered_consent.py"): {
+    Path("branespace/app/services/agents/tools/authority/remembered_consent.py"): {
         "conversation_id"
     },
-    Path("branespace/app/services/agent_tools/authority/consent_management.py"): {
+    Path("branespace/app/services/agents/tools/authority/consent_management.py"): {
         "conversation_id"
     },
     Path("branespace/data_layer/sqlite/agents/delegations/function_tool_inspection.py"): {
@@ -156,19 +196,15 @@ _GOVERNED_MODEL_INFERENCE_SCAN_FILES = {
         _CONVERSATION_IDENTITY_TERMS
     ),
     # ADR-151/155: bounded record ranking against exact conversation messages.
-    Path("branespace/app/services/spatial_semantic_record_neighborhoods/queries.py"): {
-        "message_id"
-    },
-    Path("branespace/app/services/spatial_semantic_record_neighborhoods/queries_v2.py"): {
-        "message_id"
-    },
+    Path("branespace/app/services/relevance/record_neighborhoods/queries.py"): {"message_id"},
+    Path("branespace/app/services/relevance/record_neighborhoods/queries_v2.py"): {"message_id"},
 }
 
 _SPATIAL_RANK_PROVIDER_CONSTANTS = {
-    Path("branespace/app/services/spatial_semantic_record_neighborhoods/queries.py"): (
+    Path("branespace/app/services/relevance/record_neighborhoods/queries.py"): (
         "SPATIAL_SEMANTIC_RECORD_NEIGHBORHOOD_RANK_DEFAULT_PROVIDER_ID"
     ),
-    Path("branespace/app/services/spatial_semantic_record_neighborhoods/queries_v2.py"): (
+    Path("branespace/app/services/relevance/record_neighborhoods/queries_v2.py"): (
         "SPATIAL_SEMANTIC_RECORD_NEIGHBORHOOD_RANK_V2_DEFAULT_PROVIDER_ID"
     ),
 }
@@ -232,7 +268,7 @@ class TrustedLocalModelInvocationArchitectureTests(unittest.TestCase):
 
         for relative in (
             Path("branespace/app/services/models/inference/commands.py"),
-            Path("branespace/app/services/agent_tools/unadmitted.py"),
+            Path("branespace/app/services/agents/tools/unadmitted.py"),
             Path("branespace/app/cli/sequential/unadmitted.py"),
         ):
             with self.subTest(unadmitted_path=relative):
@@ -474,7 +510,7 @@ class LocalModelCallerArchitectureTests(unittest.TestCase):
         self,
     ) -> None:
         source = (
-            PACKAGE_ROOT / "app/services/plugin_runtime/loading/runtime_loading.py"
+            PACKAGE_ROOT / "app/services/extensions/runtime/loading/runtime_loading.py"
         ).read_text(encoding="utf-8")
 
         self.assertIn("active_plugin_descriptor_from_activated_manifest", source)

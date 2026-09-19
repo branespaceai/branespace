@@ -6,17 +6,17 @@ from collections.abc import Mapping
 from types import MappingProxyType
 from typing import Any
 
-from branespace.app.services.agent_runs.core import (
+from branespace.app.services.agents.runs.core import (
     AgentRunInspectionDispatchReason,
     AgentRunInspectionProfileKind,
     AgentRunInspectionResult,
     ProfileAwareAgentRunInspectionResult,
 )
-from branespace.app.services.agent_runs.sequential.http.challenge.contracts import (
+from branespace.app.services.agents.runs.sequential.http.challenge.contracts import (
     SequentialHttpOperationApprovalDecisionResult,
     SequentialHttpOperationApprovalQueryResult,
 )
-from branespace.app.services.agent_runs.sequential.inspection.option_values import (
+from branespace.app.services.agents.runs.sequential.inspection.option_values import (
     SEQUENTIAL_RUN_COMPOSITION_OPTIONS_UNAVAILABLE_REASON,
     SequentialRunCompositionOptions,
     SequentialRunCompositionOptionsResult,

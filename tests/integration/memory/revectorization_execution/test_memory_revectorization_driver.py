@@ -9,6 +9,10 @@ from contextlib import closing
 from pathlib import Path
 from typing import Any
 
+from branespace.app.services.extensions.runtime import (
+    PluginRuntimeLoadingResult,
+    mount_plugin_runtime,
+)
 from branespace.app.services.memory.revectorizations.execution.acquisition import (
     _MemoryRevectorizationJobAcquisitionLane,
 )
@@ -29,10 +33,6 @@ from branespace.app.services.memory.revectorizations.execution.runner import (
 )
 from branespace.app.services.memory.revectorizations.execution.runner import (
     _result as _runner_result,
-)
-from branespace.app.services.plugin_runtime import (
-    PluginRuntimeLoadingResult,
-    mount_plugin_runtime,
 )
 from branespace.bootstrap.home.paths import ensure_home
 from branespace.data_layer.sqlite.database.manager import (

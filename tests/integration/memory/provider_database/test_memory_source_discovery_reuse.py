@@ -13,6 +13,12 @@ from pathlib import Path
 from unittest.mock import patch
 
 from branespace.app.runtime.plugins.sources import discover_source_plugins
+from branespace.app.services.extensions.management.lifecycle.commands import (
+    disable_plugin,
+    enable_plugin,
+)
+from branespace.app.services.extensions.runtime import mount_plugin_runtime
+from branespace.app.services.extensions.runtime.mounted import mounted_currentness
 from branespace.app.services.memory.operation_coordination.plans import currentness, preparation
 from branespace.app.services.memory.operation_coordination.plans.models import (
     MemoryOperationPlanError,
@@ -23,12 +29,6 @@ from branespace.app.services.memory.provider_databases import binding_evidence, 
 from branespace.app.services.memory.provider_databases.commands import (
     _open_memory_profile_provider_database,
 )
-from branespace.app.services.plugin_management.lifecycle.commands import (
-    disable_plugin,
-    enable_plugin,
-)
-from branespace.app.services.plugin_runtime import mount_plugin_runtime
-from branespace.app.services.plugin_runtime.mounted import mounted_currentness
 from branespace.data_layer.sqlite.extensions.plugins.migrations import (
     connect_plugin_database,
     plugin_database_path,

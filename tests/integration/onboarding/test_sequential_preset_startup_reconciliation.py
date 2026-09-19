@@ -9,16 +9,16 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from branespace.app.server.features.agents.agent_sessions import AgentSessionWorker
-from branespace.app.services.agent_run_composition_presets import (
+from branespace.app.services.agents.composition_presets import (
     create_agent_run_composition_preset,
 )
-from branespace.app.services.agent_sessions import AgentSessionService
-from branespace.app.services.onboarding.runtime_reconciliation import (
-    reconcile_sequential_preset_computer_selections,
-)
-from branespace.app.services.sequential_agent_run_composition_presets import (
+from branespace.app.services.agents.sequential_presets import (
     get_sequential_agent_run_composition_preset,
     list_sequential_agent_run_composition_presets,
+)
+from branespace.app.services.agents.sessions import AgentSessionService
+from branespace.app.services.onboarding.runtime_reconciliation import (
+    reconcile_sequential_preset_computer_selections,
 )
 from branespace.bootstrap.home.paths import ensure_home
 from branespace.data_layer.sqlite.agents.sequential_presets import (

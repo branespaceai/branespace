@@ -10,17 +10,19 @@ from types import SimpleNamespace
 from unittest.mock import patch
 from uuid import uuid4
 
-from branespace.app.services.capabilities.invocations.queries import (
-    _invoke_provider_handler_membrane,
-)
-from branespace.app.services.operational_failures.commands import operational_connection
-from branespace.app.services.plugin_runtime import (
+from branespace.app.services.extensions.runtime import (
     AppLifecycleHookDescriptor,
     AppLifecycleHookHandlerReference,
     ProviderHandlerReference,
     load_plugin_runtime_providers,
 )
-from branespace.app.services.plugin_runtime.mounted.lifecycle import deliver_app_lifecycle_signal
+from branespace.app.services.extensions.runtime.mounted.lifecycle import (
+    deliver_app_lifecycle_signal,
+)
+from branespace.app.services.governance.capabilities.invocations.queries import (
+    _invoke_provider_handler_membrane,
+)
+from branespace.app.services.operational_failures.commands import operational_connection
 from branespace.data_layer.sqlite.database.manager import connect_database, database_path
 from branespace.data_layer.sqlite.extensions.plugins.store import SQLitePluginLifecycleStore
 from branespace.data_layer.sqlite.operational_failures.reporting_health import (
@@ -283,7 +285,7 @@ class OperationalFallbackTests(unittest.TestCase):
         self.assertTrue(all(failure.outcome == "outcome_unknown" for failure in self.active()))
 
     def test_typed_model_validation_failure_and_proved_success(self) -> None:
-        from branespace.app.services.capabilities.invocations import queries
+        from branespace.app.services.governance.capabilities.invocations import queries
         from branespace.app.services.models.inference import invoke_model_inference
         from tests.support.models.inference_provider import model_request
         from tests.support.models.scoped_authority import (
@@ -333,7 +335,7 @@ class OperationalFallbackTests(unittest.TestCase):
         self.assertNotIn("private-output", repr(events))
 
     def test_embedding_typed_validation_and_unknown_are_observed(self) -> None:
-        from branespace.app.services.capabilities.invocations import queries
+        from branespace.app.services.governance.capabilities.invocations import queries
         from branespace.app.services.models.embedding import invoke_model_embedding
         from tests.support.models.embedding_invocations import grant_embedding_authority
         from tests.support.models.embedding_provider import (

@@ -4,28 +4,32 @@ from collections.abc import Callable
 from contextlib import suppress
 from dataclasses import dataclass
 
-from branespace.app.services.agent_runs.sequential.memory.execution.callback_adr121 import (
+from branespace.app.services.agents.runs.sequential.memory.execution.callback_adr121 import (
     SequentialADR121MemoryRecallOwner,
 )
-from branespace.app.services.agent_runs.sequential.memory.execution.observation import (
+from branespace.app.services.agents.runs.sequential.memory.execution.observation import (
     SequentialMemoryObservationIdentity,
 )
-from branespace.app.services.agent_runs.sequential.memory.execution.observation_adapter import (
+from branespace.app.services.agents.runs.sequential.memory.execution.observation_adapter import (
     SequentialADR121MemoryObserveOwner,
 )
-from branespace.app.services.agent_runs.sequential.memory.preparation.authority import (
+from branespace.app.services.agents.runs.sequential.memory.preparation.authority import (
     _grant_sequential_memory_profile_pair_authority,
 )
-from branespace.app.services.agent_runs.sequential.memory.preparation.currentness import (
+from branespace.app.services.agents.runs.sequential.memory.preparation.currentness import (
     mint_sequential_adr121_memory_pair_currentness,
 )
-from branespace.app.services.agent_runs.sequential.memory.preparation.initial_owner import (
+from branespace.app.services.agents.runs.sequential.memory.preparation.initial_owner import (
     _capture_sequential_memory_prebinding_admission_for_initial_challenge,
 )
-from branespace.app.services.agent_runs.sequential.memory.preparation.outer_prebinding import (
+from branespace.app.services.agents.runs.sequential.memory.preparation.outer_prebinding import (
     _begin_sequential_memory_profile_caller_construction_pair,
     _mint_sequential_memory_profile_caller_execution_identity,
     _prepare_agent_run_sequential_memory_outer_prebinding,
+)
+from branespace.app.services.extensions.runtime import (
+    AgentRunSequentialWorkerRuntimeFacet,
+    MountedPluginRuntime,
 )
 from branespace.app.services.memory.operation_authority.caller_operations import (
     _finalize_sequential_memory_profile_scoped_callers,
@@ -49,10 +53,6 @@ from branespace.app.services.memory.operation_coordination.active_generation.pla
 )
 from branespace.app.services.memory.operation_coordination.profiles.coordination import (
     _prepare_sequential_memory_profile_plan_coordinations,
-)
-from branespace.app.services.plugin_runtime import (
-    AgentRunSequentialWorkerRuntimeFacet,
-    MountedPluginRuntime,
 )
 from branespace.data_layer.sqlite.database.manager import (
     connect_existing_database,

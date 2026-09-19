@@ -7,18 +7,18 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from branespace.app.services.connections import (
+from branespace.app.services.extensions.management.lifecycle.commands import (
+    activate_plugin,
+    enable_plugin,
+    install_plugin,
+)
+from branespace.app.services.governance.connections import (
     create_connection,
     set_global_default_connection,
 )
 from branespace.app.services.models.embedding import (
     grant_model_embedding_authority,
     invoke_model_embedding_with_trace,
-)
-from branespace.app.services.plugin_management.lifecycle.commands import (
-    activate_plugin,
-    enable_plugin,
-    install_plugin,
 )
 from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
 from branespace.kernel.domain.models.model_embedding import (

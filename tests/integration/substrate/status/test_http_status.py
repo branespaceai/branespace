@@ -11,7 +11,7 @@ from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 
-from branespace.app.services.plugin_management.lifecycle.commands import (
+from branespace.app.services.extensions.management.lifecycle.commands import (
     activate_plugin,
     enable_plugin,
     install_plugin,

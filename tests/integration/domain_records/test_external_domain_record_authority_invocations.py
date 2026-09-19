@@ -9,17 +9,13 @@ from pathlib import Path
 from typing import Any
 from unittest.mock import patch
 
-import branespace.app.services.domain_records.external_authority as external
-from branespace.app.services.connections.lifecycle.contract_resolution import ResolvedConnectionType
-from branespace.app.services.connections.lifecycle.dtos import (
-    ConnectionDefaultResolutionResult,
-    ConnectionRecordResult,
-)
-from branespace.app.services.domain_records.authority import (
+import branespace.app.services.extensions.domain_records.external_authority as external
+import branespace.app.services.governance.connections.lifecycle.contract_resolution as resolution
+from branespace.app.services.extensions.domain_records.authority import (
     ResolvedDomainRecordAuthority,
 )
-from branespace.app.services.domain_records.catalog import ActivatedDomainRecordType
-from branespace.app.services.plugin_runtime import (
+from branespace.app.services.extensions.domain_records.catalog import ActivatedDomainRecordType
+from branespace.app.services.extensions.runtime import (
     ActivatedPluginManifestDigest,
     PluginRuntimeLoadingResult,
     PluginRuntimeLoadResult,
@@ -28,8 +24,12 @@ from branespace.app.services.plugin_runtime import (
     ProviderHandlerReference,
     mount_plugin_runtime,
 )
-from branespace.app.services.plugin_runtime.facets.domain_record_facets import (
+from branespace.app.services.extensions.runtime.facets.domain_record_facets import (
     DomainRecordExternalAuthorityDescriptor,
+)
+from branespace.app.services.governance.connections.lifecycle.dtos import (
+    ConnectionDefaultResolutionResult,
+    ConnectionRecordResult,
 )
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
 from branespace.kernel.domain.domain_records.external_authority import (
@@ -152,7 +152,7 @@ class ExternalDomainRecordAuthorityInvocationTests(unittest.TestCase):
             )
             for declaration in self.declarations
         )
-        self.connection_type = ResolvedConnectionType(
+        self.connection_type = resolution.ResolvedConnectionType(
             plugin_id=PLUGIN_ID,
             connection_type_id=CONNECTION_TYPE_ID,
             digest=CONNECTION_TYPE_DIGEST,

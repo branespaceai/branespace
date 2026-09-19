@@ -6,7 +6,7 @@ from contextlib import closing
 from pathlib import Path
 from unittest.mock import patch
 
-from branespace.app.services.agent_runs.sequential.construction.initial import (
+from branespace.app.services.agents.runs.sequential.construction.initial import (
     challenge_persistence as persistence,
 )
 from branespace.data_layer.sqlite.agents.challenges import (

@@ -5,13 +5,13 @@ import unittest
 from contextlib import closing
 from pathlib import Path
 
-from branespace.app.services.conversations import (
+from branespace.app.services.agents.conversations import (
     create_text_message,
     inspect_message_model_provenance,
     inspect_model_invocation_message_links,
     run_conversation_model_turn,
 )
-from branespace.app.services.conversations.messages.queries import MAX_CONVERSATION_LIMIT
+from branespace.app.services.agents.conversations.messages.queries import MAX_CONVERSATION_LIMIT
 from branespace.data_layer.sqlite.database.manager import connect_database, database_path
 from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
 from tests.support.conversations.fixtures import CONVERSATION_PLUGIN_SOURCE_ROOT

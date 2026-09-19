@@ -8,7 +8,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from branespace.app.cli.main import main
-from branespace.app.services.sequential_agent_run_composition_presets import (
+from branespace.app.services.agents.sequential_presets import (
     list_sequential_agent_run_composition_presets,
 )
 from branespace.bootstrap.home.paths import ensure_home

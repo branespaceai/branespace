@@ -10,7 +10,7 @@ from dataclasses import replace
 from branespace.app.runtime.plugins.snapshot_imports import (
     RuntimeArtifactImportProvenance,
 )
-from branespace.app.services.plugin_runtime.facets.relevance_projection_planner_facets import (
+from branespace.app.services.extensions.runtime.facets.relevance_projection_planner_facets import (
     RELEVANCE_HOST_PROJECTION_PLANNER_FACET_ID,
     RelevanceHostProjectionPlannerFacetValidationError,
     RelevanceHostProjectionPlannerInvocationError,
@@ -18,20 +18,20 @@ from branespace.app.services.plugin_runtime.facets.relevance_projection_planner_
     relevance_host_projection_planner_runtime_facet_validation_failures_for,
     typed_relevance_host_projection_planner_declarations_from_context,
 )
-from branespace.app.services.plugin_runtime.facets.relevance_projection_worker_facets import (
+from branespace.app.services.extensions.runtime.facets.relevance_projection_worker_facets import (
     typed_relevance_projection_worker_declarations_from_context,
 )
-from branespace.app.services.plugin_runtime.loading.contribution_materialization import (
+from branespace.app.services.extensions.runtime.loading.contribution_materialization import (
     materialize_runtime_contribution,
 )
-from branespace.app.services.plugin_runtime.loading.contribution_publication import (
+from branespace.app.services.extensions.runtime.loading.contribution_publication import (
     RuntimeContribution,
 )
-from branespace.app.services.plugin_runtime.loading.dtos import (
+from branespace.app.services.extensions.runtime.loading.dtos import (
     PluginRuntimeLoadResult,
     PluginRuntimeLoadState,
 )
-from branespace.app.services.plugin_runtime.loading.queries import PluginRuntimeLoadingResult
+from branespace.app.services.extensions.runtime.loading.queries import PluginRuntimeLoadingResult
 from branespace.app.services.relevance.maintenance.planner_protocol import (
     RelevanceHostProjectionEmbeddingTarget,
     RelevanceHostProjectionPlannerPhase,

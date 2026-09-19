@@ -7,7 +7,7 @@ from contextlib import suppress
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from branespace.app.services.plugin_runtime import (
+from branespace.app.services.extensions.runtime import (
     MountedPluginRuntime,
     PluginRuntimeLoadingResult,
     PluginRuntimeOperationScope,

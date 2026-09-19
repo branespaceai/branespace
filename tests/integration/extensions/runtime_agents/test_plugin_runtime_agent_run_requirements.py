@@ -7,7 +7,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from branespace.app.services.plugin_runtime import (
+from branespace.app.services.extensions.runtime import (
     AGENT_RUN_CAPABILITY_NAME,
     AGENT_RUN_SINGLE_MOVE_MODEL_ONLY_EXECUTION_PROFILE,
     ActivatedPluginManifestDigest,
@@ -15,7 +15,7 @@ from branespace.app.services.plugin_runtime import (
     PluginRuntimeLoadState,
     RuntimeRegistrationContext,
 )
-from branespace.app.services.plugin_runtime.loading import runtime_loading
+from branespace.app.services.extensions.runtime.loading import runtime_loading
 from branespace.kernel.domain.agents.runs.agent_run_primitives import (
     AGENT_RUN_SINGLE_MOVE_CONTEXTUAL_EXECUTION_PROFILE,
     AGENT_RUN_SINGLE_MOVE_CONVERSATION_ARTIFACTS_CONTEXTUAL_EXECUTION_PROFILE,

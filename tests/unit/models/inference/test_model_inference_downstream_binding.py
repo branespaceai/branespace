@@ -3,6 +3,10 @@ from __future__ import annotations
 import unittest
 from dataclasses import FrozenInstanceError, replace
 
+from branespace.app.services.extensions.runtime import (
+    MODEL_INFERENCE_COMPOSITE_SINGLE_HOP_EXECUTION_PROFILE,
+    ModelInferenceDownstreamProviderRequirementDescriptor,
+)
 from branespace.app.services.models.inference import (
     MODEL_INFER_DOWNSTREAM_PROVIDER_ROLE,
     MODEL_INFER_PRIMARY_PROVIDER_ROLE,
@@ -13,10 +17,6 @@ from branespace.app.services.models.inference import (
     model_inference_provider_binding_context_from_plan,
     plan_model_inference_downstream_binding,
     plan_model_inference_provider_bindings,
-)
-from branespace.app.services.plugin_runtime import (
-    MODEL_INFERENCE_COMPOSITE_SINGLE_HOP_EXECUTION_PROFILE,
-    ModelInferenceDownstreamProviderRequirementDescriptor,
 )
 from branespace.kernel.domain.governance.permissions import RiskClass
 from branespace.kernel.domain.models.model_inference import MODEL_INFER_CAPABILITY_NAME

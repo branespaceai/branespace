@@ -25,7 +25,7 @@ from tests.support.extensions.runtime_loading import (
 
 class PluginRuntimeLoadingTests(unittest.TestCase):
     def test_runtime_loading_reports_entrypoint_failure_without_active_provider(self) -> None:
-        from branespace.app.services.plugin_runtime import (
+        from branespace.app.services.extensions.runtime import (
             PluginRuntimeLoadState,
             load_plugin_runtime_providers,
         )
@@ -64,7 +64,7 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
     def test_runtime_loading_reports_descriptor_failure_from_context_as_provider_validation(
         self,
     ) -> None:
-        from branespace.app.services.plugin_runtime import (
+        from branespace.app.services.extensions.runtime import (
             PluginRuntimeLoadState,
             load_plugin_runtime_providers,
         )
@@ -124,7 +124,7 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
     def test_runtime_loading_malformed_staged_provider_fails_only_that_plugin(
         self,
     ) -> None:
-        from branespace.app.services.plugin_runtime import (
+        from branespace.app.services.extensions.runtime import (
             PluginRuntimeLoadState,
             load_plugin_runtime_providers,
         )
@@ -208,7 +208,7 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
     def test_runtime_loading_collects_app_lifecycle_hook_descriptors_without_delivery(
         self,
     ) -> None:
-        from branespace.app.services.plugin_runtime import (
+        from branespace.app.services.extensions.runtime import (
             APP_LIFECYCLE_READY_SIGNAL,
             PluginRuntimeLoadState,
             load_plugin_runtime_providers,
@@ -271,7 +271,7 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
         self.assertEqual(hook.signal_name, APP_LIFECYCLE_READY_SIGNAL)
 
     def test_runtime_loading_collects_lifecycle_handlers_without_delivering_them(self) -> None:
-        from branespace.app.services.plugin_runtime import (
+        from branespace.app.services.extensions.runtime import (
             APP_LIFECYCLE_READY_SIGNAL,
             PluginRuntimeLoadState,
             deliver_app_lifecycle_ready,
@@ -340,7 +340,7 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
             )
 
     def test_load_and_mount_plugin_runtime_loads_without_starting_handlers(self) -> None:
-        from branespace.app.services.plugin_runtime import (
+        from branespace.app.services.extensions.runtime import (
             APP_LIFECYCLE_READY_SIGNAL,
             load_and_mount_plugin_runtime,
         )
@@ -424,7 +424,7 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
     def test_runtime_loading_excludes_lifecycle_hooks_from_provider_validation_failures(
         self,
     ) -> None:
-        from branespace.app.services.plugin_runtime import (
+        from branespace.app.services.extensions.runtime import (
             APP_LIFECYCLE_READY_SIGNAL,
             PluginRuntimeLoadState,
             load_plugin_runtime_providers,
@@ -489,7 +489,7 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
         self.assertIn("capability model.chat.infer is not declared", plugin_result.detail)
 
     def test_runtime_loading_reports_import_time_failure_without_active_provider(self) -> None:
-        from branespace.app.services.plugin_runtime import (
+        from branespace.app.services.extensions.runtime import (
             PluginRuntimeLoadState,
             load_plugin_runtime_providers,
         )

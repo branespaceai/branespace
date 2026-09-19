@@ -4,7 +4,9 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from branespace.app.services.capabilities.invocation_traces import list_capability_invocation_traces
+from branespace.app.services.governance.capabilities.invocation_traces import (
+    list_capability_invocation_traces,
+)
 from branespace.app.services.models.inference import (
     invoke_model_inference_with_trace,
     read_model_invocation_terminal_event_after,

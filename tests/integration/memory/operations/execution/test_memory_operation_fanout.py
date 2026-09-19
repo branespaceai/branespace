@@ -933,8 +933,8 @@ class MemoryOperationFanoutArchitectureTests(unittest.TestCase):
         forbidden_import_prefixes = (
             "branespace.app.cli",
             "branespace.app.server",
-            "branespace.app.services.capabilities.invocations",
-            "branespace.app.services.capabilities.routes",
+            "branespace.app.services.governance.capabilities.invocations",
+            "branespace.app.services.governance.capabilities.routes",
             "branespace.data_layer",
             "branespace.kernel.services",
             "branespace.surfaces",

@@ -7,11 +7,11 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
-from branespace.app.services.domain_records.authority_ceremony import (
+from branespace.app.services.extensions.domain_records.authority_ceremony import (
     DomainRecordAuthorityCeremony,
     DomainRecordAuthorityCeremonyUnavailable,
 )
-from branespace.app.services.plugin_management.settings import (
+from branespace.app.services.extensions.management.settings import (
     PluginSettingsSnapshotResult,
     PreparedPluginSettingsReplacement,
 )
@@ -247,17 +247,17 @@ class DomainRecordAuthorityAtomicCeremonyTests(unittest.TestCase):
             patch.object(ceremony, "_settings", return_value=None),
             patch.object(ceremony, "_inspect_route", return_value=ready),
             patch(
-                "branespace.app.services.domain_records.authority_ceremony."
+                "branespace.app.services.extensions.domain_records.authority_ceremony."
                 "resolve_domain_record_authority",
                 return_value=SimpleNamespace(mode=anchor.authority.modes[0]),
             ),
             patch(
-                "branespace.app.services.domain_records.authority_ceremony."
+                "branespace.app.services.extensions.domain_records.authority_ceremony."
                 "resolve_activated_plugin_settings_schema",
                 return_value=_settings_artifact(_selector_only_settings_schema()),
             ),
             patch(
-                "branespace.app.services.domain_records.authority_ceremony."
+                "branespace.app.services.extensions.domain_records.authority_ceremony."
                 "prepare_plugin_settings_replacement",
                 return_value=prepared,
             ) as prepare,
@@ -300,7 +300,7 @@ class DomainRecordAuthorityAtomicCeremonyTests(unittest.TestCase):
                 patch.object(ceremony, "_settings", return_value=None),
                 patch.object(ceremony, "_inspect_route", return_value=ready),
                 patch(
-                    "branespace.app.services.domain_records.authority_ceremony."
+                    "branespace.app.services.extensions.domain_records.authority_ceremony."
                     "resolve_domain_record_authority",
                     return_value=SimpleNamespace(
                         mode=anchor.authority.modes[0],
@@ -308,7 +308,7 @@ class DomainRecordAuthorityAtomicCeremonyTests(unittest.TestCase):
                     ),
                 ),
                 patch(
-                    "branespace.app.services.domain_records.authority_ceremony."
+                    "branespace.app.services.extensions.domain_records.authority_ceremony."
                     "resolve_activated_plugin_settings_schema",
                     return_value=_settings_artifact(schema),
                 ),
@@ -336,7 +336,7 @@ class DomainRecordAuthorityAtomicCeremonyTests(unittest.TestCase):
             patch.object(ceremony, "_settings", return_value=settings),
             patch.object(ceremony, "_inspect_route", return_value=blocked),
             patch(
-                "branespace.app.services.domain_records.authority_ceremony."
+                "branespace.app.services.extensions.domain_records.authority_ceremony."
                 "resolve_domain_record_authority",
                 return_value=SimpleNamespace(
                     mode=anchor.authority.modes[0],
@@ -360,7 +360,7 @@ class DomainRecordAuthorityAtomicCeremonyTests(unittest.TestCase):
         with (
             patch.object(ceremony, "_settings", return_value=None),
             patch(
-                "branespace.app.services.domain_records.authority_ceremony."
+                "branespace.app.services.extensions.domain_records.authority_ceremony."
                 "resolve_domain_record_authority",
                 return_value=SimpleNamespace(
                     mode=anchor.authority.modes[0],
@@ -387,7 +387,7 @@ class DomainRecordAuthorityAtomicCeremonyTests(unittest.TestCase):
             patch.object(ceremony, "_require_records", return_value=(anchor,)),
             patch.object(ceremony, "_settings", return_value=None),
             patch(
-                "branespace.app.services.domain_records.authority_ceremony."
+                "branespace.app.services.extensions.domain_records.authority_ceremony."
                 "resolve_domain_record_authority",
                 return_value=SimpleNamespace(mode=anchor.authority.modes[0]),
             ),

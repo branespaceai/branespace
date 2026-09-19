@@ -1,0 +1,197 @@
+"""Exact ADR-123 bound-model callback for one sequential agent Run.
+
+The lifecycle owner allocates and closes each just-in-time Move.  The callback
+keeps process-local custody and delegates its content-free T1/T2 facts plus the
+single presealed model effect to cohesive private modules.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from dataclasses import replace
+from threading import RLock, get_ident
+from typing import Any
+
+from branespace.app.services.agents.runs.sequential.execution.lifecycle.lifecycle_types import (
+    SequentialMoveCallbackResult,
+    SequentialMoveOutcomeUnknown,
+)
+from branespace.kernel.domain.extensions.runtime import Move
+
+from .contracts import (
+    SEQUENTIAL_MODEL_CALLBACK_UNAVAILABLE_REASON,
+    SEQUENTIAL_MODEL_INPUT_SELECTION_EVENT_TYPE,
+    SequentialAgentModelCallbackIdentity,
+    SequentialAgentModelCallbackUnavailable,
+    SequentialAgentModelFactsLedger,
+    SequentialAgentModelLayoutReference,
+    SequentialAgentModelMoveLifecycle,
+    SequentialAgentResolvedModelLayout,
+    SequentialBoundModelEffectCustody,
+    SequentialBoundModelSessionCustody,
+    model_move_metadata,
+    require_child_matches_identity,
+    validate_generation,
+    validate_layout_for_identity,
+)
+from .facts import (
+    KnownModelEffect,
+    SequentialModelMoveFacts,
+)
+from .ledger import (
+    SequentialAgentModelFactLedgerAdapter,
+)
+
+
+class SequentialAgentModelCallback:
+    """Repeatable, sequential, exact-bound model callback for one worker session."""
+
+    __slots__ = (
+        "_custody",
+        "_frozen",
+        "_identity",
+        "_in_flight",
+        "_ledger",
+        "_lifecycle",
+        "_lock",
+        "_owner_thread_id",
+        "_poisoned",
+        "_session",
+        "_terminal_move",
+    )
+
+    def __init__(
+        self,
+        *,
+        identity: SequentialAgentModelCallbackIdentity,
+        custody: SequentialBoundModelEffectCustody,
+        session: SequentialBoundModelSessionCustody,
+        ledger: SequentialAgentModelFactsLedger,
+        lifecycle: SequentialAgentModelMoveLifecycle,
+    ) -> None:
+        if type(identity) is not SequentialAgentModelCallbackIdentity:
+            raise TypeError("identity must be exact sequential model callback identity.")
+        if type(custody) is not SequentialBoundModelEffectCustody:
+            raise TypeError("custody must be exact bound model custody.")
+        if not callable(getattr(session, "require_callback_delegation_revision", None)):
+            raise TypeError("bound model session revision custody is incomplete.")
+        require_child_matches_identity(custody.child, identity)
+        self._identity = identity
+        self._custody = custody
+        self._session = session
+        self._ledger = ledger
+        self._lifecycle = lifecycle
+        self._owner_thread_id = get_ident()
+        self._frozen = False
+        self._poisoned = False
+        self._in_flight = False
+        self._terminal_move: Move | None = None
+        self._lock = RLock()
+
+    @property
+    def terminal_move(self) -> Move | None:
+        """Return the latest exact known-terminal Move on the owner thread."""
+
+        with self._lock:
+            self._require_owner_thread()
+            return self._terminal_move
+
+    def invoke(
+        self,
+        *,
+        layout: SequentialAgentResolvedModelLayout,
+        generation: Mapping[str, Any],
+    ) -> Mapping[str, Any]:
+        """Admit one JIT Move, invoke one exact leaf effect, and return no provider ids."""
+
+        self._begin_callback()
+        try:
+            revision = self._session.require_callback_delegation_revision(
+                run_id=self._identity.run_id,
+                delegation_id=self._identity.delegation_id,
+                delegation_scope_digest=self._identity.delegation_scope_digest,
+                binding_digest=self._identity.binding_digest,
+                worker_generation_id=self._identity.worker_generation_id,
+            )
+            if type(revision) is not int or revision < 1:
+                raise SequentialAgentModelCallbackUnavailable("unavailable")
+            identity = replace(
+                self._identity,
+                delegation_revision_at_admission=revision,
+            )
+            facts = SequentialModelMoveFacts(
+                identity=identity,
+                custody=self._custody,
+                session=self._session,
+                ledger=self._ledger,
+                layout=validate_layout_for_identity(layout, identity),
+                generation=validate_generation(generation),
+            )
+            result = self._lifecycle.invoke_model_move(
+                move_metadata=model_move_metadata(identity),
+                facts=facts,
+                execute_effect=facts.execute_effect,
+            )
+            if (
+                type(result) is not SequentialMoveCallbackResult
+                or type(result.value) is not KnownModelEffect
+                or result.value.move_id != result.move.id
+                or result.value.callback_ordinal != result.callback_ordinal
+            ):
+                raise SequentialAgentModelCallbackUnavailable("unavailable")
+            self._terminal_move = result.move
+            effect = result.value
+            if result.fatal:
+                raise SequentialAgentModelCallbackUnavailable(
+                    effect.callback_error_reason or "unavailable"
+                )
+            if effect.callback_result is None:
+                raise SequentialAgentModelCallbackUnavailable("response_invalid")
+            return effect.callback_result.payload
+        except SequentialMoveOutcomeUnknown:
+            self._poisoned = True
+            raise
+        except SequentialAgentModelCallbackUnavailable:
+            self._poisoned = True
+            raise
+        except Exception:
+            self._poisoned = True
+            raise SequentialAgentModelCallbackUnavailable("unavailable") from None
+        finally:
+            self._in_flight = False
+
+    def freeze(self) -> None:
+        with self._lock:
+            self._require_owner_thread()
+            if self._in_flight:
+                raise SequentialAgentModelCallbackUnavailable("unavailable")
+            self._frozen = True
+
+    def _begin_callback(self) -> None:
+        with self._lock:
+            self._require_owner_thread()
+            if self._frozen or self._poisoned or self._in_flight:
+                self._poisoned = True
+                raise SequentialAgentModelCallbackUnavailable("unavailable")
+            self._in_flight = True
+
+    def _require_owner_thread(self) -> None:
+        if get_ident() != self._owner_thread_id:
+            self._poisoned = True
+            raise SequentialAgentModelCallbackUnavailable("unavailable")
+
+
+__all__ = [
+    "SEQUENTIAL_MODEL_CALLBACK_UNAVAILABLE_REASON",
+    "SEQUENTIAL_MODEL_INPUT_SELECTION_EVENT_TYPE",
+    "SequentialAgentModelCallback",
+    "SequentialAgentModelCallbackIdentity",
+    "SequentialAgentModelCallbackUnavailable",
+    "SequentialAgentModelFactsLedger",
+    "SequentialAgentModelFactLedgerAdapter",
+    "SequentialAgentModelLayoutReference",
+    "SequentialAgentModelMoveLifecycle",
+    "SequentialAgentResolvedModelLayout",
+    "SequentialBoundModelEffectCustody",
+    "SequentialBoundModelSessionCustody",
+]

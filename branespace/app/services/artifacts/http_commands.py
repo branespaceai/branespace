@@ -6,13 +6,13 @@ from contextlib import suppress
 from datetime import datetime
 from pathlib import Path
 
-from branespace.app.services.local_access.command_idempotency import (
+from branespace.app.services.governance.local_access.command_idempotency import (
     CommandIdempotencyCommandError,
     complete_command_idempotency,
     fail_command_idempotency,
     reserve_command_idempotency,
 )
-from branespace.app.services.local_access.http_setup import (
+from branespace.app.services.governance.local_access.http_setup import (
     IDEMPOTENCY_TTL,
     timestamp_string,
     utc_now,

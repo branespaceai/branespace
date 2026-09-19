@@ -6,7 +6,7 @@ from contextlib import closing
 from pathlib import Path
 from unittest.mock import patch
 
-from branespace.app.services.connections import (
+from branespace.app.services.governance.connections import (
     CONNECTION_CREATE_COMMAND,
     CONNECTION_DEFAULT_SET_COMMAND,
     CONNECTION_DELETE_COMMAND,
@@ -14,8 +14,10 @@ from branespace.app.services.connections import (
     CONNECTION_UPDATE_COMMAND,
     ConnectionCommandError,
 )
-from branespace.app.services.local_access.command_idempotency import CommandIdempotencyCommandError
-from branespace.app.services.local_access.http_connections import (
+from branespace.app.services.governance.local_access.command_idempotency import (
+    CommandIdempotencyCommandError,
+)
+from branespace.app.services.governance.local_access.http_connections import (
     create_connection_from_local_http,
     delete_connection_from_local_http,
     disable_connection_from_local_http,
@@ -277,7 +279,7 @@ class LocalHttpConnectionCommandTests(unittest.TestCase):
 
             with (
                 patch(
-                    "branespace.app.services.local_access.http_connections.commands."
+                    "branespace.app.services.governance.local_access.http_connections.commands."
                     "fail_command_idempotency",
                     side_effect=CommandIdempotencyCommandError("stale reservation"),
                 ),
@@ -299,7 +301,7 @@ class LocalHttpConnectionCommandTests(unittest.TestCase):
 
             with (
                 patch(
-                    "branespace.app.services.local_access.http_connections.commands."
+                    "branespace.app.services.governance.local_access.http_connections.commands."
                     "complete_command_idempotency",
                     side_effect=CommandIdempotencyCommandError("stale reservation"),
                 ),

@@ -10,12 +10,12 @@ from dataclasses import fields
 from pathlib import Path
 from unittest.mock import patch
 
-from branespace.app.services.plugin_management.lifecycle.commands import (
+from branespace.app.services.extensions.management.lifecycle.commands import (
     activate_plugin,
     enable_plugin,
     install_plugin,
 )
-from branespace.app.services.plugin_runtime import (
+from branespace.app.services.extensions.runtime import (
     MemoryActiveGenerationPinResolverReference,
     PluginRuntimeLoadingResult,
     PluginRuntimeLoadResult,
@@ -24,8 +24,8 @@ from branespace.app.services.plugin_runtime import (
     RuntimeRegistrationContext,
     load_plugin_runtime_providers,
 )
-from branespace.app.services.plugin_runtime.loading import commands as plugin_runtime_commands
-from branespace.app.services.plugin_runtime.loading import (
+from branespace.app.services.extensions.runtime.loading import commands as plugin_runtime_commands
+from branespace.app.services.extensions.runtime.loading import (
     contribution_publication,
     dtos,
     facet_normalization,

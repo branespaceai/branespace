@@ -10,22 +10,22 @@ from datetime import timedelta
 from unittest.mock import patch
 from uuid import uuid4
 
-from branespace.app.services.agent_runs.sequential.callbacks.model.contracts import (
+from branespace.app.services.agents.runs.sequential.callbacks.model.contracts import (
     SEQUENTIAL_MODEL_INPUT_SELECTION_EVENT_TYPE,
     SequentialAgentModelCallbackUnavailable,
     SequentialAgentModelLayoutReference,
     SequentialAgentResolvedModelLayout,
 )
-from branespace.app.services.agent_runs.sequential.execution.terminal.fact_integrity import (
+from branespace.app.services.agents.runs.sequential.execution.terminal.fact_integrity import (
     _FACT_EVENT_TYPES,
     SequentialTerminalIntegrityError,
     require_sequential_inspection_move_facts,
 )
-from branespace.app.services.agent_runs.sequential.execution.terminal.integrity import (
+from branespace.app.services.agents.runs.sequential.execution.terminal.integrity import (
     _evidence_from_record,
 )
-from branespace.app.services.agent_tools.execution.custody import ToolCustodyError
-from branespace.app.services.agent_tools.execution.model import (
+from branespace.app.services.agents.tools.execution.custody import ToolCustodyError
+from branespace.app.services.agents.tools.execution.model import (
     _BoundFunctionToolModel,
 )
 from branespace.kernel.domain.agents.runs.agent_run_primitives import (
@@ -248,10 +248,10 @@ class FunctionToolModelMoveLimitTests(unittest.TestCase):
         self.assertEqual(harness.store.list_moves_for_run(harness.run.id), ())
 
     def test_uncertain_membrane_return_cannot_be_recorded_as_known_failure(self):
-        from branespace.app.services.agent_runs.sequential.execution.lifecycle.lifecycle_types import (
+        from branespace.app.services.agents.runs.sequential.execution.lifecycle.lifecycle_types import (
             SequentialMoveOutcomeUnknown,
         )
-        from branespace.app.services.agent_tools.execution import (
+        from branespace.app.services.agents.tools.execution import (
             model as function_tool_model_execution,
         )
 

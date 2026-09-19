@@ -29,7 +29,7 @@ from branespace.app.cli.presenters.rendering_conversations import (
     print_text_message_creation_result,
 )
 from branespace.app.cli.presenters.rendering_invocations import print_turn_step_chain_inspect_result
-from branespace.app.services.conversations import (
+from branespace.app.services.agents.conversations import (
     MAX_CONTEXT_MESSAGE_LIMIT,
     MAX_CONTEXT_TEXT_CHARACTER_BUDGET,
     ConversationCommandError,

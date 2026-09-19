@@ -23,25 +23,25 @@ from fastapi.testclient import TestClient
 from branespace.app.server.features.spatial_semantic_neighborhoods import (
     AppSpatialSemanticNeighborhoodEndpoint,
 )
-from branespace.app.services.capabilities.invocation_preflights import (
-    CapabilityInvocationPreflightInspectionResult,
-    inspect_capability_invocation_preflight,
-)
-from branespace.app.services.capabilities.invocations.dtos import (
-    CapabilityProviderInvocationResult,
-)
-from branespace.app.services.plugin_management.lifecycle.commands import (
+from branespace.app.services.extensions.management.lifecycle.commands import (
     activate_plugin,
     enable_plugin,
     install_plugin,
 )
-from branespace.app.services.plugin_runtime import (
+from branespace.app.services.extensions.runtime import (
     PluginRuntimeLoadingResult,
     load_plugin_runtime_providers,
     mount_plugin_runtime,
 )
-from branespace.app.services.plugin_runtime.loading.dtos import ActivatedPluginManifestDigest
-from branespace.app.services.spatial_semantic_neighborhoods import (
+from branespace.app.services.extensions.runtime.loading.dtos import ActivatedPluginManifestDigest
+from branespace.app.services.governance.capabilities.invocation_preflights import (
+    CapabilityInvocationPreflightInspectionResult,
+    inspect_capability_invocation_preflight,
+)
+from branespace.app.services.governance.capabilities.invocations.dtos import (
+    CapabilityProviderInvocationResult,
+)
+from branespace.app.services.relevance.spatial_neighborhoods import (
     SpatialSemanticNeighborhoodQuery,
     SpatialSemanticNeighborhoodService,
 )

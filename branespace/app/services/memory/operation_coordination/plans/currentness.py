@@ -10,6 +10,34 @@ from pathlib import Path
 
 from branespace.app.runtime.plugins.declared_contract_catalog import declared_contract_catalog
 from branespace.app.runtime.plugins.sources import discover_source_plugins
+from branespace.app.services.extensions.management.settings import (
+    PluginSettingsInspectResult,
+    PluginSettingsSnapshotResult,
+    get_plugin_settings,
+)
+from branespace.app.services.extensions.management.settings.commands import (
+    resolve_activated_plugin_settings_schema,
+)
+from branespace.app.services.extensions.runtime import (
+    ActivatedPluginManifestDigest,
+    ModelInferenceProviderAuthorityDescriptor,
+    PluginRuntimeLoadingResult,
+    PluginRuntimeLoadResult,
+    ProviderContractSidecarResult,
+    ProviderHandlerReference,
+    handler_ready_active_capabilities,
+)
+from branespace.app.services.extensions.runtime.loading.queries import (
+    _ExactProviderRuntimeRouteSeal,
+    _require_exact_provider_runtime_route_identity,
+    _require_exact_provider_runtime_route_values,
+    _revalidate_exact_provider_runtime_route,
+    _seal_exact_provider_runtime_route,
+)
+from branespace.app.services.extensions.runtime.mounted.mounted_currentness import (
+    _capture_published_runtime_participant,
+    _PublishedRuntimeParticipant,
+)
 from branespace.app.services.memory.operation_contracts.bindings import (
     MemoryDependencyProfile,
     MemoryDocumentEmbeddingDependency,
@@ -49,34 +77,6 @@ from branespace.app.services.models.embedding.bindings import (
 from branespace.app.services.models.inference.bindings import (
     model_inference_provider_binding_context_from_plan,
     plan_model_inference_provider_bindings,
-)
-from branespace.app.services.plugin_management.settings import (
-    PluginSettingsInspectResult,
-    PluginSettingsSnapshotResult,
-    get_plugin_settings,
-)
-from branespace.app.services.plugin_management.settings.commands import (
-    resolve_activated_plugin_settings_schema,
-)
-from branespace.app.services.plugin_runtime import (
-    ActivatedPluginManifestDigest,
-    ModelInferenceProviderAuthorityDescriptor,
-    PluginRuntimeLoadingResult,
-    PluginRuntimeLoadResult,
-    ProviderContractSidecarResult,
-    ProviderHandlerReference,
-    handler_ready_active_capabilities,
-)
-from branespace.app.services.plugin_runtime.loading.queries import (
-    _ExactProviderRuntimeRouteSeal,
-    _require_exact_provider_runtime_route_identity,
-    _require_exact_provider_runtime_route_values,
-    _revalidate_exact_provider_runtime_route,
-    _seal_exact_provider_runtime_route,
-)
-from branespace.app.services.plugin_runtime.mounted.mounted_currentness import (
-    _capture_published_runtime_participant,
-    _PublishedRuntimeParticipant,
 )
 from branespace.bootstrap.home.paths import resolve_home
 from branespace.kernel.domain.capabilities.contract_primitives import (

@@ -17,53 +17,48 @@ from unittest.mock import patch
 from branespace.app.runtime.agent_worker.recipe import (
     AgentRunSequentialWorkerLaunchRecipe,
 )
-from branespace.app.services.agent_runs.sequential.callbacks.computer.execution.resource_profile import (
+from branespace.app.services.agents.runs.sequential.callbacks.computer.execution.resource_profile import (
     SequentialComputerOperationPreparation,
     SequentialRunComputerResourcePreparation,
     prepare_sequential_run_computer_resource,
 )
-from branespace.app.services.agent_runs.sequential.execution.currentness import (
+from branespace.app.services.agents.runs.sequential.execution.currentness import (
     computer as computer_currentness_module,
 )
-from branespace.app.services.agent_runs.sequential.execution.currentness import (
+from branespace.app.services.agents.runs.sequential.execution.currentness import (
     currentness as currentness_module,
 )
-from branespace.app.services.agent_runs.sequential.execution.currentness import (
+from branespace.app.services.agents.runs.sequential.execution.currentness import (
     runtime as runtime_currentness_module,
 )
-from branespace.app.services.agent_runs.sequential.execution.currentness.computer import (
+from branespace.app.services.agents.runs.sequential.execution.currentness.computer import (
     SequentialFixtureComputerCurrentnessProof,
     _mint_sequential_fixture_computer_currentness_from_prepared_resource,
 )
-from branespace.app.services.agent_runs.sequential.execution.currentness.contracts import (
+from branespace.app.services.agents.runs.sequential.execution.currentness.contracts import (
     SEQUENTIAL_EXECUTION_CURRENT,
     SEQUENTIAL_EXECUTION_CURRENTNESS_DENIED,
     SequentialExecutionCurrentnessState,
     SequentialExecutionLifecycleCurrentnessPhase,
 )
-from branespace.app.services.agent_runs.sequential.execution.currentness.currentness import (
+from branespace.app.services.agents.runs.sequential.execution.currentness.currentness import (
     SequentialAgentExecutionCurrentnessCustody,
     SequentialAgentExecutionCurrentnessUnavailable,
     capture_sequential_agent_execution_currentness_custody,
 )
-from branespace.app.services.agent_runs.sequential.execution.lifecycle.lifecycle_types import (
+from branespace.app.services.agents.runs.sequential.execution.lifecycle.lifecycle_types import (
     SequentialMoveRole,
 )
-from branespace.app.services.agent_runs.sequential.preparation.session.contracts import (
+from branespace.app.services.agents.runs.sequential.preparation.session.contracts import (
     SequentialRunDelegationScopeSeed,
 )
-from branespace.app.services.agent_runs.sequential.preparation.session.fixture_initialization import (
+from branespace.app.services.agents.runs.sequential.preparation.session.fixture_initialization import (
     _initialize_sequential_agent_session_for_test_fixture,
 )
-from branespace.app.services.agent_runs.sequential.preparation.session.initialization import (
+from branespace.app.services.agents.runs.sequential.preparation.session.initialization import (
     InitializedSequentialAgentSessionClaim,
 )
-from branespace.app.services.models.inference.bound_invocations import (
-    _CurrentInferenceChild,
-    _CurrentInferenceChildState,
-    _PresealedModelInferenceChild,
-)
-from branespace.app.services.plugin_runtime import (
+from branespace.app.services.extensions.runtime import (
     ActivatedPluginManifestDigest,
     PluginRuntimeLoadingResult,
     PluginRuntimeLoadResult,
@@ -71,11 +66,16 @@ from branespace.app.services.plugin_runtime import (
     ProviderContractSidecarResult,
     mount_plugin_runtime,
 )
-from branespace.app.services.plugin_runtime.computer.computer_mounts import (
+from branespace.app.services.extensions.runtime.computer.computer_mounts import (
     ComputerResourceOperationHandoff,
 )
-from branespace.app.services.plugin_runtime.facets.requirement_normalization import (
+from branespace.app.services.extensions.runtime.facets.requirement_normalization import (
     AgentRunSequentialWorkerRuntimeFacet,
+)
+from branespace.app.services.models.inference.bound_invocations import (
+    _CurrentInferenceChild,
+    _CurrentInferenceChildState,
+    _PresealedModelInferenceChild,
 )
 from branespace.data_layer.sqlite.agents.delegations.store import (
     SQLiteSequentialRunDelegationStore,
@@ -656,12 +656,12 @@ def _currentness_harness(*, computer_allowance: int = 1) -> Iterator[_Harness]:
         stage = SimpleNamespace(artifacts=(SimpleNamespace(path="runtime.py"),))
         with (
             patch(
-                "branespace.app.services.plugin_runtime.computer.computer_mount_state."
+                "branespace.app.services.extensions.runtime.computer.computer_mount_state."
                 "ComputerProviderSupervisorManager",
                 return_value=manager,
             ),
             patch(
-                "branespace.app.services.plugin_runtime.computer.computer_mount_state."
+                "branespace.app.services.extensions.runtime.computer.computer_mount_state."
                 "resolve_local_macos_computer_host_facts",
                 return_value=_host_facts(),
             ),

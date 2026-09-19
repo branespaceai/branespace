@@ -4,13 +4,13 @@ import unittest
 from pathlib import Path
 from unittest.mock import Mock, patch, sentinel
 
-import branespace.app.services.agent_runs.memory_aware.commands as commands_module
-import branespace.app.services.agent_runs.memory_aware.foreground as foreground_module
-from branespace.app.services.agent_runs.core.dtos import AgentRunInvocationResult
-from branespace.app.services.agent_runs.memory_aware.dtos import (
+import branespace.app.services.agents.runs.memory_aware.commands as commands_module
+import branespace.app.services.agents.runs.memory_aware.foreground as foreground_module
+from branespace.app.services.agents.runs.core.dtos import AgentRunInvocationResult
+from branespace.app.services.agents.runs.memory_aware.dtos import (
     MemoryAwareAgentRunProfilePlan,
 )
-from branespace.app.services.agent_runs.memory_aware.foreground import (
+from branespace.app.services.agents.runs.memory_aware.foreground import (
     grant_memory_aware_agent_run_recall_authority_in_foreground,
     invoke_memory_aware_agent_run_in_foreground_from_local_operator,
 )

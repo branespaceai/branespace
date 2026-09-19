@@ -13,14 +13,16 @@ from fastapi.testclient import TestClient
 from branespace.app.server.features.agents.agent_sessions.function_tools import (
     AppFunctionToolWebEndpoint,
 )
-from branespace.app.services.agent_runs.sequential.preparation.initial.persistence import (
+from branespace.app.services.agents.runs.sequential.preparation.initial.persistence import (
     read_durable_sequential_run_challenge,
 )
-from branespace.app.services.agent_sessions.runtime import function_tool_web
-from branespace.app.services.agent_sessions.runtime.function_tool_web import (
+from branespace.app.services.agents.sessions.runtime import function_tool_web
+from branespace.app.services.agents.sessions.runtime.function_tool_web import (
     FunctionToolWebTurnUnavailable,
 )
-from branespace.app.services.local_access.web_shell_presenter import WebShellPresenterBootstrap
+from branespace.app.services.governance.local_access.web_shell_presenter import (
+    WebShellPresenterBootstrap,
+)
 from branespace.kernel.domain.agents.sequential.admission.sequential_run_challenges import (
     SequentialRunApprovalDecisionValue,
 )

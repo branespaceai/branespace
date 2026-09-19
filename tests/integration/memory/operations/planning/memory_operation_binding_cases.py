@@ -3,6 +3,10 @@ from __future__ import annotations
 import inspect
 from dataclasses import FrozenInstanceError, fields, replace
 
+from branespace.app.services.extensions.runtime import (
+    ActivatedPluginManifestDigest,
+    ProviderContractSidecarResult,
+)
 from branespace.app.services.memory.operation_contracts.bindings import (
     MEMORY_OBSERVE_BINDING_INVALID_REASON,
     MEMORY_RECALL_BINDING_INVALID_REASON,
@@ -26,10 +30,6 @@ from branespace.app.services.memory.operation_contracts.dtos import (
     MemoryPolicyProfile,
     MemoryRecipientProfile,
     MemoryScopeProfile,
-)
-from branespace.app.services.plugin_runtime import (
-    ActivatedPluginManifestDigest,
-    ProviderContractSidecarResult,
 )
 from branespace.kernel.domain.governance.permissions import RiskClass
 from branespace.kernel.domain.governance.scoped_permissions import (

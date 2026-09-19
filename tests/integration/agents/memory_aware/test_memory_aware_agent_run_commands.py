@@ -10,14 +10,14 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-import branespace.app.services.agent_runs.memory_aware.authority_commands as memory_aware_authority_commands
-import branespace.app.services.agent_runs.memory_aware.commands as memory_aware_commands
-import branespace.app.services.agent_runs.memory_aware.profile_preparation as memory_aware_profile_preparation
+import branespace.app.services.agents.runs.memory_aware.authority_commands as memory_aware_authority_commands
+import branespace.app.services.agents.runs.memory_aware.commands as memory_aware_commands
+import branespace.app.services.agents.runs.memory_aware.profile_preparation as memory_aware_profile_preparation
 import branespace.app.services.memory.operation_coordination.plans.retention_dependencies as retention_dependencies
-from branespace.app.services.agent_runs.core.dtos import (
+from branespace.app.services.agents.runs.core.dtos import (
     MemoryAwareAgentRunInvocationResult,
 )
-from branespace.app.services.agent_runs.memory_aware import (
+from branespace.app.services.agents.runs.memory_aware import (
     AgentRunMemoryObserveSelection,
     AgentRunMemoryRecallSelection,
     MemoryAwareAgentRunProfilePlan,
@@ -27,12 +27,17 @@ from branespace.app.services.agent_runs.memory_aware import (
     invoke_memory_aware_agent_run_from_local_operator,
     revoke_memory_aware_agent_run_recall_authority,
 )
-from branespace.app.services.agent_runs.memory_aware.authority import (
+from branespace.app.services.agents.runs.memory_aware.authority import (
     _AgentRunMemoryAwareAuthorityState,
 )
-from branespace.app.services.agent_runs.memory_aware.execution import (
+from branespace.app.services.agents.runs.memory_aware.execution import (
     _AgentRunMemoryAwareExecutionAuthorityDenied,
     _AgentRunMemoryAwareExecutionUnavailable,
+)
+from branespace.app.services.extensions.management.settings import replace_plugin_settings
+from branespace.app.services.extensions.runtime import (
+    ProviderContractSidecarResult,
+    load_plugin_runtime_providers,
 )
 from branespace.app.services.memory.operation_authority.authority_commands import (
     MemoryOperationAuthorityCommandError,
@@ -40,11 +45,6 @@ from branespace.app.services.memory.operation_authority.authority_commands impor
 from branespace.app.services.models.provider_options import (
     MODEL_PROVIDER_OPTION_INSPECTION_REJECTED,
     ModelProviderOptionInspection,
-)
-from branespace.app.services.plugin_management.settings import replace_plugin_settings
-from branespace.app.services.plugin_runtime import (
-    ProviderContractSidecarResult,
-    load_plugin_runtime_providers,
 )
 from branespace.data_layer.sqlite.database.manager import database_path
 from branespace.data_layer.sqlite.extensions.runtime.store import read_jobs
@@ -463,7 +463,7 @@ class MemoryAwareAgentRunCommandTests(unittest.TestCase):
             _grant_final_model_authority(joined)
             try:
                 with patch(
-                    "branespace.app.services.agent_runs.memory_aware.execution."
+                    "branespace.app.services.agents.runs.memory_aware.execution."
                     "_inspect_agent_run_memory_aware_outer_authority",
                     side_effect=(
                         _AgentRunMemoryAwareAuthorityState.READY,

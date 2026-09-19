@@ -13,8 +13,15 @@ from typing import Any
 from unittest.mock import patch
 from uuid import UUID, uuid4
 
-from branespace.app.services.agent_runs.memory_aware.bindings import (
+from branespace.app.services.agents.runs.memory_aware.bindings import (
     _prepare_agent_run_memory_aware_outer_prebinding,
+)
+from branespace.app.services.extensions.management.settings import replace_plugin_settings
+from branespace.app.services.extensions.runtime import (
+    MemoryActiveGenerationPinResolverReference,
+    handler_ready_active_capabilities,
+    load_plugin_runtime_providers,
+    mount_plugin_runtime,
 )
 from branespace.app.services.memory.operation_authority.caller_evidence import (
     _MemoryProfileScopedCallerUnavailable,
@@ -80,13 +87,6 @@ from branespace.app.services.memory.operation_coordination.plans.models import (
 from branespace.app.services.models.inference.bindings import (
     model_inference_provider_binding_context_from_plan,
     plan_model_inference_provider_bindings,
-)
-from branespace.app.services.plugin_management.settings import replace_plugin_settings
-from branespace.app.services.plugin_runtime import (
-    MemoryActiveGenerationPinResolverReference,
-    handler_ready_active_capabilities,
-    load_plugin_runtime_providers,
-    mount_plugin_runtime,
 )
 from branespace.data_layer.sqlite.extensions.plugins.provider_database import (
     MemoryProviderDatabaseUnavailable,

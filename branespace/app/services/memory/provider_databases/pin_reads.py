@@ -4,7 +4,7 @@ import inspect
 from collections.abc import Callable
 from typing import Any
 
-from branespace.app.services.plugin_runtime import PluginRuntimeOperationScope
+from branespace.app.services.extensions.runtime import PluginRuntimeOperationScope
 from branespace.data_layer.sqlite.extensions.plugins.provider_database import (
     MemoryProviderDatabaseControllerSnapshot as SQLiteMemoryProviderDatabaseControllerSnapshot,
 )

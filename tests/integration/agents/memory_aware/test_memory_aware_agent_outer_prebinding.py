@@ -10,12 +10,12 @@ from dataclasses import replace
 from pathlib import Path
 
 from branespace.app.runtime.plugins.sources import discover_source_plugins
-from branespace.app.services.agent_runs.memory_aware.bindings import (
+from branespace.app.services.agents.runs.memory_aware.bindings import (
     AGENT_RUN_MEMORY_AWARE_OUTER_PREBINDING_UNAVAILABLE_REASON,
     _AgentRunMemoryAwareOuterPrebinding,
     _AgentRunMemoryAwareOuterPrebindingUnavailable,
 )
-from branespace.app.services.plugin_runtime import (
+from branespace.app.services.extensions.runtime import (
     PluginRuntimeLoadingResult,
     PluginRuntimeLoadState,
     mount_plugin_runtime,

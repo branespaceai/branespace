@@ -3,11 +3,11 @@ from __future__ import annotations
 from collections.abc import Iterable
 from pathlib import Path
 
-from branespace.app.services.plugin_runtime import (
+from branespace.app.services.extensions.runtime import (
     MountedPluginRuntime,
     PluginRuntimeLoadingResult,
 )
-from branespace.app.services.spatial_semantic_neighborhoods import (
+from branespace.app.services.relevance.spatial_neighborhoods import (
     SpatialProviderInvocationLane,
     SpatialSemanticNeighborhoodConflict,
     SpatialSemanticNeighborhoodNotFound,
@@ -15,10 +15,10 @@ from branespace.app.services.spatial_semantic_neighborhoods import (
     SpatialSemanticNeighborhoodService,
     SpatialSemanticNeighborhoodUnavailable,
 )
-from branespace.app.services.spatial_semantic_neighborhoods.dtos_v2 import (
+from branespace.app.services.relevance.spatial_neighborhoods.dtos_v2 import (
     SpatialSemanticNeighborhoodV2Query,
 )
-from branespace.app.services.spatial_semantic_neighborhoods.queries_v2 import (
+from branespace.app.services.relevance.spatial_neighborhoods.queries_v2 import (
     SpatialSemanticNeighborhoodV2CursorExpired,
     SpatialSemanticNeighborhoodV2CursorStale,
     SpatialSemanticNeighborhoodV2Service,

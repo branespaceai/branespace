@@ -9,6 +9,10 @@ from pathlib import Path
 from unittest.mock import patch
 from uuid import uuid4
 
+from branespace.app.services.extensions.runtime import (
+    PluginRuntimeLoadingResult,
+    mount_plugin_runtime,
+)
 from branespace.app.services.memory.revectorizations.execution.driver import (
     _MemoryRevectorizationDriver,
     _MemoryRevectorizationJobDriveResult,
@@ -21,10 +25,6 @@ from branespace.app.services.memory.revectorizations.execution.wake_worker impor
     MemoryRevectorizationWakeSubmissionState,
     MemoryRevectorizationWakeWorker,
     MemoryRevectorizationWakeWorkerUnavailable,
-)
-from branespace.app.services.plugin_runtime import (
-    PluginRuntimeLoadingResult,
-    mount_plugin_runtime,
 )
 from branespace.bootstrap.home.paths import ensure_home
 from branespace.data_layer.sqlite.database.manager import initialize_database

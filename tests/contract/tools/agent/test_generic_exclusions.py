@@ -5,17 +5,21 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from branespace.app.services.capabilities.invocation_envelopes import (
+from branespace.app.services.governance.capabilities.invocation_envelopes import (
     prepare_capability_invocation_envelope,
 )
-from branespace.app.services.capabilities.invocation_preflights import (
+from branespace.app.services.governance.capabilities.invocation_preflights import (
     generic_capability_invocation_unsupported_reason,
     inspect_capability_invocation_preflight,
 )
-from branespace.app.services.capabilities.invocation_traces import commands as traces
-from branespace.app.services.capabilities.invocations import PreparedCapabilityProviderInvocation
-from branespace.app.services.capabilities.invocations import queries as invocations
-from branespace.app.services.local_access.http_capability_invocations import commands as http
+from branespace.app.services.governance.capabilities.invocation_traces import commands as traces
+from branespace.app.services.governance.capabilities.invocations import (
+    PreparedCapabilityProviderInvocation,
+)
+from branespace.app.services.governance.capabilities.invocations import queries as invocations
+from branespace.app.services.governance.local_access.http_capability_invocations import (
+    commands as http,
+)
 from branespace.kernel.domain.capabilities.capability_invocations import (
     CapabilityInvocationRequestEnvelope,
 )
@@ -81,7 +85,7 @@ class AgentToolGenericExclusionTests(unittest.TestCase):
             with (
                 self.subTest(capability=name),
                 patch(
-                    "branespace.app.services.capabilities.invocation_preflights.queries.inspect_capability_admission"
+                    "branespace.app.services.governance.capabilities.invocation_preflights.queries.inspect_capability_admission"
                 ) as admission,
             ):
                 result = inspect_capability_invocation_preflight(**kwargs)
@@ -92,7 +96,7 @@ class AgentToolGenericExclusionTests(unittest.TestCase):
                 self.assertEqual(result.invocation_state, "command_denied")
                 prepare.assert_not_called()
             with patch(
-                "branespace.app.services.capabilities.invocation_envelopes.queries.inspect_capability_invocation_preflight"
+                "branespace.app.services.governance.capabilities.invocation_envelopes.queries.inspect_capability_invocation_preflight"
             ) as preflight:
                 result = prepare_capability_invocation_envelope(**kwargs, payload=object())
                 self.assertEqual(result.preparation_state, "command_denied")

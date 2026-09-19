@@ -7,7 +7,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import RFC_4122, UUID
 
-from branespace.app.services.plugin_runtime.computer.computer_mounts import (
+from branespace.app.services.extensions.runtime.computer.computer_mounts import (
     ComputerResourceOperationHandoff,
     ComputerResourcePreparationIdentity,
     MountedComputerResourceIdentityDrift,

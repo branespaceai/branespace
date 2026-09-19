@@ -14,15 +14,19 @@ from branespace.app.runtime.oauth.client_setup_http import (
 )
 from branespace.app.runtime.oauth.discovery_http import _ProbeTransport
 from branespace.app.runtime.oauth.metadata_http import OAuthMetadataHttpTransport
-from branespace.app.services.authorizations.ceremony import callback as callback_attempt
-from branespace.app.services.authorizations.ceremony import discovery as discovery_attempt
-from branespace.app.services.authorizations.ceremony import exchange as token_attempt
-from branespace.app.services.authorizations.custody.credentials import OAuthCredentialVault
-from branespace.app.services.authorizations.custody.pending import OAuthPrivateVault
-from branespace.app.services.authorizations.registration.clients import (
+from branespace.app.services.governance.authorizations.ceremony import callback as callback_attempt
+from branespace.app.services.governance.authorizations.ceremony import (
+    discovery as discovery_attempt,
+)
+from branespace.app.services.governance.authorizations.ceremony import exchange as token_attempt
+from branespace.app.services.governance.authorizations.custody.credentials import (
+    OAuthCredentialVault,
+)
+from branespace.app.services.governance.authorizations.custody.pending import OAuthPrivateVault
+from branespace.app.services.governance.authorizations.registration.clients import (
     inspect_oauth_client_registration,
 )
-from branespace.app.services.local_access.web_shell_presenter import (
+from branespace.app.services.governance.local_access.web_shell_presenter import (
     WebShellPresenterProofRejectedError,
 )
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
@@ -426,7 +430,7 @@ class OAuthClientSetupTests(OAuthDiscoveryScenario, unittest.TestCase):
         )
 
     def test_interrupted_registration_recovers_from_events_without_replaying_post(self):
-        from branespace.app.services.authorizations.registration.setup import (
+        from branespace.app.services.governance.authorizations.registration.setup import (
             OAuthClientSetupCommands,
         )
 

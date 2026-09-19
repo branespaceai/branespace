@@ -13,12 +13,12 @@ from branespace.app.server.features.governance.secrets.composition import (
     AppSecretCommand,
     secret_command_projection_from_result,
 )
-from branespace.app.services.connections import ConnectionOnboardingResult, ConnectionQueryError
-from branespace.app.services.local_access.http_secrets import (
+from branespace.app.services.governance import connections as connection_api
+from branespace.app.services.governance.local_access.http_secrets import (
     LocalHttpSecretCommandResult,
     onboard_connection_from_local_http,
 )
-from branespace.app.services.secrets import SecretCommandResult
+from branespace.app.services.governance.secrets import SecretCommandResult
 from branespace.data_layer.sqlite.extensions.plugins.store import PluginLifecycleReadError
 from branespace.kernel.domain.substrate.connections import (
     CONNECTION_CREATED_EVENT_TYPE,
@@ -192,7 +192,7 @@ class HttpSecretContractSchemaTests(unittest.TestCase):
                 idempotency_failure_category=None,
                 idempotency_failure_reason=None,
                 secret=None,
-                onboarding=ConnectionOnboardingResult(
+                onboarding=connection_api.ConnectionOnboardingResult(
                     connection_id="conn_0123456789abcdef0123456789abcdef",
                     display_name="OpenAI",
                     connection_type_id=OPENAI_CONNECTION_TYPE_ID,
@@ -627,9 +627,9 @@ class HttpSecretRouteTests(unittest.TestCase):
                 },
             )
             with patch(
-                "branespace.app.services.connections.lifecycle.default_credentials."
+                "branespace.app.services.governance.connections.lifecycle.default_credentials."
                 "resolve_global_default_connection",
-                side_effect=ConnectionQueryError("private database detail"),
+                side_effect=connection_api.ConnectionQueryError("private database detail"),
             ):
                 query_unavailable = client.get(
                     "/api/v1/connections/default-credential-status",
@@ -640,7 +640,7 @@ class HttpSecretRouteTests(unittest.TestCase):
                     },
                 )
             with patch(
-                "branespace.app.services.connections.lifecycle.contract_resolution."
+                "branespace.app.services.governance.connections.lifecycle.contract_resolution."
                 "read_plugin_lifecycle_records",
                 side_effect=PluginLifecycleReadError("private lifecycle detail"),
             ):

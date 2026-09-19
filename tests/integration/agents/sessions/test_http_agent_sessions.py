@@ -16,14 +16,14 @@ from branespace.app.server.features.agents.agent_sessions import (
     AgentSessionWorker,
     AppAgentSessionEndpoint,
 )
-from branespace.app.services.agent_sessions import (
+from branespace.app.services.agents.sequential_presets import (
+    create_sequential_agent_run_composition_preset_v5,
+)
+from branespace.app.services.agents.sessions import (
     AgentSessionActivityHub,
     read_agent_session_corpus_revision,
 )
 from branespace.app.services.artifacts import import_artifact
-from branespace.app.services.sequential_agent_run_composition_presets import (
-    create_sequential_agent_run_composition_preset_v5,
-)
 from branespace.data_layer.sqlite.database.manager import connect_database, database_path
 from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
 from branespace.kernel.domain.agents.sessions.session_turns import (

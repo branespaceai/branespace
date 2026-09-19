@@ -7,15 +7,15 @@ from contextlib import ExitStack
 from unittest.mock import patch
 from uuid import uuid4
 
-from branespace.app.services.agent_runs.function_tools.execution import cli_presenter, coordinator
-from branespace.app.services.agent_runs.function_tools.execution.host_session import (
+from branespace.app.services.agents.runs.function_tools.execution import cli_presenter, coordinator
+from branespace.app.services.agents.runs.function_tools.execution.host_session import (
     FunctionToolWorkerHostSession,
 )
-from branespace.app.services.agent_runs.function_tools.inspection.runs import (
+from branespace.app.services.agents.runs.function_tools.inspection.runs import (
     inspect_function_tool_run,
 )
-from branespace.app.services.agent_sessions.lifecycle.commands import AgentSessionService
-from branespace.app.services.agent_sessions.runtime.function_tool_execution import (
+from branespace.app.services.agents.sessions.lifecycle.commands import AgentSessionService
+from branespace.app.services.agents.sessions.runtime.function_tool_execution import (
     execute_function_tool_cli_turn,
 )
 from branespace.kernel.domain.agents.sessions.session_turns import AgentSessionTurnState

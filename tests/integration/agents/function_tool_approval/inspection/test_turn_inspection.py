@@ -15,26 +15,28 @@ from unittest.mock import patch
 from uuid import uuid4
 
 from branespace.app.runtime.agent_worker.session import AgentRunSequentialWorkerUnavailableError
-from branespace.app.services.agent_runs.function_tools.inspection.receipts import (
-    FunctionToolReceiptsUnavailable,
-)
-from branespace.app.services.agent_runs.function_tools.inspection.runs import (
-    inspect_function_tool_run,
-)
-from branespace.app.services.agent_runs.function_tools.inspection.turn_facts import (
-    require_function_tool_turn,
-)
-from branespace.app.services.agent_runs.function_tools.inspection.turn_receipts import (
-    read_function_tool_turn_receipts,
-)
-from branespace.app.services.agent_sessions.lifecycle.command_support import _brane_registry
-from branespace.app.services.agent_sessions.lifecycle.completion_graph import (
-    _record_turn_execution_relation,
-)
-from branespace.app.services.connections.network.policy import RemoteNetworkPolicyUnavailable
-from branespace.app.services.conversations.messages.message_graph import (
+from branespace.app.services.agents.conversations.messages.message_graph import (
     record_message_graph_in_current_transaction,
     store_text_blocks_content,
+)
+from branespace.app.services.agents.runs.function_tools.inspection.receipts import (
+    FunctionToolReceiptsUnavailable,
+)
+from branespace.app.services.agents.runs.function_tools.inspection.runs import (
+    inspect_function_tool_run,
+)
+from branespace.app.services.agents.runs.function_tools.inspection.turn_facts import (
+    require_function_tool_turn,
+)
+from branespace.app.services.agents.runs.function_tools.inspection.turn_receipts import (
+    read_function_tool_turn_receipts,
+)
+from branespace.app.services.agents.sessions.lifecycle.command_support import _brane_registry
+from branespace.app.services.agents.sessions.lifecycle.completion_graph import (
+    _record_turn_execution_relation,
+)
+from branespace.app.services.governance.connections.network.policy import (
+    RemoteNetworkPolicyUnavailable,
 )
 from branespace.data_layer.sqlite.agents.conversation_turns.store import SQLiteAgentSessionTurnStore
 from branespace.data_layer.sqlite.agents.delegations.function_tool_turns import (
@@ -186,8 +188,8 @@ class FunctionToolTurnInspectionTests(unittest.TestCase):
                 """
 import sys
 from pathlib import Path
-from branespace.app.services.agent_runs.function_tools.inspection.runs import inspect_function_tool_run
-from branespace.app.services.agent_runs.function_tools.inspection.turn_receipts import read_function_tool_turn_receipts
+from branespace.app.services.agents.runs.function_tools.inspection.runs import inspect_function_tool_run
+from branespace.app.services.agents.runs.function_tools.inspection.turn_receipts import read_function_tool_turn_receipts
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
 home = Path(sys.argv[1])
 run = inspect_function_tool_run(home=home, job_id=sys.argv[2])

@@ -5,35 +5,35 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from branespace.app.services.agent_runs.sequential.construction.initial.challenge import (
+from branespace.app.services.agents.runs.sequential.construction.initial.challenge import (
     _prepare_local_cli_sequential_run_response_construction_initial_challenge,
     _present_and_approve_local_cli_sequential_response_construction_run,
 )
-from branespace.app.services.agent_runs.sequential.construction.initial.challenge_contracts import (
+from branespace.app.services.agents.runs.sequential.construction.initial.challenge_contracts import (
     PreparedLocalCliSequentialResponseConstructionRun,
     SequentialRunResponseConstructionInitialChallengePreparationState,
     SequentialRunResponseConstructionInitialChallengeState,
     _open_approved_sequential_response_construction_initial_challenge,
 )
-from branespace.app.services.agent_runs.sequential.construction.memory import (
+from branespace.app.services.agents.runs.sequential.construction.memory import (
     preparation_handoff as memory_handoff_module,
 )
-from branespace.app.services.agent_runs.sequential.construction.preparation.owner import (
+from branespace.app.services.agents.runs.sequential.construction.preparation.owner import (
     SequentialRunResponseConstructionPreparationState,
 )
-from branespace.app.services.agent_runs.sequential.memory.preparation import (
+from branespace.app.services.agents.runs.sequential.memory.preparation import (
     bound_preparation as memory_preparation_module,
 )
-from branespace.app.services.agent_runs.sequential.memory.preparation.bound_preparation import (
+from branespace.app.services.agents.runs.sequential.memory.preparation.bound_preparation import (
     _SequentialBoundMemoryPreparation,
 )
-from branespace.app.services.agent_runs.sequential.memory.preparation.initial_owner import (
+from branespace.app.services.agents.runs.sequential.memory.preparation.initial_owner import (
     SequentialMemoryPrebindingAdmissionCustody,
 )
-from branespace.app.services.agent_runs.sequential.preparation.initial.surface import (
+from branespace.app.services.agents.runs.sequential.preparation.initial.surface import (
     _LOCAL_CLI_SURFACE,
 )
-from branespace.app.services.plugin_runtime.computer import (
+from branespace.app.services.extensions.runtime.computer import (
     computer_mounts as computer_mounts_module,
 )
 from tests.integration.agents.runs.response_construction.preparation.test_preparation import (
@@ -335,7 +335,7 @@ class SequentialResponseConstructionPreparationAttemptTests(unittest.TestCase):
             self.assertIsNone(invocation.attempt._computer_handoff)
 
             with patch(
-                "branespace.app.services.agent_runs.sequential.construction.initial.challenge_presenter.open_local_computer_execution_controlling_terminal",
+                "branespace.app.services.agents.runs.sequential.construction.initial.challenge_presenter.open_local_computer_execution_controlling_terminal",
                 return_value=_DenyingTerminal(),
             ):
                 denied = _present_and_approve_local_cli_sequential_response_construction_run(

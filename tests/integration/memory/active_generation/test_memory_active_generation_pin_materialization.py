@@ -9,6 +9,16 @@ from unittest.mock import patch
 
 import branespace.app.services.memory.operation_coordination.active_generation.binding_resolution as binding_resolution
 import branespace.app.services.memory.operation_coordination.plans.currentness as memory_operation_plans
+from branespace.app.services.extensions.management.settings import (
+    PluginSettingsInspectResult,
+    PluginSettingsSnapshotResult,
+    replace_plugin_settings,
+)
+from branespace.app.services.extensions.runtime import (
+    PluginRuntimeLoadingResult,
+    load_plugin_runtime_providers,
+    mount_plugin_runtime,
+)
 from branespace.app.services.memory.operation_contracts.active_generation_pin_values import (
     MEMORY_ACTIVE_GENERATION_PIN_UNAVAILABLE_REASON,
     _MemoryActiveGenerationPinState,
@@ -34,16 +44,6 @@ from branespace.app.services.models.embedding.bindings import (
     ModelEmbeddingOperationBindingContext,
     _resolve_compatible_model_embedding_operation_binding,
     resolve_model_embedding_operation_binding,
-)
-from branespace.app.services.plugin_management.settings import (
-    PluginSettingsInspectResult,
-    PluginSettingsSnapshotResult,
-    replace_plugin_settings,
-)
-from branespace.app.services.plugin_runtime import (
-    PluginRuntimeLoadingResult,
-    load_plugin_runtime_providers,
-    mount_plugin_runtime,
 )
 from branespace.data_layer.sqlite.extensions.plugins.migrations import (
     connect_plugin_database,

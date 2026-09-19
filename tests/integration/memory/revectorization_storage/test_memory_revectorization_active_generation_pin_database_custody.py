@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Any
 from unittest.mock import patch
 
+from branespace.app.services.extensions.management.lifecycle.commands import disable_plugin
 from branespace.app.services.memory.provider_databases.pin_reads import (
     MemoryActiveGenerationPinDatabaseReadUnavailable,
     _read_prepared_memory_active_generation_pin_database,
@@ -15,7 +16,6 @@ from branespace.app.services.memory.provider_databases.queries import (
     _prepare_memory_provider_database,
     _prepare_memory_revectorization_active_generation_pin_database,
 )
-from branespace.app.services.plugin_management.lifecycle.commands import disable_plugin
 from branespace.data_layer.sqlite.extensions.plugins.provider_database import (
     MemoryProviderDatabaseUnavailable,
     SQLiteMemoryProviderDatabaseController,

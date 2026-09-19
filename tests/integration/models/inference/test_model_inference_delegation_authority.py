@@ -4,11 +4,13 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from branespace.app.services.capabilities.invocation_traces import list_capability_invocation_traces
+from branespace.app.services.governance.capabilities.invocation_traces import (
+    list_capability_invocation_traces,
+)
+from branespace.app.services.governance.permissions.commands import grant_permission
 from branespace.app.services.models.inference import (
     invoke_model_inference_with_trace,
 )
-from branespace.app.services.permissions.commands import grant_permission
 from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
 from branespace.kernel.domain.models.model_inference import (
     MODEL_INFER_CAPABILITY_NAME,

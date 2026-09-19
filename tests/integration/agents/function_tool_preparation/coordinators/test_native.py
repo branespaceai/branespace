@@ -14,17 +14,17 @@ from branespace.app.server.features.agents.agent_runs.sequential_execution_lanes
     SequentialHttpServerExecutionLanes,
 )
 from branespace.app.server.features.agents.agent_sessions.composition import AppAgentSessionEndpoint
-from branespace.app.services.agent_runs.function_tools.execution.native_roles import (
+from branespace.app.services.agents.runs.function_tools.execution.native_roles import (
     FunctionToolNativeRoles,
 )
-from branespace.app.services.agent_runs.function_tools.inspection.runs import (
+from branespace.app.services.agents.runs.function_tools.inspection.runs import (
     inspect_function_tool_run,
 )
-from branespace.app.services.agent_runs.sequential.http.challenge.contracts import (
+from branespace.app.services.agents.runs.sequential.http.challenge.contracts import (
     SEQUENTIAL_HTTP_OPERATION_APPROVAL_DECISION_SCHEMA_ID,
 )
-from branespace.app.services.agent_sessions.lifecycle.commands import AgentSessionService
-from branespace.app.services.agent_sessions.runtime import function_tool_execution as publication
+from branespace.app.services.agents.sessions.lifecycle.commands import AgentSessionService
+from branespace.app.services.agents.sessions.runtime import function_tool_execution as publication
 from branespace.app.services.computer_executions.custody.gates import (
     ComputerExecutionProcessGates,
 )

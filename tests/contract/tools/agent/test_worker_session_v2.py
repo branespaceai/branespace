@@ -6,10 +6,12 @@ from dataclasses import replace
 from unittest.mock import patch
 from uuid import uuid4
 
-from branespace.app.services.plugin_runtime.facets.requirement_normalization import (
+from branespace.app.services.extensions.runtime.facets.requirement_normalization import (
     rematerialize_declaration,
 )
-from branespace.app.services.plugin_runtime.loading.registration import RuntimeRegistrationContext
+from branespace.app.services.extensions.runtime.loading.registration import (
+    RuntimeRegistrationContext,
+)
 from branespace.kernel.domain.agents.runs.agent_run_contracts import AgentRunInitiator
 from branespace.kernel.domain.agents.sequential.contracts.sequential_recorded_job_metadata import (
     validate_recorded_sequential_agent_run_job_metadata,

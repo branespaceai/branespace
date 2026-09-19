@@ -17,7 +17,7 @@ from cryptography.hazmat.primitives.asymmetric.utils import decode_dss_signature
 from fastapi.testclient import TestClient
 
 from branespace.app.server.application import main
-from branespace.app.services.local_access.browser_bindings import (
+from branespace.app.services.governance.local_access.browser_bindings import (
     decode_canonical_base64url,
     encode_canonical_base64url,
 )

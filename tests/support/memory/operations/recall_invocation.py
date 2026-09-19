@@ -6,6 +6,12 @@ from dataclasses import dataclass
 from pathlib import Path
 from uuid import uuid4
 
+from branespace.app.services.extensions.runtime import (
+    ActivatedPluginManifestDigest,
+    MountedPluginRuntime,
+    load_plugin_runtime_providers,
+    mount_plugin_runtime,
+)
 from branespace.app.services.memory.operation_authority.authority_commands import (
     grant_memory_recall_authority,
 )
@@ -23,12 +29,6 @@ from branespace.app.services.memory.operation_coordination.plans.models import (
 )
 from branespace.app.services.memory.operation_coordination.plans.preparation import (
     prepare_memory_recall_participant,
-)
-from branespace.app.services.plugin_runtime import (
-    ActivatedPluginManifestDigest,
-    MountedPluginRuntime,
-    load_plugin_runtime_providers,
-    mount_plugin_runtime,
 )
 from branespace.data_layer.sqlite.database.manager import database_path
 from branespace.data_layer.sqlite.substrate.events.store import read_events_by_type

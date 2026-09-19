@@ -3,6 +3,7 @@ from __future__ import annotations
 from collections.abc import Iterable
 from pathlib import Path
 
+from branespace.app.services.extensions.runtime import MountedPluginRuntime
 from branespace.app.services.models.provider_account_catalog import (
     ModelProviderAccountCatalogResult,
     list_model_provider_account_catalog_from_mounted_runtime,
@@ -11,7 +12,6 @@ from branespace.app.services.models.provider_options import (
     ModelProviderOptionsResult,
     list_model_provider_options_from_mounted_runtime,
 )
-from branespace.app.services.plugin_runtime import MountedPluginRuntime
 from branespace.surfaces.http.features.models.contracts import (
     ModelProviderAccountCatalogProjection,
     ModelProviderOptionProjection,

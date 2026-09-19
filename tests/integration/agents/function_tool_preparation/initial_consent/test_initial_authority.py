@@ -10,43 +10,43 @@ from uuid import uuid4
 
 from pydantic import ValidationError
 
-from branespace.app.services.agent_runs.core.context import AgentRunConversationHistorySource
-from branespace.app.services.agent_runs.function_tools.inspection.runs import (
+from branespace.app.services.agents.runs.core.context import AgentRunConversationHistorySource
+from branespace.app.services.agents.runs.function_tools.inspection.runs import (
     inspect_function_tool_run,
 )
-from branespace.app.services.agent_runs.function_tools.preparation import (
+from branespace.app.services.agents.runs.function_tools.preparation import (
     authority as initial_authority,
 )
-from branespace.app.services.agent_runs.function_tools.preparation.authority import (
+from branespace.app.services.agents.runs.function_tools.preparation.authority import (
     capture_function_tool_initial_authority,
 )
-from branespace.app.services.agent_runs.function_tools.preparation.initial import (
+from branespace.app.services.agents.runs.function_tools.preparation.initial import (
     FunctionToolInitialConsentUnavailable,
     prepare_function_tool_initial_consent,
 )
-from branespace.app.services.agent_runs.sequential.preparation.initial.persistence import (
+from branespace.app.services.agents.runs.sequential.preparation.initial.persistence import (
     apply_cli_sequential_run_challenge_decision_with_receipt,
     prepare_durable_sequential_run_challenge,
 )
-from branespace.app.services.agent_runs.sequential.preparation.session.challenge_initialization import (
+from branespace.app.services.agents.runs.sequential.preparation.session.challenge_initialization import (
     _consume_approved_challenge_and_initialize_sequential_agent_session,
 )
-from branespace.app.services.agent_runs.sequential.preparation.session.contracts import (
+from branespace.app.services.agents.runs.sequential.preparation.session.contracts import (
     _delegation_scope_seed_for_consumed_challenge,
 )
-from branespace.app.services.agent_sessions.context.function_tool_context import (
+from branespace.app.services.agents.sessions.context.function_tool_context import (
     _selection_payload,
     prepare_function_tool_cli_turn,
 )
-from branespace.app.services.agent_sessions.context.operation_workspace import (
+from branespace.app.services.agents.sessions.context.operation_workspace import (
     AgentSessionOperationWorkspace,
 )
-from branespace.app.services.agent_sessions.context.turn_context import (
+from branespace.app.services.agents.sessions.context.turn_context import (
     conversation_context,
     operation_workspace,
 )
-from branespace.app.services.agent_sessions.lifecycle.commands import AgentSessionService
-from branespace.app.services.agent_sessions.lifecycle.submission import (
+from branespace.app.services.agents.sessions.lifecycle.commands import AgentSessionService
+from branespace.app.services.agents.sessions.lifecycle.submission import (
     submit_function_tool_cli_turn,
 )
 from branespace.kernel.domain.agents.runs.agent_run_contracts import AgentRunInitiator

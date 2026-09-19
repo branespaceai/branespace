@@ -24,7 +24,6 @@ from branespace.app.services.models.embedding.bindings import (
     _resolve_compatible_model_embedding_operation_binding,
     resolve_model_embedding_operation_binding,
 )
-from branespace.app.services.plugin_runtime import MountedPluginRuntime, PluginRuntimeLoadingResult
 from branespace.bootstrap.home.paths import resolve_home
 from branespace.data_layer.sqlite.database.manager import (
     DATABASE_OPERATION_ERRORS,
@@ -99,6 +98,7 @@ from branespace.kernel.services.commands import CommandPolicy, CommandPolicyDeni
 from branespace.kernel.services.extensions.runtime.service import RuntimeService
 from branespace.kernel.services.permissions.scoped_grants import ScopedPermissionGrantService
 
+from ....extensions.runtime import MountedPluginRuntime, PluginRuntimeLoadingResult
 from .dtos import MemoryRevectorizationStartResult
 from .queries import _inspect_memory_revectorization_target_eligibility
 from .target_admission import (

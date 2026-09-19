@@ -6,10 +6,7 @@ from dataclasses import dataclass, fields
 from pathlib import Path
 from typing import Any
 
-from branespace.app.services.connections.lifecycle.contract_resolution import (
-    resolve_activated_connection_type,
-)
-from branespace.app.services.plugin_runtime import (
+from branespace.app.services.extensions.runtime import (
     ActivatedPluginManifestDigest,
     ModelEmbeddingProviderAuthorityDescriptor,
     ModelInferenceProviderAuthorityDescriptor,
@@ -19,12 +16,15 @@ from branespace.app.services.plugin_runtime import (
     load_plugin_runtime_providers,
     runtime_admission_unavailable_reason,
 )
-from branespace.app.services.plugin_runtime.facets.model_embedding_artifact_facets import (
+from branespace.app.services.extensions.runtime.facets.model_embedding_artifact_facets import (
     ModelEmbeddingProviderRuntimeArtifactFacet,
 )
-from branespace.app.services.plugin_runtime.mounted.mount import MountedPluginRuntime
-from branespace.app.services.runtime_connection_context import (
+from branespace.app.services.extensions.runtime.mounted.mount import MountedPluginRuntime
+from branespace.app.services.governance.connection_context import (
     ModelProviderOptionsContext,
+)
+from branespace.app.services.governance.connections.lifecycle.contract_resolution import (
+    resolve_activated_connection_type,
 )
 from branespace.bootstrap.home.paths import resolve_home
 from branespace.kernel.domain.models.model_embedding import (

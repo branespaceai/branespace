@@ -6,14 +6,14 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+from branespace.app.services.governance.connection_context import (
+    ModelProviderOptionsContext,
+    RuntimeConnectionResolutionError,
+)
 from branespace.app.services.models.provider_options import (
     ModelProviderOptionsError,
     list_model_provider_options,
     resolve_model_provider_option,
-)
-from branespace.app.services.runtime_connection_context import (
-    ModelProviderOptionsContext,
-    RuntimeConnectionResolutionError,
 )
 from tests.support.models.provider_options import (
     _UNAVAILABLE_REASON,
@@ -65,7 +65,7 @@ class ModelProviderOptionsConnectionContextTests(unittest.TestCase):
                 resolver_body=resolver_body,
             )
             with patch(
-                "branespace.app.services.runtime_connection_context.queries."
+                "branespace.app.services.governance.connection_context.queries."
                 "resolve_activated_connection_type",
                 side_effect=RuntimeError(sentinel),
             ):

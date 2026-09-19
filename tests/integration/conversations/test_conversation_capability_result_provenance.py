@@ -4,13 +4,13 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from branespace.app.services.conversations import (
+from branespace.app.services.agents.conversations import (
     append_capability_result_message,
     create_text_message,
     inspect_capability_invocation_message_links,
     inspect_message_capability_result_provenance,
 )
-from branespace.app.services.conversations.contracts.identities import (
+from branespace.app.services.agents.conversations.contracts.identities import (
     CORE_MESSAGE_GENERATED_BY_CAPABILITY_INVOCATION_RELATION_TYPE,
 )
 from branespace.kernel.domain.agents.runs.capability_invocation_traces import (

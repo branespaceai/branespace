@@ -8,6 +8,7 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 from uuid import UUID, uuid4
 
+from branespace.app.services.extensions.management.lifecycle.commands import disable_plugin
 from branespace.app.services.memory.operation_contracts.observations import (
     _seal_memory_observe_envelope,
 )
@@ -36,7 +37,6 @@ from branespace.app.services.memory.operation_invocations.fanout_execution impor
     _invoke_memory_observe_profile_plan,
     _invoke_memory_recall_profile_plan,
 )
-from branespace.app.services.plugin_management.lifecycle.commands import disable_plugin
 from branespace.data_layer.sqlite.database.manager import (
     database_path,
 )

@@ -8,6 +8,11 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from unittest.mock import patch
 
+from branespace.app.services.extensions.management.lifecycle.commands import (
+    disable_plugin,
+    enable_plugin,
+)
+from branespace.app.services.extensions.runtime import ProviderHandlerReference
 from branespace.app.services.models.inference import bound_invocations
 from branespace.app.services.models.inference.authority_commands import (
     revoke_model_inference_authority,
@@ -22,11 +27,6 @@ from branespace.app.services.models.inference.bound_invocations import (
     _invoke_presealed_model_inference,
     _PresealedModelInferenceChild,
 )
-from branespace.app.services.plugin_management.lifecycle.commands import (
-    disable_plugin,
-    enable_plugin,
-)
-from branespace.app.services.plugin_runtime import ProviderHandlerReference
 from branespace.data_layer.sqlite.database.manager import database_path
 from branespace.data_layer.sqlite.substrate.events.store import read_events_by_type
 from branespace.kernel.domain.governance.commands import (

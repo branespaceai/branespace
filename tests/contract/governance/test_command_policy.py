@@ -110,7 +110,7 @@ class CommandPolicyTests(unittest.TestCase):
     def test_capability_invocation_policy_allows_local_http_only_for_that_command(
         self,
     ) -> None:
-        from branespace.app.services.capabilities.invocation_preflights.queries import (
+        from branespace.app.services.governance.capabilities.invocation_preflights.queries import (
             CAPABILITY_INVOCATION_COMMAND_POLICY,
         )
 

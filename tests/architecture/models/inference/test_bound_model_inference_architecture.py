@@ -3,10 +3,10 @@ from __future__ import annotations
 import ast
 import unittest
 
-from branespace.app.services.capabilities.invocation_preflights import (
+from branespace.app.services.governance.capabilities.invocation_preflights import (
     decide_capability_invocation_command,
 )
-from branespace.app.services.local_access.http_capability_invocations.commands import (
+from branespace.app.services.governance.local_access.http_capability_invocations.commands import (
     invoke_capability_from_local_http,
 )
 from branespace.kernel.domain.governance.commands import (
@@ -23,7 +23,7 @@ from tools.repository.repository_paths import REPOSITORY_ROOT as PROJECT_ROOT
 BOUND_MODULE = PROJECT_ROOT / "branespace/app/services/models/inference/bound_invocations.py"
 MODEL_INFERENCE_INIT = BOUND_MODULE.parent / "__init__.py"
 CAPABILITY_INVOCATIONS = (
-    PROJECT_ROOT / "branespace/app/services/capabilities/invocations/queries.py"
+    PROJECT_ROOT / "branespace/app/services/governance/capabilities/invocations/queries.py"
 )
 
 
@@ -116,7 +116,7 @@ class BoundModelInferenceArchitectureTests(unittest.TestCase):
         forbidden_prefixes = (
             "branespace.app.cli",
             "branespace.app.server",
-            "branespace.app.services.agent_runs",
+            "branespace.app.services.agents.runs",
             "branespace.app.services.memory",
             "branespace.surfaces",
             "plugins",

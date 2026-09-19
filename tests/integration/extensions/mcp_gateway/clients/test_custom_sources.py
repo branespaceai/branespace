@@ -11,12 +11,13 @@ from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
 
-from branespace.app.services.connections import create_connection, disable_connection
-from branespace.app.services.connections.catalog.client_options import (
+from branespace.app.services.extensions.runtime import mount_plugin_runtime
+from branespace.app.services.governance.connections import create_connection, disable_connection
+from branespace.app.services.governance.connections.catalog.client_options import (
     RemoteToolClientOptionsCatalog,
     RemoteToolClientOptionsUnavailable,
 )
-from branespace.app.services.connections.catalog.sources import (
+from branespace.app.services.governance.connections.catalog.sources import (
     CustomRemoteSourceCommandError,
     CustomRemoteSourceConflict,
     create_custom_remote_source,
@@ -25,7 +26,6 @@ from branespace.app.services.connections.catalog.sources import (
     read_custom_remote_source,
     update_custom_remote_source,
 )
-from branespace.app.services.plugin_runtime import mount_plugin_runtime
 from branespace.data_layer.sqlite.database.manager import connect_database, database_path
 from branespace.data_layer.sqlite.governance.connections.remote_sources import (
     RemoteSourceCompareAndSetError,
@@ -320,7 +320,7 @@ class CustomRemoteSourceTests(unittest.TestCase):
             with (
                 self.subTest(origin=origin),
                 patch(
-                    "branespace.app.services.connections.catalog.sources.resolve_home",
+                    "branespace.app.services.governance.connections.catalog.sources.resolve_home",
                     side_effect=AssertionError("home accessed"),
                 ),
                 self.assertRaises(CustomRemoteSourceCommandError),

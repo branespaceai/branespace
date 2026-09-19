@@ -9,7 +9,7 @@ from uuid import uuid4
 from branespace.app.server.features.agents.sequential_agent_run_composition_presets.function_tools import (
     AppFunctionToolPresetEndpoint,
 )
-from branespace.app.services.connections import create_connection
+from branespace.app.services.governance.connections import create_connection
 from tests.integration.agents.function_tools.profiles import (
     test_http_presets as profile_http,
 )

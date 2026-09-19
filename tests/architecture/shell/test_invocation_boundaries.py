@@ -30,7 +30,11 @@ class ArchitectureBoundaryTests(unittest.TestCase):
 
     def test_shell_authority_handoff_service_is_memory_only(self) -> None:
         handoff_paths = tuple(
-            sorted(PACKAGE_ROOT.glob("app/services/local_access/shell_authority_handoff/**/*.py"))
+            sorted(
+                PACKAGE_ROOT.glob(
+                    "app/services/governance/local_access/shell_authority_handoff/**/*.py"
+                )
+            )
         )
 
         self.assertTrue(handoff_paths)

@@ -8,8 +8,8 @@ import unittest
 from dataclasses import asdict
 from typing import Any
 
-from branespace.app.services.agent_runs.core.context import AgentRunBoundModelAttemptResult
-from branespace.app.services.agent_runs.memory_aware.context import (
+from branespace.app.services.agents.runs.core.context import AgentRunBoundModelAttemptResult
+from branespace.app.services.agents.runs.memory_aware.context import (
     AgentRunFrozenBaseBlockReference,
     AgentRunMemoryAwareContextUnavailable,
     AgentRunMemoryAwareProviderInvocationContext,
@@ -17,7 +17,7 @@ from branespace.app.services.agent_runs.memory_aware.context import (
     _AgentRunMemoryAwareHostModelAttemptResult,
     _AgentRunMemoryAwareInvocationController,
 )
-from branespace.app.services.agent_runs.memory_aware.dtos import (
+from branespace.app.services.agents.runs.memory_aware.dtos import (
     _AgentRunMemoryRecallHostResult,
 )
 from tests.support.agents.memory_aware.context import (

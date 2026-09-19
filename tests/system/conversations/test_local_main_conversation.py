@@ -7,15 +7,15 @@ from contextlib import closing, suppress
 from pathlib import Path
 from unittest.mock import patch
 
-import branespace.app.services.conversations.messages.main_conversation as main_conversation_service
-from branespace.app.services.conversations import (
+import branespace.app.services.agents.conversations.messages.main_conversation as main_conversation_service
+from branespace.app.services.agents.conversations import (
     CORE_CONVERSATIONS_LOCAL_MAIN_CONVERSATION_RELATION_TYPE,
     ensure_local_main_conversation,
     inspect_local_main_conversation,
     read_local_main_conversation_latest_window,
     read_local_main_conversation_older_window,
 )
-from branespace.app.services.conversations.messages.commands import append_text_message
+from branespace.app.services.agents.conversations.messages.commands import append_text_message
 from branespace.bootstrap.home.paths import ensure_home
 from branespace.data_layer.sqlite.database.manager import (
     connect_database,

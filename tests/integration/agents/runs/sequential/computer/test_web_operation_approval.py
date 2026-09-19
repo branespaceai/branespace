@@ -10,7 +10,7 @@ from pathlib import Path
 from threading import Event as ThreadEvent
 from threading import Lock, RLock, Thread
 
-from branespace.app.services.agent_runs.sequential.callbacks.computer.approval.approval import (
+from branespace.app.services.agents.runs.sequential.callbacks.computer.approval.approval import (
     SequentialComputerOperationApprovalCancelled,
     SequentialComputerOperationApprovalCeremony,
     SequentialComputerOperationApprovalDenied,
@@ -18,22 +18,22 @@ from branespace.app.services.agent_runs.sequential.callbacks.computer.approval.a
     SequentialComputerOperationApprovalOutcomeUnknown,
     SequentialComputerOperationApprovalOwnerIdentity,
 )
-from branespace.app.services.agent_runs.sequential.callbacks.computer.approval.web_presenter import (
+from branespace.app.services.agents.runs.sequential.callbacks.computer.approval.web_presenter import (
     SequentialWebComputerOperationApprovalPresenter,
 )
-from branespace.app.services.agent_runs.sequential.callbacks.computer.execution import (
+from branespace.app.services.agents.runs.sequential.callbacks.computer.execution import (
     resource_profile as computer_resource_profile,
 )
-from branespace.app.services.agent_runs.sequential.callbacks.computer.execution.resource_profile import (
+from branespace.app.services.agents.runs.sequential.callbacks.computer.execution.resource_profile import (
     SequentialRunComputerResourcePreparation,
     _SequentialRunWebPresenterContext,
 )
-from branespace.app.services.agent_runs.sequential.http.challenge.contracts import (
+from branespace.app.services.agents.runs.sequential.http.challenge.contracts import (
     SequentialHttpOperationApprovalDecisionCommand,
     SequentialHttpOperationApprovalDecisionState,
     SequentialHttpOperationApprovalQueryState,
 )
-from branespace.app.services.local_access.web_shell_presenter import (
+from branespace.app.services.governance.local_access.web_shell_presenter import (
     InMemoryWebShellPresenterRegistry,
     WebShellPresenterBootstrap,
     WebShellPresenterProof,

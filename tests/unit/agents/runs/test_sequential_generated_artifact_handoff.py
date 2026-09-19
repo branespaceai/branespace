@@ -8,22 +8,22 @@ import unittest
 from pathlib import Path
 from types import SimpleNamespace
 
-from branespace.app.services.agent_runs.sequential.callbacks.native.custody import (
+from branespace.app.services.agents.runs.sequential.callbacks.native.custody import (
     SequentialImageDraftCustody,
 )
-from branespace.app.services.agent_runs.sequential.execution.coordinator.terminal_results import (
+from branespace.app.services.agents.runs.sequential.execution.coordinator.terminal_results import (
     _result_after_terminalization,
 )
-from branespace.app.services.agent_runs.sequential.execution.foreground.artifact_handoff import (
+from branespace.app.services.agents.runs.sequential.execution.foreground.artifact_handoff import (
     SequentialGeneratedArtifactHandoff,
 )
-from branespace.app.services.agent_runs.sequential.execution.terminal.terminalization import (
+from branespace.app.services.agents.runs.sequential.execution.terminal.terminalization import (
     SequentialTerminalizationResult,
 )
-from branespace.app.services.agent_runs.sequential.memory.execution.observation import (
+from branespace.app.services.agents.runs.sequential.memory.execution.observation import (
     SequentialMemoryObservation,
 )
-from branespace.app.services.agent_sessions.context.operation_workspace import (
+from branespace.app.services.agents.sessions.context.operation_workspace import (
     AgentSessionOperationWorkspace,
 )
 from branespace.bootstrap.home.paths import ensure_home

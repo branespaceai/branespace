@@ -3,7 +3,7 @@ from __future__ import annotations
 import unittest
 from dataclasses import FrozenInstanceError, replace
 
-from branespace.app.services.agent_runs.core.bindings import (
+from branespace.app.services.agents.runs.core.bindings import (
     AgentRunBindingError,
     PreparedAgentRunBinding,
     prepare_agent_run_binding,
@@ -12,7 +12,7 @@ from branespace.app.services.agent_runs.core.bindings import (
     rederive_prepared_agent_run_binding,
     revalidate_prepared_agent_run_binding,
 )
-from branespace.app.services.plugin_runtime import (
+from branespace.app.services.extensions.runtime import (
     ActivatedPluginManifestDigest,
     PluginRuntimeLoadResult,
     PluginRuntimeLoadState,

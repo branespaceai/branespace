@@ -12,7 +12,7 @@ from branespace.app.cli.presenters.rendering_agents import (
     print_model_embedding_target_preset_mutation_result,
     print_model_embedding_target_preset_result,
 )
-from branespace.app.services.model_embedding_target_presets import (
+from branespace.app.services.models.embedding_presets import (
     ModelEmbeddingTargetPresetCommandError,
     ModelEmbeddingTargetPresetQueryError,
     clear_default_model_embedding_target_preset,

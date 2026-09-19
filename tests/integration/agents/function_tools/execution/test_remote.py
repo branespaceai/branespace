@@ -18,41 +18,43 @@ from datetime import UTC, datetime, timedelta
 from unittest.mock import patch
 from uuid import uuid4
 
-from branespace.app.services.agent_tools.authority.admission import (
+from branespace.app.services.agents.sequential_presets.function_tool_authority import (
+    FunctionToolProfileAuthority,
+)
+from branespace.app.services.agents.tools.authority.admission import (
     FunctionToolLeafScope,
     FunctionToolRunAdmission,
     FunctionToolRuntimeEvidence,
 )
-from branespace.app.services.agent_tools.execution.custody import (
+from branespace.app.services.agents.tools.execution.custody import (
     RunToolCustody,
     ToolCustodyError,
 )
-from branespace.app.services.agent_tools.execution.local import (
+from branespace.app.services.agents.tools.execution.local import (
     LocalFunctionToolExecutor,
     LocalToolSettlement,
     ToolInvocationOutcomeUnknown,
 )
-from branespace.app.services.agent_tools.execution.model import (
+from branespace.app.services.agents.tools.execution.model import (
     _BoundFunctionToolModel,
 )
-from branespace.app.services.agent_tools.execution.model_moves import FunctionToolModelMoves
-from branespace.app.services.agent_tools.execution.operations import (
+from branespace.app.services.agents.tools.execution.model_moves import FunctionToolModelMoves
+from branespace.app.services.agents.tools.execution.operations import (
     FunctionToolInvocationJournal,
 )
-from branespace.app.services.agent_tools.preparation.profile import (
+from branespace.app.services.agents.tools.preparation.profile import (
     prepare_function_tool_profile,
 )
-from branespace.app.services.agent_tools.preparation.tools import (
+from branespace.app.services.agents.tools.preparation.tools import (
     resolve_typed_tool_projection,
 )
-from branespace.app.services.connections.execution.tools import (
+from branespace.app.services.governance.connections.execution.tools import (
     RemoteFunctionToolExecutor,
     RemoteToolExecutionUnavailable,
     RemoteToolSettlementUnavailable,
 )
-from branespace.app.services.connections.network.policy import RemoteNetworkPolicyUnavailable
-from branespace.app.services.sequential_agent_run_composition_presets.function_tool_authority import (
-    FunctionToolProfileAuthority,
+from branespace.app.services.governance.connections.network.policy import (
+    RemoteNetworkPolicyUnavailable,
 )
 from branespace.data_layer.sqlite.agents.delegations.tool_invocations import (
     SQLiteToolInvocationStore,
@@ -780,7 +782,9 @@ class OAuthRemoteCustodyClosureTests(unittest.TestCase):
         self._active_callback_cannot_release(lambda context: setattr(context, "_cutoff", 0))
 
     def test_failed_bearer_cleanup_cannot_prove_credential_use_closed(self):
-        from branespace.app.services.secrets.mcp_bearer_response import McpBearerResponseCustody
+        from branespace.app.services.governance.secrets.mcp_bearer_response import (
+            McpBearerResponseCustody,
+        )
 
         command = self.prepare()
         read = self.oauth.gateway["wire"].read_response
@@ -804,7 +808,7 @@ class OAuthRemoteCustodyClosureTests(unittest.TestCase):
                 side_effect=RuntimeError("fixture cleanup failed"),
             ) as attempted,
             patch(
-                "branespace.app.services.connections.execution.tools.logging.Logger.warning",
+                "branespace.app.services.governance.connections.execution.tools.logging.Logger.warning",
                 side_effect=RuntimeError("fixture logging observer failed"),
             ) as logging_attempted,
             self.assertRaises(ToolInvocationOutcomeUnknown),

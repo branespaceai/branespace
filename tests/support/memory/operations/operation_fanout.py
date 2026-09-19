@@ -5,6 +5,10 @@ from dataclasses import dataclass
 from pathlib import Path
 from types import ModuleType
 
+from branespace.app.services.extensions.runtime import (
+    MountedPluginRuntime,
+    mount_plugin_runtime,
+)
 from branespace.app.services.memory.operation_contracts.active_generation_pin_values import (
     _MemoryObservePrebindingPlan,
     _MemoryObservePrebindingSelection,
@@ -32,10 +36,6 @@ from branespace.app.services.memory.operation_invocations import (
     recall_context,
     recall_execution,
     recall_outcomes,
-)
-from branespace.app.services.plugin_runtime import (
-    MountedPluginRuntime,
-    mount_plugin_runtime,
 )
 from tests.support.memory.operations import operation_plans as plan_fixtures
 

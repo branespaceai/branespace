@@ -14,8 +14,8 @@ from branespace.app.server.application.main import create_server_app
 from branespace.app.server.features.extensions.plugin_registry_sources.composition import (
     AppPluginRegistrySourceEndpoint,
 )
-from branespace.app.services.plugin_registry import RegistryHttpResponse
-from branespace.app.services.plugin_registry_sources import (
+from branespace.app.services.extensions.registry import RegistryHttpResponse
+from branespace.app.services.extensions.registry_sources import (
     PluginRegistrySourceQueryUnavailable,
 )
 from branespace.bootstrap.home.paths import ensure_home

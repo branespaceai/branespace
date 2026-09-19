@@ -97,7 +97,7 @@ class ImportReferenceTests(unittest.TestCase):
 
     def test_sqlite_detector_follows_real_function_tool_worker_provenance(self) -> None:
         coordinator = (
-            PACKAGE_ROOT / "app/services/agent_runs/function_tools/execution/coordinator.py"
+            PACKAGE_ROOT / "app/services/agents/runs/function_tools/execution/coordinator.py"
         )
         self.assertEqual(sqlite_boundary_reasons(coordinator.read_text(encoding="utf-8")), ())
 
@@ -175,17 +175,17 @@ class ImportReferenceTests(unittest.TestCase):
 
     def test_forbidden_import_prefix_can_allow_narrow_package(self) -> None:
         forbidden_roots = ("branespace.app.services",)
-        allowed_roots = ("branespace.app.services.local_access.shell_authority_handoff",)
+        allowed_roots = ("branespace.app.services.governance.local_access.shell_authority_handoff",)
         self.assertFalse(
             imports_forbidden_prefix_unless_allowed(
-                "branespace.app.services.local_access.shell_authority_handoff.commands",
+                "branespace.app.services.governance.local_access.shell_authority_handoff.commands",
                 forbidden_roots,
                 allowed_roots,
             )
         )
         self.assertTrue(
             imports_forbidden_prefix_unless_allowed(
-                "branespace.app.services.plugin_management.lifecycle",
+                "branespace.app.services.extensions.management.lifecycle",
                 forbidden_roots,
                 allowed_roots,
             )
@@ -194,22 +194,22 @@ class ImportReferenceTests(unittest.TestCase):
     def test_import_references_include_import_from_member_names_and_lines(self) -> None:
         source = "\n".join(
             (
-                "from branespace.app.services import plugin_runtime",
+                "from branespace.app.services.extensions import runtime",
                 "from branespace.app.services import *",
-                "from branespace.app.services.plugin_runtime import commands",
+                "from branespace.app.services.extensions.runtime import commands",
             )
         )
         references = import_references(write_temporary_source(source))
         self.assertIn(
             ImportReference(
-                module_name="branespace.app.services",
+                module_name="branespace.app.services.extensions",
                 lineno=1,
             ),
             references,
         )
         self.assertIn(
             ImportReference(
-                module_name="branespace.app.services.plugin_runtime",
+                module_name="branespace.app.services.extensions.runtime",
                 lineno=1,
             ),
             references,
@@ -230,14 +230,14 @@ class ImportReferenceTests(unittest.TestCase):
         )
         self.assertIn(
             ImportReference(
-                module_name="branespace.app.services.plugin_runtime",
+                module_name="branespace.app.services.extensions.runtime",
                 lineno=3,
             ),
             references,
         )
         self.assertIn(
             ImportReference(
-                module_name="branespace.app.services.plugin_runtime.commands",
+                module_name="branespace.app.services.extensions.runtime.commands",
                 lineno=3,
             ),
             references,
@@ -249,14 +249,15 @@ class ImportReferenceTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             package_root = Path(directory) / "branespace"
             source_path = (
-                package_root / "app/services/local_access/shell_authority_handoff/commands.py"
+                package_root
+                / "app/services/governance/local_access/shell_authority_handoff/commands.py"
             )
             source_path.parent.mkdir(parents=True)
             source_path.write_text(
                 "\n".join(
                     (
                         "from .dtos import ShellAuthorityHandoffResult",
-                        "from ...substrate_inspection.events import queries",
+                        "from ....substrate_inspection.events import queries",
                     )
                 ),
                 encoding="utf-8",
@@ -264,7 +265,7 @@ class ImportReferenceTests(unittest.TestCase):
             references = import_references_with_package_context(source_path, package_root)
         self.assertIn(
             ImportReference(
-                module_name="branespace.app.services.local_access.shell_authority_handoff.dtos",
+                module_name="branespace.app.services.governance.local_access.shell_authority_handoff.dtos",
                 lineno=1,
             ),
             references,
@@ -272,7 +273,7 @@ class ImportReferenceTests(unittest.TestCase):
         self.assertIn(
             ImportReference(
                 module_name=(
-                    "branespace.app.services.local_access.shell_authority_handoff.dtos."
+                    "branespace.app.services.governance.local_access.shell_authority_handoff.dtos."
                     "ShellAuthorityHandoffResult"
                 ),
                 lineno=1,
@@ -300,7 +301,7 @@ class ImportReferenceTests(unittest.TestCase):
                 if imports_forbidden_prefix_unless_allowed(
                     reference.module_name,
                     ("branespace.app.services",),
-                    ("branespace.app.services.local_access.shell_authority_handoff",),
+                    ("branespace.app.services.governance.local_access.shell_authority_handoff",),
                 )
             ),
             (
@@ -480,11 +481,12 @@ class ImportReferenceTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             package_root = Path(directory) / "branespace"
             service_path = (
-                package_root / "app/services/local_access/shell_authority_handoff/commands.py"
+                package_root
+                / "app/services/governance/local_access/shell_authority_handoff/commands.py"
             )
             service_path.parent.mkdir(parents=True)
             service_path.write_text(
-                "from .....kernel.domain import branes\n",
+                "from ......kernel.domain import branes\n",
                 encoding="utf-8",
             )
 
@@ -736,7 +738,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         )
 
     def test_generic_permission_broker_decision_stays_in_permission_service(self) -> None:
-        allowed_path = PACKAGE_ROOT / "app" / "services" / "permissions" / "decision_queries.py"
+        allowed_path = PACKAGE_ROOT / "app/services/governance/permissions/decision_queries.py"
         offenders = []
         for path in python_source_files():
             if path == allowed_path:

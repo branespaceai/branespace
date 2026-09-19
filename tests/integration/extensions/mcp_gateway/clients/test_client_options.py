@@ -11,17 +11,17 @@ from pathlib import Path
 from unittest.mock import patch
 
 from branespace.app.runtime.plugins.artifacts import resolve_plugin_runtime_artifact_stage
-from branespace.app.services.connections import (
+from branespace.app.services.extensions.runtime import mount_plugin_runtime
+from branespace.app.services.governance.connections import (
     create_connection,
     disable_connection,
     update_connection,
 )
-from branespace.app.services.connections.catalog.client_options import (
+from branespace.app.services.governance.connections.catalog.client_options import (
     RemoteToolClientOptionsCatalog,
     RemoteToolClientOptionsConflict,
     RemoteToolClientOptionsUnavailable,
 )
-from branespace.app.services.plugin_runtime import mount_plugin_runtime
 from branespace.data_layer.sqlite.database.manager import connect_database, database_path
 from branespace.data_layer.sqlite.governance.connections.store import SQLiteConnectionStore
 from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
@@ -36,7 +36,7 @@ from tests.support.connections.fixtures import last_event_sequence
 from tests.support.extensions.mcp_gateway import PLUGIN, load_gateway
 
 OWNER = "ai.branespace.integration.mcp"
-MODULE = "branespace.app.services.connections.catalog.client_options"
+MODULE = "branespace.app.services.governance.connections.catalog.client_options"
 ENDPOINT = "https://mcp.example/endpoint"
 
 

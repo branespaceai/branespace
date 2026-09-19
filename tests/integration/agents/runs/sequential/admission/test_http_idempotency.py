@@ -8,7 +8,7 @@ from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
 
-from branespace.app.services.agent_runs.sequential.http.commands.idempotency import (
+from branespace.app.services.agents.runs.sequential.http.commands.idempotency import (
     SEQUENTIAL_HTTP_CANCEL_COMMAND_NAME,
     SEQUENTIAL_HTTP_IDEMPOTENCY_TTL_SECONDS,
     SEQUENTIAL_HTTP_START_COMMAND_NAME,
@@ -23,7 +23,7 @@ from branespace.app.services.agent_runs.sequential.http.commands.idempotency imp
     sequential_http_start_fresh_row_disposition,
     validate_sequential_http_idempotency_key,
 )
-from branespace.app.services.local_access.command_idempotency import (
+from branespace.app.services.governance.local_access.command_idempotency import (
     CommandIdempotencyCommandError,
     complete_command_idempotency,
 )
@@ -536,7 +536,7 @@ class SequentialAgentHttpIdempotencyTests(unittest.TestCase):
 
             with (
                 patch(
-                    "branespace.app.services.agent_runs.sequential.http.commands.idempotency.reserve_command_idempotency",
+                    "branespace.app.services.agents.runs.sequential.http.commands.idempotency.reserve_command_idempotency",
                     return_value=other_start.reservation,
                 ),
                 self.assertRaisesRegex(
@@ -551,7 +551,7 @@ class SequentialAgentHttpIdempotencyTests(unittest.TestCase):
                 )
             with (
                 patch(
-                    "branespace.app.services.agent_runs.sequential.http.commands.idempotency.reserve_command_idempotency",
+                    "branespace.app.services.agents.runs.sequential.http.commands.idempotency.reserve_command_idempotency",
                     return_value=other_cancellation.reservation,
                 ),
                 self.assertRaisesRegex(
@@ -598,7 +598,7 @@ class SequentialAgentHttpIdempotencyTests(unittest.TestCase):
                 return replace(completed, updated_at="2026-08-02T12:00:02Z")
 
             with patch(
-                "branespace.app.services.agent_runs.sequential.http.commands.idempotency.complete_command_idempotency",
+                "branespace.app.services.agents.runs.sequential.http.commands.idempotency.complete_command_idempotency",
                 side_effect=complete_then_drift,
             ):
                 uncertain = coordinator.finalize_start(
@@ -620,7 +620,7 @@ class SequentialAgentHttpIdempotencyTests(unittest.TestCase):
             coordinator = SequentialHttpIdempotencyCoordinator(home=home)
             with (
                 patch(
-                    "branespace.app.services.agent_runs.sequential.http.commands.idempotency.reserve_command_idempotency",
+                    "branespace.app.services.agents.runs.sequential.http.commands.idempotency.reserve_command_idempotency",
                     side_effect=CommandIdempotencyCommandError("private sqlite path"),
                 ),
                 self.assertRaises(SequentialHttpIdempotencyUnavailableError) as captured,
@@ -638,7 +638,7 @@ class SequentialAgentHttpIdempotencyTests(unittest.TestCase):
                 now=NOW,
             )
             with patch(
-                "branespace.app.services.agent_runs.sequential.http.commands.idempotency.complete_command_idempotency",
+                "branespace.app.services.agents.runs.sequential.http.commands.idempotency.complete_command_idempotency",
                 side_effect=CommandIdempotencyCommandError("commit outcome unknown"),
             ):
                 uncertain = coordinator.finalize_start(
@@ -670,7 +670,7 @@ class SequentialAgentHttpIdempotencyTests(unittest.TestCase):
             coordinator = SequentialHttpIdempotencyCoordinator(home=home)
             with (
                 patch(
-                    "branespace.app.services.agent_runs.sequential.http.commands.idempotency.reserve_command_idempotency"
+                    "branespace.app.services.agents.runs.sequential.http.commands.idempotency.reserve_command_idempotency"
                 ) as reserve,
                 self.assertRaises(SequentialHttpIdempotencyValidationError),
             ):

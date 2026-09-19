@@ -4,11 +4,11 @@ import unittest
 from types import MappingProxyType, SimpleNamespace
 from unittest.mock import patch
 
-from branespace.app.services.domain_records.authority import (
+from branespace.app.services.extensions.domain_records.authority import (
     DomainRecordAuthorityUnavailable,
     resolve_domain_record_authority,
 )
-from branespace.app.services.plugin_management.settings import PluginSettingsNotFoundError
+from branespace.app.services.extensions.management.settings import PluginSettingsNotFoundError
 from branespace.kernel.domain.extensions.domain_record_authorities import (
     DomainRecordAuthorityDeclaration,
     DomainRecordAuthorityKind,
@@ -29,7 +29,7 @@ class DomainRecordAuthoritySelectionTests(unittest.TestCase):
 
     def test_missing_settings_uses_required_local_default(self) -> None:
         with patch(
-            "branespace.app.services.domain_records.authority.get_plugin_settings",
+            "branespace.app.services.extensions.domain_records.authority.get_plugin_settings",
             side_effect=PluginSettingsNotFoundError("missing"),
         ):
             resolved = resolve_domain_record_authority(
@@ -50,7 +50,7 @@ class DomainRecordAuthoritySelectionTests(unittest.TestCase):
             )
         )
         with patch(
-            "branespace.app.services.domain_records.authority.get_plugin_settings",
+            "branespace.app.services.extensions.domain_records.authority.get_plugin_settings",
             return_value=inspected,
         ):
             resolved = resolve_domain_record_authority(
@@ -76,7 +76,7 @@ class DomainRecordAuthoritySelectionTests(unittest.TestCase):
             ),
         )
         with patch(
-            "branespace.app.services.domain_records.authority.get_plugin_settings",
+            "branespace.app.services.extensions.domain_records.authority.get_plugin_settings",
             side_effect=PluginSettingsNotFoundError("missing"),
         ):
             resolved = resolve_domain_record_authority(
@@ -100,7 +100,7 @@ class DomainRecordAuthoritySelectionTests(unittest.TestCase):
         )
         with (
             patch(
-                "branespace.app.services.domain_records.authority.get_plugin_settings",
+                "branespace.app.services.extensions.domain_records.authority.get_plugin_settings",
                 return_value=inspected,
             ),
             self.assertRaisesRegex(

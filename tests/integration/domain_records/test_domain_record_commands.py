@@ -7,16 +7,16 @@ import uuid
 from contextlib import closing
 from pathlib import Path
 
-from branespace.app.services.domain_records.catalog import (
+from branespace.app.services.extensions.domain_records.catalog import (
     list_activated_domain_record_types,
 )
-from branespace.app.services.domain_records.commands import (
+from branespace.app.services.extensions.domain_records.commands import (
     DomainRecordCommandRejected,
     create_domain_record,
     replace_domain_record,
     tombstone_domain_record,
 )
-from branespace.app.services.domain_records.queries import (
+from branespace.app.services.extensions.domain_records.queries import (
     DomainRecordQueryUnavailable,
     query_domain_records,
     read_domain_record,

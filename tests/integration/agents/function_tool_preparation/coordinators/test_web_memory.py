@@ -9,23 +9,23 @@ from threading import Lock, local
 from unittest.mock import Mock, patch
 
 from branespace.app.runtime.plugins import sources as plugin_sources
-from branespace.app.services.agent_runs.function_tools.inspection.runs import (
+from branespace.app.services.agents.runs.function_tools.inspection.runs import (
     inspect_function_tool_run,
 )
-from branespace.app.services.agent_runs.sequential.execution.currentness.contracts import (
+from branespace.app.services.agents.runs.sequential.execution.currentness.contracts import (
     SEQUENTIAL_EXECUTION_CURRENT,
 )
-from branespace.app.services.agent_runs.sequential.memory.execution.observation import (
+from branespace.app.services.agents.runs.sequential.memory.execution.observation import (
     SEQUENTIAL_OBSERVATION_TERMINAL_EVENT_TYPE,
 )
-from branespace.app.services.agent_runs.sequential.memory.preparation.currentness import (
+from branespace.app.services.agents.runs.sequential.memory.preparation.currentness import (
     SequentialADR121MemoryPairCurrentness,
+)
+from branespace.app.services.agents.sequential_presets.function_tool_grant_reviews import (
+    FunctionToolGrantReviews,
 )
 from branespace.app.services.memory.operation_authority.caller_execution_identity import (
     _MemoryProfileCallerExecutionIdentity,
-)
-from branespace.app.services.sequential_agent_run_composition_presets.function_tool_grant_reviews import (
-    FunctionToolGrantReviews,
 )
 from branespace.data_layer.sqlite.extensions.plugins import active_generation_fences as fences
 from tests.integration.agents.function_tool_preparation.profiles import (

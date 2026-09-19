@@ -8,7 +8,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from branespace.app.services.plugin_runtime.mounted.mount import MountedPluginRuntime
+from branespace.app.services.extensions.runtime.mounted.mount import MountedPluginRuntime
 from branespace.bootstrap.home.paths import resolve_home
 from branespace.data_layer.sqlite.database.manager import (
     DatabaseSessionFactory,

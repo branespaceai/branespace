@@ -5,16 +5,16 @@ from pathlib import Path
 from unittest import TestCase
 from unittest.mock import patch
 
-from branespace.app.services.onboarding.provider_catalog import (
-    LOCAL_COMPUTER_PLUGIN_ID,
-    LOCAL_COMPUTER_PROVIDER_ID,
-)
-from branespace.app.services.sequential_agent_run_composition_presets.legacy_computer_selection import (
+from branespace.app.services.agents.sequential_presets.legacy_computer_selection import (
     LegacyV4ComputerSelectionLineageUnavailable,
     resolve_legacy_v4_computer_selection_from_managed_lineage,
 )
-from branespace.app.services.sequential_agent_run_composition_presets.managed_standard_identity import (
+from branespace.app.services.agents.sequential_presets.managed_standard_identity import (
     standard_sequential_preset_id,
+)
+from branespace.app.services.onboarding.provider_catalog import (
+    LOCAL_COMPUTER_PLUGIN_ID,
+    LOCAL_COMPUTER_PROVIDER_ID,
 )
 from branespace.data_layer.sqlite.substrate.events.store import EventReadResult
 from branespace.kernel.domain.agents.presets.composition_presets import (
@@ -48,9 +48,7 @@ from branespace.kernel.domain.extensions.runtime import (
 )
 from branespace.kernel.domain.substrate.events import Event
 
-MODULE = (
-    "branespace.app.services.sequential_agent_run_composition_presets.legacy_computer_selection"
-)
+MODULE = "branespace.app.services.agents.sequential_presets.legacy_computer_selection"
 _HOME = Path("/tmp/branespace-legacy-lineage-test")
 _REFERENCE = "11111111-1111-4111-8111-111111111111"
 _INFERENCE_ID = f"preset_{'1' * 32}"

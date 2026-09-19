@@ -9,7 +9,7 @@ from functools import partial
 from pathlib import Path
 from typing import Any
 
-from branespace.app.services.plugin_runtime.mounted.mount import MountedPluginRuntime
+from branespace.app.services.extensions.runtime.mounted.mount import MountedPluginRuntime
 from branespace.kernel.domain.extensions.relevance_declarations import RelevanceRouteKind
 from branespace.kernel.domain.governance.scoped_permissions import ScopedPermissionGrant
 from branespace.kernel.domain.relevance.query_v1 import (

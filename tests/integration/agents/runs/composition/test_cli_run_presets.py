@@ -8,7 +8,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from branespace.app.cli.main import main
-from branespace.app.services.agent_run_composition_presets import (
+from branespace.app.services.agents.composition_presets import (
     get_agent_run_composition_preset,
     list_agent_run_composition_presets,
 )

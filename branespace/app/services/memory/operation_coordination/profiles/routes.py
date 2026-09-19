@@ -4,6 +4,10 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from branespace.app.services.extensions.runtime import (
+    MountedPluginRuntime,
+    PluginRuntimeLoadingResult,
+)
 from branespace.app.services.memory.operation_authority.caller_execution_identity import (
     _MemoryProfileCallerExecutionIdentity,
 )
@@ -26,10 +30,6 @@ from branespace.app.services.memory.operation_coordination.profiles.failures imp
     _MemoryProfileCoordinationUnavailable,
     _revoke_failed_profile_coordination_no_raise,
     _unavailable,
-)
-from branespace.app.services.plugin_runtime import (
-    MountedPluginRuntime,
-    PluginRuntimeLoadingResult,
 )
 from branespace.bootstrap.home.paths import resolve_home
 from branespace.kernel.domain.agents.memory_aware.memory_aware_authority import (

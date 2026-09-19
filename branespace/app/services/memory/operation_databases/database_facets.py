@@ -8,6 +8,7 @@ from pathlib import Path
 from threading import RLock
 from typing import Any, Self
 
+from branespace.app.services.extensions.runtime import MountedPluginRuntime
 from branespace.app.services.memory.operation_authority.authority_checks import (
     _require_current_memory_observe_authority,
     _require_current_memory_recall_authority,
@@ -38,7 +39,6 @@ from branespace.app.services.memory.provider_databases.queries import (
     _PreparedMemoryProviderDatabase,
     _revalidate_prepared_memory_provider_database,
 )
-from branespace.app.services.plugin_runtime import MountedPluginRuntime
 from branespace.bootstrap.home.paths import resolve_home
 from branespace.kernel.domain.memory.memory_operations import (
     MEMORY_OBSERVE_CAPABILITY_NAME,

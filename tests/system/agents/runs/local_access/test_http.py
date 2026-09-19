@@ -7,13 +7,17 @@ from datetime import UTC, datetime
 from pathlib import Path
 from unittest.mock import patch
 
-from branespace.app.services.agent_runs.core import AgentRunInvocationResult, inspect_agent_run
-from branespace.app.services.agent_runs.core.lifecycle import AgentRunInitializationResult
-from branespace.app.services.local_access.command_idempotency import CommandIdempotencyCommandError
-from branespace.app.services.local_access.http_agent_runs import (
+from branespace.app.services.agents.runs.core import AgentRunInvocationResult, inspect_agent_run
+from branespace.app.services.agents.runs.core.lifecycle import AgentRunInitializationResult
+from branespace.app.services.governance.local_access.command_idempotency import (
+    CommandIdempotencyCommandError,
+)
+from branespace.app.services.governance.local_access.http_agent_runs import (
     invoke_agent_run_from_local_http,
 )
-from branespace.app.services.local_access.http_agent_runs.commands import result_from_invocation
+from branespace.app.services.governance.local_access.http_agent_runs.commands import (
+    result_from_invocation,
+)
 from branespace.data_layer.sqlite.database.manager import connect_database, database_path
 from branespace.data_layer.sqlite.extensions.runtime.store import read_jobs
 from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
@@ -153,7 +157,7 @@ class LocalHttpAgentRunTests(unittest.TestCase):
             activate_direct_plugins(app_home, source_root)
 
             with patch(
-                "branespace.app.services.local_access.http_agent_runs.commands.reserve_command_idempotency"
+                "branespace.app.services.governance.local_access.http_agent_runs.commands.reserve_command_idempotency"
             ) as reserve:
                 result = invoke_fixture(app_home, source_root, goal=PRIVATE_GOAL)
 
@@ -211,7 +215,7 @@ class LocalHttpAgentRunTests(unittest.TestCase):
             grant_model_authority(app_home, source_root)
 
             with patch(
-                "branespace.app.services.local_access.http_agent_runs.commands."
+                "branespace.app.services.governance.local_access.http_agent_runs.commands."
                 "_invoke_agent_run_from_local_http_with_id",
                 side_effect=RuntimeError("PRIVATE_HOST_FAILURE_DETAIL"),
             ):
@@ -237,7 +241,7 @@ class LocalHttpAgentRunTests(unittest.TestCase):
             grant_model_authority(app_home, source_root)
 
             with patch(
-                "branespace.app.services.agent_runs.core.commands.initialize_agent_run_lifecycle",
+                "branespace.app.services.agents.runs.core.commands.initialize_agent_run_lifecycle",
                 return_value=AgentRunInitializationResult(
                     state="outcome_unknown",
                     reason="bounded unknown",
@@ -265,7 +269,7 @@ class LocalHttpAgentRunTests(unittest.TestCase):
             grant_model_authority(app_home, source_root)
 
             with patch(
-                "branespace.app.services.local_access.http_agent_runs.commands."
+                "branespace.app.services.governance.local_access.http_agent_runs.commands."
                 "complete_command_idempotency",
                 side_effect=CommandIdempotencyCommandError("stale reservation"),
             ):

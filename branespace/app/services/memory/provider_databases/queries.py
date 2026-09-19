@@ -12,21 +12,21 @@ from branespace.app.runtime.plugins.sources import (
     discover_activation_manifest_candidates,
     discover_source_plugins,
 )
-from branespace.app.services.memory.operation_coordination.plans.currentness import (
-    _inspect_memory_provider_runtime_currentness_for_host,
-    _MemoryProviderRuntimeCurrentness,
-)
-from branespace.app.services.plugin_management.lifecycle.queries import (
+from branespace.app.services.extensions.management.lifecycle.queries import (
     activation_statuses_for_home,
     lifecycle_records_for_home,
 )
-from branespace.app.services.plugin_runtime import (
+from branespace.app.services.extensions.runtime import (
     ActivatedPluginManifestDigest,
     MountedPluginRuntime,
     PluginRuntimeLoadResult,
     PluginRuntimeLoadState,
     ProviderContractSidecarResult,
     ProviderHandlerReference,
+)
+from branespace.app.services.memory.operation_coordination.plans.currentness import (
+    _inspect_memory_provider_runtime_currentness_for_host,
+    _MemoryProviderRuntimeCurrentness,
 )
 from branespace.bootstrap.home.paths import resolve_home
 from branespace.data_layer.sqlite.extensions.plugins.migrations import load_plugin_migrations

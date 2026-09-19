@@ -9,12 +9,16 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 from branespace.app.runtime.oauth import resource_http as http
-from branespace.app.services.agent_tools.execution import oauth_context as owner
-from branespace.app.services.agent_tools.execution.operations import (
+from branespace.app.services.agents.tools.execution import oauth_context as owner
+from branespace.app.services.agents.tools.execution.operations import (
     FunctionToolInvocationJournal,
 )
-from branespace.app.services.authorizations.custody import resource as protected_resource_context
-from branespace.app.services.authorizations.lifecycle.readiness import OAuthResourceAuthorization
+from branespace.app.services.governance.authorizations.custody import (
+    resource as protected_resource_context,
+)
+from branespace.app.services.governance.authorizations.lifecycle.readiness import (
+    OAuthResourceAuthorization,
+)
 from branespace.kernel.domain.governance.credential_response_policy import (
     CredentialReflectionBlocked,
 )

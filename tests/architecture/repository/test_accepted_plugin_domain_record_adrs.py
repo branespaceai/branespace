@@ -35,17 +35,17 @@ class AcceptedPluginDomainRecordAdrTests(unittest.TestCase):
             REPOSITORY_ROOT / "branespace/kernel",
             REPOSITORY_ROOT
             / "branespace/plugin_api/contracts/spatial/semantic_record_neighborhood_rank_v1.py",
-            REPOSITORY_ROOT / "branespace/app/services/domain_records",
+            REPOSITORY_ROOT / "branespace/app/services/extensions/domain_records",
             REPOSITORY_ROOT / "branespace/app/server/features/extensions/domain_records",
             REPOSITORY_ROOT / "branespace/data_layer/sqlite/extensions/domain_records",
             REPOSITORY_ROOT / "branespace/surfaces/http/features/extensions/domain_records",
-            REPOSITORY_ROOT / "branespace/app/services/spatial_semantic_record_neighborhoods",
+            REPOSITORY_ROOT / "branespace/app/services/relevance/record_neighborhoods",
             REPOSITORY_ROOT
             / "branespace/app/server/features/spatial_semantic_record_neighborhoods",
             REPOSITORY_ROOT
             / "branespace/surfaces/http/features/relevance/spatial_semantic_record_neighborhoods",
             REPOSITORY_ROOT / "branespace/kernel/domain/extensions/plugin_views.py",
-            REPOSITORY_ROOT / "branespace/app/services/plugin_views",
+            REPOSITORY_ROOT / "branespace/app/services/extensions/views",
             REPOSITORY_ROOT / "branespace/app/server/features/extensions/plugin_views",
             REPOSITORY_ROOT / "branespace/surfaces/http/features/extensions/plugin_views",
             REPOSITORY_ROOT / "shell/web/src/bridge/records/domainRecordClient.ts",

@@ -12,20 +12,20 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-from branespace.app.services.agent_runs.sequential.construction.local_cli.publication import (
+from branespace.app.services.agents.runs.sequential.construction.local_cli.publication import (
     retention as retention_module,
 )
-from branespace.app.services.agent_runs.sequential.construction.local_cli.runtime import (
+from branespace.app.services.agents.runs.sequential.construction.local_cli.runtime import (
     fence as fence_module,
 )
-from branespace.app.services.agent_runs.sequential.construction.local_cli.runtime.fence import (
+from branespace.app.services.agents.runs.sequential.construction.local_cli.runtime.fence import (
     _bind_local_cli_sequential_response_construction_result_destination,
     _open_local_cli_sequential_response_construction_runtime_fence,
     _require_local_cli_sequential_response_construction_process_gates,
     _require_local_cli_sequential_response_construction_runtime_fenced,
     _require_local_cli_sequential_response_construction_runtime_scope,
 )
-from branespace.app.services.agent_runs.sequential.construction.local_cli.runtime.result import (
+from branespace.app.services.agents.runs.sequential.construction.local_cli.runtime.result import (
     _open_local_cli_response_construction_result_handoff,
 )
 from branespace.app.services.computer_executions.custody.gates import (
@@ -35,12 +35,12 @@ from branespace.app.services.computer_executions.custody.primitives import (
     ComputerExecutionProcessGateShutdownResult,
     ComputerExecutionProcessGateShutdownState,
 )
-from branespace.app.services.plugin_runtime.loading.queries import PluginRuntimeLoadingResult
-from branespace.app.services.plugin_runtime.mounted.mount import (
+from branespace.app.services.extensions.runtime.loading.queries import PluginRuntimeLoadingResult
+from branespace.app.services.extensions.runtime.mounted.mount import (
     MountedPluginRuntime,
     mount_plugin_runtime,
 )
-from branespace.app.services.plugin_runtime.mounted.scopes import (
+from branespace.app.services.extensions.runtime.mounted.scopes import (
     PluginRuntimeOperationScope,
     PluginRuntimeOperationScopeRegistry,
 )

@@ -5,7 +5,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from branespace.app.services.plugin_runtime import PluginRuntimeLoadState
+from branespace.app.services.extensions.runtime import PluginRuntimeLoadState
 from branespace.kernel.domain.construction_flows.primitives import (
     CONSTRUCTION_TRANSFORM_CAPABILITY_NAME,
 )

@@ -10,7 +10,7 @@ review_by = 2026-10-31
 
 [[exceptions]]
 rule = "source_file_lines"
-path = "branespace/app/services/local_access/browser_bindings/coordinator.py"
+path = "branespace/app/services/governance/local_access/browser_bindings/coordinator.py"
 ceiling = 1312
 owner = "ADR-162/ADR-164"
 reason = "Keep registration, renewal, proof-gated pairing and inventory, exact Core and supervisor generation witnesses, binding-specific revocation, quotas, challenge consumption, presenter provenance, cleanup, and fail-closed health in one serialized browser-authority coordinator while its versioned contract stabilizes."
@@ -46,14 +46,6 @@ path = "tests/unit/app/services/relevance/test_invocations.py"
 ceiling = 1086
 owner = "ADR-156/ADR-157/ADR-161"
 reason = "Keep relevance query and maintenance invocation routing, authority seals, provider currentness, failure mapping, cancellation, and malformed-result rejection in one service unit matrix pending fixture extraction."
-review_by = 2026-10-31
-
-[[exceptions]]
-rule = "package_direct_children"
-path = "branespace/app/services"
-ceiling = 33
-owner = "ADR-140/ADR-147/ADR-148/ADR-150/ADR-151/ADR-153/ADR-156/ADR-160/ADR-166/ADR-167"
-reason = "Keep spatial neighborhoods, native Agent tools, canonical domain records, record neighborhoods, installed-plugin views, authority-affine relevance coordination, and dedicated external-authorization effect custody as separate transport-neutral application services. Their distinct authority and lifecycle boundaries do not belong in durable sessions, static connection settings, or generic capability services. Generic contextual feedback composition has a separate owner from relevance interpretation. Owner approved the bounded ADR-167 operational-status integration budget on 2026-09-18; no global limit change."
 review_by = 2026-10-31
 
 [[exceptions]]
@@ -154,7 +146,7 @@ review_by = 2026-10-31
 
 [[exceptions]]
 rule = "source_file_lines"
-path = "branespace/app/services/spatial_semantic_neighborhoods/queries.py"
+path = "branespace/app/services/relevance/spatial_neighborhoods/queries.py"
 ceiling = 1175
 owner = "ADR-140"
 reason = "Keep canonical bounded candidate acquisition, authority and runtime fencing, provider invocation and result validation, and projection enrichment together pending a semantics-preserving service extraction."
@@ -162,7 +154,7 @@ review_by = 2026-10-31
 
 [[exceptions]]
 rule = "source_file_lines"
-path = "branespace/app/services/spatial_semantic_neighborhoods/queries_v2.py"
+path = "branespace/app/services/relevance/spatial_neighborhoods/queries_v2.py"
 ceiling = 1702
 owner = "ADR-140/ADR-155"
 reason = "Keep whole-conversation focus-page and candidate-identity validation, exact provider and release fencing, bounded streaming, snapshot cursor custody, ranked page validation, and projection enrichment together while the additive v2 semantic query stabilizes."
@@ -314,7 +306,7 @@ review_by = 2026-10-31
 
 [[exceptions]]
 rule = "source_file_lines"
-path = "branespace/app/services/domain_records/external_authority.py"
+path = "branespace/app/services/extensions/domain_records/external_authority.py"
 ceiling = 1842
 owner = "ADR-154/ADR-158"
 reason = "Keep ADR-154's exact activated-release, settings, connection, secret-presence, scoped-grant, provider-context, cursor-custody, mutation-correlation, tombstone-state, final-currentness, and outcome-unknown checks, plus ADR-158's pre-connection rejection of plugin-local selection, in one auditable fail-closed external-authority router while the first provider implementations stabilize."
@@ -346,7 +338,7 @@ review_by = 2026-10-31
 
 [[exceptions]]
 rule = "source_file_lines"
-path = "branespace/app/services/agent_runs/core/model_authority.py"
+path = "branespace/app/services/agents/runs/core/model_authority.py"
 ceiling = 1091
 owner = "ADR-138/ADR-147/ADR-148"
 reason = "Keep exact model, conversation-history, Memory, image-generation, and Web-search authority derivation and revalidation together so one prepared Agent Run cannot combine incompatible route coordinates."
@@ -371,7 +363,7 @@ review_by = 2026-10-31
 
 [[exceptions]]
 rule = "source_file_lines"
-path = "branespace/app/services/spatial_semantic_record_neighborhoods/queries.py"
+path = "branespace/app/services/relevance/record_neighborhoods/queries.py"
 ceiling = 1147
 owner = "ADR-151/ADR-154"
 reason = "Keep mixed local and remote record snapshot acquisition, authority watermarks, embedding invocation, ranking, host presentation, and final freshness revalidation in one bounded semantic query."
@@ -379,7 +371,7 @@ review_by = 2026-10-31
 
 [[exceptions]]
 rule = "source_file_lines"
-path = "branespace/app/services/spatial_semantic_record_neighborhoods/queries_v2.py"
+path = "branespace/app/services/relevance/record_neighborhoods/queries_v2.py"
 ceiling = 1833
 owner = "ADR-151/ADR-154/ADR-155"
 reason = "Keep whole-conversation record-focus and candidate-identity validation, eligible-provider snapshotting, exact contract and release fencing, bounded candidate streaming, cursor custody, ranked page validation, and presentation enrichment together while the additive v2 record query stabilizes."
@@ -555,7 +547,7 @@ review_by = 2026-10-31
 
 [[exceptions]]
 rule = "source_file_lines"
-path = "branespace/app/services/plugin_runtime/computer/computer_mount_state.py"
+path = "branespace/app/services/extensions/runtime/computer/computer_mount_state.py"
 ceiling = 1054
 owner = "ADR-122/ADR-163"
 reason = "Keep generation-local computer mount custody and the host-private derivation and exact resolution of restart-stable logical selections in one locked state owner while the additive identity boundary stabilizes."
@@ -563,7 +555,7 @@ review_by = 2026-10-31
 
 [[exceptions]]
 rule = "source_file_lines"
-path = "branespace/app/services/plugin_runtime/computer/computer_mounts.py"
+path = "branespace/app/services/extensions/runtime/computer/computer_mounts.py"
 ceiling = 1049
 owner = "ADR-122/ADR-163"
 reason = "Keep mounted computer registration, currentness, inspection, and restart-stable selection resolution in one runtime catalog facade without leaking private provider bindings into profile services."
@@ -571,7 +563,7 @@ review_by = 2026-10-31
 
 [[exceptions]]
 rule = "source_file_lines"
-path = "branespace/app/services/sequential_agent_run_composition_presets/commands.py"
+path = "branespace/app/services/agents/sequential_presets/commands.py"
 ceiling = 1051
 owner = "ADR-135/ADR-163"
 reason = "Keep current v5 Profile creation and replacement, exact v4-to-v5 migration, nonterminal revision fencing, deletion, and default mutation in one transport-neutral event-first command boundary while the family transition stabilizes."

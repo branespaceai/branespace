@@ -10,7 +10,7 @@ from pathlib import Path
 from unittest.mock import patch
 from uuid import uuid4
 
-from branespace.app.services.connections import create_connection, update_connection
+from branespace.app.services.governance.connections import create_connection, update_connection
 from branespace.data_layer.sqlite.database.manager import connect_existing_database, database_path
 from branespace.data_layer.sqlite.governance.connections.recipient_acceptance import (
     RecipientAcceptanceConflict,

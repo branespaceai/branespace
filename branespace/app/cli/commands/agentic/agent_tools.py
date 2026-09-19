@@ -11,12 +11,12 @@ from uuid import uuid4
 from branespace.app.cli.commands.agentic.agent_tool_consents import register_consent_parsers
 from branespace.app.cli.commands.agentic.agent_tool_setup import register_setup_parsers
 from branespace.app.cli.commands.common.administration import plugin_source_roots_from_args
-from branespace.app.services.connections.catalog.sources import (
+from branespace.app.services.extensions.runtime import load_and_mount_plugin_runtime
+from branespace.app.services.governance.connections.catalog.sources import (
     CustomRemoteSourceCommands,
     RemoteSourceInventory,
     custom_remote_source_metadata,
 )
-from branespace.app.services.plugin_runtime import load_and_mount_plugin_runtime
 from branespace.bootstrap.home.paths import resolve_home
 
 

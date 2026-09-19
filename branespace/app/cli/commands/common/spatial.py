@@ -10,7 +10,7 @@ from branespace.app.cli.commands.common.administration import (
     plugin_source_roots_from_args,
 )
 from branespace.app.cli.presenters.rendering_values import format_cli_value, yes_no
-from branespace.app.services.spatial_semantic_neighborhoods import (
+from branespace.app.services.relevance.spatial_neighborhoods import (
     SpatialSemanticNeighborhoodError,
     SpatialSemanticNeighborhoodQuery,
     SpatialSemanticNeighborhoodResult,

@@ -5,10 +5,10 @@ import unittest
 from threading import Thread
 from unittest.mock import patch
 
-from branespace.app.services.agent_runs.sequential.http.construction.handoff import (
+from branespace.app.services.agents.runs.sequential.http.construction.handoff import (
     SequentialHttpResponseConstructionHandoffUnavailable,
 )
-from branespace.app.services.agent_runs.sequential.http.construction.transport_destination import (
+from branespace.app.services.agents.runs.sequential.http.construction.transport_destination import (
     _acknowledge_sequential_http_response_construction_handoff,
     _claim_sequential_http_response_construction_handoff,
     _claim_sequential_http_response_construction_lane_producer,

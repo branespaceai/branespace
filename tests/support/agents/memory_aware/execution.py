@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from branespace.app.services.agent_runs.memory_aware.execution import (
+from branespace.app.services.agents.runs.memory_aware.execution import (
     _prepare_agent_run_memory_aware_execution,
 )
 from branespace.kernel.domain.agents.runs.agent_run_contracts import (

@@ -4,7 +4,7 @@ import tempfile
 from pathlib import Path
 from unittest.mock import patch
 
-from branespace.app.services.spatial_semantic_neighborhoods import (
+from branespace.app.services.relevance.spatial_neighborhoods import (
     SpatialSemanticNeighborhoodEdge,
     SpatialSemanticNeighborhoodNode,
     SpatialSemanticNeighborhoodProvider,

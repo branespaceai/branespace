@@ -4,12 +4,12 @@ from types import SimpleNamespace
 from unittest import TestCase
 from unittest.mock import patch
 
+from branespace.app.services.extensions.runtime.facets.agent_tool_facets import (
+    AgentToolProviderAuthorityDescriptor,
+)
 from branespace.app.services.onboarding.agent_tool_selection import (
     StandardAgentToolSelectionAmbiguous,
     resolve_standard_agent_tool_selections,
-)
-from branespace.app.services.plugin_runtime.facets.agent_tool_facets import (
-    AgentToolProviderAuthorityDescriptor,
 )
 
 MODULE = "branespace.app.services.onboarding.agent_tool_selection"

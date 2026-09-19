@@ -2,7 +2,7 @@
 
 from pathlib import Path
 
-from branespace.app.services.agent_sessions.projections.corpus_revision import (
+from branespace.app.services.agents.sessions.projections.corpus_revision import (
     read_agent_session_corpus_revision,
 )
 from branespace.app.services.relevance.query.coordinator import RelevanceCoordinationLaneState
@@ -15,7 +15,7 @@ from branespace.app.services.relevance.query.preparation import (
     RelevanceIndexingPending,
     RelevancePreparationUnavailable,
 )
-from branespace.app.services.spatial_semantic_neighborhoods.pagination import (
+from branespace.app.services.relevance.spatial_neighborhoods.pagination import (
     SpatialSemanticPageCursorError,
     SpatialSemanticPageCursorExpired,
     SpatialSemanticPageCursorStale,

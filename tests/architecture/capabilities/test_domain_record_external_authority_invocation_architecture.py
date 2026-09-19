@@ -8,24 +8,14 @@ from tools.repository.repository_paths import REPOSITORY_ROOT
 
 _PRELIGHT_PATH = (
     REPOSITORY_ROOT
-    / "branespace"
-    / "app"
-    / "services"
-    / "capabilities"
-    / "invocation_preflights"
-    / "queries.py"
+    / "branespace/app/services/governance/capabilities/invocation_preflights/queries.py"
 )
 _TRACE_PATH = (
     REPOSITORY_ROOT
-    / "branespace"
-    / "app"
-    / "services"
-    / "capabilities"
-    / "invocation_traces"
-    / "commands.py"
+    / "branespace/app/services/governance/capabilities/invocation_traces/commands.py"
 )
 _DEDICATED_ROUTER_PATH = (
-    REPOSITORY_ROOT / "branespace" / "app" / "services" / "domain_records" / "external_authority.py"
+    REPOSITORY_ROOT / "branespace/app/services/extensions/domain_records/external_authority.py"
 )
 _DOMAIN_RECORD_SERVICE_ROOT = _DEDICATED_ROUTER_PATH.parent
 _CAPABILITY_IDENTITIES = (
@@ -88,8 +78,8 @@ class ExternalDomainRecordAuthorityInvocationArchitectureTests(unittest.TestCase
                         self.assertIn(constant, assigned)
 
     def test_generic_surfaces_do_not_import_or_dispatch_the_dedicated_router(self) -> None:
-        generic_root = REPOSITORY_ROOT / "branespace" / "app" / "services" / "capabilities"
-        forbidden_module = "branespace.app.services.domain_records.external_authority"
+        generic_root = REPOSITORY_ROOT / "branespace/app/services/governance/capabilities"
+        forbidden_module = "branespace.app.services.extensions.domain_records.external_authority"
         for path in sorted(generic_root.rglob("*.py")):
             with self.subTest(path=path):
                 modules = tuple(module for module, _names in _imports(_tree(path)))

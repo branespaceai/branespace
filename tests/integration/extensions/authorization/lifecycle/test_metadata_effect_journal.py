@@ -14,11 +14,13 @@ from unittest.mock import patch
 from uuid import uuid4
 
 from branespace.app.runtime.oauth import metadata_http
-from branespace.app.services.authorizations.ceremony import metadata_admission as admission_module
-from branespace.app.services.authorizations.ceremony.metadata_admission import (
+from branespace.app.services.governance.authorizations.ceremony import (
+    metadata_admission as admission_module,
+)
+from branespace.app.services.governance.authorizations.ceremony.metadata_admission import (
     OAuthMetadataEffectAdmission,
 )
-from branespace.app.services.authorizations.custody.metadata import OAuthMetadataCustody
+from branespace.app.services.governance.authorizations.custody.metadata import OAuthMetadataCustody
 from branespace.data_layer.sqlite.database.manager import connect_existing_database
 from branespace.data_layer.sqlite.governance.authorizations.ceremonies import (
     AuthorizationCeremonyConflict,

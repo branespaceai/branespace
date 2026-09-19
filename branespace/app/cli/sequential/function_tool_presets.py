@@ -7,7 +7,7 @@ import json
 import sys
 
 from branespace.app.cli.commands.common.administration import parse_positive_cli_int
-from branespace.app.services.sequential_agent_run_composition_presets.function_tools import (
+from branespace.app.services.agents.sequential_presets.function_tools import (
     FunctionToolPresetConflict,
     FunctionToolPresetError,
     FunctionToolPresetNotFound,

@@ -11,34 +11,34 @@ from datetime import UTC, datetime
 from unittest.mock import patch
 from uuid import uuid4
 
-from branespace.app.services.agent_runs.function_tools.execution.coordinator import (
+from branespace.app.services.agents.runs.function_tools.execution.coordinator import (
     execute_function_tool_cli_launch,
 )
-from branespace.app.services.agent_runs.function_tools.inspection.runs import (
+from branespace.app.services.agents.runs.function_tools.inspection.runs import (
     inspect_function_tool_run,
 )
-from branespace.app.services.agent_runs.function_tools.preparation import owner as owner_module
-from branespace.app.services.agent_runs.function_tools.preparation.initial import (
+from branespace.app.services.agents.runs.function_tools.preparation import owner as owner_module
+from branespace.app.services.agents.runs.function_tools.preparation.initial import (
     prepare_function_tool_initial_consent,
 )
-from branespace.app.services.agent_runs.function_tools.preparation.owner import (
+from branespace.app.services.agents.runs.function_tools.preparation.owner import (
     FunctionToolInitialOwnerOutcomeUnknown,
     FunctionToolInitialOwnerUnavailable,
     FunctionToolInitialWebDecisionRejected,
     prepare_function_tool_cli_initial_run,
     prepare_function_tool_web_initial_run,
 )
-from branespace.app.services.agent_runs.sequential.http.owner import (
+from branespace.app.services.agents.runs.sequential.http.owner import (
     initial_challenge as web_decision,
 )
-from branespace.app.services.agent_runs.sequential.preparation.initial.persistence import (
+from branespace.app.services.agents.runs.sequential.preparation.initial.persistence import (
     read_durable_sequential_run_challenge,
 )
-from branespace.app.services.agent_sessions.context.function_tool_context import (
-    prepare_function_tool_web_turn,
-)
-from branespace.app.services.sequential_agent_run_composition_presets.function_tool_authority import (
+from branespace.app.services.agents.sequential_presets.function_tool_authority import (
     FunctionToolProfileAuthority,
+)
+from branespace.app.services.agents.sessions.context.function_tool_context import (
+    prepare_function_tool_web_turn,
 )
 from branespace.kernel.domain.agents.sequential.admission.sequential_run_challenges import (
     SequentialRunApprovalDecisionValue,
@@ -57,7 +57,7 @@ from tests.integration.agents.runs.sequential.admission import test_http_prepara
 from tests.unit.agents.run_contracts import test_function_tool_initial_challenges as consent_fixture
 
 _PRESENTER = (
-    "branespace.app.services.agent_runs.function_tools.preparation.owner."
+    "branespace.app.services.agents.runs.function_tools.preparation.owner."
     "LocalSequentialRunInitialChallengePresenter.present"
 )
 
@@ -141,7 +141,7 @@ class FunctionToolWebInitialOwnerTests(unittest.TestCase):
         with self.assertRaises(FunctionToolInitialOwnerUnavailable):
             self.owner.decide_web_and_consume(**inputs)
         with patch(
-            "branespace.app.services.agent_runs.function_tools.execution.coordinator.launch_agent_run_sequential_worker"
+            "branespace.app.services.agents.runs.function_tools.execution.coordinator.launch_agent_run_sequential_worker"
         ) as worker:
             with self.assertRaises(RuntimeError):
                 execute_function_tool_cli_launch(result.custody)
@@ -304,7 +304,7 @@ class FunctionToolInitialOwnerTests(unittest.TestCase):
         with (
             patch(_PRESENTER, side_effect=approve_after_expiry),
             patch(
-                "branespace.app.services.agent_runs.sequential.preparation.initial.persistence._transaction_utc_timestamp",
+                "branespace.app.services.agents.runs.sequential.preparation.initial.persistence._transaction_utc_timestamp",
                 side_effect=lambda _connection: clock[0],
             ),
         ):

@@ -258,7 +258,7 @@ class AcceptedAgentToolsAdrTests(unittest.TestCase):
             validate_construction_display({**display, "host_role_revision": "sha256:" + "0" * 64})
 
     def test_remembered_mcp_consent_amendment_closes_record_and_authenticated_scope(self):
-        from branespace.app.services.local_access.web_shell_presenter.tool_operation_proof import (
+        from branespace.app.services.governance.local_access.web_shell_presenter.tool_operation_proof import (
             TOOL_REMEMBERED_PRESENTER_PROOF_SCHEMA_ID,
         )
         from branespace.kernel.domain.tools.agent.authority.remembered_approvals import (
@@ -362,7 +362,7 @@ class AcceptedAgentToolsAdrTests(unittest.TestCase):
             self.assertIn(phrase, text)
 
     def test_static_recipient_review_is_a_distinct_closed_signed_decision(self):
-        from branespace.app.services.local_access.web_shell_presenter.recipient_proof import (
+        from branespace.app.services.governance.local_access.web_shell_presenter.recipient_proof import (
             _FIELDS,
             STATIC_MCP_RECIPIENT_PROOF_SCHEMA_ID,
         )
@@ -413,7 +413,7 @@ class AcceptedAgentToolsAdrTests(unittest.TestCase):
         self.assertIn("static-recipient clarification", (ADR_DIRECTORY / "README.md").read_text())
 
     def test_bearer_guard_and_static_response_commitments_match_the_exact_companion(self):
-        from branespace.app.services.secrets.mcp_bearer_response import (
+        from branespace.app.services.governance.secrets.mcp_bearer_response import (
             MCP_BEARER_ADMISSION_PROTOCOL,
             McpBearerResponseCustody,
         )
@@ -463,7 +463,7 @@ class AcceptedAgentToolsAdrTests(unittest.TestCase):
         self.assertIn("bearer-admission clarification", (ADR_DIRECTORY / "README.md").read_text())
 
     def test_public_tool_presenter_descriptor_matches_the_exact_companion(self):
-        from branespace.app.services.local_access.web_shell_presenter.tool_operation_sessions import (
+        from branespace.app.services.governance.local_access.web_shell_presenter.tool_operation_sessions import (
             TOOL_OPERATION_SESSION_KEY_PROTOCOL,
             TOOL_OPERATION_SESSION_SCHEMA_ID,
         )

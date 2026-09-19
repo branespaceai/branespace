@@ -9,7 +9,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from branespace.app.services.plugin_registry_sources import (
+from branespace.app.services.extensions.registry_sources import (
     DEVELOPMENT_MODE_ENVIRONMENT_VARIABLE,
     DEVELOPMENT_REGISTRY_URL_ENVIRONMENT_VARIABLE,
     PluginRegistryRecommendationConfigurationError,

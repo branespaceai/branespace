@@ -9,9 +9,9 @@ from pathlib import Path
 from typing import Any
 from unittest.mock import patch
 
-import branespace.app.services.agent_runs.core.model_child as model_child
-from branespace.app.services.agent_runs.core.model_child import execute_strict_model_child
-from branespace.app.services.capabilities.invocations.queries import handler_missing_result
+import branespace.app.services.agents.runs.core.model_child as model_child
+import branespace.app.services.governance.capabilities.invocations.queries as invocation_queries
+from branespace.app.services.agents.runs.core.model_child import execute_strict_model_child
 from branespace.app.services.models.inference import (
     invoke_model_inference_with_trace,
     prepare_model_inference_provider_invocation,
@@ -371,7 +371,7 @@ class AgentRunStrictModelChildTests(unittest.TestCase):
             prepared = prepare_child(fixture)
             secret_detail = "secret-bearing-lower-layer-diagnostic"
             poisoned = replace(
-                handler_missing_result(preparation=prepared.preparation),
+                invocation_queries.handler_missing_result(preparation=prepared.preparation),
                 invocation_state="response_invalid",
                 invocation_reason=secret_detail,
                 request_envelope=prepared.request_envelope,
@@ -467,7 +467,7 @@ class AgentRunStrictModelChildTests(unittest.TestCase):
             fixture = strict_leaf_fixture(Path(tmpdir))
             prepared = prepare_child(fixture)
             child_invocation_id = prepared.request_envelope.invocation_id
-            missing = handler_missing_result(
+            missing = invocation_queries.handler_missing_result(
                 preparation=prepared.preparation,
             )
 
@@ -507,7 +507,7 @@ class AgentRunStrictModelChildTests(unittest.TestCase):
                     "output_text_delta",
                     {"text": "real upstream fragment"},
                 )
-                return handler_missing_result(
+                return invocation_queries.handler_missing_result(
                     preparation=prepared_invocation.preparation,
                 )
 
@@ -563,7 +563,7 @@ class AgentRunStrictModelChildTests(unittest.TestCase):
             prepared = prepare_child(fixture)
             child_invocation_id = prepared.request_envelope.invocation_id
             unknown = replace(
-                handler_missing_result(preparation=prepared.preparation),
+                invocation_queries.handler_missing_result(preparation=prepared.preparation),
                 invocation_state="outcome_unknown",
                 invocation_reason="provider outcome is unknown.",
                 request_envelope=prepared.request_envelope,

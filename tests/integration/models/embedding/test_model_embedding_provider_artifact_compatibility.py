@@ -12,6 +12,11 @@ from pathlib import Path
 from branespace.app.runtime.plugins.artifacts import (
     verify_plugin_runtime_artifact_stage,
 )
+from branespace.app.services.extensions.runtime import (
+    ModelEmbeddingProviderRuntimeArtifactFacet,
+    PluginRuntimeLoadingResult,
+    load_plugin_runtime_providers,
+)
 from branespace.app.services.models.embedding import bound_invocations
 from branespace.app.services.models.embedding.bindings import (
     ModelEmbeddingBindingError,
@@ -22,11 +27,6 @@ from branespace.app.services.models.embedding.bindings import (
 from branespace.app.services.models.embedding.provider_artifact_compatibility import (
     ModelEmbeddingProviderArtifactCompatibilityError,
     resolve_compatible_model_embedding_vector_space,
-)
-from branespace.app.services.plugin_runtime import (
-    ModelEmbeddingProviderRuntimeArtifactFacet,
-    PluginRuntimeLoadingResult,
-    load_plugin_runtime_providers,
 )
 from branespace.data_layer.sqlite.database.manager import (
     connect_database,

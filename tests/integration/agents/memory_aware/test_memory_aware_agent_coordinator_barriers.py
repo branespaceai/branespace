@@ -7,18 +7,18 @@ from pathlib import Path
 from unittest.mock import patch
 from uuid import uuid4
 
-from branespace.app.services.agent_runs.core import terminal_values as agent_run_terminal_values
-from branespace.app.services.agent_runs.core import (
+from branespace.app.services.agents.runs.core import terminal_values as agent_run_terminal_values
+from branespace.app.services.agents.runs.core import (
     terminalization as agent_run_terminalization,
 )
-from branespace.app.services.agent_runs.core.model_child import incomplete_attempt
-from branespace.app.services.agent_runs.memory_aware import (
+from branespace.app.services.agents.runs.core.model_child import incomplete_attempt
+from branespace.app.services.agents.runs.memory_aware import (
     coordinator as memory_aware_coordinator,
 )
-from branespace.app.services.agent_runs.memory_aware.bindings import (
+from branespace.app.services.agents.runs.memory_aware.bindings import (
     _AgentRunMemoryAwareOuterInvocationCustody,
 )
-from branespace.app.services.agent_runs.memory_aware.selection import (
+from branespace.app.services.agents.runs.memory_aware.selection import (
     _AgentRunMemorySelectionWriteResult,
 )
 from branespace.app.services.memory.operation_invocations.fanout_types import (

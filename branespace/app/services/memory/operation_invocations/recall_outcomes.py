@@ -7,6 +7,10 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 from uuid import UUID
 
+from branespace.app.services.extensions.runtime import (
+    MountedPluginRuntime,
+    PluginRuntimeOperationScope,
+)
 from branespace.app.services.memory.operation_authority.authority_checks import (
     _inspect_current_memory_recall_authority,
     _MemoryOperationAuthorityInspectionState,
@@ -48,10 +52,6 @@ from branespace.app.services.memory.operation_invocations.recall_context import 
     _same_prepared_recall_participant,
 )
 from branespace.app.services.models.embedding.bound_invocations import _PresealedModelEmbeddingChild
-from branespace.app.services.plugin_runtime import (
-    MountedPluginRuntime,
-    PluginRuntimeOperationScope,
-)
 from branespace.bootstrap.home.paths import resolve_home
 from branespace.kernel.domain.memory.memory_operation_invocations import (
     MEMORY_OPERATION_AUTHORITY_DENIED_REASON,

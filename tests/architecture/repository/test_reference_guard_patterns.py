@@ -535,7 +535,7 @@ class OAuthStorageArchitectureGuardTests(unittest.TestCase):
             ("oauth.py", allowed_imports + "\nappend_event()", True),
             (
                 "oauth.py",
-                "from branespace.app.services.permissions.commands import grant_permission",
+                "from branespace.app.services.governance.permissions.commands import grant_permission",
                 True,
             ),
         )

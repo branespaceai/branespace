@@ -14,11 +14,11 @@ from pydantic import ValidationError
 from branespace.app.server.features.agents.sequential_agent_run_composition_presets import (
     AppSequentialAgentRunCompositionPresetEndpoint,
 )
-from branespace.app.services.plugin_runtime import (
+from branespace.app.services.extensions.runtime import (
     PluginRuntimeLoadingResult,
     mount_plugin_runtime,
 )
-from branespace.app.services.plugin_runtime.computer.computer_mounts import (
+from branespace.app.services.extensions.runtime.computer.computer_mounts import (
     MountedComputerResourceCatalog,
 )
 from branespace.bootstrap.home.paths import ensure_home

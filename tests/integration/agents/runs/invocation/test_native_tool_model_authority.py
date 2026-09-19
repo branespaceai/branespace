@@ -12,30 +12,30 @@ from fastapi.testclient import TestClient
 from branespace.app.server.features.agents.agent_runs.composition import (
     AppAgentRunModelAuthorityEndpoint,
 )
-from branespace.app.services.agent_runs.core import (
+from branespace.app.services.agents.runs.core import (
     AgentRunModelAuthorityRejected,
     grant_agent_run_model_authority,
     inspect_agent_run_model_authority,
     revoke_agent_run_model_authority,
 )
-from branespace.app.services.agent_runs.sequential.callbacks.native.preparation import (
+from branespace.app.services.agents.runs.sequential.callbacks.native.preparation import (
     PreparedSequentialNativeTool,
 )
-from branespace.app.services.agent_runs.sequential.execution.foreground.artifact_handoff import (
+from branespace.app.services.agents.runs.sequential.execution.foreground.artifact_handoff import (
     SequentialGeneratedArtifactHandoff,
 )
-from branespace.app.services.agent_runs.sequential.memory.preparation.child_authority import (
+from branespace.app.services.agents.runs.sequential.memory.preparation.child_authority import (
     PreparedSequentialMemoryChildAuthority,
     PreparedSequentialMemoryChildAuthorityRequirement,
 )
-from branespace.app.services.agent_runs.sequential.preparation.initial.authority_selection import (
+from branespace.app.services.agents.runs.sequential.preparation.initial.authority_selection import (
     PreparedSequentialAgentRunAuthoritySelection,
     SequentialAgentRunAuthoritySelectionUnavailable,
 )
-from branespace.app.services.agent_sessions.runtime.sequential_runtime import (
+from branespace.app.services.agents.sessions.runtime.sequential_runtime import (
     ProductionAgentSessionSequentialRunner,
 )
-from branespace.app.services.plugin_runtime import MountedPluginRuntime
+from branespace.app.services.extensions.runtime import MountedPluginRuntime
 from branespace.data_layer.sqlite.database.manager import (
     connect_database,
     database_path,
@@ -138,17 +138,17 @@ class NativeToolModelAuthorityTests(unittest.TestCase):
             loading_result = object()
             with (
                 patch(
-                    "branespace.app.services.agent_runs.core.model_authority."
+                    "branespace.app.services.agents.runs.core.model_authority."
                     "prepare_sequential_agent_run_authority_selection",
                     return_value=_prepared_selection(),
                 ),
                 patch(
-                    "branespace.app.services.agent_runs.core.model_authority."
+                    "branespace.app.services.agents.runs.core.model_authority."
                     "prepare_agent_run_surface_binding",
                     return_value=companion,
                 ),
                 patch(
-                    "branespace.app.services.agent_runs.core.model_authority."
+                    "branespace.app.services.agents.runs.core.model_authority."
                     "current_runtime_loading_result",
                     return_value=loading_result,
                 ),
@@ -178,12 +178,12 @@ class NativeToolModelAuthorityTests(unittest.TestCase):
             )
             with (
                 patch(
-                    "branespace.app.services.agent_sessions.runtime.sequential_runtime."
+                    "branespace.app.services.agents.sessions.runtime.sequential_runtime."
                     "prepare_agent_run_surface_binding",
                     return_value=companion,
                 ) as prepare_companion,
                 patch(
-                    "branespace.app.services.agent_runs.core.model_authority."
+                    "branespace.app.services.agents.runs.core.model_authority."
                     "revalidate_prepared_agent_run_binding",
                     return_value=companion,
                 ),
@@ -258,17 +258,17 @@ class NativeToolModelAuthorityTests(unittest.TestCase):
             runtime = object.__new__(MountedPluginRuntime)
             with (
                 patch(
-                    "branespace.app.services.agent_runs.core.model_authority."
+                    "branespace.app.services.agents.runs.core.model_authority."
                     "prepare_sequential_agent_run_authority_selection",
                     return_value=prepared,
                 ),
                 patch(
-                    "branespace.app.services.agent_runs.core.model_authority."
+                    "branespace.app.services.agents.runs.core.model_authority."
                     "prepare_agent_run_surface_binding",
                     return_value=_prepared_companion(),
                 ),
                 patch(
-                    "branespace.app.services.agent_runs.core.model_authority."
+                    "branespace.app.services.agents.runs.core.model_authority."
                     "current_runtime_loading_result",
                     return_value=object(),
                 ),
@@ -324,17 +324,17 @@ class NativeToolModelAuthorityTests(unittest.TestCase):
             )
             with (
                 patch(
-                    "branespace.app.services.agent_runs.core.model_authority."
+                    "branespace.app.services.agents.runs.core.model_authority."
                     "prepare_sequential_agent_run_authority_selection",
                     return_value=prepared,
                 ),
                 patch(
-                    "branespace.app.services.agent_runs.core.model_authority."
+                    "branespace.app.services.agents.runs.core.model_authority."
                     "prepare_agent_run_surface_binding",
                     return_value=_prepared_companion(),
                 ),
                 patch(
-                    "branespace.app.services.agent_runs.core.model_authority."
+                    "branespace.app.services.agents.runs.core.model_authority."
                     "current_runtime_loading_result",
                     return_value=object(),
                 ),
@@ -382,17 +382,17 @@ class NativeToolModelAuthorityTests(unittest.TestCase):
             runtime = object.__new__(MountedPluginRuntime)
             with (
                 patch(
-                    "branespace.app.services.agent_runs.core.model_authority."
+                    "branespace.app.services.agents.runs.core.model_authority."
                     "prepare_sequential_agent_run_authority_selection",
                     return_value=_prepared_selection(),
                 ),
                 patch(
-                    "branespace.app.services.agent_runs.core.model_authority."
+                    "branespace.app.services.agents.runs.core.model_authority."
                     "prepare_agent_run_surface_binding",
                     return_value=_prepared_companion(),
                 ),
                 patch(
-                    "branespace.app.services.agent_runs.core.model_authority."
+                    "branespace.app.services.agents.runs.core.model_authority."
                     "current_runtime_loading_result",
                     return_value=object(),
                 ),
@@ -414,17 +414,17 @@ class NativeToolModelAuthorityTests(unittest.TestCase):
             runtime = object.__new__(MountedPluginRuntime)
             with (
                 patch(
-                    "branespace.app.services.agent_runs.core.model_authority."
+                    "branespace.app.services.agents.runs.core.model_authority."
                     "prepare_sequential_agent_run_authority_selection",
                     side_effect=SequentialAgentRunAuthoritySelectionUnavailable("unavailable"),
                 ),
                 patch(
-                    "branespace.app.services.agent_runs.core.model_authority."
+                    "branespace.app.services.agents.runs.core.model_authority."
                     "prepare_agent_run_surface_binding",
                     return_value=_prepared_companion(),
                 ),
                 patch(
-                    "branespace.app.services.agent_runs.core.model_authority."
+                    "branespace.app.services.agents.runs.core.model_authority."
                     "current_runtime_loading_result",
                     return_value=object(),
                 ),
@@ -436,17 +436,17 @@ class NativeToolModelAuthorityTests(unittest.TestCase):
             drifted["expected_model_provider_plugin_id"] = "ai.fixture.replaced"
             with (
                 patch(
-                    "branespace.app.services.agent_runs.core.model_authority."
+                    "branespace.app.services.agents.runs.core.model_authority."
                     "prepare_sequential_agent_run_authority_selection",
                     return_value=_prepared_selection(),
                 ),
                 patch(
-                    "branespace.app.services.agent_runs.core.model_authority."
+                    "branespace.app.services.agents.runs.core.model_authority."
                     "prepare_agent_run_surface_binding",
                     return_value=_prepared_companion(),
                 ),
                 patch(
-                    "branespace.app.services.agent_runs.core.model_authority."
+                    "branespace.app.services.agents.runs.core.model_authority."
                     "current_runtime_loading_result",
                     return_value=object(),
                 ),
@@ -456,17 +456,17 @@ class NativeToolModelAuthorityTests(unittest.TestCase):
 
             with (
                 patch(
-                    "branespace.app.services.agent_runs.core.model_authority."
+                    "branespace.app.services.agents.runs.core.model_authority."
                     "prepare_sequential_agent_run_authority_selection",
                     return_value=_prepared_selection(),
                 ),
                 patch(
-                    "branespace.app.services.agent_runs.core.model_authority."
+                    "branespace.app.services.agents.runs.core.model_authority."
                     "prepare_agent_run_surface_binding",
                     return_value=_prepared_companion(agent_provider_id=AGENT_PROVIDER_ID),
                 ),
                 patch(
-                    "branespace.app.services.agent_runs.core.model_authority."
+                    "branespace.app.services.agents.runs.core.model_authority."
                     "current_runtime_loading_result",
                     return_value=object(),
                 ),

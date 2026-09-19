@@ -5,9 +5,11 @@ import unittest
 from contextlib import closing
 from pathlib import Path
 
-from branespace.app.services.permissions import inspect_system_permission_gate_promptability
-from branespace.app.services.permissions.commands import grant_permission
-from branespace.app.services.permissions.recovery_commands import (
+from branespace.app.services.governance.permissions import (
+    inspect_system_permission_gate_promptability,
+)
+from branespace.app.services.governance.permissions.commands import grant_permission
+from branespace.app.services.governance.permissions.recovery_commands import (
     PermissionRecoveryCommandError,
     recover_system_permission_gate_prompt,
     recover_system_permission_gate_prompt_from_local_http,

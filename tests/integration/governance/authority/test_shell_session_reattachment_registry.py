@@ -5,12 +5,12 @@ import hmac
 import unittest
 from datetime import UTC, datetime
 
-from branespace.app.services.local_access.shell_session_reattachment import (
+from branespace.app.services.governance.local_access.shell_session_reattachment import (
     InMemoryShellSessionReattachmentRegistry,
     ShellSessionReattachmentProof,
     ShellSessionReattachmentUnavailableError,
 )
-from branespace.app.services.local_access.web_shell_presenter import (
+from branespace.app.services.governance.local_access.web_shell_presenter import (
     InMemoryWebShellPresenterRegistry,
     WebShellPresenterBootstrap,
 )

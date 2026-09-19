@@ -13,15 +13,15 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from branespace.app.services.connections import update_connection
-from branespace.app.services.connections.catalog import authority as authority_module
-from branespace.app.services.connections.catalog import client_options as options_module
-from branespace.app.services.plugin_management.lifecycle.commands import disable_plugin
-from branespace.app.services.plugin_runtime import load_plugin_runtime_providers
-from branespace.app.services.plugin_runtime.loading import runtime_loading
-from branespace.app.services.plugin_runtime.loading.health import (
+from branespace.app.services.extensions.management.lifecycle.commands import disable_plugin
+from branespace.app.services.extensions.runtime import load_plugin_runtime_providers
+from branespace.app.services.extensions.runtime.loading import runtime_loading
+from branespace.app.services.extensions.runtime.loading.health import (
     runtime_admission_unavailable_reason,
 )
+from branespace.app.services.governance.connections import update_connection
+from branespace.app.services.governance.connections.catalog import authority as authority_module
+from branespace.app.services.governance.connections.catalog import client_options as options_module
 from branespace.kernel.domain.extensions.plugins import PluginManifest
 from branespace.kernel.domain.tools.agent.declarations.facets import (
     AgentToolRemoteEndpointProjection,

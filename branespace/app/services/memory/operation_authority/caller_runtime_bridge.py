@@ -4,14 +4,14 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from branespace.app.services.extensions.runtime import (
+    ActivatedPluginManifestDigest,
+    MountedPluginRuntime,
+)
 from branespace.app.services.memory.operation_authority.caller_evidence import (
     _ProfileScopedCallerEvidence,
     _require_evidence_outer,
     _unavailable,
-)
-from branespace.app.services.plugin_runtime import (
-    ActivatedPluginManifestDigest,
-    MountedPluginRuntime,
 )
 
 __all__: tuple[str, ...] = ()

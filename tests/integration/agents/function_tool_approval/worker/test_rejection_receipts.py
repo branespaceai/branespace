@@ -9,7 +9,9 @@ from unittest.mock import patch
 from uuid import uuid4
 
 from branespace.app.runtime.agent_worker.session import AgentRunSequentialWorkerUnavailableError
-from branespace.app.services.connections.network.policy import RemoteNetworkPolicyUnavailable
+from branespace.app.services.governance.connections.network.policy import (
+    RemoteNetworkPolicyUnavailable,
+)
 from branespace.data_layer.sqlite.agents.delegations.tool_invocations import (
     ToolInvocationPersistenceError,
 )

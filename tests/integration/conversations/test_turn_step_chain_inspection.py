@@ -5,13 +5,13 @@ import unittest
 from contextlib import closing
 from pathlib import Path
 
-from branespace.app.services.conversations import (
+from branespace.app.services.agents.conversations import (
     append_capability_result_message,
     create_text_message,
     inspect_turn_step_chain,
     record_model_capability_request_causality,
 )
-from branespace.app.services.conversations.contracts.identities import (
+from branespace.app.services.agents.conversations.contracts.identities import (
     CORE_MESSAGE_GENERATED_BY_CAPABILITY_INVOCATION_RELATION_TYPE,
 )
 from branespace.data_layer.sqlite.database.manager import connect_database, database_path

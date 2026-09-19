@@ -17,7 +17,12 @@ class ArchitectureBoundaryTests(unittest.TestCase):
     def test_memory_active_generation_pin_resolver_reference_has_one_exact_coordinator(
         self,
     ) -> None:
-        allowed_prefix = ("app", "services", "plugin_runtime")
+        allowed_prefix = (
+            "app",
+            "services",
+            "extensions",
+            "runtime",
+        )
         allowed_paths = {
             Path("app/services/memory/operation_coordination/active_generation/admission.py"),
             Path(
@@ -36,7 +41,10 @@ class ArchitectureBoundaryTests(unittest.TestCase):
 
         for path in python_source_files():
             relative_path = path.relative_to(PACKAGE_ROOT)
-            if relative_path.parts[:3] == allowed_prefix or relative_path in allowed_paths:
+            if (
+                relative_path.parts[: len(allowed_prefix)] == allowed_prefix
+                or relative_path in allowed_paths
+            ):
                 continue
             offenders.extend(
                 text_symbol_references(

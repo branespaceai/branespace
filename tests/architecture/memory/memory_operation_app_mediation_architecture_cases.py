@@ -24,7 +24,7 @@ class _MemoryOperationAppMediationArchitectureCases:
         source = MEMORY_OPERATION_AUTHORITY_COMMANDS_PATH.read_text(encoding="utf-8")
         tree = ast.parse(source)
         forbidden_import_prefixes = (
-            "branespace.app.services.capabilities.invocations",
+            "branespace.app.services.governance.capabilities.invocations",
             "branespace.app.services.memory.provider_databases",
             "branespace.app.services.models.embedding.commands",
             "branespace.app.services.models.inference.commands",
@@ -104,7 +104,7 @@ class _MemoryOperationAppMediationArchitectureCases:
                 )
 
         forbidden_import_prefixes = (
-            "branespace.app.services.capabilities.invocations",
+            "branespace.app.services.governance.capabilities.invocations",
             "branespace.app.services.memory.operation_authority.authority_commands",
             "branespace.app.services.memory.provider_databases",
             "branespace.app.services.models.embedding",
@@ -222,12 +222,12 @@ class _MemoryOperationAppMediationArchitectureCases:
             )
 
         forbidden_import_prefixes = (
-            "branespace.app.services.capabilities.invocations",
+            "branespace.app.services.governance.capabilities.invocations",
             "branespace.app.services.memory.operation_authority.authority_commands",
             "branespace.app.services.memory.provider_databases",
             "branespace.app.services.models.embedding",
             "branespace.app.services.models.inference",
-            "branespace.app.services.plugin_runtime",
+            "branespace.app.services.extensions.runtime",
             "branespace.kernel.services.secrets",
         )
         forbidden_calls = frozenset(
@@ -519,8 +519,8 @@ class _MemoryOperationAppMediationArchitectureCases:
         forbidden_import_prefixes = (
             "branespace.app.cli",
             "branespace.app.server",
-            "branespace.app.services.capabilities.invocations",
-            "branespace.app.services.runtime_connection_context",
+            "branespace.app.services.governance.capabilities.invocations",
+            "branespace.app.services.governance.connection_context",
             "branespace.data_layer",
             "branespace.surfaces",
             "fastapi",

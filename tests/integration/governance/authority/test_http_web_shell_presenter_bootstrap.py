@@ -19,7 +19,7 @@ from branespace.app.server.application.main import (
     create_server_app,
     shell_authority_handoff_launch_url,
 )
-from branespace.app.services.local_access.http_command_authority import (
+from branespace.app.services.governance.local_access.http_command_authority import (
     LocalHttpCommandAuthorityVerifier,
 )
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes

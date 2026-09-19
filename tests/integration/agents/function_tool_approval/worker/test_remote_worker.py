@@ -24,26 +24,30 @@ from branespace.app.runtime.agent_worker.session import (
     AgentRunSequentialWorkerUnavailableError,
     launch_agent_run_sequential_worker,
 )
-from branespace.app.services.agent_runs.function_tools.execution.callbacks import (
+from branespace.app.services.agents.runs.function_tools.execution.callbacks import (
     FunctionToolWorkerCallbacks,
     FunctionToolWorkerCallbackUnavailable,
 )
-from branespace.app.services.agent_runs.sequential.execution.host.session_values import (
+from branespace.app.services.agents.runs.sequential.execution.host.session_values import (
     _resolved_model_layout,
 )
-from branespace.app.services.agent_tools.authority.operation_approval import (
+from branespace.app.services.agents.tools.authority.operation_approval import (
     FunctionToolOperationApprovals,
 )
-from branespace.app.services.agent_tools.execution.operations import (
+from branespace.app.services.agents.tools.execution.operations import (
     FunctionToolInvocationJournal,
 )
-from branespace.app.services.connections.execution.tools import RemoteFunctionToolExecutor
-from branespace.app.services.connections.network.policy import RemoteNetworkPolicyUnavailable
-from branespace.app.services.local_access.web_shell_presenter import (
+from branespace.app.services.governance.connections.execution.tools import (
+    RemoteFunctionToolExecutor,
+)
+from branespace.app.services.governance.connections.network.policy import (
+    RemoteNetworkPolicyUnavailable,
+)
+from branespace.app.services.governance.local_access.web_shell_presenter import (
     InMemoryWebShellPresenterRegistry,
     WebShellPresenterBootstrap,
 )
-from branespace.app.services.local_access.web_shell_presenter.tool_operation_delivery import (
+from branespace.app.services.governance.local_access.web_shell_presenter.tool_operation_delivery import (
     FunctionToolOperationPresenter,
 )
 from branespace.kernel.domain.extensions.runtime import JobState, MoveState, RunState

@@ -10,7 +10,7 @@ from tempfile import TemporaryDirectory
 from threading import Barrier
 from unittest.mock import patch
 
-from branespace.app.services.plugin_runtime import (
+from branespace.app.services.extensions.runtime import (
     APP_LIFECYCLE_READY_SIGNAL,
     ONBOARDING_RUNTIME_PLUGIN_IDS,
     ActivatedPluginManifestDigest,
@@ -26,7 +26,7 @@ from branespace.app.services.plugin_runtime import (
     load_ephemeral_onboarding_runtime,
     mount_plugin_runtime,
 )
-from branespace.app.services.plugin_runtime.facets.agent_tool_facets import (
+from branespace.app.services.extensions.runtime.facets.agent_tool_facets import (
     AgentToolProviderAuthorityDescriptor,
     AgentToolProviderOptionsResolverReference,
 )
@@ -43,7 +43,7 @@ from branespace.kernel.services.capabilities.registry import (
     ActivePluginDescriptor,
 )
 
-EXPANSION = "branespace.app.services.plugin_runtime.mounted.onboarding_expansion"
+EXPANSION = "branespace.app.services.extensions.runtime.mounted.onboarding_expansion"
 OPENAI_PLUGIN_ID = "ai.branespace.provider.openai"
 AGENT_PLUGIN_ID = "ai.branespace.core.agentic_engine"
 INDEPENDENT_TOOL_PLUGIN_ID = "ai.branespace.search.fixture"

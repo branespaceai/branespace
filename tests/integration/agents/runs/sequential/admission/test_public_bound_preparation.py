@@ -7,25 +7,25 @@ from contextlib import closing, nullcontext
 from pathlib import Path
 from unittest.mock import patch
 
-import branespace.app.services.agent_runs.sequential.callbacks.model.facts as model_facts
-import branespace.app.services.agent_runs.sequential.execution.foreground.execution as foreground
-import branespace.app.services.agent_runs.sequential.memory.execution.callback_adr121 as memory_recall
-import branespace.app.services.agent_runs.sequential.memory.execution.observation_adapter as memory_observe
-import branespace.app.services.agent_runs.sequential.memory.preparation.bound_preparation as memory_bound_preparation
+import branespace.app.services.agents.runs.sequential.callbacks.model.facts as model_facts
+import branespace.app.services.agents.runs.sequential.execution.foreground.execution as foreground
+import branespace.app.services.agents.runs.sequential.memory.execution.callback_adr121 as memory_recall
+import branespace.app.services.agents.runs.sequential.memory.execution.observation_adapter as memory_observe
+import branespace.app.services.agents.runs.sequential.memory.preparation.bound_preparation as memory_bound_preparation
 import branespace.app.services.memory.operation_invocations.observe_context as observe_context
-from branespace.app.services.agent_runs.sequential.execution.foreground.execution import (
+from branespace.app.services.agents.runs.sequential.execution.foreground.execution import (
     create_sequential_agent_run_live_cancellation,
     invoke_prepared_memory_bound_local_cli_sequential_run,
     invoke_prepared_memory_disabled_local_cli_sequential_run,
 )
-from branespace.app.services.agent_runs.sequential.execution.host.session import (
+from branespace.app.services.agents.runs.sequential.execution.host.session import (
     SequentialAgentWorkerHostSession,
 )
-from branespace.app.services.agent_runs.sequential.preparation.initial.challenge import (
+from branespace.app.services.agents.runs.sequential.preparation.initial.challenge import (
     SequentialRunInitialChallengePreparationState,
     SequentialRunInitialChallengeState,
 )
-from branespace.app.services.agent_runs.sequential.preparation.initial.preparation import (
+from branespace.app.services.agents.runs.sequential.preparation.initial.preparation import (
     present_and_initialize_memory_bound_local_cli_sequential_run,
     present_and_initialize_memory_disabled_local_cli_sequential_run,
 )
@@ -134,7 +134,7 @@ class SequentialAgentPublicBoundPreparationTests(unittest.TestCase):
                         connect_existing_database(database_path(fixture.app_home))
                     ) as connection,
                     patch(
-                        "branespace.app.services.agent_runs.sequential.preparation.initial.presenter.open_local_computer_execution_controlling_terminal",
+                        "branespace.app.services.agents.runs.sequential.preparation.initial.presenter.open_local_computer_execution_controlling_terminal",
                         return_value=_BoundDecisionTerminal(approved=True),
                     ),
                     patch.object(
@@ -158,7 +158,7 @@ class SequentialAgentPublicBoundPreparationTests(unittest.TestCase):
                         wraps=exact_retention,
                     ) as invoke_retention,
                     patch(
-                        "branespace.app.services.capabilities.invocations.queries."
+                        "branespace.app.services.governance.capabilities.invocations.queries."
                         "default_secret_vault_registry",
                     ) as default_vault,
                     patch.object(gates, "begin_shutdown", wraps=gates.begin_shutdown) as begin,
@@ -257,7 +257,7 @@ class SequentialAgentPublicBoundPreparationTests(unittest.TestCase):
                 present_and_initialize_memory_disabled_local_cli_sequential_run(prepared=prepared)
 
             with patch(
-                "branespace.app.services.agent_runs.sequential.preparation.initial.presenter.open_local_computer_execution_controlling_terminal",
+                "branespace.app.services.agents.runs.sequential.preparation.initial.presenter.open_local_computer_execution_controlling_terminal",
                 return_value=_BoundDecisionTerminal(approved=True),
             ):
                 initialized = present_and_initialize_memory_bound_local_cli_sequential_run(
@@ -303,7 +303,7 @@ class SequentialAgentPublicBoundPreparationTests(unittest.TestCase):
                         connect_existing_database(database_path(fixture.app_home))
                     ) as connection,
                     patch(
-                        "branespace.app.services.agent_runs.sequential.preparation.initial.presenter.open_local_computer_execution_controlling_terminal"
+                        "branespace.app.services.agents.runs.sequential.preparation.initial.presenter.open_local_computer_execution_controlling_terminal"
                     ) as presenter,
                     self.assertRaises(TypeError),
                 ):
@@ -318,7 +318,7 @@ class SequentialAgentPublicBoundPreparationTests(unittest.TestCase):
                     "disabled",
                 )
                 with patch(
-                    "branespace.app.services.agent_runs.sequential.preparation.initial.presenter.LocalSequentialRunInitialChallengePresenter.present",
+                    "branespace.app.services.agents.runs.sequential.preparation.initial.presenter.LocalSequentialRunInitialChallengePresenter.present",
                     return_value=False,
                 ):
                     denied = present_and_initialize_memory_disabled_local_cli_sequential_run(
@@ -392,7 +392,7 @@ class SequentialAgentPublicBoundPreparationTests(unittest.TestCase):
                         connect_existing_database(database_path(fixture.app_home))
                     ) as connection,
                     patch(
-                        "branespace.app.services.agent_runs.sequential.preparation.initial.presenter.LocalSequentialRunInitialChallengePresenter.present",
+                        "branespace.app.services.agents.runs.sequential.preparation.initial.presenter.LocalSequentialRunInitialChallengePresenter.present",
                         return_value=True,
                     ),
                     patch.object(
@@ -464,7 +464,7 @@ class SequentialAgentPublicBoundPreparationTests(unittest.TestCase):
                         connect_existing_database(database_path(fixture.app_home))
                     ) as connection,
                     patch(
-                        "branespace.app.services.agent_runs.sequential.preparation.initial.presenter.LocalSequentialRunInitialChallengePresenter.present",
+                        "branespace.app.services.agents.runs.sequential.preparation.initial.presenter.LocalSequentialRunInitialChallengePresenter.present",
                         deny_after_cancel,
                     ),
                 ):
@@ -543,7 +543,7 @@ class SequentialAgentPublicBoundPreparationTests(unittest.TestCase):
                         connect_existing_database(database_path(fixture.app_home))
                     ) as connection,
                     patch(
-                        "branespace.app.services.agent_runs.sequential.preparation.initial.presenter.LocalSequentialRunInitialChallengePresenter.present",
+                        "branespace.app.services.agents.runs.sequential.preparation.initial.presenter.LocalSequentialRunInitialChallengePresenter.present",
                         return_value=True,
                     ),
                     patch.object(
@@ -617,7 +617,7 @@ class SequentialAgentPublicBoundPreparationTests(unittest.TestCase):
 
                 initializer_patch = (
                     patch(
-                        "branespace.app.services.agent_runs.sequential.preparation.initial.challenge._consume_approved_challenge_and_initialize_sequential_agent_session",
+                        "branespace.app.services.agents.runs.sequential.preparation.initial.challenge._consume_approved_challenge_and_initialize_sequential_agent_session",
                         side_effect=RuntimeError("consume-window-failure"),
                     )
                     if failure_kind == "consume"
@@ -629,7 +629,7 @@ class SequentialAgentPublicBoundPreparationTests(unittest.TestCase):
                             connect_existing_database(database_path(fixture.app_home))
                         ) as connection,
                         patch(
-                            "branespace.app.services.agent_runs.sequential.preparation.initial.presenter.LocalSequentialRunInitialChallengePresenter.present",
+                            "branespace.app.services.agents.runs.sequential.preparation.initial.presenter.LocalSequentialRunInitialChallengePresenter.present",
                             return_value=True,
                         ),
                         initializer_patch,
@@ -700,7 +700,7 @@ class SequentialAgentPublicBoundPreparationTests(unittest.TestCase):
                         connect_existing_database(database_path(fixture.app_home))
                     ) as connection,
                     patch(
-                        "branespace.app.services.agent_runs.sequential.preparation.initial.presenter.open_local_computer_execution_controlling_terminal",
+                        "branespace.app.services.agents.runs.sequential.preparation.initial.presenter.open_local_computer_execution_controlling_terminal",
                         return_value=terminal,
                     ),
                     self.assertRaises(KeyboardInterrupt),
@@ -835,7 +835,7 @@ class SequentialAgentPublicBoundPreparationTests(unittest.TestCase):
             memory_owner.revoke()
 
             with patch(
-                "branespace.app.services.agent_runs.sequential.preparation.initial.presenter.open_local_computer_execution_controlling_terminal",
+                "branespace.app.services.agents.runs.sequential.preparation.initial.presenter.open_local_computer_execution_controlling_terminal",
                 return_value=_BoundDecisionTerminal(approved=True),
             ):
                 denied = present_and_initialize_memory_bound_local_cli_sequential_run(

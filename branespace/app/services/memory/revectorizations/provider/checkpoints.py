@@ -5,14 +5,14 @@ from contextlib import closing
 from datetime import UTC, datetime
 from pathlib import Path
 
+from branespace.app.services.extensions.management.settings.commands import (
+    _settings_schema_activation_resolver,
+)
+from branespace.app.services.extensions.runtime import MountedPluginRuntime
 from branespace.app.services.models.embedding.bindings import (
     ModelEmbeddingOperationBindingContext,
     resolve_model_embedding_operation_binding,
 )
-from branespace.app.services.plugin_management.settings.commands import (
-    _settings_schema_activation_resolver,
-)
-from branespace.app.services.plugin_runtime import MountedPluginRuntime
 from branespace.bootstrap.home.paths import resolve_home
 from branespace.data_layer.sqlite.database.manager import (
     connect_existing_database,

@@ -6,7 +6,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from branespace.app.services.capabilities.invocation_traces import (
+from branespace.app.services.governance.capabilities.invocation_traces import (
     TRACE_FAILED_REASON,
     TRACE_FAILED_STATE,
     TRACE_RECORDED_REASON,
@@ -18,7 +18,7 @@ from branespace.app.services.capabilities.invocation_traces import (
     list_capability_invocation_traces,
     trace_capability_provider_invocation_result,
 )
-from branespace.app.services.capabilities.invocations.dtos import (
+from branespace.app.services.governance.capabilities.invocations.dtos import (
     CapabilityProviderInvocationResult,
 )
 from branespace.bootstrap.home.paths import ensure_home
@@ -123,7 +123,9 @@ class CapabilityInvocationTraceCommandTests(unittest.TestCase):
     def test_trace_existing_invocation_result_records_trace_without_reinvoking_provider(
         self,
     ) -> None:
-        from branespace.app.services.capabilities.invocations import invoke_capability_provider
+        from branespace.app.services.governance.capabilities.invocations import (
+            invoke_capability_provider,
+        )
         from tests.support.capabilities.admission import (
             CALLER_PLUGIN_ID,
             CAPABILITY_NAME,
@@ -145,7 +147,7 @@ class CapabilityInvocationTraceCommandTests(unittest.TestCase):
             before_event_count = len(event_types(app_home))
 
             with patch(
-                "branespace.app.services.capabilities.invocation_traces.commands."
+                "branespace.app.services.governance.capabilities.invocation_traces.commands."
                 "invoke_capability_provider",
             ) as invoke_provider:
                 traced = trace_capability_provider_invocation_result(invocation_result)
@@ -496,12 +498,12 @@ class CapabilityInvocationTraceCommandTests(unittest.TestCase):
 
             with (
                 patch(
-                    "branespace.app.services.capabilities.invocation_traces.commands."
+                    "branespace.app.services.governance.capabilities.invocation_traces.commands."
                     "invoke_capability_provider",
                     side_effect=fake_invoke_capability_provider,
                 ),
                 patch(
-                    "branespace.app.services.capabilities.invocation_traces.commands."
+                    "branespace.app.services.governance.capabilities.invocation_traces.commands."
                     "SQLiteEventStore",
                 ) as store_class,
             ):

@@ -6,11 +6,11 @@ from contextlib import closing
 from dataclasses import dataclass
 from pathlib import Path
 
-from branespace.app.services.agent_runs.memory_aware.bindings import (
+from branespace.app.services.agents.runs.memory_aware.bindings import (
     _AgentRunMemoryAwareOuterPrebinding,
     _prepare_agent_run_memory_aware_outer_prebinding,
 )
-from branespace.app.services.plugin_runtime import (
+from branespace.app.services.extensions.runtime import (
     MountedPluginRuntime,
     PluginRuntimeLoadingResult,
     load_plugin_runtime_providers,

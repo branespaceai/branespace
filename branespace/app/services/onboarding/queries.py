@@ -5,33 +5,33 @@ from collections.abc import Callable, Iterable
 from pathlib import Path
 from typing import Literal
 
-from branespace.app.services.agent_run_composition_presets import (
+from branespace.app.services.agents.composition_presets import (
     AgentRunCompositionPresetQueryError,
     AgentRunCompositionPresetResult,
     get_agent_run_composition_preset,
     list_agent_run_composition_presets,
 )
-from branespace.app.services.connections import (
+from branespace.app.services.agents.sequential_presets import (
+    SequentialAgentRunCompositionPresetQueryError,
+    list_sequential_agent_run_composition_presets,
+)
+from branespace.app.services.extensions.management.lifecycle import PluginListEntry, list_plugins
+from branespace.app.services.extensions.management.settings import (
+    PluginSettingsQueryError,
+)
+from branespace.app.services.extensions.management.settings.commands import (
+    PluginSettingsContractResolutionError,
+)
+from branespace.app.services.governance.connections import (
     ConnectionQueryError,
     list_connections,
     resolve_global_default_connection,
 )
-from branespace.app.services.model_embedding_target_presets import (
+from branespace.app.services.models.embedding_presets import (
     ModelEmbeddingTargetPresetQueryError,
     ModelEmbeddingTargetPresetResult,
     get_model_embedding_target_preset,
     list_model_embedding_target_presets,
-)
-from branespace.app.services.plugin_management.lifecycle import PluginListEntry, list_plugins
-from branespace.app.services.plugin_management.settings import (
-    PluginSettingsQueryError,
-)
-from branespace.app.services.plugin_management.settings.commands import (
-    PluginSettingsContractResolutionError,
-)
-from branespace.app.services.sequential_agent_run_composition_presets import (
-    SequentialAgentRunCompositionPresetQueryError,
-    list_sequential_agent_run_composition_presets,
 )
 
 from .dtos import (

@@ -5,6 +5,9 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
 
+from branespace.app.services.governance.connection_context import (
+    RuntimeConnectionResolutionError,
+)
 from branespace.app.services.relevance.runtime.authority_local_readiness import (
     RELEVANCE_AUTHORITY_LOCAL_READINESS_OPERATION_BINDING_SCHEMA_ID,
     RELEVANCE_AUTHORITY_LOCAL_READINESS_RESPONSE_SCHEMA_ID,
@@ -14,9 +17,6 @@ from branespace.app.services.relevance.runtime.authority_local_readiness import 
     RelevanceAuthorityLocalReadinessOperationBindingContext,
     RelevanceAuthorityLocalReadinessProviderContext,
     invoke_relevance_authority_local_readiness,
-)
-from branespace.app.services.runtime_connection_context import (
-    RuntimeConnectionResolutionError,
 )
 from branespace.kernel.domain.substrate.secrets import SecretValue
 from tests.contract.relevance._query_v1_test_support import _sha
@@ -238,12 +238,12 @@ class RelevanceAuthorityLocalReadinessInvocationTests(unittest.TestCase):
 
         with (
             patch(
-                "branespace.app.services.runtime_connection_context.queries."
+                "branespace.app.services.governance.connection_context.queries."
                 "resolve_activated_connection_type",
                 return_value=SimpleNamespace(plugin_id=_SOURCE_PLUGIN_ID),
             ),
             patch(
-                "branespace.app.services.runtime_connection_context.queries."
+                "branespace.app.services.governance.connection_context.queries."
                 "resolve_global_default_connection",
                 return_value=default,
             ),

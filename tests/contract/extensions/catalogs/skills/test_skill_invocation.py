@@ -1,7 +1,7 @@
 import unittest
 
-from branespace.app.services.plugin_management.skills.catalog import InstalledSkill
-from branespace.app.services.plugin_management.skills.invocation import (
+from branespace.app.services.extensions.management.skills.catalog import InstalledSkill
+from branespace.app.services.extensions.management.skills.invocation import (
     explicit_skill_references,
     resolve_explicit_skills,
 )

@@ -4,7 +4,7 @@ import base64
 from collections.abc import Iterable
 from pathlib import Path
 
-from branespace.app.services.plugin_views.catalog import (
+from branespace.app.services.extensions.views.catalog import (
     PluginViewAssetNotFound,
     PluginViewCatalogUnavailable,
     activated_plugin_view_type_value,

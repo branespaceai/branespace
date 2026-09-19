@@ -572,7 +572,7 @@ class ComputerExecutionServiceQueryArchitectureTests(unittest.TestCase):
             any(
                 imported.startswith(
                     (
-                        "branespace.app.services.plugin_runtime",
+                        "branespace.app.services.extensions.runtime",
                         "branespace.data_layer",
                     )
                 )

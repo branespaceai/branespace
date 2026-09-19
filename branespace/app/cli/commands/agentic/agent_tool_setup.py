@@ -14,15 +14,15 @@ from branespace.app.cli.commands.common.administration import plugin_source_root
 from branespace.app.runtime.computer.execution_terminal import (
     open_local_computer_execution_controlling_terminal,
 )
-from branespace.app.services.agent_sessions.runtime.function_tool_preparation import (
-    prepare_function_tool_cli_roles,
-)
-from branespace.app.services.connections.catalog.authority import RemoteCatalogAuthority
-from branespace.app.services.connections.catalog.discovery import RemoteCatalogDiscovery
-from branespace.app.services.plugin_runtime import load_and_mount_plugin_runtime
-from branespace.app.services.sequential_agent_run_composition_presets.function_tool_authority import (
+from branespace.app.services.agents.sequential_presets.function_tool_authority import (
     FunctionToolProfileAuthority,
 )
+from branespace.app.services.agents.sessions.runtime.function_tool_preparation import (
+    prepare_function_tool_cli_roles,
+)
+from branespace.app.services.extensions.runtime import load_and_mount_plugin_runtime
+from branespace.app.services.governance.connections.catalog.authority import RemoteCatalogAuthority
+from branespace.app.services.governance.connections.catalog.discovery import RemoteCatalogDiscovery
 from branespace.bootstrap.home.paths import resolve_home
 from branespace.kernel.domain.substrate.json_values import to_json_compatible
 

@@ -4,6 +4,12 @@ import json
 from dataclasses import replace
 from pathlib import Path
 
+from branespace.app.services.extensions.management.settings import replace_plugin_settings
+from branespace.app.services.extensions.runtime import (
+    PluginRuntimeLoadingResult,
+    handler_ready_active_capabilities,
+    load_plugin_runtime_providers,
+)
 from branespace.app.services.memory.operation_contracts.bindings import (
     MemoryDependencyProfile,
     MemoryDocumentEmbeddingDependency,
@@ -20,12 +26,6 @@ from branespace.app.services.models.embedding.bindings import (
 from branespace.app.services.models.inference.bindings import (
     model_inference_provider_binding_context_from_plan,
     plan_model_inference_provider_bindings,
-)
-from branespace.app.services.plugin_management.settings import replace_plugin_settings
-from branespace.app.services.plugin_runtime import (
-    PluginRuntimeLoadingResult,
-    handler_ready_active_capabilities,
-    load_plugin_runtime_providers,
 )
 from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
 from branespace.kernel.domain.models.model_embedding import (

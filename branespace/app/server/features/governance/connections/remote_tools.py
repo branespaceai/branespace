@@ -5,24 +5,24 @@ from __future__ import annotations
 from contextlib import contextmanager
 from dataclasses import asdict
 
-from branespace.app.services.connections.catalog.authority import (
+from branespace.app.services.governance.connections.catalog.authority import (
     RemoteCatalogAuthority,
     RemoteCatalogAuthorityConflict,
     RemoteCatalogAuthorityOutcomeUnknown,
     RemoteCatalogAuthorityUnavailable,
 )
-from branespace.app.services.connections.catalog.client_options import (
+from branespace.app.services.governance.connections.catalog.client_options import (
     RemoteToolClientOptionsConflict,
     RemoteToolClientOptionsUnavailable,
     RemoteToolClientSelectionOutcomeUnknown,
 )
-from branespace.app.services.connections.catalog.discovery import (
+from branespace.app.services.governance.connections.catalog.discovery import (
     RemoteCatalogDiscovery,
     RemoteCatalogDiscoveryConflict,
     RemoteCatalogDiscoveryOutcomeUnknown,
     RemoteCatalogDiscoveryUnavailable,
 )
-from branespace.app.services.connections.catalog.sources import (
+from branespace.app.services.governance.connections.catalog.sources import (
     CustomRemoteSourceCommandError,
     CustomRemoteSourceCommands,
     CustomRemoteSourceConflict,

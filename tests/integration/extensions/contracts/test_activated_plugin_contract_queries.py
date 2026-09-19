@@ -26,7 +26,7 @@ from branespace.kernel.services.extensions.plugins.activation import manifest_co
 
 class ActivatedPluginContractQueryTests(unittest.TestCase):
     def test_lists_only_contracts_from_currently_activated_plugins(self) -> None:
-        from branespace.app.services.plugin_management.activated_contracts import (
+        from branespace.app.services.extensions.management.activated_contracts import (
             list_activated_plugin_contracts,
         )
 
@@ -141,7 +141,7 @@ class ActivatedPluginContractQueryTests(unittest.TestCase):
         )
 
     def test_missing_database_returns_diagnostics_without_creating_home(self) -> None:
-        from branespace.app.services.plugin_management.activated_contracts import (
+        from branespace.app.services.extensions.management.activated_contracts import (
             list_activated_plugin_contracts,
         )
 

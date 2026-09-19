@@ -21,14 +21,14 @@ from branespace.app.cli.sequential.function_tool_inspection import (
 from branespace.app.cli.sequential.sequential_agent_run_runtime import (
     invoke_local_cli_sequential_agent_run,
 )
-from branespace.app.services.agent_runs.core import (
+from branespace.app.services.agents.runs.core import (
     AgentRunInspectionDispatchReason,
     AgentRunInspectionProfileKind,
     AgentRunInspectionResult,
     ProfileAwareAgentRunInspectionResult,
     inspect_agent_run_by_profile,
 )
-from branespace.app.services.agent_runs.sequential.preparation.initial.cli_approval import (
+from branespace.app.services.agents.runs.sequential.preparation.initial.cli_approval import (
     approve_sequential_run_challenge_from_local_controlling_terminal,
 )
 from branespace.kernel.domain.agents.sequential.admission.sequential_run_challenges import (

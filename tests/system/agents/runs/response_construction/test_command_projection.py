@@ -7,13 +7,13 @@ from collections.abc import Mapping
 from pathlib import Path
 from unittest.mock import patch
 
-from branespace.app.services.agent_runs.sequential.construction.production import (
+from branespace.app.services.agents.runs.sequential.construction.production import (
     command_projection as subject,
 )
-from branespace.app.services.agent_runs.sequential.execution.coordinator.results import (
+from branespace.app.services.agents.runs.sequential.execution.coordinator.results import (
     SequentialAgentRunExecutionResult,
 )
-from branespace.app.services.agent_runs.sequential.execution.foreground.command_projection import (
+from branespace.app.services.agents.runs.sequential.execution.foreground.command_projection import (
     _SequentialExecutionStrictReadbackEvidence,
 )
 from branespace.kernel.domain.agents.construction.sequential_response_construction_challenge_states import (

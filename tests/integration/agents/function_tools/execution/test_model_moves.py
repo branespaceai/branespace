@@ -18,42 +18,42 @@ from pathlib import Path
 from unittest.mock import patch
 from uuid import uuid4
 
-from branespace.app.services.agent_runs.sequential.callbacks.model.contracts import (
+from branespace.app.services.agents.runs.sequential.callbacks.model.contracts import (
     SequentialAgentModelCallbackIdentity,
     SequentialAgentModelCallbackUnavailable,
     SequentialAgentModelLayoutReference,
     SequentialAgentResolvedModelLayout,
 )
-from branespace.app.services.agent_runs.sequential.execution.lifecycle.lifecycle_types import (
+from branespace.app.services.agents.runs.sequential.execution.lifecycle.lifecycle_types import (
     SequentialMoveOutcomeUnknown,
 )
-from branespace.app.services.agent_tools.authority.admission import (
+from branespace.app.services.agents.tools.authority.admission import (
     FunctionToolLeafScope,
     FunctionToolRunAdmission,
     FunctionToolRuntimeEvidence,
 )
-from branespace.app.services.agent_tools.execution.custody import (
+from branespace.app.services.agents.tools.execution.custody import (
     RunToolCustody,
     ToolCustodyError,
 )
-from branespace.app.services.agent_tools.execution.local import (
+from branespace.app.services.agents.tools.execution.local import (
     LocalFunctionToolExecutor,
     LocalToolSettlement,
 )
-from branespace.app.services.agent_tools.execution.model import (
+from branespace.app.services.agents.tools.execution.model import (
     _BoundFunctionToolModel,
 )
-from branespace.app.services.agent_tools.execution.model_moves import FunctionToolModelMoves
-from branespace.app.services.agent_tools.execution.operations import (
+from branespace.app.services.agents.tools.execution.model_moves import FunctionToolModelMoves
+from branespace.app.services.agents.tools.execution.operations import (
     FunctionToolInvocationJournal,
 )
-from branespace.app.services.agent_tools.preparation.model import (
+from branespace.app.services.agents.tools.preparation.model import (
     prepare_function_tool_model,
 )
-from branespace.app.services.agent_tools.preparation.tools import (
+from branespace.app.services.agents.tools.preparation.tools import (
     resolve_typed_tool_projection,
 )
-from branespace.app.services.plugin_runtime import (
+from branespace.app.services.extensions.runtime import (
     load_plugin_runtime_providers,
     mount_plugin_runtime,
 )
@@ -524,7 +524,7 @@ def register(context):
     def test_failed_live_receipt_capture_after_t1_keeps_running_move_and_no_effect(self):
         with (
             patch(
-                "branespace.app.services.agent_tools.execution.model_moves.SequentialMoveRecord",
+                "branespace.app.services.agents.tools.execution.model_moves.SequentialMoveRecord",
                 side_effect=ValueError("synthetic live receipt capture failure"),
             ),
             self.assertRaises(SequentialMoveOutcomeUnknown),

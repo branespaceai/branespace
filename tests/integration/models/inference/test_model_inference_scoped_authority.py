@@ -5,15 +5,15 @@ import unittest
 from contextlib import closing
 from pathlib import Path
 
-from branespace.app.services.capabilities.invocation_traces import (
+from branespace.app.services.governance.capabilities.invocation_traces import (
     invoke_capability_provider_with_trace,
 )
-from branespace.app.services.capabilities.invocations import (
+from branespace.app.services.governance.capabilities.invocations import (
     invoke_prepared_capability_provider,
     prepare_capability_provider_invocation,
 )
+from branespace.app.services.governance.permissions.commands import grant_permission
 from branespace.app.services.models.inference import invoke_model_inference_with_trace
-from branespace.app.services.permissions.commands import grant_permission
 from branespace.data_layer.sqlite.database.manager import connect_database, database_path
 from branespace.data_layer.sqlite.governance.permissions.scoped_store import (
     SQLiteScopedPermissionGrantStore,

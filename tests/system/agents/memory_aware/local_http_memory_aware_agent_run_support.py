@@ -8,22 +8,22 @@ from pathlib import Path
 from typing import Any
 from unittest.mock import patch
 
-from branespace.app.services.agent_runs.memory_aware import (
+from branespace.app.services.agents.runs.memory_aware import (
     AgentRunMemoryObserveSelection,
     AgentRunMemoryRecallSelection,
     MemoryAwareAgentRunInvocationResult,
     MemoryAwareAgentRunLaneResult,
     MemoryAwareAgentRunProfilePlan,
 )
-from branespace.app.services.local_access.http_memory_aware_agent_runs import (
+from branespace.app.services.extensions.runtime import (
+    PluginRuntimeLoadingResult,
+    mount_plugin_runtime,
+)
+from branespace.app.services.governance.local_access.http_memory_aware_agent_runs import (
     invoke_memory_aware_agent_run_from_local_http,
 )
 from branespace.app.services.memory.operation_contracts.bindings import _profile_digest
 from branespace.app.services.memory.operation_contracts.dtos import MEMORY_SCOPE_PROFILE_SCHEMA_ID
-from branespace.app.services.plugin_runtime import (
-    PluginRuntimeLoadingResult,
-    mount_plugin_runtime,
-)
 from branespace.bootstrap.home.paths import ensure_home
 from branespace.data_layer.sqlite.database.manager import (
     connect_database,
@@ -83,7 +83,9 @@ TRACE_EVENT_ID = "123e4567-e89b-42d3-a456-426614174014"
 FOREIGN_JOB_ID = "123e4567-e89b-42d3-a456-426614174020"
 FOREIGN_TRACE_EVENT_ID = "123e4567-e89b-42d3-a456-426614174024"
 
-COMMANDS_MODULE = "branespace.app.services.local_access.http_memory_aware_agent_runs.commands"
+COMMANDS_MODULE = (
+    "branespace.app.services.governance.local_access.http_memory_aware_agent_runs.commands"
+)
 PRIVATE_INVOKE = f"{COMMANDS_MODULE}._invoke_memory_aware_agent_run_from_local_http_with_id"
 
 

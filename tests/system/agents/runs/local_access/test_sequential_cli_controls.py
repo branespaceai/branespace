@@ -21,7 +21,7 @@ from unittest.mock import Mock, patch
 
 from branespace.app.cli.sequential import sequential_agent_run_runtime as runtime_module
 from branespace.app.cli.sequential import sequential_agent_runs as cli_module
-from branespace.app.services.agent_runs.sequential.execution.terminal.terminalization import (
+from branespace.app.services.agents.runs.sequential.execution.terminal.terminalization import (
     SEQUENTIAL_CANCELLATION_CLOSURE_EVENT_TYPE,
 )
 from branespace.data_layer.sqlite.agents.delegations.store import (

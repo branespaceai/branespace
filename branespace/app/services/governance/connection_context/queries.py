@@ -1,0 +1,602 @@
+from __future__ import annotations
+
+from collections.abc import Callable, Iterable, Mapping
+from dataclasses import dataclass, field, fields, is_dataclass, replace
+from pathlib import Path
+from threading import Condition, Lock, get_ident
+from types import MappingProxyType
+from typing import Any
+
+from branespace.app.services.governance.connections import (
+    ConnectionQueryError,
+    resolve_global_default_connection,
+)
+from branespace.app.services.governance.connections.lifecycle.contract_resolution import (
+    ConnectionContractResolutionError,
+    resolve_activated_connection_type,
+)
+from branespace.kernel.domain.substrate.json_values import (
+    freeze_json_like,
+    to_json_compatible,
+)
+from branespace.kernel.domain.substrate.secrets import (
+    SecretRef,
+    SecretRefValidationError,
+    SecretValue,
+)
+from branespace.kernel.ports.substrate.secrets import SecretNotFound, SecretVault, SecretVaultError
+from branespace.kernel.services.extensions.plugins.activation_preflight import (
+    ActivationManifestCandidate,
+)
+from branespace.kernel.services.extensions.plugins.source_catalog import SourcePluginDiscovery
+
+from .dtos import RuntimeConnectionResolutionError
+
+
+class _OperationScope:
+    """Revoke or reauthorize each new Core-mediated callback dispatch.
+
+    This does not cancel provider code or revoke a value/effect already released.
+    """
+
+    __slots__ = (
+        "_active",
+        "_authority_guard",
+        "_callbacks",
+        "_condition",
+        "_in_flight",
+        "_next_token",
+        "_owner_thread_id",
+    )
+
+    def __init__(self, *, authority_guard: Callable[[], bool] | None = None) -> None:
+        if authority_guard is not None and not callable(authority_guard):
+            raise RuntimeConnectionResolutionError("provider operation unavailable") from None
+        self._active = True
+        self._authority_guard = authority_guard
+        self._callbacks: dict[int, Callable[[Any], Any]] = {}
+        self._condition = Condition(Lock())
+        self._in_flight = 0
+        self._next_token = 0
+        self._owner_thread_id = get_ident()
+
+    def register(
+        self,
+        callback: Callable[[Any], Any],
+        *,
+        unavailable_message: str,
+    ) -> _OperationScopedCallback:
+        with self._condition:
+            if not self._active or get_ident() != self._owner_thread_id:
+                raise RuntimeConnectionResolutionError(unavailable_message) from None
+            token = self._next_token
+            self._next_token += 1
+            self._callbacks[token] = callback
+        return _OperationScopedCallback(
+            operation_scope=self,
+            token=token,
+            unavailable_message=unavailable_message,
+        )
+
+    def invoke(self, token: int, payload: Any, *, unavailable_message: str) -> Any:
+        with self._condition:
+            callback = self._callbacks.get(token)
+            if not self._active or get_ident() != self._owner_thread_id or callback is None:
+                raise RuntimeConnectionResolutionError(unavailable_message) from None
+            authority_guard = self._authority_guard
+            self._in_flight += 1
+
+        try:
+            if authority_guard is not None:
+                try:
+                    authorized = authority_guard()
+                except BaseException:
+                    authorized = False
+                if authorized is not True:
+                    raise RuntimeConnectionResolutionError(unavailable_message) from None
+            return callback(payload)
+        finally:
+            with self._condition:
+                self._in_flight -= 1
+                if self._in_flight == 0:
+                    self._condition.notify_all()
+
+    def invalidate(self) -> None:
+        with self._condition:
+            self._active = False
+            self._authority_guard = None
+            self._callbacks.clear()
+            if get_ident() == self._owner_thread_id and self._in_flight:
+                return
+            while self._in_flight:
+                self._condition.wait()
+
+
+class _OperationScopedCallback:
+    __slots__ = ("_operation_scope", "_token", "_unavailable_message")
+
+    def __init__(
+        self,
+        *,
+        operation_scope: _OperationScope,
+        token: int,
+        unavailable_message: str,
+    ) -> None:
+        self._operation_scope = operation_scope
+        self._token = token
+        self._unavailable_message = unavailable_message
+
+    def __call__(self, payload: Any) -> Any:
+        return self._operation_scope.invoke(
+            self._token,
+            payload,
+            unavailable_message=self._unavailable_message,
+        )
+
+    def invalidate(self) -> None:
+        self._operation_scope.invalidate()
+
+
+@dataclass(frozen=True, slots=True)
+class RuntimeConnection:
+    connection_id: str
+    connection_type_id: str
+    declaring_plugin_id: str
+    settings: Mapping[str, Any]
+    _require_secret_by_name: Callable[[str], SecretValue] = field(
+        repr=False,
+        compare=False,
+    )
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "settings", freeze_json_like(to_json_compatible(self.settings)))
+
+    def require_secret(self, requirement_name: str) -> SecretValue:
+        return self._require_secret_by_name(requirement_name)
+
+
+class ProviderInvocationContext:
+    __slots__ = (
+        "_activity_emitter",
+        "_bound_model_inference_invoker",
+        "_operation_binding_context",
+        "_require_default_connection_by_type",
+    )
+
+    def __init__(
+        self,
+        *,
+        app_home: Path,
+        plugin_source_roots: Iterable[Path],
+        selected_provider_plugin_id: str,
+        vault: SecretVault,
+        secret_value_recorder: Callable[[str], None] | None = None,
+        operation_binding_context: Any | None = None,
+        bound_model_inference_invoker: Callable[[Any], Any] | None = None,
+        enforce_bound_connection_type: bool = False,
+        bound_connection_type_id: str | None = None,
+        activity_sink: Callable[[str, Mapping[str, Any]], None] | None = None,
+        operation_authority_guard: Callable[[], bool] | None = None,
+    ) -> None:
+        resolved_app_home = app_home
+        resolved_source_roots = tuple(Path(root) for root in plugin_source_roots)
+        operation_scope = _OperationScope(authority_guard=operation_authority_guard)
+
+        def require_default_connection_by_type(connection_type_id: str) -> RuntimeConnection:
+            if enforce_bound_connection_type and (
+                bound_connection_type_id is None or connection_type_id != bound_connection_type_id
+            ):
+                raise RuntimeConnectionResolutionError("connection unavailable") from None
+            return _resolve_default_connection(
+                app_home=resolved_app_home,
+                plugin_source_roots=resolved_source_roots,
+                selected_provider_plugin_id=selected_provider_plugin_id,
+                vault=vault,
+                connection_type_id=connection_type_id,
+                secret_value_recorder=secret_value_recorder,
+                operation_scope=operation_scope,
+            )
+
+        self._operation_binding_context = require_immutable_operation_binding_context(
+            operation_binding_context
+        )
+        self._require_default_connection_by_type = operation_scope.register(
+            require_default_connection_by_type,
+            unavailable_message="connection unavailable",
+        )
+        self._bound_model_inference_invoker = (
+            None
+            if bound_model_inference_invoker is None
+            else operation_scope.register(
+                bound_model_inference_invoker,
+                unavailable_message="bound model inference unavailable",
+            )
+        )
+        self._activity_emitter = (
+            None
+            if activity_sink is None
+            else operation_scope.register(
+                lambda value: activity_sink(value[0], value[1]),
+                unavailable_message="provider activity unavailable",
+            )
+        )
+
+    @property
+    def operation_binding_context(self) -> Any | None:
+        return self._operation_binding_context
+
+    @property
+    def activity_available(self) -> bool:
+        """Report whether this operation has a live Core-owned activity sink."""
+
+        return self._activity_emitter is not None
+
+    def require_default_connection(self, connection_type_id: str) -> RuntimeConnection:
+        return self._require_default_connection_by_type(connection_type_id)
+
+    def invoke_bound_model_inference(self, payload: Any) -> Any:
+        invoker = self._bound_model_inference_invoker
+        if invoker is None:
+            raise RuntimeConnectionResolutionError("bound model inference unavailable") from None
+        return invoker(payload)
+
+    def emit_activity(self, kind: str, payload: Mapping[str, Any]) -> None:
+        emitter = self._activity_emitter
+        if emitter is None:
+            raise RuntimeConnectionResolutionError("provider activity unavailable") from None
+        if type(kind) is not str or not isinstance(payload, Mapping):
+            raise RuntimeConnectionResolutionError("provider activity is invalid") from None
+        emitter((kind, payload))
+
+    def _invalidate_operation_scope(self) -> None:
+        self._require_default_connection_by_type.invalidate()
+        self._bound_model_inference_invoker = None
+        self._activity_emitter = None
+
+    def _invalidate_bound_invoker(self) -> None:
+        """Compatibility alias for invocation hosts predating shared scope revocation."""
+
+        self._invalidate_operation_scope()
+
+
+class _ModelProviderOptionsConnectionAttempt:
+    __slots__ = ("_lock", "_requested", "_settings", "_state")
+
+    def __init__(self) -> None:
+        self._lock = Lock()
+        self._requested = False
+        self._settings: Mapping[str, Any] | None = None
+        self._state = "unresolved"
+
+    def mark_requested(self) -> None:
+        with self._lock:
+            self._requested = True
+
+    def resolve(self, resolver: Callable[[], Mapping[str, Any]]) -> Mapping[str, Any]:
+        with self._lock:
+            if self._state == "available":
+                if self._settings is None:
+                    self._state = "unavailable"
+                    raise RuntimeConnectionResolutionError("connection unavailable") from None
+                return self._settings
+            if self._state == "unavailable":
+                raise RuntimeConnectionResolutionError("connection unavailable") from None
+            try:
+                settings = resolver()
+            except Exception:
+                self._state = "unavailable"
+                raise RuntimeConnectionResolutionError("connection unavailable") from None
+            self._settings = settings
+            self._state = "available"
+            return settings
+
+    def outcome(self) -> tuple[bool, bool]:
+        with self._lock:
+            return self._requested, self._state == "available"
+
+
+class ModelProviderOptionsContext:
+    """Secretless access to settings for one host-bound provider connection type."""
+
+    __slots__ = ("_connection_attempt", "_require_bound_connection_settings_callback")
+
+    def __init__(
+        self,
+        *,
+        app_home: Path,
+        plugin_source_roots: Iterable[Path],
+        selected_provider_plugin_id: str,
+        bound_connection_type_id: str | None,
+        _source_discovery: SourcePluginDiscovery | None = None,
+        _activation_candidates: tuple[ActivationManifestCandidate, ...] | None = None,
+    ) -> None:
+        resolved_app_home = app_home
+        resolved_source_roots = tuple(Path(root) for root in plugin_source_roots)
+        operation_scope = _OperationScope()
+        connection_attempt = _ModelProviderOptionsConnectionAttempt()
+
+        def require_bound_connection_settings(_payload: Any) -> Mapping[str, Any]:
+            return connection_attempt.resolve(
+                lambda: _resolve_bound_connection_settings(
+                    app_home=resolved_app_home,
+                    plugin_source_roots=resolved_source_roots,
+                    selected_provider_plugin_id=selected_provider_plugin_id,
+                    bound_connection_type_id=bound_connection_type_id,
+                    _source_discovery=_source_discovery,
+                    _activation_candidates=_activation_candidates,
+                )
+            )
+
+        self._connection_attempt = connection_attempt
+        self._require_bound_connection_settings_callback = operation_scope.register(
+            require_bound_connection_settings,
+            unavailable_message="connection unavailable",
+        )
+
+    def require_bound_connection_settings(self) -> Mapping[str, Any]:
+        self._connection_attempt.mark_requested()
+        return self._require_bound_connection_settings_callback(None)
+
+    def _connection_settings_outcome(self) -> tuple[bool, bool]:
+        return self._connection_attempt.outcome()
+
+    def _invalidate_operation_scope(self) -> None:
+        self._require_bound_connection_settings_callback.invalidate()
+
+
+class ProviderAccountCatalogContext:
+    """Secret-capable connection access for one exact provider catalog operation."""
+
+    __slots__ = ("_bound_connection", "_require_bound_connection_callback")
+
+    def __init__(
+        self,
+        *,
+        app_home: Path,
+        plugin_source_roots: Iterable[Path],
+        selected_provider_id: str,
+        selected_provider_plugin_id: str,
+        bound_connection_type_id: str | None,
+        vault: SecretVault,
+        secret_value_recorder: Callable[[str], None] | None = None,
+    ) -> None:
+        if type(selected_provider_id) is not str or not selected_provider_id:
+            raise RuntimeConnectionResolutionError("connection unavailable")
+        if type(selected_provider_plugin_id) is not str or not selected_provider_plugin_id:
+            raise RuntimeConnectionResolutionError("connection unavailable")
+        if type(bound_connection_type_id) is not str or not bound_connection_type_id:
+            raise RuntimeConnectionResolutionError("connection unavailable")
+
+        resolved_app_home = app_home
+        resolved_source_roots = tuple(Path(root) for root in plugin_source_roots)
+        operation_scope = _OperationScope()
+
+        def require_bound_connection(_payload: Any) -> RuntimeConnection:
+            return _resolve_default_connection(
+                app_home=resolved_app_home,
+                plugin_source_roots=resolved_source_roots,
+                selected_provider_plugin_id=selected_provider_plugin_id,
+                vault=vault,
+                connection_type_id=bound_connection_type_id,
+                secret_value_recorder=secret_value_recorder,
+                operation_scope=operation_scope,
+            )
+
+        self._require_bound_connection_callback = operation_scope.register(
+            require_bound_connection,
+            unavailable_message="connection unavailable",
+        )
+        self._bound_connection: RuntimeConnection | None = None
+
+    def require_bound_connection(self) -> RuntimeConnection:
+        if self._bound_connection is None:
+            self._bound_connection = self._require_bound_connection_callback(None)
+        return self._bound_connection
+
+    def _invalidate_operation_scope(self) -> None:
+        self._require_bound_connection_callback.invalidate()
+        self._bound_connection = None
+
+
+def require_immutable_operation_binding_context(value: Any | None) -> Any | None:
+    if value is None:
+        return None
+    if not is_immutable_operation_binding_value(value):
+        raise ValueError("operation_binding_context must be immutable data.")
+    try:
+        snapshot = _snapshot_immutable_operation_binding_value(value)
+    except Exception:
+        raise ValueError("operation_binding_context must be immutable data.") from None
+    if not is_immutable_operation_binding_value(snapshot):
+        raise ValueError("operation_binding_context must be immutable data.")
+    return snapshot
+
+
+def is_immutable_operation_binding_value(value: Any) -> bool:
+    if value is None or type(value) in {str, bool, int}:
+        return True
+    if isinstance(value, MappingProxyType):
+        return all(
+            type(key) is str and is_immutable_operation_binding_value(item)
+            for key, item in value.items()
+        )
+    if isinstance(value, tuple | frozenset):
+        return all(is_immutable_operation_binding_value(item) for item in value)
+    if is_dataclass(value) and not isinstance(value, type):
+        params = getattr(type(value), "__dataclass_params__", None)
+        if params is None or not params.frozen:
+            return False
+        return all(
+            is_immutable_operation_binding_value(getattr(value, field_info.name))
+            for field_info in fields(value)
+        )
+    return False
+
+
+def _snapshot_immutable_operation_binding_value(value: Any) -> Any:
+    if value is None or type(value) in {str, bool, int}:
+        return value
+    if isinstance(value, MappingProxyType):
+        return MappingProxyType(
+            {key: _snapshot_immutable_operation_binding_value(item) for key, item in value.items()}
+        )
+    if isinstance(value, tuple):
+        items = tuple(_snapshot_immutable_operation_binding_value(item) for item in value)
+        return (
+            value
+            if all(item is original for item, original in zip(items, value, strict=True))
+            else items
+        )
+    if isinstance(value, frozenset):
+        originals = tuple(value)
+        items = tuple(_snapshot_immutable_operation_binding_value(item) for item in originals)
+        return (
+            value
+            if all(item is original for item, original in zip(items, originals, strict=True))
+            else frozenset(items)
+        )
+    if is_dataclass(value) and not isinstance(value, type):
+        replacements = {
+            field_info.name: _snapshot_immutable_operation_binding_value(
+                getattr(value, field_info.name)
+            )
+            for field_info in fields(value)
+            if field_info.init
+        }
+        if all(
+            replacement is getattr(value, field_name)
+            for field_name, replacement in replacements.items()
+        ):
+            return value
+        return replace(value, **replacements)
+    raise ValueError("operation_binding_context must be immutable data.")
+
+
+def _resolve_default_connection(
+    *,
+    app_home: Path,
+    plugin_source_roots: tuple[Path, ...],
+    selected_provider_plugin_id: str,
+    vault: SecretVault,
+    connection_type_id: str,
+    secret_value_recorder: Callable[[str], None] | None,
+    operation_scope: _OperationScope,
+) -> RuntimeConnection:
+    try:
+        resolved_type = resolve_activated_connection_type(
+            app_home=app_home,
+            plugin_source_roots=plugin_source_roots,
+            connection_type_id=connection_type_id,
+        )
+    except ConnectionContractResolutionError:
+        raise RuntimeConnectionResolutionError("connection unavailable") from None
+
+    if resolved_type.plugin_id != selected_provider_plugin_id:
+        raise RuntimeConnectionResolutionError(
+            "connection type not owned by selected provider plugin"
+        )
+
+    try:
+        default = resolve_global_default_connection(
+            home=app_home,
+            plugin_source_roots=plugin_source_roots,
+            connection_type_id=connection_type_id,
+            _resolved_connection_type=resolved_type,
+        )
+    except ConnectionQueryError:
+        raise RuntimeConnectionResolutionError("connection unavailable") from None
+    if not default.available or default.connection is None:
+        if default.default_connection_id is None:
+            raise RuntimeConnectionResolutionError("default connection missing")
+        raise RuntimeConnectionResolutionError("default connection unavailable")
+
+    connection = default.connection
+    secret_refs = MappingProxyType(dict(connection.secret_refs))
+
+    def require_secret_by_name(requirement_name: str) -> SecretValue:
+        return _resolve_secret_by_requirement_name(
+            secret_refs=secret_refs,
+            vault=vault,
+            requirement_name=requirement_name,
+            secret_value_recorder=secret_value_recorder,
+        )
+
+    return RuntimeConnection(
+        connection_id=connection.connection_id,
+        connection_type_id=connection.connection_type_id,
+        declaring_plugin_id=connection.declaring_plugin_id,
+        settings=connection.settings,
+        _require_secret_by_name=operation_scope.register(
+            require_secret_by_name,
+            unavailable_message="secret unavailable",
+        ),
+    )
+
+
+def _resolve_bound_connection_settings(
+    *,
+    app_home: Path,
+    plugin_source_roots: tuple[Path, ...],
+    selected_provider_plugin_id: str,
+    bound_connection_type_id: str | None,
+    _source_discovery: SourcePluginDiscovery | None = None,
+    _activation_candidates: tuple[ActivationManifestCandidate, ...] | None = None,
+) -> Mapping[str, Any]:
+    if bound_connection_type_id is None:
+        raise RuntimeConnectionResolutionError("connection unavailable") from None
+    try:
+        resolved_type = resolve_activated_connection_type(
+            app_home=app_home,
+            plugin_source_roots=plugin_source_roots,
+            connection_type_id=bound_connection_type_id,
+            _source_discovery=_source_discovery,
+            _activation_candidates=_activation_candidates,
+        )
+        if resolved_type.plugin_id != selected_provider_plugin_id:
+            raise RuntimeConnectionResolutionError("connection unavailable")
+        default = resolve_global_default_connection(
+            home=app_home,
+            plugin_source_roots=plugin_source_roots,
+            connection_type_id=bound_connection_type_id,
+            _resolved_connection_type=resolved_type,
+        )
+        connection = default.connection
+        if (
+            not default.available
+            or connection is None
+            or connection.connection_type_id != bound_connection_type_id
+            or connection.declaring_plugin_id != selected_provider_plugin_id
+        ):
+            raise RuntimeConnectionResolutionError("connection unavailable")
+        settings = freeze_json_like(to_json_compatible(connection.settings))
+        if not isinstance(settings, Mapping):
+            raise RuntimeConnectionResolutionError("connection unavailable")
+        return settings
+    except Exception:
+        raise RuntimeConnectionResolutionError("connection unavailable") from None
+
+
+def _resolve_secret_by_requirement_name(
+    *,
+    secret_refs: Mapping[str, str],
+    vault: SecretVault,
+    requirement_name: str,
+    secret_value_recorder: Callable[[str], None] | None = None,
+) -> SecretValue:
+    try:
+        raw_ref = secret_refs[requirement_name]
+    except KeyError:
+        raise RuntimeConnectionResolutionError("secret requirement missing") from None
+    try:
+        secret_ref = SecretRef.parse(raw_ref)
+    except SecretRefValidationError:
+        raise RuntimeConnectionResolutionError("secret ref unavailable") from None
+    try:
+        secret_value = vault.read_secret(secret_ref)
+    except SecretNotFound:
+        raise RuntimeConnectionResolutionError("secret value not found") from None
+    except SecretVaultError:
+        raise RuntimeConnectionResolutionError("secret backend unavailable") from None
+    if secret_value_recorder is not None:
+        secret_value_recorder(secret_value.reveal())
+    return secret_value

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from threading import Lock
 
-from branespace.app.services.agent_runs.sequential.http.challenge.contracts import (
+from branespace.app.services.agents.runs.sequential.http.challenge.contracts import (
     SequentialHttpCancellationCommand,
     SequentialHttpCancellationDurablePreflightResult,
     SequentialHttpCancellationDurablePreflightState,

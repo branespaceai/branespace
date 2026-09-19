@@ -8,18 +8,18 @@ from dataclasses import dataclass
 from pathlib import Path
 from unittest.mock import patch
 
-from branespace.app.services.agent_runs.core import terminal_facts as agent_run_terminal_facts
-from branespace.app.services.agent_runs.core import (
+from branespace.app.services.agents.runs.core import terminal_facts as agent_run_terminal_facts
+from branespace.app.services.agents.runs.core import (
     terminalization as agent_run_terminalization,
 )
-from branespace.app.services.agent_runs.core.context import (
+from branespace.app.services.agents.runs.core.context import (
     AgentRunBoundModelAttemptResult,
 )
-from branespace.app.services.agent_runs.core.lifecycle import (
+from branespace.app.services.agents.runs.core.lifecycle import (
     AgentRunLifecycle,
     initialize_memory_aware_agent_run_lifecycle,
 )
-from branespace.app.services.agent_runs.core.model_child import incomplete_attempt
+from branespace.app.services.agents.runs.core.model_child import incomplete_attempt
 from branespace.app.services.models.inference.dtos import (
     BoundModelInferenceInvocationResult,
 )

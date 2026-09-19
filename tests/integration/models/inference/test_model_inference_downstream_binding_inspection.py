@@ -6,19 +6,19 @@ import unittest
 from contextlib import closing
 from pathlib import Path
 
+from branespace.app.services.extensions.management.lifecycle.commands import (
+    activate_plugin,
+    enable_plugin,
+    install_plugin,
+)
+from branespace.app.services.extensions.runtime import (
+    MODEL_INFERENCE_COMPOSITE_SINGLE_HOP_EXECUTION_PROFILE,
+)
 from branespace.app.services.models.inference import (
     MODEL_INFER_DOWNSTREAM_PROVIDER_ROLE,
     MODEL_INFER_PRIMARY_PROVIDER_ROLE,
     ModelInferenceDownstreamProviderRequirementDeclaration,
     inspect_model_inference_downstream_binding,
-)
-from branespace.app.services.plugin_management.lifecycle.commands import (
-    activate_plugin,
-    enable_plugin,
-    install_plugin,
-)
-from branespace.app.services.plugin_runtime import (
-    MODEL_INFERENCE_COMPOSITE_SINGLE_HOP_EXECUTION_PROFILE,
 )
 from branespace.bootstrap.home.paths import ensure_home
 from branespace.data_layer.sqlite.database.manager import (

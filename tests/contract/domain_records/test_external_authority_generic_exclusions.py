@@ -5,26 +5,30 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
-from branespace.app.services.capabilities.invocation_preflights import (
+from branespace.app.services.extensions.runtime import ProviderHandlerReference
+from branespace.app.services.governance.capabilities.invocation_preflights import (
     generic_capability_invocation_unsupported_reason,
     inspect_capability_invocation_preflight,
 )
-from branespace.app.services.capabilities.invocation_traces import commands as trace_commands
-from branespace.app.services.capabilities.invocation_traces import (
+from branespace.app.services.governance.capabilities.invocation_traces import (
+    commands as trace_commands,
+)
+from branespace.app.services.governance.capabilities.invocation_traces import (
     invoke_capability_provider_with_trace,
     trace_capability_provider_invocation_result,
 )
-from branespace.app.services.capabilities.invocations import (
+from branespace.app.services.governance.capabilities.invocations import (
     CapabilityProviderInvocationResult,
     PreparedCapabilityProviderInvocation,
     invoke_capability_provider,
     invoke_prepared_capability_provider,
 )
-from branespace.app.services.capabilities.invocations import queries as invocation_queries
-from branespace.app.services.local_access.http_capability_invocations import (
+from branespace.app.services.governance.capabilities.invocations import (
+    queries as invocation_queries,
+)
+from branespace.app.services.governance.local_access.http_capability_invocations import (
     commands as local_http_commands,
 )
-from branespace.app.services.plugin_runtime import ProviderHandlerReference
 from branespace.kernel.domain.capabilities.capability_invocations import (
     CapabilityInvocationRequestEnvelope,
 )
@@ -146,7 +150,7 @@ class ExternalDomainRecordAuthorityGenericExclusionTests(unittest.TestCase):
             with (
                 self.subTest(command_origin=command_origin),
                 patch(
-                    "branespace.app.services.capabilities.invocation_preflights.queries."
+                    "branespace.app.services.governance.capabilities.invocation_preflights.queries."
                     "inspect_capability_admission"
                 ) as admission,
             ):
@@ -373,7 +377,7 @@ class PluginLocalDomainRecordAuthorityGenericExclusionTests(unittest.TestCase):
 
     def test_generic_entrypoints_deny_before_admission_runtime_or_trace(self) -> None:
         with patch(
-            "branespace.app.services.capabilities.invocation_preflights.queries."
+            "branespace.app.services.governance.capabilities.invocation_preflights.queries."
             "inspect_capability_admission"
         ) as admission:
             preflight = inspect_capability_invocation_preflight(

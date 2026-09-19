@@ -16,30 +16,30 @@ from branespace.app.server.features.agents.agent_runs.sequential_composition imp
 from branespace.app.server.features.agents.agent_runs.sequential_execution_lanes import (
     SequentialHttpServerExecutionLanes,
 )
-from branespace.app.services.agent_runs.sequential.http.challenge.contracts import (
+from branespace.app.services.agents.runs.sequential.http.challenge.contracts import (
     SequentialHttpResponseConstructionStartCommand,
 )
-from branespace.app.services.agent_runs.sequential.http.challenge.custody import (
+from branespace.app.services.agents.runs.sequential.http.challenge.custody import (
     SequentialHttpChallengeCustodyManager,
 )
-from branespace.app.services.agent_runs.sequential.http.commands.idempotency import (
+from branespace.app.services.agents.runs.sequential.http.commands.idempotency import (
     SequentialHttpIdempotencyCoordinator,
 )
-from branespace.app.services.agent_runs.sequential.http.construction.commands import (
+from branespace.app.services.agents.runs.sequential.http.construction.commands import (
     SequentialHttpResponseConstructionCommandCoordinator,
     SequentialHttpResponseConstructionCommandUnavailable,
 )
-from branespace.app.services.agent_runs.sequential.http.construction.sqlite_metadata import (
+from branespace.app.services.agents.runs.sequential.http.construction.sqlite_metadata import (
     SQLiteSequentialHttpResponseConstructionMetadataAdapter,
 )
-from branespace.app.services.agent_runs.sequential.http.construction.transport_destination import (
+from branespace.app.services.agents.runs.sequential.http.construction.transport_destination import (
     _acknowledge_sequential_http_response_construction_handoff,
     _claim_sequential_http_response_construction_handoff,
     _claim_sequential_http_response_construction_lane_producer,
     _open_sequential_http_response_construction_response_destination,
     _SequentialHttpResponseConstructionResponseDestination,
 )
-from branespace.app.services.plugin_runtime import MountedPluginRuntime
+from branespace.app.services.extensions.runtime import MountedPluginRuntime
 from branespace.kernel.domain.agents.construction.sequential_response_construction_command_results import (
     AgentRunSequentialDisclosureDisposition,
     AgentRunSequentialResponseConstructionCommandResultState,

@@ -12,14 +12,15 @@ from unittest.mock import patch
 
 from branespace.app.runtime.plugins.artifact_filesystem import PluginRuntimeArtifactError
 from branespace.app.runtime.plugins.artifacts import verify_plugin_runtime_artifact_stage
-from branespace.app.services.agent_runs.memory_aware import outer_evidence
-from branespace.app.services.agent_runs.sequential.execution.currentness.contracts import (
+from branespace.app.services.agents.runs.memory_aware import outer_evidence
+from branespace.app.services.agents.runs.sequential.execution.currentness.contracts import (
     SEQUENTIAL_EXECUTION_CURRENT,
     SEQUENTIAL_EXECUTION_CURRENTNESS_UNAVAILABLE,
 )
-from branespace.app.services.agent_runs.sequential.memory.preparation import (
+from branespace.app.services.agents.runs.sequential.memory.preparation import (
     currentness as memory_currentness,
 )
+from branespace.app.services.extensions.management.lifecycle.commands import disable_plugin
 from branespace.app.services.memory.operation_authority import authority_checks
 from branespace.app.services.memory.operation_authority.authority_checks import (
     _MemoryOperationAuthorityInspectionState,
@@ -37,7 +38,6 @@ from branespace.app.services.memory.operation_coordination.profiles.failures imp
 from branespace.app.services.memory.operation_coordination.profiles.pair_currentness import (
     _MemoryProfileCoordinationCurrentnessPhase,
 )
-from branespace.app.services.plugin_management.lifecycle.commands import disable_plugin
 from branespace.data_layer.sqlite.database.manager import connect_database, database_path
 from branespace.data_layer.sqlite.governance.permissions.scoped_store import (
     SQLiteScopedPermissionGrantStore,

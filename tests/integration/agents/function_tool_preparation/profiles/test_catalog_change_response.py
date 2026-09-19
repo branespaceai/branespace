@@ -15,15 +15,15 @@ from branespace.app.server.features.agents.agent_sessions.function_tools import 
 from branespace.app.server.features.agents.sequential_agent_run_composition_presets.function_tool_grants import (
     AppFunctionToolGrantReviews,
 )
-from branespace.app.services.agent_sessions.runtime import function_tool_web
-from branespace.app.services.agent_sessions.runtime.function_tool_preparation import (
+from branespace.app.services.agents.sequential_presets.function_tool_authority import (
+    FunctionToolAuthorityToolsChanged,
+)
+from branespace.app.services.agents.sessions.runtime import function_tool_web
+from branespace.app.services.agents.sessions.runtime.function_tool_preparation import (
     FunctionToolRunRolesToolsChanged,
 )
-from branespace.app.services.agent_tools.preparation.profile import (
+from branespace.app.services.agents.tools.preparation.profile import (
     FunctionToolProfileToolsChanged,
-)
-from branespace.app.services.sequential_agent_run_composition_presets.function_tool_authority import (
-    FunctionToolAuthorityToolsChanged,
 )
 from branespace.data_layer.sqlite.agents.sequential_presets.store import (
     SQLiteSequentialAgentRunCompositionPresetStore,

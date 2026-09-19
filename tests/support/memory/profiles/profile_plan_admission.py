@@ -6,9 +6,16 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from unittest.mock import patch
 
-from branespace.app.services.agent_runs.memory_aware.bindings import (
+from branespace.app.services.agents.runs.memory_aware.bindings import (
     _AgentRunMemoryAwareOuterPrebinding,
     _prepare_agent_run_memory_aware_outer_prebinding,
+)
+from branespace.app.services.extensions.runtime import (
+    ActivatedPluginManifestDigest,
+    MountedPluginRuntime,
+    PluginRuntimeLoadingResult,
+    load_plugin_runtime_providers,
+    mount_plugin_runtime,
 )
 from branespace.app.services.memory.operation_authority.caller_operations import (
     _begin_memory_observe_profile_caller_construction,
@@ -31,13 +38,6 @@ from branespace.app.services.memory.operation_contracts.dtos import (
 from branespace.app.services.memory.operation_coordination.active_generation.plan_admission import (
     _admit_memory_observe_profile_plan,
     _admit_memory_recall_profile_plan,
-)
-from branespace.app.services.plugin_runtime import (
-    ActivatedPluginManifestDigest,
-    MountedPluginRuntime,
-    PluginRuntimeLoadingResult,
-    load_plugin_runtime_providers,
-    mount_plugin_runtime,
 )
 from branespace.kernel.domain.capabilities.contract_manifests import (
     capability_contract_digest,

@@ -5,7 +5,7 @@ from contextlib import closing
 from dataclasses import dataclass
 from pathlib import Path
 
-from branespace.app.services.plugin_runtime import (
+from branespace.app.services.extensions.runtime import (
     ModelInferenceProviderAuthorityDescriptor,
     load_plugin_runtime_providers,
     runtime_admission_unavailable_reason,

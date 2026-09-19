@@ -4,6 +4,11 @@ from collections.abc import Callable, Iterable
 from pathlib import Path
 from typing import Any
 
+from branespace.app.services.extensions.runtime import (
+    MemoryActiveGenerationPinResolverReference,
+    MountedPluginRuntime,
+    PluginRuntimeLoadingResult,
+)
 from branespace.app.services.memory.operation_contracts.active_generation_pin_values import (
     _CertifiedUnpinnedMemoryObserveParticipant,
     _CertifiedUnpinnedMemoryRecallParticipant,
@@ -75,11 +80,6 @@ from branespace.app.services.memory.provider_databases.queries import (
 from branespace.app.services.models.embedding.bindings import (
     _ProfileScopedModelEmbeddingBindingCurrentness,
     _revalidate_profile_scoped_model_embedding_operation_binding,
-)
-from branespace.app.services.plugin_runtime import (
-    MemoryActiveGenerationPinResolverReference,
-    MountedPluginRuntime,
-    PluginRuntimeLoadingResult,
 )
 from branespace.kernel.domain.memory.memory_operations import (
     MEMORY_OBSERVE_CAPABILITY_NAME,

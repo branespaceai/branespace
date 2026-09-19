@@ -11,11 +11,11 @@ from unittest.mock import patch
 from branespace.app.runtime.computer.execution_terminal import (
     ComputerExecutionControllingTerminalUnavailableError,
 )
-from branespace.app.services.agent_runs.sequential.preparation.initial import challenge as service
-from branespace.app.services.agent_runs.sequential.preparation.initial import (
+from branespace.app.services.agents.runs.sequential.preparation.initial import challenge as service
+from branespace.app.services.agents.runs.sequential.preparation.initial import (
     persistence as challenge_persistence,
 )
-from branespace.app.services.agent_runs.sequential.preparation.initial.challenge import (
+from branespace.app.services.agents.runs.sequential.preparation.initial.challenge import (
     SequentialRunInitialChallengePreparationState,
     SequentialRunInitialChallengeResult,
     SequentialRunInitialChallengeState,
@@ -23,17 +23,17 @@ from branespace.app.services.agent_runs.sequential.preparation.initial.challenge
     _prepare_local_cli_sequential_run_initial_challenge_for_test_fixture,
     _present_and_initialize_local_cli_sequential_run_for_test_fixture,
 )
-from branespace.app.services.agent_runs.sequential.preparation.initial.challenge import (
+from branespace.app.services.agents.runs.sequential.preparation.initial.challenge import (
     _consume_approved_challenge_for_test_fixture as _fixture_challenge_initializer,
 )
-from branespace.app.services.agent_runs.sequential.preparation.initial.persistence import (
+from branespace.app.services.agents.runs.sequential.preparation.initial.persistence import (
     SequentialRunInitialChallengePersistenceUnavailableError,
     read_durable_sequential_run_challenge,
 )
-from branespace.app.services.agent_runs.sequential.preparation.initial.presenter import (
+from branespace.app.services.agents.runs.sequential.preparation.initial.presenter import (
     TRUSTED_SEQUENTIAL_RUN_WARNING,
 )
-from branespace.app.services.agent_runs.sequential.preparation.session import (
+from branespace.app.services.agents.runs.sequential.preparation.session import (
     initialization as session_service,
 )
 from branespace.data_layer.sqlite.agents.challenges.store import (
@@ -297,7 +297,7 @@ class SequentialAgentInitialChallengeTests(unittest.TestCase):
                     ),
                 ),
                 patch(
-                    "branespace.app.services.agent_runs.sequential.preparation.initial.presenter.open_local_computer_execution_controlling_terminal",
+                    "branespace.app.services.agents.runs.sequential.preparation.initial.presenter.open_local_computer_execution_controlling_terminal",
                     return_value=terminal,
                 ),
             ):
@@ -328,7 +328,7 @@ class SequentialAgentInitialChallengeTests(unittest.TestCase):
                     return_value=_EXPIRES,
                 ),
                 patch(
-                    "branespace.app.services.agent_runs.sequential.preparation.initial.presenter.open_local_computer_execution_controlling_terminal"
+                    "branespace.app.services.agents.runs.sequential.preparation.initial.presenter.open_local_computer_execution_controlling_terminal"
                 ) as open_terminal,
             ):
                 expiry_result = _present(expired, transaction_time=_EXPIRES)
@@ -347,7 +347,7 @@ class SequentialAgentInitialChallengeTests(unittest.TestCase):
                     return_value="2026-08-01T12:00:01Z",
                 ),
                 patch(
-                    "branespace.app.services.agent_runs.sequential.preparation.initial.presenter.open_local_computer_execution_controlling_terminal",
+                    "branespace.app.services.agents.runs.sequential.preparation.initial.presenter.open_local_computer_execution_controlling_terminal",
                     side_effect=ComputerExecutionControllingTerminalUnavailableError(),
                 ),
             ):
@@ -401,7 +401,7 @@ class SequentialAgentInitialChallengeTests(unittest.TestCase):
                     ),
                 ),
                 patch(
-                    "branespace.app.services.agent_runs.sequential.preparation.initial.presenter.open_local_computer_execution_controlling_terminal",
+                    "branespace.app.services.agents.runs.sequential.preparation.initial.presenter.open_local_computer_execution_controlling_terminal",
                     return_value=terminal,
                 ),
                 patch.object(
@@ -463,7 +463,7 @@ class SequentialAgentInitialChallengeTests(unittest.TestCase):
                     ),
                 ),
                 patch(
-                    "branespace.app.services.agent_runs.sequential.preparation.initial.presenter.open_local_computer_execution_controlling_terminal",
+                    "branespace.app.services.agents.runs.sequential.preparation.initial.presenter.open_local_computer_execution_controlling_terminal",
                     return_value=_Terminal(fixture.app_home, approve=True),
                 ),
                 patch.object(
@@ -839,7 +839,7 @@ def _approve_and_present(fixture: _Fixture) -> SequentialRunInitialChallengeResu
             ),
         ),
         patch(
-            "branespace.app.services.agent_runs.sequential.preparation.initial.presenter.open_local_computer_execution_controlling_terminal",
+            "branespace.app.services.agents.runs.sequential.preparation.initial.presenter.open_local_computer_execution_controlling_terminal",
             return_value=_Terminal(fixture.app_home, approve=True),
         ),
     ):

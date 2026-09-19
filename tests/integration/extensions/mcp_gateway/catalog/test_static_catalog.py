@@ -11,10 +11,10 @@ import uuid
 from contextlib import closing
 from unittest.mock import patch
 
-from branespace.app.services.connections.catalog.context import (
+from branespace.app.services.governance.connections.catalog.context import (
     RemoteCatalogContextUnavailable,
 )
-from branespace.app.services.connections.catalog.discovery import (
+from branespace.app.services.governance.connections.catalog.discovery import (
     RemoteCatalogDiscovery,
     RemoteCatalogDiscoveryUnavailable,
 )
@@ -94,7 +94,7 @@ class StaticMcpCatalogTests(unittest.TestCase):
         self.discovery._vault = None
         with (
             patch(
-                "branespace.app.services.connections.catalog.credentials.default_secret_vault_registry",
+                "branespace.app.services.governance.connections.catalog.credentials.default_secret_vault_registry",
                 return_value=self.vault,
             ) as factory,
             patch.object(self.vault, "read_secret", checked_read),
@@ -247,7 +247,7 @@ class StaticMcpCatalogTests(unittest.TestCase):
         self.assertTrue(self.discovery._closed.is_set())
 
     def test_lost_reflection_readback_preserves_committed_pair_without_releasing_a_catalog(self):
-        from branespace.app.services.connections.catalog import credentials
+        from branespace.app.services.governance.connections.catalog import credentials
 
         connect = credentials.connect_readonly_database
         published = []

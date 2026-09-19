@@ -12,6 +12,12 @@ from unittest.mock import PropertyMock, patch
 from branespace.app.runtime.plugins.artifacts import (
     verify_plugin_runtime_artifact_stage,
 )
+from branespace.app.services.extensions.management.lifecycle.commands import disable_plugin
+from branespace.app.services.extensions.runtime import (
+    PluginRuntimeLoadResult,
+    PluginRuntimeLoadState,
+    mount_plugin_runtime,
+)
 from branespace.app.services.memory.provider_databases import commands as database_commands
 from branespace.app.services.memory.provider_databases import queries as database_queries
 from branespace.app.services.memory.provider_databases.commands import (
@@ -29,12 +35,6 @@ from branespace.app.services.memory.provider_databases.queries import (
     MemoryProviderDatabaseFacetUnavailable,
     _prepare_memory_provider_database,
     _revalidate_prepared_memory_provider_database,
-)
-from branespace.app.services.plugin_management.lifecycle.commands import disable_plugin
-from branespace.app.services.plugin_runtime import (
-    PluginRuntimeLoadResult,
-    PluginRuntimeLoadState,
-    mount_plugin_runtime,
 )
 from branespace.data_layer.sqlite.extensions.plugins.migrations import plugin_database_path
 from branespace.data_layer.sqlite.extensions.plugins.provider_database import (

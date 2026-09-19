@@ -6,10 +6,14 @@ import unittest
 from contextlib import closing
 from unittest.mock import patch
 
-from branespace.app.services.authorizations.lifecycle import readiness as resource_authorization
-from branespace.app.services.connections.catalog import context as remote_catalog_context
-from branespace.app.services.connections.catalog import credentials as remote_catalog_credentials
-from branespace.app.services.connections.catalog.discovery import (
+from branespace.app.services.governance.authorizations.lifecycle import (
+    readiness as resource_authorization,
+)
+from branespace.app.services.governance.connections.catalog import context as remote_catalog_context
+from branespace.app.services.governance.connections.catalog import (
+    credentials as remote_catalog_credentials,
+)
+from branespace.app.services.governance.connections.catalog.discovery import (
     RemoteCatalogDiscoveryUnavailable,
 )
 from branespace.data_layer.sqlite.database.manager import connect_existing_database, database_path

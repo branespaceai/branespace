@@ -10,8 +10,8 @@ from unittest.mock import Mock, patch
 
 import branespace.app.cli.main as cli_main_module
 from branespace.app.cli.main import main
-from branespace.app.services.agent_runs.core import AgentRunInvocationResult
-from branespace.app.services.agent_runs.memory_aware import (
+from branespace.app.services.agents.runs.core import AgentRunInvocationResult
+from branespace.app.services.agents.runs.memory_aware import (
     AgentRunMemoryObserveSelection,
     AgentRunMemoryRecallSelection,
     MemoryAwareAgentRunProfilePlan,

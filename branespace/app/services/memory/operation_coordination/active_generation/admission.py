@@ -5,6 +5,12 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, NoReturn, Protocol
 
+from branespace.app.services.extensions.runtime import (
+    ActivatedPluginManifestDigest,
+    MemoryActiveGenerationPinResolverReference,
+    MountedPluginRuntime,
+    PluginRuntimeLoadingResult,
+)
 from branespace.app.services.memory.operation_authority.caller_owners import (
     _MemoryObserveProfilePlanAdmissionLease,
     _MemoryRecallProfilePlanAdmissionLease,
@@ -46,12 +52,6 @@ from branespace.app.services.memory.provider_databases.queries import (
 )
 from branespace.app.services.models.embedding.bindings import (
     _ProfileScopedModelEmbeddingBindingCurrentness,
-)
-from branespace.app.services.plugin_runtime import (
-    ActivatedPluginManifestDigest,
-    MemoryActiveGenerationPinResolverReference,
-    MountedPluginRuntime,
-    PluginRuntimeLoadingResult,
 )
 from branespace.kernel.domain.memory.memory_operations import (
     MEMORY_OBSERVE_CAPABILITY_NAME,

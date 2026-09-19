@@ -16,16 +16,20 @@ from unittest.mock import patch
 from uuid import uuid4
 
 from branespace.app.runtime.plugins.artifacts import stage_plugin_runtime_artifacts
-from branespace.app.services.agent_tools.execution.local import (
+from branespace.app.services.agents.tools.execution.local import (
     ToolInvocationOutcomeUnknown,
 )
-from branespace.app.services.agent_tools.preparation.options import FunctionToolOptionsCatalog
-from branespace.app.services.authorizations.custody.credentials import OAuthCredentialVault
-from branespace.app.services.authorizations.lifecycle import refresh as refresh_attempt
-from branespace.app.services.connections.catalog.sources import CustomRemoteSourceCommands
-from branespace.app.services.plugin_runtime import (
+from branespace.app.services.agents.tools.preparation.options import FunctionToolOptionsCatalog
+from branespace.app.services.extensions.runtime import (
     load_plugin_runtime_providers,
     mount_plugin_runtime,
+)
+from branespace.app.services.governance.authorizations.custody.credentials import (
+    OAuthCredentialVault,
+)
+from branespace.app.services.governance.authorizations.lifecycle import refresh as refresh_attempt
+from branespace.app.services.governance.connections.catalog.sources import (
+    CustomRemoteSourceCommands,
 )
 from branespace.data_layer.sqlite.governance.authorizations.resource_use import (
     TOOL_CUSTODY_CLOSED_EVENT,

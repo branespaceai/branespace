@@ -19,7 +19,7 @@ from branespace.app.runtime.agent_worker.semantic_protocol import (
     _AgentRunSequentialWorkerOperationResult,
     _AgentRunSequentialWorkerSemanticAffinity,
 )
-from branespace.app.services.agent_tools.execution.protocol import FunctionToolProtocolState
+from branespace.app.services.agents.tools.execution.protocol import FunctionToolProtocolState
 from branespace.kernel.domain.agents.sequential.contracts.sequential_requirements import (
     AGENT_RUN_FUNCTION_TOOL_EXECUTION_PROFILES,
     AGENT_RUN_SEQUENTIAL_CONVERSATION_CONTEXTUAL_TOOLS_TRUSTED_HOST_EXECUTION_PROFILE,

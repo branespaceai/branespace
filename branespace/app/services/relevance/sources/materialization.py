@@ -7,8 +7,8 @@ from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import Any
 
-from branespace.app.services.domain_records.catalog import ActivatedDomainRecordType
-from branespace.app.services.domain_records.dtos import DomainRecordRelevanceSource
+from branespace.app.services.extensions.domain_records.catalog import ActivatedDomainRecordType
+from branespace.app.services.extensions.domain_records.dtos import DomainRecordRelevanceSource
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
 from branespace.kernel.domain.extensions.relevance_declarations import (
     SemanticFacetDeclaration,

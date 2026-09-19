@@ -19,13 +19,13 @@ from branespace.app.server.features.agents.agent_runs.sequential_composition imp
 from branespace.app.server.features.agents.agent_runs.sequential_execution_lanes import (
     SequentialHttpServerExecutionLanes,
 )
-from branespace.app.services.agent_runs.core import (
+from branespace.app.services.agents.runs.core import (
     AgentRunInspectionDispatchReason,
     AgentRunInspectionProfileKind,
     AgentRunInspectionResult,
     ProfileAwareAgentRunInspectionResult,
 )
-from branespace.app.services.agent_runs.sequential.http.challenge.contracts import (
+from branespace.app.services.agents.runs.sequential.http.challenge.contracts import (
     SequentialHttpChallengePreparationResult,
     SequentialHttpChallengeShutdownEvidence,
     SequentialHttpOperationApprovalDecisionResult,
@@ -33,24 +33,26 @@ from branespace.app.services.agent_runs.sequential.http.challenge.contracts impo
     SequentialHttpOperationApprovalQueryResult,
     SequentialHttpOperationApprovalQueryState,
 )
-from branespace.app.services.agent_runs.sequential.http.commands.projections import (
+from branespace.app.services.agents.runs.sequential.http.commands.projections import (
     sequential_http_unavailable_result,
 )
-from branespace.app.services.agent_runs.sequential.inspection.option_values import (
+from branespace.app.services.agents.runs.sequential.inspection.option_values import (
     SequentialRunMemoryScopeCandidate,
 )
-from branespace.app.services.agent_runs.sequential.preparation.initial.challenge import (
+from branespace.app.services.agents.runs.sequential.preparation.initial.challenge import (
     SequentialRunInitialChallengePreparationState,
 )
-from branespace.app.services.agent_runs.sequential.preparation.initial.results import (
+from branespace.app.services.agents.runs.sequential.preparation.initial.results import (
     LocalHttpSequentialRunPreparationReason,
 )
 from branespace.app.services.computer_executions.custody.gates import (
     ComputerExecutionProcessGateShutdownResult,
     ComputerExecutionProcessGateShutdownState,
 )
-from branespace.app.services.local_access.web_shell_presenter import WebShellPresenterProof
-from branespace.app.services.plugin_runtime import MountedPluginRuntime
+from branespace.app.services.extensions.runtime import MountedPluginRuntime
+from branespace.app.services.governance.local_access.web_shell_presenter import (
+    WebShellPresenterProof,
+)
 from branespace.kernel.domain.agents.runs.agent_run_primitives import (
     AGENT_RUN_EXECUTION_PROFILE,
 )

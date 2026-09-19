@@ -5,7 +5,7 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
-from branespace.app.services.spatial_semantic_neighborhoods.pagination import (
+from branespace.app.services.relevance.spatial_neighborhoods.pagination import (
     SpatialSemanticPageCursor,
     SpatialSemanticPageCursorError,
     SpatialSemanticPageCursorExpired,

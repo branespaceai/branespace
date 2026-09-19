@@ -10,15 +10,15 @@ from pathlib import Path
 from threading import Event, Lock, Thread
 from typing import Protocol
 
-from branespace.app.services.capabilities.invocations.dtos import (
+from branespace.app.services.extensions.runtime.loading.dtos import ProviderHandlerReference
+from branespace.app.services.extensions.runtime.mounted.mount import MountedPluginRuntime
+from branespace.app.services.governance.capabilities.invocations.dtos import (
     CapabilityProviderInvocationResult,
 )
-from branespace.app.services.capabilities.invocations.queries import (
+from branespace.app.services.governance.capabilities.invocations.queries import (
     _invoke_provider_handler_membrane,
 )
-from branespace.app.services.plugin_runtime.loading.dtos import ProviderHandlerReference
-from branespace.app.services.plugin_runtime.mounted.mount import MountedPluginRuntime
-from branespace.app.services.runtime_connection_context import ProviderInvocationContext
+from branespace.app.services.governance.connection_context import ProviderInvocationContext
 from branespace.bootstrap.home.paths import resolve_home
 from branespace.kernel.domain.capabilities.capability_invocations import (
     CapabilityInvocationRequestEnvelope,

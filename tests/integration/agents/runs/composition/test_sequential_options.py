@@ -7,7 +7,7 @@ from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
 
-from branespace.app.services.agent_runs.sequential.inspection.options import (
+from branespace.app.services.agents.runs.sequential.inspection.options import (
     SEQUENTIAL_RUN_COMPOSITION_OPTIONS_MAX_MEMORY_CANDIDATES,
     SEQUENTIAL_RUN_COMPOSITION_OPTIONS_SCHEMA_ID,
     SEQUENTIAL_RUN_COMPOSITION_OPTIONS_UNAVAILABLE_REASON,
@@ -80,7 +80,7 @@ class SequentialAgentCompositionOptionsTests(unittest.TestCase):
                 handler_source=_HANDLER_SOURCE,
             ) as fixture,
             patch(
-                "branespace.app.services.agent_runs.sequential.inspection.options.list_model_provider_options_from_mounted_runtime",
+                "branespace.app.services.agents.runs.sequential.inspection.options.list_model_provider_options_from_mounted_runtime",
                 side_effect=lambda **values: _model_options_result(
                     fixture,
                     requested_provider_id=values["provider_id"],
@@ -92,7 +92,7 @@ class SequentialAgentCompositionOptionsTests(unittest.TestCase):
                 requested_provider_id=MODEL_INFER_PROVIDER_ID,
             ).options[0]
             with patch(
-                "branespace.app.services.agent_runs.sequential.inspection.options.resolve_model_provider_option",
+                "branespace.app.services.agents.runs.sequential.inspection.options.resolve_model_provider_option",
                 return_value=replace(listed, model_id=exact_model_id),
             ) as resolve:
                 result = _query(
@@ -130,11 +130,11 @@ class SequentialAgentCompositionOptionsTests(unittest.TestCase):
             )
             with (
                 patch(
-                    "branespace.app.services.agent_runs.sequential.inspection.options.list_model_provider_options_from_mounted_runtime",
+                    "branespace.app.services.agents.runs.sequential.inspection.options.list_model_provider_options_from_mounted_runtime",
                     side_effect=AssertionError("exact availability must not enumerate models"),
                 ) as list_options,
                 patch(
-                    "branespace.app.services.agent_runs.sequential.inspection.options.resolve_model_provider_option",
+                    "branespace.app.services.agents.runs.sequential.inspection.options.resolve_model_provider_option",
                     return_value=replace(listed, model_id=exact_model_id),
                 ) as resolve,
             ):
@@ -171,7 +171,7 @@ class SequentialAgentCompositionOptionsTests(unittest.TestCase):
                 memory_mode="bound",
             ) as fixture,
             patch(
-                "branespace.app.services.agent_runs.sequential.inspection.options.list_model_provider_options_from_mounted_runtime",
+                "branespace.app.services.agents.runs.sequential.inspection.options.list_model_provider_options_from_mounted_runtime",
                 side_effect=lambda **values: _model_options_result(
                     fixture,
                     requested_provider_id=values["provider_id"],
@@ -344,7 +344,7 @@ class SequentialAgentCompositionOptionsTests(unittest.TestCase):
                 )
             )
             with patch(
-                "branespace.app.services.agent_runs.sequential.inspection.options._model_witnesses",
+                "branespace.app.services.agents.runs.sequential.inspection.options._model_witnesses",
                 return_value=model_witnesses,
             ):
                 compatible = _query(
@@ -374,7 +374,7 @@ class SequentialAgentCompositionOptionsTests(unittest.TestCase):
             ) as fixture,
         ):
             with patch(
-                "branespace.app.services.agent_runs.sequential.inspection.options.list_model_provider_options_from_mounted_runtime",
+                "branespace.app.services.agents.runs.sequential.inspection.options.list_model_provider_options_from_mounted_runtime",
                 side_effect=AssertionError("model query must not run"),
             ):
                 missing = _query(
@@ -386,7 +386,7 @@ class SequentialAgentCompositionOptionsTests(unittest.TestCase):
             self.assertIsNone(missing.options)
 
             with patch(
-                "branespace.app.services.agent_runs.sequential.inspection.options.list_model_provider_options_from_mounted_runtime",
+                "branespace.app.services.agents.runs.sequential.inspection.options.list_model_provider_options_from_mounted_runtime",
                 side_effect=RuntimeError(_PRIVATE_MARKER),
             ):
                 failed = _query(fixture)
@@ -397,11 +397,11 @@ class SequentialAgentCompositionOptionsTests(unittest.TestCase):
 
             with (
                 patch(
-                    "branespace.app.services.agent_runs.sequential.inspection.options.list_model_provider_options_from_mounted_runtime",
+                    "branespace.app.services.agents.runs.sequential.inspection.options.list_model_provider_options_from_mounted_runtime",
                     side_effect=AssertionError("exact availability must not enumerate models"),
                 ),
                 patch(
-                    "branespace.app.services.agent_runs.sequential.inspection.options.resolve_model_provider_option",
+                    "branespace.app.services.agents.runs.sequential.inspection.options.resolve_model_provider_option",
                     side_effect=RuntimeError(_PRIVATE_MARKER),
                 ),
             ):
@@ -429,7 +429,7 @@ class SequentialAgentCompositionOptionsTests(unittest.TestCase):
                 handler_source=_HANDLER_SOURCE,
             ) as fixture,
             patch(
-                "branespace.app.services.agent_runs.sequential.inspection.options.list_model_provider_options_from_mounted_runtime",
+                "branespace.app.services.agents.runs.sequential.inspection.options.list_model_provider_options_from_mounted_runtime",
                 side_effect=lambda **values: _unavailable_model_options_result(
                     fixture,
                     requested_provider_id=values["provider_id"],
@@ -450,7 +450,7 @@ class SequentialAgentCompositionOptionsTests(unittest.TestCase):
             self.assertEqual(len(result.options.computer_options), 1)
 
             with patch(
-                "branespace.app.services.agent_runs.sequential.inspection.options.list_model_provider_options_from_mounted_runtime",
+                "branespace.app.services.agents.runs.sequential.inspection.options.list_model_provider_options_from_mounted_runtime",
                 side_effect=lambda **values: _unavailable_model_options_result(
                     fixture,
                     requested_provider_id=values["provider_id"],

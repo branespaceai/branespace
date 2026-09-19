@@ -8,7 +8,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from branespace.app.cli.main import main
-from branespace.app.services.model_embedding_target_presets import (
+from branespace.app.services.models.embedding_presets import (
     get_model_embedding_target_preset,
     list_model_embedding_target_presets,
 )

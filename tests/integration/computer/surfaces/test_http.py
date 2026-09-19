@@ -15,7 +15,7 @@ from branespace.app.server.features.computer_executions.composition import (
 from branespace.app.services.computer_executions.custody.gates import (
     ComputerExecutionProcessGates,
 )
-from branespace.app.services.local_access.http_command_authority import (
+from branespace.app.services.governance.local_access.http_command_authority import (
     LocalHttpCommandAuthorityVerifier,
 )
 from branespace.bootstrap.home.paths import ensure_home

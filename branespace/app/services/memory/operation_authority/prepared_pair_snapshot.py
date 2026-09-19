@@ -32,6 +32,13 @@ def _unavailable():
 @lru_cache(maxsize=1)
 def _schema():
     # This is a closed vocabulary, not a cache of caller-supplied classes.
+    from branespace.app.services.extensions.runtime import (
+        ActivatedPluginManifestDigest,
+        PluginRuntimeLoadResult,
+        PluginRuntimeLoadState,
+        ProviderContractSidecarResult,
+        ProviderHandlerReference,
+    )
     from branespace.app.services.memory.operation_contracts.bindings import (
         MemoryDependencyProfile,
         MemoryDocumentEmbeddingDependency,
@@ -59,13 +66,6 @@ def _schema():
     from branespace.app.services.models.inference.bindings import (
         ModelInferenceProviderBindingContext,
         ModelInferenceProviderBindingContextBinding,
-    )
-    from branespace.app.services.plugin_runtime import (
-        ActivatedPluginManifestDigest,
-        PluginRuntimeLoadResult,
-        PluginRuntimeLoadState,
-        ProviderContractSidecarResult,
-        ProviderHandlerReference,
     )
     from branespace.kernel.domain.agents.sequential.contracts.sequential_session_metadata import (
         SequentialAgentRunAuthorityScope,

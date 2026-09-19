@@ -4,6 +4,10 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
+from branespace.app.services.extensions.runtime import (
+    ActivatedPluginManifestDigest,
+    ProviderContractSidecarResult,
+)
 from branespace.app.services.memory.operation_contracts.dtos import (
     MEMORY_DEPENDENCY_PROFILE_SCHEMA_ID,
     MEMORY_DEPENDENCY_PROFILE_V2_SCHEMA_ID,
@@ -30,10 +34,6 @@ from branespace.app.services.models.inference.bindings import (
     ModelInferenceProviderBindingContext,
     ModelInferenceProviderBindingContextBinding,
     model_inference_binding_context_digest,
-)
-from branespace.app.services.plugin_runtime import (
-    ActivatedPluginManifestDigest,
-    ProviderContractSidecarResult,
 )
 from branespace.kernel.domain.extensions.plugin_settings import (
     PluginSettingsValidationError,

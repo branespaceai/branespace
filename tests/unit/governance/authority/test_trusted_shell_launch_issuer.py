@@ -4,14 +4,14 @@ import unittest
 from datetime import UTC, datetime
 from urllib.parse import parse_qs, urlsplit
 
-from branespace.app.services.local_access.shell_authority_handoff import (
+from branespace.app.services.governance.local_access.shell_authority_handoff import (
     InMemoryShellAuthorityHandoffCommand,
 )
-from branespace.app.services.local_access.trusted_shell_launch import (
+from branespace.app.services.governance.local_access.trusted_shell_launch import (
     TrustedShellLaunchIssuer,
     TrustedShellLaunchUnavailableError,
 )
-from branespace.app.services.local_access.web_shell_presenter import (
+from branespace.app.services.governance.local_access.web_shell_presenter import (
     InMemoryWebShellPresenterRegistry,
     WebShellPresenterBootstrap,
     WebShellPresenterUnavailableError,

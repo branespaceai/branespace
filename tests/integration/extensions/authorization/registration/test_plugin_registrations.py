@@ -13,18 +13,18 @@ from unittest.mock import patch
 from uuid import uuid4
 
 from branespace.app.runtime.plugins.sources import discover_source_plugins
-from branespace.app.services.authorizations.registration.plugins import (
-    PluginRegistrationUnavailable,
-    current_registration_manifest,
-    registration_from_declaration,
-    validate_plugin_registration_declarations,
-)
-from branespace.app.services.plugin_management.lifecycle.commands import (
+from branespace.app.services.extensions.management.lifecycle.commands import (
     PluginActivationCommandError,
     activate_plugin,
     disable_plugin,
     enable_plugin,
     install_plugin,
+)
+from branespace.app.services.governance.authorizations.registration.plugins import (
+    PluginRegistrationUnavailable,
+    current_registration_manifest,
+    registration_from_declaration,
+    validate_plugin_registration_declarations,
 )
 from branespace.data_layer.sqlite.database.manager import (
     connect_existing_database,
@@ -142,7 +142,7 @@ class PluginRegistrationActivationTests(unittest.TestCase):
         with (
             patch("socket.getaddrinfo", side_effect=AssertionError("unexpected DNS")),
             patch(
-                "branespace.app.services.plugin_runtime.load_plugin_runtime_providers",
+                "branespace.app.services.extensions.runtime.load_plugin_runtime_providers",
                 side_effect=AssertionError("unexpected runtime loading"),
             ),
         ):
@@ -216,7 +216,7 @@ class PluginRegistrationActivationTests(unittest.TestCase):
         self.install()
         with (
             patch(
-                "branespace.app.services.authorizations.registration.plugins.SQLiteAuthorizationRegistrationStore.publish",
+                "branespace.app.services.governance.authorizations.registration.plugins.SQLiteAuthorizationRegistrationStore.publish",
                 side_effect=PluginRegistrationUnavailable,
             ),
             self.assertRaises(PluginActivationCommandError),

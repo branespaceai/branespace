@@ -8,18 +8,18 @@ from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
 
-from branespace.app.services.agent_runs.core.lifecycle import (
+from branespace.app.services.agents.runs.core.lifecycle import (
     AgentRunLifecycle,
     initialize_memory_aware_agent_run_lifecycle,
 )
-from branespace.app.services.agent_runs.memory_aware import (
+from branespace.app.services.agents.runs.memory_aware import (
     selection as memory_aware_selection,
 )
-from branespace.app.services.agent_runs.memory_aware.context import (
+from branespace.app.services.agents.runs.memory_aware.context import (
     _AgentRunMemorySelectionEvidence,
     _AgentRunMemorySelectionSlotEvidence,
 )
-from branespace.app.services.agent_runs.memory_aware.selection import (
+from branespace.app.services.agents.runs.memory_aware.selection import (
     _AgentRunMemorySelectionWriteResult,
     _write_agent_run_memory_selection,
 )

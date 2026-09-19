@@ -8,7 +8,7 @@ from pathlib import Path
 from types import MappingProxyType, SimpleNamespace
 from unittest.mock import patch
 
-from branespace.app.services.agent_tools.preparation import snapshot as subject
+from branespace.app.services.agents.tools.preparation import snapshot as subject
 from branespace.kernel.domain.substrate.json_values import FrozenJsonArray
 
 
@@ -210,7 +210,7 @@ class ProfileMetadataSnapshotTests(unittest.TestCase):
         snapshot.require_matches(*snapshot.materialize())
 
     def test_real_native_and_typed_profile_metadata_acquisitions_are_detached(self):
-        from branespace.app.services.agent_tools.preparation.profile import (
+        from branespace.app.services.agents.tools.preparation.profile import (
             prepare_function_tool_profile,
         )
         from tests.integration.agents.function_tool_preparation.profiles.test_preparation import (

@@ -13,14 +13,14 @@ from unittest.mock import patch
 
 from branespace.app.runtime.oauth.discovery_http import _ProbeTransport
 from branespace.app.runtime.oauth.metadata_http import OAuthMetadataHttpTransport
-from branespace.app.services.authorizations.ceremony import discovery
-from branespace.app.services.authorizations.ceremony import review as review_module
-from branespace.app.services.authorizations.ceremony.review import (
+from branespace.app.services.governance.authorizations.ceremony import discovery
+from branespace.app.services.governance.authorizations.ceremony import review as review_module
+from branespace.app.services.governance.authorizations.ceremony.review import (
     OAuthDiscoveryOptions,
     OAuthDiscoveryReviewUnavailable,
 )
-from branespace.app.services.authorizations.custody.pending import OAuthPrivateVault
-from branespace.app.services.connections import update_connection
+from branespace.app.services.governance.authorizations.custody.pending import OAuthPrivateVault
+from branespace.app.services.governance.connections import update_connection
 from branespace.data_layer.sqlite.database.manager import connect_existing_database, database_path
 from branespace.data_layer.sqlite.governance.authorizations.ceremonies import (
     AuthorizationCeremonyUnavailable,
@@ -181,8 +181,12 @@ class OAuthDiscoveryScenario:
     ):
         from urllib.parse import parse_qs, urlencode, urlsplit
 
-        from branespace.app.services.authorizations.ceremony import exchange as token_attempt
-        from branespace.app.services.authorizations.custody.credentials import OAuthCredentialVault
+        from branespace.app.services.governance.authorizations.ceremony import (
+            exchange as token_attempt,
+        )
+        from branespace.app.services.governance.authorizations.custody.credentials import (
+            OAuthCredentialVault,
+        )
 
         if source is None:
             source, *_ = self.selected()

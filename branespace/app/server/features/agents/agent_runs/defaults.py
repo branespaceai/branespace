@@ -1,6 +1,6 @@
 """Compose the trusted local Shell facade for saved request defaults."""
 
-from branespace.app.services.agent_runs.defaults import (
+from branespace.app.services.agents.runs.defaults import (
     AgentRunDefaultsConflict,
     AgentRunDefaultsOutcomeUnknown,
     AgentRunDefaultsRejected,

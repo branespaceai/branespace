@@ -12,7 +12,7 @@ from collections.abc import Callable, Sequence
 from typing import Any, Protocol
 from urllib.parse import urlsplit
 
-from branespace.app.services.plugin_registry import (
+from branespace.app.services.extensions.registry import (
     REGISTRY_READ_TIMEOUT_SECONDS,
     RegistryHttpResponse,
     RegistryTransportError,

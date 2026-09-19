@@ -5,6 +5,7 @@ from contextlib import closing
 from dataclasses import dataclass
 from pathlib import Path
 
+from branespace.app.services.extensions.runtime import load_plugin_runtime_providers
 from branespace.app.services.memory.operation_contracts.dtos import (
     MemoryOperationAuthorityCommandResult,
 )
@@ -19,7 +20,6 @@ from branespace.app.services.memory.operation_coordination.plans.preparation imp
     prepare_memory_observe_participant,
     prepare_memory_recall_participant,
 )
-from branespace.app.services.plugin_runtime import load_plugin_runtime_providers
 from branespace.bootstrap.home.paths import resolve_home
 from branespace.data_layer.sqlite.database.manager import (
     DATABASE_OPERATION_ERRORS,

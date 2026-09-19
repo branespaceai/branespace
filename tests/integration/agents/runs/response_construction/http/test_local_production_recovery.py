@@ -4,22 +4,22 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from branespace.app.services.agent_runs.sequential.construction.local_http import (
+from branespace.app.services.agents.runs.sequential.construction.local_http import (
     execution as execution_module,
 )
-from branespace.app.services.agent_runs.sequential.construction.local_http import (
+from branespace.app.services.agents.runs.sequential.construction.local_http import (
     production as production_module,
 )
-from branespace.app.services.agent_runs.sequential.construction.local_http.production import (
+from branespace.app.services.agents.runs.sequential.construction.local_http.production import (
     _open_production_sequential_http_response_construction_executor,
 )
-from branespace.app.services.agent_runs.sequential.construction.production import (
+from branespace.app.services.agents.runs.sequential.construction.production import (
     launch_owner as launch_owner_module,
 )
-from branespace.app.services.agent_runs.sequential.construction.session.cleanup import (
+from branespace.app.services.agents.runs.sequential.construction.session.cleanup import (
     SequentialResponseConstructionSessionInitializationHandoff,
 )
-from branespace.app.services.agent_runs.sequential.http.commands.sqlite_metadata import (
+from branespace.app.services.agents.runs.sequential.http.commands.sqlite_metadata import (
     SQLiteSequentialHttpDurableMetadataAdapter,
 )
 from branespace.app.services.computer_executions.custody.gates import (

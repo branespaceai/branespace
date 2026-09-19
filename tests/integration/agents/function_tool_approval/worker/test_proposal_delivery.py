@@ -11,10 +11,10 @@ from unittest.mock import patch
 
 from branespace.app.runtime.agent_worker import session as worker_runtime
 from branespace.app.runtime.agent_worker.session import AgentRunSequentialWorkerUnavailableError
-from branespace.app.services.agent_runs.function_tools.execution.callbacks import (
+from branespace.app.services.agents.runs.function_tools.execution.callbacks import (
     FunctionToolWorkerCallbackUnavailable,
 )
-from branespace.app.services.agent_runs.sequential.execution.host.session_contracts import (
+from branespace.app.services.agents.runs.sequential.execution.host.session_contracts import (
     SequentialAgentWorkerHostSessionUnavailable,
 )
 from branespace.data_layer.sqlite.agents.delegations.tool_invocations import (

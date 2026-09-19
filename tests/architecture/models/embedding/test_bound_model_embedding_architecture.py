@@ -17,7 +17,7 @@ from tools.repository.repository_paths import REPOSITORY_ROOT as PROJECT_ROOT
 BOUND_MODULE = PROJECT_ROOT / "branespace/app/services/models/embedding/bound_invocations.py"
 MODEL_EMBEDDING_INIT = BOUND_MODULE.parent / "__init__.py"
 CAPABILITY_INVOCATIONS = (
-    PROJECT_ROOT / "branespace/app/services/capabilities/invocations/queries.py"
+    PROJECT_ROOT / "branespace/app/services/governance/capabilities/invocations/queries.py"
 )
 
 
@@ -50,7 +50,7 @@ class BoundModelEmbeddingArchitectureTests(unittest.TestCase):
         forbidden_prefixes = (
             "branespace.app.cli",
             "branespace.app.server",
-            "branespace.app.services.agent_runs",
+            "branespace.app.services.agents.runs",
             "branespace.app.services.memory",
             "branespace.surfaces",
         )

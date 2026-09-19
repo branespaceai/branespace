@@ -4,6 +4,7 @@ from collections.abc import Iterable
 from dataclasses import asdict
 from pathlib import Path
 
+from branespace.app.services.extensions.runtime import MountedPluginRuntime, PluginRuntimeLoadState
 from branespace.app.services.onboarding import (
     OnboardingCommandError,
     OnboardingCommandOutcomeUnknown,
@@ -12,7 +13,6 @@ from branespace.app.services.onboarding import (
     inspect_onboarding,
     prepare_onboarding_provider,
 )
-from branespace.app.services.plugin_runtime import MountedPluginRuntime, PluginRuntimeLoadState
 from branespace.kernel.domain.governance.commands import LOCAL_HTTP_COMMAND_ORIGIN
 from branespace.surfaces.http.features.onboarding.contracts import (
     OnboardingApplyProjection,

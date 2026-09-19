@@ -7,6 +7,11 @@ from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
+from branespace.app.services.extensions.runtime import MountedPluginRuntime
+from branespace.app.services.extensions.runtime.loading.queries import (
+    _revalidate_exact_provider_runtime_route,
+    _seal_exact_provider_runtime_route,
+)
 from branespace.app.services.memory.provider_databases.commands import (
     MemoryProviderDatabaseContext,
     _open_memory_provider_database,
@@ -18,11 +23,6 @@ from branespace.app.services.memory.provider_databases.dtos import (
 )
 from branespace.app.services.memory.provider_databases.queries import (
     _prepare_memory_provider_database,
-)
-from branespace.app.services.plugin_runtime import MountedPluginRuntime
-from branespace.app.services.plugin_runtime.loading.queries import (
-    _revalidate_exact_provider_runtime_route,
-    _seal_exact_provider_runtime_route,
 )
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
 from branespace.kernel.domain.memory.memory_management import (

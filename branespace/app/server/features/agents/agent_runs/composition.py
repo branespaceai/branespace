@@ -16,7 +16,7 @@ from branespace.app.server.features.agents.agent_sessions.function_tools import 
 from branespace.app.server.features.agents.sequential_agent_run_composition_presets.function_tools import (
     compose_preset_endpoints,
 )
-from branespace.app.services.agent_runs.core import (
+from branespace.app.services.agents.runs.core import (
     AgentRunModelAuthorityOutcomeUnknown,
     AgentRunModelAuthorityRejected,
     AgentRunModelAuthorityResult,
@@ -25,27 +25,27 @@ from branespace.app.services.agent_runs.core import (
     inspect_agent_run_model_authority,
     revoke_agent_run_model_authority,
 )
-from branespace.app.services.agent_runs.core.context import (
+from branespace.app.services.agents.runs.core.context import (
     AgentRunConversationHistorySourceReader,
 )
-from branespace.app.services.agent_runs.memory_aware import (
+from branespace.app.services.agents.runs.memory_aware import (
     AgentRunMemoryObserveSelection,
     AgentRunMemoryRecallSelection,
     MemoryAwareAgentRunProfilePlan,
 )
-from branespace.app.services.local_access.http_agent_runs import (
-    LocalHttpAgentRunResult,
-    invoke_agent_run_from_local_http,
-)
-from branespace.app.services.local_access.http_memory_aware_agent_runs import (
-    LocalHttpMemoryAwareAgentRunLaneResult,
-    LocalHttpMemoryAwareAgentRunResult,
-    invoke_memory_aware_agent_run_from_local_http,
-)
-from branespace.app.services.plugin_runtime import (
+from branespace.app.services.extensions.runtime import (
     MountedPluginRuntime,
     PluginRuntimeLoadingResult,
     current_runtime_loading_result,
+)
+from branespace.app.services.governance.local_access.http_agent_runs import (
+    LocalHttpAgentRunResult,
+    invoke_agent_run_from_local_http,
+)
+from branespace.app.services.governance.local_access.http_memory_aware_agent_runs import (
+    LocalHttpMemoryAwareAgentRunLaneResult,
+    LocalHttpMemoryAwareAgentRunResult,
+    invoke_memory_aware_agent_run_from_local_http,
 )
 from branespace.kernel.domain.agents.runs.agent_run_primitives import AGENT_RUN_EXECUTION_PROFILE
 from branespace.kernel.domain.governance.commands import LOCAL_HTTP_COMMAND_ORIGIN

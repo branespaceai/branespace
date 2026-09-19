@@ -25,7 +25,7 @@ from branespace.app.server.application.main import (
 from branespace.app.server.features.agents.agent_runs.sequential_execution_lanes import (
     SequentialHttpServerExecutionLanes,
 )
-from branespace.app.services.agent_runs.sequential.http.challenge.contracts import (
+from branespace.app.services.agents.runs.sequential.http.challenge.contracts import (
     SEQUENTIAL_HTTP_CHALLENGE_SHUTDOWN_WAIT_SECONDS,
     SEQUENTIAL_HTTP_OWNER_CLEANUP_GRACE_SECONDS,
     SEQUENTIAL_HTTP_ROLE_EFFECT_TIMEOUT_CEILING_SECONDS,
@@ -35,14 +35,14 @@ from branespace.app.services.agent_runs.sequential.http.challenge.contracts impo
     SequentialHttpChallengeOwnerShutdownError,
     SequentialHttpChallengeShutdownEvidence,
 )
-from branespace.app.services.agent_runs.sequential.http.challenge.custody import (
+from branespace.app.services.agents.runs.sequential.http.challenge.custody import (
     SequentialHttpChallengeStartError,
 )
 from branespace.app.services.computer_executions.custody.gates import (
     ComputerExecutionProcessGateShutdownResult,
     ComputerExecutionProcessGateShutdownState,
 )
-from branespace.app.services.local_access.http_command_authority import (
+from branespace.app.services.governance.local_access.http_command_authority import (
     LocalHttpCommandAuthorityVerifier,
 )
 from branespace.kernel.domain.agents.sequential.admission.sequential_run_challenges import (

@@ -11,27 +11,27 @@ import branespace.app.runtime.agent_worker.session as worker_module
 from branespace.app.runtime.agent_worker.session import (
     AgentRunSequentialWorkerLaunchFailedError,
 )
-from branespace.app.services.agent_runs.sequential.execution.coordinator import (
+from branespace.app.services.agents.runs.sequential.execution.coordinator import (
     production_preparation as production,
 )
-from branespace.app.services.agent_runs.sequential.execution.terminal.terminalization import (
+from branespace.app.services.agents.runs.sequential.execution.terminal.terminalization import (
     SEQUENTIAL_FAILURE_CLOSURE_EVENT_TYPE,
 )
-from branespace.app.services.agent_runs.sequential.inspection.inspection import (
+from branespace.app.services.agents.runs.sequential.inspection.inspection import (
     SequentialAgentRunInspector,
 )
-from branespace.app.services.agent_runs.sequential.inspection.sqlite import (
+from branespace.app.services.agents.runs.sequential.inspection.sqlite import (
     SQLiteSequentialInspectionSnapshotReader,
 )
-from branespace.app.services.agent_runs.sequential.memory.execution.observation import (
+from branespace.app.services.agents.runs.sequential.memory.execution.observation import (
     SEQUENTIAL_OBSERVATION_CLAIM_EVENT_TYPE,
     SEQUENTIAL_OBSERVATION_TERMINAL_EVENT_TYPE,
     SequentialMemoryObservationWrite,
 )
-from branespace.app.services.agent_runs.sequential.memory.execution.observation_adapter import (
+from branespace.app.services.agents.runs.sequential.memory.execution.observation_adapter import (
     SequentialSQLiteMemoryObservationLedger,
 )
-from branespace.app.services.agent_runs.sequential.preparation.initial.challenge import (
+from branespace.app.services.agents.runs.sequential.preparation.initial.challenge import (
     SequentialRunInitialChallengeState,
 )
 from branespace.app.services.computer_executions.custody.gates import (

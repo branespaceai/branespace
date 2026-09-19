@@ -60,7 +60,7 @@ from branespace.app.server.application.web_shell_core_child import (
 from branespace.app.server.application.web_shell_core_child import (
     serve_web_shell_core_child as _serve_core_child,
 )
-from branespace.app.services.local_access.browser_bindings import (
+from branespace.app.services.governance.local_access.browser_bindings import (
     BrowserBindingOriginRebindError,
     revoke_browser_bindings_for_origin_rebind,
 )

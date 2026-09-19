@@ -2,8 +2,8 @@ from __future__ import annotations
 
 import unittest
 
-from branespace.app.services.domain_records.dtos import DomainRecordSemanticRow
-from branespace.app.services.domain_records.semantic_authorities import (
+from branespace.app.services.extensions.domain_records.dtos import DomainRecordSemanticRow
+from branespace.app.services.extensions.domain_records.semantic_authorities import (
     DomainRecordSemanticAuthorityError,
     DomainRecordSemanticAuthorityPartition,
     compose_domain_record_semantic_authorities,

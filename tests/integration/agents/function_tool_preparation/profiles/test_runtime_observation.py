@@ -14,27 +14,27 @@ from branespace.app.runtime.plugins.artifacts import verify_plugin_runtime_artif
 from branespace.app.runtime.plugins.snapshot_imports import (
     RuntimeArtifactModuleLoader,
 )
-from branespace.app.services.agent_tools.native.provider_options import (
+from branespace.app.services.agents.tools.native.provider_options import (
     resolve_agent_tool_provider_option,
 )
-from branespace.app.services.agent_tools.preparation import model as model_module
-from branespace.app.services.agent_tools.preparation import profile as profile_module
-from branespace.app.services.agent_tools.preparation.profile import (
+from branespace.app.services.agents.tools.preparation import model as model_module
+from branespace.app.services.agents.tools.preparation import profile as profile_module
+from branespace.app.services.agents.tools.preparation.profile import (
     FunctionToolProfileUnavailable,
     prepare_function_tool_profile,
 )
-from branespace.app.services.plugin_management.lifecycle.commands import disable_plugin
-from branespace.app.services.plugin_runtime import (
+from branespace.app.services.extensions.management.lifecycle.commands import disable_plugin
+from branespace.app.services.extensions.runtime import (
     ModelProviderOptionsResolverReference,
     PluginRuntimeLoadState,
     load_plugin_runtime_providers,
     mount_plugin_runtime,
 )
-from branespace.app.services.plugin_runtime.facets.agent_tool_facets import (
+from branespace.app.services.extensions.runtime.facets.agent_tool_facets import (
     AgentToolProviderOptionsResolverReference,
 )
-from branespace.app.services.plugin_runtime.loading import runtime_loading
-from branespace.app.services.plugin_runtime.loading.health import (
+from branespace.app.services.extensions.runtime.loading import runtime_loading
+from branespace.app.services.extensions.runtime.loading.health import (
     RUNTIME_SOURCE_UNCERTAIN_REASON,
     runtime_admission_unavailable_reason,
 )

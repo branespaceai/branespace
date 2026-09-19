@@ -7,16 +7,19 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from branespace.app.server.features.onboarding.composition import AppOnboardingReader
-from branespace.app.services.agent_run_composition_presets import (
+from branespace.app.services.agents.composition_presets import (
     create_agent_run_composition_preset,
     set_default_agent_run_composition_preset,
 )
-from branespace.app.services.model_embedding_target_presets import (
+from branespace.app.services.extensions.management.lifecycle import (
+    PluginListEntry,
+    PluginListResult,
+)
+from branespace.app.services.models.embedding_presets import (
     create_model_embedding_target_preset,
     set_default_model_embedding_target_preset,
 )
 from branespace.app.services.onboarding import inspect_onboarding
-from branespace.app.services.plugin_management.lifecycle import PluginListEntry, PluginListResult
 from branespace.bootstrap.home.paths import ensure_home
 from branespace.data_layer.sqlite.database.manager import initialize_database
 from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN

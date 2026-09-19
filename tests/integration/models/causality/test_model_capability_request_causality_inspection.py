@@ -5,12 +5,12 @@ import unittest
 from contextlib import closing
 from pathlib import Path
 
-from branespace.app.services.conversations import (
+from branespace.app.services.agents.conversations import (
     inspect_capability_invocation_model_request_links,
     inspect_model_invocation_capability_request_links,
     record_model_capability_request_causality,
 )
-from branespace.app.services.conversations.contracts.identities import (
+from branespace.app.services.agents.conversations.contracts.identities import (
     CORE_MODEL_INVOCATION_REQUESTED_CAPABILITY_INVOCATION_RELATION_TYPE,
 )
 from branespace.data_layer.sqlite.database.manager import connect_database, database_path

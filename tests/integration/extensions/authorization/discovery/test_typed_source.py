@@ -10,25 +10,27 @@ from dataclasses import asdict
 from unittest.mock import patch
 from uuid import uuid4
 
-from branespace.app.services.agent_tools.preparation.options import (
+from branespace.app.services.agents.tools.preparation.options import (
     FunctionToolOptionsResult,
     _option,
     _typed_bindings,
 )
-from branespace.app.services.authorizations.ceremony.callback import saved_source
-from branespace.app.services.authorizations.ceremony.sources import OAuthDiscoverySourceUnavailable
-from branespace.app.services.authorizations.lifecycle.readiness import (
-    ready_oauth_typed_authorizations,
-    resolve_oauth_typed_authorization,
-    resolve_oauth_typed_binding_authorization,
-)
-from branespace.app.services.plugin_management.lifecycle.commands import (
+from branespace.app.services.extensions.management.lifecycle.commands import (
     activate_plugin,
     disable_plugin,
     enable_plugin,
     install_plugin,
 )
-from branespace.app.services.plugin_runtime import load_plugin_runtime_providers
+from branespace.app.services.extensions.runtime import load_plugin_runtime_providers
+from branespace.app.services.governance.authorizations.ceremony.callback import saved_source
+from branespace.app.services.governance.authorizations.ceremony.sources import (
+    OAuthDiscoverySourceUnavailable,
+)
+from branespace.app.services.governance.authorizations.lifecycle.readiness import (
+    ready_oauth_typed_authorizations,
+    resolve_oauth_typed_authorization,
+    resolve_oauth_typed_binding_authorization,
+)
 from branespace.data_layer.sqlite.database.manager import connect_existing_database, database_path
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.tools.agent.declarations.bindings import SavedToolBinding
@@ -186,8 +188,8 @@ class TypedOAuthSourceTests(OAuthDiscoveryScenario, unittest.TestCase):
         shutil.copyfile(database_path(cls.home), cls.template)
 
     def prepare_resource_call(self, *, expires_in=3600, allow_refresh=False):
-        from branespace.app.services.connections import set_global_default_connection
-        from branespace.app.services.permissions.commands import grant_permission
+        from branespace.app.services.governance.connections import set_global_default_connection
+        from branespace.app.services.governance.permissions.commands import grant_permission
 
         result, vault = self._exchange_case(
             {
@@ -249,7 +251,7 @@ class TypedOAuthSourceTests(OAuthDiscoveryScenario, unittest.TestCase):
         self, vault, *, text="Authorized document", document_id="doc-1", replay=False
     ):
         from branespace.app.runtime.oauth import resource_http as oauth_resource_http
-        from branespace.app.services.capabilities.invocations import (
+        from branespace.app.services.governance.capabilities.invocations import (
             invoke_prepared_capability_provider,
             prepare_capability_provider_invocation,
         )
@@ -278,7 +280,7 @@ class TypedOAuthSourceTests(OAuthDiscoveryScenario, unittest.TestCase):
             )
             invoked = invoke_prepared_capability_provider(prepared)
             if replay:
-                from branespace.app.services.capabilities.invocations import oauth
+                from branespace.app.services.governance.capabilities.invocations import oauth
 
                 with patch.object(
                     oauth, "_DirectInvocation", wraps=oauth._DirectInvocation
@@ -290,7 +292,7 @@ class TypedOAuthSourceTests(OAuthDiscoveryScenario, unittest.TestCase):
         return invoked, socket, expected
 
     def resource_traces(self):
-        from branespace.app.services.capabilities.invocation_traces import (
+        from branespace.app.services.governance.capabilities.invocation_traces import (
             list_capability_invocation_traces,
         )
 
@@ -302,7 +304,7 @@ class TypedOAuthSourceTests(OAuthDiscoveryScenario, unittest.TestCase):
         from branespace.app.server.features.governance.capabilities.composition import (
             capability_invocation_trace_projection_from_entry,
         )
-        from branespace.app.services.capabilities.invocation_traces.commands import (
+        from branespace.app.services.governance.capabilities.invocation_traces.commands import (
             trace_capability_provider_invocation_result,
         )
         from branespace.surfaces.http.features.governance.capabilities.schemas import (

@@ -6,7 +6,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from branespace.app.services.domain_records.authority import (
+from branespace.app.services.extensions.domain_records.authority import (
     ResolvedDomainRecordAuthority,
 )
 from branespace.app.services.relevance.sources.catalog import (

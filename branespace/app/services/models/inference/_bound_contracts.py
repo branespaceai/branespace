@@ -3,7 +3,9 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import TYPE_CHECKING
 
-from branespace.app.services.capabilities.invocations.dtos import CapabilityProviderInvocationResult
+from branespace.app.services.governance.capabilities.invocations.dtos import (
+    CapabilityProviderInvocationResult,
+)
 from branespace.kernel.domain.capabilities.capability_invocations import (
     CapabilityInvocationRequestEnvelope,
 )
@@ -46,7 +48,7 @@ from branespace.kernel.domain.models.model_invocations import (
 )
 
 if TYPE_CHECKING:
-    from branespace.app.services.plugin_runtime import PluginRuntimeLoadingResult
+    from branespace.app.services.extensions.runtime import PluginRuntimeLoadingResult
 
     from .bound_invocations import _PresealedModelInferenceChild
 

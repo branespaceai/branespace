@@ -9,6 +9,7 @@ from unittest.mock import patch
 
 import branespace.app.services.memory.operation_coordination.plans.currentness as plans_currentness_1
 import branespace.app.services.memory.operation_coordination.plans.preparation as plans_preparation_2
+from branespace.app.services.extensions.runtime import mount_plugin_runtime
 from branespace.app.services.memory.operation_coordination.plans.models import (
     MemoryOperationPlanError,
 )
@@ -16,7 +17,6 @@ from branespace.app.services.memory.provider_databases import queries
 from branespace.app.services.memory.provider_databases.queries import (
     MemoryProviderDatabaseFacetUnavailable,
 )
-from branespace.app.services.plugin_runtime import mount_plugin_runtime
 from tests.support.memory.operations.operation_plans import (
     CALLER_PLUGIN_ID,
     _activation,

@@ -5,6 +5,7 @@ from collections.abc import Callable, Iterable
 from pathlib import Path
 from typing import Protocol
 
+from branespace.app.services.extensions.runtime import MountedPluginRuntime
 from branespace.app.services.memory.revectorizations.execution.wake_worker import (
     MemoryRevectorizationWakeSubmissionResult,
 )
@@ -25,7 +26,6 @@ from branespace.app.services.memory.revectorizations.operator.start import (
     _start_memory_revectorization_from_local_http,
     preview_memory_revectorization,
 )
-from branespace.app.services.plugin_runtime import MountedPluginRuntime
 from branespace.kernel.domain.governance.commands import LOCAL_HTTP_COMMAND_ORIGIN
 from branespace.surfaces.http.features.memory.contracts import (
     MemoryRevectorizationCancelProjection,

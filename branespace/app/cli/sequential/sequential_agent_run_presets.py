@@ -7,7 +7,7 @@ from typing import Any
 
 from branespace.app.cli.commands.common.administration import parse_positive_cli_int
 from branespace.app.cli.sequential import function_tool_presets
-from branespace.app.services.sequential_agent_run_composition_presets import (
+from branespace.app.services.agents.sequential_presets import (
     SequentialAgentRunCompositionPresetCommandError,
     SequentialAgentRunCompositionPresetQueryError,
     clear_default_sequential_agent_run_composition_preset,

@@ -9,7 +9,7 @@ from dataclasses import fields, replace
 from types import MappingProxyType
 from unittest.mock import patch
 
-from branespace.app.services.agent_runs.function_tools.preparation.initial import (
+from branespace.app.services.agents.runs.function_tools.preparation.initial import (
     prepare_function_tool_initial_consent,
 )
 from branespace.app.services.memory.operation_authority import caller_execution_identity as owner
@@ -321,7 +321,7 @@ class SequentialPayloadWitnessTests(unittest.TestCase):
         return plan, pair
 
     def test_outer_join_exit_cannot_hide_revocation_or_ref_drift(self):
-        from branespace.app.services.agent_runs.sequential.memory.preparation import (
+        from branespace.app.services.agents.runs.sequential.memory.preparation import (
             outer_prebinding as outer,
         )
 

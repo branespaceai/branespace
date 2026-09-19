@@ -13,16 +13,16 @@ from unittest.mock import patch
 from fastapi.testclient import TestClient
 
 from branespace.app.server.application.main import create_server_app
-from branespace.app.services.onboarding import apply_onboarding
-from branespace.app.services.plugin_management.lifecycle.commands import (
+from branespace.app.services.extensions.management.lifecycle.commands import (
     activate_plugin,
     enable_plugin,
     install_plugin,
 )
-from branespace.app.services.plugin_runtime import (
+from branespace.app.services.extensions.runtime import (
     expand_mounted_onboarding_runtime,
     load_and_mount_plugin_runtime,
 )
+from branespace.app.services.onboarding import apply_onboarding
 from branespace.bootstrap.home.paths import ensure_home
 from branespace.data_layer.sqlite.database.manager import initialize_database
 from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
@@ -202,7 +202,7 @@ class FirstRunRuntimeExpansionTests(unittest.TestCase):
                     return_value=vault,
                 ),
                 patch(
-                    "branespace.app.services.agent_tools.native.provider_options."
+                    "branespace.app.services.agents.tools.native.provider_options."
                     "default_secret_vault_registry",
                     return_value=vault,
                 ),
@@ -381,7 +381,7 @@ class FirstRunRuntimeExpansionTests(unittest.TestCase):
             vault = RecordingSecretVault()
             with (
                 patch(
-                    "branespace.app.services.connections.lifecycle.onboarding.default_secret_vault_registry",
+                    "branespace.app.services.governance.connections.lifecycle.onboarding.default_secret_vault_registry",
                     return_value=vault,
                 ),
                 TestClient(app) as client,

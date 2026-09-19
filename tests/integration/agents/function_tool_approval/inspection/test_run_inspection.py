@@ -10,10 +10,12 @@ from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 from branespace.app.runtime.agent_worker.session import AgentRunSequentialWorkerUnavailableError
-from branespace.app.services.agent_runs.function_tools.inspection.runs import (
+from branespace.app.services.agents.runs.function_tools.inspection.runs import (
     inspect_function_tool_run,
 )
-from branespace.app.services.connections.network.policy import RemoteNetworkPolicyUnavailable
+from branespace.app.services.governance.connections.network.policy import (
+    RemoteNetworkPolicyUnavailable,
+)
 from branespace.data_layer.sqlite.database.manager import database_path
 from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
 from branespace.kernel.domain.extensions.runtime import MOVE_STATE_CHANGED_EVENT_TYPE
@@ -47,12 +49,12 @@ class FunctionToolRunInspectionTests(unittest.TestCase):
             **values, provider_result=provider_result
         )
         self.assertEqual(terminal.state, "succeeded")
-        from branespace.app.services.agent_runs.function_tools.inspection.runs import (
+        from branespace.app.services.agents.runs.function_tools.inspection.runs import (
             _inspect_rows,
             _validate_move,
             inspect_function_tool_run,
         )
-        from branespace.app.services.agent_runs.sequential.inspection.sqlite import (
+        from branespace.app.services.agents.runs.sequential.inspection.sqlite import (
             SEQUENTIAL_SQLITE_INSPECTION_VOCABULARY,
         )
         from branespace.data_layer.sqlite.agents.delegations.function_tool_inspection import (

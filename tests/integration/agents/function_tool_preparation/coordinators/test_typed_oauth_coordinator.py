@@ -7,17 +7,19 @@ import unittest
 from unittest.mock import patch
 
 from branespace.app.runtime.oauth import resource_http as oauth_resource_http
-from branespace.app.services.agent_tools.preparation.options import FunctionToolOptionsCatalog
-from branespace.app.services.agent_tools.preparation.profile import (
+from branespace.app.services.agents.sequential_presets.function_tool_authority import (
+    FunctionToolProfileAuthority,
+)
+from branespace.app.services.agents.tools.preparation.options import FunctionToolOptionsCatalog
+from branespace.app.services.agents.tools.preparation.profile import (
     prepare_function_tool_profile,
 )
-from branespace.app.services.connections.catalog.sources import CustomRemoteSourceCommands
-from branespace.app.services.plugin_runtime import (
+from branespace.app.services.extensions.runtime import (
     load_plugin_runtime_providers,
     mount_plugin_runtime,
 )
-from branespace.app.services.sequential_agent_run_composition_presets.function_tool_authority import (
-    FunctionToolProfileAuthority,
+from branespace.app.services.governance.connections.catalog.sources import (
+    CustomRemoteSourceCommands,
 )
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
 from tests.integration.agents.function_tool_preparation.coordinators import (
@@ -127,7 +129,7 @@ class TypedOAuthCoordinatorTests(unittest.TestCase):
             patch("socket.getaddrinfo", side_effect=public_dns),
             patch.object(oauth_resource_http, "open_oauth_pinned_connection", return_value=wire),
             patch(
-                "branespace.app.services.agent_runs.function_tools.execution.coordinator.default_secret_vault_registry",
+                "branespace.app.services.agents.runs.function_tools.execution.coordinator.default_secret_vault_registry",
                 return_value=self.vault,
             ),
         ):

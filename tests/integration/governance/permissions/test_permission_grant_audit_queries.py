@@ -5,8 +5,11 @@ import unittest
 from contextlib import closing
 from pathlib import Path
 
-from branespace.app.services.permissions import list_permission_grant_audit_entries
-from branespace.app.services.permissions.commands import grant_permission, revoke_permission
+from branespace.app.services.governance.permissions import list_permission_grant_audit_entries
+from branespace.app.services.governance.permissions.commands import (
+    grant_permission,
+    revoke_permission,
+)
 from branespace.bootstrap.home.paths import ensure_home
 from branespace.data_layer.sqlite.database.manager import (
     connect_database,

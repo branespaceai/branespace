@@ -6,7 +6,7 @@ from contextlib import closing
 from datetime import UTC, datetime
 from pathlib import Path
 
-from branespace.app.services.sequential_agent_run_composition_presets import (
+from branespace.app.services.agents.sequential_presets import (
     SequentialAgentRunCompositionPresetCommandError,
     create_sequential_agent_run_composition_preset_v5,
     delete_sequential_agent_run_composition_preset,

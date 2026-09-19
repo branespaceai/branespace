@@ -6,13 +6,13 @@ import pickle
 import unittest
 from unittest.mock import patch
 
-from branespace.app.services.plugin_runtime.computer.computer_mounts import (
+from branespace.app.services.extensions.runtime.computer.computer_mounts import (
     MOUNTED_COMPUTER_RESOURCES_UNAVAILABLE_REASON,
     ComputerResourceOperationHandoff,
     MountedComputerResourceCatalog,
     MountedComputerResourcesUnavailable,
 )
-from branespace.app.services.plugin_runtime.facets.computer_facets import (
+from branespace.app.services.extensions.runtime.facets.computer_facets import (
     ComputerProviderRuntimeFacet,
 )
 from branespace.kernel.domain.computer.resources.resource_declarations import (
@@ -56,7 +56,7 @@ class MountedComputerResourceCatalogTests(unittest.TestCase):
         catalog = _mount((_facet(resolver=resolver, with_handler=True),))
         with (
             patch(
-                "branespace.app.services.plugin_runtime.computer.computer_mount_state."
+                "branespace.app.services.extensions.runtime.computer.computer_mount_state."
                 "resolve_local_macos_computer_host_facts"
             ) as host_facts,
             self.assertRaises(MountedComputerResourcesUnavailable) as raised,
@@ -114,7 +114,7 @@ class MountedComputerResourceCatalogTests(unittest.TestCase):
 
         with (
             patch(
-                "branespace.app.services.plugin_runtime.computer.computer_mount_state."
+                "branespace.app.services.extensions.runtime.computer.computer_mount_state."
                 "ComputerProviderSupervisorManager",
                 return_value=manager,
             ),
@@ -165,7 +165,7 @@ class MountedComputerResourceCatalogTests(unittest.TestCase):
         manager = _FakeSupervisorManager()
         with (
             patch(
-                "branespace.app.services.plugin_runtime.computer.computer_mount_state."
+                "branespace.app.services.extensions.runtime.computer.computer_mount_state."
                 "ComputerProviderSupervisorManager",
                 return_value=manager,
             ),
@@ -200,7 +200,7 @@ class MountedComputerResourceCatalogTests(unittest.TestCase):
         second_manager = _FakeSupervisorManager()
         with (
             patch(
-                "branespace.app.services.plugin_runtime.computer.computer_mount_state.uuid4",
+                "branespace.app.services.extensions.runtime.computer.computer_mount_state.uuid4",
                 side_effect=(
                     HOST_GENERATION_ONE,
                     HOST_GENERATION_TWO,
@@ -209,7 +209,7 @@ class MountedComputerResourceCatalogTests(unittest.TestCase):
                 ),
             ),
             patch(
-                "branespace.app.services.plugin_runtime.computer.computer_mount_state."
+                "branespace.app.services.extensions.runtime.computer.computer_mount_state."
                 "ComputerProviderSupervisorManager",
                 side_effect=(first_manager, second_manager),
             ),
@@ -239,7 +239,7 @@ class MountedComputerResourceCatalogTests(unittest.TestCase):
             fork_handoff = ComputerResourceOperationHandoff()
             with (
                 patch(
-                    "branespace.app.services.plugin_runtime.computer.computer_mounts._CURRENT_PROCESS_ID",
+                    "branespace.app.services.extensions.runtime.computer.computer_mounts._CURRENT_PROCESS_ID",
                     return_value=9_999_999,
                 ),
                 self.assertRaises(MountedComputerResourcesUnavailable),
@@ -294,7 +294,7 @@ class MountedComputerResourceCatalogTests(unittest.TestCase):
         )
         with (
             patch(
-                "branespace.app.services.plugin_runtime.computer.computer_mount_state."
+                "branespace.app.services.extensions.runtime.computer.computer_mount_state."
                 "ComputerProviderSupervisorManager",
                 return_value=manager,
             ),
@@ -335,7 +335,7 @@ class MountedComputerResourceCatalogTests(unittest.TestCase):
         resolver_only_manager = _FakeSupervisorManager()
         with (
             patch(
-                "branespace.app.services.plugin_runtime.computer.computer_mount_state."
+                "branespace.app.services.extensions.runtime.computer.computer_mount_state."
                 "ComputerProviderSupervisorManager",
                 return_value=resolver_only_manager,
             ),
@@ -354,7 +354,7 @@ class MountedComputerResourceCatalogTests(unittest.TestCase):
         ready_manager = _FakeSupervisorManager()
         with (
             patch(
-                "branespace.app.services.plugin_runtime.computer.computer_mount_state."
+                "branespace.app.services.extensions.runtime.computer.computer_mount_state."
                 "ComputerProviderSupervisorManager",
                 return_value=ready_manager,
             ),
@@ -389,12 +389,12 @@ class MountedComputerResourceCatalogTests(unittest.TestCase):
 
         with (
             patch(
-                "branespace.app.services.plugin_runtime.computer.computer_mount_state."
+                "branespace.app.services.extensions.runtime.computer.computer_mount_state."
                 "ComputerProviderSupervisorManager",
                 return_value=manager,
             ),
             patch(
-                "branespace.app.services.plugin_runtime.computer.computer_mount_state."
+                "branespace.app.services.extensions.runtime.computer.computer_mount_state."
                 "resolve_local_macos_computer_host_facts",
                 side_effect=lambda: current_host,
             ),
@@ -415,7 +415,7 @@ class MountedComputerResourceCatalogTests(unittest.TestCase):
         policy_manager = _FakeSupervisorManager()
         with (
             patch(
-                "branespace.app.services.plugin_runtime.computer.computer_mount_state."
+                "branespace.app.services.extensions.runtime.computer.computer_mount_state."
                 "ComputerProviderSupervisorManager",
                 return_value=policy_manager,
             ),
@@ -444,7 +444,7 @@ class MountedComputerResourceCatalogTests(unittest.TestCase):
         limits_manager = _FakeSupervisorManager()
         with (
             patch(
-                "branespace.app.services.plugin_runtime.computer.computer_mount_state."
+                "branespace.app.services.extensions.runtime.computer.computer_mount_state."
                 "ComputerProviderSupervisorManager",
                 return_value=limits_manager,
             ),
@@ -474,12 +474,12 @@ class MountedComputerResourceCatalogTests(unittest.TestCase):
         current_host = _host_facts()
         with (
             patch(
-                "branespace.app.services.plugin_runtime.computer.computer_mount_state."
+                "branespace.app.services.extensions.runtime.computer.computer_mount_state."
                 "ComputerProviderSupervisorManager",
                 return_value=host_manager,
             ),
             patch(
-                "branespace.app.services.plugin_runtime.computer.computer_mount_state."
+                "branespace.app.services.extensions.runtime.computer.computer_mount_state."
                 "resolve_local_macos_computer_host_facts",
                 side_effect=lambda: current_host,
             ),
@@ -539,7 +539,7 @@ class MountedComputerResourceCatalogTests(unittest.TestCase):
                 facet = _facet(resolver=_valid_resolver, with_handler=True)
                 with (
                     patch(
-                        "branespace.app.services.plugin_runtime.computer.computer_mount_state."
+                        "branespace.app.services.extensions.runtime.computer.computer_mount_state."
                         "ComputerProviderSupervisorManager",
                         return_value=manager,
                     ),

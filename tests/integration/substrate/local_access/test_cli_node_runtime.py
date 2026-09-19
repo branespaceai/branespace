@@ -8,7 +8,7 @@ from contextlib import closing
 from pathlib import Path
 from unittest.mock import patch
 
-from branespace.app.services.agent_sessions import AgentSessionService
+from branespace.app.services.agents.sessions import AgentSessionService
 from branespace.bootstrap.home.paths import BRANESPACE_HOME_DIRS, ensure_home, resolve_home
 from branespace.data_layer.sqlite.database.manager import (
     DEFAULT_DB_FILENAME,

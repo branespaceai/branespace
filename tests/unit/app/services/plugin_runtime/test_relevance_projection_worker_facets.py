@@ -8,7 +8,7 @@ from branespace.app.runtime.plugins.snapshot_imports import (
     RuntimeArtifactImportProvenance,
 )
 from branespace.app.runtime.plugins.sources import discover_source_plugins
-from branespace.app.services.plugin_runtime.facets.relevance_projection_worker_facets import (
+from branespace.app.services.extensions.runtime.facets.relevance_projection_worker_facets import (
     RELEVANCE_HOST_PROJECTION_WORKER_FACET_ID,
     RELEVANCE_PLUGIN_LOCAL_PROJECTION_WORKER_FACET_ID,
     RelevanceProjectionWorkerFacetValidationError,
@@ -16,17 +16,17 @@ from branespace.app.services.plugin_runtime.facets.relevance_projection_worker_f
     relevance_projection_worker_runtime_facet_validation_failures_for,
     typed_relevance_projection_worker_declarations_from_context,
 )
-from branespace.app.services.plugin_runtime.loading.contribution_materialization import (
+from branespace.app.services.extensions.runtime.loading.contribution_materialization import (
     materialize_runtime_contribution,
 )
-from branespace.app.services.plugin_runtime.loading.contribution_publication import (
+from branespace.app.services.extensions.runtime.loading.contribution_publication import (
     RuntimeContribution,
 )
-from branespace.app.services.plugin_runtime.loading.dtos import (
+from branespace.app.services.extensions.runtime.loading.dtos import (
     PluginRuntimeLoadResult,
     PluginRuntimeLoadState,
 )
-from branespace.app.services.plugin_runtime.loading.queries import PluginRuntimeLoadingResult
+from branespace.app.services.extensions.runtime.loading.queries import PluginRuntimeLoadingResult
 from branespace.kernel.domain.relevance.query_v1 import (
     RELEVANCE_QUERY_CONTRACT_DIGEST,
     RELEVANCE_QUERY_CONTRACT_ID,

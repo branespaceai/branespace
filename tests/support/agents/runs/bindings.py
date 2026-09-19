@@ -4,11 +4,11 @@ import hashlib
 import json
 from typing import Any
 
-from branespace.app.services.agent_runs.core.bindings import (
+from branespace.app.services.agents.runs.core.bindings import (
     PreparedAgentRunBinding,
     prepare_agent_run_binding,
 )
-from branespace.app.services.plugin_runtime import (
+from branespace.app.services.extensions.runtime import (
     ActivatedPluginManifestDigest,
     ModelInferenceProviderAuthorityDescriptor,
     PluginRuntimeLoadingResult,

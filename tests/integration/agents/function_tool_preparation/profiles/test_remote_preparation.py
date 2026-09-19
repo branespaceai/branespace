@@ -11,36 +11,36 @@ from dataclasses import replace
 from unittest.mock import patch
 from uuid import uuid4
 
-from branespace.app.services.agent_tools.authority.leaf import (
+from branespace.app.services.agents.tools.authority.leaf import (
     prepared_function_tool_leaves,
 )
-from branespace.app.services.agent_tools.preparation.options import FunctionToolOptionsCatalog
-from branespace.app.services.agent_tools.preparation.profile import (
+from branespace.app.services.agents.tools.preparation.options import FunctionToolOptionsCatalog
+from branespace.app.services.agents.tools.preparation.profile import (
     FunctionToolProfileUnavailable,
     prepare_function_tool_profile,
 )
-from branespace.app.services.agent_tools.preparation.selection import saved_tool_connection_ids
-from branespace.app.services.connections import create_connection
-from branespace.app.services.connections.catalog.authority import (
+from branespace.app.services.agents.tools.preparation.selection import saved_tool_connection_ids
+from branespace.app.services.extensions.runtime import (
+    load_plugin_runtime_providers,
+    mount_plugin_runtime,
+)
+from branespace.app.services.governance.connections import create_connection
+from branespace.app.services.governance.connections.catalog.authority import (
     RemoteCatalogAuthority,
     RemoteCatalogAuthorityUnavailable,
 )
-from branespace.app.services.connections.catalog.bindings import (
+from branespace.app.services.governance.connections.catalog.bindings import (
     PreparedRemoteFunctionTool,
     RemoteFunctionToolUnavailable,
     prepare_remote_function_tools,
 )
-from branespace.app.services.connections.catalog.discovery import (
+from branespace.app.services.governance.connections.catalog.discovery import (
     RemoteCatalogDiscovery,
     RemoteCatalogDiscoveryUnavailable,
 )
-from branespace.app.services.local_access.web_shell_presenter import (
+from branespace.app.services.governance.local_access.web_shell_presenter import (
     InMemoryWebShellPresenterRegistry,
     WebShellPresenterBootstrap,
-)
-from branespace.app.services.plugin_runtime import (
-    load_plugin_runtime_providers,
-    mount_plugin_runtime,
 )
 from branespace.data_layer.sqlite.database.manager import connect_existing_database, database_path
 from branespace.data_layer.sqlite.governance.connections.remote_catalog import (

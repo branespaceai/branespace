@@ -9,16 +9,16 @@ from pathlib import Path
 from unittest.mock import patch
 
 from branespace.app.runtime.plugins.sources import discover_source_plugins
-from branespace.app.services.agent_runs.memory_aware import outer_evidence
-from branespace.app.services.agent_runs.memory_aware.outer_evidence_values import (
+from branespace.app.services.agents.runs.memory_aware import outer_evidence
+from branespace.app.services.agents.runs.memory_aware.outer_evidence_values import (
     _AgentRunMemoryAwareOuterPrebindingUnavailable,
 )
-from branespace.app.services.agent_tools.preparation import profile
-from branespace.app.services.plugin_management.lifecycle.commands import disable_plugin
-from branespace.app.services.plugin_runtime.facets.agent_tool_facets import (
+from branespace.app.services.agents.tools.preparation import profile
+from branespace.app.services.extensions.management.lifecycle.commands import disable_plugin
+from branespace.app.services.extensions.runtime.facets.agent_tool_facets import (
     AgentToolProviderOptionsResolverReference,
 )
-from branespace.app.services.plugin_runtime.mounted import mounted_currentness
+from branespace.app.services.extensions.runtime.mounted import mounted_currentness
 from branespace.kernel.domain.agents.sequential.contracts import (
     sequential_session_metadata as metadata,
 )

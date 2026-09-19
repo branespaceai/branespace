@@ -33,7 +33,7 @@ from branespace.app.services.computer_executions.direct.queries import (
     inspect_computer_execution_operation,
     list_mounted_computer_resources,
 )
-from branespace.app.services.plugin_runtime import load_and_mount_plugin_runtime
+from branespace.app.services.extensions.runtime import load_and_mount_plugin_runtime
 from branespace.bootstrap.home.paths import resolve_home
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
 from branespace.kernel.domain.computer.executions.execution_results import (

@@ -14,16 +14,16 @@ from datetime import datetime, timedelta
 from unittest.mock import Mock, patch
 from uuid import uuid4
 
-from branespace.app.services.agent_tools.execution.operations import (
+from branespace.app.services.agents.tools.execution.operations import (
     FunctionToolInvocationJournal,
     ToolInvocationJournalError,
     _InvocationSeal,
 )
-from branespace.app.services.local_access.web_shell_presenter import (
+from branespace.app.services.governance.local_access.web_shell_presenter import (
     InMemoryWebShellPresenterRegistry,
     WebShellPresenterBootstrap,
 )
-from branespace.app.services.local_access.web_shell_presenter.tool_operation_proof import (
+from branespace.app.services.governance.local_access.web_shell_presenter.tool_operation_proof import (
     TOOL_OPERATION_PRESENTER_PROOF_SCHEMA_ID,
     ToolOperationPresenterProof,
 )

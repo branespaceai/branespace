@@ -9,25 +9,27 @@ from threading import Event
 from unittest.mock import patch
 from uuid import uuid4
 
-from branespace.app.services.agent_runs.function_tools.execution.coordinator import (
+from branespace.app.services.agents.runs.function_tools.execution.coordinator import (
     execute_function_tool_cli_launch,
 )
-from branespace.app.services.agent_runs.function_tools.execution.host_session import (
+from branespace.app.services.agents.runs.function_tools.execution.host_session import (
     FunctionToolWorkerHostSession,
 )
-from branespace.app.services.agent_runs.function_tools.inspection.runs import (
+from branespace.app.services.agents.runs.function_tools.inspection.runs import (
     inspect_function_tool_run,
 )
-from branespace.app.services.agent_runs.function_tools.preparation.owner import (
+from branespace.app.services.agents.runs.function_tools.preparation.owner import (
     prepare_function_tool_cli_initial_run,
 )
-from branespace.app.services.agent_sessions.contracts.errors import (
+from branespace.app.services.agents.sessions.contracts.errors import (
     AgentSessionOutcomeUnknown,
     AgentSessionUnavailable,
 )
-from branespace.app.services.agent_sessions.lifecycle.commands import AgentSessionService
-from branespace.app.services.agent_sessions.runtime import function_tool_execution as turn_execution
-from branespace.app.services.agent_sessions.runtime.function_tool_execution import (
+from branespace.app.services.agents.sessions.lifecycle.commands import AgentSessionService
+from branespace.app.services.agents.sessions.runtime import (
+    function_tool_execution as turn_execution,
+)
+from branespace.app.services.agents.sessions.runtime.function_tool_execution import (
     execute_function_tool_cli_turn,
     execute_function_tool_web_turn,
 )
@@ -148,7 +150,7 @@ class FunctionToolWebCoordinatorTests(unittest.TestCase):
             ThreadPoolExecutor(max_workers=1) as pool,
             patch.object(FunctionToolWorkerHostSession, "invoke_bound_tool_model_inference", model),
             patch(
-                "branespace.app.services.agent_runs.function_tools.execution.cli_presenter.open_local_computer_execution_controlling_terminal",
+                "branespace.app.services.agents.runs.function_tools.execution.cli_presenter.open_local_computer_execution_controlling_terminal",
                 side_effect=AssertionError("Web Run attempted controlling-terminal approval"),
             ) as terminal,
             fault_server(self.f.f.f.http, behavior) as seen,
@@ -270,7 +272,7 @@ class FunctionToolCoordinatorTests(unittest.TestCase):
         self.owner = prepare_function_tool_cli_initial_run(self.f.prepared)
         self.addCleanup(self.owner.close)
         with patch(
-            "branespace.app.services.agent_runs.function_tools.preparation.owner.LocalSequentialRunInitialChallengePresenter.present",
+            "branespace.app.services.agents.runs.function_tools.preparation.owner.LocalSequentialRunInitialChallengePresenter.present",
             return_value=True,
         ):
             self.initialized = self.owner.present_and_consume()
@@ -330,7 +332,7 @@ class FunctionToolCoordinatorTests(unittest.TestCase):
         with (
             patch.object(FunctionToolWorkerHostSession, "invoke_bound_tool_model_inference", model),
             patch(
-                "branespace.app.services.agent_runs.function_tools.execution.cli_presenter.open_local_computer_execution_controlling_terminal",
+                "branespace.app.services.agents.runs.function_tools.execution.cli_presenter.open_local_computer_execution_controlling_terminal",
                 side_effect=terminal,
             ),
             fault_server(self.f.owner.http, behavior) as seen,

@@ -5,6 +5,10 @@ from pathlib import Path
 from threading import RLock
 from typing import NoReturn
 
+from branespace.app.services.extensions.runtime import (
+    MountedPluginRuntime,
+    PluginRuntimeLoadingResult,
+)
 from branespace.app.services.memory.operation_authority.authority_checks import (
     _inspect_memory_plan_snapshot_authority,
     _MemoryOperationAuthorityInspectionState,
@@ -52,10 +56,6 @@ from branespace.app.services.memory.operation_coordination.profiles.routes impor
     _prepare_profile_coordination_route,
     _revalidate_prepared_coordination_route,
     _revalidate_retired_coordination_route,
-)
-from branespace.app.services.plugin_runtime import (
-    MountedPluginRuntime,
-    PluginRuntimeLoadingResult,
 )
 from branespace.kernel.domain.agents.memory_aware.memory_aware_authority import (
     AgentRunMemoryAwareAuthorityScope,

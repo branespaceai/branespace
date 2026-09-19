@@ -11,7 +11,28 @@ from branespace.app.runtime.plugins.sources import (
     discover_activation_manifest_candidates,
     discover_source_plugins,
 )
-from branespace.app.services.domain_records.catalog import ActivatedDomainRecordType
+from branespace.app.services.extensions.domain_records.catalog import ActivatedDomainRecordType
+from branespace.app.services.extensions.management.lifecycle.queries import (
+    activation_statuses_for_home,
+    lifecycle_records_for_home,
+)
+from branespace.app.services.extensions.management.settings import (
+    PluginSettingsInspectResult,
+    PluginSettingsSnapshotResult,
+    get_plugin_settings,
+)
+from branespace.app.services.extensions.management.settings.commands import (
+    resolve_activated_plugin_settings_schema,
+)
+from branespace.app.services.extensions.runtime.facets.model_embedding_artifact_facets import (
+    ModelEmbeddingProviderRuntimeArtifactFacet,
+)
+from branespace.app.services.extensions.runtime.facets.relevance_projection_planner_facets import (
+    RELEVANCE_HOST_PROJECTION_PLANNER_FACET_ID,
+    RelevanceHostProjectionPlannerRuntimeFacet,
+)
+from branespace.app.services.extensions.runtime.loading.queries import PluginRuntimeLoadingResult
+from branespace.app.services.extensions.runtime.mounted.mount import MountedPluginRuntime
 from branespace.app.services.models.embedding.binding_evidence import (
     ModelEmbeddingBindingResolution,
     ModelEmbeddingOperationBindingContext,
@@ -22,27 +43,6 @@ from branespace.app.services.models.embedding.bindings import (
 from branespace.app.services.models.embedding.bound_invocations import (
     _PresealedModelEmbeddingChild,
 )
-from branespace.app.services.plugin_management.lifecycle.queries import (
-    activation_statuses_for_home,
-    lifecycle_records_for_home,
-)
-from branespace.app.services.plugin_management.settings import (
-    PluginSettingsInspectResult,
-    PluginSettingsSnapshotResult,
-    get_plugin_settings,
-)
-from branespace.app.services.plugin_management.settings.commands import (
-    resolve_activated_plugin_settings_schema,
-)
-from branespace.app.services.plugin_runtime.facets.model_embedding_artifact_facets import (
-    ModelEmbeddingProviderRuntimeArtifactFacet,
-)
-from branespace.app.services.plugin_runtime.facets.relevance_projection_planner_facets import (
-    RELEVANCE_HOST_PROJECTION_PLANNER_FACET_ID,
-    RelevanceHostProjectionPlannerRuntimeFacet,
-)
-from branespace.app.services.plugin_runtime.loading.queries import PluginRuntimeLoadingResult
-from branespace.app.services.plugin_runtime.mounted.mount import MountedPluginRuntime
 from branespace.bootstrap.home.paths import resolve_home
 from branespace.data_layer.sqlite.database.manager import (
     DatabaseSessionFactory,

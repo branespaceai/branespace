@@ -14,7 +14,7 @@ from branespace.app.cli.commands.agentic.computer_executions import (
     _resource_record_payloads,
     _select_current_generation_resource,
 )
-from branespace.app.services.agent_runs.sequential import (
+from branespace.app.services.agents.runs.sequential import (
     LocalCliSequentialRunInitialOutcome,
     LocalCliSequentialRunPreparationResult,
     create_sequential_agent_run_live_cancellation,
@@ -23,13 +23,13 @@ from branespace.app.services.agent_runs.sequential import (
     prepare_memory_bound_local_cli_sequential_run,
     prepare_memory_disabled_local_cli_sequential_run,
 )
-from branespace.app.services.agent_runs.sequential.execution.coordinator.results import (
+from branespace.app.services.agents.runs.sequential.execution.coordinator.results import (
     SequentialAgentRunExecutionResult,
 )
-from branespace.app.services.agent_runs.sequential.execution.foreground.command_projection import (
+from branespace.app.services.agents.runs.sequential.execution.foreground.command_projection import (
     project_sequential_execution_start_result,
 )
-from branespace.app.services.agent_runs.sequential.preparation.initial.challenge import (
+from branespace.app.services.agents.runs.sequential.preparation.initial.challenge import (
     SequentialRunInitialChallengePreparationState,
     SequentialRunInitialChallengeState,
 )
@@ -43,7 +43,7 @@ from branespace.app.services.computer_executions.custody.primitives import (
 from branespace.app.services.computer_executions.direct.queries import (
     list_mounted_computer_resources,
 )
-from branespace.app.services.plugin_runtime import load_and_mount_plugin_runtime
+from branespace.app.services.extensions.runtime import load_and_mount_plugin_runtime
 from branespace.bootstrap.adapters.secrets.registry import (
     default_secret_vault_registry,
 )

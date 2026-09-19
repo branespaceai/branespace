@@ -7,17 +7,17 @@ from threading import RLock
 from typing import Any
 from unittest.mock import patch
 
-from branespace.app.services.models.provider_account_catalog import (
-    list_model_provider_account_catalog_from_mounted_runtime,
-)
-from branespace.app.services.models.provider_account_catalog import queries as catalog_queries
-from branespace.app.services.plugin_runtime import (
+from branespace.app.services.extensions.runtime import (
     ActivatedPluginManifestDigest,
     ModelInferenceProviderAuthorityDescriptor,
     ModelProviderAccountCatalogResolverReference,
     MountedPluginRuntime,
     ProviderHandlerReference,
 )
+from branespace.app.services.models.provider_account_catalog import (
+    list_model_provider_account_catalog_from_mounted_runtime,
+)
+from branespace.app.services.models.provider_account_catalog import queries as catalog_queries
 from branespace.kernel.domain.governance.permissions import RiskClass
 from branespace.kernel.domain.models.model_inference import MODEL_INFER_CAPABILITY_NAME
 from branespace.kernel.domain.substrate.secrets import SecretValue

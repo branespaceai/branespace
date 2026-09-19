@@ -8,7 +8,7 @@ from unittest.mock import patch
 from uuid import uuid4
 
 from branespace.app.cli.main import main
-from branespace.app.services.agent_tools.authority.consent_management import (
+from branespace.app.services.agents.tools.authority.consent_management import (
     list_remembered_tool_consents,
     revoke_remembered_tool_consent,
 )

@@ -36,7 +36,7 @@ def _worker_has_unadmitted_service_access(source: str, *, allow_context_builder:
             if not (
                 isinstance(node, ast.ImportFrom)
                 and node.level == 0
-                and node.module == "branespace.app.services.agent_tools.execution.worker_context"
+                and node.module == "branespace.app.services.agents.tools.execution.worker_context"
                 and len(node.names) == 1
                 and node.names[0].name == "_build_function_tool_worker_context"
                 and node.names[0].asname is None
@@ -75,7 +75,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             )
         # ADR-159 adds a profile-specific child facade over the existing guarded
         # transport. It has no service composition or persistence dependencies.
-        context_path = PACKAGE_ROOT / "app/services/agent_tools/execution/worker_context.py"
+        context_path = PACKAGE_ROOT / "app/services/agents/tools/execution/worker_context.py"
         self.assertTrue(
             all(
                 not imported.startswith("branespace.")
@@ -157,7 +157,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
 
     def test_worker_context_import_admission_does_not_admit_other_service_access(self) -> None:
         admitted = (
-            "from branespace.app.services.agent_tools.execution.worker_context "
+            "from branespace.app.services.agents.tools.execution.worker_context "
             "import _build_function_tool_worker_context\n"
         )
         self.assertFalse(
@@ -169,8 +169,8 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         for source in (
             admitted.replace("_build_function_tool_worker_context", "other_service"),
             admitted.replace("execution.worker_context", "preparation.tools"),
-            admitted + "import branespace.app.services.plugin_runtime.loader\n",
-            admitted + '__import__("branespace.app.services.plugin_runtime.loader")\n',
+            admitted + "import branespace.app.services.extensions.runtime.loader\n",
+            admitted + '__import__("branespace.app.services.extensions.runtime.loader")\n',
         ):
             with self.subTest(source=source):
                 self.assertTrue(
@@ -182,7 +182,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
     ) -> None:
         activation_paths = (
             PACKAGE_ROOT / "kernel" / "services" / "extensions" / "plugins" / "activation.py",
-            PACKAGE_ROOT / "app/services/plugin_management/lifecycle/commands.py",
+            PACKAGE_ROOT / "app/services/extensions/management/lifecycle/commands.py",
         )
         forbidden_symbols = (
             "ActiveCapabilityRegistry",
@@ -210,9 +210,9 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             / "extensions"
             / "plugins"
             / "activated_contracts.py",
-            PACKAGE_ROOT / "app/services/plugin_management/activated_contracts/__init__.py",
-            PACKAGE_ROOT / "app/services/plugin_management/activated_contracts/dtos.py",
-            PACKAGE_ROOT / "app/services/plugin_management/activated_contracts/queries.py",
+            PACKAGE_ROOT / "app/services/extensions/management/activated_contracts/__init__.py",
+            PACKAGE_ROOT / "app/services/extensions/management/activated_contracts/dtos.py",
+            PACKAGE_ROOT / "app/services/extensions/management/activated_contracts/queries.py",
             PACKAGE_ROOT / "app/server/features/extensions/plugin_management/composition.py",
             HTTP_FEATURES_ROOT / "extensions/plugin_management/contracts.py",
             HTTP_FEATURES_ROOT / "extensions/plugin_management/catalog_schemas.py",
@@ -240,7 +240,12 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         self.assertEqual(offenders, [])
 
     def test_runtime_loading_imports_are_confined_to_admitted_composition_paths(self) -> None:
-        allowed_prefix = ("app", "services", "plugin_runtime")
+        allowed_prefix = (
+            "app",
+            "services",
+            "extensions",
+            "runtime",
+        )
         allowed_runtime_paths = {
             # ADR-122 admits its verified snapshot loader and only the exact
             # dedicated supervisor runtime-process symbol owners under app/runtime.
@@ -308,19 +313,24 @@ class ArchitectureBoundaryTests(unittest.TestCase):
     def test_provider_handler_callables_stay_confined_to_app_plugin_runtime_service(
         self,
     ) -> None:
-        allowed_prefix = ("app", "services", "plugin_runtime")
+        allowed_prefix = (
+            "app",
+            "services",
+            "extensions",
+            "runtime",
+        )
         allowed_paths = {
-            Path("app/services/capabilities/invocations/queries.py"),
+            Path("app/services/governance/capabilities/invocations/queries.py"),
             # ADR-016: exact handler selection within the existing invocation owner.
-            Path("app/services/capabilities/invocations/handler_selection.py"),
+            Path("app/services/governance/capabilities/invocations/handler_selection.py"),
             # ADR-116 derives and revalidates the dedicated agent/model binding here.
-            Path("app") / "services" / "agent_runs" / "core" / "bindings.py",
-            Path("app/services/agent_runs/memory_aware/outer_evidence.py"),
-            Path("app/services/agent_runs/memory_aware/outer_evidence_values.py"),
+            Path("app/services/agents/runs/core/bindings.py"),
+            Path("app/services/agents/runs/memory_aware/outer_evidence.py"),
+            Path("app/services/agents/runs/memory_aware/outer_evidence_values.py"),
             # ADR-123 rejects an ordinary handler through one exact host-custody seam.
-            Path("app/services/agent_runs/sequential/execution/host/custody.py"),
+            Path("app/services/agents/runs/sequential/execution/host/custody.py"),
             # ADR-125 seals one exact selected-v2 handler during private preflight.
-            Path("app/services/agent_runs/sequential/construction/preparation/preflight.py"),
+            Path("app/services/agents/runs/sequential/construction/preparation/preflight.py"),
             # ADR-124 binds and revalidates exact handlers in private flow custody.
             Path("app/services/construction_flows/operator_bindings.py"),
             Path("app/services/construction_flows/operator_evidence.py"),
@@ -337,18 +347,18 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             Path("app/services/models/provider_account_catalog/queries.py"),
             # ADR-159's immutable Profile metadata preserves mounted handler
             # identity as opaque custody; this owner does not invoke handlers.
-            Path("app/services/agent_tools/preparation/snapshot.py"),
+            Path("app/services/agents/tools/preparation/snapshot.py"),
             # ADR-156/161: sealed, authority-affine Relevance invocation and currentness.
             Path("app/services/relevance/query/invocations.py"),
             Path("app/services/relevance/sources/routes.py"),
             # ADR-159: exact finite Profile preparation, current selection and invocation.
-            Path("app/services/agent_tools/preparation/model.py"),
-            Path("app/services/agent_tools/authority/admission.py"),
-            Path("app/services/agent_tools/preparation/tools.py"),
-            Path("app/services/agent_tools/native/bound_invocations.py"),
-            Path("app/services/agent_tools/native/provider_options.py"),
+            Path("app/services/agents/tools/preparation/model.py"),
+            Path("app/services/agents/tools/authority/admission.py"),
+            Path("app/services/agents/tools/preparation/tools.py"),
+            Path("app/services/agents/tools/native/bound_invocations.py"),
+            Path("app/services/agents/tools/native/provider_options.py"),
             # ADR-159: prepared MCP catalog metadata retains exact opaque handler custody.
-            Path("app/services/connections/catalog/bindings.py"),
+            Path("app/services/governance/connections/catalog/bindings.py"),
             # ADR-121/159: detached Recall/Observe configuration preserves opaque identity.
             Path("app/services/memory/operation_authority/prepared_pair_snapshot.py"),
         }
@@ -361,7 +371,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
 
         for path in python_source_files():
             relative_path = path.relative_to(PACKAGE_ROOT)
-            if relative_path.parts[:3] == allowed_prefix:
+            if relative_path.parts[: len(allowed_prefix)] == allowed_prefix:
                 continue
             if relative_path in allowed_paths:
                 continue
@@ -370,7 +380,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         self.assertEqual(offenders, [])
 
     def test_kernel_data_and_surfaces_do_not_import_plugin_runtime_loader(self) -> None:
-        forbidden_prefixes = ("branespace.app.services.plugin_runtime",)
+        forbidden_prefixes = ("branespace.app.services.extensions.runtime",)
         boundary_roots = (
             PACKAGE_ROOT / "kernel",
             PACKAGE_ROOT / "data_layer",
@@ -393,7 +403,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         inert_paths = (
             PACKAGE_ROOT / "app" / "runtime" / "plugins/manifest_io.py",
             PACKAGE_ROOT / "app" / "runtime" / "plugins/sources.py",
-            PACKAGE_ROOT / "app/services/plugin_management/lifecycle/commands.py",
+            PACKAGE_ROOT / "app/services/extensions/management/lifecycle/commands.py",
             PACKAGE_ROOT
             / "kernel"
             / "services"
@@ -407,7 +417,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             / "extensions"
             / "plugins"
             / "activated_contracts.py",
-            PACKAGE_ROOT / "app/services/plugin_management/activated_contracts/queries.py",
+            PACKAGE_ROOT / "app/services/extensions/management/activated_contracts/queries.py",
         )
         forbidden_symbols = (
             "load_plugin_runtime_providers",
@@ -661,7 +671,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         self,
     ) -> None:
         catalog_paths = (
-            PACKAGE_ROOT / "app/services/plugin_management/settings_schemas/queries.py",
+            PACKAGE_ROOT / "app/services/extensions/management/settings_schemas/queries.py",
             PACKAGE_ROOT / "app/server/features/extensions/plugin_management/settings_schemas.py",
             PACKAGE_ROOT
             / "kernel"
@@ -672,9 +682,9 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             HTTP_FEATURES_ROOT / "extensions/plugin_management/routes.py",
         )
         forbidden_imports = (
-            "branespace.app.services.capabilities.invocations",
-            "branespace.app.services.local_access.command_idempotency",
-            "branespace.app.services.plugin_runtime",
+            "branespace.app.services.governance.capabilities.invocations",
+            "branespace.app.services.governance.local_access.command_idempotency",
+            "branespace.app.services.extensions.runtime",
             "branespace.data_layer",
             "branespace.kernel.services.capabilities.registry",
             "branespace.kernel.services.jobs",

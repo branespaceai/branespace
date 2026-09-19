@@ -10,19 +10,19 @@ import json
 import unittest
 from unittest.mock import patch
 
-from branespace.app.services.agent_tools.authority.admission import FunctionToolLeafScope
-from branespace.app.services.agent_tools.execution.custody import (
+from branespace.app.services.agents.tools.authority.admission import FunctionToolLeafScope
+from branespace.app.services.agents.tools.execution.custody import (
     RunToolCustody,
     ToolCustodyError,
 )
-from branespace.app.services.agent_tools.execution.local import (
+from branespace.app.services.agents.tools.execution.local import (
     LocalFunctionToolExecutor,
     LocalToolExecutionError,
     LocalToolSettlement,
     LocalToolSettlementUnavailable,
     ToolInvocationOutcomeUnknown,
 )
-from branespace.app.services.agent_tools.preparation.tools import (
+from branespace.app.services.agents.tools.preparation.tools import (
     resolve_typed_tool_projection,
 )
 from branespace.data_layer.sqlite.agents.delegations.tool_invocations import (

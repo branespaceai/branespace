@@ -4,7 +4,7 @@ from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
 
-from branespace.app.services.domain_records.authority_ceremony import (
+from branespace.app.services.extensions.domain_records.authority_ceremony import (
     DomainRecordAuthorityCeremony,
     DomainRecordAuthorityCeremonyConflict,
     DomainRecordAuthorityCeremonyNotFound,
@@ -36,7 +36,7 @@ class AppDomainRecordAuthorityEndpoint:
         route_inspector: Any | None = None,
     ) -> None:
         if route_inspector is None:
-            from branespace.app.services.domain_records.external_authority import (
+            from branespace.app.services.extensions.domain_records.external_authority import (
                 inspect_external_domain_record_route,
             )
 

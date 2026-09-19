@@ -53,13 +53,13 @@ from branespace.kernel.domain.memory.memory_operations import (
 )
 
 if TYPE_CHECKING:
+    from branespace.app.services.extensions.runtime import (
+        ActivatedPluginManifestDigest,
+        MountedPluginRuntime,
+    )
     from branespace.app.services.memory.operation_contracts.active_generation_pin_values import (
         _MemoryObservePrebindingSelection,
         _MemoryRecallPrebindingSelection,
-    )
-    from branespace.app.services.plugin_runtime import (
-        ActivatedPluginManifestDigest,
-        MountedPluginRuntime,
     )
 
 __all__: tuple[str, ...] = ()

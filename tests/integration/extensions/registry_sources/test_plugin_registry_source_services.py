@@ -8,11 +8,11 @@ from contextlib import closing
 from pathlib import Path
 from unittest.mock import patch
 
-from branespace.app.services.plugin_registry import (
+from branespace.app.services.extensions.registry import (
     RegistryHttpResponse,
     RegistryTransportError,
 )
-from branespace.app.services.plugin_registry_sources import (
+from branespace.app.services.extensions.registry_sources import (
     OFFICIAL_PLUGIN_REGISTRY_ID,
     PluginRegistrySourceCommandConflict,
     PluginRegistrySourceCommandError,
@@ -581,7 +581,7 @@ class PluginRegistrySourceServiceTests(unittest.TestCase):
             )
             with (
                 patch(
-                    "branespace.app.services.plugin_registry_sources.commands."
+                    "branespace.app.services.extensions.registry_sources.commands."
                     "PluginRegistrySourceService.create",
                     side_effect=TransactionCommitOutcomeUnknownError("ambiguous"),
                 ),
@@ -630,7 +630,7 @@ class PluginRegistrySourceServiceTests(unittest.TestCase):
 
             with (
                 patch(
-                    "branespace.app.services.plugin_registry_sources.commands."
+                    "branespace.app.services.extensions.registry_sources.commands."
                     "read_plugin_registry_source",
                     side_effect=PluginRegistrySourceReadError("private-read-sentinel"),
                 ),
@@ -649,7 +649,7 @@ class PluginRegistrySourceServiceTests(unittest.TestCase):
 
             with (
                 patch(
-                    "branespace.app.services.plugin_registry_sources.commands."
+                    "branespace.app.services.extensions.registry_sources.commands."
                     "PluginRegistrySourceService.delete",
                     side_effect=PluginRegistrySourceProjectionError("private-projection-sentinel"),
                 ),

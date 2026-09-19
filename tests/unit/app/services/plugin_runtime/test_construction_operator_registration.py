@@ -7,26 +7,26 @@ from functools import wraps
 from pathlib import Path
 
 from branespace.app.runtime.plugins.artifacts import PluginRuntimeArtifactSnapshot
-from branespace.app.services.plugin_runtime.loading.commands import (
+from branespace.app.services.extensions.runtime.loading.commands import (
     retained_handler_with_runtime_import_scope,
 )
-from branespace.app.services.plugin_runtime.loading.contribution_materialization import (
+from branespace.app.services.extensions.runtime.loading.contribution_materialization import (
     _runtime_artifact_snapshot_validation_error,
 )
-from branespace.app.services.plugin_runtime.loading.contribution_publication import (
+from branespace.app.services.extensions.runtime.loading.contribution_publication import (
     RuntimeContribution,
     publish_runtime_contributions,
 )
-from branespace.app.services.plugin_runtime.loading.dtos import (
+from branespace.app.services.extensions.runtime.loading.dtos import (
     PluginRuntimeLoadResult,
     PluginRuntimeLoadState,
     ProviderContractSidecarResult,
     ProviderHandlerReference,
 )
-from branespace.app.services.plugin_runtime.loading.provider_registration_views import (
+from branespace.app.services.extensions.runtime.loading.provider_registration_views import (
     rematerialize_provider_handler_reference,
 )
-from branespace.app.services.plugin_runtime.loading.registration import (
+from branespace.app.services.extensions.runtime.loading.registration import (
     RuntimeRegistrationContext,
 )
 from branespace.kernel.domain.construction_flows.primitives import (

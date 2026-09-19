@@ -9,16 +9,16 @@ from pathlib import Path
 from unittest.mock import patch
 from uuid import uuid4
 
-from branespace.app.services.agent_runs.sequential.execution.currentness import (
+from branespace.app.services.agents.runs.sequential.execution.currentness import (
     durable as currentness_durable,
 )
-from branespace.app.services.agent_tools.authority import admission as admission_module
-from branespace.app.services.agent_tools.authority import execution_facts as facts_module
-from branespace.app.services.agent_tools.authority.admission import (
+from branespace.app.services.agents.tools.authority import admission as admission_module
+from branespace.app.services.agents.tools.authority import execution_facts as facts_module
+from branespace.app.services.agents.tools.authority.admission import (
     FunctionToolAdmissionError,
     FunctionToolRunAdmission,
 )
-from branespace.app.services.agent_tools.authority.execution_facts import (
+from branespace.app.services.agents.tools.authority.execution_facts import (
     FunctionToolExecutionFacts,
     FunctionToolGrantFacts,
     admit_function_tool_execution_facts,

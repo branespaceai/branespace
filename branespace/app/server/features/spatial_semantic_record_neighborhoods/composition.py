@@ -3,14 +3,11 @@ from __future__ import annotations
 from collections.abc import Iterable
 from pathlib import Path
 
-from branespace.app.services.plugin_runtime import (
+from branespace.app.services.extensions.runtime import (
     MountedPluginRuntime,
     PluginRuntimeLoadingResult,
 )
-from branespace.app.services.spatial_semantic_neighborhoods import (
-    SpatialProviderInvocationLane,
-)
-from branespace.app.services.spatial_semantic_record_neighborhoods import (
+from branespace.app.services.relevance.record_neighborhoods import (
     SpatialSemanticRecordNeighborhoodConflict,
     SpatialSemanticRecordNeighborhoodNotFound,
     SpatialSemanticRecordNeighborhoodQuery,
@@ -20,6 +17,9 @@ from branespace.app.services.spatial_semantic_record_neighborhoods import (
     SpatialSemanticRecordNeighborhoodV2CursorStale,
     SpatialSemanticRecordNeighborhoodV2Query,
     SpatialSemanticRecordNeighborhoodV2Service,
+)
+from branespace.app.services.relevance.spatial_neighborhoods import (
+    SpatialProviderInvocationLane,
 )
 from branespace.bootstrap.adapters.secrets.registry import default_secret_vault_registry
 from branespace.kernel.domain.governance.commands import LOCAL_HTTP_COMMAND_ORIGIN

@@ -10,14 +10,16 @@ from types import SimpleNamespace
 from typing import Any
 from unittest.mock import patch
 
-from branespace.app.services.capabilities.invocations.activity_secrets import (
+from branespace.app.services.extensions.runtime import ProviderHandlerReference
+from branespace.app.services.governance.capabilities.invocations.activity_secrets import (
     _ProviderActivityRejected,
     _ProviderActivitySecretGuard,
 )
-from branespace.app.services.capabilities.invocations.queries import invoke_provider_handler
-from branespace.app.services.plugin_runtime import ProviderHandlerReference
-from branespace.app.services.runtime_connection_context import RuntimeConnectionResolutionError
-from branespace.app.services.runtime_connection_context import queries as connection_queries
+from branespace.app.services.governance.capabilities.invocations.queries import (
+    invoke_provider_handler,
+)
+from branespace.app.services.governance.connection_context import RuntimeConnectionResolutionError
+from branespace.app.services.governance.connection_context import queries as connection_queries
 from branespace.kernel.domain.capabilities.capability_invocations import (
     CapabilityInvocationRequestEnvelope,
 )

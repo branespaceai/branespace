@@ -7,7 +7,7 @@ from branespace.app.runtime.plugins.sources import (
     discover_activation_manifest_candidates,
     discover_source_plugins,
 )
-from branespace.app.services.plugin_runtime.loading.dtos import PluginRuntimeInspectionResult
+from branespace.app.services.extensions.runtime.loading.dtos import PluginRuntimeInspectionResult
 from branespace.bootstrap.home.paths import BRANESPACE_HOME_DIRS
 from branespace.data_layer.sqlite.database.manager import database_path, inspect_database
 from branespace.data_layer.sqlite.extensions.plugins.store import (

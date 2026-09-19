@@ -1,16 +1,16 @@
 from __future__ import annotations
 
 from branespace.app.cli.presenters.rendering_values import yes_no, yes_no_unknown
-from branespace.app.services.capabilities.admissions import (
+from branespace.app.services.governance.capabilities.admissions import (
     CapabilityAdmissionInspectionResult,
 )
-from branespace.app.services.capabilities.bindings import (
+from branespace.app.services.governance.capabilities.bindings import (
     CapabilityBindingInspectionResult,
 )
-from branespace.app.services.capabilities.invocation_preflights import (
+from branespace.app.services.governance.capabilities.invocation_preflights import (
     CapabilityInvocationPreflightInspectionResult,
 )
-from branespace.app.services.capabilities.routes import CapabilityRouteInspectionResult
+from branespace.app.services.governance.capabilities.routes import CapabilityRouteInspectionResult
 
 
 def print_capability_admission_inspection_result(

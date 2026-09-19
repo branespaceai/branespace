@@ -9,60 +9,60 @@ from contextlib import contextmanager
 from pathlib import Path
 from unittest.mock import patch
 
-from branespace.app.services.agent_runs.sequential.construction.initial.challenge import (
+from branespace.app.services.agents.runs.sequential.construction.initial.challenge import (
     _open_approved_sequential_response_construction_initial_challenge,
 )
-from branespace.app.services.agent_runs.sequential.construction.initial.challenge_persistence import (
+from branespace.app.services.agents.runs.sequential.construction.initial.challenge_persistence import (
     apply_verified_web_sequential_run_response_construction_challenge_decision_with_receipt,
 )
-from branespace.app.services.agent_runs.sequential.construction.local_http import (
+from branespace.app.services.agents.runs.sequential.construction.local_http import (
     destination as destination_module,
 )
-from branespace.app.services.agent_runs.sequential.construction.local_http import (
+from branespace.app.services.agents.runs.sequential.construction.local_http import (
     production as production_module,
 )
-from branespace.app.services.agent_runs.sequential.construction.local_http import (
+from branespace.app.services.agents.runs.sequential.construction.local_http import (
     production_cleanup as production_cleanup_module,
 )
-from branespace.app.services.agent_runs.sequential.construction.local_http.production import (
+from branespace.app.services.agents.runs.sequential.construction.local_http.production import (
     ProductionSequentialHttpResponseConstructionExecutor,
     _open_production_sequential_http_response_construction_executor,
 )
-from branespace.app.services.agent_runs.sequential.construction.session import (
+from branespace.app.services.agents.runs.sequential.construction.session import (
     failure_cleanup as session_failure_cleanup_module,
 )
-from branespace.app.services.agent_runs.sequential.construction.session import (
+from branespace.app.services.agents.runs.sequential.construction.session import (
     initialization as session_module,
 )
-from branespace.app.services.agent_runs.sequential.construction.session.cleanup import (
+from branespace.app.services.agents.runs.sequential.construction.session.cleanup import (
     SequentialResponseConstructionSessionInitializationHandoff,
 )
-from branespace.app.services.agent_runs.sequential.construction.session.failure_cleanup import (
+from branespace.app.services.agents.runs.sequential.construction.session.failure_cleanup import (
     _SequentialRunResponseConstructionPreLiveSessionCleanupCustody,
 )
-from branespace.app.services.agent_runs.sequential.http.challenge.contracts import (
+from branespace.app.services.agents.runs.sequential.http.challenge.contracts import (
     SequentialHttpResponseConstructionStartCommand,
 )
-from branespace.app.services.agent_runs.sequential.http.challenge.idempotency_gates import (
+from branespace.app.services.agents.runs.sequential.http.challenge.idempotency_gates import (
     _new_response_construction_start_preflight,
 )
-from branespace.app.services.agent_runs.sequential.http.challenge.live_control import (
+from branespace.app.services.agents.runs.sequential.http.challenge.live_control import (
     SequentialHttpLiveControlPublication,
     _SequentialHttpLiveControlSlot,
 )
-from branespace.app.services.agent_runs.sequential.http.commands.idempotency import (
+from branespace.app.services.agents.runs.sequential.http.commands.idempotency import (
     SequentialHttpIdempotencyCoordinator,
 )
-from branespace.app.services.agent_runs.sequential.http.commands.sqlite_metadata import (
+from branespace.app.services.agents.runs.sequential.http.commands.sqlite_metadata import (
     SQLiteSequentialHttpDurableMetadataAdapter,
 )
-from branespace.app.services.agent_runs.sequential.http.construction.ceremony import (
+from branespace.app.services.agents.runs.sequential.http.construction.ceremony import (
     _preflight_local_http_response_construction_start,
 )
-from branespace.app.services.agent_runs.sequential.http.construction.release_custody import (
+from branespace.app.services.agents.runs.sequential.http.construction.release_custody import (
     _SequentialHttpResponseConstructionStartReleaseCustody,
 )
-from branespace.app.services.agent_runs.sequential.http.construction.transport_destination import (
+from branespace.app.services.agents.runs.sequential.http.construction.transport_destination import (
     _acknowledge_sequential_http_response_construction_handoff,
     _claim_sequential_http_response_construction_handoff,
     _claim_sequential_http_response_construction_lane_producer,

@@ -10,7 +10,7 @@ from branespace.app.runtime.plugins.manifest_io import (
     MAX_PLUGIN_MANIFEST_BYTES,
     load_plugin_manifest,
 )
-from branespace.app.services.plugin_management.lifecycle.commands import (
+from branespace.app.services.extensions.management.lifecycle.commands import (
     activate_plugin,
     enable_plugin,
     install_plugin,

@@ -2,6 +2,11 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from branespace.app.services.extensions.runtime import (
+    ActivatedPluginManifestDigest,
+    MountedPluginRuntime,
+    PluginRuntimeLoadingResult,
+)
 from branespace.app.services.memory.operation_authority.caller_execution_identity import (
     _MemoryProfileCallerExecutionIdentity,
 )
@@ -24,11 +29,6 @@ from branespace.app.services.memory.operation_coordination.plans.models import (
     PreparedMemoryObservePlan,
     PreparedMemoryRecallParticipant,
     PreparedMemoryRecallPlan,
-)
-from branespace.app.services.plugin_runtime import (
-    ActivatedPluginManifestDigest,
-    MountedPluginRuntime,
-    PluginRuntimeLoadingResult,
 )
 from branespace.bootstrap.home.paths import resolve_home
 from branespace.kernel.domain.agents.memory_aware.memory_aware_authority import (

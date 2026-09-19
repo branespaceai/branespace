@@ -5,10 +5,18 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from branespace.app.services.agent_runs.sequential.inspection.option_values import (
+from branespace.app.services.agents.runs.sequential.inspection.option_values import (
     SequentialRunCompositionOptionsState,
 )
-from branespace.app.services.model_embedding_target_presets import (
+from branespace.app.services.agents.sequential_presets import (
+    SequentialAgentRunCompositionPresetQueryNotFound,
+)
+from branespace.app.services.extensions.management.settings import (
+    PluginSettingsNotFoundError,
+    PluginSettingsQueryError,
+)
+from branespace.app.services.extensions.runtime import OnboardingRuntimeExpansionError
+from branespace.app.services.models.embedding_presets import (
     ModelEmbeddingTargetPresetCommandOutcomeUnknown,
 )
 from branespace.app.services.onboarding import (
@@ -24,14 +32,6 @@ from branespace.app.services.onboarding.standard_memory_settings import (
 )
 from branespace.app.services.onboarding.standard_sequential_preset_identity import (
     standard_sequential_preset_id,
-)
-from branespace.app.services.plugin_management.settings import (
-    PluginSettingsNotFoundError,
-    PluginSettingsQueryError,
-)
-from branespace.app.services.plugin_runtime import OnboardingRuntimeExpansionError
-from branespace.app.services.sequential_agent_run_composition_presets import (
-    SequentialAgentRunCompositionPresetQueryNotFound,
 )
 from branespace.kernel.domain.computer.resources.resource_selections import (
     ComputerSelectionId,

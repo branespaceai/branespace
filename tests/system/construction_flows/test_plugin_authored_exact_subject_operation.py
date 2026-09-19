@@ -28,7 +28,7 @@ from branespace.app.services.construction_flows.exact_subjects import (
     ExactConstructionSubjectDisposition,
     ExactConstructionSubjectRequest,
 )
-from branespace.app.services.plugin_runtime.loading import queries as plugin_runtime_queries
+from branespace.app.services.extensions.runtime.loading import queries as plugin_runtime_queries
 from branespace.kernel.domain.construction_flows.primitives import (
     ConstructionWithholdReason,
 )

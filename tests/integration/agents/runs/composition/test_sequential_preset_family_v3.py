@@ -5,7 +5,7 @@ import unittest
 from contextlib import closing
 from pathlib import Path
 
-from branespace.app.services.sequential_agent_run_composition_presets import (
+from branespace.app.services.agents.sequential_presets import (
     SequentialAgentRunCompositionPresetResult,
     get_sequential_agent_run_composition_preset,
     list_sequential_agent_run_composition_presets,

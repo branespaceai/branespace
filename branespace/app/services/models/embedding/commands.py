@@ -7,24 +7,24 @@ from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
-from branespace.app.services.capabilities.admissions import inspect_capability_admission
-from branespace.app.services.capabilities.invocation_envelopes.dtos import (
-    CapabilityInvocationEnvelopePreparationResult,
-)
-from branespace.app.services.capabilities.invocation_traces import (
-    trace_capability_provider_invocation_result,
-)
-from branespace.app.services.capabilities.invocations import (
-    CapabilityProviderInvocationResult,
-    PreparedCapabilityProviderInvocation,
-)
-from branespace.app.services.capabilities.invocations.queries import (
-    _invoke_typed_model_embedding_provider,
-)
-from branespace.app.services.plugin_runtime import (
+from branespace.app.services.extensions.runtime import (
     PluginRuntimeLoadingResult,
     load_plugin_runtime_providers,
     runtime_admission_unavailable_reason,
+)
+from branespace.app.services.governance.capabilities.admissions import inspect_capability_admission
+from branespace.app.services.governance.capabilities.invocation_envelopes.dtos import (
+    CapabilityInvocationEnvelopePreparationResult,
+)
+from branespace.app.services.governance.capabilities.invocation_traces import (
+    trace_capability_provider_invocation_result,
+)
+from branespace.app.services.governance.capabilities.invocations import (
+    CapabilityProviderInvocationResult,
+    PreparedCapabilityProviderInvocation,
+)
+from branespace.app.services.governance.capabilities.invocations.queries import (
+    _invoke_typed_model_embedding_provider,
 )
 from branespace.data_layer.sqlite.database.manager import database_path
 from branespace.data_layer.sqlite.governance.permissions.scoped_store import (

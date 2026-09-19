@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from branespace.app.services.plugin_runtime import (
+from branespace.app.services.extensions.runtime import (
     ActivatedPluginManifestDigest,
     PluginRuntimeLoadingResult,
     ProviderContractSidecarResult,

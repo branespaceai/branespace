@@ -6,26 +6,26 @@ from datetime import timedelta
 from pathlib import Path
 from unittest.mock import patch
 
-from branespace.app.services.agent_runs.sequential.construction.initial.challenge_contracts import (
+from branespace.app.services.agents.runs.sequential.construction.initial.challenge_contracts import (
     PreparedLocalHttpSequentialResponseConstructionRun,
     SequentialRunResponseConstructionInitialChallengePreparationState,
 )
-from branespace.app.services.agent_runs.sequential.construction.preparation.attempt import (
+from branespace.app.services.agents.runs.sequential.construction.preparation.attempt import (
     _SequentialResponseConstructionPreparationAttemptOwner,
 )
-from branespace.app.services.agent_runs.sequential.http.challenge.contracts import (
+from branespace.app.services.agents.runs.sequential.http.challenge.contracts import (
     SequentialHttpChallengeOwnershipDisposition,
     SequentialHttpChallengeOwnerUnavailableError,
     SequentialHttpResponseConstructionInitialApprovalCommand,
     SequentialHttpResponseConstructionStartCommand,
 )
-from branespace.app.services.agent_runs.sequential.http.commands.sqlite_metadata import (
+from branespace.app.services.agents.runs.sequential.http.commands.sqlite_metadata import (
     SQLiteSequentialHttpDurableMetadataAdapter,
 )
-from branespace.app.services.agent_runs.sequential.http.construction import (
+from branespace.app.services.agents.runs.sequential.http.construction import (
     production_owner as owner_module,
 )
-from branespace.app.services.agent_runs.sequential.http.construction.production_owner import (
+from branespace.app.services.agents.runs.sequential.http.construction.production_owner import (
     ProductionSequentialHttpResponseConstructionChallengeOwnerFactory,
 )
 from branespace.app.services.computer_executions.custody.gates import (

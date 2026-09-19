@@ -14,21 +14,21 @@ from uuid import uuid4
 
 from branespace.app.runtime.plugins.artifacts import stage_plugin_runtime_artifacts
 from branespace.app.runtime.plugins.sources import discover_source_plugins
-from branespace.app.services.authorizations.ceremony.sources import (
-    OAuthDiscoverySourceUnavailable,
-    inspect_oauth_discovery_source,
-)
-from branespace.app.services.connections import update_connection
-from branespace.app.services.plugin_management.lifecycle.commands import (
+from branespace.app.services.extensions.management.lifecycle.commands import (
     activate_plugin,
     disable_plugin,
     enable_plugin,
 )
-from branespace.app.services.plugin_runtime import load_plugin_runtime_providers
-from branespace.app.services.plugin_runtime.loading.dtos import PluginRuntimeLoadState
-from branespace.app.services.plugin_runtime.mounted.publication_metadata import (
+from branespace.app.services.extensions.runtime import load_plugin_runtime_providers
+from branespace.app.services.extensions.runtime.loading.dtos import PluginRuntimeLoadState
+from branespace.app.services.extensions.runtime.mounted.publication_metadata import (
     RuntimePublicationMetadata,
 )
+from branespace.app.services.governance.authorizations.ceremony.sources import (
+    OAuthDiscoverySourceUnavailable,
+    inspect_oauth_discovery_source,
+)
+from branespace.app.services.governance.connections import update_connection
 from branespace.data_layer.sqlite.database.manager import connect_existing_database, database_path
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.extensions.plugins import PluginManifest

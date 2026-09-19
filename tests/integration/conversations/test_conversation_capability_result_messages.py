@@ -5,14 +5,14 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from branespace.app.services.conversations import (
+from branespace.app.services.agents.conversations import (
     CONVERSATION_APPEND_CAPABILITY_RESULT_MESSAGE_COMMAND,
     ConversationCommandError,
     append_capability_result_message,
     create_text_message,
     window_conversation_messages,
 )
-from branespace.app.services.conversations.contracts.identities import (
+from branespace.app.services.agents.conversations.contracts.identities import (
     CORE_MESSAGE_GENERATED_BY_CAPABILITY_INVOCATION_RELATION_TYPE,
     CORE_MESSAGE_GENERATED_BY_MODEL_INVOCATION_RELATION_TYPE,
 )
@@ -41,7 +41,7 @@ class ConversationCapabilityResultMessageTests(unittest.TestCase):
             with (
                 self.subTest(command_origin=command_origin),
                 patch(
-                    "branespace.app.services.conversations.messages.capability_result_messages.resolve_home"
+                    "branespace.app.services.agents.conversations.messages.capability_result_messages.resolve_home"
                 ) as resolve_home,
                 self.assertRaisesRegex(
                     ConversationCommandError,

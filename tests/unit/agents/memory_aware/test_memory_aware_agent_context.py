@@ -7,7 +7,7 @@ import pickle
 import unittest
 from dataclasses import asdict
 
-from branespace.app.services.agent_runs.memory_aware.context import (
+from branespace.app.services.agents.runs.memory_aware.context import (
     AgentRunFrozenBaseBlockReference,
     AgentRunMemoryAwareContextUnavailable,
     AgentRunMemoryAwareOperationBindingContext,
@@ -18,7 +18,7 @@ from branespace.app.services.agent_runs.memory_aware.context import (
     AgentRunMemoryRecallSlot,
     _AgentRunMemoryAwareInvocationController,
 )
-from branespace.app.services.agent_runs.memory_aware.dtos import (
+from branespace.app.services.agents.runs.memory_aware.dtos import (
     _AgentRunMemoryRecallHostItem,
     _AgentRunMemoryRecallHostResult,
     _AgentRunMemoryRecallHostSlot,

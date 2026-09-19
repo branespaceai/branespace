@@ -4,6 +4,7 @@ import json
 import shutil
 from pathlib import Path
 
+from branespace.app.services.extensions.runtime import load_plugin_runtime_providers
 from branespace.app.services.memory.operation_authority.authority_commands import (
     grant_memory_observe_authority,
     grant_memory_recall_authority,
@@ -12,7 +13,6 @@ from branespace.app.services.memory.operation_coordination.plans.models import (
     PreparedMemoryObserveParticipant,
     PreparedMemoryRecallParticipant,
 )
-from branespace.app.services.plugin_runtime import load_plugin_runtime_providers
 from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
 from branespace.kernel.domain.memory.memory_operations import (
     MEMORY_OBSERVE_CONTRACT_STEWARD_PLUGIN_ID,

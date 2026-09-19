@@ -6,10 +6,12 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
-from branespace.app.services.capabilities.invocation_traces import (
+from branespace.app.services.governance.capabilities.invocation_traces import (
     CapabilityProviderTracedInvocationResult,
 )
-from branespace.app.services.capabilities.invocations import CapabilityProviderInvocationResult
+from branespace.app.services.governance.capabilities.invocations import (
+    CapabilityProviderInvocationResult,
+)
 from branespace.data_layer.sqlite.database.manager import (
     connect_existing_database,
     database_path,

@@ -5,7 +5,7 @@ import unittest
 from collections.abc import Mapping
 from types import MappingProxyType
 
-from branespace.app.services.agent_runs.core.context import (
+from branespace.app.services.agents.runs.core.context import (
     AgentRunBoundModelAttemptResult,
     AgentRunContextUnavailable,
     AgentRunConversationHistorySource,

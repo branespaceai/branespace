@@ -4,6 +4,11 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
 
+from branespace.app.services.extensions.runtime import (
+    PluginRuntimeLoadResult,
+    PluginRuntimeLoadState,
+    load_plugin_runtime_providers,
+)
 from branespace.app.services.models.inference.bindings import (
     CALLER_SUPPLIED_DOWNSTREAM_REQUIREMENT_REASON,
     ModelInferenceDownstreamProviderRequirementDeclaration,
@@ -11,11 +16,6 @@ from branespace.app.services.models.inference.bindings import (
     ModelInferenceProviderRoleBindingResult,
     model_inference_provider_binding_context_from_plan,
     plan_model_inference_provider_bindings,
-)
-from branespace.app.services.plugin_runtime import (
-    PluginRuntimeLoadResult,
-    PluginRuntimeLoadState,
-    load_plugin_runtime_providers,
 )
 from branespace.bootstrap.home.paths import resolve_home
 from branespace.data_layer.sqlite.database.manager import database_path

@@ -7,7 +7,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from unittest.mock import patch
 
-from branespace.app.services.agent_runs.sequential.http.challenge.contracts import (
+from branespace.app.services.agents.runs.sequential.http.challenge.contracts import (
     SequentialHttpCancellationCommand,
     SequentialHttpCancellationDurablePreflightState,
     SequentialHttpChallengeCancellationDisposition,
@@ -17,24 +17,24 @@ from branespace.app.services.agent_runs.sequential.http.challenge.contracts impo
     SequentialHttpChallengeStartError,
     SequentialHttpStartCommand,
 )
-from branespace.app.services.agent_runs.sequential.http.challenge.idempotency_gates import (
+from branespace.app.services.agents.runs.sequential.http.challenge.idempotency_gates import (
     _new_cancellation_preflight,
     _new_start_preflight,
 )
-from branespace.app.services.agent_runs.sequential.http.commands.commands import (
+from branespace.app.services.agents.runs.sequential.http.commands.commands import (
     SequentialHttpAgentRunCommandCoordinator,
 )
-from branespace.app.services.agent_runs.sequential.http.commands.idempotency import (
+from branespace.app.services.agents.runs.sequential.http.commands.idempotency import (
     SequentialHttpCancellationFreshOutcome,
     SequentialHttpIdempotencyCoordinator,
     SequentialHttpStartFreshOutcome,
 )
-from branespace.app.services.agent_runs.sequential.http.commands.metadata import (
+from branespace.app.services.agents.runs.sequential.http.commands.metadata import (
     SequentialHttpDurableMetadataEvidence,
     SequentialHttpDurableMetadataState,
     SequentialHttpMetadataReadPurpose,
 )
-from branespace.app.services.local_access.command_idempotency import (
+from branespace.app.services.governance.local_access.command_idempotency import (
     CommandIdempotencyCommandError,
 )
 from branespace.data_layer.sqlite.database.manager import (
@@ -817,7 +817,7 @@ class SequentialHttpCommandCoordinatorTests(unittest.TestCase):
         home, manager, _, _, coordinator = self._harness()
         manager.start_result = _command_result("succeeded", start=True)
         with patch(
-            "branespace.app.services.agent_runs.sequential.http.commands.idempotency.complete_command_idempotency",
+            "branespace.app.services.agents.runs.sequential.http.commands.idempotency.complete_command_idempotency",
             side_effect=CommandIdempotencyCommandError("readback unavailable"),
         ):
             result = self._invoke(coordinator, start=True, key="uncertain-success")

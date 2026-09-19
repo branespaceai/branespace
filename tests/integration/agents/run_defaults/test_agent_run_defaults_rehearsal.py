@@ -10,10 +10,10 @@ from branespace.app.server.features.agents.agent_runs.defaults import AppAgentRu
 from branespace.app.server.features.agents.sequential_agent_run_composition_presets.function_tool_grants import (
     AppFunctionToolGrantReviews,
 )
-from branespace.app.services.agent_sessions.runtime.function_tool_preparation import (
+from branespace.app.services.agents.sessions.runtime.function_tool_preparation import (
     prepare_function_tool_web_roles,
 )
-from branespace.app.services.local_access.web_shell_presenter import (
+from branespace.app.services.governance.local_access.web_shell_presenter import (
     InMemoryWebShellPresenterRegistry,
     WebShellPresenterBootstrap,
 )

@@ -10,6 +10,16 @@ from pathlib import Path
 
 from branespace.app.runtime.plugins.artifacts import verify_plugin_runtime_artifact_stage
 from branespace.app.runtime.plugins.sources import discover_source_plugins
+from branespace.app.services.extensions.runtime import (
+    ActivatedPluginManifestDigest,
+    ModelInferenceProviderAuthorityDescriptor,
+    PluginRuntimeLoadingResult,
+    PluginRuntimeLoadResult,
+    PluginRuntimeLoadState,
+    ProviderContractSidecarResult,
+    ProviderHandlerReference,
+    runtime_admission_unavailable_reason,
+)
 from branespace.app.services.memory.operation_contracts.bindings import (
     MemoryRetentionInferenceDependency,
 )
@@ -19,16 +29,6 @@ from branespace.app.services.memory.operation_coordination.plans.models import (
     _observe_contract_identity,
     _plan_unavailable,
     _recall_contract_identity,
-)
-from branespace.app.services.plugin_runtime import (
-    ActivatedPluginManifestDigest,
-    ModelInferenceProviderAuthorityDescriptor,
-    PluginRuntimeLoadingResult,
-    PluginRuntimeLoadResult,
-    PluginRuntimeLoadState,
-    ProviderContractSidecarResult,
-    ProviderHandlerReference,
-    runtime_admission_unavailable_reason,
 )
 from branespace.bootstrap.home.paths import resolve_home
 from branespace.kernel.domain.capabilities.contract_primitives import (

@@ -32,7 +32,7 @@ from branespace.app.services.construction_flows.runtime_fence import (
     _bind_construction_runtime,
     _ConstructionRuntimeFence,
 )
-from branespace.app.services.plugin_runtime import (
+from branespace.app.services.extensions.runtime import (
     MountedPluginRuntime,
     PluginRuntimeLoadingResult,
     mount_plugin_runtime,

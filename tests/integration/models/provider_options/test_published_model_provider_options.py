@@ -8,23 +8,25 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from branespace.app.services.connections.lifecycle import contract_resolution
-from branespace.app.services.connections.lifecycle.commands import (
+from branespace.app.services.extensions.management.lifecycle.commands import (
+    activate_plugin,
+    disable_plugin,
+    enable_plugin,
+)
+from branespace.app.services.governance.connections.lifecycle import contract_resolution
+from branespace.app.services.governance.connections.lifecycle.commands import (
     create_connection,
     delete_connection,
     disable_connection,
     set_global_default_connection,
     update_connection,
 )
-from branespace.app.services.connections.lifecycle.queries import resolve_global_default_connection
+from branespace.app.services.governance.connections.lifecycle.queries import (
+    resolve_global_default_connection,
+)
 from branespace.app.services.models.provider_options import (
     ModelProviderOptionsError,
     resolve_model_provider_option,
-)
-from branespace.app.services.plugin_management.lifecycle.commands import (
-    activate_plugin,
-    disable_plugin,
-    enable_plugin,
 )
 from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
 from tests.support.models.provider_options import (

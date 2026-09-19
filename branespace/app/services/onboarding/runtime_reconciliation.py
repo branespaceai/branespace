@@ -4,35 +4,11 @@ from collections.abc import Iterable
 from pathlib import Path
 from typing import Literal
 
-from branespace.app.services.agent_run_composition_presets import (
+from branespace.app.services.agents.composition_presets import (
     get_agent_run_composition_preset,
     list_agent_run_composition_presets,
 )
-from branespace.app.services.computer_executions.direct.queries import (
-    ComputerExecutionQueryUnavailableError,
-    durable_quarantined_computer_resource_lock_ids,
-)
-from branespace.app.services.model_embedding_target_presets import (
-    ModelEmbeddingTargetPresetQueryError,
-    get_model_embedding_target_preset,
-    list_model_embedding_target_presets,
-)
-from branespace.app.services.plugin_management.settings import (
-    PluginSettingsCommandError,
-    PluginSettingsQueryError,
-    replace_plugin_settings,
-)
-from branespace.app.services.plugin_management.settings.commands import (
-    PluginSettingsContractResolutionError,
-)
-from branespace.app.services.plugin_runtime import MountedPluginRuntime
-from branespace.app.services.plugin_runtime.computer.computer_mount_state import (
-    MountedComputerResourcesUnavailable,
-)
-from branespace.app.services.plugin_runtime.mounted.scopes import (
-    PluginRuntimeOperationScopeUnavailable,
-)
-from branespace.app.services.sequential_agent_run_composition_presets import (
+from branespace.app.services.agents.sequential_presets import (
     SequentialAgentRunCompositionPresetCommandError,
     SequentialAgentRunCompositionPresetQueryError,
     SequentialAgentRunCompositionPresetQueryNotFound,
@@ -41,13 +17,37 @@ from branespace.app.services.sequential_agent_run_composition_presets import (
     replace_sequential_agent_run_composition_preset_family_v5,
     replace_sequential_agent_run_composition_preset_v5,
 )
-from branespace.app.services.sequential_agent_run_composition_presets.function_tools import (
+from branespace.app.services.agents.sequential_presets.function_tools import (
     FunctionToolPresetNotFound,
     FunctionToolPresetService,
 )
-from branespace.app.services.sequential_agent_run_composition_presets.legacy_computer_selection import (
+from branespace.app.services.agents.sequential_presets.legacy_computer_selection import (
     LegacyV4ComputerSelectionLineageUnavailable,
     resolve_legacy_v4_computer_selection_from_managed_lineage,
+)
+from branespace.app.services.computer_executions.direct.queries import (
+    ComputerExecutionQueryUnavailableError,
+    durable_quarantined_computer_resource_lock_ids,
+)
+from branespace.app.services.extensions.management.settings import (
+    PluginSettingsCommandError,
+    PluginSettingsQueryError,
+    replace_plugin_settings,
+)
+from branespace.app.services.extensions.management.settings.commands import (
+    PluginSettingsContractResolutionError,
+)
+from branespace.app.services.extensions.runtime import MountedPluginRuntime
+from branespace.app.services.extensions.runtime.computer.computer_mount_state import (
+    MountedComputerResourcesUnavailable,
+)
+from branespace.app.services.extensions.runtime.mounted.scopes import (
+    PluginRuntimeOperationScopeUnavailable,
+)
+from branespace.app.services.models.embedding_presets import (
+    ModelEmbeddingTargetPresetQueryError,
+    get_model_embedding_target_preset,
+    list_model_embedding_target_presets,
 )
 from branespace.bootstrap.home.paths import resolve_home
 from branespace.data_layer.sqlite.agents.conversation_turns.store import (

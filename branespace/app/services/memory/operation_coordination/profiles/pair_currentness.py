@@ -8,6 +8,10 @@ from enum import StrEnum
 from pathlib import Path
 from typing import NoReturn
 
+from branespace.app.services.extensions.runtime import (
+    MountedPluginRuntime,
+    PluginRuntimeLoadingResult,
+)
 from branespace.app.services.memory.operation_authority.authority_checks import (
     _inspect_memory_plan_snapshot_authority,
     _MemoryOperationAuthorityInspectionState,
@@ -24,10 +28,6 @@ from branespace.app.services.memory.operation_coordination.profiles.coordination
     _PreparedMemoryObserveProfileCoordination,
     _PreparedMemoryRecallProfileCoordination,
     _unavailable,
-)
-from branespace.app.services.plugin_runtime import (
-    MountedPluginRuntime,
-    PluginRuntimeLoadingResult,
 )
 from branespace.bootstrap.home.paths import resolve_home
 

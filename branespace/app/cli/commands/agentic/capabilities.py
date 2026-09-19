@@ -29,19 +29,19 @@ from branespace.app.cli.presenters.rendering_permissions import (
     print_permission_recovery_command_result,
     print_permission_revoke_command_result,
 )
-from branespace.app.services.capabilities.admissions import inspect_capability_admission
-from branespace.app.services.capabilities.bindings import inspect_capability_bindings
-from branespace.app.services.capabilities.invocation_preflights import (
+from branespace.app.services.governance.capabilities.admissions import inspect_capability_admission
+from branespace.app.services.governance.capabilities.bindings import inspect_capability_bindings
+from branespace.app.services.governance.capabilities.invocation_preflights import (
     generic_capability_invocation_unsupported_reason,
     inspect_capability_invocation_preflight,
 )
-from branespace.app.services.capabilities.invocation_traces import (
+from branespace.app.services.governance.capabilities.invocation_traces import (
     TRACE_FAILED_STATE,
     invoke_capability_provider_with_trace,
     list_capability_invocation_traces,
 )
-from branespace.app.services.capabilities.routes import inspect_capability_route
-from branespace.app.services.permissions import (
+from branespace.app.services.governance.capabilities.routes import inspect_capability_route
+from branespace.app.services.governance.permissions import (
     PermissionRecoveryCommandError,
     inspect_permission_decision,
     inspect_system_permission_gate_promptability,
@@ -49,7 +49,7 @@ from branespace.app.services.permissions import (
     list_permission_grants,
     recover_system_permission_gate_prompt,
 )
-from branespace.app.services.permissions.commands import (
+from branespace.app.services.governance.permissions.commands import (
     PermissionGrantCommandError,
     grant_permission,
     revoke_permission,

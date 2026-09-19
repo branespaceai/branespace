@@ -9,13 +9,13 @@ from contextlib import closing
 from dataclasses import replace
 from pathlib import Path
 
-from branespace.app.services.agent_runs.sequential.execution.lifecycle.lifecycle_types import (
+from branespace.app.services.agents.runs.sequential.execution.lifecycle.lifecycle_types import (
     SequentialMoveRole,
 )
-from branespace.app.services.agent_runs.sequential.preparation.session.fixture_initialization import (
+from branespace.app.services.agents.runs.sequential.preparation.session.fixture_initialization import (
     _initialize_sequential_agent_session_for_test_fixture,
 )
-from branespace.app.services.agent_runs.sequential.preparation.session.initialization import (
+from branespace.app.services.agents.runs.sequential.preparation.session.initialization import (
     InitializedSequentialAgentSessionClaim,
     InitializedSequentialAgentSessionCustody,
     InitializedSequentialAgentSessionPredicate,

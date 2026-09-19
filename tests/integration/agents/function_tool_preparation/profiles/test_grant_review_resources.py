@@ -8,10 +8,10 @@ from dataclasses import asdict, replace
 from unittest.mock import patch
 from uuid import uuid4
 
-from branespace.app.services.sequential_agent_run_composition_presets import (
+from branespace.app.services.agents.sequential_presets import (
     function_tool_grant_reviews as reviews_module,
 )
-from branespace.app.services.sequential_agent_run_composition_presets.function_tool_authority import (
+from branespace.app.services.agents.sequential_presets.function_tool_authority import (
     FunctionToolAuthorityConflict,
     FunctionToolAuthorityOutcomeUnknown,
     FunctionToolAuthorityUnavailable,

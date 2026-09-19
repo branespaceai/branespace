@@ -6,22 +6,23 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Literal
 
-from branespace.app.services.agent_runs.core.bindings import (
+from branespace.app.services.agents.runs.core.bindings import (
     PreparedAgentRunBinding,
     prepare_agent_run_surface_binding,
 )
-from branespace.app.services.agent_runs.core.context import (
+from branespace.app.services.agents.runs.core.context import (
     AgentRunBoundModelAttemptResult,
 )
-from branespace.app.services.agent_runs.core.lifecycle import (
+from branespace.app.services.agents.runs.core.lifecycle import (
     AgentRunLifecycle,
     initialize_agent_run_lifecycle,
 )
-from branespace.app.services.agent_runs.core.terminalization import (
+from branespace.app.services.agents.runs.core.terminalization import (
     write_failure_terminal,
     write_success_terminal,
 )
-from branespace.app.services.local_access.command_idempotency import (
+from branespace.app.services.extensions.runtime import ProviderContractSidecarResult
+from branespace.app.services.governance.local_access.command_idempotency import (
     complete_command_idempotency,
     fail_command_idempotency,
     reserve_command_idempotency,
@@ -29,7 +30,6 @@ from branespace.app.services.local_access.command_idempotency import (
 from branespace.app.services.models.inference.dtos import (
     BoundModelInferenceInvocationResult,
 )
-from branespace.app.services.plugin_runtime import ProviderContractSidecarResult
 from branespace.data_layer.sqlite.database.manager import (
     connect_existing_database,
     database_path,

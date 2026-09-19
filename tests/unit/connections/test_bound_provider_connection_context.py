@@ -6,13 +6,15 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from branespace.app.services.capabilities.invocations.queries import invoke_provider_handler
-from branespace.app.services.plugin_runtime import ProviderHandlerReference
-from branespace.app.services.runtime_connection_context import (
+from branespace.app.services.extensions.runtime import ProviderHandlerReference
+from branespace.app.services.governance.capabilities.invocations.queries import (
+    invoke_provider_handler,
+)
+from branespace.app.services.governance.connection_context import (
     ProviderInvocationContext,
     RuntimeConnectionResolutionError,
 )
-from branespace.app.services.runtime_connection_context import queries as connection_queries
+from branespace.app.services.governance.connection_context import queries as connection_queries
 from branespace.kernel.domain.capabilities.capability_invocations import (
     CapabilityInvocationRequestEnvelope,
 )

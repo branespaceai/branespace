@@ -8,24 +8,24 @@ from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
 
-from branespace.app.services.agent_runs.sequential.http.challenge.contracts import (
+from branespace.app.services.agents.runs.sequential.http.challenge.contracts import (
     SequentialHttpCancellationCommand,
     SequentialHttpCancellationDurablePreflightState,
     SequentialHttpStartCommand,
 )
-from branespace.app.services.agent_runs.sequential.http.commands.metadata import (
+from branespace.app.services.agents.runs.sequential.http.commands.metadata import (
     SequentialHttpDurableMetadataState,
     SequentialHttpMetadataReadPurpose,
 )
-from branespace.app.services.agent_runs.sequential.http.commands.sqlite_metadata import (
+from branespace.app.services.agents.runs.sequential.http.commands.sqlite_metadata import (
     SQLiteSequentialHttpDurableMetadataAdapter,
     _cancellation_lifecycle_state,
     _classified_lifecycle,
 )
-from branespace.app.services.agent_runs.sequential.preparation.session.fixture_initialization import (
+from branespace.app.services.agents.runs.sequential.preparation.session.fixture_initialization import (
     _initialize_sequential_agent_session_for_test_fixture,
 )
-from branespace.app.services.agent_runs.sequential.preparation.session.initialization import (
+from branespace.app.services.agents.runs.sequential.preparation.session.initialization import (
     SequentialRunDelegationScopeSeed,
 )
 from branespace.data_layer.sqlite.agents.challenges.records import (

@@ -12,11 +12,11 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from branespace.app.services.sequential_agent_run_composition_presets.commands import (
+from branespace.app.services.agents.sequential_presets.commands import (
     SequentialAgentRunCompositionPresetCommandError,
     delete_sequential_agent_run_composition_preset,
 )
-from branespace.app.services.sequential_agent_run_composition_presets.queries import (
+from branespace.app.services.agents.sequential_presets.queries import (
     SequentialAgentRunCompositionPresetQueryNotFound,
     get_sequential_agent_run_composition_preset,
     list_sequential_agent_run_composition_presets,

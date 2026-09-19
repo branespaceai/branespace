@@ -15,7 +15,7 @@ from branespace.app.cli.sequential.function_tool_inspection import (
     add_page_arguments,
     run_tool_receipts,
 )
-from branespace.app.services.agent_sessions import (
+from branespace.app.services.agents.sessions import (
     AgentSessionConflict,
     AgentSessionError,
     AgentSessionService,

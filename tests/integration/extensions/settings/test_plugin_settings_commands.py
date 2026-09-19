@@ -7,6 +7,16 @@ from contextlib import closing
 from pathlib import Path
 from unittest.mock import patch
 
+from branespace.app.services.extensions.management.lifecycle.commands import disable_plugin
+from branespace.app.services.extensions.management.settings import (
+    PluginSettingsCommandValidationError,
+    PluginSettingsRevisionConflictError,
+    PluginSettingsUnavailableError,
+    get_plugin_settings,
+    list_plugin_settings,
+    replace_plugin_settings,
+)
+from branespace.app.services.extensions.runtime import PluginRuntimeLoadingResult
 from branespace.app.services.models.provider_options import (
     MODEL_PROVIDER_OPTION_INSPECTION_REJECTED,
     MODEL_PROVIDER_OPTION_INSPECTION_UNAVAILABLE,
@@ -18,16 +28,6 @@ from branespace.app.services.models.provider_options import (
     ModelProviderOptionsResult,
     inspect_model_provider_option,
 )
-from branespace.app.services.plugin_management.lifecycle.commands import disable_plugin
-from branespace.app.services.plugin_management.settings import (
-    PluginSettingsCommandValidationError,
-    PluginSettingsRevisionConflictError,
-    PluginSettingsUnavailableError,
-    get_plugin_settings,
-    list_plugin_settings,
-    replace_plugin_settings,
-)
-from branespace.app.services.plugin_runtime import PluginRuntimeLoadingResult
 from branespace.bootstrap.home.paths import ensure_home
 from branespace.data_layer.sqlite.database.manager import (
     connect_database,
@@ -130,12 +130,12 @@ class PluginSettingsCommandTests(unittest.TestCase):
 
         with (
             patch(
-                "branespace.app.services.plugin_management.settings.commands."
+                "branespace.app.services.extensions.management.settings.commands."
                 "resolve_activated_plugin_settings_schema",
                 side_effect=AssertionError("schema resolution must not run"),
             ),
             patch(
-                "branespace.app.services.plugin_management.settings.commands.load_plugin_runtime_providers",
+                "branespace.app.services.extensions.management.settings.commands.load_plugin_runtime_providers",
                 side_effect=AssertionError("runtime loading must not run"),
             ),
             self.assertRaises(PluginSettingsRevisionConflictError),
@@ -145,7 +145,7 @@ class PluginSettingsCommandTests(unittest.TestCase):
     def test_unexpected_runtime_loading_defect_fails_settings_write_closed(self) -> None:
         with (
             patch(
-                "branespace.app.services.plugin_management.settings.commands.load_plugin_runtime_providers",
+                "branespace.app.services.extensions.management.settings.commands.load_plugin_runtime_providers",
                 side_effect=RuntimeError("private runtime defect"),
             ),
             self.assertRaises(PluginSettingsUnavailableError) as raised,
@@ -158,7 +158,7 @@ class PluginSettingsCommandTests(unittest.TestCase):
     def test_unexpected_option_inspection_defect_fails_settings_write_closed(self) -> None:
         with (
             patch(
-                "branespace.app.services.plugin_management.settings.commands.inspect_model_provider_option",
+                "branespace.app.services.extensions.management.settings.commands.inspect_model_provider_option",
                 side_effect=RuntimeError("private options defect"),
             ),
             self.assertRaises(PluginSettingsUnavailableError) as raised,
@@ -191,7 +191,7 @@ class PluginSettingsCommandTests(unittest.TestCase):
         )
         with (
             patch(
-                "branespace.app.services.plugin_management.settings.commands.inspect_model_provider_option",
+                "branespace.app.services.extensions.management.settings.commands.inspect_model_provider_option",
                 return_value=rejected,
             ) as inspect,
             self.assertRaises(PluginSettingsCommandValidationError),
@@ -260,17 +260,17 @@ class PluginSettingsCommandTests(unittest.TestCase):
         )
         with (
             patch(
-                "branespace.app.services.plugin_management.settings.commands."
+                "branespace.app.services.extensions.management.settings.commands."
                 "resolve_activated_plugin_settings_schema",
                 return_value=original,
             ),
             patch(
-                "branespace.app.services.plugin_management.settings.commands."
+                "branespace.app.services.extensions.management.settings.commands."
                 "_resolve_activated_plugin_settings_schema_from_facts",
                 return_value=drifted,
             ),
             patch(
-                "branespace.app.services.plugin_management.settings.commands.inspect_model_provider_option",
+                "branespace.app.services.extensions.management.settings.commands.inspect_model_provider_option",
                 return_value=ModelProviderOptionInspection(state="unavailable", option=None),
             ),
             self.assertRaises(PluginSettingsUnavailableError),
@@ -298,7 +298,7 @@ class PluginSettingsCommandTests(unittest.TestCase):
 
         with (
             patch(
-                "branespace.app.services.plugin_management.settings.commands.inspect_model_provider_option",
+                "branespace.app.services.extensions.management.settings.commands.inspect_model_provider_option",
                 side_effect=inspect_then_disable,
             ),
             self.assertRaises(PluginSettingsUnavailableError),
@@ -497,7 +497,7 @@ class ModelProviderOptionInspectionTests(unittest.TestCase):
 
 
 def result_without_event(result):
-    from branespace.app.services.plugin_management.settings import PluginSettingsSnapshotResult
+    from branespace.app.services.extensions.management.settings import PluginSettingsSnapshotResult
 
     return PluginSettingsSnapshotResult(
         plugin_id=result.plugin_id,

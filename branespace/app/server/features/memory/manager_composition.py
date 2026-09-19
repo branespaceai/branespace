@@ -3,12 +3,12 @@ from __future__ import annotations
 from collections.abc import Iterable
 from pathlib import Path
 
+from branespace.app.services.extensions.runtime import MountedPluginRuntime
 from branespace.app.services.memory.management import (
     MemoryManagerOutcomeUnknown,
     MemoryManagerService,
     MemoryManagerUnavailable,
 )
-from branespace.app.services.plugin_runtime import MountedPluginRuntime
 from branespace.kernel.domain.memory.memory_management import (
     MEMORY_MANAGEMENT_SCHEMA_VERSION,
     MemoryItemForgetRequest,

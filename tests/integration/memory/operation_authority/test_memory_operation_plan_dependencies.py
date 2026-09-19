@@ -5,7 +5,7 @@ import unittest
 from dataclasses import replace
 from pathlib import Path
 
-from branespace.app.services.plugin_runtime import (
+from branespace.app.services.extensions.runtime import (
     ModelProviderOptionsResolverReference,
 )
 from branespace.kernel.domain.models.model_embedding import MODEL_EMBED_CAPABILITY_NAME

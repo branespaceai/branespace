@@ -4,7 +4,7 @@ import asyncio
 from collections.abc import Iterable
 from pathlib import Path
 
-from branespace.app.services.plugin_runtime import load_and_mount_plugin_runtime
+from branespace.app.services.extensions.runtime import load_and_mount_plugin_runtime
 
 from .dtos import ModelProviderOptionsResult
 from .queries import list_model_provider_options_from_mounted_runtime

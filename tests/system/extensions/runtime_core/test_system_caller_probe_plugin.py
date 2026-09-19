@@ -12,13 +12,13 @@ from fastapi.testclient import TestClient
 from branespace.app.runtime.plugins.manifest_io import load_plugin_manifest
 from branespace.app.runtime.plugins.sources import discover_source_plugins
 from branespace.app.server.application.main import create_server_app
-from branespace.app.services.plugin_management.lifecycle.commands import (
+from branespace.app.services.extensions.management.lifecycle.commands import (
     activate_plugin,
     disable_plugin,
     enable_plugin,
     install_plugin,
 )
-from branespace.app.services.plugin_runtime import (
+from branespace.app.services.extensions.runtime import (
     PLUGIN_RUNTIME_OBSERVATION_RECORDED_EVENT_TYPE,
     PluginRuntimeLoadState,
     load_plugin_runtime_providers,

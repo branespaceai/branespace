@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from threading import Lock, get_ident
 from typing import Any
 
-from branespace.app.services.runtime_connection_context import (
+from branespace.app.services.governance.connection_context import (
     ProviderInvocationContext,
     RuntimeConnection,
     RuntimeConnectionResolutionError,

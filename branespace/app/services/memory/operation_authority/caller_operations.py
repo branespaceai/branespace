@@ -41,7 +41,7 @@ from branespace.kernel.domain.memory.memory_operations import (
 )
 
 if TYPE_CHECKING:
-    from branespace.app.services.agent_runs.memory_aware.bindings import (
+    from branespace.app.services.agents.runs.memory_aware.bindings import (
         _AgentRunMemoryAwareOuterPrebinding,
     )
     from branespace.app.services.memory.operation_contracts.active_generation_pin_values import (
@@ -159,7 +159,7 @@ def _finalize_sequential_memory_profile_scoped_callers(
 ) -> tuple[_FinalizedMemoryRecallCallerSeal, _FinalizedMemoryObserveCallerSeal]:
     """Finalize both Memory lanes for one exact sequential execution identity."""
     try:
-        from branespace.app.services.agent_runs.sequential.memory.preparation.outer_prebinding import (
+        from branespace.app.services.agents.runs.sequential.memory.preparation.outer_prebinding import (
             _AgentRunSequentialMemoryOuterPrebinding,
         )
 

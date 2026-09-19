@@ -5,6 +5,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from branespace.app.services.extensions.runtime import mount_plugin_runtime
 from branespace.app.services.memory.operation_contracts.active_generation_pin_values import (
     _MemoryActiveGenerationPinUnavailable,
 )
@@ -14,7 +15,6 @@ from branespace.app.services.memory.operation_coordination.active_generation.adm
 from branespace.app.services.memory.operation_coordination.profiles.coordination import (
     _MemoryProfileCoordinationUnavailable,
 )
-from branespace.app.services.plugin_runtime import mount_plugin_runtime
 from tests.support.memory.profiles.profile_coordination import (
     _build_join_fixture,
     _prepare_joined,

@@ -8,23 +8,23 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from branespace.app.services.capabilities.invocation_preflights import (
-    CapabilityInvocationPreflightInspectionResult,
-)
-from branespace.app.services.capabilities.invocations.dtos import (
-    CapabilityProviderInvocationResult,
-)
-from branespace.app.services.domain_records import ActivatedDomainRecordType
-from branespace.app.services.domain_records.dtos import (
+from branespace.app.services.extensions.domain_records import ActivatedDomainRecordType
+from branespace.app.services.extensions.domain_records.dtos import (
     DomainRecordSemanticRow,
     DomainRecordSemanticSnapshot,
 )
-from branespace.app.services.plugin_runtime import (
+from branespace.app.services.extensions.runtime import (
     PluginRuntimeLoadingResult,
     mount_plugin_runtime,
 )
-from branespace.app.services.plugin_runtime.loading.dtos import ActivatedPluginManifestDigest
-from branespace.app.services.spatial_semantic_record_neighborhoods import (
+from branespace.app.services.extensions.runtime.loading.dtos import ActivatedPluginManifestDigest
+from branespace.app.services.governance.capabilities.invocation_preflights import (
+    CapabilityInvocationPreflightInspectionResult,
+)
+from branespace.app.services.governance.capabilities.invocations.dtos import (
+    CapabilityProviderInvocationResult,
+)
+from branespace.app.services.relevance.record_neighborhoods import (
     SpatialSemanticRecordNeighborhoodQuery,
     SpatialSemanticRecordNeighborhoodService,
 )
@@ -77,7 +77,7 @@ class SpatialSemanticRecordNeighborhoodTests(unittest.TestCase):
                 source_roots=(),
             )
             with patch(
-                "branespace.app.services.spatial_semantic_record_neighborhoods.queries."
+                "branespace.app.services.relevance.record_neighborhoods.queries."
                 "read_domain_record_semantic_authority_snapshot",
                 return_value=record_snapshot,
             ) as reader:

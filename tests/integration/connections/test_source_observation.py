@@ -8,18 +8,20 @@ from contextlib import closing
 from dataclasses import replace
 from unittest.mock import patch
 
-from branespace.app.services.agent_tools.native.provider_options import _connection_is_ready
-from branespace.app.services.connections import disable_connection
-from branespace.app.services.connections.lifecycle import contract_resolution as contracts
-from branespace.app.services.connections.lifecycle import queries as defaults
-from branespace.app.services.plugin_management.lifecycle.commands import disable_plugin
-from branespace.app.services.plugin_runtime.facets.agent_tool_facets import (
+from branespace.app.services.agents.tools.native.provider_options import _connection_is_ready
+from branespace.app.services.extensions.management.lifecycle.commands import disable_plugin
+from branespace.app.services.extensions.runtime.facets.agent_tool_facets import (
     AgentToolProviderAuthorityDescriptor,
 )
-from branespace.app.services.runtime_connection_context import (
+from branespace.app.services.governance.connection_context import (
     ModelProviderOptionsContext,
     RuntimeConnectionResolutionError,
 )
+from branespace.app.services.governance.connections import disable_connection
+from branespace.app.services.governance.connections.lifecycle import (
+    contract_resolution as contracts,
+)
+from branespace.app.services.governance.connections.lifecycle import queries as defaults
 from branespace.data_layer.sqlite.database.manager import connect_database, database_path
 from branespace.data_layer.sqlite.governance.connections.store import SQLiteConnectionStore
 from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN

@@ -7,19 +7,19 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from branespace.app.services.plugin_runtime import PluginRuntimeLoadingResult
-from branespace.app.services.plugin_runtime.loading.dtos import ActivatedPluginManifestDigest
-from branespace.app.services.spatial_semantic_neighborhoods import queries_v2 as subject
-from branespace.app.services.spatial_semantic_neighborhoods.dtos import (
+from branespace.app.services.extensions.runtime import PluginRuntimeLoadingResult
+from branespace.app.services.extensions.runtime.loading.dtos import ActivatedPluginManifestDigest
+from branespace.app.services.relevance.spatial_neighborhoods import queries_v2 as subject
+from branespace.app.services.relevance.spatial_neighborhoods.dtos import (
     SpatialSemanticNeighborhoodProvider,
 )
-from branespace.app.services.spatial_semantic_neighborhoods.dtos_v2 import (
+from branespace.app.services.relevance.spatial_neighborhoods.dtos_v2 import (
     SpatialSemanticNeighborhoodV2Query,
 )
-from branespace.app.services.spatial_semantic_neighborhoods.pagination import (
+from branespace.app.services.relevance.spatial_neighborhoods.pagination import (
     SpatialSemanticPageCursorStore,
 )
-from branespace.app.services.spatial_semantic_neighborhoods.queries import (
+from branespace.app.services.relevance.spatial_neighborhoods.queries import (
     SpatialSemanticNeighborhoodConflict,
     SpatialSemanticNeighborhoodUnavailable,
 )

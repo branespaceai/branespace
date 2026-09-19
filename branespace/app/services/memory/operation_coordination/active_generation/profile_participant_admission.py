@@ -8,6 +8,11 @@ from typing import Any
 from uuid import uuid4
 
 from branespace.app.runtime.plugins.sources import discover_source_plugins
+from branespace.app.services.extensions.runtime import (
+    MemoryActiveGenerationPinResolverReference,
+    MountedPluginRuntime,
+    PluginRuntimeLoadingResult,
+)
 from branespace.app.services.memory.operation_authority.caller_owners import (
     _MemoryObserveProfilePlanAdmissionLease,
     _MemoryRecallProfilePlanAdmissionLease,
@@ -82,11 +87,6 @@ from branespace.app.services.memory.provider_databases.queries import (
 )
 from branespace.app.services.models.embedding.bindings import (
     _revalidate_profile_scoped_model_embedding_operation_binding,
-)
-from branespace.app.services.plugin_runtime import (
-    MemoryActiveGenerationPinResolverReference,
-    MountedPluginRuntime,
-    PluginRuntimeLoadingResult,
 )
 from branespace.kernel.domain.memory.memory_active_generation_pins import (
     MemoryRevectorizationActiveGenerationPinDatabaseBinding,

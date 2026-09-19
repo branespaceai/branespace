@@ -11,30 +11,30 @@ from unittest.mock import patch
 from branespace.app.runtime.agent_worker.recipe import (
     AgentRunSequentialWorkerLaunchRecipe,
 )
-from branespace.app.services.agent_runs.sequential.execution.currentness import (
+from branespace.app.services.agents.runs.sequential.execution.currentness import (
     prelaunch as prelaunch_module,
 )
-from branespace.app.services.agent_runs.sequential.execution.currentness import (
+from branespace.app.services.agents.runs.sequential.execution.currentness import (
     runtime as runtime_currentness_module,
 )
-from branespace.app.services.agent_runs.sequential.execution.currentness.contracts import (
+from branespace.app.services.agents.runs.sequential.execution.currentness.contracts import (
     SEQUENTIAL_EXECUTION_CURRENT,
     SEQUENTIAL_EXECUTION_CURRENTNESS_DENIED,
     SEQUENTIAL_EXECUTION_CURRENTNESS_UNAVAILABLE,
     SequentialExecutionLifecycleCurrentnessPhase,
 )
-from branespace.app.services.agent_runs.sequential.execution.currentness.currentness import (
+from branespace.app.services.agents.runs.sequential.execution.currentness.currentness import (
     SequentialAgentExecutionCurrentnessUnavailable,
 )
-from branespace.app.services.agent_runs.sequential.execution.currentness.prelaunch import (
+from branespace.app.services.agents.runs.sequential.execution.currentness.prelaunch import (
     WORKER_LAUNCH_FAILED_REASON_CODE,
     SequentialAgentPrelaunchFailureCurrentnessCustody,
     capture_sequential_agent_prelaunch_failure_currentness_custody,
 )
-from branespace.app.services.agent_runs.sequential.preparation.session.fixture_initialization import (
+from branespace.app.services.agents.runs.sequential.preparation.session.fixture_initialization import (
     _initialize_sequential_agent_session_for_test_fixture,
 )
-from branespace.app.services.plugin_runtime import mount_plugin_runtime
+from branespace.app.services.extensions.runtime import mount_plugin_runtime
 from branespace.data_layer.sqlite.agents.delegations.store import (
     SQLiteSequentialRunDelegationStore,
 )

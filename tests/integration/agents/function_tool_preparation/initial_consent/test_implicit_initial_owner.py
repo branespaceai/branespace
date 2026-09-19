@@ -7,19 +7,19 @@ from dataclasses import asdict, replace
 from unittest.mock import patch
 from uuid import uuid4
 
-from branespace.app.services.agent_runs.function_tools.preparation import owner as owner_module
-from branespace.app.services.agent_runs.function_tools.preparation.owner import (
+from branespace.app.services.agents.runs.function_tools.preparation import owner as owner_module
+from branespace.app.services.agents.runs.function_tools.preparation.owner import (
     FunctionToolInitialOwnerUnavailable,
     prepare_function_tool_web_initial_run,
 )
-from branespace.app.services.agent_runs.sequential.preparation.initial import (
+from branespace.app.services.agents.runs.sequential.preparation.initial import (
     persistence as initial_challenge_persistence,
 )
-from branespace.app.services.agent_sessions.context.function_tool_context import (
-    prepare_function_tool_web_turn,
-)
-from branespace.app.services.sequential_agent_run_composition_presets.function_tool_authority import (
+from branespace.app.services.agents.sequential_presets.function_tool_authority import (
     FunctionToolProfileAuthority,
+)
+from branespace.app.services.agents.sessions.context.function_tool_context import (
+    prepare_function_tool_web_turn,
 )
 from branespace.data_layer.sqlite.agents.sequential_presets.store import (
     SQLiteSequentialAgentRunCompositionPresetStore,

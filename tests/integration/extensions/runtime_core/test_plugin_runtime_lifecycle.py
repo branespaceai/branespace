@@ -9,7 +9,7 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
     def test_mount_plugin_runtime_exposes_descriptor_only_inspection_and_preserves_handlers(
         self,
     ) -> None:
-        from branespace.app.services.plugin_runtime import (
+        from branespace.app.services.extensions.runtime import (
             APP_LIFECYCLE_READY_SIGNAL,
             AppLifecycleHookDescriptor,
             AppLifecycleHookHandlerReference,
@@ -73,7 +73,7 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
     def test_mounted_runtime_passes_observation_recorder_to_lifecycle_handlers(
         self,
     ) -> None:
-        from branespace.app.services.plugin_runtime import (
+        from branespace.app.services.extensions.runtime import (
             APP_LIFECYCLE_READY_SIGNAL,
             AppLifecycleHookDescriptor,
             AppLifecycleHookHandlerReference,
@@ -148,7 +148,7 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
         )
 
     def test_mounted_plugin_runtime_start_is_idempotent(self) -> None:
-        from branespace.app.services.plugin_runtime import (
+        from branespace.app.services.extensions.runtime import (
             APP_LIFECYCLE_READY_SIGNAL,
             AppLifecycleHookDescriptor,
             AppLifecycleHookHandlerReference,
@@ -197,7 +197,7 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
         self.assertIs(mounted.app_lifecycle_ready_delivery, first_delivery)
 
     def test_mounted_plugin_runtime_concurrent_start_delivers_once(self) -> None:
-        from branespace.app.services.plugin_runtime import (
+        from branespace.app.services.extensions.runtime import (
             APP_LIFECYCLE_READY_SIGNAL,
             AppLifecycleHookDescriptor,
             AppLifecycleHookHandlerReference,
@@ -247,7 +247,7 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
     def test_deliver_app_lifecycle_ready_sorts_hooks_and_reports_skipped_descriptors(
         self,
     ) -> None:
-        from branespace.app.services.plugin_runtime import (
+        from branespace.app.services.extensions.runtime import (
             APP_LIFECYCLE_READY_SIGNAL,
             AppLifecycleHookDeliveryState,
             AppLifecycleHookDescriptor,
@@ -343,7 +343,7 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
         )
 
     def test_deliver_app_lifecycle_ready_isolates_handler_failures(self) -> None:
-        from branespace.app.services.plugin_runtime import (
+        from branespace.app.services.extensions.runtime import (
             APP_LIFECYCLE_READY_SIGNAL,
             AppLifecycleHookDeliveryState,
             AppLifecycleHookDescriptor,
@@ -411,7 +411,7 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
     def test_deliver_app_lifecycle_ready_times_out_cooperative_handler_and_continues(
         self,
     ) -> None:
-        from branespace.app.services.plugin_runtime import (
+        from branespace.app.services.extensions.runtime import (
             APP_LIFECYCLE_READY_SIGNAL,
             AppLifecycleHookDeliveryState,
             AppLifecycleHookDescriptor,
@@ -482,7 +482,7 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
         )
 
     def test_deliver_app_lifecycle_ready_enforces_aggregate_budget(self) -> None:
-        from branespace.app.services.plugin_runtime import (
+        from branespace.app.services.extensions.runtime import (
             APP_LIFECYCLE_READY_SIGNAL,
             AppLifecycleHookDescriptor,
             AppLifecycleHookHandlerReference,
@@ -547,7 +547,7 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
     def test_runtime_inspection_from_loading_result_summarizes_diagnostics_and_providers(
         self,
     ) -> None:
-        from branespace.app.services.plugin_runtime import (
+        from branespace.app.services.extensions.runtime import (
             APP_LIFECYCLE_READY_SIGNAL,
             AppLifecycleHookDescriptor,
             PluginRuntimeLoadingResult,
@@ -694,7 +694,7 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
     def test_runtime_inspection_from_loading_result_does_not_expose_lifecycle_handlers(
         self,
     ) -> None:
-        from branespace.app.services.plugin_runtime import (
+        from branespace.app.services.extensions.runtime import (
             APP_LIFECYCLE_READY_SIGNAL,
             AppLifecycleHookDescriptor,
             AppLifecycleHookHandlerReference,
@@ -741,7 +741,7 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
     def test_runtime_inspection_from_loading_result_reports_provider_handler_diagnostics(
         self,
     ) -> None:
-        from branespace.app.services.plugin_runtime import (
+        from branespace.app.services.extensions.runtime import (
             PluginRuntimeLoadingResult,
             ProviderHandlerReference,
             runtime_inspection_from_loading_result,

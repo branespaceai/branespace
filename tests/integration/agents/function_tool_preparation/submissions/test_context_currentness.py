@@ -6,15 +6,15 @@ import unittest
 from unittest.mock import patch
 from uuid import uuid4
 
-from branespace.app.services.agent_sessions.context import function_tool_context as context
-from branespace.app.services.agent_sessions.runtime.function_tool_preparation import (
+from branespace.app.services.agents.sequential_presets.function_tool_authority import (
+    FunctionToolProfileAuthority,
+)
+from branespace.app.services.agents.sessions.context import function_tool_context as context
+from branespace.app.services.agents.sessions.runtime.function_tool_preparation import (
     PreparedFunctionToolRunRoles,
 )
-from branespace.app.services.agent_tools.preparation.profile import (
+from branespace.app.services.agents.tools.preparation.profile import (
     PreparedFunctionToolProfile,
-)
-from branespace.app.services.sequential_agent_run_composition_presets.function_tool_authority import (
-    FunctionToolProfileAuthority,
 )
 from tests.integration.agents.function_tool_preparation.submissions import (
     test_submission as fixture,

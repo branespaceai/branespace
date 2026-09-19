@@ -6,16 +6,16 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
-from branespace.app.services.agent_runs.sequential.inspection.inspection import (
+from branespace.app.services.agents.runs.sequential.inspection.inspection import (
     SequentialAgentRunInspection,
     SequentialInspectionSnapshot,
     SequentialMovePrefixSummary,
 )
-from branespace.app.services.agent_sessions.contracts.dtos import (
+from branespace.app.services.agents.sessions.contracts.dtos import (
     AgentSessionTurnSelectionView,
     AgentSessionTurnView,
 )
-from branespace.app.services.agent_sessions.projections.provider_failures import (
+from branespace.app.services.agents.sessions.projections.provider_failures import (
     AgentSessionProviderFailureCodeReader,
     provider_failure_code_from_validated_agent_run_facts,
     provider_failure_code_from_validated_sequential_inspection,
@@ -139,7 +139,7 @@ class AgentSessionProviderFailureProjectionTests(unittest.TestCase):
 
     def test_missing_turn_provenance_and_failed_reads_remain_generic(self) -> None:
         with patch(
-            "branespace.app.services.agent_sessions.projections.provider_failures.read_agent_run_facts",
+            "branespace.app.services.agents.sessions.projections.provider_failures.read_agent_run_facts",
             side_effect=RuntimeError("database unavailable"),
         ):
             self.assertIsNone(
@@ -151,7 +151,7 @@ class AgentSessionProviderFailureProjectionTests(unittest.TestCase):
 
         without_job = replace(_turn(), job_id=None)
         with patch(
-            "branespace.app.services.agent_sessions.projections.provider_failures.read_agent_run_facts"
+            "branespace.app.services.agents.sessions.projections.provider_failures.read_agent_run_facts"
         ) as reader:
             self.assertIsNone(
                 read_agent_session_turn_provider_failure_code(
@@ -192,7 +192,7 @@ class AgentSessionProviderFailureProjectionTests(unittest.TestCase):
             "transport_failed",
         )
         with patch(
-            "branespace.app.services.agent_sessions.projections.provider_failures."
+            "branespace.app.services.agents.sessions.projections.provider_failures."
             "_read_sequential_turn_provider_failure_code",
             return_value="transport_failed",
         ) as sequential_reader:
@@ -243,17 +243,17 @@ class AgentSessionProviderFailureProjectionTests(unittest.TestCase):
 
         with (
             patch(
-                "branespace.app.services.agent_sessions.projections.provider_failures."
+                "branespace.app.services.agents.sessions.projections.provider_failures."
                 "SQLiteSequentialInspectionReader",
                 return_value=sqlite_reader,
             ) as reader_type,
             patch(
-                "branespace.app.services.agent_sessions.projections.provider_failures."
+                "branespace.app.services.agents.sessions.projections.provider_failures."
                 "sequential_inspection_snapshot_from_sqlite_rows",
                 return_value=snapshot,
             ) as snapshot_from_rows,
             patch(
-                "branespace.app.services.agent_sessions.projections.provider_failures."
+                "branespace.app.services.agents.sessions.projections.provider_failures."
                 "SequentialAgentRunInspector",
                 return_value=inspector,
             ),
@@ -292,7 +292,7 @@ class AgentSessionProviderFailureProjectionTests(unittest.TestCase):
             latest_event_sequence=turn.latest_event_sequence + 1,
         )
         with patch(
-            "branespace.app.services.agent_sessions.projections.provider_failures."
+            "branespace.app.services.agents.sessions.projections.provider_failures."
             "read_agent_session_turn_provider_failure_code",
             side_effect=(None, "timeout"),
         ) as uncached_reader:
@@ -315,7 +315,7 @@ class AgentSessionProviderFailureProjectionTests(unittest.TestCase):
             latest_event_sequence=0,
         )
         with patch(
-            "branespace.app.services.agent_sessions.projections.provider_failures."
+            "branespace.app.services.agents.sessions.projections.provider_failures."
             "read_agent_session_turn_provider_failure_code",
             return_value="timeout",
         ) as uncached_reader:

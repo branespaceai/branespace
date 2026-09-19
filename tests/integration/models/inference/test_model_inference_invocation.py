@@ -6,13 +6,19 @@ from dataclasses import asdict
 from pathlib import Path
 from unittest.mock import patch
 
-from branespace.app.services.capabilities.admissions import (
+from branespace.app.services.extensions.runtime import (
+    load_plugin_runtime_providers,
+)
+from branespace.app.services.governance.capabilities.admissions import (
     queries as capability_admission_queries,
 )
-from branespace.app.services.capabilities.invocation_traces import list_capability_invocation_traces
-from branespace.app.services.capabilities.invocations import (
+from branespace.app.services.governance.capabilities.invocation_traces import (
+    list_capability_invocation_traces,
+)
+from branespace.app.services.governance.capabilities.invocations import (
     queries as capability_invocation_queries,
 )
+from branespace.app.services.governance.connection_context import RuntimeConnectionResolutionError
 from branespace.app.services.models.inference import (
     ModelInferenceDownstreamProviderRequirementDeclaration,
     invoke_model_inference_with_trace,
@@ -24,10 +30,6 @@ from branespace.app.services.models.inference import commands as model_inference
 from branespace.app.services.models.inference import (
     delegation_runtime as model_inference_delegation_runtime,
 )
-from branespace.app.services.plugin_runtime import (
-    load_plugin_runtime_providers,
-)
-from branespace.app.services.runtime_connection_context import RuntimeConnectionResolutionError
 from branespace.data_layer.sqlite.database.manager import database_path
 from branespace.data_layer.sqlite.substrate.relations.store import read_relations_for_target
 from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
@@ -693,7 +695,7 @@ class ModelInferenceInvocationTests(unittest.TestCase):
                     )
                 elif failure_kind == "trace":
                     persistence_failure = patch(
-                        "branespace.app.services.capabilities.invocation_traces.commands."
+                        "branespace.app.services.governance.capabilities.invocation_traces.commands."
                         "record_trace_event",
                         side_effect=RuntimeError("trace persistence unavailable"),
                     )

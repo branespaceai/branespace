@@ -111,7 +111,7 @@ class BranespaceCliTests(LocalCliTestCase):
 
             with (
                 patch(
-                    "branespace.app.services.connections.lifecycle.onboarding.default_secret_vault_registry",
+                    "branespace.app.services.governance.connections.lifecycle.onboarding.default_secret_vault_registry",
                     return_value=vault,
                 ),
                 patch("sys.stdin", io.StringIO('{"api_key":"sk-test"}')),
@@ -222,7 +222,7 @@ class BranespaceCliTests(LocalCliTestCase):
             self.assertEqual(init_stderr, "")
 
             with patch(
-                "branespace.app.services.secrets.commands.default_secret_vault_registry",
+                "branespace.app.services.governance.secrets.commands.default_secret_vault_registry",
                 return_value=vault,
             ):
                 with patch("sys.stdin", io.StringIO("sk-store")):

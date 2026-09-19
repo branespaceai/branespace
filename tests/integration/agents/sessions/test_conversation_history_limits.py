@@ -7,8 +7,8 @@ from contextlib import closing
 from pathlib import Path
 from unittest.mock import patch
 
-from branespace.app.services.agent_sessions.context import history
-from branespace.app.services.agent_sessions.contracts.errors import AgentSessionUnavailable
+from branespace.app.services.agents.sessions.context import history
+from branespace.app.services.agents.sessions.contracts.errors import AgentSessionUnavailable
 from branespace.bootstrap.adapters.object_store.local.store import LocalObjectStore
 from branespace.data_layer.sqlite.agents.conversation_turns.store import (
     CompletedConversationTurnCandidate,

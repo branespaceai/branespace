@@ -4,6 +4,21 @@ from collections.abc import Iterable
 from pathlib import Path
 
 from branespace.app.runtime.plugins.sources import discover_source_plugins
+from branespace.app.services.extensions.management.settings import (
+    PluginSettingsInspectResult,
+    PluginSettingsSnapshotResult,
+    get_plugin_settings,
+)
+from branespace.app.services.extensions.management.settings.commands import (
+    resolve_activated_plugin_settings_schema,
+)
+from branespace.app.services.extensions.runtime import (
+    ActivatedPluginManifestDigest,
+    ModelInferenceProviderAuthorityDescriptor,
+    PluginRuntimeLoadingResult,
+    ProviderContractSidecarResult,
+    handler_ready_active_capabilities,
+)
 from branespace.app.services.memory.operation_contracts.bindings import (
     MemoryRetentionInferenceDependency,
 )
@@ -14,21 +29,6 @@ from branespace.app.services.models.inference.bindings import (
 from branespace.app.services.models.provider_options import (
     MODEL_PROVIDER_OPTION_INSPECTION_REJECTED,
     inspect_model_provider_option,
-)
-from branespace.app.services.plugin_management.settings import (
-    PluginSettingsInspectResult,
-    PluginSettingsSnapshotResult,
-    get_plugin_settings,
-)
-from branespace.app.services.plugin_management.settings.commands import (
-    resolve_activated_plugin_settings_schema,
-)
-from branespace.app.services.plugin_runtime import (
-    ActivatedPluginManifestDigest,
-    ModelInferenceProviderAuthorityDescriptor,
-    PluginRuntimeLoadingResult,
-    ProviderContractSidecarResult,
-    handler_ready_active_capabilities,
 )
 from branespace.kernel.domain.extensions.plugin_settings import (
     PluginSettingsModelSelector,

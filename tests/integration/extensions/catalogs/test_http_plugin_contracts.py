@@ -18,7 +18,7 @@ class HttpPluginContractSurfaceTests(unittest.TestCase):
     maxDiff = None
 
     def test_combined_projection_record_limit_counts_every_record_category(self) -> None:
-        from branespace.app.services.plugin_management.contract_inspection.queries import (
+        from branespace.app.services.extensions.management.contract_inspection.queries import (
             PluginContractProjectionLimitExceeded,
             enforce_projection_record_limit,
         )
@@ -46,7 +46,7 @@ class HttpPluginContractSurfaceTests(unittest.TestCase):
             )
 
     def test_projection_limit_rejects_before_catalog_construction_or_sorting(self) -> None:
-        from branespace.app.services.plugin_management.contract_inspection.queries import (
+        from branespace.app.services.extensions.management.contract_inspection.queries import (
             PluginContractProjectionLimitExceeded,
             list_plugin_contracts,
         )
@@ -60,11 +60,11 @@ class HttpPluginContractSurfaceTests(unittest.TestCase):
             )
             with (
                 patch(
-                    "branespace.app.services.plugin_management.contract_inspection.queries."
+                    "branespace.app.services.extensions.management.contract_inspection.queries."
                     "DeclaredPluginContractCatalog.from_manifests"
                 ) as named_catalog,
                 patch(
-                    "branespace.app.services.plugin_management.contract_inspection.queries."
+                    "branespace.app.services.extensions.management.contract_inspection.queries."
                     "DeclaredCapabilityContractCatalog.from_source_records"
                 ) as capability_catalog,
                 self.assertRaises(PluginContractProjectionLimitExceeded),

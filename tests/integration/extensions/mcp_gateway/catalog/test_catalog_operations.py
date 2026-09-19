@@ -9,9 +9,9 @@ from dataclasses import asdict
 from pathlib import Path
 from unittest.mock import patch
 
-from branespace.app.services.connections import create_connection, update_connection
-from branespace.app.services.connections.catalog.authority import RemoteCatalogAuthority
-from branespace.app.services.plugin_runtime import mount_plugin_runtime
+from branespace.app.services.extensions.runtime import mount_plugin_runtime
+from branespace.app.services.governance.connections import create_connection, update_connection
+from branespace.app.services.governance.connections.catalog.authority import RemoteCatalogAuthority
 from branespace.data_layer.sqlite.database.manager import connect_existing_database, database_path
 from branespace.data_layer.sqlite.governance.connections.remote_catalog import (
     CatalogCompareAndSetLost,

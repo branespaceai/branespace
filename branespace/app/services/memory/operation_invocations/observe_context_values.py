@@ -11,6 +11,7 @@ from enum import StrEnum
 from pathlib import Path
 from typing import Any, Protocol
 
+from branespace.app.services.extensions.runtime import MountedPluginRuntime
 from branespace.app.services.memory.operation_authority.authority_checks import (
     _inspect_current_memory_observe_authority,
     _MemoryOperationAuthorityInspectionState,
@@ -24,7 +25,6 @@ from branespace.app.services.memory.operation_coordination.plans.models import (
 from branespace.app.services.memory.operation_coordination.plans.preparation import (
     rederive_prepared_memory_observe_participant,
 )
-from branespace.app.services.plugin_runtime import MountedPluginRuntime
 from branespace.kernel.domain.governance.commands import (
     LOCAL_CLI_COMMAND_ORIGIN,
     LOCAL_HTTP_COMMAND_ORIGIN,

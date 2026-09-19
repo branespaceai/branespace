@@ -9,18 +9,20 @@ from pathlib import Path
 from unittest.mock import patch
 from uuid import uuid4
 
-from branespace.app.services.connections import create_connection
-from branespace.app.services.connections.catalog import client_options as options_owner
-from branespace.app.services.connections.catalog.sources import create_custom_remote_source
-from branespace.app.services.connections.lifecycle import (
-    contract_resolution as connection_contracts,
-)
-from branespace.app.services.plugin_management.lifecycle.commands import disable_plugin
-from branespace.app.services.plugin_runtime import (
+from branespace.app.services.extensions.management.lifecycle.commands import disable_plugin
+from branespace.app.services.extensions.runtime import (
     load_plugin_runtime_providers,
     mount_plugin_runtime,
 )
-from branespace.app.services.plugin_runtime.mounted import mounted_currentness
+from branespace.app.services.extensions.runtime.mounted import mounted_currentness
+from branespace.app.services.governance.connections import create_connection
+from branespace.app.services.governance.connections.catalog import client_options as options_owner
+from branespace.app.services.governance.connections.catalog.sources import (
+    create_custom_remote_source,
+)
+from branespace.app.services.governance.connections.lifecycle import (
+    contract_resolution as connection_contracts,
+)
 from branespace.kernel.domain.tools.remote.sources import CUSTOM_REMOTE_SOURCE_SCHEMA_ID
 from tests.integration.extensions.mcp_gateway.catalog.test_catalog_caller_runtime import (
     _legacy_loading_result,

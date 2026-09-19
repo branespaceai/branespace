@@ -11,13 +11,13 @@ import unittest
 from dataclasses import asdict
 from unittest.mock import patch
 
-from branespace.app.services.agent_tools.authority.operation_approval import (
+from branespace.app.services.agents.tools.authority.operation_approval import (
     FunctionToolOperationApprovals,
 )
-from branespace.app.services.agent_tools.execution.local import (
+from branespace.app.services.agents.tools.execution.local import (
     ToolInvocationOutcomeUnknown,
 )
-from branespace.app.services.connections.execution.tools import (
+from branespace.app.services.governance.connections.execution.tools import (
     RemoteToolSettlementUnavailable,
 )
 from branespace.data_layer.sqlite.governance.connections.recipient_acceptance import (
@@ -72,7 +72,7 @@ class StaticRemoteToolExecutionTests(unittest.TestCase):
         self.f.base.catalog._vault = None
         with (
             patch(
-                "branespace.app.services.connections.execution.credentials.default_secret_vault_registry",
+                "branespace.app.services.governance.connections.execution.credentials.default_secret_vault_registry",
                 return_value=self.vault,
             ) as factory,
             patch.object(self.vault, "read_secret", checked_read),

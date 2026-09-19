@@ -180,7 +180,7 @@ class MemoryProfileScopedCallerEvidenceSealCases:
                 for block in blocks
                 for node in block.body
                 if isinstance(node, ast.ImportFrom)
-                and node.module == "branespace.app.services.plugin_runtime"
+                and node.module == "branespace.app.services.extensions.runtime"
             )
             for source_name, blocks in type_checking_blocks_by_name.items()
         }
@@ -401,7 +401,7 @@ class MemoryProfileScopedCallerEvidenceSealCases:
         forbidden_import_prefixes = (
             "sqlite3",
             "branespace.data_layer",
-            "branespace.app.services.plugin_runtime",
+            "branespace.app.services.extensions.runtime",
             "branespace.app.services.memory.provider_databases",
             "branespace.app.services.memory.operation_databases.database_facets",
             "branespace.kernel.services.secrets",

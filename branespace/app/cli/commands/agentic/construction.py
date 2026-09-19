@@ -33,7 +33,7 @@ from branespace.app.services.construction_flows.exact_subjects import (
     ExactConstructionSubjectRequest,
     ExactConstructionSubjectResult,
 )
-from branespace.app.services.plugin_runtime import load_and_mount_plugin_runtime
+from branespace.app.services.extensions.runtime import load_and_mount_plugin_runtime
 from branespace.bootstrap.home.paths import resolve_home
 from branespace.kernel.domain.construction_flows.primitives import (
     ConstructionContractIdentity,

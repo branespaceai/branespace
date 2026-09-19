@@ -8,10 +8,10 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from branespace.app.services.agent_runs.sequential.execution.lifecycle.lifecycle import (
+from branespace.app.services.agents.runs.sequential.execution.lifecycle.lifecycle import (
     SequentialAgentMoveLifecycleOwner,
 )
-from branespace.app.services.agent_runs.sequential.execution.lifecycle.lifecycle_types import (
+from branespace.app.services.agents.runs.sequential.execution.lifecycle.lifecycle_types import (
     SequentialMoveEffect,
     SequentialMoveIntentEvidence,
     SequentialMoveLifecycleUnavailable,

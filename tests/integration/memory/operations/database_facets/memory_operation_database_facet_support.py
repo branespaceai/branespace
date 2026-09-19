@@ -3,6 +3,7 @@ from __future__ import annotations
 import unittest
 from pathlib import Path
 
+from branespace.app.services.extensions.runtime import mount_plugin_runtime
 from branespace.app.services.memory.operation_authority.authority_commands import (
     revoke_memory_observe_authority,
 )
@@ -13,7 +14,6 @@ from branespace.app.services.memory.operation_databases.database_facets import (
     _prepare_memory_recall_database_facet,
     _PreparedMemoryOperationDatabaseFacet,
 )
-from branespace.app.services.plugin_runtime import mount_plugin_runtime
 from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
 from branespace.kernel.domain.memory.memory_operations import (
     MEMORY_PROVIDER_DATABASE_FACET_ID,

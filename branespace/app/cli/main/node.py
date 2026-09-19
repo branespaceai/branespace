@@ -26,8 +26,8 @@ from branespace.app.server.application.main import (
     ShellAuthorityHandoffCodeError,
     ShellAuthorityHandoffLaunchUrlError,
 )
-from branespace.app.services.plugin_management.lifecycle import list_plugins
-from branespace.app.services.plugin_management.lifecycle.queries import (
+from branespace.app.services.extensions.management.lifecycle import list_plugins
+from branespace.app.services.extensions.management.lifecycle.queries import (
     activation_statuses_for_home,
 )
 from branespace.bootstrap.home.installed_runtime import InstalledRuntimeMetadataError

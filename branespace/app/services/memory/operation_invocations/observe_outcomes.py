@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 from uuid import UUID
 
+from branespace.app.services.extensions.runtime import MountedPluginRuntime
 from branespace.app.services.memory.operation_authority.authority_checks import (
     _inspect_current_memory_observe_authority,
     _MemoryOperationAuthorityInspectionState,
@@ -59,7 +60,6 @@ from branespace.app.services.memory.operation_invocations.observe_context_values
 )
 from branespace.app.services.models.embedding.bound_invocations import _PresealedModelEmbeddingChild
 from branespace.app.services.models.inference.bound_invocations import _PresealedModelInferenceChild
-from branespace.app.services.plugin_runtime import MountedPluginRuntime
 from branespace.bootstrap.home.paths import resolve_home
 from branespace.kernel.domain.memory.memory_operation_invocations import (
     MEMORY_OBSERVE_SUCCEEDED_REASON,

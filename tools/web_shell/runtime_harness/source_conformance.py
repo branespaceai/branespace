@@ -40,8 +40,8 @@ _CONFORMANCE_ROOT_FILES = (
     Path("vite.config.ts"),
 )
 _GENERATION_SOURCE_FILES = (
-    Path("branespace/app/services/local_access/shell_session_reattachment/registry.py"),
-    Path("branespace/app/services/local_access/shell_session_reattachment/dtos.py"),
+    Path("branespace/app/services/governance/local_access/shell_session_reattachment/registry.py"),
+    Path("branespace/app/services/governance/local_access/shell_session_reattachment/dtos.py"),
     Path("tests/integration/governance/authority/test_shell_session_reattachment_registry.py"),
 )
 _GENERATION_TEST = (

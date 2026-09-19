@@ -6,12 +6,13 @@ from contextlib import closing
 from pathlib import Path
 from unittest.mock import patch
 
-from branespace.app.services.agent_run_composition_presets import (
+from branespace.app.services.agents.composition_presets import (
     create_agent_run_composition_preset,
     list_agent_run_composition_presets,
     set_default_agent_run_composition_preset,
 )
-from branespace.app.services.model_embedding_target_presets import (
+from branespace.app.services.extensions.runtime import PluginRuntimeLoadingResult
+from branespace.app.services.models.embedding_presets import (
     ModelEmbeddingTargetPresetCommandConflict,
     create_model_embedding_target_preset,
     delete_model_embedding_target_preset,
@@ -20,7 +21,7 @@ from branespace.app.services.model_embedding_target_presets import (
     replace_model_embedding_target_preset,
     set_default_model_embedding_target_preset,
 )
-from branespace.app.services.model_embedding_target_presets.dtos import (
+from branespace.app.services.models.embedding_presets.dtos import (
     ModelEmbeddingTargetPresetResult,
 )
 from branespace.app.services.models.provider_options import (
@@ -28,7 +29,6 @@ from branespace.app.services.models.provider_options import (
     ModelProviderOption,
     ModelProviderOptionInspection,
 )
-from branespace.app.services.plugin_runtime import PluginRuntimeLoadingResult
 from branespace.bootstrap.home.paths import ensure_home
 from branespace.data_layer.sqlite.database.manager import (
     connect_database,
@@ -250,7 +250,7 @@ class ModelEmbeddingTargetPresetTests(unittest.TestCase):
         )
 
         with patch(
-            "branespace.app.services.model_embedding_target_presets.availability."
+            "branespace.app.services.models.embedding_presets.availability."
             "inspect_model_provider_option",
             return_value=inspection,
         ):

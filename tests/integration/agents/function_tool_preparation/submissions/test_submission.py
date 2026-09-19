@@ -14,62 +14,62 @@ from uuid import uuid4
 from branespace.app.server.features.agents.agent_sessions.function_tools import (
     AppFunctionToolWebEndpoint,
 )
-from branespace.app.services.agent_runs.function_tools.inspection.turn_facts import (
+from branespace.app.services.agents.runs.function_tools.inspection.turn_facts import (
     require_function_tool_turn,
 )
-from branespace.app.services.agent_runs.function_tools.preparation.authority import (
+from branespace.app.services.agents.runs.function_tools.preparation.authority import (
     capture_function_tool_initial_authority,
 )
-from branespace.app.services.agent_runs.sequential.http.owner import (
+from branespace.app.services.agents.runs.sequential.http.owner import (
     initial_challenge as web_decision,
 )
-from branespace.app.services.agent_runs.sequential.preparation.initial.persistence import (
+from branespace.app.services.agents.runs.sequential.preparation.initial.persistence import (
     read_durable_sequential_run_challenge,
 )
-from branespace.app.services.agent_sessions.context.function_tool_context import (
+from branespace.app.services.agents.sequential_presets.function_tool_authority import (
+    FunctionToolProfileAuthority,
+)
+from branespace.app.services.agents.sessions.context.function_tool_context import (
     FunctionToolTurnContextUnavailable,
     prepare_function_tool_cli_turn,
     prepare_function_tool_web_turn,
 )
-from branespace.app.services.agent_sessions.contracts.errors import (
+from branespace.app.services.agents.sessions.contracts.errors import (
     AgentSessionConflict,
     AgentSessionError,
     AgentSessionOutcomeUnknown,
     AgentSessionUnavailable,
 )
-from branespace.app.services.agent_sessions.lifecycle import submission
-from branespace.app.services.agent_sessions.lifecycle.commands import AgentSessionService
-from branespace.app.services.agent_sessions.lifecycle.submission import (
+from branespace.app.services.agents.sessions.lifecycle import submission
+from branespace.app.services.agents.sessions.lifecycle.commands import AgentSessionService
+from branespace.app.services.agents.sessions.lifecycle.submission import (
     submit_function_tool_cli_turn,
     submit_function_tool_web_turn,
 )
-from branespace.app.services.agent_sessions.projections.activity import AgentSessionActivityHub
-from branespace.app.services.agent_sessions.runtime.function_tool_execution import (
+from branespace.app.services.agents.sessions.projections.activity import AgentSessionActivityHub
+from branespace.app.services.agents.sessions.runtime.function_tool_execution import (
     execute_function_tool_cli_turn,
     execute_function_tool_web_turn,
 )
-from branespace.app.services.agent_sessions.runtime.function_tool_preparation import (
+from branespace.app.services.agents.sessions.runtime.function_tool_preparation import (
     prepare_function_tool_cli_roles,
     prepare_function_tool_web_roles,
 )
-from branespace.app.services.agent_sessions.runtime.function_tool_web import (
+from branespace.app.services.agents.sessions.runtime.function_tool_web import (
     FunctionToolWebTurn,
     FunctionToolWebTurnDecisionConflict,
     FunctionToolWebTurnUnavailable,
 )
-from branespace.app.services.agent_tools.authority.operation_approval import (
+from branespace.app.services.agents.tools.authority.operation_approval import (
     FunctionToolOperationReview,
 )
 from branespace.app.services.computer_executions.custody.gates import (
     ComputerExecutionProcessGates,
 )
-from branespace.app.services.local_access.web_shell_presenter import (
+from branespace.app.services.governance.local_access.web_shell_presenter import (
     InMemoryWebShellPresenterRegistry,
     WebShellPresenterBootstrap,
     WebShellPresenterSession,
-)
-from branespace.app.services.sequential_agent_run_composition_presets.function_tool_authority import (
-    FunctionToolProfileAuthority,
 )
 from branespace.data_layer.sqlite.agents.conversation_turns.store import SQLiteAgentSessionTurnStore
 from branespace.data_layer.sqlite.agents.delegations.function_tool_turns import (
@@ -240,7 +240,7 @@ class FunctionToolHostedWebTurnTests(unittest.TestCase):
             return execute_function_tool_web_turn(custody, **options)
 
         with patch(
-            "branespace.app.services.agent_sessions.runtime.function_tool_web.execute_function_tool_web_turn",
+            "branespace.app.services.agents.sessions.runtime.function_tool_web.execute_function_tool_web_turn",
             side_effect=close_before_execution,
         ):
             receipt = self.hosted.decide_initial(

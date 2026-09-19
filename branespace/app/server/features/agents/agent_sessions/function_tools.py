@@ -9,27 +9,29 @@ from contextlib import contextmanager
 from dataclasses import asdict
 from threading import RLock
 
-from branespace.app.services.agent_runs.sequential.preparation.initial.presenter import (
+from branespace.app.services.agents.runs.sequential.preparation.initial.presenter import (
     render_sequential_run_initial_challenge,
 )
-from branespace.app.services.agent_sessions.runtime.function_tool_web import (
+from branespace.app.services.agents.sessions.runtime.function_tool_web import (
     FunctionToolWebTurn,
     FunctionToolWebTurnDecisionConflict,
     FunctionToolWebTurnOutcomeUnknown,
     FunctionToolWebTurnToolsChanged,
     FunctionToolWebTurnUnavailable,
 )
-from branespace.app.services.agent_tools.authority.consent_management import (
+from branespace.app.services.agents.tools.authority.consent_management import (
     RememberedConsentManagementOutcomeUnknown,
     RememberedConsentManagementUnavailable,
     list_remembered_tool_consents,
     revoke_remembered_tool_consent,
 )
-from branespace.app.services.local_access.web_shell_presenter import WebShellPresenterProof
-from branespace.app.services.local_access.web_shell_presenter.tool_operation_delivery import (
+from branespace.app.services.governance.local_access.web_shell_presenter import (
+    WebShellPresenterProof,
+)
+from branespace.app.services.governance.local_access.web_shell_presenter.tool_operation_delivery import (
     FunctionToolPresenterUnavailable,
 )
-from branespace.app.services.local_access.web_shell_presenter.tool_operation_proof import (
+from branespace.app.services.governance.local_access.web_shell_presenter.tool_operation_proof import (
     ToolOperationPresenterProof,
 )
 from branespace.bootstrap.home.paths import resolve_home

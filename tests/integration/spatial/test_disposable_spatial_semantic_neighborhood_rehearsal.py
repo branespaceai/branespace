@@ -17,24 +17,24 @@ from branespace.app.cli.main import main as cli_main
 from branespace.app.server.features.spatial_semantic_neighborhoods.composition import (
     AppSpatialSemanticNeighborhoodEndpoint,
 )
-from branespace.app.services.agent_run_composition_presets import (
+from branespace.app.services.agents.composition_presets import (
     create_agent_run_composition_preset,
 )
-from branespace.app.services.agent_sessions import AgentSessionService
-from branespace.app.services.capabilities.invocations.dtos import (
-    CapabilityProviderInvocationResult,
-)
-from branespace.app.services.plugin_management.lifecycle.commands import (
+from branespace.app.services.agents.sessions import AgentSessionService
+from branespace.app.services.extensions.management.lifecycle.commands import (
     activate_plugin,
     enable_plugin,
     install_plugin,
 )
-from branespace.app.services.plugin_runtime import (
+from branespace.app.services.extensions.runtime import (
     PluginRuntimeLoadState,
     load_and_mount_plugin_runtime,
     load_plugin_runtime_providers,
 )
-from branespace.app.services.spatial_semantic_neighborhoods import (
+from branespace.app.services.governance.capabilities.invocations.dtos import (
+    CapabilityProviderInvocationResult,
+)
+from branespace.app.services.relevance.spatial_neighborhoods import (
     SpatialSemanticNeighborhoodService,
 )
 from branespace.bootstrap.home.paths import ensure_home

@@ -9,6 +9,14 @@ from typing import Any
 from unittest.mock import patch
 
 import branespace.app.services.memory.revectorizations.operator.start as start_commands
+from branespace.app.services.extensions.management.settings import replace_plugin_settings
+from branespace.app.services.extensions.runtime import (
+    MountedPluginRuntime,
+    PluginRuntimeLoadingResult,
+    ProviderHandlerReference,
+    load_plugin_runtime_providers,
+    mount_plugin_runtime,
+)
 from branespace.app.services.memory.operation_contracts.active_generation_pin_values import (
     MEMORY_ACTIVE_GENERATION_PIN_RESULT_SCHEMA_ID,
 )
@@ -21,14 +29,6 @@ from branespace.app.services.memory.revectorizations.operator.start import (
 from branespace.app.services.models.embedding.bindings import (
     ModelEmbeddingOperationBindingContext,
     resolve_model_embedding_operation_binding,
-)
-from branespace.app.services.plugin_management.settings import replace_plugin_settings
-from branespace.app.services.plugin_runtime import (
-    MountedPluginRuntime,
-    PluginRuntimeLoadingResult,
-    ProviderHandlerReference,
-    load_plugin_runtime_providers,
-    mount_plugin_runtime,
 )
 from branespace.data_layer.sqlite.database.manager import connect_existing_database, database_path
 from branespace.data_layer.sqlite.extensions.plugins.migrations import (

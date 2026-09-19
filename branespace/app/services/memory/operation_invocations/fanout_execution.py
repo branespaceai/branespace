@@ -3,6 +3,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from pathlib import Path
 
+from branespace.app.services.extensions.runtime import MountedPluginRuntime
 from branespace.app.services.memory.operation_contracts.observations import (
     _SealedMemoryObserveEnvelope,
 )
@@ -48,7 +49,6 @@ from branespace.app.services.memory.operation_invocations.recall_execution impor
     _invoke_memory_recall_participant,
     _invoke_memory_recall_profile_participant,
 )
-from branespace.app.services.plugin_runtime import MountedPluginRuntime
 from branespace.kernel.ports.substrate.secrets import SecretVault
 
 __all__: tuple[str, ...] = ()

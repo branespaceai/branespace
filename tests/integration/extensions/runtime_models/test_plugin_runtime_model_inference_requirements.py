@@ -4,7 +4,7 @@ import unittest
 from collections.abc import Callable
 from unittest.mock import patch
 
-from branespace.app.services.plugin_runtime import (
+from branespace.app.services.extensions.runtime import (
     MODEL_INFERENCE_COMPOSITE_SINGLE_HOP_EXECUTION_PROFILE,
     MODEL_INFERENCE_DOWNSTREAM_PROVIDER_ROLE,
     ModelInferenceDownstreamProviderRequirementDescriptor,
@@ -12,7 +12,7 @@ from branespace.app.services.plugin_runtime import (
     PluginRuntimeLoadState,
     RuntimeRegistrationContext,
 )
-from branespace.app.services.plugin_runtime.loading import (
+from branespace.app.services.extensions.runtime.loading import (
     contribution_publication,
     queries,
     runtime_loading,

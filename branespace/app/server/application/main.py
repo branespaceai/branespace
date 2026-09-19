@@ -12,67 +12,75 @@ from typing import Any
 from urllib.parse import urlsplit
 from uuid import RFC_4122, UUID, uuid4
 
-import branespace.app.services.agent_sessions as agent_sessions
+import branespace.app.services.agents.sessions as agent_sessions
 from branespace.app.runtime.inspection.status import local_status_service
 from branespace.app.runtime.web_shell.development_binding import prepare_development_shell_binding
 from branespace.app.server.application.lifespan import AppServerLifespan
-from branespace.app.services.agent_runs.sequential.execution.foreground.artifact_handoff import (
+from branespace.app.services.agents.runs.sequential.execution.foreground.artifact_handoff import (
     SequentialGeneratedArtifactHandoff,
 )
-from branespace.app.services.agent_runs.sequential.http.challenge.custody import (
+from branespace.app.services.agents.runs.sequential.http.challenge.custody import (
     SequentialHttpChallengeCustodyManager,
 )
-from branespace.app.services.agent_runs.sequential.http.commands.commands import (
+from branespace.app.services.agents.runs.sequential.http.commands.commands import (
     SequentialHttpAgentRunCommandCoordinator,
 )
-from branespace.app.services.agent_runs.sequential.http.commands.idempotency import (
+from branespace.app.services.agents.runs.sequential.http.commands.idempotency import (
     SequentialHttpIdempotencyCoordinator,
 )
-from branespace.app.services.agent_runs.sequential.http.commands.sqlite_metadata import (
+from branespace.app.services.agents.runs.sequential.http.commands.sqlite_metadata import (
     SQLiteSequentialHttpDurableMetadataAdapter,
 )
-from branespace.app.services.agent_runs.sequential.http.construction.commands import (
+from branespace.app.services.agents.runs.sequential.http.construction.commands import (
     SequentialHttpResponseConstructionCommandCoordinator,
 )
-from branespace.app.services.agent_runs.sequential.http.construction.production_owner import (
+from branespace.app.services.agents.runs.sequential.http.construction.production_owner import (
     ProductionSequentialHttpResponseConstructionChallengeOwnerFactory,
 )
-from branespace.app.services.agent_runs.sequential.http.construction.sqlite_metadata import (
+from branespace.app.services.agents.runs.sequential.http.construction.sqlite_metadata import (
     SQLiteSequentialHttpResponseConstructionMetadataAdapter,
 )
-from branespace.app.services.agent_runs.sequential.http.owner.live_execution import (
+from branespace.app.services.agents.runs.sequential.http.owner.live_execution import (
     ProductionSequentialHttpConsumedRunExecutor,
 )
-from branespace.app.services.agent_runs.sequential.http.owner.production_owner import (
+from branespace.app.services.agents.runs.sequential.http.owner.production_owner import (
     ProductionSequentialHttpChallengeOwnerFactory,
 )
-from branespace.app.services.agent_sessions.runtime.sequential_runtime import (
+from branespace.app.services.agents.sessions.runtime.sequential_runtime import (
     ProductionAgentSessionSequentialRunner,
 )
 from branespace.app.services.computer_executions.custody.gates import ComputerExecutionProcessGates
+from branespace.app.services.extensions.management.skills.catalog import skill_source_roots
+from branespace.app.services.extensions.registry_sources import (
+    plugin_registry_source_recommendation_from_environment,
+)
+from branespace.app.services.extensions.runtime import (
+    current_runtime_loading_result,
+    load_and_mount_plugin_runtime,
+)
 from branespace.app.services.feedback import LocalFeedbackCommands
-from branespace.app.services.local_access.browser_bindings import (
+from branespace.app.services.governance.local_access.browser_bindings import (
     BrowserBindingAuthorityCoordinator,
     BrowserBindingAuthorityGate,
 )
-from branespace.app.services.local_access.http_command_authority import (
+from branespace.app.services.governance.local_access.http_command_authority import (
     LocalHttpCommandAuthorityVerifier,
     generate_local_http_command_authority_token,
 )
-from branespace.app.services.local_access.shell_authority_handoff import (
+from branespace.app.services.governance.local_access.shell_authority_handoff import (
     DEFAULT_SHELL_AUTHORITY_HANDOFF_TTL_SECONDS,
     InMemoryShellAuthorityHandoffCommand,
     ShellAuthorityHandoffValidationError,
     generate_shell_authority_handoff_code,
     require_url_safe_handoff_code,
 )
-from branespace.app.services.local_access.shell_session_reattachment import (
+from branespace.app.services.governance.local_access.shell_session_reattachment import (
     InMemoryShellSessionReattachmentRegistry,
 )
-from branespace.app.services.local_access.trusted_shell_launch import (
+from branespace.app.services.governance.local_access.trusted_shell_launch import (
     TrustedShellLaunchIssuer,
 )
-from branespace.app.services.local_access.web_shell_presenter import (
+from branespace.app.services.governance.local_access.web_shell_presenter import (
     WEB_SHELL_PRESENTER_HANDOFF_TTL_SECONDS,
     InMemoryWebShellPresenterRegistry,
     WebShellPresenterBootstrap,
@@ -85,14 +93,6 @@ from branespace.app.services.memory.revectorizations.execution.wake_worker impor
 from branespace.app.services.onboarding.runtime_reconciliation import (
     reconcile_sequential_preset_computer_selections,
     reconcile_standard_sequential_preset_resource,
-)
-from branespace.app.services.plugin_management.skills.catalog import skill_source_roots
-from branespace.app.services.plugin_registry_sources import (
-    plugin_registry_source_recommendation_from_environment,
-)
-from branespace.app.services.plugin_runtime import (
-    current_runtime_loading_result,
-    load_and_mount_plugin_runtime,
 )
 from branespace.app.services.relevance.runtime.production import (
     create_production_relevance_composition,

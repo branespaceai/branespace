@@ -7,10 +7,12 @@ import unittest
 from dataclasses import replace
 from types import SimpleNamespace
 
-from branespace.app.services.plugin_runtime.facets.authorization_metadata import (
+from branespace.app.services.extensions.runtime.facets.authorization_metadata import (
     materialize_authorization_metadata_adapters,
 )
-from branespace.app.services.plugin_runtime.loading.registration import RuntimeRegistrationContext
+from branespace.app.services.extensions.runtime.loading.registration import (
+    RuntimeRegistrationContext,
+)
 from branespace.kernel.domain.extensions.plugins import PluginManifest
 from branespace.kernel.domain.substrate.json_values import to_json_compatible
 from branespace.kernel.services.extensions.plugins.activated_contracts import (

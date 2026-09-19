@@ -17,35 +17,35 @@ import tests.support.memory.operations.operation_plans as memory_provider_fixtur
 from branespace.app.runtime.agent_worker.semantic_protocol import (
     _AgentRunSequentialWorkerOperationResult,
 )
-from branespace.app.services.agent_runs.sequential.callbacks.model.contracts import (
+from branespace.app.services.agents.runs.sequential.callbacks.model.contracts import (
     SEQUENTIAL_MODEL_INPUT_SELECTION_EVENT_TYPE,
 )
-from branespace.app.services.agent_runs.sequential.execution.coordinator.coordinator import (
+from branespace.app.services.agents.runs.sequential.execution.coordinator.coordinator import (
     SequentialAgentRunCoordinator,
 )
-from branespace.app.services.agent_runs.sequential.execution.lifecycle.lifecycle_types import (
+from branespace.app.services.agents.runs.sequential.execution.lifecycle.lifecycle_types import (
     SEQUENTIAL_MODEL_INFERENCE_MOVE_TYPE,
 )
-from branespace.app.services.agent_runs.sequential.execution.terminal.terminalization import (
+from branespace.app.services.agents.runs.sequential.execution.terminal.terminalization import (
     SEQUENTIAL_FAILURE_CLOSURE_EVENT_TYPE,
 )
-from branespace.app.services.agent_runs.sequential.inspection.inspection import (
+from branespace.app.services.agents.runs.sequential.inspection.inspection import (
     SequentialAgentRunInspector,
 )
-from branespace.app.services.agent_runs.sequential.inspection.sqlite import (
+from branespace.app.services.agents.runs.sequential.inspection.sqlite import (
     SQLiteSequentialInspectionSnapshotReader,
 )
-from branespace.app.services.agent_runs.sequential.memory.execution.callback_contracts import (
+from branespace.app.services.agents.runs.sequential.memory.execution.callback_contracts import (
     SEQUENTIAL_MEMORY_RECALL_RELATION_TYPE,
 )
-from branespace.app.services.agent_sessions.contracts.dtos import (
+from branespace.app.services.agents.sessions.contracts.dtos import (
     AgentSessionTurnSelectionView,
     AgentSessionTurnView,
 )
-from branespace.app.services.agent_sessions.projections.provider_failures import (
+from branespace.app.services.agents.sessions.projections.provider_failures import (
     read_agent_session_turn_provider_failure_code,
 )
-from branespace.app.services.plugin_management.lifecycle.commands import disable_plugin
+from branespace.app.services.extensions.management.lifecycle.commands import disable_plugin
 from branespace.data_layer.sqlite.database.manager import (
     connect_existing_database,
     database_path,

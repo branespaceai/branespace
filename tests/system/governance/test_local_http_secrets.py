@@ -7,21 +7,23 @@ from contextlib import closing
 from pathlib import Path
 from unittest.mock import patch
 
-from branespace.app.services.connections import (
+from branespace.app.services.governance.connections import (
     CONNECTION_ONBOARD_COMMAND,
     ConnectionCommandError,
 )
-from branespace.app.services.local_access.command_idempotency import CommandIdempotencyCommandError
-from branespace.app.services.local_access.http_secrets import (
+from branespace.app.services.governance.local_access.command_idempotency import (
+    CommandIdempotencyCommandError,
+)
+from branespace.app.services.governance.local_access.http_secrets import (
     delete_secret_from_local_http,
     onboard_connection_from_local_http,
     store_secret_from_local_http,
     update_secret_from_local_http,
 )
-from branespace.app.services.secrets import (
+from branespace.app.services.governance.secrets import (
     SecretCommandError,
 )
-from branespace.app.services.secrets.commands import (
+from branespace.app.services.governance.secrets.commands import (
     SECRET_DELETE_COMMAND,
     SECRET_STORE_COMMAND,
     SECRET_UPDATE_COMMAND,
@@ -246,7 +248,7 @@ class LocalHttpSecretCommandTests(unittest.TestCase):
 
             with (
                 patch(
-                    "branespace.app.services.local_access.http_secrets.commands.fail_command_idempotency",
+                    "branespace.app.services.governance.local_access.http_secrets.commands.fail_command_idempotency",
                     side_effect=CommandIdempotencyCommandError("stale reservation"),
                 ),
                 self.assertRaises(SecretCommandError),
@@ -269,7 +271,7 @@ class LocalHttpSecretCommandTests(unittest.TestCase):
 
             with (
                 patch(
-                    "branespace.app.services.local_access.http_secrets.commands."
+                    "branespace.app.services.governance.local_access.http_secrets.commands."
                     "complete_command_idempotency",
                     side_effect=CommandIdempotencyCommandError("stale reservation"),
                 ),

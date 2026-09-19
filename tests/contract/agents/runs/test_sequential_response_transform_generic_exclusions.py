@@ -5,30 +5,34 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from branespace.app.services.capabilities.invocation_envelopes import (
+from branespace.app.services.extensions.runtime import ProviderHandlerReference
+from branespace.app.services.governance.capabilities.invocation_envelopes import (
     prepare_capability_invocation_envelope,
 )
-from branespace.app.services.capabilities.invocation_preflights import (
+from branespace.app.services.governance.capabilities.invocation_preflights import (
     generic_capability_invocation_unsupported_reason,
     inspect_capability_invocation_preflight,
 )
-from branespace.app.services.capabilities.invocation_traces import commands as trace_commands
-from branespace.app.services.capabilities.invocation_traces import (
+from branespace.app.services.governance.capabilities.invocation_traces import (
+    commands as trace_commands,
+)
+from branespace.app.services.governance.capabilities.invocation_traces import (
     invoke_capability_provider_with_trace,
     trace_capability_provider_invocation_result,
 )
-from branespace.app.services.capabilities.invocations import (
+from branespace.app.services.governance.capabilities.invocations import (
     CapabilityProviderInvocationResult,
     PreparedCapabilityProviderInvocation,
     invoke_capability_provider,
     invoke_prepared_capability_provider,
     prepare_capability_provider_invocation,
 )
-from branespace.app.services.capabilities.invocations import queries as invocation_queries
-from branespace.app.services.local_access.http_capability_invocations import (
+from branespace.app.services.governance.capabilities.invocations import (
+    queries as invocation_queries,
+)
+from branespace.app.services.governance.local_access.http_capability_invocations import (
     invoke_capability_from_local_http,
 )
-from branespace.app.services.plugin_runtime import ProviderHandlerReference
 from branespace.kernel.domain.agents.construction.sequential_response_construction import (
     AGENT_RUN_SEQUENTIAL_RESPONSE_TRANSFORM_CAPABILITY_NAME,
 )
@@ -146,7 +150,7 @@ class SequentialResponseTransformGenericExclusionTests(unittest.TestCase):
             with (
                 self.subTest(command_origin=command_origin),
                 patch(
-                    "branespace.app.services.capabilities.invocation_preflights.queries."
+                    "branespace.app.services.governance.capabilities.invocation_preflights.queries."
                     "inspect_capability_admission"
                 ) as admission,
             ):
@@ -167,11 +171,11 @@ class SequentialResponseTransformGenericExclusionTests(unittest.TestCase):
     def test_envelope_denies_before_payload_freezing_or_preflight(self) -> None:
         with (
             patch(
-                "branespace.app.services.capabilities.invocation_envelopes.queries."
+                "branespace.app.services.governance.capabilities.invocation_envelopes.queries."
                 "freeze_invocation_json_object"
             ) as freeze_payload,
             patch(
-                "branespace.app.services.capabilities.invocation_envelopes.queries."
+                "branespace.app.services.governance.capabilities.invocation_envelopes.queries."
                 "inspect_capability_invocation_preflight"
             ) as preflight,
         ):
@@ -206,11 +210,11 @@ class SequentialResponseTransformGenericExclusionTests(unittest.TestCase):
 
         with (
             patch(
-                "branespace.app.services.capabilities.invocation_envelopes.queries."
+                "branespace.app.services.governance.capabilities.invocation_envelopes.queries."
                 "freeze_invocation_json_object"
             ) as freeze_payload,
             patch(
-                "branespace.app.services.capabilities.admissions.queries."
+                "branespace.app.services.governance.capabilities.admissions.queries."
                 "load_plugin_runtime_providers"
             ) as load_runtime,
         ):
@@ -385,11 +389,11 @@ class SequentialResponseTransformGenericExclusionTests(unittest.TestCase):
     def test_local_http_denies_before_preparation_or_idempotency(self) -> None:
         with (
             patch(
-                "branespace.app.services.local_access.http_capability_invocations.commands."
+                "branespace.app.services.governance.local_access.http_capability_invocations.commands."
                 "prepare_local_http_capability_provider_invocation"
             ) as prepare,
             patch(
-                "branespace.app.services.local_access.http_capability_invocations.commands."
+                "branespace.app.services.governance.local_access.http_capability_invocations.commands."
                 "reserve_command_idempotency"
             ) as reserve,
         ):

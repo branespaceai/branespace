@@ -10,10 +10,10 @@ from threading import Event
 from unittest.mock import patch
 from uuid import uuid4
 
-from branespace.app.services.agent_tools.authority.operation_approval import (
+from branespace.app.services.agents.tools.authority.operation_approval import (
     FunctionToolOperationApprovalOutcomeUnknown,
 )
-from branespace.app.services.local_access.web_shell_presenter.tool_operation_delivery import (
+from branespace.app.services.governance.local_access.web_shell_presenter.tool_operation_delivery import (
     FunctionToolOperationPresenter,
     FunctionToolPresenterUnavailable,
 )

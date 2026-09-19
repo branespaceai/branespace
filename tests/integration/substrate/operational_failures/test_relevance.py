@@ -423,10 +423,10 @@ class CanonicalRelevanceRevisionTests(TestCase):
         shutil.copyfile(database_path(self.baseline), database_path(self.home))
 
     def test_domain_record_recovery_uses_corpus_revision_and_fences_new_writes(self):
-        from branespace.app.services.domain_records.catalog import (
+        from branespace.app.services.extensions.domain_records.catalog import (
             list_activated_domain_record_types,
         )
-        from branespace.app.services.domain_records.commands import create_domain_record
+        from branespace.app.services.extensions.domain_records.commands import create_domain_record
         from tests.integration.domain_records.test_domain_record_commands import (
             PLUGIN_ID,
             RECORD_TYPE_ID,

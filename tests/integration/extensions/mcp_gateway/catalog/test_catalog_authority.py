@@ -11,17 +11,17 @@ from dataclasses import asdict, replace
 from pathlib import Path
 from unittest.mock import patch
 
-from branespace.app.services.connections import (
+from branespace.app.services.extensions.runtime import mount_plugin_runtime
+from branespace.app.services.governance.connections import (
     create_connection,
     disable_connection,
     update_connection,
 )
-from branespace.app.services.connections.catalog.authority import (
+from branespace.app.services.governance.connections.catalog.authority import (
     CATALOG_CALLER,
     RemoteCatalogAuthority,
     RemoteCatalogAuthorityUnavailable,
 )
-from branespace.app.services.plugin_runtime import mount_plugin_runtime
 from branespace.data_layer.sqlite.database.manager import connect_readonly_database, database_path
 from branespace.data_layer.sqlite.governance.permissions.scoped_store import (
     SQLiteScopedPermissionGrantStore,
@@ -36,7 +36,7 @@ from tests.support.extensions.mcp_gateway import (
 
 OWNER = "ai.branespace.integration.mcp"
 ENDPOINT = "https://mcp.example/endpoint"
-MODULE = "branespace.app.services.connections.catalog.authority"
+MODULE = "branespace.app.services.governance.connections.catalog.authority"
 
 
 class RemoteCatalogAuthorityTests(unittest.TestCase):
@@ -292,7 +292,7 @@ class RemoteCatalogAuthorityTests(unittest.TestCase):
         self.assertEqual(self.command("revoke", inspection).grant_status, "revoked")
 
     def test_absent_caller_manifest_and_duplicate_or_altered_requirement_are_unavailable(self):
-        from branespace.app.services.connections.catalog.authority import (
+        from branespace.app.services.governance.connections.catalog.authority import (
             _require_catalog_caller,
         )
         from branespace.kernel.domain.extensions.plugins import PluginManifest

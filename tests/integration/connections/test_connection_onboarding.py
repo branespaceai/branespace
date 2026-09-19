@@ -10,22 +10,22 @@ from contextlib import closing
 from pathlib import Path
 from unittest.mock import patch
 
-from branespace.app.services.connections import (
+from branespace.app.services.extensions.management.lifecycle.commands import (
+    activate_plugin,
+    enable_plugin,
+    install_plugin,
+)
+from branespace.app.services.governance.connections import (
     ConnectionCommandError,
     create_connection,
     delete_connection,
     get_connection,
     onboard_connection,
 )
-from branespace.app.services.connections.lifecycle.secret_cleanup import (
+from branespace.app.services.governance.connections.lifecycle.secret_cleanup import (
     is_generated_connection_secret_ref_shape,
 )
-from branespace.app.services.plugin_management.lifecycle.commands import (
-    activate_plugin,
-    enable_plugin,
-    install_plugin,
-)
-from branespace.app.services.secrets import SecretCommandError
+from branespace.app.services.governance.secrets import SecretCommandError
 from branespace.bootstrap.home.paths import ensure_home
 from branespace.data_layer.sqlite.database.manager import (
     connect_database,
@@ -202,7 +202,7 @@ class ConnectionOnboardingTests(unittest.TestCase):
             vault = RecordingSecretVault(existing_refs=(explicit_ref,))
 
             with patch(
-                "branespace.app.services.connections.lifecycle.commands.new_connection_id",
+                "branespace.app.services.governance.connections.lifecycle.commands.new_connection_id",
                 return_value=connection_id,
             ):
                 created = create_connection(
@@ -399,7 +399,7 @@ class ConnectionOnboardingTests(unittest.TestCase):
 
             with (
                 patch(
-                    "branespace.app.services.connections.lifecycle.secret_cleanup.SQLiteEventStore",
+                    "branespace.app.services.governance.connections.lifecycle.secret_cleanup.SQLiteEventStore",
                     FailingEventStore,
                 ),
                 self.assertRaises(ConnectionCommandError) as context,
@@ -656,7 +656,7 @@ class ConnectionOnboardingTests(unittest.TestCase):
 
             with (
                 patch(
-                    "branespace.app.services.connections.lifecycle.onboarding.SQLiteEventStore",
+                    "branespace.app.services.governance.connections.lifecycle.onboarding.SQLiteEventStore",
                     FailingEventStore,
                 ),
                 self.assertRaises(SecretCommandError) as context,

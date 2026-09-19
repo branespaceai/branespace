@@ -8,20 +8,20 @@ from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
 
-from branespace.app.services.agent_runs.core import (
+from branespace.app.services.agents.runs.core import (
     AgentRunHandlerMissingError,
     invoke_agent_run,
     invoke_agent_run_from_local_operator,
     prepare_agent_run_binding,
     revoke_agent_run_authority,
 )
-from branespace.app.services.agent_runs.core import commands as agent_run_commands
-from branespace.app.services.agent_runs.core import invocation as agent_run_invocation
-from branespace.app.services.agent_runs.core import model_child as agent_run_model_child
-from branespace.app.services.agent_runs.core import (
+from branespace.app.services.agents.runs.core import commands as agent_run_commands
+from branespace.app.services.agents.runs.core import invocation as agent_run_invocation
+from branespace.app.services.agents.runs.core import model_child as agent_run_model_child
+from branespace.app.services.agents.runs.core import (
     terminalization as agent_run_terminalization,
 )
-from branespace.app.services.plugin_runtime import load_plugin_runtime_providers
+from branespace.app.services.extensions.runtime import load_plugin_runtime_providers
 from branespace.data_layer.sqlite.database.manager import (
     connect_database,
     database_path,
@@ -435,7 +435,7 @@ class AgentRunInvocationTests(unittest.TestCase):
             grant_fixture_authority(app_home, source_root)
 
             with patch(
-                "branespace.app.services.agent_runs.core.commands.revalidate_agent_run_operation",
+                "branespace.app.services.agents.runs.core.commands.revalidate_agent_run_operation",
                 return_value=None,
             ):
                 result = invoke_agent_run(
@@ -695,7 +695,7 @@ class AgentRunInvocationTests(unittest.TestCase):
             grant_fixture_authority(app_home, source_root)
 
             with patch(
-                "branespace.app.services.agent_runs.core.commands.revalidate_agent_run_child_authority",
+                "branespace.app.services.agents.runs.core.commands.revalidate_agent_run_child_authority",
                 return_value=("authority_denied", None),
             ):
                 result = invoke_agent_run(
@@ -780,7 +780,7 @@ class AgentRunInvocationTests(unittest.TestCase):
             grant_fixture_authority(app_home, source_root)
 
             with patch(
-                "branespace.app.services.agent_runs.core.terminalization."
+                "branespace.app.services.agents.runs.core.terminalization."
                 "BraneRegistryService.create_relation_in_current_transaction",
                 side_effect=RuntimeError("private storage detail"),
             ):
@@ -815,7 +815,7 @@ class AgentRunInvocationTests(unittest.TestCase):
             grant_fixture_authority(app_home, source_root)
 
             with patch(
-                "branespace.app.services.agent_runs.core.terminalization.append_outer_trace",
+                "branespace.app.services.agents.runs.core.terminalization.append_outer_trace",
                 side_effect=RuntimeError("private trace detail"),
             ):
                 result = invoke_fixture(app_home, source_root)
@@ -848,7 +848,7 @@ class AgentRunInvocationTests(unittest.TestCase):
             grant_fixture_authority(app_home, source_root)
 
             with patch(
-                "branespace.app.services.agent_runs.core.terminalization."
+                "branespace.app.services.agents.runs.core.terminalization."
                 "transition_agent_run_lifecycle_in_current_transaction",
                 side_effect=fail_completed_only,
             ):

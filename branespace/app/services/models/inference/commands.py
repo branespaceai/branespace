@@ -5,18 +5,24 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
-from branespace.app.services.capabilities.invocation_envelopes.queries import (
+from branespace.app.services.extensions.runtime import (
+    ModelInferenceProviderAuthorityDescriptor,
+    PluginRuntimeLoadingResult,
+    handler_ready_active_capabilities,
+    load_plugin_runtime_providers,
+)
+from branespace.app.services.governance.capabilities.invocation_envelopes.queries import (
     request_envelope_from_preflight,
 )
-from branespace.app.services.capabilities.invocation_traces import (
+from branespace.app.services.governance.capabilities.invocation_traces import (
     CapabilityProviderTracedInvocationResult,
     trace_capability_provider_invocation_result,
 )
-from branespace.app.services.capabilities.invocations import (
+from branespace.app.services.governance.capabilities.invocations import (
     CapabilityProviderInvocationResult,
     PreparedCapabilityProviderInvocation,
 )
-from branespace.app.services.capabilities.invocations.queries import (
+from branespace.app.services.governance.capabilities.invocations.queries import (
     _invoke_untyped_prepared_capability_provider,
     _prepare_untyped_capability_provider_invocation,
 )
@@ -34,12 +40,6 @@ from branespace.app.services.models.inference.invocation_events import (
     model_invocation_context_from_prepared,
     record_model_invocation_started_event,
     record_terminal_event_best_effort,
-)
-from branespace.app.services.plugin_runtime import (
-    ModelInferenceProviderAuthorityDescriptor,
-    PluginRuntimeLoadingResult,
-    handler_ready_active_capabilities,
-    load_plugin_runtime_providers,
 )
 from branespace.data_layer.sqlite.database.manager import database_path
 from branespace.data_layer.sqlite.governance.permissions.scoped_store import (

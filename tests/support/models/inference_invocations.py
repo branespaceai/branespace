@@ -3,22 +3,24 @@ from __future__ import annotations
 import unittest
 from pathlib import Path
 
-from branespace.app.services.capabilities.invocation_envelopes.dtos import (
+from branespace.app.services.extensions.runtime import (
+    ProviderHandlerReference,
+)
+from branespace.app.services.governance.capabilities.invocation_envelopes.dtos import (
     CapabilityInvocationEnvelopePreparationResult,
 )
-from branespace.app.services.capabilities.invocation_traces import (
+from branespace.app.services.governance.capabilities.invocation_traces import (
     list_capability_invocation_traces,
 )
-from branespace.app.services.capabilities.invocations.queries import invoke_provider_handler
+from branespace.app.services.governance.capabilities.invocations.queries import (
+    invoke_provider_handler,
+)
 from branespace.app.services.models.inference import (
     invoke_model_inference_with_trace,
     prepare_model_inference_provider_invocation,
 )
 from branespace.app.services.models.inference.invocation_event_queries import (
     read_model_invocation_terminal_event_after,
-)
-from branespace.app.services.plugin_runtime import (
-    ProviderHandlerReference,
 )
 from branespace.data_layer.sqlite.database.manager import database_path
 from branespace.kernel.domain.capabilities.capability_invocations import (

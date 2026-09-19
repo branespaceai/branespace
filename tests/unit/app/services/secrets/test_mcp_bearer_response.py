@@ -7,7 +7,7 @@ import unittest
 from threading import Thread
 from unittest.mock import Mock
 
-from branespace.app.services.secrets.mcp_bearer_response import McpBearerResponseCustody
+from branespace.app.services.governance.secrets.mcp_bearer_response import McpBearerResponseCustody
 from branespace.kernel.domain.governance.credential_response_policy import (
     CredentialReflectionBlocked,
     CredentialResponseUnavailable,
@@ -89,7 +89,7 @@ class McpBearerResponseCustodyTests(unittest.TestCase):
             self.assertEqual(vault.read_refs, [])
 
     def test_normalized_catalog_budget_is_independent_of_the_smaller_wire_budget(self):
-        from branespace.app.services.secrets.mcp_bearer_response import (
+        from branespace.app.services.governance.secrets.mcp_bearer_response import (
             MCP_NORMALIZED_RESPONSE_LIMIT,
         )
 

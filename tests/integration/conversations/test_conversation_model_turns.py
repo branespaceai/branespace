@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from branespace.app.services.conversations import (
+from branespace.app.services.agents.conversations import (
     CONVERSATION_MODEL_TURN_COMMAND,
     CONVERSATION_MODEL_TURN_COMPLETED_REASON,
     ConversationCommandError,
@@ -13,7 +13,7 @@ from branespace.app.services.conversations import (
     run_conversation_model_turn,
     window_conversation_messages,
 )
-from branespace.app.services.conversations.contracts.identities import (
+from branespace.app.services.agents.conversations.contracts.identities import (
     CORE_MESSAGE_GENERATED_BY_MODEL_INVOCATION_RELATION_TYPE,
 )
 from branespace.data_layer.sqlite.database.manager import database_path
@@ -44,7 +44,7 @@ class ConversationModelTurnTests(unittest.TestCase):
             with (
                 self.subTest(command_origin=command_origin),
                 patch(
-                    "branespace.app.services.conversations.turns.model_turns.resolve_home"
+                    "branespace.app.services.agents.conversations.turns.model_turns.resolve_home"
                 ) as resolve_home,
                 self.assertRaisesRegex(
                     ConversationCommandError,
@@ -388,7 +388,7 @@ class ConversationModelTurnTests(unittest.TestCase):
                 command_origin=LOCAL_CLI_COMMAND_ORIGIN,
             )
 
-            from branespace.app.services.conversations.messages.message_graph import (
+            from branespace.app.services.agents.conversations.messages.message_graph import (
                 SQLiteRelationStore,
             )
 
@@ -417,7 +417,7 @@ class ConversationModelTurnTests(unittest.TestCase):
                 )
 
             with patch(
-                "branespace.app.services.conversations.messages.message_graph."
+                "branespace.app.services.agents.conversations.messages.message_graph."
                 "SQLiteRelationStore.create_relation",
                 autospec=True,
                 side_effect=fail_generated_relation,

@@ -6,11 +6,11 @@ owned by plugins continue to use their declared authority-local contracts.
 
 from pathlib import Path
 
-from branespace.app.services.domain_records.authority import (
+from branespace.app.services.extensions.domain_records.authority import (
     ResolvedDomainRecordAuthority,
     resolve_domain_record_authority,
 )
-from branespace.app.services.domain_records.catalog import (
+from branespace.app.services.extensions.domain_records.catalog import (
     ActivatedDomainRecordType,
     list_activated_domain_record_types,
 )

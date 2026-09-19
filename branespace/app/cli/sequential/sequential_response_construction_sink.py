@@ -11,13 +11,13 @@ from branespace.app.cli.sequential.sequential_response_construction_output impor
     LocalCliSequentialResponseConstructionOutput,
     LocalCliSequentialResponseConstructionOutputState,
 )
-from branespace.app.services.agent_runs.sequential.construction.operation.operation import (
+from branespace.app.services.agents.runs.sequential.construction.operation.operation import (
     SequentialResponseConstructionOperationConsumed,
     SequentialResponseConstructionOperationUnavailable,
     _PreparedSequentialResponseConstructionOperation,
     _SequentialResponseConstructionCurrentness,
 )
-from branespace.app.services.agent_runs.sequential.construction.operation.source import (
+from branespace.app.services.agents.runs.sequential.construction.operation.source import (
     _SequentialPublicTextSubjectCodec,
     _SequentialResponseConstructionLifecycle,
 )

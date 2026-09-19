@@ -18,20 +18,20 @@ from branespace.app.runtime.plugins.artifacts import (
     stage_plugin_runtime_artifacts,
     verify_plugin_runtime_artifact_stage,
 )
-from branespace.app.services.connections import update_connection
-from branespace.app.services.connections.catalog import client_options as options_module
-from branespace.app.services.connections.catalog import runtime_observation as observed
-from branespace.app.services.connections.catalog.discovery import (
-    RemoteCatalogDiscoveryOutcomeUnknown,
-    RemoteCatalogDiscoveryUnavailable,
-)
-from branespace.app.services.plugin_management.lifecycle.commands import disable_plugin
-from branespace.app.services.plugin_runtime import load_plugin_runtime_providers
-from branespace.app.services.plugin_runtime.loading.queries import (
+from branespace.app.services.extensions.management.lifecycle.commands import disable_plugin
+from branespace.app.services.extensions.runtime import load_plugin_runtime_providers
+from branespace.app.services.extensions.runtime.loading.queries import (
     _ExactProviderRuntimeRouteUnavailable,
 )
-from branespace.app.services.plugin_runtime.mounted.scopes import (
+from branespace.app.services.extensions.runtime.mounted.scopes import (
     PluginRuntimeOperationScopeUnavailable,
+)
+from branespace.app.services.governance.connections import update_connection
+from branespace.app.services.governance.connections.catalog import client_options as options_module
+from branespace.app.services.governance.connections.catalog import runtime_observation as observed
+from branespace.app.services.governance.connections.catalog.discovery import (
+    RemoteCatalogDiscoveryOutcomeUnknown,
+    RemoteCatalogDiscoveryUnavailable,
 )
 from branespace.data_layer.sqlite.database.manager import connect_existing_database, database_path
 from branespace.data_layer.sqlite.governance.command_idempotency.store import (

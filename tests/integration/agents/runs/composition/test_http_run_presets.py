@@ -12,7 +12,7 @@ from pydantic import ValidationError
 from branespace.app.server.features.agents.agent_run_composition_presets.composition import (
     AppAgentRunCompositionPresetEndpoint,
 )
-from branespace.app.services.plugin_runtime import PluginRuntimeLoadingResult
+from branespace.app.services.extensions.runtime import PluginRuntimeLoadingResult
 from branespace.bootstrap.home.paths import ensure_home
 from branespace.data_layer.sqlite.database.manager import (
     connect_database,

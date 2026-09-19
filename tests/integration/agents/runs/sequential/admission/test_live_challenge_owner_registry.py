@@ -11,22 +11,22 @@ from threading import Event, Thread
 from unittest.mock import patch
 from uuid import uuid4
 
-from branespace.app.services.agent_runs.sequential.execution.currentness.contracts import (
+from branespace.app.services.agents.runs.sequential.execution.currentness.contracts import (
     SEQUENTIAL_EXECUTION_CURRENTNESS_UNAVAILABLE,
 )
-from branespace.app.services.agent_runs.sequential.preparation.initial import (
+from branespace.app.services.agents.runs.sequential.preparation.initial import (
     challenge as challenge_service,
 )
-from branespace.app.services.agent_runs.sequential.preparation.initial.challenge import (
+from branespace.app.services.agents.runs.sequential.preparation.initial.challenge import (
     SequentialRunInitialChallengePreparationState,
     SequentialRunInitialChallengeState,
     _prepare_local_cli_sequential_run_initial_challenge,
 )
-from branespace.app.services.agent_runs.sequential.preparation.initial.persistence import (
+from branespace.app.services.agents.runs.sequential.preparation.initial.persistence import (
     apply_cli_sequential_run_challenge_decision,
     read_durable_sequential_run_challenge,
 )
-from branespace.app.services.agent_runs.sequential.preparation.session.initialization import (
+from branespace.app.services.agents.runs.sequential.preparation.session.initialization import (
     SequentialAgentSessionInitializationResult,
 )
 from branespace.app.services.computer_executions.custody.live_challenge_owners import (
@@ -101,7 +101,7 @@ class SequentialAgentLiveChallengeOwnerRegistryTests(unittest.TestCase):
             tempfile.TemporaryDirectory() as temporary,
             _arranged_live_bound(Path(temporary)) as arranged,
             patch(
-                "branespace.app.services.agent_runs.sequential.preparation.initial.currentness._inspect_sequential_agent_runtime_currentness",
+                "branespace.app.services.agents.runs.sequential.preparation.initial.currentness._inspect_sequential_agent_runtime_currentness",
                 return_value=SEQUENTIAL_EXECUTION_CURRENTNESS_UNAVAILABLE,
             ),
         ):
@@ -246,7 +246,7 @@ class SequentialAgentLiveChallengeOwnerRegistryTests(unittest.TestCase):
         ):
             original = arranged.prepared.challenge
             with patch(
-                "branespace.app.services.agent_runs.sequential.preparation.initial.persistence._transaction_utc_timestamp",
+                "branespace.app.services.agents.runs.sequential.preparation.initial.persistence._transaction_utc_timestamp",
                 return_value=arranged.accessed_at,
             ):
                 approved = apply_cli_sequential_run_challenge_decision(
@@ -292,7 +292,7 @@ class SequentialAgentLiveChallengeOwnerRegistryTests(unittest.TestCase):
         ):
             original = arranged.prepared.challenge
             with patch(
-                "branespace.app.services.agent_runs.sequential.preparation.initial.persistence._transaction_utc_timestamp",
+                "branespace.app.services.agents.runs.sequential.preparation.initial.persistence._transaction_utc_timestamp",
                 return_value=arranged.accessed_at,
             ):
                 approved = apply_cli_sequential_run_challenge_decision(
@@ -340,7 +340,7 @@ class SequentialAgentLiveChallengeOwnerRegistryTests(unittest.TestCase):
                 profile="sequential",
             )
             with patch(
-                "branespace.app.services.agent_runs.sequential.preparation.initial.persistence._transaction_utc_timestamp",
+                "branespace.app.services.agents.runs.sequential.preparation.initial.persistence._transaction_utc_timestamp",
                 return_value=arranged.accessed_at,
             ):
                 denied = apply_cli_sequential_run_challenge_decision(
@@ -387,7 +387,7 @@ class SequentialAgentLiveChallengeOwnerRegistryTests(unittest.TestCase):
             self.assertEqual(len(direct_preparations), 1)
 
             with patch(
-                "branespace.app.services.agent_runs.sequential.preparation.initial.persistence._transaction_utc_timestamp",
+                "branespace.app.services.agents.runs.sequential.preparation.initial.persistence._transaction_utc_timestamp",
                 return_value=arranged.consumed_at,
             ):
                 refused = _prepare_local_cli_sequential_run_initial_challenge(

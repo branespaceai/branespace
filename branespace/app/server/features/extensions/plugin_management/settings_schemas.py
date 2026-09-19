@@ -3,7 +3,7 @@ from __future__ import annotations
 from collections.abc import Iterable
 from pathlib import Path
 
-from branespace.app.services.plugin_management.settings_schemas import (
+from branespace.app.services.extensions.management.settings_schemas import (
     PluginSettingsSchemaCatalogResult,
     list_plugin_settings_schemas,
 )

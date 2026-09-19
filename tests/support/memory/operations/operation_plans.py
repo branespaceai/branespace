@@ -7,6 +7,11 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
+from branespace.app.services.extensions.runtime import (
+    ActivatedPluginManifestDigest,
+    PluginRuntimeLoadingResult,
+    load_plugin_runtime_providers,
+)
 from branespace.app.services.memory.operation_contracts.bindings import MemoryDependencyProfile
 from branespace.app.services.memory.operation_contracts.dtos import (
     MemoryDownstreamFlowProfile,
@@ -41,11 +46,6 @@ from branespace.app.services.memory.operation_coordination.plans.preparation imp
 )
 from branespace.app.services.models.embedding.bindings import (
     ModelEmbeddingOperationBindingContext,
-)
-from branespace.app.services.plugin_runtime import (
-    ActivatedPluginManifestDigest,
-    PluginRuntimeLoadingResult,
-    load_plugin_runtime_providers,
 )
 from branespace.kernel.domain.memory.memory_operations import (
     MEMORY_OBSERVE_CAPABILITY_NAME,

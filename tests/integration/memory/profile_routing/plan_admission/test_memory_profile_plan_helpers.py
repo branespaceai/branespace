@@ -10,12 +10,12 @@ import branespace.app.services.memory.operation_coordination.plans.currentness a
 import branespace.app.services.memory.operation_coordination.plans.preparation as preparation
 import branespace.app.services.memory.operation_coordination.plans.runtime_evidence as runtime_evidence
 from branespace.app.runtime.plugins.sources import discover_source_plugins
-from branespace.app.services.memory.operation_coordination.plans.models import (
-    MemoryOperationPlanError,
-)
-from branespace.app.services.plugin_runtime import (
+from branespace.app.services.extensions.runtime import (
     PluginRuntimeLoadState,
     ProviderHandlerReference,
+)
+from branespace.app.services.memory.operation_coordination.plans.models import (
+    MemoryOperationPlanError,
 )
 from branespace.kernel.domain.memory.memory_operations import (
     MEMORY_OBSERVE_CAPABILITY_NAME,

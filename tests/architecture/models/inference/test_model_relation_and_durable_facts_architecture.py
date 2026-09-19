@@ -13,6 +13,7 @@ from tests.support.architecture.paths import (
     PROJECT_ROOT,
     http_route_source_paths,
     python_source_and_plugin_manifest_files_under,
+    repository_source_and_plugin_manifest_files,
 )
 from tests.support.architecture.web_shell import (
     SHELL_WEB_ROOT,
@@ -35,7 +36,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         )
 
         offenders: list[str] = []
-        for path in python_source_and_plugin_manifest_files_under(PROJECT_ROOT):
+        for path in repository_source_and_plugin_manifest_files():
             if any(path.is_relative_to(root) for root in allowed_non_runtime_roots):
                 continue
             if path in {allowed_manifest_path, allowed_contract_path}:
@@ -88,12 +89,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         relation_type = "core.model_invocation.requested_capability_invocation"
         allowed_manifest_path = PROJECT_ROOT / "plugins" / "core.conversations" / "plugin.json"
         allowed_contract_path = (
-            PROJECT_ROOT
-            / "branespace"
-            / "app"
-            / "services"
-            / "conversations"
-            / "contracts/identities.py"
+            PROJECT_ROOT / "branespace/app/services/agents/conversations/contracts/identities.py"
         )
         allowed_non_runtime_roots = (
             PROJECT_ROOT / "docs",
@@ -101,7 +97,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         )
 
         offenders: list[str] = []
-        for path in python_source_and_plugin_manifest_files_under(PROJECT_ROOT):
+        for path in repository_source_and_plugin_manifest_files():
             if any(path.is_relative_to(root) for root in allowed_non_runtime_roots):
                 continue
             if path in {allowed_manifest_path, allowed_contract_path}:
@@ -130,8 +126,8 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             HTTP_SURFACE_ROOT,
             PACKAGE_ROOT / "app" / "server",
             PACKAGE_ROOT / "app" / "services" / "models" / "inference",
-            PACKAGE_ROOT / "app/services/capabilities/invocations",
-            PACKAGE_ROOT / "app" / "services" / "plugin_runtime",
+            PACKAGE_ROOT / "app/services/governance/capabilities/invocations",
+            PACKAGE_ROOT / "app/services/extensions/runtime",
         )
         offenders: list[str] = []
 

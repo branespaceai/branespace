@@ -6,7 +6,7 @@ import json
 import unittest
 from dataclasses import replace
 
-from branespace.app.services.plugin_registry import (
+from branespace.app.services.extensions.registry import (
     REGISTRY_CATALOG_MAX_BYTES,
     REGISTRY_DISCOVERY_MAX_BYTES,
     REGISTRY_READ_TIMEOUT_SECONDS,
@@ -18,12 +18,12 @@ from branespace.app.services.plugin_registry import (
     build_registry_catalog_url,
     canonicalize_registry_base_url,
 )
-from branespace.app.services.plugin_registry.parsing import (
+from branespace.app.services.extensions.registry.parsing import (
     parse_bounded_json_object,
     parse_registry_catalog_page,
     parse_registry_discovery,
 )
-from branespace.app.services.plugin_registry.urls import MAX_REGISTRY_URL_BYTES
+from branespace.app.services.extensions.registry.urls import MAX_REGISTRY_URL_BYTES
 
 ORIGIN = "https://registry.branespace.ai"
 PLACEHOLDER_KEY = "PROTOTYPE_ONLY_REPLACE_WITH_REAL_ED25519_PUBLIC_KEY"

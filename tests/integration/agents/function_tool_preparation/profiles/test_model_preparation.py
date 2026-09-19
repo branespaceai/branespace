@@ -11,16 +11,16 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-from branespace.app.services.agent_tools.preparation.model import (
+from branespace.app.services.agents.tools.preparation.model import (
     FunctionToolModelUnavailable,
     prepare_function_tool_model,
 )
+from branespace.app.services.extensions.runtime import mount_plugin_runtime
 from branespace.app.services.models.inference.invocation_events import (
     ModelInvocationEventContext,
     record_model_invocation_started_event,
     record_model_invocation_terminal_event,
 )
-from branespace.app.services.plugin_runtime import mount_plugin_runtime
 from branespace.bootstrap.home.paths import ensure_home
 from branespace.data_layer.sqlite.agents.sequential_presets.store import (
     SQLiteSequentialAgentRunCompositionPresetStore,
@@ -205,7 +205,7 @@ class FunctionToolModelPreparationTests(unittest.TestCase):
             with (
                 patch.object(self.fixture.mounted, "loading_result_for_host", return_value=changed),
                 patch(
-                    "branespace.app.services.agent_tools.preparation.model.resolve_model_provider_option",
+                    "branespace.app.services.agents.tools.preparation.model.resolve_model_provider_option",
                     side_effect=AssertionError("must reject before options"),
                 ) as options,
                 self.assertRaises(FunctionToolModelUnavailable),

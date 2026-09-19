@@ -12,7 +12,7 @@ from branespace.app.services.computer_executions.approvals.resource_preparations
     ComputerResourcePreparationValidationError,
     snapshot_prepared_computer_resource,
 )
-from branespace.app.services.plugin_runtime.computer.computer_mounts import (
+from branespace.app.services.extensions.runtime.computer.computer_mounts import (
     ComputerResourcePreparationIdentity,
     PreparedComputerResource,
 )

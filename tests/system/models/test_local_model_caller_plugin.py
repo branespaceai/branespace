@@ -5,13 +5,13 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from branespace.app.services.extensions.runtime import (
+    PluginRuntimeLoadState,
+    load_plugin_runtime_providers,
+)
 from branespace.app.services.models.inference import (
     grant_model_inference_authority,
     invoke_local_model_inference,
-)
-from branespace.app.services.plugin_runtime import (
-    PluginRuntimeLoadState,
-    load_plugin_runtime_providers,
 )
 from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
 from branespace.kernel.domain.models.model_inference import MODEL_INFER_CAPABILITY_NAME

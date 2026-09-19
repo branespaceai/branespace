@@ -12,12 +12,12 @@ from unittest.mock import patch
 
 from branespace.app.runtime.agent_worker.session import launch_agent_run_sequential_worker
 from branespace.app.runtime.plugins.artifacts import verify_plugin_runtime_artifact_stage
-from branespace.app.services.agent_tools.preparation.agent import (
+from branespace.app.services.agents.tools.preparation.agent import (
     FunctionToolAgentUnavailable,
     prepare_function_tool_agent,
     require_function_tool_model_consumer,
 )
-from branespace.app.services.plugin_runtime import mount_plugin_runtime
+from branespace.app.services.extensions.runtime import mount_plugin_runtime
 from branespace.kernel.domain.agents.sequential.contracts.sequential_requirements import (
     AgentRunSequentialRuntimeRequirementDescriptor,
     agent_run_sequential_contract_digest,

@@ -111,3 +111,26 @@ def write_temporary_source(source: str) -> Path:
     path = Path(tempfile.gettempdir()) / "architecture_helper_fixture.py"
     path.write_text(source, encoding="utf-8")
     return path
+
+
+def app_service_package_paths() -> tuple[Path, ...]:
+    """Keep layout and DTO checks on the composed service packages."""
+    services = PACKAGE_ROOT / "app/services"
+    parents = (services, *(services / group for group in ("agents", "extensions", "governance")))
+    return tuple(
+        sorted(
+            {
+                *(
+                    path
+                    for parent in parents
+                    for path in parent.iterdir()
+                    if path.is_dir()
+                    and path.name != "__pycache__"
+                    and (any(path.glob("*.py")) or any(path.glob("*/__init__.py")))
+                ),
+                services / "models/embedding_presets",
+                services / "relevance/spatial_neighborhoods",
+                services / "relevance/record_neighborhoods",
+            }
+        )
+    )

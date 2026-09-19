@@ -8,11 +8,11 @@ from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
 
-from branespace.app.services.agent_runs.sequential.callbacks.native.preparation import (
+from branespace.app.services.agents.runs.sequential.callbacks.native.preparation import (
     PreparedSequentialNativeTool,
 )
-from branespace.app.services.agent_tools.native import bound_invocations
-from branespace.app.services.agent_tools.native.bound_invocations import (
+from branespace.app.services.agents.tools.native import bound_invocations
+from branespace.app.services.agents.tools.native.bound_invocations import (
     BoundImageGenerationInvocationResult,
     BoundWebSearchInvocationResult,
     _CurrentNativeTool,
@@ -23,30 +23,30 @@ from branespace.app.services.agent_tools.native.bound_invocations import (
     invoke_bound_image_generation,
     invoke_bound_web_search,
 )
-from branespace.app.services.agent_tools.native.provider_options import (
+from branespace.app.services.agents.tools.native.provider_options import (
     ResolvedAgentToolProviderOption,
 )
-from branespace.app.services.capabilities.invocation_preflights import (
-    generic_capability_invocation_unsupported_reason,
-)
-from branespace.app.services.capabilities.invocation_traces.commands import (
-    _dedicated_non_generic_trace_capability_name,
-)
-from branespace.app.services.capabilities.invocations.dtos import (
-    CapabilityProviderInvocationResult,
-)
-from branespace.app.services.plugin_runtime import PluginRuntimeLoadingResult
-from branespace.app.services.plugin_runtime.facets.agent_tool_facets import (
+from branespace.app.services.extensions.runtime import PluginRuntimeLoadingResult
+from branespace.app.services.extensions.runtime.facets.agent_tool_facets import (
     AgentToolProviderAuthorityDescriptor,
     AgentToolProviderOption,
     AgentToolProviderOptionsResolverReference,
 )
-from branespace.app.services.plugin_runtime.loading.dtos import (
+from branespace.app.services.extensions.runtime.loading.dtos import (
     ActivatedPluginManifestDigest,
     ProviderContractSidecarResult,
     ProviderHandlerReference,
 )
-from branespace.app.services.plugin_runtime.mounted.mount import MountedPluginRuntime
+from branespace.app.services.extensions.runtime.mounted.mount import MountedPluginRuntime
+from branespace.app.services.governance.capabilities.invocation_preflights import (
+    generic_capability_invocation_unsupported_reason,
+)
+from branespace.app.services.governance.capabilities.invocation_traces.commands import (
+    _dedicated_non_generic_trace_capability_name,
+)
+from branespace.app.services.governance.capabilities.invocations.dtos import (
+    CapabilityProviderInvocationResult,
+)
 from branespace.kernel.domain.agents.sequential.contracts.sequential_native_tool_bindings import (
     SEQUENTIAL_IMAGE_GENERATION_BINDING_SCHEMA_ID,
     SEQUENTIAL_WEB_SEARCH_BINDING_SCHEMA_ID,

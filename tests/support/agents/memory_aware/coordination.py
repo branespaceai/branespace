@@ -5,7 +5,7 @@ from contextlib import closing, contextmanager, suppress
 from pathlib import Path
 from unittest.mock import patch
 
-from branespace.app.services.agent_runs.memory_aware import (
+from branespace.app.services.agents.runs.memory_aware import (
     coordinator as memory_aware_coordinator,
 )
 from branespace.data_layer.sqlite.database.manager import (

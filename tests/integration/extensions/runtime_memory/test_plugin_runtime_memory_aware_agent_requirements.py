@@ -7,7 +7,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from branespace.app.runtime.plugins.artifacts import PluginRuntimeArtifactSnapshot
-from branespace.app.services.plugin_runtime import (
+from branespace.app.services.extensions.runtime import (
     AGENT_RUN_CAPABILITY_NAME,
     AGENT_RUN_MEMORY_AWARE_EXECUTION_PROFILE,
     AGENT_RUN_SINGLE_MOVE_MODEL_ONLY_EXECUTION_PROFILE,
@@ -16,7 +16,7 @@ from branespace.app.services.plugin_runtime import (
     PluginRuntimeLoadState,
     RuntimeRegistrationContext,
 )
-from branespace.app.services.plugin_runtime.loading import (
+from branespace.app.services.extensions.runtime.loading import (
     contribution_materialization,
     runtime_loading,
 )

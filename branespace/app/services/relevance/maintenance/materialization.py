@@ -7,9 +7,9 @@ from collections.abc import Callable, Iterable, Mapping
 from pathlib import Path
 from typing import Any
 
-from branespace.app.services.domain_records.catalog import ActivatedDomainRecordType
-from branespace.app.services.domain_records.dtos import DomainRecordRelevanceSource
-from branespace.app.services.domain_records.queries import (
+from branespace.app.services.extensions.domain_records.catalog import ActivatedDomainRecordType
+from branespace.app.services.extensions.domain_records.dtos import DomainRecordRelevanceSource
+from branespace.app.services.extensions.domain_records.queries import (
     DomainRecordQueryUnavailable,
     read_domain_record_relevance_source,
 )

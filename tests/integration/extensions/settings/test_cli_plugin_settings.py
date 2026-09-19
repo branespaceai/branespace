@@ -10,7 +10,7 @@ from typing import Any
 from unittest.mock import patch
 
 from branespace.app.cli.main import main
-from branespace.app.services.plugin_management.settings import (
+from branespace.app.services.extensions.management.settings import (
     PluginSettingsCommandError,
     PluginSettingsQueryError,
     get_plugin_settings,

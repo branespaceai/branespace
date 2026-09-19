@@ -9,14 +9,19 @@ from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
 
-from branespace.app.services.capabilities.invocations import (
+from branespace.app.services.extensions.runtime import load_plugin_runtime_providers
+from branespace.app.services.governance.capabilities.invocations import (
     invoke_capability_provider,
     invoke_prepared_capability_provider,
     prepare_capability_provider_invocation,
 )
-from branespace.app.services.capabilities.invocations import queries as invocation_queries
-from branespace.app.services.permissions.commands import grant_permission, revoke_permission
-from branespace.app.services.plugin_runtime import load_plugin_runtime_providers
+from branespace.app.services.governance.capabilities.invocations import (
+    queries as invocation_queries,
+)
+from branespace.app.services.governance.permissions.commands import (
+    grant_permission,
+    revoke_permission,
+)
 from branespace.bootstrap.home.paths import ensure_home
 from branespace.kernel.domain.capabilities.capability_invocations import (
     CapabilityInvocationRequestEnvelope,
@@ -615,7 +620,7 @@ class CapabilityProviderInvocationTests(unittest.TestCase):
             )
 
             with patch(
-                "branespace.app.services.capabilities.invocations.queries."
+                "branespace.app.services.governance.capabilities.invocations.queries."
                 "load_plugin_runtime_providers",
                 side_effect=AssertionError("prepared invocation reloaded the runtime"),
             ):

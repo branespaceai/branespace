@@ -10,7 +10,7 @@ from pathlib import Path
 from fastapi.testclient import TestClient
 
 from branespace.app.runtime.plugins.sources import discover_source_plugins
-from branespace.app.services.plugin_management.lifecycle.commands import (
+from branespace.app.services.extensions.management.lifecycle.commands import (
     activate_plugin,
     disable_plugin,
     enable_plugin,
@@ -387,7 +387,7 @@ class HttpPluginSurfaceTests(unittest.TestCase):
         self,
     ) -> None:
         from branespace.app.server.application.main import create_server_app
-        from branespace.app.services.plugin_runtime import MountedPluginRuntime
+        from branespace.app.services.extensions.runtime import MountedPluginRuntime
 
         with tempfile.TemporaryDirectory() as tmpdir:
             root = Path(tmpdir)
@@ -572,7 +572,7 @@ class HttpPluginSurfaceTests(unittest.TestCase):
 
     def test_server_lifespan_records_plugin_runtime_observation_event(self) -> None:
         from branespace.app.server.application.main import create_server_app
-        from branespace.app.services.plugin_runtime import (
+        from branespace.app.services.extensions.runtime import (
             PLUGIN_RUNTIME_OBSERVATION_EVENT_SOURCE,
             PLUGIN_RUNTIME_OBSERVATION_RECORDED_EVENT_TYPE,
         )
@@ -725,7 +725,7 @@ class HttpPluginSurfaceTests(unittest.TestCase):
 
     def test_malformed_plugin_runtime_observation_fails_hook_without_event(self) -> None:
         from branespace.app.server.application.main import create_server_app
-        from branespace.app.services.plugin_runtime import AppLifecycleHookDeliveryState
+        from branespace.app.services.extensions.runtime import AppLifecycleHookDeliveryState
 
         with tempfile.TemporaryDirectory() as tmpdir:
             root = Path(tmpdir)
@@ -803,7 +803,7 @@ class HttpPluginSurfaceTests(unittest.TestCase):
         self,
     ) -> None:
         from branespace.app.server.application.main import create_server_app
-        from branespace.app.services.plugin_runtime import AppLifecycleHookDeliveryState
+        from branespace.app.services.extensions.runtime import AppLifecycleHookDeliveryState
 
         with tempfile.TemporaryDirectory() as tmpdir:
             root = Path(tmpdir)
@@ -1008,7 +1008,7 @@ def runtime_register_count(marker_path: Path) -> int:
 
 
 def read_plugin_runtime_observation_events(app_home: Path):
-    from branespace.app.services.plugin_runtime import (
+    from branespace.app.services.extensions.runtime import (
         PLUGIN_RUNTIME_OBSERVATION_RECORDED_EVENT_TYPE,
     )
 

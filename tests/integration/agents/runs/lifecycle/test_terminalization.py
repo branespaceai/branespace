@@ -6,9 +6,9 @@ from contextlib import closing
 from pathlib import Path
 from unittest.mock import patch
 
-import branespace.app.services.agent_runs.core.commands as agent_run_commands
-import branespace.app.services.agent_runs.core.terminal_facts as terminal_facts
-import branespace.app.services.agent_runs.core.terminalization as terminalization
+import branespace.app.services.agents.runs.core.commands as agent_run_commands
+import branespace.app.services.agents.runs.core.terminal_facts as terminal_facts
+import branespace.app.services.agents.runs.core.terminalization as terminalization
 from branespace.data_layer.sqlite.database.manager import (
     connect_database,
     connect_existing_database,

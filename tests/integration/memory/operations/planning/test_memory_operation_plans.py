@@ -12,6 +12,10 @@ import branespace.app.services.memory.operation_coordination.plans.runtime_evide
 from branespace.app.runtime.plugins.artifacts import (
     verify_plugin_runtime_artifact_stage,
 )
+from branespace.app.services.extensions.runtime import (
+    ProviderContractSidecarResult,
+    ProviderHandlerReference,
+)
 from branespace.app.services.memory.operation_contracts.bindings import (
     MemoryDependencyProfile,
     MemoryQueryEmbeddingDependency,
@@ -25,10 +29,6 @@ from branespace.app.services.memory.operation_coordination.plans.models import (
     PreparedMemoryObservePlan,
     PreparedMemoryRecallParticipant,
     PreparedMemoryRecallPlan,
-)
-from branespace.app.services.plugin_runtime import (
-    ProviderContractSidecarResult,
-    ProviderHandlerReference,
 )
 from branespace.kernel.domain.memory.memory_operations import (
     MEMORY_OBSERVE_CAPABILITY_NAME,

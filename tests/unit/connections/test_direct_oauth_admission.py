@@ -3,7 +3,9 @@ import pickle
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 
-from branespace.app.services.capabilities.invocations.oauth_admission import DirectOAuthAdmission
+from branespace.app.services.governance.capabilities.invocations.oauth_admission import (
+    DirectOAuthAdmission,
+)
 
 
 class DirectOAuthAdmissionTests(unittest.TestCase):

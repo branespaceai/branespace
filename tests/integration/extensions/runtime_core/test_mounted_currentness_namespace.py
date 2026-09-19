@@ -10,17 +10,17 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from branespace.app.runtime.plugins.artifact_filesystem import PluginRuntimeArtifactError
-from branespace.app.services.plugin_runtime import (
+from branespace.app.services.extensions.runtime import (
     PluginRuntimeLoadingResult,
     mount_plugin_runtime,
 )
-from branespace.app.services.plugin_runtime.loading.dtos import (
+from branespace.app.services.extensions.runtime.loading.dtos import (
     ActivatedPluginManifestDigest,
     PluginRuntimeLoadResult,
     PluginRuntimeLoadState,
 )
-from branespace.app.services.plugin_runtime.mounted import mounted_currentness as currentness
-from branespace.app.services.plugin_runtime.mounted.scopes import (
+from branespace.app.services.extensions.runtime.mounted import mounted_currentness as currentness
+from branespace.app.services.extensions.runtime.mounted.scopes import (
     PluginRuntimeOperationScopeUnavailable,
 )
 from branespace.kernel.services.capabilities.registry import (

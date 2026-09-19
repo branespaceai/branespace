@@ -12,7 +12,7 @@ from types import MappingProxyType
 from unittest.mock import patch
 from uuid import uuid4
 
-from branespace.app.services.agent_runs.sequential.memory.execution.observation_adapter import (
+from branespace.app.services.agents.runs.sequential.memory.execution.observation_adapter import (
     _operation_fact_pair,
 )
 from branespace.app.services.memory.operation_authority import (

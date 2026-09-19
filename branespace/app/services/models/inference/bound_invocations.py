@@ -7,23 +7,7 @@ from enum import StrEnum
 from pathlib import Path
 from uuid import uuid4
 
-from branespace.app.services.capabilities.invocation_envelopes.dtos import (
-    CapabilityInvocationEnvelopePreparationResult,
-)
-from branespace.app.services.capabilities.invocation_preflights import (
-    CAPABILITY_INVOCATION_COMMAND,
-)
-from branespace.app.services.capabilities.invocation_traces import (
-    trace_capability_provider_invocation_result,
-)
-from branespace.app.services.capabilities.invocations.dtos import (
-    CapabilityProviderInvocationResult,
-    PreparedCapabilityProviderInvocation,
-)
-from branespace.app.services.capabilities.invocations.queries import (
-    _invoke_typed_model_inference_provider,
-)
-from branespace.app.services.plugin_runtime import (
+from branespace.app.services.extensions.runtime import (
     ActivatedPluginManifestDigest,
     ActiveProviderInspectionResult,
     ModelInferenceProviderAuthorityDescriptor,
@@ -36,9 +20,25 @@ from branespace.app.services.plugin_runtime import (
     runtime_admission_unavailable_reason,
     runtime_inspection_from_loading_result,
 )
-from branespace.app.services.plugin_runtime.mounted.mounted_currentness import (
+from branespace.app.services.extensions.runtime.mounted.mounted_currentness import (
     _capture_published_runtime_participant,
     _PublishedRuntimeParticipant,
+)
+from branespace.app.services.governance.capabilities.invocation_envelopes.dtos import (
+    CapabilityInvocationEnvelopePreparationResult,
+)
+from branespace.app.services.governance.capabilities.invocation_preflights import (
+    CAPABILITY_INVOCATION_COMMAND,
+)
+from branespace.app.services.governance.capabilities.invocation_traces import (
+    trace_capability_provider_invocation_result,
+)
+from branespace.app.services.governance.capabilities.invocations.dtos import (
+    CapabilityProviderInvocationResult,
+    PreparedCapabilityProviderInvocation,
+)
+from branespace.app.services.governance.capabilities.invocations.queries import (
+    _invoke_typed_model_inference_provider,
 )
 from branespace.bootstrap.home.paths import resolve_home
 from branespace.data_layer.sqlite.database.manager import database_path

@@ -346,10 +346,10 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             )
         )
         allowed_promptability_paths = {
-            PACKAGE_ROOT / "app" / "services" / "permissions" / "__init__.py",
-            PACKAGE_ROOT / "app" / "services" / "permissions" / "dtos.py",
-            PACKAGE_ROOT / "app" / "services" / "permissions" / "promptability_queries.py",
-            PACKAGE_ROOT / "app" / "services" / "permissions" / "recovery_commands.py",
+            PACKAGE_ROOT / "app/services/governance/permissions/__init__.py",
+            PACKAGE_ROOT / "app/services/governance/permissions/dtos.py",
+            PACKAGE_ROOT / "app/services/governance/permissions/promptability_queries.py",
+            PACKAGE_ROOT / "app/services/governance/permissions/recovery_commands.py",
             PACKAGE_ROOT / "app/server/application/main.py",
             PACKAGE_ROOT / "app/server/features/governance/permissions/composition.py",
             PACKAGE_ROOT / "app" / "cli" / "commands" / "agentic" / "capabilities.py",
@@ -358,9 +358,9 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             HTTP_FEATURES_ROOT / "governance/permissions/schemas.py",
         } | {PACKAGE_ROOT / "app/cli/presenters/rendering_permissions.py"}
         allowed_recovery_paths = {
-            PACKAGE_ROOT / "app" / "services" / "permissions" / "__init__.py",
-            PACKAGE_ROOT / "app" / "services" / "permissions" / "dtos.py",
-            PACKAGE_ROOT / "app" / "services" / "permissions" / "recovery_commands.py",
+            PACKAGE_ROOT / "app/services/governance/permissions/__init__.py",
+            PACKAGE_ROOT / "app/services/governance/permissions/dtos.py",
+            PACKAGE_ROOT / "app/services/governance/permissions/recovery_commands.py",
             PACKAGE_ROOT / "app/server/application/main.py",
             PACKAGE_ROOT / "app/server/features/governance/permissions/composition.py",
             PACKAGE_ROOT / "app" / "cli" / "commands" / "agentic" / "capabilities.py",

@@ -3,6 +3,11 @@ from __future__ import annotations
 from contextlib import suppress
 from pathlib import Path
 
+from branespace.app.services.extensions.runtime import (
+    ActivatedPluginManifestDigest,
+    MountedPluginRuntime,
+    PluginRuntimeLoadingResult,
+)
 from branespace.app.services.memory.operation_authority.caller_execution_identity import (
     _MemoryProfileCallerExecutionIdentity,
 )
@@ -46,11 +51,6 @@ from branespace.app.services.memory.provider_databases.dtos import (
 )
 from branespace.app.services.models.embedding.bindings import (
     _revalidate_profile_scoped_model_embedding_operation_binding,
-)
-from branespace.app.services.plugin_runtime import (
-    ActivatedPluginManifestDigest,
-    MountedPluginRuntime,
-    PluginRuntimeLoadingResult,
 )
 from branespace.bootstrap.home.paths import resolve_home
 from branespace.kernel.domain.agents.memory_aware.memory_aware_authority import (

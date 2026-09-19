@@ -8,7 +8,12 @@ from contextlib import closing
 from pathlib import Path
 from unittest.mock import patch
 
-from branespace.app.services.connections import (
+from branespace.app.services.extensions.management.lifecycle.commands import (
+    activate_plugin,
+    enable_plugin,
+    install_plugin,
+)
+from branespace.app.services.governance.connections import (
     ConnectionQueryError,
     DefaultConnectionCredentialError,
     DefaultConnectionCredentialUnavailable,
@@ -18,15 +23,10 @@ from branespace.app.services.connections import (
     list_connections,
     set_global_default_connection,
 )
-from branespace.app.services.local_access.http_secrets import (
+from branespace.app.services.governance.local_access.http_secrets import (
     configure_default_connection_credential_from_local_http,
 )
-from branespace.app.services.local_access.http_setup import setup_request_digest
-from branespace.app.services.plugin_management.lifecycle.commands import (
-    activate_plugin,
-    enable_plugin,
-    install_plugin,
-)
+from branespace.app.services.governance.local_access.http_setup import setup_request_digest
 from branespace.bootstrap.home.paths import ensure_home
 from branespace.data_layer.sqlite.database.manager import (
     connect_database,
@@ -241,7 +241,7 @@ class DefaultConnectionCredentialTests(unittest.TestCase):
             )
             vault = MemorySecretVault()
             with patch(
-                "branespace.app.services.connections.lifecycle.default_credentials."
+                "branespace.app.services.governance.connections.lifecycle.default_credentials."
                 "resolve_global_default_connection",
                 side_effect=ConnectionQueryError("private database detail"),
             ):
@@ -508,7 +508,7 @@ class DefaultConnectionCredentialTests(unittest.TestCase):
 
             with (
                 patch(
-                    "branespace.app.services.connections.lifecycle.contract_resolution."
+                    "branespace.app.services.governance.connections.lifecycle.contract_resolution."
                     "read_plugin_lifecycle_records",
                     side_effect=PluginLifecycleReadError("private lifecycle detail"),
                 ),
@@ -581,7 +581,7 @@ class DefaultConnectionCredentialTests(unittest.TestCase):
             }
 
             with patch(
-                "branespace.app.services.secrets.commands._append_secret_lifecycle_event",
+                "branespace.app.services.governance.secrets.commands._append_secret_lifecycle_event",
                 side_effect=sqlite3.OperationalError("metadata write failed"),
             ):
                 uncertain = configure_default_connection_credential_from_local_http(

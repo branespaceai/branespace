@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Any
 from unittest.mock import patch
 
-from branespace.app.services.agent_runs.core.inspection import inspect_agent_run
+from branespace.app.services.agents.runs.core.inspection import inspect_agent_run
 from branespace.data_layer.sqlite.database.manager import (
     connect_database,
     connect_readonly_database,
@@ -542,7 +542,7 @@ class AgentRunInspectionTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmpdir:
             home, result = _invoke(Path(tmpdir), behavior="success")
             with patch(
-                "branespace.app.services.agent_runs.core.inspection.connect_readonly_database",
+                "branespace.app.services.agents.runs.core.inspection.connect_readonly_database",
                 side_effect=RuntimeError(private_detail),
             ):
                 inspected = inspect_agent_run(home, result.job_id)
@@ -642,7 +642,7 @@ import sys
 from dataclasses import asdict
 from pathlib import Path
 
-from branespace.app.services.agent_runs.core.inspection import inspect_agent_run
+from branespace.app.services.agents.runs.core.inspection import inspect_agent_run
 
 result = inspect_agent_run(Path(sys.argv[1]), sys.argv[2])
 payload = asdict(result)

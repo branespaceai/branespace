@@ -6,10 +6,12 @@ from json import dumps
 from pathlib import Path
 from unittest.mock import patch
 
-from branespace.app.services.capabilities.invocation_traces import (
+from branespace.app.services.governance.capabilities.invocation_traces import (
     CapabilityProviderTracedInvocationResult,
 )
-from branespace.app.services.capabilities.invocations.dtos import CapabilityProviderInvocationResult
+from branespace.app.services.governance.capabilities.invocations.dtos import (
+    CapabilityProviderInvocationResult,
+)
 from branespace.kernel.domain.agents.construction.sequential_response_construction import (
     AGENT_RUN_SEQUENTIAL_RESPONSE_TRANSFORM_CAPABILITY_NAME,
 )
@@ -375,11 +377,11 @@ class BranespaceCliTests(LocalCliTestCase):
                     side_effect=AssertionError("plugin roots must not be inspected"),
                 ) as source_roots,
                 patch(
-                    "branespace.app.services.capabilities.invocation_traces.commands."
+                    "branespace.app.services.governance.capabilities.invocation_traces.commands."
                     "invoke_capability_provider"
                 ) as invoke,
                 patch(
-                    "branespace.app.services.capabilities.invocation_traces.commands."
+                    "branespace.app.services.governance.capabilities.invocation_traces.commands."
                     "trace_capability_provider_invocation_result"
                 ) as trace,
             ):

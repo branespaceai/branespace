@@ -15,37 +15,37 @@ from branespace.app.server.features.agents.agent_runs.sequential_composition imp
 from branespace.app.server.features.agents.agent_runs.sequential_execution_lanes import (
     SequentialHttpServerExecutionLanes,
 )
-from branespace.app.services.agent_runs.sequential.construction.initial.challenge_persistence import (
+from branespace.app.services.agents.runs.sequential.construction.initial.challenge_persistence import (
     read_durable_sequential_run_response_construction_challenge,
 )
-from branespace.app.services.agent_runs.sequential.http.challenge.custody import (
+from branespace.app.services.agents.runs.sequential.http.challenge.custody import (
     SequentialHttpChallengeCustodyManager,
 )
-from branespace.app.services.agent_runs.sequential.http.commands.commands import (
+from branespace.app.services.agents.runs.sequential.http.commands.commands import (
     SequentialHttpAgentRunCommandCoordinator,
 )
-from branespace.app.services.agent_runs.sequential.http.commands.idempotency import (
+from branespace.app.services.agents.runs.sequential.http.commands.idempotency import (
     SequentialHttpIdempotencyCoordinator,
 )
-from branespace.app.services.agent_runs.sequential.http.commands.sqlite_metadata import (
+from branespace.app.services.agents.runs.sequential.http.commands.sqlite_metadata import (
     SQLiteSequentialHttpDurableMetadataAdapter,
 )
-from branespace.app.services.agent_runs.sequential.http.construction import (
+from branespace.app.services.agents.runs.sequential.http.construction import (
     production_owner as owner_module,
 )
-from branespace.app.services.agent_runs.sequential.http.construction.commands import (
+from branespace.app.services.agents.runs.sequential.http.construction.commands import (
     SequentialHttpResponseConstructionCommandCoordinator,
 )
-from branespace.app.services.agent_runs.sequential.http.construction.production_owner import (
+from branespace.app.services.agents.runs.sequential.http.construction.production_owner import (
     ProductionSequentialHttpResponseConstructionChallengeOwnerFactory,
 )
-from branespace.app.services.agent_runs.sequential.http.construction.sqlite_metadata import (
+from branespace.app.services.agents.runs.sequential.http.construction.sqlite_metadata import (
     SQLiteSequentialHttpResponseConstructionMetadataAdapter,
 )
 from branespace.app.services.computer_executions.custody.gates import (
     ComputerExecutionProcessGates,
 )
-from branespace.app.services.local_access.http_command_authority import (
+from branespace.app.services.governance.local_access.http_command_authority import (
     LocalHttpCommandAuthorityVerifier,
 )
 from branespace.kernel.domain.agents.construction.sequential_response_construction_challenge_plans import (

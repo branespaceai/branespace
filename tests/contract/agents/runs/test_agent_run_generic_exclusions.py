@@ -9,29 +9,31 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from branespace.app.services.capabilities.invocation_envelopes import (
+from branespace.app.services.extensions.runtime import RuntimeRegistrationContext
+from branespace.app.services.governance.capabilities.invocation_envelopes import (
     prepare_capability_invocation_envelope,
 )
-from branespace.app.services.capabilities.invocation_preflights import (
+from branespace.app.services.governance.capabilities.invocation_preflights import (
     GENERIC_AGENT_RUN_UNSUPPORTED_REASON,
     inspect_capability_invocation_preflight,
 )
-from branespace.app.services.capabilities.invocation_traces import (
+from branespace.app.services.governance.capabilities.invocation_traces import (
     invoke_capability_provider_with_trace,
     trace_capability_provider_invocation_result,
 )
-from branespace.app.services.capabilities.invocations import (
+from branespace.app.services.governance.capabilities.invocations import (
     CapabilityProviderInvocationResult,
     PreparedCapabilityProviderInvocation,
     invoke_capability_provider,
     invoke_prepared_capability_provider,
     prepare_capability_provider_invocation,
 )
-from branespace.app.services.capabilities.invocations import queries as invocation_queries
-from branespace.app.services.local_access.http_capability_invocations import (
+from branespace.app.services.governance.capabilities.invocations import (
+    queries as invocation_queries,
+)
+from branespace.app.services.governance.local_access.http_capability_invocations import (
     invoke_capability_from_local_http,
 )
-from branespace.app.services.plugin_runtime import RuntimeRegistrationContext
 from branespace.kernel.domain.agents.runs.agent_run_primitives import (
     AGENT_RUN_CAPABILITY_NAME,
     AGENT_RUN_EXECUTION_PROFILE,
@@ -138,7 +140,7 @@ class AgentRunGenericExclusionTests(unittest.TestCase):
         for module_name in (
             "branespace.dynamic_agent_callback_proof",
             "branespace.app.services.dynamic_agent_callback_proof",
-            "branespace.app.services.agent_runs.core.dynamic_agent_callback_proof",
+            "branespace.app.services.agents.runs.core.dynamic_agent_callback_proof",
             "branespace.kernel.services.dynamic_agent_callback_proof",
         ):
             with self.subTest(module=module_name):
@@ -166,7 +168,7 @@ class AgentRunGenericExclusionTests(unittest.TestCase):
     def test_preflight_denies_before_admission_or_home_work(self) -> None:
         home = Path("/must/not/be/resolved")
         with patch(
-            "branespace.app.services.capabilities.invocation_preflights.queries."
+            "branespace.app.services.governance.capabilities.invocation_preflights.queries."
             "inspect_capability_admission"
         ) as admission:
             result = inspect_capability_invocation_preflight(
@@ -186,11 +188,11 @@ class AgentRunGenericExclusionTests(unittest.TestCase):
     def test_envelope_denies_before_payload_processing_or_preflight(self) -> None:
         with (
             patch(
-                "branespace.app.services.capabilities.invocation_envelopes.queries."
+                "branespace.app.services.governance.capabilities.invocation_envelopes.queries."
                 "freeze_invocation_json_object"
             ) as freeze_payload,
             patch(
-                "branespace.app.services.capabilities.invocation_envelopes.queries."
+                "branespace.app.services.governance.capabilities.invocation_envelopes.queries."
                 "inspect_capability_invocation_preflight"
             ) as preflight,
         ):
@@ -211,7 +213,7 @@ class AgentRunGenericExclusionTests(unittest.TestCase):
 
     def test_direct_invocation_denies_without_preparation(self) -> None:
         with patch(
-            "branespace.app.services.capabilities.invocations.queries."
+            "branespace.app.services.governance.capabilities.invocations.queries."
             "prepare_capability_provider_invocation"
         ) as prepare:
             result = invoke_capability_provider(
@@ -230,7 +232,7 @@ class AgentRunGenericExclusionTests(unittest.TestCase):
 
     def test_preparation_denies_without_runtime_loading(self) -> None:
         with patch(
-            "branespace.app.services.capabilities.admissions.queries.load_plugin_runtime_providers"
+            "branespace.app.services.governance.capabilities.admissions.queries.load_plugin_runtime_providers"
         ) as load_runtime:
             prepared = prepare_capability_provider_invocation(
                 home=Path("/must/not/be/resolved"),
@@ -267,7 +269,7 @@ class AgentRunGenericExclusionTests(unittest.TestCase):
         )
 
         with patch(
-            "branespace.app.services.capabilities.invocations.queries.load_plugin_runtime_providers"
+            "branespace.app.services.governance.capabilities.invocations.queries.load_plugin_runtime_providers"
         ) as load_runtime:
             result = invoke_prepared_capability_provider(prepared)
 
@@ -397,7 +399,7 @@ class AgentRunGenericExclusionTests(unittest.TestCase):
 
     def test_traced_invocation_denies_without_invocation_or_trace_work(self) -> None:
         with patch(
-            "branespace.app.services.capabilities.invocation_traces.commands."
+            "branespace.app.services.governance.capabilities.invocation_traces.commands."
             "invoke_capability_provider"
         ) as invoke:
             result = invoke_capability_provider_with_trace(
@@ -434,7 +436,7 @@ class AgentRunGenericExclusionTests(unittest.TestCase):
             response_error=None,
         )
         with patch(
-            "branespace.app.services.capabilities.invocation_traces.commands.inspect_database"
+            "branespace.app.services.governance.capabilities.invocation_traces.commands.inspect_database"
         ) as inspect_database:
             result = trace_capability_provider_invocation_result(forged)
 
@@ -445,11 +447,11 @@ class AgentRunGenericExclusionTests(unittest.TestCase):
     def test_local_http_denies_before_preparation_or_idempotency(self) -> None:
         with (
             patch(
-                "branespace.app.services.local_access.http_capability_invocations.commands."
+                "branespace.app.services.governance.local_access.http_capability_invocations.commands."
                 "prepare_local_http_capability_provider_invocation"
             ) as prepare,
             patch(
-                "branespace.app.services.local_access.http_capability_invocations.commands."
+                "branespace.app.services.governance.local_access.http_capability_invocations.commands."
                 "reserve_command_idempotency"
             ) as reserve,
         ):

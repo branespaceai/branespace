@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import subprocess
+import sys
 import tempfile
 import unittest
 from dataclasses import replace
@@ -9,23 +11,23 @@ from pathlib import Path
 from unittest.mock import patch
 from uuid import uuid4
 
-from branespace.app.services.agent_runs.sequential.callbacks.native import (
+from branespace.app.services.agents.runs.sequential.callbacks.native import (
     callback as native_tool_callback,
 )
-from branespace.app.services.agent_runs.sequential.callbacks.native.callback import (
+from branespace.app.services.agents.runs.sequential.callbacks.native.callback import (
     SequentialImageGenerationCallback,
     SequentialNativeToolCallbackIdentity,
     SequentialNativeToolCallbackUnavailable,
 )
-from branespace.app.services.agent_runs.sequential.callbacks.native.custody import (
+from branespace.app.services.agents.runs.sequential.callbacks.native.custody import (
     SequentialImageDraftCustody,
     SequentialNativeToolEffectCustody,
 )
-from branespace.app.services.agent_sessions.context.operation_workspace import (
+from branespace.app.services.agents.sessions.context.operation_workspace import (
     AgentSessionOperationWorkspace,
 )
-from branespace.app.services.agent_tools.native import bound_invocations
-from branespace.app.services.plugin_runtime import MountedPluginRuntime
+from branespace.app.services.agents.tools.native import bound_invocations
+from branespace.app.services.extensions.runtime import MountedPluginRuntime
 from branespace.bootstrap.home.paths import ensure_home
 from branespace.kernel.domain.agents.runs.agent_run_artifacts import (
     AGENT_RUN_ARTIFACT_MAX_AGGREGATE_CONTENT_BYTES,
@@ -52,6 +54,24 @@ from tests.unit.app.services.agent_tools.test_bound_invocations import (
     _prepared,
     _provider_result,
 )
+from tools.repository.repository_paths import REPOSITORY_ROOT
+
+
+class NativeToolImportTests(unittest.TestCase):
+    def test_bound_invocations_and_callbacks_import_in_either_order(self) -> None:
+        modules = (bound_invocations.__name__, native_tool_callback.__name__)
+        script = "import importlib, sys; [importlib.import_module(name) for name in sys.argv[1:]]"
+        for order in (modules, modules[::-1]):
+            with self.subTest(order=order):
+                result = subprocess.run(
+                    [sys.executable, "-B", "-c", script, *order],
+                    cwd=REPOSITORY_ROOT,
+                    capture_output=True,
+                    text=True,
+                    timeout=15,
+                    check=False,
+                )
+                self.assertEqual(result.returncode, 0, result.stderr)
 
 
 class SequentialImageDraftCustodyTests(unittest.TestCase):
@@ -188,7 +208,7 @@ class SequentialNativeToolCallbackBridgeTests(unittest.TestCase):
             )
 
             with (
-                patch.object(native_tool_callback, "invoke_bound_image_generation") as invoke,
+                patch.object(bound_invocations, "invoke_bound_image_generation") as invoke,
                 self.assertRaises(SequentialNativeToolCallbackUnavailable) as raised,
             ):
                 callback.invoke(prompt="Draw one circle.", display_name="circle.png")

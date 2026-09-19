@@ -4,7 +4,7 @@ import ast
 import unittest
 from pathlib import Path
 
-from tests.support.architecture.paths import PACKAGE_ROOT
+from tests.support.architecture.paths import PACKAGE_ROOT, app_service_package_paths
 
 
 class ArchitectureBoundaryTests(unittest.TestCase):
@@ -41,7 +41,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             },
         }
         specialized_public_modules_by_package = {
-            Path("app/services/plugin_registry"): {
+            Path("app/services/extensions/registry"): {
                 "__init__.py",
                 "client.py",
                 "contracts.py",
@@ -49,7 +49,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 "urls.py",
             },
             Path("app/services/feedback"): {"__init__.py", "commands.py"},
-            Path("app/services/plugin_views"): {
+            Path("app/services/extensions/views"): {
                 "__init__.py",
                 "assets.py",
                 "catalog.py",
@@ -67,10 +67,10 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 "local_files.py",
                 "publication.py",
             },
-            Path("app/services/agent_run_composition_presets"): {
+            Path("app/services/agents/composition_presets"): {
                 "availability.py",
             },
-            Path("app/services/sequential_agent_run_composition_presets"): {
+            Path("app/services/agents/sequential_presets"): {
                 "availability.py",
                 "function_tool_authority.py",
                 "function_tool_choices.py",
@@ -80,7 +80,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 "legacy_computer_selection.py",
                 "managed_standard_identity.py",
             },
-            Path("app/services/model_embedding_target_presets"): {
+            Path("app/services/models/embedding_presets"): {
                 "availability.py",
             },
             Path("app/services/onboarding"): {
@@ -90,10 +90,10 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 "standard_memory_settings.py",
                 "standard_sequential_preset_identity.py",
             },
-            Path("app/services/plugin_registry_sources"): {
+            Path("app/services/extensions/registry_sources"): {
                 "recommendations.py",
             },
-            Path("app/services/local_access/http_command_authority"): {
+            Path("app/services/governance/local_access/http_command_authority"): {
                 "service.py",
             },
             Path("app/services/models/inference"): {
@@ -117,19 +117,19 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             Path("app/services/models/provider_options"): {
                 "foreground.py",
             },
-            Path("app/services/spatial_semantic_neighborhoods"): {
+            Path("app/services/relevance/spatial_neighborhoods"): {
                 "dtos_v2.py",
                 "foreground.py",
                 "pagination.py",
                 "queries_v2.py",
             },
-            Path("app/services/permissions"): {
+            Path("app/services/governance/permissions"): {
                 "audit_queries.py",
                 "decision_queries.py",
                 "promptability_queries.py",
                 "recovery_commands.py",
             },
-            Path("app/services/domain_records"): {
+            Path("app/services/extensions/domain_records"): {
                 "authority.py",
                 "authority_ceremony.py",
                 "catalog.py",
@@ -137,21 +137,15 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 "semantic_authorities.py",
                 "semantic_snapshots.py",
             },
-            Path("app/services/secrets"): {
+            Path("app/services/governance/secrets"): {
                 "mcp_bearer_response.py",
             },
-            Path("app/services/spatial_semantic_record_neighborhoods"): {
+            Path("app/services/relevance/record_neighborhoods"): {
                 "dtos_v2.py",
                 "queries_v2.py",
             },
         }
-        for service_package in sorted(
-            path
-            for path in service_root.iterdir()
-            if path.is_dir()
-            and path.name != "__pycache__"
-            and (any(path.glob("*.py")) or any(path.glob("*/__init__.py")))
-        ):
+        for service_package in app_service_package_paths():
             module_names = {path.name for path in service_package.glob("*.py")}
             is_hub = any(service_package.glob("*/__init__.py"))
             relative_package = service_package.relative_to(PACKAGE_ROOT)
@@ -186,13 +180,27 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 unexpected_modules.append(f"{relative_package}/{module_name}")
 
         grouped_service_modules = {
-            "plugin_runtime/computer": {
+            "relevance/spatial_neighborhoods": {
+                "dtos.py",
+                "dtos_v2.py",
+                "foreground.py",
+                "pagination.py",
+                "queries.py",
+                "queries_v2.py",
+            },
+            "relevance/record_neighborhoods": {
+                "dtos.py",
+                "dtos_v2.py",
+                "queries.py",
+                "queries_v2.py",
+            },
+            "extensions/runtime/computer": {
                 "computer_challenge_preparation_handoff.py",
                 "computer_mount_state.py",
                 "computer_mounts.py",
                 "computer_stop_evidence.py",
             },
-            "plugin_runtime/facets": {
+            "extensions/runtime/facets": {
                 "agent_tool_facets.py",
                 "authorization_metadata.py",
                 "authorization_profiles.py",
@@ -206,7 +214,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 "relevance_provider_facets.py",
                 "requirement_normalization.py",
             },
-            "plugin_runtime/loading": {
+            "extensions/runtime/loading": {
                 "commands.py",
                 "contribution_materialization.py",
                 "contribution_publication.py",
@@ -218,7 +226,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 "registration.py",
                 "runtime_loading.py",
             },
-            "plugin_runtime/mounted": {
+            "extensions/runtime/mounted": {
                 "lifecycle.py",
                 "mount.py",
                 "mounted_currentness.py",
@@ -226,11 +234,11 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 "publication_metadata.py",
                 "scopes.py",
             },
-            "agent_runs/function_tools/construction": {
+            "agents/runs/function_tools/construction": {
                 "execution.py",
                 "preparation.py",
             },
-            "agent_runs/function_tools/execution": {
+            "agents/runs/function_tools/execution": {
                 "callbacks.py",
                 "cli_presenter.py",
                 "coordinator.py",
@@ -243,20 +251,20 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 "terminal_facts.py",
                 "typed_tools.py",
             },
-            "agent_runs/function_tools/inspection": {
+            "agents/runs/function_tools/inspection": {
                 "receipts.py",
                 "runs.py",
                 "turn_facts.py",
                 "turn_receipts.py",
             },
-            "agent_runs/function_tools/preparation": {
+            "agents/runs/function_tools/preparation": {
                 "authority.py",
                 "delegation.py",
                 "initial.py",
                 "launch_custody.py",
                 "owner.py",
             },
-            "agent_tools/authority": {
+            "agents/tools/authority": {
                 "admission.py",
                 "consent_management.py",
                 "execution_facts.py",
@@ -264,7 +272,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 "operation_approval.py",
                 "remembered_consent.py",
             },
-            "agent_tools/execution": {
+            "agents/tools/execution": {
                 "custody.py",
                 "local.py",
                 "model.py",
@@ -274,11 +282,11 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 "protocol.py",
                 "worker_context.py",
             },
-            "agent_tools/native": {
+            "agents/tools/native": {
                 "bound_invocations.py",
                 "provider_options.py",
             },
-            "agent_tools/preparation": {
+            "agents/tools/preparation": {
                 "agent.py",
                 "changes.py",
                 "index.py",
@@ -289,7 +297,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 "snapshot.py",
                 "tools.py",
             },
-            "authorizations/ceremony": {
+            "governance/authorizations/ceremony": {
                 "browser_admission.py",
                 "callback.py",
                 "discovery.py",
@@ -299,7 +307,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 "sources.py",
                 "web.py",
             },
-            "authorizations/custody": {
+            "governance/authorizations/custody": {
                 "browser.py",
                 "credentials.py",
                 "metadata.py",
@@ -307,7 +315,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 "resource.py",
                 "token.py",
             },
-            "authorizations/lifecycle": {
+            "governance/authorizations/lifecycle": {
                 "commands.py",
                 "disconnect.py",
                 "readiness.py",
@@ -315,7 +323,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 "refresh.py",
                 "refresh_waiters.py",
             },
-            "authorizations/registration": {
+            "governance/authorizations/registration": {
                 "clients.py",
                 "effect.py",
                 "observation.py",
@@ -348,7 +356,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 "operations.py",
                 "proofs.py",
             },
-            "connections/catalog": {
+            "governance/connections/catalog": {
                 "authority.py",
                 "bindings.py",
                 "client_options.py",
@@ -359,11 +367,11 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 "runtime_observation.py",
                 "sources.py",
             },
-            "connections/execution": {
+            "governance/connections/execution": {
                 "credentials.py",
                 "tools.py",
             },
-            "connections/lifecycle": {
+            "governance/connections/lifecycle": {
                 "commands.py",
                 "contract_resolution.py",
                 "default_credentials.py",
@@ -372,29 +380,29 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 "queries.py",
                 "secret_cleanup.py",
             },
-            "connections/network": {
+            "governance/connections/network": {
                 "policy.py",
                 "public_addresses.py",
             },
-            "conversations/contracts": {
+            "agents/conversations/contracts": {
                 "dtos.py",
                 "identities.py",
             },
-            "conversations/messages": {
+            "agents/conversations/messages": {
                 "capability_result_messages.py",
                 "commands.py",
                 "main_conversation.py",
                 "message_graph.py",
                 "queries.py",
             },
-            "conversations/provenance": {
+            "agents/conversations/provenance": {
                 "capability_result_provenance_queries.py",
                 "model_capability_causality.py",
                 "model_provenance_queries.py",
                 "relation_shapes.py",
                 "turn_step_chain.py",
             },
-            "conversations/turns": {
+            "agents/conversations/turns": {
                 "context_model_turns.py",
                 "context_preview.py",
                 "model_turns.py",
@@ -440,13 +448,13 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             },
         }
         for service in (
-            "agent_runs/function_tools",
-            "agent_tools",
-            "authorizations",
+            "agents/runs/function_tools",
+            "agents/tools",
+            "governance/authorizations",
             "computer_executions",
-            "connections",
-            "conversations",
-            "plugin_runtime",
+            "governance/connections",
+            "agents/conversations",
+            "extensions/runtime",
             "relevance",
         ):
             root = service_root / service
@@ -461,7 +469,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 expected,
             )
 
-        session_root = service_root / "agent_sessions"
+        session_root = service_root / "agents/sessions"
         session_leaves = {
             "contracts": {"dtos.py", "errors.py"},
             "lifecycle": {

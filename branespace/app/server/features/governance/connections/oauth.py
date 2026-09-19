@@ -1,19 +1,25 @@
 """Compose the fixed local callback with the saved OAuth operation coordinator."""
 
-from branespace.app.services.authorizations.ceremony.callback import open_oauth_callback
-from branespace.app.services.authorizations.ceremony.exchange import exchange_authorization_code
-from branespace.app.services.authorizations.ceremony.web import (
+from branespace.app.services.governance.authorizations.ceremony.callback import open_oauth_callback
+from branespace.app.services.governance.authorizations.ceremony.exchange import (
+    exchange_authorization_code,
+)
+from branespace.app.services.governance.authorizations.ceremony.web import (
     OAuthSetupPresenterUnavailable,
     OAuthWebSetup,
 )
-from branespace.app.services.authorizations.lifecycle.commands import inspect_oauth_authorization
-from branespace.app.services.authorizations.lifecycle.disconnect import (
+from branespace.app.services.governance.authorizations.lifecycle.commands import (
+    inspect_oauth_authorization,
+)
+from branespace.app.services.governance.authorizations.lifecycle.disconnect import (
     disconnect_oauth_authorization,
 )
-from branespace.app.services.authorizations.lifecycle.reconciliation import (
+from branespace.app.services.governance.authorizations.lifecycle.reconciliation import (
     reconcile_oauth_operation,
 )
-from branespace.app.services.authorizations.registration.clients import oauth_callback_uri
+from branespace.app.services.governance.authorizations.registration.clients import (
+    oauth_callback_uri,
+)
 from branespace.kernel.domain.governance.commands import CommandDescriptor, CommandRequest
 from branespace.kernel.services.commands import CommandPolicy
 from branespace.surfaces.http.features.governance.connections.oauth_contracts import (

@@ -18,25 +18,25 @@ from datetime import timedelta
 from unittest.mock import patch
 from uuid import uuid4
 
-from branespace.app.services.agent_runs.function_tools.execution.cli_presenter import (
+from branespace.app.services.agents.runs.function_tools.execution.cli_presenter import (
     FunctionToolCliOperationPresenter,
 )
-from branespace.app.services.agent_tools.authority.admission import FunctionToolAdmissionError
-from branespace.app.services.agent_tools.authority.operation_approval import (
+from branespace.app.services.agents.tools.authority.admission import FunctionToolAdmissionError
+from branespace.app.services.agents.tools.authority.operation_approval import (
     FunctionToolOperationApprovalOutcomeUnknown,
     FunctionToolOperationApprovals,
     FunctionToolOperationApprovalUnavailable,
     FunctionToolOperationReview,
 )
-from branespace.app.services.agent_tools.execution.local import (
+from branespace.app.services.agents.tools.execution.local import (
     ToolInvocationOutcomeUnknown,
 )
-from branespace.app.services.local_access.web_shell_presenter import (
+from branespace.app.services.governance.local_access.web_shell_presenter import (
     InMemoryWebShellPresenterRegistry,
     WebShellPresenterBootstrap,
     WebShellPresenterProofRejectedError,
 )
-from branespace.app.services.local_access.web_shell_presenter.tool_operation_proof import (
+from branespace.app.services.governance.local_access.web_shell_presenter.tool_operation_proof import (
     TOOL_OPERATION_PRESENTER_PROOF_SCHEMA_ID,
     ToolOperationPresenterProof,
 )
@@ -254,7 +254,7 @@ class RemoteToolOperationReviewTests(unittest.TestCase):
 
     def test_expiry_acknowledges_terminal_record_before_failure_publication(self):
         with patch(
-            "branespace.app.services.agent_tools.authority.operation_approval.MAX_OPERATION_APPROVAL_SECONDS",
+            "branespace.app.services.agents.tools.authority.operation_approval.MAX_OPERATION_APPROVAL_SECONDS",
             20,
         ):
             review = self.owner.prepare(**self.command)

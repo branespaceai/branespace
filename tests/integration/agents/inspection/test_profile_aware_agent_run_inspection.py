@@ -11,22 +11,22 @@ from pathlib import Path
 from unittest.mock import patch
 from uuid import uuid4
 
-from branespace.app.services.agent_runs.core import profile_inspection as profile_dispatch
-from branespace.app.services.agent_runs.core.lifecycle import (
+from branespace.app.services.agents.runs.core import profile_inspection as profile_dispatch
+from branespace.app.services.agents.runs.core.lifecycle import (
     initialize_memory_aware_agent_run_lifecycle,
 )
-from branespace.app.services.agent_runs.core.profile_inspection import (
+from branespace.app.services.agents.runs.core.profile_inspection import (
     AgentRunInspectionDispatchReason,
     AgentRunInspectionProfileKind,
     inspect_agent_run_by_profile,
 )
-from branespace.app.services.agent_runs.sequential.execution.coordinator.launch_failure import (
+from branespace.app.services.agents.runs.sequential.execution.coordinator.launch_failure import (
     terminalize_sequential_agent_worker_launch_failure,
 )
-from branespace.app.services.agent_runs.sequential.execution.currentness.prelaunch import (
+from branespace.app.services.agents.runs.sequential.execution.currentness.prelaunch import (
     capture_sequential_agent_prelaunch_failure_currentness_custody,
 )
-from branespace.app.services.agent_runs.sequential.inspection.inspection import (
+from branespace.app.services.agents.runs.sequential.inspection.inspection import (
     SequentialAgentRunInspection,
 )
 from branespace.data_layer.sqlite.database.manager import (
@@ -258,7 +258,7 @@ class ProfileAwareAgentRunInspectionTests(unittest.TestCase):
             before = _sha256(path)
 
             with patch(
-                "branespace.app.services.agent_runs.core.profile_inspection.inspect_agent_run"
+                "branespace.app.services.agents.runs.core.profile_inspection.inspect_agent_run"
             ) as legacy_inspector:
                 dispatched = inspect_agent_run_by_profile(home, job.id)
             after = _sha256(path)
@@ -302,7 +302,7 @@ class ProfileAwareAgentRunInspectionTests(unittest.TestCase):
             with (
                 patch.object(SQLiteRuntimeStore, "get_job", new=counted_get_job),
                 patch(
-                    "branespace.app.services.agent_runs.core.profile_inspection."
+                    "branespace.app.services.agents.runs.core.profile_inspection."
                     "SequentialAgentRunInspector.inspect",
                     return_value=unavailable,
                 ) as inspector,
@@ -337,7 +337,7 @@ class ProfileAwareAgentRunInspectionTests(unittest.TestCase):
                 )
 
             with patch(
-                "branespace.app.services.agent_runs.core.profile_inspection."
+                "branespace.app.services.agents.runs.core.profile_inspection."
                 "SequentialAgentRunInspector.inspect"
             ) as sequential_inspector:
                 dispatched = inspect_agent_run_by_profile(app_home, malformed_job_id)
@@ -367,7 +367,7 @@ class ProfileAwareAgentRunInspectionTests(unittest.TestCase):
                 with (
                     self.subTest(bounds=bounds),
                     patch(
-                        "branespace.app.services.agent_runs.core.profile_inspection."
+                        "branespace.app.services.agents.runs.core.profile_inspection."
                         "inspect_database"
                     ) as inspect_db,
                     self.assertRaises(ValueError),
@@ -467,7 +467,7 @@ import json
 import sys
 from pathlib import Path
 
-from branespace.app.services.agent_runs.core.profile_inspection import inspect_agent_run_by_profile
+from branespace.app.services.agents.runs.core.profile_inspection import inspect_agent_run_by_profile
 from branespace.kernel.domain.substrate.json_values import to_json_compatible
 
 dispatched = inspect_agent_run_by_profile(

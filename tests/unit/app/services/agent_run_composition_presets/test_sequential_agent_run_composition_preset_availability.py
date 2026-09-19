@@ -7,13 +7,13 @@ from typing import Any
 from unittest import TestCase
 from unittest.mock import patch
 
-from branespace.app.services.agent_runs.sequential.inspection.option_values import (
+from branespace.app.services.agents.runs.sequential.inspection.option_values import (
     SequentialRunCompositionOptionsState,
 )
-from branespace.app.services.agent_runs.sequential.memory.preparation.child_authority import (
+from branespace.app.services.agents.runs.sequential.memory.preparation.child_authority import (
     SequentialMemoryChildAuthorityUnavailable,
 )
-from branespace.app.services.sequential_agent_run_composition_presets.availability import (
+from branespace.app.services.agents.sequential_presets.availability import (
     COMPUTER_SELECTION_UPDATE_REQUIRED_REASON,
     COMPUTER_UNAVAILABLE_REASON,
     MEMORY_UNAVAILABLE_REASON,
@@ -22,7 +22,7 @@ from branespace.app.services.sequential_agent_run_composition_presets.availabili
     WEB_SEARCH_UNAVAILABLE_REASON,
     inspect_sequential_agent_run_composition_preset_availability,
 )
-from branespace.app.services.sequential_agent_run_composition_presets.dtos import (
+from branespace.app.services.agents.sequential_presets.dtos import (
     SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_AVAILABLE,
     SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_INDETERMINATE,
     SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_UNAVAILABLE,
@@ -99,7 +99,7 @@ class SequentialAgentRunCompositionPresetAvailabilityTests(TestCase):
         )
 
         with patch(
-            "branespace.app.services.sequential_agent_run_composition_presets.availability.query_sequential_run_composition_options",
+            "branespace.app.services.agents.sequential_presets.availability.query_sequential_run_composition_options",
             return_value=SimpleNamespace(
                 state=SequentialRunCompositionOptionsState.READY,
                 options=options,
@@ -166,14 +166,14 @@ class SequentialAgentRunCompositionPresetAvailabilityTests(TestCase):
 
         with (
             patch(
-                "branespace.app.services.sequential_agent_run_composition_presets.availability.query_sequential_run_composition_options",
+                "branespace.app.services.agents.sequential_presets.availability.query_sequential_run_composition_options",
                 return_value=SimpleNamespace(
                     state=SequentialRunCompositionOptionsState.READY,
                     options=options,
                 ),
             ),
             patch(
-                "branespace.app.services.sequential_agent_run_composition_presets.availability.resolve_agent_tool_provider_option",
+                "branespace.app.services.agents.sequential_presets.availability.resolve_agent_tool_provider_option",
                 side_effect=resolve_tool,
             ),
         ):
@@ -225,7 +225,7 @@ class SequentialAgentRunCompositionPresetAvailabilityTests(TestCase):
         )
 
         with patch(
-            "branespace.app.services.sequential_agent_run_composition_presets."
+            "branespace.app.services.agents.sequential_presets."
             "availability.query_sequential_run_composition_options",
             return_value=SimpleNamespace(
                 state=SequentialRunCompositionOptionsState.READY,
@@ -270,7 +270,7 @@ class SequentialAgentRunCompositionPresetAvailabilityTests(TestCase):
         )
 
         with patch(
-            "branespace.app.services.sequential_agent_run_composition_presets."
+            "branespace.app.services.agents.sequential_presets."
             "availability.query_sequential_run_composition_options",
             return_value=SimpleNamespace(
                 state=SequentialRunCompositionOptionsState.READY,
@@ -337,14 +337,14 @@ class SequentialAgentRunCompositionPresetAvailabilityTests(TestCase):
 
         with (
             patch(
-                "branespace.app.services.sequential_agent_run_composition_presets.availability.query_sequential_run_composition_options",
+                "branespace.app.services.agents.sequential_presets.availability.query_sequential_run_composition_options",
                 return_value=SimpleNamespace(
                     state=SequentialRunCompositionOptionsState.READY,
                     options=options,
                 ),
             ),
             patch(
-                "branespace.app.services.sequential_agent_run_composition_presets.availability.prepare_sequential_memory_child_authority",
+                "branespace.app.services.agents.sequential_presets.availability.prepare_sequential_memory_child_authority",
                 side_effect=SequentialMemoryChildAuthorityUnavailable(
                     "sequential bound-Memory child authority is unavailable."
                 ),

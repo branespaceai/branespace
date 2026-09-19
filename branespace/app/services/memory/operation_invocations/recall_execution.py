@@ -4,6 +4,7 @@ from collections.abc import Callable
 from contextlib import suppress
 from pathlib import Path
 
+from branespace.app.services.extensions.runtime import MountedPluginRuntime
 from branespace.app.services.memory.operation_authority.invocation_events import (
     _ProvenMemoryOperationIntent,
     _record_memory_operation_intent,
@@ -72,7 +73,6 @@ from branespace.app.services.memory.operation_invocations.recall_outcomes import
     _validated_response,
 )
 from branespace.app.services.models.embedding.bound_invocations import _PresealedModelEmbeddingChild
-from branespace.app.services.plugin_runtime import MountedPluginRuntime
 from branespace.kernel.domain.memory.memory_operations import (
     MEMORY_OPERATION_SCHEMA_VERSION,
     MemoryRecallResponse,

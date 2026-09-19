@@ -8,23 +8,20 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from branespace.app.services.capabilities.invocation_preflights import (
-    CapabilityInvocationPreflightInspectionResult,
-)
-from branespace.app.services.capabilities.invocations.dtos import (
-    CapabilityProviderInvocationResult,
-)
-from branespace.app.services.domain_records import ActivatedDomainRecordType
-from branespace.app.services.domain_records.dtos import (
+from branespace.app.services.extensions.domain_records import ActivatedDomainRecordType
+from branespace.app.services.extensions.domain_records.dtos import (
     DomainRecordSemanticRow,
     DomainRecordSemanticSnapshot,
 )
-from branespace.app.services.plugin_runtime import PluginRuntimeLoadingResult
-from branespace.app.services.plugin_runtime.loading.dtos import ActivatedPluginManifestDigest
-from branespace.app.services.spatial_semantic_neighborhoods.pagination import (
-    SpatialSemanticPageCursorStore,
+from branespace.app.services.extensions.runtime import PluginRuntimeLoadingResult
+from branespace.app.services.extensions.runtime.loading.dtos import ActivatedPluginManifestDigest
+from branespace.app.services.governance.capabilities.invocation_preflights import (
+    CapabilityInvocationPreflightInspectionResult,
 )
-from branespace.app.services.spatial_semantic_record_neighborhoods import (
+from branespace.app.services.governance.capabilities.invocations.dtos import (
+    CapabilityProviderInvocationResult,
+)
+from branespace.app.services.relevance.record_neighborhoods import (
     SpatialSemanticRecordNeighborhoodConflict,
     SpatialSemanticRecordNeighborhoodUnavailable,
     SpatialSemanticRecordNeighborhoodV2CursorExpired,
@@ -32,7 +29,10 @@ from branespace.app.services.spatial_semantic_record_neighborhoods import (
     SpatialSemanticRecordNeighborhoodV2Query,
     SpatialSemanticRecordNeighborhoodV2Service,
 )
-from branespace.app.services.spatial_semantic_record_neighborhoods import queries_v2 as subject
+from branespace.app.services.relevance.record_neighborhoods import queries_v2 as subject
+from branespace.app.services.relevance.spatial_neighborhoods.pagination import (
+    SpatialSemanticPageCursorStore,
+)
 from branespace.bootstrap.adapters.object_store.local.store import LocalObjectStore
 from branespace.data_layer.sqlite.relevance.spatial_neighborhoods import (
     SpatialSemanticCandidateRecord,

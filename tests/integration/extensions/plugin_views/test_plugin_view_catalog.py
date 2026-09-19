@@ -7,12 +7,12 @@ import unittest
 from pathlib import Path
 
 from branespace.app.server.features.extensions.plugin_views.composition import AppPluginViewEndpoint
-from branespace.app.services.plugin_management.lifecycle.commands import (
+from branespace.app.services.extensions.management.lifecycle.commands import (
     activate_plugin,
     enable_plugin,
     install_plugin,
 )
-from branespace.app.services.plugin_views.catalog import (
+from branespace.app.services.extensions.views.catalog import (
     PluginViewAssetNotFound,
     list_activated_plugin_view_types,
     read_activated_plugin_view_asset,

@@ -1,6 +1,8 @@
 """Explicit recovery admission; operation owners retain every effect fence."""
 
-from branespace.app.services.permissions.decision_queries import decide_registered_permission
+from branespace.app.services.governance.permissions.decision_queries import (
+    decide_registered_permission,
+)
 from branespace.data_layer.sqlite.extensions.plugins.store import SQLitePluginLifecycleStore
 from branespace.kernel.domain.governance.permissions import (
     PermissionGrant,
@@ -54,7 +56,7 @@ class OperationalRecovery:
         self.registry.seal()
 
     def require_current_plugin(self, connection, plugin_id):
-        from branespace.app.services.plugin_runtime.mounted.mounted_currentness import (
+        from branespace.app.services.extensions.runtime.mounted.mounted_currentness import (
             _require_mounted_runtime_current,
         )
 

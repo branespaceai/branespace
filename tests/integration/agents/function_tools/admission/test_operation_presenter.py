@@ -9,14 +9,14 @@ from datetime import datetime, timedelta
 from unittest.mock import Mock, patch
 from uuid import uuid4
 
-from branespace.app.services.local_access.web_shell_presenter import (
+from branespace.app.services.governance.local_access.web_shell_presenter import (
     InMemoryWebShellPresenterRegistry,
     WebShellPresenterBootstrap,
     WebShellPresenterProofRejectedError,
     WebShellPresenterUnavailableError,
     WebShellPresenterValidationError,
 )
-from branespace.app.services.local_access.web_shell_presenter.tool_operation_proof import (
+from branespace.app.services.governance.local_access.web_shell_presenter.tool_operation_proof import (
     TOOL_OPERATION_PRESENTER_PROOF_SCHEMA_ID,
     ToolOperationPresenterProof,
 )
@@ -252,7 +252,7 @@ class ToolOperationPresenterTests(unittest.TestCase):
 
     def test_session_nonce_budget_fails_closed_without_evicting_history(self):
         with patch(
-            "branespace.app.services.local_access.web_shell_presenter.registry.MAX_TOOL_OPERATION_PRESENTER_DECISIONS",
+            "branespace.app.services.governance.local_access.web_shell_presenter.registry.MAX_TOOL_OPERATION_PRESENTER_DECISIONS",
             0,
         ):
             callback = Mock()
@@ -465,7 +465,7 @@ class JobToolOperationPresenterTests(unittest.TestCase):
         )
 
     def test_child_session_and_nonce_bounds_do_not_evict_live_material(self):
-        prefix = "branespace.app.services.local_access.web_shell_presenter.tool_operation_sessions."
+        prefix = "branespace.app.services.governance.local_access.web_shell_presenter.tool_operation_sessions."
         for constant in (
             "MAX_TOOL_OPERATION_PRESENTER_SESSIONS",
             "MAX_ISSUED_TOOL_OPERATION_PRESENTER_SESSIONS",

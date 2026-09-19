@@ -3,17 +3,17 @@ from __future__ import annotations
 from collections.abc import Iterable
 from pathlib import Path
 
-from branespace.app.services.domain_records.authority import (
+from branespace.app.services.extensions.domain_records.authority import (
     DomainRecordAuthorityUnavailable,
     ResolvedDomainRecordAuthority,
     resolve_domain_record_authority,
 )
-from branespace.app.services.domain_records.catalog import (
+from branespace.app.services.extensions.domain_records.catalog import (
     ActivatedDomainRecordType,
     DomainRecordCatalogUnavailable,
     resolve_activated_domain_record_type,
 )
-from branespace.app.services.plugin_runtime.mounted.mount import MountedPluginRuntime
+from branespace.app.services.extensions.runtime.mounted.mount import MountedPluginRuntime
 
 from .catalog import (
     RelevanceSourceCatalogUnavailable,

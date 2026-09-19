@@ -10,11 +10,11 @@ from fastapi.testclient import TestClient
 from branespace.app.server.features.governance.capabilities.composition import (
     AppCapabilityInvocationCommand,
 )
-from branespace.app.services.capabilities.invocation_preflights import (
+from branespace.app.services.extensions.runtime import PluginRuntimeLoadingResult
+from branespace.app.services.governance.capabilities.invocation_preflights import (
     LOCAL_HTTP_MODEL_INFERENCE_UNSUPPORTED_REASON,
 )
-from branespace.app.services.permissions.commands import grant_permission
-from branespace.app.services.plugin_runtime import PluginRuntimeLoadingResult
+from branespace.app.services.governance.permissions.commands import grant_permission
 from branespace.data_layer.sqlite.database.manager import database_path
 from branespace.kernel.domain.governance.command_idempotency import (
     MAX_IDEMPOTENCY_KEY_LENGTH,

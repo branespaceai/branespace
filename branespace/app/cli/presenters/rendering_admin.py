@@ -8,7 +8,21 @@ from branespace.app.cli.presenters.rendering_values import (
     record_word,
     yes_no,
 )
-from branespace.app.services.connections import (
+from branespace.app.services.extensions.management.lifecycle import (
+    PluginActivationCommandResult,
+    PluginLifecycleChangeResult,
+    PluginListEntry,
+    PluginPreflightEntry,
+    PluginPreflightResult,
+)
+from branespace.app.services.extensions.management.settings import (
+    PluginSettingsListResult,
+    PluginSettingsSnapshotResult,
+)
+from branespace.app.services.extensions.management.settings_schemas import (
+    PluginSettingsSchemaCatalogResult,
+)
+from branespace.app.services.governance.connections import (
     ConnectionCommandResult,
     ConnectionDefaultResult,
     ConnectionInspectResult,
@@ -16,21 +30,7 @@ from branespace.app.services.connections import (
     ConnectionOnboardingResult,
     ConnectionRecordResult,
 )
-from branespace.app.services.plugin_management.lifecycle import (
-    PluginActivationCommandResult,
-    PluginLifecycleChangeResult,
-    PluginListEntry,
-    PluginPreflightEntry,
-    PluginPreflightResult,
-)
-from branespace.app.services.plugin_management.settings import (
-    PluginSettingsListResult,
-    PluginSettingsSnapshotResult,
-)
-from branespace.app.services.plugin_management.settings_schemas import (
-    PluginSettingsSchemaCatalogResult,
-)
-from branespace.app.services.secrets import SecretCommandResult
+from branespace.app.services.governance.secrets import SecretCommandResult
 from branespace.kernel.domain.substrate.json_values import to_json_compatible
 
 

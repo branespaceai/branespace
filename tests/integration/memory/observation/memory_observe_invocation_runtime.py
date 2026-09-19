@@ -6,6 +6,12 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from uuid import uuid4
 
+from branespace.app.services.extensions.runtime import (
+    ActivatedPluginManifestDigest,
+    MountedPluginRuntime,
+    load_plugin_runtime_providers,
+    mount_plugin_runtime,
+)
 from branespace.app.services.memory.operation_authority.authority_commands import (
     grant_memory_observe_authority,
 )
@@ -39,12 +45,6 @@ from branespace.app.services.models.embedding.authority_commands import (
 )
 from branespace.app.services.models.embedding.bindings import (
     resolve_model_embedding_operation_binding,
-)
-from branespace.app.services.plugin_runtime import (
-    ActivatedPluginManifestDigest,
-    MountedPluginRuntime,
-    load_plugin_runtime_providers,
-    mount_plugin_runtime,
 )
 from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
 from branespace.kernel.domain.memory.memory_operations import (

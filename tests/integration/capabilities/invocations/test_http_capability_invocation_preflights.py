@@ -12,7 +12,7 @@ from fastapi.testclient import TestClient  # noqa: F401
 from branespace.app.server.features.governance.capabilities.composition import (
     AppCapabilityInvocationPreflightReader,
 )
-from branespace.app.services.permissions.commands import grant_permission
+from branespace.app.services.governance.permissions.commands import grant_permission
 from branespace.data_layer.sqlite.database.manager import (
     connect_database,
     database_path,

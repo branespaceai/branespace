@@ -8,19 +8,19 @@ import sys
 
 from branespace.app.cli.commands.common.administration import plugin_source_roots_from_args
 from branespace.app.server.application.main import DEFAULT_SERVER_PORT
-from branespace.app.services.authorizations.registration.clients import (
+from branespace.app.services.extensions.runtime import load_and_mount_plugin_runtime
+from branespace.app.services.governance.authorizations.registration.clients import (
     ClientRegistrationDeclined,
     ClientRegistrationOutcomeUnknown,
     OAuthClientRegistrationCommands,
     inspect_oauth_client_registration,
 )
-from branespace.app.services.authorizations.registration.selections import (
+from branespace.app.services.governance.authorizations.registration.selections import (
     ClientSelectionDeclined,
     ClientSelectionOutcomeUnknown,
     OAuthClientRegistrationSelectionCommands,
     inspect_oauth_registration_selection,
 )
-from branespace.app.services.plugin_runtime import load_and_mount_plugin_runtime
 from branespace.bootstrap.home.paths import resolve_home
 from branespace.kernel.domain.substrate.json_values import to_json_compatible
 from branespace.plugin_api.contracts.connection_authorization_oauth_v1 import (

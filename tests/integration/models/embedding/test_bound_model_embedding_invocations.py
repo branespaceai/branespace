@@ -7,6 +7,11 @@ from contextlib import closing
 from pathlib import Path
 from unittest.mock import Mock, patch
 
+from branespace.app.services.extensions.management.lifecycle.commands import (
+    disable_plugin,
+    enable_plugin,
+)
+from branespace.app.services.extensions.runtime import load_plugin_runtime_providers
 from branespace.app.services.models.embedding import bound_invocations
 from branespace.app.services.models.embedding.bindings import (
     resolve_model_embedding_operation_binding,
@@ -22,11 +27,6 @@ from branespace.app.services.models.embedding.bound_invocations import (
     _invoke_presealed_model_embedding,
     _PresealedModelEmbeddingChild,
 )
-from branespace.app.services.plugin_management.lifecycle.commands import (
-    disable_plugin,
-    enable_plugin,
-)
-from branespace.app.services.plugin_runtime import load_plugin_runtime_providers
 from branespace.data_layer.sqlite.database.manager import connect_database, database_path
 from branespace.kernel.domain.agents.runs.capability_invocation_traces import (
     CAPABILITY_INVOCATION_TRACED_EVENT_TYPE,

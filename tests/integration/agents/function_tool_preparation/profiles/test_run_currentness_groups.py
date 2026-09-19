@@ -12,35 +12,35 @@ from unittest.mock import Mock, PropertyMock, patch
 from uuid import uuid4
 
 from branespace.app.runtime.agent_worker.session import launch_agent_run_sequential_worker
-from branespace.app.services.agent_runs.function_tools.execution import (
+from branespace.app.services.agents.runs.function_tools.execution import (
     currentness as currentness_module,
 )
-from branespace.app.services.agent_runs.function_tools.execution.currentness import (
+from branespace.app.services.agents.runs.function_tools.execution.currentness import (
     FunctionToolRunCurrentness,
     FunctionToolSessionUnavailable,
 )
-from branespace.app.services.agent_runs.function_tools.preparation.owner import (
+from branespace.app.services.agents.runs.function_tools.preparation.owner import (
     prepare_function_tool_cli_initial_run,
 )
-from branespace.app.services.agent_runs.sequential.execution.currentness.computer import (
+from branespace.app.services.agents.runs.sequential.execution.currentness.computer import (
     _mint_sequential_computer_currentness_from_prepared_resource,
 )
-from branespace.app.services.agent_tools.authority.admission import (
+from branespace.app.services.agents.tools.authority.admission import (
     FunctionToolAdmissionError,
     FunctionToolLeafScope,
     FunctionToolRunAdmission,
 )
-from branespace.app.services.agent_tools.authority.execution_facts import (
+from branespace.app.services.agents.tools.authority.execution_facts import (
     FunctionToolExecutionFacts,
     require_function_tool_execution_facts,
 )
-from branespace.app.services.agent_tools.authority.leaf import (
+from branespace.app.services.agents.tools.authority.leaf import (
     prepared_function_tool_leaves,
 )
-from branespace.app.services.agent_tools.preparation.profile import (
+from branespace.app.services.agents.tools.preparation.profile import (
     prepare_function_tool_profile,
 )
-from branespace.app.services.connections.catalog.bindings import (
+from branespace.app.services.governance.connections.catalog.bindings import (
     PreparedRemoteFunctionTool,
     RemoteFunctionToolUnavailable,
 )
@@ -74,7 +74,7 @@ class FunctionToolRunCurrentnessGroupingTests(unittest.TestCase):
         owner = prepare_function_tool_cli_initial_run(f.f.prepared)
         self.addCleanup(owner.close)
         with patch(
-            "branespace.app.services.agent_runs.function_tools.preparation.owner."
+            "branespace.app.services.agents.runs.function_tools.preparation.owner."
             "LocalSequentialRunInitialChallengePresenter.present",
             return_value=True,
         ):

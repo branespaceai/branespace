@@ -19,21 +19,21 @@ from unittest.mock import patch
 from branespace.app.runtime.plugins.artifact_filesystem import PluginRuntimeArtifactError
 from branespace.app.runtime.plugins.artifacts import verify_plugin_runtime_artifact_stage
 from branespace.app.runtime.plugins.sources import discover_source_plugins
-from branespace.app.services.models.embedding import binding_evidence, bindings
-from branespace.app.services.models.embedding.bound_invocations import _PresealedModelEmbeddingChild
-from branespace.app.services.plugin_management.lifecycle.commands import (
+from branespace.app.services.extensions.management.lifecycle.commands import (
     activate_plugin,
     disable_plugin,
     enable_plugin,
 )
-from branespace.app.services.plugin_runtime import mount_plugin_runtime
-from branespace.app.services.plugin_runtime.mounted.mounted_currentness import (
+from branespace.app.services.extensions.runtime import mount_plugin_runtime
+from branespace.app.services.extensions.runtime.mounted.mounted_currentness import (
     _capture_published_runtime_participant,
     _require_mounted_runtime_current,
 )
-from branespace.app.services.plugin_runtime.mounted.publication_metadata import (
+from branespace.app.services.extensions.runtime.mounted.publication_metadata import (
     RuntimePublicationMetadata,
 )
+from branespace.app.services.models.embedding import binding_evidence, bindings
+from branespace.app.services.models.embedding.bound_invocations import _PresealedModelEmbeddingChild
 from branespace.data_layer.sqlite.database.manager import (
     connect_existing_database,
     connect_readonly_database,

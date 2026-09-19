@@ -8,18 +8,18 @@ from typing import Any
 
 import branespace.app.services.memory.operation_coordination.plans.currentness as plans_currentness_1
 import branespace.app.services.memory.operation_coordination.plans.runtime_evidence as plans_runtime_evidence_2
-from branespace.app.services.memory.provider_databases.queries import (
-    _prepare_memory_provider_database,
-)
-from branespace.app.services.plugin_management.lifecycle.commands import (
+from branespace.app.services.extensions.management.lifecycle.commands import (
     activate_plugin,
     enable_plugin,
     install_plugin,
 )
-from branespace.app.services.plugin_runtime import (
+from branespace.app.services.extensions.runtime import (
     ProviderContractSidecarResult,
     load_and_mount_plugin_runtime,
     mount_plugin_runtime,
+)
+from branespace.app.services.memory.provider_databases.queries import (
+    _prepare_memory_provider_database,
 )
 from branespace.bootstrap.home.paths import ensure_home
 from branespace.data_layer.sqlite.database.manager import (

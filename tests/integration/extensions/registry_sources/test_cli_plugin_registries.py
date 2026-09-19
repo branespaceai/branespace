@@ -5,10 +5,10 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from branespace.app.services.plugin_registry_sources import (
+from branespace.app.services.extensions.registry_sources import (
     PluginRegistrySourceCommandOutcomeUnknown,
 )
-from branespace.app.services.plugin_registry_sources.dtos import (
+from branespace.app.services.extensions.registry_sources.dtos import (
     PLUGIN_REGISTRY_ACQUISITION_UNAVAILABLE_REASON,
     PluginRegistryCatalogItemResult,
     PluginRegistryCatalogPageResult,
@@ -40,7 +40,7 @@ class PluginRegistryCliTests(LocalCliTestCase):
             app_home = ensure_home(Path(tmpdir) / ".branespace")
             initialize_database(app_home)
             with patch(
-                "branespace.app.services.plugin_registry_sources.queries."
+                "branespace.app.services.extensions.registry_sources.queries."
                 "UrllibRegistryReadTransport.get"
             ) as network_get:
                 code, stdout, stderr = self.run_cli(
@@ -92,7 +92,7 @@ class PluginRegistryCliTests(LocalCliTestCase):
                 return_value=redacted_source,
             ) as get_source,
             patch(
-                "branespace.app.services.plugin_registry_sources.queries."
+                "branespace.app.services.extensions.registry_sources.queries."
                 "UrllibRegistryReadTransport.get"
             ) as network_get,
         ):

@@ -6,23 +6,23 @@ import sys
 
 from branespace.app.cli.commands.common.administration import plugin_source_roots_from_args
 from branespace.app.server.application.main import DEFAULT_SERVER_PORT
-from branespace.app.services.authorizations.ceremony.discovery import (
+from branespace.app.services.extensions.runtime import load_and_mount_plugin_runtime
+from branespace.app.services.governance.authorizations.ceremony.discovery import (
     OAuthDiscoveryDeclined,
     OAuthDiscoveryOutcomeUnknown,
 )
-from branespace.app.services.authorizations.lifecycle.commands import (
+from branespace.app.services.governance.authorizations.lifecycle.commands import (
     connect_from_controlling_terminal,
     inspect_oauth_operation,
     operation_status,
 )
-from branespace.app.services.authorizations.lifecycle.disconnect import (
+from branespace.app.services.governance.authorizations.lifecycle.disconnect import (
     disconnect_oauth_authorization,
 )
-from branespace.app.services.authorizations.lifecycle.reconciliation import (
+from branespace.app.services.governance.authorizations.lifecycle.reconciliation import (
     reconcile_oauth_operation,
     reconcile_stopped_tool_credential_use,
 )
-from branespace.app.services.plugin_runtime import load_and_mount_plugin_runtime
 from branespace.bootstrap.home.paths import resolve_home
 
 

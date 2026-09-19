@@ -5,16 +5,16 @@ from contextlib import closing
 from pathlib import Path
 from typing import Any
 
-from branespace.app.services.agent_runs.core import (
+from branespace.app.services.agents.runs.core import (
     grant_agent_run_authority,
     invoke_agent_run,
 )
-from branespace.app.services.models.inference import grant_model_inference_authority
-from branespace.app.services.plugin_management.lifecycle.commands import (
+from branespace.app.services.extensions.management.lifecycle.commands import (
     activate_plugin,
     enable_plugin,
     install_plugin,
 )
+from branespace.app.services.models.inference import grant_model_inference_authority
 from branespace.bootstrap.home.paths import ensure_home
 from branespace.data_layer.sqlite.database.manager import (
     connect_database,

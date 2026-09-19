@@ -2,6 +2,10 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 
+from branespace.app.services.extensions.runtime import (
+    ActivatedPluginManifestDigest,
+    ProviderContractSidecarResult,
+)
 from branespace.app.services.memory.operation_contracts.bindings import (
     MemoryDependencyProfile,
     MemoryQueryEmbeddingDependency,
@@ -16,10 +20,6 @@ from branespace.app.services.memory.operation_contracts.dtos import (
 )
 from branespace.app.services.models.embedding.bindings import (
     ModelEmbeddingOperationBindingContext,
-)
-from branespace.app.services.plugin_runtime import (
-    ActivatedPluginManifestDigest,
-    ProviderContractSidecarResult,
 )
 from branespace.kernel.domain.governance.permissions import RiskClass
 from branespace.kernel.domain.memory.memory_operations import (

@@ -33,7 +33,7 @@ ADR_075_PROVIDER_RUNTIME_FORBIDDEN_PREFIXES = (
     "importlib",
     "runpy",
     "subprocess",
-    "branespace.app.services.plugin_runtime",
+    "branespace.app.services.extensions.runtime",
     "branespace.app.runtime.plugin_loader",
 )
 
@@ -45,7 +45,7 @@ ADR_074_PROVIDER_SDK_FORBIDDEN_PREFIXES = tuple(
         "importlib",
         "runpy",
         "subprocess",
-        "branespace.app.services.plugin_runtime",
+        "branespace.app.services.extensions.runtime",
         "branespace.app.runtime.plugin_loader",
     }
 )
@@ -293,7 +293,7 @@ def shell_authority_handoff_route_offenders(
         "branespace.data_layer",
         "branespace.kernel.ports",
         "branespace.kernel.services",
-        "branespace.app.services.plugin_runtime",
+        "branespace.app.services.extensions.runtime",
         "plugins",
     )
     forbidden_symbols = (
@@ -354,7 +354,9 @@ def shell_authority_handoff_service_offenders(
         "pathlib",
         "os",
     )
-    allowed_import_roots = ("branespace.app.services.local_access.shell_authority_handoff",)
+    allowed_import_roots = (
+        "branespace.app.services.governance.local_access.shell_authority_handoff",
+    )
     forbidden_symbols = (
         "database_path",
         "connect_database",
@@ -448,8 +450,8 @@ def trace_storage_and_mutation_import_offenders(
     }
     forbidden_import_roots = (
         "branespace.app.server",
-        "branespace.app.services.permissions.commands",
-        "branespace.app.services.plugin_management.lifecycle.commands",
+        "branespace.app.services.governance.permissions.commands",
+        "branespace.app.services.extensions.management.lifecycle.commands",
         "branespace.kernel.ports.substrate.events",
         "branespace.kernel.ports.governance.permissions",
         "branespace.kernel.services.events",
@@ -559,8 +561,8 @@ def invocation_storage_and_mutation_import_offenders(
     }
     forbidden_import_roots = (
         "branespace.app.server",
-        "branespace.app.services.permissions.commands",
-        "branespace.app.services.plugin_management.lifecycle.commands",
+        "branespace.app.services.governance.permissions.commands",
+        "branespace.app.services.extensions.management.lifecycle.commands",
         "branespace.kernel.ports.substrate.events",
         "branespace.kernel.ports.governance.permissions",
         "branespace.kernel.services.events",

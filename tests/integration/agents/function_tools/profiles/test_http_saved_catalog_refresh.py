@@ -12,7 +12,7 @@ from fastapi.testclient import TestClient
 from branespace.app.server.features.agents.sequential_agent_run_composition_presets.function_tools import (
     AppFunctionToolPresetEndpoint,
 )
-from branespace.app.services.agent_sessions.runtime.function_tool_preparation import (
+from branespace.app.services.agents.sessions.runtime.function_tool_preparation import (
     FunctionToolRunRolesUnavailable,
     prepare_function_tool_web_roles,
 )

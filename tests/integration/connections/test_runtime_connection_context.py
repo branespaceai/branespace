@@ -7,19 +7,21 @@ from pathlib import Path
 from threading import Event, Thread
 from types import MappingProxyType
 
-from branespace.app.services.connections import (
+from branespace.app.services.governance.connection_context import (
+    ProviderInvocationContext,
+    RuntimeConnection,
+    RuntimeConnectionResolutionError,
+)
+from branespace.app.services.governance.connection_context import (
+    queries as runtime_connection_queries,
+)
+from branespace.app.services.governance.connections import (
     ConnectionQueryError,
     create_connection,
     delete_connection,
     disable_connection,
     set_global_default_connection,
 )
-from branespace.app.services.runtime_connection_context import (
-    ProviderInvocationContext,
-    RuntimeConnection,
-    RuntimeConnectionResolutionError,
-)
-from branespace.app.services.runtime_connection_context import queries as runtime_connection_queries
 from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
 from branespace.kernel.domain.substrate.secrets import (
     SecretRef,

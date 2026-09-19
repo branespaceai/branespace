@@ -8,12 +8,12 @@ from types import SimpleNamespace
 from typing import Any
 from unittest.mock import MagicMock, patch
 
-from branespace.app.services.plugin_management.settings import (
+from branespace.app.services.extensions.management.settings import (
     PluginSettingsCommandValidationError,
     PluginSettingsRevisionConflictError,
     replace_plugin_settings,
 )
-from branespace.app.services.plugin_management.settings.domain_record_authority_transition import (
+from branespace.app.services.extensions.management.settings.domain_record_authority_transition import (
     DomainRecordAuthoritySettingsTransitionAdmission,
     DomainRecordAuthoritySettingsTransitionValidationError,
     require_domain_record_authority_settings_transition_admitted,
@@ -175,44 +175,44 @@ class GenericPluginSettingsAuthorityFenceTests(unittest.TestCase):
             service.replace.return_value = replacement_snapshot
             current = (
                 patch(
-                    "branespace.app.services.plugin_management.settings.commands."
+                    "branespace.app.services.extensions.management.settings.commands."
                     "_require_expected_revision_current",
                     side_effect=revision_error,
                 )
                 if revision_error is not None
                 else patch(
-                    "branespace.app.services.plugin_management.settings.commands."
+                    "branespace.app.services.extensions.management.settings.commands."
                     "_require_expected_revision_current",
                     return_value=current_snapshot,
                 )
             )
             with (
                 patch(
-                    "branespace.app.services.plugin_management.settings.commands.resolve_home",
+                    "branespace.app.services.extensions.management.settings.commands.resolve_home",
                     return_value=Path(directory),
                 ),
                 patch(
-                    "branespace.app.services.plugin_management.settings.commands.database_path",
+                    "branespace.app.services.extensions.management.settings.commands.database_path",
                     return_value=database,
                 ),
                 current,
                 patch(
-                    "branespace.app.services.plugin_management.settings.commands."
+                    "branespace.app.services.extensions.management.settings.commands."
                     "resolve_activated_plugin_settings_schema",
                     return_value=schema_artifact,
                 ),
                 patch(
-                    "branespace.app.services.plugin_management.settings.commands."
+                    "branespace.app.services.extensions.management.settings.commands."
                     "_exact_source_manifest_for_settings_artifact",
                     return_value=manifest,
                 ),
                 patch(
-                    "branespace.app.services.plugin_management.settings.commands."
+                    "branespace.app.services.extensions.management.settings.commands."
                     "connect_existing_database",
                     return_value=connection,
                 ),
                 patch(
-                    "branespace.app.services.plugin_management.settings.commands."
+                    "branespace.app.services.extensions.management.settings.commands."
                     "PluginSettingsService",
                     return_value=service,
                 ),

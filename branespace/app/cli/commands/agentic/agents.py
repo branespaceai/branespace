@@ -5,7 +5,7 @@ import sys
 from collections.abc import Callable
 from typing import Any
 
-import branespace.app.services.agent_runs.memory_aware as memory_agent_runs
+import branespace.app.services.agents.runs.memory_aware as memory_agent_runs
 from branespace.app.cli.commands.agentic import (
     model_embedding_presets,
     model_provider_catalog,
@@ -30,7 +30,7 @@ from branespace.app.cli.sequential import (
     sequential_agent_run_presets,
     sequential_agent_runs,
 )
-from branespace.app.services.agent_run_composition_presets import (
+from branespace.app.services.agents.composition_presets import (
     AgentRunCompositionPresetCommandError,
     AgentRunCompositionPresetQueryError,
     clear_default_agent_run_composition_preset,
@@ -41,20 +41,20 @@ from branespace.app.services.agent_run_composition_presets import (
     replace_agent_run_composition_preset,
     set_default_agent_run_composition_preset,
 )
-from branespace.app.services.agent_runs.core import (
+from branespace.app.services.agents.runs.core import (
     grant_agent_run_authority,
     invoke_agent_run,
     invoke_agent_run_from_local_operator,
     revoke_agent_run_authority,
 )
-from branespace.app.services.agent_runs.memory_aware import (
+from branespace.app.services.agents.runs.memory_aware import (
     grant_memory_aware_agent_run_observe_authority_in_foreground,
     grant_memory_aware_agent_run_recall_authority_in_foreground,
     invoke_memory_aware_agent_run_in_foreground_from_local_operator,
     revoke_memory_aware_agent_run_observe_authority_in_foreground,
     revoke_memory_aware_agent_run_recall_authority_in_foreground,
 )
-from branespace.app.services.capabilities.invocation_traces import TRACE_FAILED_STATE
+from branespace.app.services.governance.capabilities.invocation_traces import TRACE_FAILED_STATE
 from branespace.app.services.models.embedding import (
     grant_model_embedding_authority,
     revoke_model_embedding_authority,

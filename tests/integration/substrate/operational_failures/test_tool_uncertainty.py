@@ -6,10 +6,10 @@ from dataclasses import replace
 from unittest.mock import patch
 from uuid import uuid4
 
-from branespace.app.services.agent_tools.execution.local import (
+from branespace.app.services.agents.tools.execution.local import (
     ToolInvocationOutcomeUnknown,
 )
-from branespace.app.services.connections.execution.tools import (
+from branespace.app.services.governance.connections.execution.tools import (
     RemoteToolSettlementUnavailable,
 )
 from branespace.app.services.operational_failures.commands import service_for_connection

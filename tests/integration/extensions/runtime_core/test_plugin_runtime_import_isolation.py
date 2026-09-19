@@ -27,7 +27,7 @@ from tests.support.extensions.runtime_loading import (
 
 class PluginRuntimeLoadingTests(unittest.TestCase):
     def test_runtime_loading_isolates_dotted_module_cache_per_plugin_directory(self) -> None:
-        from branespace.app.services.plugin_runtime import (
+        from branespace.app.services.extensions.runtime import (
             PluginRuntimeLoadState,
             load_plugin_runtime_providers,
         )
@@ -126,7 +126,7 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
     def test_package_runtime_entrypoint_supports_plugin_local_lazy_import(
         self,
     ) -> None:
-        from branespace.app.services.plugin_runtime import (
+        from branespace.app.services.extensions.runtime import (
             PluginRuntimeLoadState,
             load_plugin_runtime_providers,
         )
@@ -190,7 +190,7 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
         self.assertEqual(result.plugin_results[0].provider_ids, ("fixture.lazy.chat",))
 
     def test_runtime_loading_restores_sys_path_after_runtime_mutation(self) -> None:
-        from branespace.app.services.plugin_runtime import (
+        from branespace.app.services.extensions.runtime import (
             PluginRuntimeLoadState,
             load_plugin_runtime_providers,
         )
@@ -260,7 +260,7 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
     def test_runtime_loading_isolates_lazy_helper_imports_per_plugin_directory(
         self,
     ) -> None:
-        from branespace.app.services.plugin_runtime import (
+        from branespace.app.services.extensions.runtime import (
             PluginRuntimeLoadState,
             load_plugin_runtime_providers,
         )
@@ -379,7 +379,7 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
     def test_runtime_loading_duplicate_provider_ids_fail_only_involved_plugins(
         self,
     ) -> None:
-        from branespace.app.services.plugin_runtime import (
+        from branespace.app.services.extensions.runtime import (
             PluginRuntimeLoadState,
             load_plugin_runtime_providers,
         )
@@ -468,7 +468,7 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
     def test_runtime_loading_same_plugin_duplicate_provider_ids_fail_that_plugin_only(
         self,
     ) -> None:
-        from branespace.app.services.plugin_runtime import (
+        from branespace.app.services.extensions.runtime import (
             PluginRuntimeLoadState,
             load_plugin_runtime_providers,
         )
@@ -558,7 +558,7 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
     def test_runtime_loading_provider_id_collision_fails_only_descriptor_owner(
         self,
     ) -> None:
-        from branespace.app.services.plugin_runtime import (
+        from branespace.app.services.extensions.runtime import (
             PluginRuntimeLoadState,
             load_plugin_runtime_providers,
         )
@@ -654,7 +654,7 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
     def test_runtime_loading_rejects_non_plugin_local_entrypoint_without_importing(
         self,
     ) -> None:
-        from branespace.app.services.plugin_runtime import (
+        from branespace.app.services.extensions.runtime import (
             PluginRuntimeLoadState,
             load_plugin_runtime_providers,
         )
@@ -722,7 +722,7 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
     def test_runtime_loading_rejects_namespace_package_entrypoint_escape(
         self,
     ) -> None:
-        from branespace.app.services.plugin_runtime import (
+        from branespace.app.services.extensions.runtime import (
             PluginRuntimeLoadState,
             load_plugin_runtime_providers,
         )
@@ -810,7 +810,7 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
     def test_runtime_loading_rejects_symlinked_parent_package_init_escape(
         self,
     ) -> None:
-        from branespace.app.services.plugin_runtime import (
+        from branespace.app.services.extensions.runtime import (
             PluginRuntimeLoadState,
             load_plugin_runtime_providers,
         )
@@ -889,7 +889,7 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
         self.assertIn("plugin-local package", plugin_result.detail)
 
     def test_runtime_loading_reports_import_failure_without_active_provider(self) -> None:
-        from branespace.app.services.plugin_runtime import (
+        from branespace.app.services.extensions.runtime import (
             PluginRuntimeLoadState,
             load_plugin_runtime_providers,
         )

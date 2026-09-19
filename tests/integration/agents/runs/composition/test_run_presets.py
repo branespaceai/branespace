@@ -6,7 +6,7 @@ from contextlib import closing
 from datetime import UTC, datetime
 from pathlib import Path
 
-from branespace.app.services.agent_run_composition_presets import (
+from branespace.app.services.agents.composition_presets import (
     AgentRunCompositionPresetCommandError,
     create_agent_run_composition_preset,
     delete_agent_run_composition_preset,

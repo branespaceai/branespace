@@ -17,11 +17,18 @@ from branespace.app.server.features.agents.agent_sessions import (
     AgentSessionWorker,
     AppAgentSessionEndpoint,
 )
-from branespace.app.services.agent_run_composition_presets import (
+from branespace.app.services.agents.composition_presets import (
     create_agent_run_composition_preset,
     replace_agent_run_composition_preset,
 )
-from branespace.app.services.agent_sessions import (
+from branespace.app.services.agents.conversations.contracts.identities import (
+    CORE_MESSAGE_HAS_CONTENT_OBJECT_RELATION_TYPE,
+    CORE_MESSAGE_USED_AS_MODEL_INVOCATION_INPUT_RELATION_TYPE,
+)
+from branespace.app.services.agents.sequential_presets import (
+    create_sequential_agent_run_composition_preset_v5,
+)
+from branespace.app.services.agents.sessions import (
     AgentSessionBusy,
     AgentSessionConflict,
     AgentSessionNotFound,
@@ -29,23 +36,16 @@ from branespace.app.services.agent_sessions import (
     AgentSessionService,
     AgentSessionUnavailable,
 )
-from branespace.app.services.agent_sessions.context.operation_workspace import (
+from branespace.app.services.agents.sessions.context.operation_workspace import (
     AgentSessionOperationWorkspace,
 )
-from branespace.app.services.agent_sessions.runtime.sequential_runtime import (
+from branespace.app.services.agents.sessions.runtime.sequential_runtime import (
     AgentSessionSequentialRunResult,
 )
 from branespace.app.services.artifacts import import_artifact
 from branespace.app.services.artifacts.publication import (
     CORE_ARTIFACT_HAS_CONTENT_OBJECT_RELATION_TYPE,
     CORE_ARTIFACT_HAS_VERSION_RELATION_TYPE,
-)
-from branespace.app.services.conversations.contracts.identities import (
-    CORE_MESSAGE_HAS_CONTENT_OBJECT_RELATION_TYPE,
-    CORE_MESSAGE_USED_AS_MODEL_INVOCATION_INPUT_RELATION_TYPE,
-)
-from branespace.app.services.sequential_agent_run_composition_presets import (
-    create_sequential_agent_run_composition_preset_v5,
 )
 from branespace.bootstrap.adapters.object_store.local.store import LocalObjectStore
 from branespace.bootstrap.home.paths import ensure_home
@@ -255,7 +255,7 @@ class DurableAgentSessionServiceTests(unittest.TestCase):
                 )
 
                 with patch(
-                    "branespace.app.services.agent_sessions.lifecycle.completion."
+                    "branespace.app.services.agents.sessions.lifecycle.completion."
                     "_require_proven_sequential_completion"
                 ) as proof:
                     completed = service.complete_sequential_turn(
@@ -363,11 +363,11 @@ class DurableAgentSessionServiceTests(unittest.TestCase):
 
                 with (
                     patch(
-                        "branespace.app.services.agent_sessions.lifecycle.completion."
+                        "branespace.app.services.agents.sessions.lifecycle.completion."
                         "_require_proven_sequential_completion"
                     ),
                     patch(
-                        "branespace.app.services.agent_sessions.lifecycle.completion."
+                        "branespace.app.services.agents.sessions.lifecycle.completion."
                         "SQLiteUnitOfWork.transaction",
                         side_effect=error_type("injected transaction uncertainty"),
                     ),
@@ -904,7 +904,7 @@ class DurableAgentSessionServiceTests(unittest.TestCase):
                 plugin_source_roots=(CORE_PLUGIN_SOURCE_ROOT,),
             )
             with patch(
-                "branespace.app.services.agent_sessions.lifecycle.commands.inspect_database",
+                "branespace.app.services.agents.sessions.lifecycle.commands.inspect_database",
                 wraps=inspect_database,
             ) as inspect:
                 service.list_sessions()
@@ -921,7 +921,7 @@ class DurableAgentSessionServiceTests(unittest.TestCase):
                 idempotency_key="artifact-create",
             )
             with patch(
-                "branespace.app.services.agent_sessions.lifecycle.submission."
+                "branespace.app.services.agents.sessions.lifecycle.submission."
                 "AGENT_SESSION_CONVERSATION_HISTORY_EXECUTION_PROFILE",
                 AGENT_RUN_SINGLE_MOVE_CONVERSATION_ARTIFACTS_MODEL_ONLY_EXECUTION_PROFILE,
             ):
@@ -949,7 +949,7 @@ class DurableAgentSessionServiceTests(unittest.TestCase):
                 authority_revalidator=lambda _permissions: None,
             )
             with patch(
-                "branespace.app.services.agent_runs.core.bindings."
+                "branespace.app.services.agents.runs.core.bindings."
                 "AGENT_RUN_LIVE_SINGLE_MOVE_EXECUTION_PROFILES",
                 AGENT_RUN_SUPPORTED_SINGLE_MOVE_EXECUTION_PROFILES,
             ):
@@ -1662,7 +1662,7 @@ class DurableAgentSessionServiceTests(unittest.TestCase):
                 idempotency_key="legacy-history-create",
             )
             with patch(
-                "branespace.app.services.agent_sessions.lifecycle.submission."
+                "branespace.app.services.agents.sessions.lifecycle.submission."
                 "AGENT_SESSION_CONVERSATION_HISTORY_EXECUTION_PROFILE",
                 AGENT_SESSION_EXECUTION_PROFILE,
             ):

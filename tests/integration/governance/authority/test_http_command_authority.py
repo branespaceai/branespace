@@ -5,7 +5,7 @@ import unittest
 from unittest.mock import patch
 
 from branespace.app.server.application.main import create_server_app
-from branespace.app.services.local_access.http_command_authority import (
+from branespace.app.services.governance.local_access.http_command_authority import (
     LocalHttpCommandAuthorityVerifier,
     bearer_token_from_authorization_header,
     generate_local_http_command_authority_token,
@@ -106,7 +106,7 @@ class LocalHttpCommandAuthorityTests(unittest.TestCase):
         )
 
         with patch(
-            "branespace.app.services.local_access.http_command_authority.service.hmac.compare_digest",
+            "branespace.app.services.governance.local_access.http_command_authority.service.hmac.compare_digest",
             wraps=hmac.compare_digest,
         ) as compare_digest:
             raw_collision = verifier.idempotency_key_collides_with_authority(
@@ -132,7 +132,7 @@ class LocalHttpCommandAuthorityTests(unittest.TestCase):
         )
 
         with patch(
-            "branespace.app.services.local_access.http_command_authority.service.hmac.compare_digest",
+            "branespace.app.services.governance.local_access.http_command_authority.service.hmac.compare_digest",
             wraps=hmac.compare_digest,
         ) as compare_digest:
             collision = verifier.idempotency_key_collides_with_authority(

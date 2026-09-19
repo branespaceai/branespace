@@ -17,13 +17,13 @@ from branespace.app.runtime.plugins.artifacts import PluginRuntimeArtifactSnapsh
 from branespace.app.runtime.plugins.snapshot_imports import (
     RuntimeArtifactImportProvenance,
 )
-from branespace.app.services.plugin_runtime.facets.computer_facets import (
+from branespace.app.services.extensions.runtime.facets.computer_facets import (
     ComputerProviderRuntimeFacet,
     ComputerProviderRuntimeFacetValidationError,
     ComputerResourceResolverReference,
     materialize_computer_provider_runtime_facets,
 )
-from branespace.app.services.plugin_runtime.loading import (
+from branespace.app.services.extensions.runtime.loading import (
     commands,
     contribution_materialization,
     contribution_publication,
@@ -32,7 +32,7 @@ from branespace.app.services.plugin_runtime.loading import (
     registration,
     runtime_loading,
 )
-from branespace.app.services.plugin_runtime.loading.dtos import (
+from branespace.app.services.extensions.runtime.loading.dtos import (
     PluginRuntimeLoadResult,
     PluginRuntimeLoadState,
     ProviderContractSidecarResult,

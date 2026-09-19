@@ -4,19 +4,19 @@ import json
 from collections.abc import Sequence
 
 from branespace.app.cli.presenters.rendering_values import format_cli_value, yes_no
-from branespace.app.services.agent_run_composition_presets import (
+from branespace.app.services.agents.composition_presets import (
     AgentRunCompositionPresetDefaultMutationResult,
     AgentRunCompositionPresetDefaultResult,
     AgentRunCompositionPresetListResult,
     AgentRunCompositionPresetMutationResult,
     AgentRunCompositionPresetResult,
 )
-from branespace.app.services.agent_runs.core import (
+from branespace.app.services.agents.runs.core import (
     AgentRunAuthorityCommandResult,
     AgentRunInspectionResult,
     AgentRunInvocationResult,
 )
-from branespace.app.services.agent_runs.memory_aware import (
+from branespace.app.services.agents.runs.memory_aware import (
     MemoryAwareAgentRunInvocationResult,
 )
 from branespace.app.services.memory.operation_authority.authority_commands import (
@@ -26,14 +26,14 @@ from branespace.app.services.memory.operation_authority.authority_commands impor
 from branespace.app.services.memory.operation_contracts.dtos import (
     MemoryOperationAuthorityCommandResult,
 )
-from branespace.app.services.model_embedding_target_presets import (
+from branespace.app.services.models.embedding import ModelEmbeddingAuthorityCommandResult
+from branespace.app.services.models.embedding_presets import (
     ModelEmbeddingTargetPresetDefaultMutationResult,
     ModelEmbeddingTargetPresetDefaultResult,
     ModelEmbeddingTargetPresetListResult,
     ModelEmbeddingTargetPresetMutationResult,
     ModelEmbeddingTargetPresetResult,
 )
-from branespace.app.services.models.embedding import ModelEmbeddingAuthorityCommandResult
 from branespace.app.services.models.inference import (
     LocalModelInferenceInvocationResult,
     ModelInferenceAuthorityCommandResult,

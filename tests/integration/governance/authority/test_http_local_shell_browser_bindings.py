@@ -5,10 +5,10 @@ import unittest
 
 from fastapi.testclient import TestClient
 
-from branespace.app.services.local_access.browser_bindings.contracts import (
+from branespace.app.services.governance.local_access.browser_bindings.contracts import (
     BrowserBindingProtocolError,
 )
-from branespace.app.services.local_access.http_command_authority import (
+from branespace.app.services.governance.local_access.http_command_authority import (
     LocalHttpCommandAuthorityVerifier,
 )
 from branespace.kernel.domain.substrate.status import (

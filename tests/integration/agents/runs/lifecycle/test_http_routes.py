@@ -12,7 +12,7 @@ from fastapi.testclient import TestClient
 from httpx import ASGITransport, AsyncClient
 
 from branespace.app.server.features.agents.agent_runs.composition import AppAgentRunCommand
-from branespace.app.services.plugin_runtime import PluginRuntimeLoadingResult
+from branespace.app.services.extensions.runtime import PluginRuntimeLoadingResult
 from branespace.data_layer.sqlite.database.manager import connect_database, database_path
 from branespace.data_layer.sqlite.extensions.runtime.store import read_jobs
 from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore

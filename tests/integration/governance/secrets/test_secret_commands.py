@@ -10,7 +10,7 @@ from contextlib import closing
 from pathlib import Path
 from unittest.mock import patch
 
-from branespace.app.services.secrets import (
+from branespace.app.services.governance.secrets import (
     SecretCommandError,
     SecretCommandResult,
     delete_secret,
@@ -259,7 +259,8 @@ class SecretCommandTests(unittest.TestCase):
 
             with (
                 patch(
-                    "branespace.app.services.secrets.commands.SQLiteEventStore", FailingEventStore
+                    "branespace.app.services.governance.secrets.commands.SQLiteEventStore",
+                    FailingEventStore,
                 ),
                 self.assertRaises(SecretCommandError) as context,
             ):

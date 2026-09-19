@@ -216,7 +216,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             "/permission-prompts",
             "recover-system-gate",
             "PermissionRecoveryCommandError",
-            "branespace.app.services.permissions.recovery_commands",
+            "branespace.app.services.governance.permissions.recovery_commands",
             "recovery_commands",
             "permission.recovery",
             "append_recovery",
@@ -250,7 +250,9 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             if not isinstance(node, ast.ImportFrom) or node.module is None:
                 continue
             imports_by_module.setdefault(node.module, []).extend(alias.name for alias in node.names)
-        service_imports = imports_by_module.get("branespace.app.services.permissions", ())
+        service_imports = imports_by_module.get(
+            "branespace.app.services.governance.permissions", ()
+        )
         self.assertIn("PermissionRecoveryCommandResult", service_imports)
         self.assertIn("recover_system_permission_gate_prompt_from_local_http", service_imports)
         command_imports = imports_by_module.get("branespace.kernel.domain.governance.commands", ())

@@ -9,12 +9,7 @@ from typing import Any
 
 from branespace.app.runtime.plugins.declared_contract_catalog import declared_contract_catalog
 from branespace.app.runtime.plugins.sources import discover_source_plugins
-from branespace.app.services.models.provider_options import (
-    MODEL_PROVIDER_OPTION_AVAILABLE,
-    MODEL_PROVIDER_OPTIONS_SCHEMA_ID,
-    ModelProviderOption,
-)
-from branespace.app.services.plugin_runtime import (
+from branespace.app.services.extensions.runtime import (
     ActivatedPluginManifestDigest,
     ModelEmbeddingProviderAuthorityDescriptor,
     PluginRuntimeLoadingResult,
@@ -22,8 +17,13 @@ from branespace.app.services.plugin_runtime import (
     PluginRuntimeLoadState,
     ProviderContractSidecarResult,
 )
-from branespace.app.services.plugin_runtime.facets.model_embedding_artifact_facets import (
+from branespace.app.services.extensions.runtime.facets.model_embedding_artifact_facets import (
     ModelEmbeddingProviderRuntimeArtifactFacet,
+)
+from branespace.app.services.models.provider_options import (
+    MODEL_PROVIDER_OPTION_AVAILABLE,
+    MODEL_PROVIDER_OPTIONS_SCHEMA_ID,
+    ModelProviderOption,
 )
 from branespace.kernel.domain.capabilities.contract_declarations import (
     CapabilityContractPackage,

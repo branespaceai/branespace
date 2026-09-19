@@ -4,7 +4,9 @@ import json
 import unittest
 from types import SimpleNamespace
 
-from branespace.app.services.authorizations.custody.pending import validate_response_issuer
+from branespace.app.services.governance.authorizations.custody.pending import (
+    validate_response_issuer,
+)
 from branespace.plugin_api.contracts.connection_authorization_oauth_v1._authorization.ceremony_approvals import (
     ceremony_requested_scopes,
 )

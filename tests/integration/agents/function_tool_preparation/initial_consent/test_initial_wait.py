@@ -9,22 +9,22 @@ from datetime import datetime, timedelta
 from unittest.mock import patch
 from uuid import uuid4
 
-from branespace.app.services.agent_runs.function_tools.preparation import (
+from branespace.app.services.agents.runs.function_tools.preparation import (
     initial as initial_preparation,
 )
-from branespace.app.services.agent_runs.sequential.http.owner import (
+from branespace.app.services.agents.runs.sequential.http.owner import (
     initial_challenge as web_decision,
 )
-from branespace.app.services.agent_sessions.runtime import function_tool_execution as execution
-from branespace.app.services.agent_sessions.runtime import function_tool_web as web
-from branespace.app.services.agent_tools.preparation import profile as profiles
+from branespace.app.services.agents.sequential_presets.function_tool_authority import (
+    FunctionToolProfileAuthority,
+)
+from branespace.app.services.agents.sessions.runtime import function_tool_execution as execution
+from branespace.app.services.agents.sessions.runtime import function_tool_web as web
+from branespace.app.services.agents.tools.preparation import profile as profiles
 from branespace.app.services.computer_executions.custody.gates import (
     ComputerExecutionProcessGates,
 )
-from branespace.app.services.connections.catalog import bindings as remote
-from branespace.app.services.sequential_agent_run_composition_presets.function_tool_authority import (
-    FunctionToolProfileAuthority,
-)
+from branespace.app.services.governance.connections.catalog import bindings as remote
 from branespace.kernel.domain.agents.sequential.admission.sequential_run_challenges import (
     SequentialRunSupervisedChallengeState,
 )

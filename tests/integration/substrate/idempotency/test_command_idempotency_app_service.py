@@ -4,7 +4,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from branespace.app.services.local_access.command_idempotency import (
+from branespace.app.services.governance.local_access.command_idempotency import (
     CommandIdempotencyCommandError,
     complete_command_idempotency,
     fail_command_idempotency,

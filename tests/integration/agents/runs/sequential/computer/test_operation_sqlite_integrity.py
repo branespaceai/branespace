@@ -6,10 +6,10 @@ import unittest
 from dataclasses import replace as dataclass_replace
 from unittest.mock import patch
 
-from branespace.app.services.agent_runs.sequential.callbacks.computer.execution.inspection import (
+from branespace.app.services.agents.runs.sequential.callbacks.computer.execution.inspection import (
     SequentialRunComputerOperationInspector,
 )
-from branespace.app.services.agent_runs.sequential.callbacks.computer.execution.sqlite_inspection import (
+from branespace.app.services.agents.runs.sequential.callbacks.computer.execution.sqlite_inspection import (
     SQLiteSequentialRunComputerOperationInspectionSnapshotReader,
 )
 from branespace.data_layer.sqlite.agents.delegations import (

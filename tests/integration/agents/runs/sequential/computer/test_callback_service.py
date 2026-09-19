@@ -8,27 +8,27 @@ from threading import Event as ThreadEvent
 from threading import Lock, Thread
 from unittest.mock import patch
 
-from branespace.app.services.agent_runs.sequential.callbacks.computer.approval.approval import (
+from branespace.app.services.agents.runs.sequential.callbacks.computer.approval.approval import (
     LocalSequentialComputerOperationApprovalPresenter,
 )
-from branespace.app.services.agent_runs.sequential.callbacks.computer.execution.callback import (
+from branespace.app.services.agents.runs.sequential.callbacks.computer.execution.callback import (
     SequentialAgentComputerCallback,
 )
-from branespace.app.services.agent_runs.sequential.callbacks.computer.execution.contracts import (
+from branespace.app.services.agents.runs.sequential.callbacks.computer.execution.contracts import (
     SequentialComputerCallbackIdentity,
     SequentialComputerCallbackPersistence,
     SequentialComputerCallbackUnavailable,
 )
-from branespace.app.services.agent_runs.sequential.callbacks.computer.execution.facts import (
+from branespace.app.services.agents.runs.sequential.callbacks.computer.execution.facts import (
     SequentialComputerMoveFacts,
 )
-from branespace.app.services.agent_runs.sequential.callbacks.computer.execution.ledger import (
+from branespace.app.services.agents.runs.sequential.callbacks.computer.execution.ledger import (
     SequentialComputerFactLedgerAdapter,
 )
-from branespace.app.services.agent_runs.sequential.execution.coordinator.computer import (
+from branespace.app.services.agents.runs.sequential.execution.coordinator.computer import (
     _compose_sequential_computer_callback,
 )
-from branespace.app.services.agent_runs.sequential.execution.lifecycle.lifecycle import (
+from branespace.app.services.agents.runs.sequential.execution.lifecycle.lifecycle import (
     SequentialAgentMoveLifecycleOwner,
 )
 from branespace.data_layer.sqlite.agents.delegations.computer_operation_approvals import (

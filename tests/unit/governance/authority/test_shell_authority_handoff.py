@@ -4,7 +4,7 @@ import threading
 import time
 import unittest
 
-from branespace.app.services.local_access.shell_authority_handoff import (
+from branespace.app.services.governance.local_access.shell_authority_handoff import (
     HANDOFF_AUTHORIZATION_SCHEME,
     InMemoryShellAuthorityHandoffCommand,
     generate_shell_authority_handoff_code,

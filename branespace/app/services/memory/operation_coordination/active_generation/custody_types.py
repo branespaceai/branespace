@@ -5,6 +5,11 @@ from pathlib import Path
 from threading import RLock
 from typing import NoReturn
 
+from branespace.app.services.extensions.runtime import (
+    ActivatedPluginManifestDigest,
+    MountedPluginRuntime,
+    PluginRuntimeLoadingResult,
+)
 from branespace.app.services.memory.operation_authority.caller_owners import (
     _MemoryObserveParticipantCallerSeal,
     _MemoryRecallParticipantCallerSeal,
@@ -20,11 +25,6 @@ from branespace.app.services.memory.operation_contracts.active_generation_pin_va
 from branespace.app.services.memory.operation_coordination.plans.models import (
     PreparedMemoryObservePlan,
     PreparedMemoryRecallPlan,
-)
-from branespace.app.services.plugin_runtime import (
-    ActivatedPluginManifestDigest,
-    MountedPluginRuntime,
-    PluginRuntimeLoadingResult,
 )
 
 from .admission import (

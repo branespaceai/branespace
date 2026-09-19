@@ -7,18 +7,18 @@ from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
 
-from branespace.app.services.connections import (
+from branespace.app.services.extensions.runtime import (
+    RuntimeRegistrationContext,
+    load_plugin_runtime_providers,
+)
+from branespace.app.services.extensions.runtime.facets.agent_tool_facets import (
+    materialize_function_tool_contributions,
+)
+from branespace.app.services.governance.connections import (
     ConnectionCommandError,
     create_connection,
     get_connection,
     list_connections,
-)
-from branespace.app.services.plugin_runtime import (
-    RuntimeRegistrationContext,
-    load_plugin_runtime_providers,
-)
-from branespace.app.services.plugin_runtime.facets.agent_tool_facets import (
-    materialize_function_tool_contributions,
 )
 from branespace.kernel.domain.extensions.plugins import PluginManifest
 from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN

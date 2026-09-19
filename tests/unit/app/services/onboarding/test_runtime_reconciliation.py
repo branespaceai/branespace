@@ -7,6 +7,23 @@ from types import SimpleNamespace
 from unittest import TestCase
 from unittest.mock import patch
 
+from branespace.app.services.agents.sequential_presets import (
+    SequentialAgentRunCompositionPresetQueryNotFound,
+)
+from branespace.app.services.agents.sequential_presets.legacy_computer_selection import (
+    LegacyV4ComputerSelectionLineageUnavailable,
+)
+from branespace.app.services.extensions.management.settings import (
+    PluginSettingsCommandError,
+    PluginSettingsQueryError,
+)
+from branespace.app.services.extensions.management.settings.commands import (
+    PluginSettingsContractResolutionError,
+)
+from branespace.app.services.extensions.runtime.computer.computer_mount_state import (
+    MOUNTED_COMPUTER_RESOURCES_UNAVAILABLE_REASON,
+    MountedComputerResourcesUnavailable,
+)
 from branespace.app.services.onboarding.agent_tool_selection import (
     StandardAgentToolSelectionAmbiguous,
 )
@@ -17,23 +34,6 @@ from branespace.app.services.onboarding.runtime_reconciliation import (
 )
 from branespace.app.services.onboarding.standard_sequential_preset_identity import (
     standard_sequential_preset_id,
-)
-from branespace.app.services.plugin_management.settings import (
-    PluginSettingsCommandError,
-    PluginSettingsQueryError,
-)
-from branespace.app.services.plugin_management.settings.commands import (
-    PluginSettingsContractResolutionError,
-)
-from branespace.app.services.plugin_runtime.computer.computer_mount_state import (
-    MOUNTED_COMPUTER_RESOURCES_UNAVAILABLE_REASON,
-    MountedComputerResourcesUnavailable,
-)
-from branespace.app.services.sequential_agent_run_composition_presets import (
-    SequentialAgentRunCompositionPresetQueryNotFound,
-)
-from branespace.app.services.sequential_agent_run_composition_presets.legacy_computer_selection import (
-    LegacyV4ComputerSelectionLineageUnavailable,
 )
 from branespace.kernel.domain.computer.resources.resource_selections import (
     ComputerSelectionId,

@@ -9,16 +9,16 @@ from contextlib import closing
 from dataclasses import fields
 from unittest.mock import patch
 
-from branespace.app.services.plugin_runtime import (
-    load_plugin_runtime_providers,
-    mount_plugin_runtime,
-)
-from branespace.app.services.sequential_agent_run_composition_presets.function_tools import (
+from branespace.app.services.agents.sequential_presets.function_tools import (
     FunctionToolPresetConflict,
     FunctionToolPresetError,
     FunctionToolPresetNotFound,
     FunctionToolPresetService,
     FunctionToolPresetUnavailable,
+)
+from branespace.app.services.extensions.runtime import (
+    load_plugin_runtime_providers,
+    mount_plugin_runtime,
 )
 from branespace.data_layer.sqlite.agents.sequential_presets.store import (
     SQLiteSequentialAgentRunCompositionPresetStore,
@@ -135,7 +135,7 @@ class FunctionToolPresetCommandTests(unittest.TestCase):
             raise RuntimeError("optional preparation unavailable")
 
         with patch(
-            "branespace.app.services.agent_tools.preparation.profile."
+            "branespace.app.services.agents.tools.preparation.profile."
             "warm_function_tool_profile_configuration",
             side_effect=warm,
         ):
@@ -160,7 +160,7 @@ class FunctionToolPresetCommandTests(unittest.TestCase):
     def test_rejected_save_does_not_publish_preparation(self):
         options = self.options()
         with patch(
-            "branespace.app.services.agent_tools.preparation.profile."
+            "branespace.app.services.agents.tools.preparation.profile."
             "warm_function_tool_profile_configuration"
         ) as warm:
             with self.assertRaises(FunctionToolPresetError):

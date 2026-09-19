@@ -2,6 +2,10 @@ from __future__ import annotations
 
 from dataclasses import replace
 
+from branespace.app.services.extensions.runtime import (
+    ActivatedPluginManifestDigest,
+    ProviderContractSidecarResult,
+)
 from branespace.app.services.memory.operation_contracts.bindings import (
     MemoryRetentionInferenceDependency,
 )
@@ -11,10 +15,6 @@ from branespace.app.services.models.inference.bindings import (
     ModelInferenceProviderBindingContext,
     ModelInferenceProviderBindingContextBinding,
     model_inference_binding_context_digest,
-)
-from branespace.app.services.plugin_runtime import (
-    ActivatedPluginManifestDigest,
-    ProviderContractSidecarResult,
 )
 from branespace.kernel.domain.governance.permissions import RiskClass
 from branespace.kernel.domain.models.model_inference import MODEL_INFER_CAPABILITY_NAME

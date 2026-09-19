@@ -6,16 +6,16 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
-from branespace.app.services.agent_runs.core.model_child import (
+from branespace.app.services.agents.runs.core.model_child import (
     append_model_started_event,
     append_model_terminal_event,
     append_strict_event,
     validate_model_result,
 )
-from branespace.app.services.capabilities.invocation_traces.commands import (
+from branespace.app.services.governance.capabilities.invocation_traces.commands import (
     trace_payload_from_result,
 )
-from branespace.app.services.capabilities.invocations.queries import (
+from branespace.app.services.governance.capabilities.invocations.queries import (
     _invoke_untyped_prepared_capability_provider,
 )
 from branespace.app.services.models.inference.commands import (

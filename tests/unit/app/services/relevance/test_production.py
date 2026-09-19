@@ -6,7 +6,7 @@ from dataclasses import replace
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
-from branespace.app.services.domain_records.catalog import ActivatedDomainRecordType
+from branespace.app.services.extensions.domain_records.catalog import ActivatedDomainRecordType
 from branespace.app.services.relevance.maintenance.contracts import (
     PreparedRelevanceHostProjectionRecovery,
     RelevanceHostProjectionMaintenanceUnavailable,

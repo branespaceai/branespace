@@ -6,20 +6,20 @@ from contextlib import closing
 from pathlib import Path
 from unittest.mock import patch
 
-from branespace.app.services.agent_runs.sequential.preparation.initial import (
+from branespace.app.services.agents.runs.sequential.preparation.initial import (
     cli_approval as cli_approval,
 )
-from branespace.app.services.agent_runs.sequential.preparation.initial import (
+from branespace.app.services.agents.runs.sequential.preparation.initial import (
     persistence as challenge_persistence,
 )
-from branespace.app.services.agent_runs.sequential.preparation.initial.cli_approval import (
+from branespace.app.services.agents.runs.sequential.preparation.initial.cli_approval import (
     approve_sequential_run_challenge_from_local_controlling_terminal,
 )
-from branespace.app.services.agent_runs.sequential.preparation.initial.persistence import (
+from branespace.app.services.agents.runs.sequential.preparation.initial.persistence import (
     SequentialRunInitialChallengePersistenceOutcomeUnknownError,
     read_durable_sequential_run_challenge,
 )
-from branespace.app.services.agent_runs.sequential.preparation.initial.presenter import (
+from branespace.app.services.agents.runs.sequential.preparation.initial.presenter import (
     TRUSTED_SEQUENTIAL_RUN_WARNING,
 )
 from branespace.data_layer.sqlite.database.manager import (
@@ -56,7 +56,7 @@ class SequentialAgentCliApprovalTests(unittest.TestCase):
             with (
                 self.assertNoLogs(level="DEBUG"),
                 patch(
-                    "branespace.app.services.plugin_runtime.load_and_mount_plugin_runtime",
+                    "branespace.app.services.extensions.runtime.load_and_mount_plugin_runtime",
                     side_effect=AssertionError("runtime mount is forbidden"),
                 ) as runtime_mount,
             ):
@@ -89,7 +89,7 @@ class SequentialAgentCliApprovalTests(unittest.TestCase):
             terminal = _PacketApprovalTerminal(fixture, approve=False)
 
             with patch(
-                "branespace.app.services.plugin_runtime.load_and_mount_plugin_runtime",
+                "branespace.app.services.extensions.runtime.load_and_mount_plugin_runtime",
                 side_effect=AssertionError("runtime mount is forbidden"),
             ) as runtime_mount:
                 result = _approve(fixture, terminal)

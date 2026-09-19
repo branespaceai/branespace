@@ -6,7 +6,12 @@ from dataclasses import FrozenInstanceError, fields, replace
 from pathlib import Path
 from unittest.mock import patch
 
-from branespace.app.services.connections.lifecycle.contract_resolution import (
+from branespace.app.services.extensions.runtime import (
+    ModelEmbeddingProviderAuthorityDescriptor,
+    ModelProviderOptionsResolverReference,
+    load_plugin_runtime_providers,
+)
+from branespace.app.services.governance.connections.lifecycle.contract_resolution import (
     ConnectionContractResolutionError,
     ResolvedConnectionType,
 )
@@ -16,11 +21,6 @@ from branespace.app.services.memory.revectorizations.operator.dtos import (
 )
 from branespace.app.services.memory.revectorizations.operator.queries import (
     _inspect_memory_revectorization_target_eligibility,
-)
-from branespace.app.services.plugin_runtime import (
-    ModelEmbeddingProviderAuthorityDescriptor,
-    ModelProviderOptionsResolverReference,
-    load_plugin_runtime_providers,
 )
 from tests.support.connections.fixtures import PLUGIN_SOURCE_ROOTS, initialized_home
 from tests.support.models.ollama_runtime import (

@@ -7,16 +7,16 @@ from contextlib import closing
 from pathlib import Path
 
 from branespace.app.runtime.plugins.manifest_io import load_plugin_manifest
-from branespace.app.services.plugin_management.contract_inspection.queries import (
+from branespace.app.services.extensions.management.contract_inspection.queries import (
     list_plugin_contracts,
 )
-from branespace.app.services.plugin_management.lifecycle.commands import (
+from branespace.app.services.extensions.management.lifecycle.commands import (
     activate_plugin,
     enable_plugin,
     install_plugin,
 )
-from branespace.app.services.plugin_management.lifecycle.queries import list_plugins
-from branespace.app.services.plugin_runtime import (
+from branespace.app.services.extensions.management.lifecycle.queries import list_plugins
+from branespace.app.services.extensions.runtime import (
     PluginRuntimeLoadState,
     load_and_mount_plugin_runtime,
 )

@@ -16,12 +16,12 @@ from branespace.app.runtime.plugins.sources import discover_source_plugins
 from branespace.app.services.construction_flows.operator_invocations import (
     _ConstructionOperatorRequestEnvelope,
 )
-from branespace.app.services.plugin_management.lifecycle.commands import (
+from branespace.app.services.extensions.management.lifecycle.commands import (
     activate_plugin,
     enable_plugin,
     install_plugin,
 )
-from branespace.app.services.plugin_runtime import load_plugin_runtime_providers
+from branespace.app.services.extensions.runtime import load_plugin_runtime_providers
 from branespace.bootstrap.home.paths import ensure_home
 from branespace.data_layer.sqlite.database.manager import initialize_database
 from branespace.kernel.domain.agents.construction.sequential_response_construction import (

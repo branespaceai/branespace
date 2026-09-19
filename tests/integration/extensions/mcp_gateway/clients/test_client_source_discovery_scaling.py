@@ -9,7 +9,7 @@ from unittest.mock import patch
 from uuid import uuid4
 
 from branespace.app.runtime.plugins import sources as plugin_sources
-from branespace.app.services.connections.catalog import client_options as options_owner
+from branespace.app.services.governance.connections.catalog import client_options as options_owner
 from tests.support.connections.fixtures import last_event_sequence
 from tests.support.extensions.contract_sidecars import base_manifest_data
 
@@ -145,7 +145,7 @@ class ClientSourceDiscoveryScalingTests(unittest.TestCase):
     def test_ineligible_borrow_still_pins_state_and_publication_identity(self):
         from dataclasses import replace
 
-        from branespace.app.services.plugin_runtime.mounted import (
+        from branespace.app.services.extensions.runtime.mounted import (
             mounted_currentness as currentness,
         )
 

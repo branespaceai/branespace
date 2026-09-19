@@ -5,6 +5,9 @@ from contextlib import suppress
 from pathlib import Path
 from typing import Any
 
+from branespace.app.services.extensions.runtime import (
+    MountedPluginRuntime,
+)
 from branespace.app.services.memory.operation_authority.authority_checks import (
     _require_current_memory_observe_authority,
     _require_current_memory_recall_authority,
@@ -45,9 +48,6 @@ from branespace.app.services.memory.provider_databases.queries import (
     _prepare_memory_profile_provider_database,
     _PreparedMemoryProfileProviderDatabase,
     _revalidate_prepared_memory_profile_provider_database,
-)
-from branespace.app.services.plugin_runtime import (
-    MountedPluginRuntime,
 )
 from branespace.data_layer.sqlite.extensions.plugins.active_generation_fences import (
     acquire_memory_active_generation_exclusive_scope_fence,

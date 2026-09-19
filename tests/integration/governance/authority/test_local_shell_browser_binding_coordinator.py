@@ -12,7 +12,7 @@ from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.hazmat.primitives.asymmetric.utils import decode_dss_signature
 
-from branespace.app.services.local_access.browser_bindings import (
+from branespace.app.services.governance.local_access.browser_bindings import (
     BrowserAuthorityGeneration,
     BrowserBindingAuthorityCoordinator,
     BrowserBindingAuthorityGate,
@@ -30,13 +30,13 @@ from branespace.app.services.local_access.browser_bindings import (
     decode_canonical_base64url,
     encode_canonical_base64url,
 )
-from branespace.app.services.local_access.shell_authority_handoff import (
+from branespace.app.services.governance.local_access.shell_authority_handoff import (
     InMemoryShellAuthorityHandoffCommand,
 )
-from branespace.app.services.local_access.trusted_shell_launch import (
+from branespace.app.services.governance.local_access.trusted_shell_launch import (
     TrustedShellLaunchIssuer,
 )
-from branespace.app.services.local_access.web_shell_presenter import (
+from branespace.app.services.governance.local_access.web_shell_presenter import (
     InMemoryWebShellPresenterRegistry,
     WebShellPresenterBootstrap,
 )

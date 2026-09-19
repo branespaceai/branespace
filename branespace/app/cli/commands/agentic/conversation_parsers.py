@@ -4,7 +4,7 @@ import argparse
 from collections.abc import Callable
 from typing import Any
 
-from branespace.app.services.conversations import (
+from branespace.app.services.agents.conversations import (
     DEFAULT_CONTEXT_MESSAGE_LIMIT,
     DEFAULT_CONTEXT_TEXT_CHARACTER_BUDGET,
 )

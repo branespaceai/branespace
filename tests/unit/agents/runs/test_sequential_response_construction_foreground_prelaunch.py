@@ -8,10 +8,10 @@ import unittest
 from concurrent.futures import ThreadPoolExecutor
 from unittest.mock import patch
 
-from branespace.app.services.agent_runs.sequential.construction.local_cli.runtime import (
+from branespace.app.services.agents.runs.sequential.construction.local_cli.runtime import (
     foreground_prelaunch as prelaunch,
 )
-from branespace.app.services.agent_runs.sequential.execution.foreground.execution import (
+from branespace.app.services.agents.runs.sequential.execution.foreground.execution import (
     _open_sequential_agent_foreground_execution_owner,
     create_sequential_agent_run_live_cancellation,
 )

@@ -6,9 +6,9 @@ from contextlib import closing
 from pathlib import Path
 from unittest.mock import patch
 
-from branespace.app.services.capabilities.admissions import inspect_capability_admission
-from branespace.app.services.permissions.commands import grant_permission
-from branespace.app.services.plugin_runtime import load_plugin_runtime_providers
+from branespace.app.services.extensions.runtime import load_plugin_runtime_providers
+from branespace.app.services.governance.capabilities.admissions import inspect_capability_admission
+from branespace.app.services.governance.permissions.commands import grant_permission
 from branespace.bootstrap.home.paths import ensure_home
 from branespace.data_layer.sqlite.database.manager import (
     connect_database,
@@ -172,7 +172,7 @@ class CapabilityAdmissionInspectionTests(unittest.TestCase):
             )
 
             with patch(
-                "branespace.app.services.capabilities.admissions.queries."
+                "branespace.app.services.governance.capabilities.admissions.queries."
                 "load_plugin_runtime_providers",
                 side_effect=AssertionError("runtime loader must not be called"),
             ):

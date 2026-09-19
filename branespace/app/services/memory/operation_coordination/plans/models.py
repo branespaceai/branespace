@@ -5,6 +5,13 @@ from dataclasses import (
     field,
 )
 
+from branespace.app.services.extensions.runtime import (
+    ActivatedPluginManifestDigest,
+    PluginRuntimeLoadResult,
+    PluginRuntimeLoadState,
+    ProviderContractSidecarResult,
+    ProviderHandlerReference,
+)
 from branespace.app.services.memory.operation_contracts.bindings import (
     MemoryDependencyProfile,
     derive_memory_observe_binding,
@@ -18,13 +25,6 @@ from branespace.app.services.memory.operation_contracts.dtos import (
     MemoryRecipientProfile,
     MemoryScopeProfile,
     validate_memory_operation_profile_id,
-)
-from branespace.app.services.plugin_runtime import (
-    ActivatedPluginManifestDigest,
-    PluginRuntimeLoadResult,
-    PluginRuntimeLoadState,
-    ProviderContractSidecarResult,
-    ProviderHandlerReference,
 )
 from branespace.kernel.domain.governance.permissions import RiskClass
 from branespace.kernel.domain.memory.memory_operation_authority import (

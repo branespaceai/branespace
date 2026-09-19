@@ -8,21 +8,21 @@ from dataclasses import replace
 from pathlib import Path
 
 from branespace.app.runtime.plugins.artifacts import stage_plugin_runtime_artifacts
-from branespace.app.services.agent_tools.preparation.tools import (
+from branespace.app.services.agents.tools.preparation.tools import (
     resolve_typed_tool_projection,
 )
-from branespace.app.services.plugin_runtime import (
+from branespace.app.services.extensions.runtime import (
     RuntimeRegistrationContext,
     load_plugin_runtime_providers,
 )
-from branespace.app.services.plugin_runtime.facets.agent_tool_facets import (
+from branespace.app.services.extensions.runtime.facets.agent_tool_facets import (
     materialize_function_tool_contributions,
 )
-from branespace.app.services.plugin_runtime.loading.dtos import (
+from branespace.app.services.extensions.runtime.loading.dtos import (
     ProviderContractSidecarResult,
     ProviderHandlerReference,
 )
-from branespace.app.services.plugin_runtime.loading.queries import (
+from branespace.app.services.extensions.runtime.loading.queries import (
     runtime_inspection_from_loading_result,
 )
 from branespace.bootstrap.home.paths import ensure_home

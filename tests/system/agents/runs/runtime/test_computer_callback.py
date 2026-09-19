@@ -12,35 +12,35 @@ from uuid import uuid4
 
 import branespace.app.runtime.agent_worker.session as worker_module
 import tests.support.agents.sequential.runtime as runtime_fixtures
-from branespace.app.services.agent_runs.sequential.callbacks.computer.approval.approval import (
+from branespace.app.services.agents.runs.sequential.callbacks.computer.approval.approval import (
     LocalSequentialComputerOperationApprovalPresenter,
 )
-from branespace.app.services.agent_runs.sequential.callbacks.computer.execution.callback import (
+from branespace.app.services.agents.runs.sequential.callbacks.computer.execution.callback import (
     SequentialComputerDeferredResult,
 )
-from branespace.app.services.agent_runs.sequential.callbacks.computer.execution.facts import (
+from branespace.app.services.agents.runs.sequential.callbacks.computer.execution.facts import (
     SequentialComputerMoveFacts,
 )
-from branespace.app.services.agent_runs.sequential.callbacks.computer.execution.inspection import (
+from branespace.app.services.agents.runs.sequential.callbacks.computer.execution.inspection import (
     SequentialRunComputerOperationInspector,
 )
-from branespace.app.services.agent_runs.sequential.callbacks.computer.execution.sqlite_inspection import (
+from branespace.app.services.agents.runs.sequential.callbacks.computer.execution.sqlite_inspection import (
     SQLiteSequentialRunComputerOperationInspectionSnapshotReader,
 )
-from branespace.app.services.agent_runs.sequential.execution.coordinator.coordinator import (
+from branespace.app.services.agents.runs.sequential.execution.coordinator.coordinator import (
     SequentialAgentRunCoordinator,
 )
-from branespace.app.services.agent_runs.sequential.inspection.inspection import (
+from branespace.app.services.agents.runs.sequential.inspection.inspection import (
     SequentialAgentRunInspector,
 )
-from branespace.app.services.agent_runs.sequential.inspection.sqlite import (
+from branespace.app.services.agents.runs.sequential.inspection.sqlite import (
     SQLiteSequentialInspectionSnapshotReader,
 )
 from branespace.app.services.computer_executions.custody.primitives import (
     PhysicalResourceGateAcquireState,
     PhysicalResourceGateOperationHandoff,
 )
-from branespace.app.services.plugin_runtime.computer.computer_mounts import (
+from branespace.app.services.extensions.runtime.computer.computer_mounts import (
     ComputerResourceOperationHandoff,
 )
 from branespace.data_layer.sqlite.agents.delegations.store import (
@@ -321,11 +321,11 @@ class SequentialAgentComputerCallbackSystemTests(unittest.TestCase):
 
             with (
                 patch(
-                    "branespace.app.services.agent_runs.sequential.callbacks.computer.execution.callback._utc_timestamp",
+                    "branespace.app.services.agents.runs.sequential.callbacks.computer.execution.callback._utc_timestamp",
                     new=callback_clock,
                 ),
                 patch(
-                    "branespace.app.services.agent_runs.sequential.execution.coordinator.coordinator._now",
+                    "branespace.app.services.agents.runs.sequential.execution.coordinator.coordinator._now",
                     new=lambda: expires_at,
                 ),
                 patch.object(

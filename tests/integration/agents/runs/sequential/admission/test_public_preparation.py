@@ -13,49 +13,49 @@ from unittest.mock import patch
 from uuid import uuid4
 
 import branespace.app.runtime.agent_worker.session as worker_module
-import branespace.app.services.agent_runs.sequential.execution.coordinator.production_preparation as production
-import branespace.app.services.agent_runs.sequential.execution.foreground.execution as foreground_module
+import branespace.app.services.agents.runs.sequential.execution.coordinator.production_preparation as production
+import branespace.app.services.agents.runs.sequential.execution.foreground.execution as foreground_module
 from branespace.app.runtime.agent_worker.session import (
     AgentRunSequentialWorkerLaunchFailedError,
 )
-from branespace.app.services.agent_runs.sequential.execution.coordinator.results import (
+from branespace.app.services.agents.runs.sequential.execution.coordinator.results import (
     SequentialAgentRunExecutionResult,
 )
-from branespace.app.services.agent_runs.sequential.execution.foreground.execution import (
+from branespace.app.services.agents.runs.sequential.execution.foreground.execution import (
     LocalCliSequentialRunInitialOutcome,
     LocalCliSequentialRunInitialReason,
     SequentialAgentRunLiveCancellationRequestResult,
     create_sequential_agent_run_live_cancellation,
     invoke_prepared_memory_disabled_local_cli_sequential_run,
 )
-from branespace.app.services.agent_runs.sequential.execution.host.session import (
+from branespace.app.services.agents.runs.sequential.execution.host.session import (
     SequentialAgentWorkerHostSession,
 )
-from branespace.app.services.agent_runs.sequential.execution.lifecycle.cancellation import (
+from branespace.app.services.agents.runs.sequential.execution.lifecycle.cancellation import (
     SEQUENTIAL_CANCELLATION_OUTCOME_UNKNOWN_REASON,
     SequentialCancellationResult,
 )
-from branespace.app.services.agent_runs.sequential.execution.terminal.terminalization import (
+from branespace.app.services.agents.runs.sequential.execution.terminal.terminalization import (
     SequentialTerminalizationResult,
 )
-from branespace.app.services.agent_runs.sequential.inspection.inspection import (
+from branespace.app.services.agents.runs.sequential.inspection.inspection import (
     SequentialAgentRunInspector,
 )
-from branespace.app.services.agent_runs.sequential.inspection.sqlite import (
+from branespace.app.services.agents.runs.sequential.inspection.sqlite import (
     SQLiteSequentialInspectionSnapshotReader,
 )
-from branespace.app.services.agent_runs.sequential.memory.execution.observation import (
+from branespace.app.services.agents.runs.sequential.memory.execution.observation import (
     SequentialMemoryObservationResult,
 )
-from branespace.app.services.agent_runs.sequential.preparation.initial.challenge import (
+from branespace.app.services.agents.runs.sequential.preparation.initial.challenge import (
     SequentialRunInitialChallengePreparationState,
     SequentialRunInitialChallengeState,
 )
-from branespace.app.services.agent_runs.sequential.preparation.initial.preparation import (
+from branespace.app.services.agents.runs.sequential.preparation.initial.preparation import (
     present_and_initialize_memory_bound_local_cli_sequential_run,
     present_and_initialize_memory_disabled_local_cli_sequential_run,
 )
-from branespace.app.services.agent_runs.sequential.preparation.initial.results import (
+from branespace.app.services.agents.runs.sequential.preparation.initial.results import (
     LocalCliSequentialRunPreparationReason,
     PreparedLocalCliSequentialRun,
 )
@@ -177,7 +177,7 @@ class SequentialAgentPublicPreparationTests(unittest.TestCase):
                     wrong_thread.result()
 
             with patch(
-                "branespace.app.services.agent_runs.sequential.preparation.initial.presenter.open_local_computer_execution_controlling_terminal",
+                "branespace.app.services.agents.runs.sequential.preparation.initial.presenter.open_local_computer_execution_controlling_terminal",
                 return_value=_DecisionTerminal(approved=False),
             ):
                 denied = present_and_initialize_memory_disabled_local_cli_sequential_run(
@@ -202,7 +202,7 @@ class SequentialAgentPublicPreparationTests(unittest.TestCase):
             prepared = _prepare(fixture).prepared
             assert prepared is not None
             with patch(
-                "branespace.app.services.agent_runs.sequential.preparation.initial.presenter.open_local_computer_execution_controlling_terminal",
+                "branespace.app.services.agents.runs.sequential.preparation.initial.presenter.open_local_computer_execution_controlling_terminal",
                 return_value=_DecisionTerminal(approved=True),
             ):
                 initialized = present_and_initialize_memory_disabled_local_cli_sequential_run(
@@ -268,7 +268,7 @@ class SequentialAgentPublicPreparationTests(unittest.TestCase):
                 )
                 connection.commit()
             with patch(
-                "branespace.app.services.agent_runs.sequential.preparation.initial.presenter.open_local_computer_execution_controlling_terminal",
+                "branespace.app.services.agents.runs.sequential.preparation.initial.presenter.open_local_computer_execution_controlling_terminal",
                 return_value=_DecisionTerminal(approved=True),
             ):
                 denied = present_and_initialize_memory_disabled_local_cli_sequential_run(
@@ -326,7 +326,7 @@ class SequentialAgentPublicPreparationTests(unittest.TestCase):
             try:
                 with (
                     patch(
-                        "branespace.app.services.agent_runs.sequential.preparation.initial.presenter.open_local_computer_execution_controlling_terminal",
+                        "branespace.app.services.agents.runs.sequential.preparation.initial.presenter.open_local_computer_execution_controlling_terminal",
                         return_value=_DecisionTerminal(approved=True),
                     ),
                     patch.object(gates, "begin_shutdown", wraps=gates.begin_shutdown) as begin,
@@ -444,7 +444,7 @@ class SequentialAgentPublicPreparationTests(unittest.TestCase):
             try:
                 with (
                     patch(
-                        "branespace.app.services.agent_runs.sequential.preparation.initial.presenter.open_local_computer_execution_controlling_terminal",
+                        "branespace.app.services.agents.runs.sequential.preparation.initial.presenter.open_local_computer_execution_controlling_terminal",
                         return_value=_DecisionTerminal(approved=True),
                     ),
                     patch.object(
@@ -495,7 +495,7 @@ class SequentialAgentPublicPreparationTests(unittest.TestCase):
         cancellation = create_sequential_agent_run_live_cancellation()
         with (
             patch(
-                "branespace.app.services.agent_runs.sequential.execution.foreground.execution._SequentialAgentLiveCancellationControlSlot._wait_until_owner_settles",
+                "branespace.app.services.agents.runs.sequential.execution.foreground.execution._SequentialAgentLiveCancellationControlSlot._wait_until_owner_settles",
                 return_value=_DispatchFailure(),
             ),
             ThreadPoolExecutor(max_workers=1) as executor,
@@ -525,7 +525,7 @@ class SequentialAgentPublicPreparationTests(unittest.TestCase):
         cancellation = create_sequential_agent_run_live_cancellation()
         with (
             patch(
-                "branespace.app.services.agent_runs.sequential.execution.foreground.execution._SequentialAgentLiveCancellationControlSlot._wait_until_owner_settles",
+                "branespace.app.services.agents.runs.sequential.execution.foreground.execution._SequentialAgentLiveCancellationControlSlot._wait_until_owner_settles",
                 return_value=_UnknownWithRevision(),
             ),
             ThreadPoolExecutor(max_workers=1) as executor,
@@ -564,7 +564,7 @@ class SequentialAgentPublicPreparationTests(unittest.TestCase):
                 self.assertEqual(_lifecycle_counts(fixture.app_home), before)
                 with (
                     patch(
-                        "branespace.app.services.agent_runs.sequential.preparation.initial.presenter.open_local_computer_execution_controlling_terminal",
+                        "branespace.app.services.agents.runs.sequential.preparation.initial.presenter.open_local_computer_execution_controlling_terminal",
                         return_value=_DecisionTerminal(approved=False),
                     ),
                     patch.object(
@@ -607,7 +607,7 @@ class SequentialAgentPublicPreparationTests(unittest.TestCase):
             try:
                 with (
                     patch(
-                        "branespace.app.services.agent_runs.sequential.preparation.initial.presenter.open_local_computer_execution_controlling_terminal"
+                        "branespace.app.services.agents.runs.sequential.preparation.initial.presenter.open_local_computer_execution_controlling_terminal"
                     ) as presenter,
                     patch.object(
                         production,
@@ -629,7 +629,7 @@ class SequentialAgentPublicPreparationTests(unittest.TestCase):
                 )
 
                 with patch(
-                    "branespace.app.services.agent_runs.sequential.preparation.initial.presenter.open_local_computer_execution_controlling_terminal",
+                    "branespace.app.services.agents.runs.sequential.preparation.initial.presenter.open_local_computer_execution_controlling_terminal",
                     return_value=_BoundDenialTerminal(approved=False),
                 ):
                     denied = present_and_initialize_memory_bound_local_cli_sequential_run(
@@ -656,7 +656,7 @@ class SequentialAgentPublicPreparationTests(unittest.TestCase):
             try:
                 with (
                     patch(
-                        "branespace.app.services.agent_runs.sequential.preparation.initial.presenter.open_local_computer_execution_controlling_terminal",
+                        "branespace.app.services.agents.runs.sequential.preparation.initial.presenter.open_local_computer_execution_controlling_terminal",
                         return_value=_DecisionTerminal(approved=True),
                     ),
                     patch.object(
@@ -705,7 +705,7 @@ class SequentialAgentPublicPreparationTests(unittest.TestCase):
             try:
                 with (
                     patch(
-                        "branespace.app.services.agent_runs.sequential.preparation.initial.presenter.open_local_computer_execution_controlling_terminal",
+                        "branespace.app.services.agents.runs.sequential.preparation.initial.presenter.open_local_computer_execution_controlling_terminal",
                         return_value=_DecisionTerminal(approved=True),
                     ),
                     patch.object(
@@ -795,7 +795,7 @@ class SequentialAgentPublicPreparationTests(unittest.TestCase):
             try:
                 with (
                     patch(
-                        "branespace.app.services.agent_runs.sequential.preparation.initial.presenter.open_local_computer_execution_controlling_terminal",
+                        "branespace.app.services.agents.runs.sequential.preparation.initial.presenter.open_local_computer_execution_controlling_terminal",
                         return_value=_DecisionTerminal(approved=True),
                     ),
                     patch.object(

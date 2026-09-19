@@ -3,7 +3,7 @@ from __future__ import annotations
 import unittest
 from datetime import UTC, datetime, timedelta, timezone
 
-from branespace.app.services.local_access.http_setup import (
+from branespace.app.services.governance.local_access.http_setup import (
     IDEMPOTENCY_TTL,
     redacted_setup_payload,
     setup_request_digest,

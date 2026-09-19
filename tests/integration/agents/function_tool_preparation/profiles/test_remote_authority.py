@@ -14,36 +14,36 @@ from threading import Event
 from unittest.mock import patch
 from uuid import uuid4
 
-from branespace.app.services.agent_sessions.runtime import function_tool_preparation as roles_module
-from branespace.app.services.agent_sessions.runtime.function_tool_preparation import (
-    FunctionToolRunRolesUnavailable,
-    prepare_function_tool_cli_roles,
-    prepare_function_tool_web_roles,
-)
-from branespace.app.services.agent_tools.preparation.options import _with_ordinal
-from branespace.app.services.agent_tools.preparation.profile import (
-    FunctionToolProfileUnavailable,
-    prepare_function_tool_profile,
-)
-from branespace.app.services.connections import update_connection
-from branespace.app.services.connections.catalog.authority import RemoteCatalogAuthority
-from branespace.app.services.connections.catalog.discovery import RemoteCatalogDiscovery
-from branespace.app.services.local_access.web_shell_presenter import (
-    InMemoryWebShellPresenterRegistry,
-    WebShellPresenterBootstrap,
-)
-from branespace.app.services.plugin_runtime import (
-    load_plugin_runtime_providers,
-    mount_plugin_runtime,
-)
-from branespace.app.services.sequential_agent_run_composition_presets.function_tool_authority import (
+import branespace.app.services.agents.sessions.runtime.function_tool_preparation as roles_module
+from branespace.app.services.agents.sequential_presets.function_tool_authority import (
     FunctionToolAuthorityConflict,
     FunctionToolAuthorityOutcomeUnknown,
     FunctionToolAuthorityUnavailable,
     FunctionToolProfileAuthority,
 )
-from branespace.app.services.sequential_agent_run_composition_presets.function_tool_grant_reviews import (
+from branespace.app.services.agents.sequential_presets.function_tool_grant_reviews import (
     FunctionToolGrantReviews,
+)
+from branespace.app.services.agents.sessions.runtime.function_tool_preparation import (
+    FunctionToolRunRolesUnavailable,
+    prepare_function_tool_cli_roles,
+    prepare_function_tool_web_roles,
+)
+from branespace.app.services.agents.tools.preparation.options import _with_ordinal
+from branespace.app.services.agents.tools.preparation.profile import (
+    FunctionToolProfileUnavailable,
+    prepare_function_tool_profile,
+)
+from branespace.app.services.extensions.runtime import (
+    load_plugin_runtime_providers,
+    mount_plugin_runtime,
+)
+from branespace.app.services.governance.connections import update_connection
+from branespace.app.services.governance.connections.catalog.authority import RemoteCatalogAuthority
+from branespace.app.services.governance.connections.catalog.discovery import RemoteCatalogDiscovery
+from branespace.app.services.governance.local_access.web_shell_presenter import (
+    InMemoryWebShellPresenterRegistry,
+    WebShellPresenterBootstrap,
 )
 from branespace.data_layer.sqlite.governance.connections import remote_catalog as catalog
 from branespace.data_layer.sqlite.governance.permissions import scoped_store as scoped

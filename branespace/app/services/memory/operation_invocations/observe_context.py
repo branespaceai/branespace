@@ -9,6 +9,10 @@ from threading import (
 )
 from typing import Any
 
+from branespace.app.services.extensions.runtime import (
+    MountedPluginRuntime,
+    PluginRuntimeOperationScope,
+)
 from branespace.app.services.memory.operation_authority.authority_checks import (
     _inspect_current_memory_observe_authority,
     _MemoryOperationAuthorityInspectionState,
@@ -49,10 +53,6 @@ from branespace.app.services.models.inference.bound_invocations import (
     _invoke_presealed_model_inference,
     _invoke_presealed_structured_model_inference,
     _PresealedModelInferenceChild,
-)
-from branespace.app.services.plugin_runtime import (
-    MountedPluginRuntime,
-    PluginRuntimeOperationScope,
 )
 from branespace.kernel.domain.models.model_embedding import MODEL_EMBED_VECTOR_SPACE_SCHEMA_ID
 from branespace.kernel.domain.models.model_inference import (

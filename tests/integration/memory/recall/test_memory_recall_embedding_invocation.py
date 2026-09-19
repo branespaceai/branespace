@@ -16,6 +16,12 @@ from uuid import uuid4
 import branespace.app.services.memory.operation_databases.database_facets as database_facets
 import branespace.app.services.memory.operation_invocations.recall_context as recall_invocations_recall_context_1
 import branespace.app.services.memory.operation_invocations.recall_execution as recall_invocations_recall_execution_2
+from branespace.app.services.extensions.runtime import (
+    ActivatedPluginManifestDigest,
+    MountedPluginRuntime,
+    load_plugin_runtime_providers,
+    mount_plugin_runtime,
+)
 from branespace.app.services.memory.operation_authority.authority_commands import (
     grant_memory_recall_authority,
     revoke_memory_recall_authority,
@@ -55,12 +61,6 @@ from branespace.app.services.models.embedding.authority_commands import (
 )
 from branespace.app.services.models.embedding.bindings import (
     resolve_model_embedding_operation_binding,
-)
-from branespace.app.services.plugin_runtime import (
-    ActivatedPluginManifestDigest,
-    MountedPluginRuntime,
-    load_plugin_runtime_providers,
-    mount_plugin_runtime,
 )
 from branespace.data_layer.sqlite.database.manager import (
     connect_database,

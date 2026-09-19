@@ -4,12 +4,12 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from branespace.app.services.agent_tools import (
+from branespace.app.services.agents.tools import (
     list_available_agent_tool_provider_options,
     resolve_agent_tool_provider_option,
 )
-from branespace.app.services.plugin_runtime import MountedPluginRuntime
-from branespace.app.services.plugin_runtime.facets.agent_tool_facets import (
+from branespace.app.services.extensions.runtime import MountedPluginRuntime
+from branespace.app.services.extensions.runtime.facets.agent_tool_facets import (
     AgentToolProviderAuthorityDescriptor,
 )
 from branespace.kernel.domain.tools.capabilities.image_generation_v2 import (

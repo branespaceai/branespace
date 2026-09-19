@@ -10,7 +10,7 @@ from branespace.app.cli.presenters.rendering_invocations import (
     provenance_relation_payload,
     terminal_model_invocation_event_payload,
 )
-from branespace.app.services.conversations import (
+from branespace.app.services.agents.conversations import (
     CapabilityInvocationMessageLinksInspectResult,
     CapabilityInvocationModelRequestLinksInspectResult,
     CapabilityResultMessageAppendResult,

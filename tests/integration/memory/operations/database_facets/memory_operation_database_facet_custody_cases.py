@@ -7,6 +7,11 @@ from pathlib import Path
 from unittest.mock import patch
 
 import branespace.app.services.memory.operation_databases.database_facets as database_facets
+from branespace.app.services.extensions.runtime import (
+    ProviderHandlerReference,
+    load_plugin_runtime_providers,
+    mount_plugin_runtime,
+)
 from branespace.app.services.memory.operation_databases.database_facets import (
     _MemoryOperationDatabaseFacetUnavailable,
     _open_memory_operation_database_facet,
@@ -14,11 +19,6 @@ from branespace.app.services.memory.operation_databases.database_facets import (
 )
 from branespace.app.services.memory.provider_databases.commands import (
     MemoryProviderDatabaseOperation,
-)
-from branespace.app.services.plugin_runtime import (
-    ProviderHandlerReference,
-    load_plugin_runtime_providers,
-    mount_plugin_runtime,
 )
 from branespace.kernel.domain.memory.memory_operations import (
     seal_memory_provider_database_binding,

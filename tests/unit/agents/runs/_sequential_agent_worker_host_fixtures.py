@@ -16,64 +16,64 @@ from branespace.app.runtime.agent_worker.protocol import (
 from branespace.app.runtime.agent_worker.session import (
     AgentRunSequentialWorkerBootstrapSession,
 )
-from branespace.app.services.agent_runs.sequential.callbacks.computer.execution.callback import (
+from branespace.app.services.agents.runs.sequential.callbacks.computer.execution.callback import (
     SequentialAgentComputerCallback,
 )
-from branespace.app.services.agent_runs.sequential.callbacks.computer.execution.contracts import (
+from branespace.app.services.agents.runs.sequential.callbacks.computer.execution.contracts import (
     SequentialComputerCallbackIdentity,
 )
-from branespace.app.services.agent_runs.sequential.callbacks.model.callback import (
+from branespace.app.services.agents.runs.sequential.callbacks.model.callback import (
     SequentialAgentModelCallback,
 )
-from branespace.app.services.agent_runs.sequential.callbacks.model.contracts import (
+from branespace.app.services.agents.runs.sequential.callbacks.model.contracts import (
     SequentialAgentModelCallbackIdentity,
     SequentialAgentModelCallbackUnavailable,
     SequentialAgentResolvedModelLayout,
 )
-from branespace.app.services.agent_runs.sequential.callbacks.native.callback import (
+from branespace.app.services.agents.runs.sequential.callbacks.native.callback import (
     SequentialImageGenerationCallback,
     SequentialNativeToolCallbackIdentity,
     SequentialNativeToolCallbackUnavailable,
     SequentialWebSearchCallback,
 )
-from branespace.app.services.agent_runs.sequential.callbacks.native.custody import (
+from branespace.app.services.agents.runs.sequential.callbacks.native.custody import (
     SequentialNativeToolEffectCustody,
 )
-from branespace.app.services.agent_runs.sequential.callbacks.native.preparation import (
+from branespace.app.services.agents.runs.sequential.callbacks.native.preparation import (
     PreparedSequentialNativeTool,
 )
-from branespace.app.services.agent_runs.sequential.execution.currentness.currentness import (
+from branespace.app.services.agents.runs.sequential.execution.currentness.currentness import (
     SequentialAgentExecutionCurrentnessCustody,
 )
-from branespace.app.services.agent_runs.sequential.execution.foreground.activity import (
+from branespace.app.services.agents.runs.sequential.execution.foreground.activity import (
     _bind_sequential_agent_activity_sink,
 )
-from branespace.app.services.agent_runs.sequential.execution.host.session import (
+from branespace.app.services.agents.runs.sequential.execution.host.session import (
     SequentialAgentWorkerHostSession,
 )
-from branespace.app.services.agent_runs.sequential.execution.lifecycle.cancellation import (
+from branespace.app.services.agents.runs.sequential.execution.lifecycle.cancellation import (
     _REVOCATION_CUSTODY_SEAL,
     SequentialCancellationResult,
     SequentialCancellationRevocationCustody,
 )
-from branespace.app.services.agent_runs.sequential.execution.lifecycle.lifecycle import (
+from branespace.app.services.agents.runs.sequential.execution.lifecycle.lifecycle import (
     SequentialAgentMoveLifecycleOwner,
 )
-from branespace.app.services.agent_runs.sequential.execution.lifecycle.lifecycle_types import (
+from branespace.app.services.agents.runs.sequential.execution.lifecycle.lifecycle_types import (
     SequentialMoveLifecycleSnapshot,
     SequentialMoveOutcomeUnknown,
     SequentialMoveRole,
 )
-from branespace.app.services.agent_runs.sequential.memory.execution.callback import (
+from branespace.app.services.agents.runs.sequential.memory.execution.callback import (
     SequentialMemoryRecallCallback,
     SequentialMemoryRecallFacts,
 )
-from branespace.app.services.agent_runs.sequential.memory.execution.callback_contracts import (
+from branespace.app.services.agents.runs.sequential.memory.execution.callback_contracts import (
     SequentialMemoryRecallIdentity,
     SequentialMemoryRecallItem,
     SequentialMemoryRecallResult,
 )
-from branespace.app.services.agent_runs.sequential.preparation.session.initialization import (
+from branespace.app.services.agents.runs.sequential.preparation.session.initialization import (
     InitializedSequentialAgentSessionPredicate,
 )
 from branespace.kernel.domain.agents.sequential.admission.sequential_run_delegations import (

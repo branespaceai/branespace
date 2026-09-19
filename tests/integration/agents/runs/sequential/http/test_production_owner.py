@@ -8,10 +8,10 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from unittest.mock import Mock, patch
 
-from branespace.app.services.agent_runs.sequential.execution.foreground.activity import (
+from branespace.app.services.agents.runs.sequential.execution.foreground.activity import (
     _bind_sequential_agent_activity_sink,
 )
-from branespace.app.services.agent_runs.sequential.http.challenge.contracts import (
+from branespace.app.services.agents.runs.sequential.http.challenge.contracts import (
     SequentialHttpChallengeAbandonReason,
     SequentialHttpChallengeOwnershipDisposition,
     SequentialHttpChallengeOwnerUnavailableError,
@@ -20,37 +20,37 @@ from branespace.app.services.agent_runs.sequential.http.challenge.contracts impo
     SequentialHttpInitialApprovalCommand,
     SequentialHttpStartCommand,
 )
-from branespace.app.services.agent_runs.sequential.http.challenge.live_control import (
+from branespace.app.services.agents.runs.sequential.http.challenge.live_control import (
     SequentialHttpLiveControlPublication,
 )
-from branespace.app.services.agent_runs.sequential.http.owner import (
+from branespace.app.services.agents.runs.sequential.http.owner import (
     production_owner as owner_module,
 )
-from branespace.app.services.agent_runs.sequential.http.owner.production_owner import (
+from branespace.app.services.agents.runs.sequential.http.owner.production_owner import (
     ProductionSequentialHttpChallengeOwner,
     ProductionSequentialHttpChallengeOwnerFactory,
     SequentialHttpConsumedRunIdentity,
 )
-from branespace.app.services.agent_runs.sequential.preparation.initial.challenge import (
+from branespace.app.services.agents.runs.sequential.preparation.initial.challenge import (
     SequentialRunInitialChallengePreparationState,
     SequentialRunInitialChallengeResult,
     SequentialRunInitialChallengeState,
 )
-from branespace.app.services.agent_runs.sequential.preparation.initial.currentness import (
+from branespace.app.services.agents.runs.sequential.preparation.initial.currentness import (
     SequentialRunConsumedLiveCustody,
 )
-from branespace.app.services.agent_runs.sequential.preparation.initial.results import (
+from branespace.app.services.agents.runs.sequential.preparation.initial.results import (
     LocalHttpSequentialRunPreparationReason,
     LocalHttpSequentialRunPreparationResult,
     PreparedLocalHttpSequentialRun,
 )
-from branespace.app.services.local_access.web_shell_presenter import (
-    InMemoryWebShellPresenterRegistry,
-    WebShellPresenterProof,
-)
-from branespace.app.services.plugin_runtime import (
+from branespace.app.services.extensions.runtime import (
     MountedPluginRuntime,
     PluginRuntimeOperationScopeRegistry,
+)
+from branespace.app.services.governance.local_access.web_shell_presenter import (
+    InMemoryWebShellPresenterRegistry,
+    WebShellPresenterProof,
 )
 from branespace.kernel.domain.agents.sequential.admission.sequential_command_results import (
     AgentRunSequentialCommandNamespace,

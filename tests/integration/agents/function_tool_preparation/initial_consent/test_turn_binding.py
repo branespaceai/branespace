@@ -9,31 +9,31 @@ from unittest.mock import patch
 from uuid import uuid4
 
 from branespace.app.runtime.agent_worker.session import launch_agent_run_sequential_worker
-from branespace.app.services.agent_runs.function_tools.execution.currentness import (
+from branespace.app.services.agents.runs.function_tools.execution.currentness import (
     FunctionToolRunCurrentness,
     FunctionToolSessionUnavailable,
 )
-from branespace.app.services.agent_runs.function_tools.inspection.runs import (
+from branespace.app.services.agents.runs.function_tools.inspection.runs import (
     inspect_function_tool_run,
 )
-from branespace.app.services.agent_runs.function_tools.preparation.authority import (
+from branespace.app.services.agents.runs.function_tools.preparation.authority import (
     capture_function_tool_initial_authority,
 )
-from branespace.app.services.agent_runs.function_tools.preparation.initial import (
+from branespace.app.services.agents.runs.function_tools.preparation.initial import (
     FunctionToolInitialConsentUnavailable,
     prepare_function_tool_initial_consent,
 )
-from branespace.app.services.agent_runs.function_tools.preparation.owner import (
+from branespace.app.services.agents.runs.function_tools.preparation.owner import (
     prepare_function_tool_cli_initial_run,
 )
-from branespace.app.services.agent_runs.sequential.execution.currentness.computer import (
+from branespace.app.services.agents.runs.sequential.execution.currentness.computer import (
     _mint_sequential_computer_currentness_from_prepared_resource,
 )
-from branespace.app.services.agent_runs.sequential.preparation.initial.persistence import (
+from branespace.app.services.agents.runs.sequential.preparation.initial.persistence import (
     read_durable_sequential_run_challenge,
 )
-from branespace.app.services.agent_sessions.lifecycle.commands import AgentSessionService
-from branespace.app.services.agent_sessions.runtime import function_tool_run_binding as binding
+from branespace.app.services.agents.sessions.lifecycle.commands import AgentSessionService
+from branespace.app.services.agents.sessions.runtime import function_tool_run_binding as binding
 from branespace.data_layer.sqlite.agents.conversation_turns.store import SQLiteAgentSessionTurnStore
 from branespace.data_layer.sqlite.database.manager import connect_existing_database, database_path
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
@@ -185,7 +185,7 @@ class FunctionToolTurnBindingTests(unittest.TestCase):
         owner = prepare_function_tool_cli_initial_run(self.f.prepared)
         self.addCleanup(owner.close)
         with patch(
-            "branespace.app.services.agent_runs.function_tools.preparation.owner.LocalSequentialRunInitialChallengePresenter.present",
+            "branespace.app.services.agents.runs.function_tools.preparation.owner.LocalSequentialRunInitialChallengePresenter.present",
             return_value=True,
         ):
             initialized = owner.present_and_consume()
@@ -223,7 +223,7 @@ class FunctionToolTurnBindingTests(unittest.TestCase):
         owner = prepare_function_tool_cli_initial_run(self.f.prepared)
         self.addCleanup(owner.close)
         with patch(
-            "branespace.app.services.agent_runs.function_tools.preparation.owner.LocalSequentialRunInitialChallengePresenter.present",
+            "branespace.app.services.agents.runs.function_tools.preparation.owner.LocalSequentialRunInitialChallengePresenter.present",
             return_value=True,
         ):
             initialized = owner.present_and_consume()

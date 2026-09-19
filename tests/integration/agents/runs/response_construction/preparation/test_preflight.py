@@ -13,21 +13,21 @@ from typing import Any
 from unittest.mock import patch
 
 from branespace.app.runtime.plugins.sources import discover_source_plugins
-from branespace.app.services.agent_runs.sequential.construction.preparation import (
+from branespace.app.services.agents.runs.sequential.construction.preparation import (
     preflight as preflight_module,
 )
-from branespace.app.services.agent_runs.sequential.construction.preparation.preflight import (
+from branespace.app.services.agents.runs.sequential.construction.preparation.preflight import (
     SequentialResponseConstructionPreflightUnavailable,
     _resolve_sequential_response_construction_preflight,
     _revalidate_sequential_response_construction_preflight,
     _selected_sequential_response_construction_activations,
 )
-from branespace.app.services.plugin_management.lifecycle.commands import (
+from branespace.app.services.extensions.management.lifecycle.commands import (
     activate_plugin,
     enable_plugin,
     install_plugin,
 )
-from branespace.app.services.plugin_runtime import (
+from branespace.app.services.extensions.runtime import (
     ActivatedPluginManifestDigest,
     MountedPluginRuntime,
     PluginRuntimeLoadingResult,

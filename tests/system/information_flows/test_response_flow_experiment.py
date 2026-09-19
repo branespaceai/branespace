@@ -12,7 +12,7 @@ from unittest.mock import patch
 from fastapi.testclient import TestClient
 
 from branespace.app.cli.sequential import sequential_agent_runs as sequential_cli
-from branespace.app.services.agent_runs.sequential.execution.coordinator.coordinator import (
+from branespace.app.services.agents.runs.sequential.execution.coordinator.coordinator import (
     SequentialAgentRunCoordinator,
 )
 from branespace.kernel.domain.agents.sequential.admission.sequential_command_results import (

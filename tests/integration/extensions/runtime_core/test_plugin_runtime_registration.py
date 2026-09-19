@@ -19,12 +19,12 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
     def test_runtime_entrypoint_imports_use_process_local_lock(self) -> None:
         import threading
 
-        from branespace.app.services.plugin_runtime.loading import commands
+        from branespace.app.services.extensions.runtime.loading import commands
 
         self.assertIsInstance(commands._PLUGIN_RUNTIME_IMPORT_LOCK, type(threading.RLock()))
 
     def test_handler_ready_registry_requires_exactly_one_handler_identity(self) -> None:
-        from branespace.app.services.plugin_runtime import (
+        from branespace.app.services.extensions.runtime import (
             PluginRuntimeLoadingResult,
             ProviderHandlerReference,
             handler_ready_active_capabilities,
@@ -78,7 +78,7 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
         self.assertTrue(duplicated.sealed)
 
     def test_registration_context_collects_provider_descriptors_for_one_plugin(self) -> None:
-        from branespace.app.services.plugin_runtime import RuntimeRegistrationContext
+        from branespace.app.services.extensions.runtime import RuntimeRegistrationContext
 
         context = RuntimeRegistrationContext(plugin_id="ai.branespace.models.openai")
 
@@ -96,7 +96,7 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
         self.assertIs(descriptor.risk_class, RiskClass.MEDIUM)
 
     def test_registration_context_collects_provider_handler_references(self) -> None:
-        from branespace.app.services.plugin_runtime import RuntimeRegistrationContext
+        from branespace.app.services.extensions.runtime import RuntimeRegistrationContext
 
         def handle(*args, **kwargs):
             raise AssertionError("provider handler must not be invoked")
@@ -125,7 +125,7 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
     def test_registration_context_marks_varargs_kwargs_provider_handler_legacy(
         self,
     ) -> None:
-        from branespace.app.services.plugin_runtime import RuntimeRegistrationContext
+        from branespace.app.services.extensions.runtime import RuntimeRegistrationContext
 
         def handle(*args, **kwargs):
             raise AssertionError("provider handler must not be invoked")
@@ -146,7 +146,7 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
     def test_registration_context_rejects_varargs_only_provider_handler(
         self,
     ) -> None:
-        from branespace.app.services.plugin_runtime import RuntimeRegistrationContext
+        from branespace.app.services.extensions.runtime import RuntimeRegistrationContext
 
         def handle(*args):
             return {}
@@ -167,7 +167,7 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
     def test_registration_context_marks_request_varargs_provider_handler_legacy(
         self,
     ) -> None:
-        from branespace.app.services.plugin_runtime import RuntimeRegistrationContext
+        from branespace.app.services.extensions.runtime import RuntimeRegistrationContext
 
         def handle(request, *args):
             raise AssertionError("provider handler must not be invoked")
@@ -187,7 +187,7 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
     def test_registration_context_marks_request_context_varargs_provider_handler_context_aware(
         self,
     ) -> None:
-        from branespace.app.services.plugin_runtime import RuntimeRegistrationContext
+        from branespace.app.services.extensions.runtime import RuntimeRegistrationContext
 
         def handle(request, context, *args):
             raise AssertionError("provider handler must not be invoked")
@@ -207,7 +207,7 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
     def test_registration_context_marks_two_argument_provider_handler_context_aware(
         self,
     ) -> None:
-        from branespace.app.services.plugin_runtime import RuntimeRegistrationContext
+        from branespace.app.services.extensions.runtime import RuntimeRegistrationContext
 
         def handle(request, context):
             raise AssertionError("provider handler must not be invoked")
@@ -227,7 +227,7 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
     def test_registration_context_marks_one_argument_provider_handler_legacy(
         self,
     ) -> None:
-        from branespace.app.services.plugin_runtime import RuntimeRegistrationContext
+        from branespace.app.services.extensions.runtime import RuntimeRegistrationContext
 
         def handle(request):
             raise AssertionError("provider handler must not be invoked")
@@ -246,7 +246,7 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
     def test_registration_context_rejects_provider_handler_with_no_request_argument(
         self,
     ) -> None:
-        from branespace.app.services.plugin_runtime import RuntimeRegistrationContext
+        from branespace.app.services.extensions.runtime import RuntimeRegistrationContext
 
         def handle():
             return {}
@@ -267,7 +267,7 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
     def test_registration_context_rejects_provider_handler_with_too_many_required_arguments(
         self,
     ) -> None:
-        from branespace.app.services.plugin_runtime import RuntimeRegistrationContext
+        from branespace.app.services.extensions.runtime import RuntimeRegistrationContext
 
         def handle(request, context, extra):
             return {}
@@ -288,7 +288,7 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
     def test_registration_context_rejects_provider_handler_with_varargs_and_too_many_required_arguments(
         self,
     ) -> None:
-        from branespace.app.services.plugin_runtime import RuntimeRegistrationContext
+        from branespace.app.services.extensions.runtime import RuntimeRegistrationContext
 
         def handle(request, context, extra, *args):
             return {}
@@ -309,7 +309,7 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
     def test_registration_context_rejects_provider_handler_with_required_keyword_only_argument(
         self,
     ) -> None:
-        from branespace.app.services.plugin_runtime import RuntimeRegistrationContext
+        from branespace.app.services.extensions.runtime import RuntimeRegistrationContext
 
         def request_with_keyword_only(request, *, extra):
             return {}
@@ -340,7 +340,7 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
                 self.assertEqual(context.provider_handlers, ())
 
     def test_registration_context_rejects_non_callable_provider_handler(self) -> None:
-        from branespace.app.services.plugin_runtime import RuntimeRegistrationContext
+        from branespace.app.services.extensions.runtime import RuntimeRegistrationContext
 
         context = RuntimeRegistrationContext(plugin_id="ai.branespace.models.openai")
 
@@ -356,7 +356,7 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
         self.assertEqual(context.provider_handlers, ())
 
     def test_registration_context_does_not_allow_plugin_id_override(self) -> None:
-        from branespace.app.services.plugin_runtime import RuntimeRegistrationContext
+        from branespace.app.services.extensions.runtime import RuntimeRegistrationContext
 
         context = RuntimeRegistrationContext(plugin_id="ai.branespace.models.openai")
 
@@ -382,7 +382,7 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
     def test_registration_context_rejects_model_authority_before_provider_registration(
         self,
     ) -> None:
-        from branespace.app.services.plugin_runtime import RuntimeRegistrationContext
+        from branespace.app.services.extensions.runtime import RuntimeRegistrationContext
 
         context = RuntimeRegistrationContext(
             plugin_id="ai.branespace.fixture.scoped_model_provider"
@@ -400,7 +400,7 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
     def test_registration_context_rejects_duplicate_model_authority_declarations(
         self,
     ) -> None:
-        from branespace.app.services.plugin_runtime import RuntimeRegistrationContext
+        from branespace.app.services.extensions.runtime import RuntimeRegistrationContext
 
         context = RuntimeRegistrationContext(
             plugin_id="ai.branespace.fixture.scoped_model_provider"
@@ -428,7 +428,7 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
     def test_registration_context_rejects_model_authority_for_non_model_provider(
         self,
     ) -> None:
-        from branespace.app.services.plugin_runtime import RuntimeRegistrationContext
+        from branespace.app.services.extensions.runtime import RuntimeRegistrationContext
 
         context = RuntimeRegistrationContext(plugin_id="ai.branespace.fixture.search")
         context.provide_capability(
@@ -447,7 +447,7 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
         self.assertEqual(context.model_inference_authorities, ())
 
     def test_registration_context_collects_app_lifecycle_hook_descriptors(self) -> None:
-        from branespace.app.services.plugin_runtime import (
+        from branespace.app.services.extensions.runtime import (
             APP_LIFECYCLE_READY_SIGNAL,
             RuntimeRegistrationContext,
         )
@@ -466,7 +466,7 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
         self.assertEqual(descriptor.signal_name, "app.lifecycle.ready")
 
     def test_registration_context_collects_app_lifecycle_hook_handler_references(self) -> None:
-        from branespace.app.services.plugin_runtime import (
+        from branespace.app.services.extensions.runtime import (
             APP_LIFECYCLE_READY_SIGNAL,
             RuntimeRegistrationContext,
         )
@@ -491,7 +491,7 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
         self.assertIs(handler_ref.handler, on_ready)
 
     def test_registration_context_rejects_non_callable_app_lifecycle_hook_handler(self) -> None:
-        from branespace.app.services.plugin_runtime import (
+        from branespace.app.services.extensions.runtime import (
             APP_LIFECYCLE_READY_SIGNAL,
             RuntimeRegistrationContext,
         )
@@ -509,7 +509,7 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
         self.assertEqual(context.app_lifecycle_hook_handlers, ())
 
     def test_registration_context_rejects_sync_app_lifecycle_hook_handler(self) -> None:
-        from branespace.app.services.plugin_runtime import (
+        from branespace.app.services.extensions.runtime import (
             APP_LIFECYCLE_READY_SIGNAL,
             RuntimeRegistrationContext,
         )
@@ -530,7 +530,7 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
         self.assertEqual(context.app_lifecycle_hook_handlers, ())
 
     def test_lifecycle_context_records_observation_through_injected_recorder(self) -> None:
-        from branespace.app.services.plugin_runtime import (
+        from branespace.app.services.extensions.runtime import (
             APP_LIFECYCLE_READY_SIGNAL,
             AppLifecycleSignalContext,
         )
@@ -587,14 +587,14 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
         )
 
     def test_runtime_registration_context_does_not_expose_observation_recording(self) -> None:
-        from branespace.app.services.plugin_runtime import RuntimeRegistrationContext
+        from branespace.app.services.extensions.runtime import RuntimeRegistrationContext
 
         context = RuntimeRegistrationContext(plugin_id="ai.branespace.fixture.observer")
 
         self.assertFalse(hasattr(context, "record_observation"))
 
     def test_registration_context_rejects_unknown_app_lifecycle_signal(self) -> None:
-        from branespace.app.services.plugin_runtime import RuntimeRegistrationContext
+        from branespace.app.services.extensions.runtime import RuntimeRegistrationContext
 
         context = RuntimeRegistrationContext(plugin_id="ai.branespace.fixture.startup")
 
@@ -607,7 +607,7 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
         self.assertEqual(context.app_lifecycle_hook_descriptors, ())
 
     def test_registration_context_rejects_duplicate_app_lifecycle_hook_ids(self) -> None:
-        from branespace.app.services.plugin_runtime import (
+        from branespace.app.services.extensions.runtime import (
             APP_LIFECYCLE_READY_SIGNAL,
             RuntimeRegistrationContext,
         )
@@ -628,7 +628,7 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
         self.assertEqual(len(context.app_lifecycle_hook_descriptors), 1)
 
     def test_registration_context_plugin_id_is_immutable(self) -> None:
-        from branespace.app.services.plugin_runtime import RuntimeRegistrationContext
+        from branespace.app.services.extensions.runtime import RuntimeRegistrationContext
 
         context = RuntimeRegistrationContext(plugin_id="ai.branespace.models.openai")
 
@@ -647,7 +647,7 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
         )
 
     def test_runtime_loading_result_defaults_to_empty_registry(self) -> None:
-        from branespace.app.services.plugin_runtime import PluginRuntimeLoadingResult
+        from branespace.app.services.extensions.runtime import PluginRuntimeLoadingResult
 
         result = PluginRuntimeLoadingResult.empty()
 
@@ -655,7 +655,7 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
         self.assertEqual(result.active_capabilities.providers_for("model.chat.infer"), ())
 
     def test_record_plugin_runtime_observation_appends_fixed_event(self) -> None:
-        from branespace.app.services.plugin_runtime import (
+        from branespace.app.services.extensions.runtime import (
             APP_LIFECYCLE_READY_SIGNAL,
             PLUGIN_RUNTIME_OBSERVATION_EVENT_SOURCE,
             PLUGIN_RUNTIME_OBSERVATION_RECORDED_EVENT_TYPE,
@@ -695,7 +695,7 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
         )
 
     def test_record_plugin_runtime_observation_rejects_padded_kind(self) -> None:
-        from branespace.app.services.plugin_runtime import (
+        from branespace.app.services.extensions.runtime import (
             APP_LIFECYCLE_READY_SIGNAL,
             record_plugin_runtime_observation,
         )
@@ -718,7 +718,7 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
                 self.assertEqual(SQLiteEventStore(connection).list_events(), ())
 
     def test_record_plugin_runtime_observation_rejects_non_object_data(self) -> None:
-        from branespace.app.services.plugin_runtime import (
+        from branespace.app.services.extensions.runtime import (
             APP_LIFECYCLE_READY_SIGNAL,
             record_plugin_runtime_observation,
         )
@@ -741,7 +741,7 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
                 self.assertEqual(SQLiteEventStore(connection).list_events(), ())
 
     def test_record_plugin_runtime_observation_requires_initialized_home(self) -> None:
-        from branespace.app.services.plugin_runtime import (
+        from branespace.app.services.extensions.runtime import (
             APP_LIFECYCLE_READY_SIGNAL,
             record_plugin_runtime_observation,
         )

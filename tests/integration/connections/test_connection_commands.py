@@ -4,7 +4,7 @@ import tempfile
 import unittest
 from contextlib import closing
 
-from branespace.app.services.connections import (
+from branespace.app.services.governance.connections import (
     ConnectionCommandError,
     create_connection,
     delete_connection,
@@ -16,7 +16,7 @@ from branespace.app.services.connections import (
     set_global_default_connection,
     update_connection,
 )
-from branespace.app.services.connections.lifecycle.contract_resolution import (
+from branespace.app.services.governance.connections.lifecycle.contract_resolution import (
     ConnectionContractResolutionError,
     validate_connection_settings_against_schema,
 )

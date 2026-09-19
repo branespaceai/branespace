@@ -5,7 +5,13 @@ import unittest
 from dataclasses import replace
 from pathlib import Path
 
-from branespace.app.services.capabilities.invocation_traces import list_capability_invocation_traces
+from branespace.app.services.extensions.management.lifecycle.commands import disable_plugin
+from branespace.app.services.extensions.runtime import (
+    load_plugin_runtime_providers,
+)
+from branespace.app.services.governance.capabilities.invocation_traces import (
+    list_capability_invocation_traces,
+)
 from branespace.app.services.models.inference import (
     MODEL_INFER_DOWNSTREAM_PROVIDER_ROLE,
     MODEL_INFER_PRIMARY_PROVIDER_ROLE,
@@ -14,10 +20,6 @@ from branespace.app.services.models.inference import (
     invoke_model_inference_with_trace,
     invoke_prepared_model_inference_provider,
     prepare_model_inference_provider_invocation,
-)
-from branespace.app.services.plugin_management.lifecycle.commands import disable_plugin
-from branespace.app.services.plugin_runtime import (
-    load_plugin_runtime_providers,
 )
 from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
 from branespace.kernel.domain.models.model_inference import (

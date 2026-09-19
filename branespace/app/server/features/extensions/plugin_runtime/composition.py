@@ -4,7 +4,7 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
-from branespace.app.services.plugin_runtime import (
+from branespace.app.services.extensions.runtime import (
     AppLifecycleSignalDeliveryInspectionResult,
     MountedPluginRuntime,
     PluginRuntimeInspectionResult,

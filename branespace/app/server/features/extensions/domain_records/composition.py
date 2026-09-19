@@ -5,19 +5,19 @@ from collections.abc import Iterable, Mapping
 from pathlib import Path
 from typing import Any
 
-from branespace.app.services.domain_records.authority import (
+from branespace.app.services.extensions.domain_records.authority import (
     DomainRecordAuthorityUnavailable,
     ResolvedDomainRecordAuthority,
     resolve_domain_record_authority,
 )
-from branespace.app.services.domain_records.catalog import (
+from branespace.app.services.extensions.domain_records.catalog import (
     ActivatedDomainRecordType,
     DomainRecordCatalogUnavailable,
     activated_domain_record_type_value,
     list_activated_domain_record_types,
     resolve_activated_domain_record_type,
 )
-from branespace.app.services.domain_records.commands import (
+from branespace.app.services.extensions.domain_records.commands import (
     DomainRecordCommandOutcomeUnknown,
     DomainRecordCommandRejected,
     DomainRecordCommandUnavailable,
@@ -25,23 +25,23 @@ from branespace.app.services.domain_records.commands import (
     replace_domain_record,
     tombstone_domain_record,
 )
-from branespace.app.services.domain_records.dtos import (
+from branespace.app.services.extensions.domain_records.dtos import (
     DomainRecordDisplayResult,
     DomainRecordMutationResult,
 )
-from branespace.app.services.domain_records.external_authority import (
+from branespace.app.services.extensions.domain_records.external_authority import (
     ExternalDomainRecordInvocationResult,
     ExternalDomainRecordProjection,
     invoke_external_domain_record,
 )
-from branespace.app.services.domain_records.queries import (
+from branespace.app.services.extensions.domain_records.queries import (
     DomainRecordQueryRejected,
     DomainRecordQueryUnavailable,
     list_domain_record_types,
     query_domain_records,
     read_domain_record,
 )
-from branespace.app.services.plugin_runtime import MountedPluginRuntime
+from branespace.app.services.extensions.runtime import MountedPluginRuntime
 from branespace.bootstrap.adapters.secrets.registry import default_secret_vault_registry
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
 from branespace.kernel.domain.domain_records.external_authority import (

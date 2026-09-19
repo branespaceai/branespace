@@ -7,8 +7,8 @@ from contextlib import closing
 from pathlib import Path
 from unittest.mock import patch
 
-from branespace.app.services.agent_runs.core import authority_commands
-from branespace.app.services.agent_runs.core.authority_commands import (
+from branespace.app.services.agents.runs.core import authority_commands
+from branespace.app.services.agents.runs.core.authority_commands import (
     AUTHORITY_GRANT_FAILED_REASON,
     AUTHORITY_GRANT_OUTCOME_UNKNOWN_REASON,
     AUTHORITY_REVOKE_FAILED_REASON,

@@ -3,7 +3,7 @@ from __future__ import annotations
 from collections.abc import Iterable
 from pathlib import Path
 
-from branespace.app.services.agent_run_composition_presets import (
+from branespace.app.services.agents.composition_presets import (
     AgentRunCompositionPresetAvailabilityResult,
     AgentRunCompositionPresetCommandConflict,
     AgentRunCompositionPresetCommandError,
@@ -22,7 +22,7 @@ from branespace.app.services.agent_run_composition_presets import (
     replace_agent_run_composition_preset,
     set_default_agent_run_composition_preset,
 )
-from branespace.app.services.plugin_runtime import (
+from branespace.app.services.extensions.runtime import (
     MountedPluginRuntime,
     PluginRuntimeLoadingResult,
     current_runtime_loading_result,

@@ -8,6 +8,7 @@ from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
 
+from branespace.app.services.extensions.runtime import load_plugin_runtime_providers
 from branespace.app.services.models.embedding import commands as model_embedding_commands
 from branespace.app.services.models.embedding import (
     invoke_model_embedding,
@@ -16,7 +17,6 @@ from branespace.app.services.models.embedding import (
 from branespace.app.services.models.embedding.bindings import (
     resolve_model_embedding_operation_binding,
 )
-from branespace.app.services.plugin_runtime import load_plugin_runtime_providers
 from branespace.data_layer.sqlite.database.manager import connect_database, database_path
 from branespace.data_layer.sqlite.governance.permissions.scoped_store import (
     SQLiteScopedPermissionGrantStore,

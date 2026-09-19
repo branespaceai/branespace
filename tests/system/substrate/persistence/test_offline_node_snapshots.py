@@ -12,7 +12,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from branespace import __version__
-from branespace.app.services.agent_sessions.context.operation_workspace import (
+from branespace.app.services.agents.sessions.context.operation_workspace import (
     AgentSessionOperationWorkspace,
 )
 from branespace.app.services.backups import commands as snapshot_commands

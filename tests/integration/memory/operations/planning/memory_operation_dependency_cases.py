@@ -3,6 +3,7 @@ from __future__ import annotations
 import inspect
 from dataclasses import replace
 
+from branespace.app.services.extensions.runtime import ActivatedPluginManifestDigest
 from branespace.app.services.memory.operation_contracts.bindings import (
     MEMORY_DOCUMENT_EMBEDDING_DEPENDENCY_SCHEMA_ID,
     MEMORY_QUERY_EMBEDDING_DEPENDENCY_SCHEMA_ID,
@@ -20,7 +21,6 @@ from branespace.app.services.memory.operation_contracts.dtos import (
     MEMORY_DEPENDENCY_PROFILE_V2_SCHEMA_VERSION,
     MEMORY_OPERATION_PROFILE_SCHEMA_VERSION,
 )
-from branespace.app.services.plugin_runtime import ActivatedPluginManifestDigest
 from branespace.kernel.domain.governance.permissions import RiskClass
 from branespace.kernel.domain.governance.scoped_permissions import (
     scoped_authority_scope_digest,

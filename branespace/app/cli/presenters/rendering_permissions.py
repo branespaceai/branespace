@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from branespace.app.cli.presenters.rendering_values import yes_no
-from branespace.app.services.permissions import (
+from branespace.app.services.governance.permissions import (
     PermissionDecisionInspectionResult,
     PermissionGrantAuditListResult,
     PermissionGrantListResult,
@@ -9,7 +9,7 @@ from branespace.app.services.permissions import (
     PermissionPromptabilityInspectionResult,
     PermissionRecoveryCommandResult,
 )
-from branespace.app.services.permissions.dtos import (
+from branespace.app.services.governance.permissions.dtos import (
     PermissionGrantCommandResult,
     PermissionRevokeCommandResult,
 )

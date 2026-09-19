@@ -4,10 +4,10 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from branespace.app.services.agent_runs.sequential.execution.lifecycle.lifecycle import (
+from branespace.app.services.agents.runs.sequential.execution.lifecycle.lifecycle import (
     SequentialAgentMoveLifecycleOwner,
 )
-from branespace.app.services.agent_runs.sequential.execution.lifecycle.lifecycle_types import (
+from branespace.app.services.agents.runs.sequential.execution.lifecycle.lifecycle_types import (
     SequentialMoveLifecycleUnavailable,
     SequentialMoveRole,
 )

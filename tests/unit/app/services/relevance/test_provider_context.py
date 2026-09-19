@@ -4,13 +4,13 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from branespace.app.services.governance.connection_context import RuntimeConnectionResolutionError
 from branespace.app.services.relevance.runtime.context import (
     RELEVANCE_HOST_PROJECTION_WORKER_OPERATION_BINDING_SCHEMA_ID,
     RelevanceHostProjectionWorkerOperationBindingContext,
     _seal_relevance_host_projection_worker_context,
     _valid_query_inputs,
 )
-from branespace.app.services.runtime_connection_context import RuntimeConnectionResolutionError
 from branespace.data_layer.sqlite.extensions.plugins.migrations import (
     PluginMigration,
     connect_plugin_database,

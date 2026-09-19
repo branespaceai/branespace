@@ -9,22 +9,22 @@ from contextlib import closing
 from dataclasses import replace
 from unittest.mock import patch
 
-from branespace.app.services.agent_tools.preparation.options import (
-    FunctionToolOptionsCatalog,
-    FunctionToolOptionsUnavailable,
-)
-from branespace.app.services.connections import create_connection
-from branespace.app.services.connections.catalog.authority import RemoteCatalogAuthority
-from branespace.app.services.connections.catalog.discovery import RemoteCatalogDiscovery
-from branespace.app.services.plugin_runtime import (
-    load_plugin_runtime_providers,
-    mount_plugin_runtime,
-)
-from branespace.app.services.sequential_agent_run_composition_presets.function_tools import (
+from branespace.app.services.agents.sequential_presets.function_tools import (
     FunctionToolPresetConflict,
     FunctionToolPresetService,
     FunctionToolPresetUnavailable,
 )
+from branespace.app.services.agents.tools.preparation.options import (
+    FunctionToolOptionsCatalog,
+    FunctionToolOptionsUnavailable,
+)
+from branespace.app.services.extensions.runtime import (
+    load_plugin_runtime_providers,
+    mount_plugin_runtime,
+)
+from branespace.app.services.governance.connections import create_connection
+from branespace.app.services.governance.connections.catalog.authority import RemoteCatalogAuthority
+from branespace.app.services.governance.connections.catalog.discovery import RemoteCatalogDiscovery
 from branespace.data_layer.sqlite.agents.sequential_presets.store import (
     SQLiteSequentialAgentRunCompositionPresetStore,
 )

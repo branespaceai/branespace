@@ -11,19 +11,19 @@ from pathlib import Path
 from threading import Thread
 from unittest.mock import patch
 
-from branespace.app.services.agent_runs.memory_aware import (
+from branespace.app.services.agents.runs.memory_aware import (
     bindings as memory_aware_bindings,
 )
-from branespace.app.services.agent_runs.memory_aware.bindings import (
+from branespace.app.services.agents.runs.memory_aware.bindings import (
     AGENT_RUN_MEMORY_AWARE_OUTER_PREBINDING_UNAVAILABLE_REASON,
     _AgentRunMemoryAwareOuterPrebindingUnavailable,
 )
-from branespace.app.services.agent_runs.memory_aware.context import (
+from branespace.app.services.agents.runs.memory_aware.context import (
     AgentRunMemoryAwareOperationBindingContext,
     AgentRunMemoryAwareProviderInvocationContext,
     _AgentRunMemoryAwareInvocationController,
 )
-from branespace.app.services.agent_runs.memory_aware.execution import (
+from branespace.app.services.agents.runs.memory_aware.execution import (
     _PreparedAgentRunMemoryAwareExecution,
 )
 from branespace.kernel.domain.agents.runs.agent_run_contracts import (

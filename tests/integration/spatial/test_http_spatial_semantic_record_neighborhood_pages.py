@@ -9,7 +9,7 @@ from fastapi.testclient import TestClient
 from branespace.app.server.features.spatial_semantic_record_neighborhoods import (
     AppSpatialSemanticRecordNeighborhoodEndpoint,
 )
-from branespace.app.services.spatial_semantic_record_neighborhoods import (
+from branespace.app.services.relevance.record_neighborhoods import (
     SpatialSemanticRecord,
     SpatialSemanticRecordEdge,
     SpatialSemanticRecordNeighborhoodProvider,

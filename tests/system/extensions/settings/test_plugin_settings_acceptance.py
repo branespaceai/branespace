@@ -12,7 +12,15 @@ from fastapi.testclient import TestClient
 
 from branespace.app.cli.main import main
 from branespace.app.server.application.main import create_server_app
-from branespace.app.services.connections import (
+from branespace.app.services.extensions.management.lifecycle import disable_plugin
+from branespace.app.services.extensions.management.settings import (
+    PluginSettingsCommandValidationError,
+    get_plugin_settings,
+    list_plugin_settings,
+    replace_plugin_settings,
+)
+from branespace.app.services.extensions.runtime import load_plugin_runtime_providers
+from branespace.app.services.governance.connections import (
     create_connection,
     set_global_default_connection,
 )
@@ -21,14 +29,6 @@ from branespace.app.services.models.provider_options import (
     MODEL_PROVIDER_OPTION_INSPECTION_UNAVAILABLE,
     inspect_model_provider_option,
 )
-from branespace.app.services.plugin_management.lifecycle import disable_plugin
-from branespace.app.services.plugin_management.settings import (
-    PluginSettingsCommandValidationError,
-    get_plugin_settings,
-    list_plugin_settings,
-    replace_plugin_settings,
-)
-from branespace.app.services.plugin_runtime import load_plugin_runtime_providers
 from branespace.bootstrap.home.paths import ensure_home
 from branespace.data_layer.sqlite.database.manager import (
     connect_database,

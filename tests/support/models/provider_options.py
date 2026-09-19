@@ -8,12 +8,12 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from branespace.app.services.connections.lifecycle.commands import (
+from branespace.app.services.extensions.runtime import (
+    load_plugin_runtime_providers,
+)
+from branespace.app.services.governance.connections.lifecycle.commands import (
     create_connection,
     set_global_default_connection,
-)
-from branespace.app.services.plugin_runtime import (
-    load_plugin_runtime_providers,
 )
 from branespace.data_layer.sqlite.database.manager import (
     connect_readonly_database,

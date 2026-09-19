@@ -5,10 +5,10 @@ from dataclasses import dataclass
 from dataclasses import replace as dataclass_replace
 from uuid import uuid4
 
-from branespace.app.services.agent_runs.sequential.callbacks.computer.execution.inspection import (
+from branespace.app.services.agents.runs.sequential.callbacks.computer.execution.inspection import (
     SequentialRunComputerOperationInspector,
 )
-from branespace.app.services.agent_runs.sequential.callbacks.computer.execution.sqlite_inspection import (
+from branespace.app.services.agents.runs.sequential.callbacks.computer.execution.sqlite_inspection import (
     SQLiteSequentialRunComputerOperationInspectionSnapshotReader,
 )
 from branespace.data_layer.sqlite.agents.delegations import (

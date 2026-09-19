@@ -7,10 +7,10 @@ from pathlib import Path
 from unittest.mock import patch
 from uuid import UUID, uuid4
 
-from branespace.app.services.agent_runs.core import (
+from branespace.app.services.agents.runs.core import (
     terminalization as agent_run_terminalization,
 )
-from branespace.app.services.agent_runs.memory_aware import (
+from branespace.app.services.agents.runs.memory_aware import (
     coordinator as memory_aware_coordinator,
 )
 from branespace.app.services.memory.operation_invocations.fanout_types import (

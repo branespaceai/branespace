@@ -15,32 +15,32 @@ from threading import Event
 from unittest.mock import patch
 from uuid import uuid4
 
-from branespace.app.services.agent_runs.sequential.callbacks.computer.execution.resource_profile import (
+from branespace.app.services.agents.runs.sequential.callbacks.computer.execution.resource_profile import (
     prepare_sequential_run_computer_resource,
 )
-from branespace.app.services.agent_sessions.runtime.function_tool_preparation import (
-    prepare_function_tool_web_roles,
-)
-from branespace.app.services.agent_tools.preparation import profile as profile_module
-from branespace.app.services.agent_tools.preparation.profile import (
-    FunctionToolProfileUnavailable,
-    prepare_function_tool_profile,
-)
-from branespace.app.services.local_access.web_shell_presenter import (
-    InMemoryWebShellPresenterRegistry,
-    WebShellPresenterBootstrap,
-)
-from branespace.app.services.plugin_management.lifecycle.commands import disable_plugin
-from branespace.app.services.plugin_runtime import (
-    load_plugin_runtime_providers,
-    mount_plugin_runtime,
-)
-from branespace.app.services.sequential_agent_run_composition_presets.function_tool_authority import (
+from branespace.app.services.agents.sequential_presets.function_tool_authority import (
     FunctionToolAuthorityUnavailable,
     FunctionToolProfileAuthority,
 )
-from branespace.app.services.sequential_agent_run_composition_presets.function_tool_grant_reviews import (
+from branespace.app.services.agents.sequential_presets.function_tool_grant_reviews import (
     FunctionToolGrantReviews,
+)
+from branespace.app.services.agents.sessions.runtime.function_tool_preparation import (
+    prepare_function_tool_web_roles,
+)
+from branespace.app.services.agents.tools.preparation import profile as profile_module
+from branespace.app.services.agents.tools.preparation.profile import (
+    FunctionToolProfileUnavailable,
+    prepare_function_tool_profile,
+)
+from branespace.app.services.extensions.management.lifecycle.commands import disable_plugin
+from branespace.app.services.extensions.runtime import (
+    load_plugin_runtime_providers,
+    mount_plugin_runtime,
+)
+from branespace.app.services.governance.local_access.web_shell_presenter import (
+    InMemoryWebShellPresenterRegistry,
+    WebShellPresenterBootstrap,
 )
 from branespace.data_layer.sqlite.agents.conversation_turns.store import SQLiteAgentSessionTurnStore
 from branespace.data_layer.sqlite.agents.sequential_presets.store import (
@@ -490,7 +490,7 @@ def register(context):
             self.assertRaises(FunctionToolProfileUnavailable),
         ):
             pool.submit(prepared.require_current).result()
-        from branespace.app.services.agent_tools.preparation import profile as module
+        from branespace.app.services.agents.tools.preparation import profile as module
 
         original = module._projections
         # A retained configuration performs no projection callback. Move to an

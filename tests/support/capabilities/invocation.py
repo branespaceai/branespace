@@ -226,7 +226,10 @@ def write_context_aware_caller_fixture(source_root: Path) -> Path:
 
 
 def create_context_default_connection(app_home: Path, plugin_source_root: Path) -> None:
-    from branespace.app.services.connections import create_connection, set_global_default_connection
+    from branespace.app.services.governance.connections import (
+        create_connection,
+        set_global_default_connection,
+    )
 
     created = create_connection(
         home=app_home,

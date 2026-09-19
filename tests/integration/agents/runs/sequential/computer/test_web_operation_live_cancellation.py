@@ -7,27 +7,27 @@ from threading import Thread
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from branespace.app.services.agent_runs.sequential.callbacks.computer.approval.approval import (
+from branespace.app.services.agents.runs.sequential.callbacks.computer.approval.approval import (
     SequentialComputerOperationApprovalCancelled,
 )
-from branespace.app.services.agent_runs.sequential.execution.lifecycle.cancellation import (
+from branespace.app.services.agents.runs.sequential.execution.lifecycle.cancellation import (
     SequentialCancellationResult,
 )
-from branespace.app.services.agent_runs.sequential.execution.lifecycle.live_cancellation import (
+from branespace.app.services.agents.runs.sequential.execution.lifecycle.live_cancellation import (
     _SequentialAgentRunLiveCancellationControl,
 )
-from branespace.app.services.agent_runs.sequential.http.challenge.contracts import (
+from branespace.app.services.agents.runs.sequential.http.challenge.contracts import (
     SequentialHttpCancellationCommand,
 )
-from branespace.app.services.agent_runs.sequential.http.commands.metadata import (
+from branespace.app.services.agents.runs.sequential.http.commands.metadata import (
     SequentialHttpDurableMetadataEvidence,
     SequentialHttpDurableMetadataState,
 )
-from branespace.app.services.agent_runs.sequential.http.owner.live_execution import (
+from branespace.app.services.agents.runs.sequential.http.owner.live_execution import (
     _ProductionSequentialHttpLiveRunControl,
     _TerminalSettlement,
 )
-from branespace.app.services.agent_runs.sequential.http.owner.production_owner import (
+from branespace.app.services.agents.runs.sequential.http.owner.production_owner import (
     SequentialHttpConsumedRunIdentity,
 )
 from branespace.data_layer.sqlite.agents.delegations import (

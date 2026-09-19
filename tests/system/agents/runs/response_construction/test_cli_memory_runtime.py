@@ -10,10 +10,10 @@ from unittest.mock import patch
 
 from branespace.app.cli.commands.agentic import computer_executions as computer_cli
 from branespace.app.cli.main import main
-from branespace.app.services.agent_runs.sequential.construction.initial.challenge_presenter import (
+from branespace.app.services.agents.runs.sequential.construction.initial.challenge_presenter import (
     LocalSequentialRunResponseConstructionInitialChallengePresenter,
 )
-from branespace.app.services.agent_runs.sequential.memory.execution.observation import (
+from branespace.app.services.agents.runs.sequential.memory.execution.observation import (
     SEQUENTIAL_OBSERVATION_TERMINAL_EVENT_TYPE,
 )
 from branespace.data_layer.sqlite.database.manager import (

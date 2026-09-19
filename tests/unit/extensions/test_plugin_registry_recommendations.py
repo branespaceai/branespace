@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import unittest
 
-from branespace.app.services.plugin_registry_sources import (
+from branespace.app.services.extensions.registry_sources import (
     DEVELOPMENT_MODE_ENVIRONMENT_VARIABLE,
     DEVELOPMENT_REGISTRY_URL_ENVIRONMENT_VARIABLE,
     OFFICIAL_PLUGIN_REGISTRY_BASE_URL,

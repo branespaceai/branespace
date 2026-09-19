@@ -9,15 +9,16 @@ from threading import Event, Thread
 from typing import Any
 from unittest.mock import patch
 
+import branespace.app.services.extensions.management.lifecycle.commands as lifecycle_commands
 import branespace.app.services.memory.operation_databases.database_facets as database_facets
 import branespace.app.services.memory.revectorizations.execution.reacquisition as reacquisition
 import branespace.app.services.memory.revectorizations.execution.runner as revectorization_runner
 import branespace.app.services.memory.revectorizations.provider.checkpoints as checkpoints
-import branespace.app.services.plugin_management.lifecycle.commands as lifecycle_commands
 from branespace.app.runtime.plugins.sources import (
     discover_activation_manifest_candidates,
     discover_source_plugins,
 )
+from branespace.app.services.extensions.management.lifecycle.commands import disable_plugin
 from branespace.app.services.memory.operation_coordination.active_generation import (
     profile_database_admission,
 )
@@ -40,7 +41,6 @@ from branespace.app.services.memory.revectorizations.execution.runner import (
     _MemoryRevectorizationRunnerResultState,
     _run_memory_revectorization_job_once,
 )
-from branespace.app.services.plugin_management.lifecycle.commands import disable_plugin
 from branespace.data_layer.sqlite.database.manager import database_path
 from branespace.data_layer.sqlite.extensions.plugins.active_generation_fences import (
     acquire_memory_active_generation_exclusive_provider_fence,

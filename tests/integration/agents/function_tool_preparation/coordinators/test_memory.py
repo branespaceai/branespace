@@ -12,43 +12,43 @@ from threading import Event
 from unittest.mock import patch
 from uuid import uuid4
 
-from branespace.app.services.agent_runs.function_tools.execution.host_session import (
+from branespace.app.services.agents.runs.function_tools.execution.host_session import (
     FunctionToolWorkerHostSession,
 )
-from branespace.app.services.agent_runs.function_tools.execution.native_roles import (
+from branespace.app.services.agents.runs.function_tools.execution.native_roles import (
     FunctionToolNativeRoles,
 )
-from branespace.app.services.agent_runs.function_tools.inspection.runs import (
+from branespace.app.services.agents.runs.function_tools.inspection.runs import (
     inspect_function_tool_run,
 )
-from branespace.app.services.agent_runs.function_tools.preparation.owner import (
+from branespace.app.services.agents.runs.function_tools.preparation.owner import (
     prepare_function_tool_cli_initial_run,
 )
-from branespace.app.services.agent_runs.sequential.memory.execution.observation import (
+from branespace.app.services.agents.runs.sequential.memory.execution.observation import (
     SequentialMemoryObservation,
 )
-from branespace.app.services.agent_sessions.context.function_tool_context import (
+from branespace.app.services.agents.sequential_presets.function_tool_authority import (
+    FunctionToolProfileAuthority,
+)
+from branespace.app.services.agents.sessions.context.function_tool_context import (
     prepare_function_tool_cli_turn,
 )
-from branespace.app.services.agent_sessions.lifecycle.commands import AgentSessionService
-from branespace.app.services.agent_sessions.lifecycle.submission import (
+from branespace.app.services.agents.sessions.lifecycle.commands import AgentSessionService
+from branespace.app.services.agents.sessions.lifecycle.submission import (
     submit_function_tool_cli_turn,
 )
-from branespace.app.services.agent_sessions.projections.activity import AgentSessionActivityHub
-from branespace.app.services.agent_sessions.runtime import function_tool_execution as execution
-from branespace.app.services.agent_sessions.runtime.function_tool_execution import (
+from branespace.app.services.agents.sessions.projections.activity import AgentSessionActivityHub
+from branespace.app.services.agents.sessions.runtime import function_tool_execution as execution
+from branespace.app.services.agents.sessions.runtime.function_tool_execution import (
     execute_function_tool_cli_turn,
 )
-from branespace.app.services.agent_sessions.runtime.function_tool_preparation import (
+from branespace.app.services.agents.sessions.runtime.function_tool_preparation import (
     prepare_function_tool_cli_roles,
 )
-from branespace.app.services.plugin_management.settings import replace_plugin_settings
-from branespace.app.services.plugin_runtime import (
+from branespace.app.services.extensions.management.settings import replace_plugin_settings
+from branespace.app.services.extensions.runtime import (
     load_plugin_runtime_providers,
     mount_plugin_runtime,
-)
-from branespace.app.services.sequential_agent_run_composition_presets.function_tool_authority import (
-    FunctionToolProfileAuthority,
 )
 from branespace.kernel.domain.agents.presets.sequential_composition_presets import (
     SequentialAgentRunMemoryMode,
@@ -275,7 +275,7 @@ class FunctionToolMemoryTests(unittest.TestCase):
         owner = prepare_function_tool_cli_initial_run(prepared)
         self.addCleanup(owner.close)
         with patch(
-            "branespace.app.services.agent_runs.function_tools.preparation.owner.LocalSequentialRunInitialChallengePresenter.present",
+            "branespace.app.services.agents.runs.function_tools.preparation.owner.LocalSequentialRunInitialChallengePresenter.present",
             return_value=True,
         ):
             initialized = owner.present_and_consume()
@@ -472,7 +472,7 @@ class FunctionToolMemoryTests(unittest.TestCase):
         )
         effects.enter_context(
             patch(
-                "branespace.app.services.agent_runs.function_tools.execution.cli_presenter.open_local_computer_execution_controlling_terminal",
+                "branespace.app.services.agents.runs.function_tools.execution.cli_presenter.open_local_computer_execution_controlling_terminal",
                 side_effect=terminal,
             )
         )

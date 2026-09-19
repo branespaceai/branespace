@@ -15,30 +15,32 @@ from datetime import datetime
 from unittest.mock import patch
 
 from branespace.app.runtime.agent_worker.recipe import AgentRunSequentialWorkerLaunchRecipe
-from branespace.app.services.agent_tools.authority.admission import (
+from branespace.app.services.agents.tools.authority.admission import (
     FunctionToolAdmissionError,
     FunctionToolLeafScope,
     FunctionToolRunAdmission,
     FunctionToolRuntimeEvidence,
 )
-from branespace.app.services.agent_tools.execution.operations import (
+from branespace.app.services.agents.tools.execution.operations import (
     FunctionToolInvocationJournal,
 )
-from branespace.app.services.agent_tools.preparation.tools import (
+from branespace.app.services.agents.tools.preparation.tools import (
     resolve_typed_tool_projection,
 )
-from branespace.app.services.plugin_runtime.facets.agent_tool_facets import (
+from branespace.app.services.extensions.runtime.facets.agent_tool_facets import (
     materialize_function_tool_contributions,
 )
-from branespace.app.services.plugin_runtime.facets.requirement_normalization import (
+from branespace.app.services.extensions.runtime.facets.requirement_normalization import (
     AgentRunSequentialWorkerRuntimeFacet,
 )
-from branespace.app.services.plugin_runtime.loading.dtos import (
+from branespace.app.services.extensions.runtime.loading.dtos import (
     ActivatedPluginManifestDigest,
     ProviderContractSidecarResult,
 )
-from branespace.app.services.plugin_runtime.loading.queries import PluginRuntimeLoadingResult
-from branespace.app.services.plugin_runtime.loading.registration import RuntimeRegistrationContext
+from branespace.app.services.extensions.runtime.loading.queries import PluginRuntimeLoadingResult
+from branespace.app.services.extensions.runtime.loading.registration import (
+    RuntimeRegistrationContext,
+)
 from branespace.data_layer.sqlite.governance.permissions.scoped_store import (
     SQLiteScopedPermissionGrantStore,
 )

@@ -15,13 +15,13 @@ from branespace.app.cli.main import main, parse_args
 from branespace.app.cli.sequential.sequential_agent_runs import (
     sequential_agent_run_prepare_request_from_args,
 )
-from branespace.app.services.agent_runs.core import (
+from branespace.app.services.agents.runs.core import (
     AgentRunInspectionProfileKind,
     AgentRunInspectionResult,
     AgentRunInvocationResult,
     ProfileAwareAgentRunInspectionResult,
 )
-from branespace.app.services.agent_runs.sequential.inspection.inspection import (
+from branespace.app.services.agents.runs.sequential.inspection.inspection import (
     SequentialAgentRunInspection,
 )
 from branespace.data_layer.sqlite.database.manager import connect_database, database_path

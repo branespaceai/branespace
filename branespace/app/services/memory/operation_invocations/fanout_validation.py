@@ -3,6 +3,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from pathlib import Path
 
+from branespace.app.services.extensions.runtime import MountedPluginRuntime
 from branespace.app.services.memory.operation_contracts.execution_profiles import (
     _resolve_memory_observe_execution_profile,
 )
@@ -44,7 +45,6 @@ from branespace.app.services.memory.operation_invocations.observe_context_values
 from branespace.app.services.memory.operation_invocations.recall_context import (
     _MemoryRecallParticipantInvocationResult,
 )
-from branespace.app.services.plugin_runtime import MountedPluginRuntime
 from branespace.bootstrap.home.paths import resolve_home
 from branespace.kernel.domain.memory.memory_operations import (
     MemoryObserveResponse,

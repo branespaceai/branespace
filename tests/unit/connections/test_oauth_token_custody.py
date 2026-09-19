@@ -8,7 +8,7 @@ import unittest
 from unittest.mock import patch
 
 from branespace.app.runtime.oauth import metadata_http as http
-from branespace.app.services.authorizations.custody.token import (
+from branespace.app.services.governance.authorizations.custody.token import (
     OAuthTokenCustody,
     OAuthTokenCustodyUnavailable,
 )

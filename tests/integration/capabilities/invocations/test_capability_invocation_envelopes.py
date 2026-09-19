@@ -7,10 +7,10 @@ from pathlib import Path
 from types import MappingProxyType
 from uuid import UUID
 
-from branespace.app.services.capabilities.invocation_envelopes import (
+from branespace.app.services.governance.capabilities.invocation_envelopes import (
     prepare_capability_invocation_envelope,
 )
-from branespace.app.services.capabilities.invocation_preflights import (
+from branespace.app.services.governance.capabilities.invocation_preflights import (
     CAPABILITY_INVOCATION_COMMAND,
 )
 from branespace.bootstrap.home.paths import ensure_home

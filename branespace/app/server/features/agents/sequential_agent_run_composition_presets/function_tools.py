@@ -7,15 +7,10 @@ from dataclasses import asdict
 from pathlib import Path
 
 from branespace.app.server.features.governance.connections.remote_tools import AppRemoteToolEndpoint
-from branespace.app.services.agent_tools.preparation.selection import (
-    saved_tool_connection_ids,
-    tool_selection_metadata,
-)
-from branespace.app.services.plugin_runtime import MountedPluginRuntime
-from branespace.app.services.sequential_agent_run_composition_presets.dtos import (
+from branespace.app.services.agents.sequential_presets.dtos import (
     SequentialAgentRunCompositionPresetAvailabilityResult,
 )
-from branespace.app.services.sequential_agent_run_composition_presets.function_tools import (
+from branespace.app.services.agents.sequential_presets.function_tools import (
     FunctionToolPresetConflict,
     FunctionToolPresetError,
     FunctionToolPresetNotFound,
@@ -23,6 +18,11 @@ from branespace.app.services.sequential_agent_run_composition_presets.function_t
     FunctionToolPresetService,
     FunctionToolPresetUnavailable,
 )
+from branespace.app.services.agents.tools.preparation.selection import (
+    saved_tool_connection_ids,
+    tool_selection_metadata,
+)
+from branespace.app.services.extensions.runtime import MountedPluginRuntime
 from branespace.surfaces.http.features.agents.sequential_presets.contracts import (
     SequentialAgentRunCompositionPresetEndpointConflict,
     SequentialAgentRunCompositionPresetEndpointNotFound,

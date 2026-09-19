@@ -7,14 +7,14 @@ from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.hazmat.primitives.asymmetric.utils import decode_dss_signature
 
-from branespace.app.services.local_access.browser_bindings.cryptography import (
+from branespace.app.services.governance.local_access.browser_bindings.cryptography import (
     BrowserBindingProofInvalidError,
     canonical_p256_spki,
     decode_canonical_base64url,
     encode_canonical_base64url,
     verify_p256_p1363_signature,
 )
-from branespace.app.services.local_access.browser_bindings.signing import (
+from branespace.app.services.governance.local_access.browser_bindings.signing import (
     SIGNING_FRAME_MAGIC,
     build_signing_frame,
 )

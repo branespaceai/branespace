@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from branespace.app.services.local_access.browser_bindings import (
+from branespace.app.services.governance.local_access.browser_bindings import (
     BrowserBindingAuthorityCoordinator,
     BrowserBindingProtocolError,
     InventoryProof,
@@ -13,7 +13,7 @@ from branespace.app.services.local_access.browser_bindings import (
     RenewalProof,
     RevocationProof,
 )
-from branespace.app.services.local_access.browser_bindings.contracts import (
+from branespace.app.services.governance.local_access.browser_bindings.contracts import (
     INVENTORY_PROOF_SCHEMA,
     MANAGEMENT_CHALLENGE_REQUEST_SCHEMA,
     PAIRING_CHALLENGE_REQUEST_SCHEMA,
@@ -25,10 +25,10 @@ from branespace.app.services.local_access.browser_bindings.contracts import (
     REVOCATION_PROOF_SCHEMA,
     exact_payload,
 )
-from branespace.app.services.local_access.shell_authority_handoff import (
+from branespace.app.services.governance.local_access.shell_authority_handoff import (
     ShellAuthorityHandoffResult,
 )
-from branespace.app.services.local_access.shell_session_reattachment import (
+from branespace.app.services.governance.local_access.shell_session_reattachment import (
     InMemoryShellSessionReattachmentRegistry,
     ShellSessionReattachmentMaterial,
     ShellSessionReattachmentProof,
@@ -36,7 +36,7 @@ from branespace.app.services.local_access.shell_session_reattachment import (
     ShellSessionReattachmentUnavailableError,
     ShellSessionReattachmentValidationError,
 )
-from branespace.app.services.local_access.web_shell_presenter import (
+from branespace.app.services.governance.local_access.web_shell_presenter import (
     InMemoryWebShellPresenterRegistry,
     WebShellPresenterBootstrap,
     WebShellPresenterSession,

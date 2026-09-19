@@ -5,28 +5,30 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from branespace.app.services.capabilities.invocation_envelopes import (
+from branespace.app.services.extensions.runtime import ProviderHandlerReference
+from branespace.app.services.governance.capabilities.invocation_envelopes import (
     prepare_capability_invocation_envelope,
 )
-from branespace.app.services.capabilities.invocation_preflights import (
+from branespace.app.services.governance.capabilities.invocation_preflights import (
     inspect_capability_invocation_preflight,
 )
-from branespace.app.services.capabilities.invocation_traces import (
+from branespace.app.services.governance.capabilities.invocation_traces import (
     invoke_capability_provider_with_trace,
     trace_capability_provider_invocation_result,
 )
-from branespace.app.services.capabilities.invocations import (
+from branespace.app.services.governance.capabilities.invocations import (
     CapabilityProviderInvocationResult,
     PreparedCapabilityProviderInvocation,
     invoke_capability_provider,
     invoke_prepared_capability_provider,
     prepare_capability_provider_invocation,
 )
-from branespace.app.services.capabilities.invocations import queries as invocation_queries
-from branespace.app.services.local_access.http_capability_invocations import (
+from branespace.app.services.governance.capabilities.invocations import (
+    queries as invocation_queries,
+)
+from branespace.app.services.governance.local_access.http_capability_invocations import (
     invoke_capability_from_local_http,
 )
-from branespace.app.services.plugin_runtime import ProviderHandlerReference
 from branespace.kernel.domain.capabilities.capability_invocations import (
     CapabilityInvocationRequestEnvelope,
 )
@@ -140,7 +142,7 @@ class TypedCapabilityGenericExclusionTests(unittest.TestCase):
                         command_origin=command_origin,
                     ),
                     patch(
-                        "branespace.app.services.capabilities.invocation_preflights.queries."
+                        "branespace.app.services.governance.capabilities.invocation_preflights.queries."
                         "inspect_capability_admission"
                     ) as admission,
                 ):
@@ -166,11 +168,11 @@ class TypedCapabilityGenericExclusionTests(unittest.TestCase):
             with (
                 self.subTest(capability_name=capability_name),
                 patch(
-                    "branespace.app.services.capabilities.invocation_envelopes.queries."
+                    "branespace.app.services.governance.capabilities.invocation_envelopes.queries."
                     "freeze_invocation_json_object"
                 ) as freeze_payload,
                 patch(
-                    "branespace.app.services.capabilities.invocation_envelopes.queries."
+                    "branespace.app.services.governance.capabilities.invocation_envelopes.queries."
                     "inspect_capability_invocation_preflight"
                 ) as preflight,
             ):
@@ -223,11 +225,11 @@ class TypedCapabilityGenericExclusionTests(unittest.TestCase):
             with (
                 self.subTest(capability_name=capability_name),
                 patch(
-                    "branespace.app.services.capabilities.invocation_envelopes.queries."
+                    "branespace.app.services.governance.capabilities.invocation_envelopes.queries."
                     "freeze_invocation_json_object"
                 ) as freeze_payload,
                 patch(
-                    "branespace.app.services.capabilities.admissions.queries."
+                    "branespace.app.services.governance.capabilities.admissions.queries."
                     "load_plugin_runtime_providers"
                 ) as load_runtime,
             ):
@@ -381,11 +383,11 @@ class TypedCapabilityGenericExclusionTests(unittest.TestCase):
             with (
                 self.subTest(capability_name=capability_name),
                 patch(
-                    "branespace.app.services.capabilities.invocation_traces.commands."
+                    "branespace.app.services.governance.capabilities.invocation_traces.commands."
                     "invoke_capability_provider"
                 ) as invoke,
                 patch(
-                    "branespace.app.services.capabilities.invocation_traces.commands."
+                    "branespace.app.services.governance.capabilities.invocation_traces.commands."
                     "trace_capability_provider_invocation_result"
                 ) as trace,
             ):
@@ -474,11 +476,11 @@ class TypedCapabilityGenericExclusionTests(unittest.TestCase):
                         selected_name=selected_name,
                     ),
                     patch(
-                        "branespace.app.services.capabilities.invocation_traces.commands."
+                        "branespace.app.services.governance.capabilities.invocation_traces.commands."
                         "inspect_database"
                     ) as inspect_database,
                     patch(
-                        "branespace.app.services.capabilities.invocation_traces.commands."
+                        "branespace.app.services.governance.capabilities.invocation_traces.commands."
                         "record_trace_event"
                     ) as record_trace,
                 ):
@@ -501,11 +503,11 @@ class TypedCapabilityGenericExclusionTests(unittest.TestCase):
             with (
                 self.subTest(capability_name=capability_name),
                 patch(
-                    "branespace.app.services.local_access.http_capability_invocations.commands."
+                    "branespace.app.services.governance.local_access.http_capability_invocations.commands."
                     "prepare_local_http_capability_provider_invocation"
                 ) as prepare,
                 patch(
-                    "branespace.app.services.local_access.http_capability_invocations.commands."
+                    "branespace.app.services.governance.local_access.http_capability_invocations.commands."
                     "reserve_command_idempotency"
                 ) as reserve,
             ):

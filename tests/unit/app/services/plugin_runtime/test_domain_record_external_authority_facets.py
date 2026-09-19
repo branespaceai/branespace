@@ -4,15 +4,17 @@ import unittest
 from dataclasses import fields
 from types import SimpleNamespace
 
-from branespace.app.services.plugin_runtime.facets.domain_record_facets import (
+from branespace.app.services.extensions.runtime.facets.domain_record_facets import (
     DomainRecordExternalAuthorityDescriptor,
     typed_domain_record_external_authorities_from_context,
     validate_domain_record_external_authority_runtime_contract,
 )
-from branespace.app.services.plugin_runtime.loading.dtos import (
+from branespace.app.services.extensions.runtime.loading.dtos import (
     ProviderContractSidecarResult,
 )
-from branespace.app.services.plugin_runtime.loading.registration import RuntimeRegistrationContext
+from branespace.app.services.extensions.runtime.loading.registration import (
+    RuntimeRegistrationContext,
+)
 from branespace.kernel.domain.domain_records.external_authority import (
     DOMAIN_RECORD_EXTERNAL_AUTHORITY_CAPABILITY_NAME,
     DOMAIN_RECORD_EXTERNAL_AUTHORITY_CONTRACT_DIGEST,

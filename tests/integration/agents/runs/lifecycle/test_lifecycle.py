@@ -5,7 +5,7 @@ import unittest
 from contextlib import closing
 from pathlib import Path
 
-from branespace.app.services.agent_runs.core.lifecycle import (
+from branespace.app.services.agents.runs.core.lifecycle import (
     _initialize_agent_run_lifecycle_with_payloads,
     initialize_agent_run_lifecycle,
     transition_agent_run_lifecycle_in_current_transaction,

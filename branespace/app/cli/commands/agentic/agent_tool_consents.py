@@ -3,7 +3,7 @@
 import json
 import sys
 
-from branespace.app.services.agent_tools.authority.consent_management import (
+from branespace.app.services.agents.tools.authority.consent_management import (
     list_remembered_tool_consents,
     revoke_remembered_tool_consent,
 )

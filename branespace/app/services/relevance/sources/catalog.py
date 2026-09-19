@@ -10,26 +10,26 @@ from branespace.app.runtime.plugins.sources import (
     discover_activation_manifest_candidates,
     discover_source_plugins,
 )
-from branespace.app.services.connections import (
-    ConnectionQueryError,
-    resolve_global_default_connection,
-)
-from branespace.app.services.domain_records.authority import (
+from branespace.app.services.extensions.domain_records.authority import (
     DomainRecordAuthorityUnavailable,
     ResolvedDomainRecordAuthority,
 )
-from branespace.app.services.domain_records.catalog import (
+from branespace.app.services.extensions.domain_records.catalog import (
     ActivatedDomainRecordType,
     DomainRecordCatalogUnavailable,
     list_activated_domain_record_types,
 )
-from branespace.app.services.plugin_management.lifecycle.queries import (
+from branespace.app.services.extensions.management.lifecycle.queries import (
     activation_statuses_for_home,
     lifecycle_records_for_home,
 )
-from branespace.app.services.plugin_runtime.facets.relevance_provider_facets import (
+from branespace.app.services.extensions.runtime.facets.relevance_provider_facets import (
     RelevanceProviderRouteSupport,
     RelevanceProviderRuntimeFacet,
+)
+from branespace.app.services.governance.connections import (
+    ConnectionQueryError,
+    resolve_global_default_connection,
 )
 from branespace.data_layer.sqlite.database.manager import database_path
 from branespace.data_layer.sqlite.governance.permissions.scoped_store import (

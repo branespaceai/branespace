@@ -15,7 +15,7 @@ from unittest.mock import patch
 from fastapi.testclient import TestClient
 
 from branespace.app.server.features.agents.agent_runs.defaults import AppAgentRunDefaultsEndpoint
-from branespace.app.services.agent_runs.defaults import (
+from branespace.app.services.agents.runs.defaults import (
     AgentRunDefaultsConflict,
     AgentRunDefaultsRejected,
     inspect_agent_run_defaults,
@@ -290,7 +290,7 @@ class AgentRunDefaultsHttpTests(unittest.TestCase):
 
     def test_database_or_unconfigured_service_errors_never_fallback(self):
         with patch(
-            "branespace.app.services.agent_runs.defaults.service.connect_readonly_database",
+            "branespace.app.services.agents.runs.defaults.service.connect_readonly_database",
             side_effect=OSError("synthetic private failure"),
         ):
             response = self.client.get(PATH, headers=HEADERS)
@@ -303,7 +303,7 @@ class AgentRunDefaultsHttpTests(unittest.TestCase):
 
     def test_failed_post_commit_acknowledgement_stays_unknown(self):
         with patch(
-            "branespace.app.services.agent_runs.defaults.service._snapshot", side_effect=ValueError
+            "branespace.app.services.agents.runs.defaults.service._snapshot", side_effect=ValueError
         ):
             response = self.put(BASELINE)
         self.assertEqual(response.status_code, 503)

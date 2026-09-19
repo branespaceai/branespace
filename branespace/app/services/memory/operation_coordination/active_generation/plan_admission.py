@@ -5,6 +5,10 @@ from dataclasses import dataclass
 from pathlib import Path
 from threading import RLock
 
+from branespace.app.services.extensions.runtime import (
+    MountedPluginRuntime,
+    PluginRuntimeLoadingResult,
+)
 from branespace.app.services.memory.operation_authority.caller_owners import (
     _MemoryObserveProfilePlanAdmissionLease,
     _MemoryRecallProfilePlanAdmissionLease,
@@ -71,10 +75,6 @@ from branespace.app.services.memory.operation_coordination.plans.preparation imp
 )
 from branespace.app.services.memory.operation_coordination.plans.runtime_evidence import (
     _source_roots,
-)
-from branespace.app.services.plugin_runtime import (
-    MountedPluginRuntime,
-    PluginRuntimeLoadingResult,
 )
 from branespace.bootstrap.home.paths import resolve_home
 from branespace.kernel.domain.memory.memory_operations import (

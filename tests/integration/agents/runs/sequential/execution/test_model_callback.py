@@ -8,10 +8,10 @@ from pathlib import Path
 from typing import Any
 from unittest.mock import patch
 
-from branespace.app.services.agent_runs.sequential.callbacks.model import (
+from branespace.app.services.agents.runs.sequential.callbacks.model import (
     facts as model_callback_facts,
 )
-from branespace.app.services.agent_runs.sequential.callbacks.model.callback import (
+from branespace.app.services.agents.runs.sequential.callbacks.model.callback import (
     SEQUENTIAL_MODEL_INPUT_SELECTION_EVENT_TYPE,
     SequentialAgentModelCallback,
     SequentialAgentModelCallbackIdentity,
@@ -21,15 +21,15 @@ from branespace.app.services.agent_runs.sequential.callbacks.model.callback impo
     SequentialAgentResolvedModelLayout,
     SequentialBoundModelEffectCustody,
 )
-from branespace.app.services.agent_runs.sequential.execution.lifecycle.lifecycle import (
+from branespace.app.services.agents.runs.sequential.execution.lifecycle.lifecycle import (
     SequentialAgentMoveLifecycleOwner,
 )
-from branespace.app.services.agent_runs.sequential.execution.lifecycle.lifecycle_types import (
+from branespace.app.services.agents.runs.sequential.execution.lifecycle.lifecycle_types import (
     SequentialMoveLifecycleUnavailable,
     SequentialMoveOutcomeUnknown,
     SequentialMoveRole,
 )
-from branespace.app.services.capabilities.invocations.dtos import (
+from branespace.app.services.governance.capabilities.invocations.dtos import (
     CapabilityProviderInvocationResult,
 )
 from branespace.app.services.models.inference.bound_invocations import (

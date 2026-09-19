@@ -18,18 +18,25 @@ from branespace.app.runtime.agent_worker.session import (
     AgentRunSequentialWorkerBootstrapSession,
     launch_agent_run_sequential_worker,
 )
-from branespace.app.services.agent_runs.sequential.callbacks.computer.execution.resource_profile import (
+from branespace.app.services.agents.runs.sequential.callbacks.computer.execution.resource_profile import (
     SequentialRunComputerResourcePreparation,
     prepare_sequential_run_computer_resource,
 )
-from branespace.app.services.agent_runs.sequential.preparation.session.contracts import (
+from branespace.app.services.agents.runs.sequential.preparation.session.contracts import (
     SequentialRunDelegationScopeSeed,
 )
-from branespace.app.services.agent_runs.sequential.preparation.session.fixture_initialization import (
+from branespace.app.services.agents.runs.sequential.preparation.session.fixture_initialization import (
     _initialize_sequential_agent_session_for_test_fixture,
 )
 from branespace.app.services.computer_executions.custody.gates import (
     ComputerExecutionProcessGates,
+)
+from branespace.app.services.extensions.runtime import (
+    MountedPluginRuntime,
+    PluginRuntimeLoadingResult,
+    handler_ready_active_capabilities,
+    load_plugin_runtime_providers,
+    mount_plugin_runtime,
 )
 from branespace.app.services.models.inference.bindings import (
     model_inference_provider_binding_context_from_plan,
@@ -37,13 +44,6 @@ from branespace.app.services.models.inference.bindings import (
 )
 from branespace.app.services.models.inference.bound_invocations import (
     _PresealedModelInferenceChild,
-)
-from branespace.app.services.plugin_runtime import (
-    MountedPluginRuntime,
-    PluginRuntimeLoadingResult,
-    handler_ready_active_capabilities,
-    load_plugin_runtime_providers,
-    mount_plugin_runtime,
 )
 from branespace.data_layer.sqlite.extensions.plugins.migrations import (
     connect_plugin_database,
@@ -117,7 +117,7 @@ from tests.support.plugins.lifecycle import install_enable_activate_plugin
 from tests.support.secrets.recording_vault import RecordingReadWriteVault
 
 if TYPE_CHECKING:
-    from branespace.app.services.agent_runs.sequential.execution.coordinator.preparation import (
+    from branespace.app.services.agents.runs.sequential.execution.coordinator.preparation import (
         _SequentialAgentRunExecutionCustody,
     )
 
@@ -607,7 +607,7 @@ def _bound_model(
     *,
     artifact_inputs: tuple[Mapping[str, object], ...] = (),
 ):
-    from branespace.app.services.agent_runs.sequential.callbacks.model.contracts import (
+    from branespace.app.services.agents.runs.sequential.callbacks.model.contracts import (
         SequentialBoundModelEffectCustody,
     )
 

@@ -15,23 +15,23 @@ from pathlib import Path
 from pickle import dumps
 from unittest.mock import patch
 
-from branespace.app.services.agent_runs.sequential.construction.session import (
+from branespace.app.services.agents.runs.sequential.construction.session import (
     failure_cleanup as failure_cleanup,
 )
-from branespace.app.services.agent_runs.sequential.construction.session import (
+from branespace.app.services.agents.runs.sequential.construction.session import (
     initialization as session_service,
 )
-from branespace.app.services.agent_runs.sequential.construction.session import (
+from branespace.app.services.agents.runs.sequential.construction.session import (
     recovery as recovery_service,
 )
-from branespace.app.services.agent_runs.sequential.construction.session import (
+from branespace.app.services.agents.runs.sequential.construction.session import (
     terminal_projection as terminal_projection,
 )
-from branespace.app.services.agent_runs.sequential.construction.session.cleanup import (
+from branespace.app.services.agents.runs.sequential.construction.session.cleanup import (
     SequentialResponseConstructionSessionInitializationHandoff,
     _settle_sequential_response_construction_session_cleanup,
 )
-from branespace.app.services.agent_runs.sequential.construction.session.initialization import (
+from branespace.app.services.agents.runs.sequential.construction.session.initialization import (
     _initialize_approved_sequential_response_construction_agent_session,
 )
 from tests.integration.agents.runs.response_construction.preparation.test_initial_challenge import (

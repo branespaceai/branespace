@@ -11,19 +11,19 @@ from threading import Event, get_ident
 from unittest.mock import patch
 from uuid import uuid4
 
-from branespace.app.services.agent_runs.sequential.preparation.initial import (
+from branespace.app.services.agents.runs.sequential.preparation.initial import (
     challenge as challenge_service,
 )
-from branespace.app.services.agent_runs.sequential.preparation.initial.challenge import (
+from branespace.app.services.agents.runs.sequential.preparation.initial.challenge import (
     SequentialRunInitialChallengeState,
 )
-from branespace.app.services.agent_runs.sequential.preparation.session import (
+from branespace.app.services.agents.runs.sequential.preparation.session import (
     challenge_initialization as authority_service,
 )
-from branespace.app.services.agent_runs.sequential.preparation.session.challenge_initialization import (
+from branespace.app.services.agents.runs.sequential.preparation.session.challenge_initialization import (
     _SequentialRunConsumptionAuthoritySnapshot,
 )
-from branespace.app.services.agent_runs.sequential.preparation.session.consumption_authority import (
+from branespace.app.services.agents.runs.sequential.preparation.session.consumption_authority import (
     _memory_authority_expectations,
 )
 from branespace.app.services.memory.operation_contracts.dtos import (

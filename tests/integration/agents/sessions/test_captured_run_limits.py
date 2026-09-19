@@ -12,21 +12,21 @@ from fastapi.testclient import TestClient
 
 from branespace.app.server.features.agents.agent_runs.defaults import AppAgentRunDefaultsEndpoint
 from branespace.app.server.features.agents.agent_sessions import AppAgentSessionEndpoint
-from branespace.app.services.agent_runs.core.context import AgentRunConversationHistorySource
-from branespace.app.services.agent_runs.sequential.execution.foreground.artifact_handoff import (
+from branespace.app.services.agents.runs.core.context import AgentRunConversationHistorySource
+from branespace.app.services.agents.runs.sequential.execution.foreground.artifact_handoff import (
     SequentialGeneratedArtifactHandoff,
 )
-from branespace.app.services.agent_runs.sequential.preparation.initial.challenge import (
+from branespace.app.services.agents.runs.sequential.preparation.initial.challenge import (
     SequentialRunInitialChallengePreparationState,
 )
-from branespace.app.services.agent_sessions.context.operation_workspace import (
+from branespace.app.services.agents.sequential_presets import (
+    create_sequential_agent_run_composition_preset_v5,
+)
+from branespace.app.services.agents.sessions.context.operation_workspace import (
     AgentSessionOperationWorkspace,
 )
-from branespace.app.services.agent_sessions.runtime.sequential_runtime import (
+from branespace.app.services.agents.sessions.runtime.sequential_runtime import (
     ProductionAgentSessionSequentialRunner,
-)
-from branespace.app.services.sequential_agent_run_composition_presets import (
-    create_sequential_agent_run_composition_preset_v5,
 )
 from branespace.data_layer.sqlite.agents.conversation_turns.run_limits import (
     read_sequential_conversation_run_limits,
@@ -231,7 +231,7 @@ class CapturedRunLimitsTests(unittest.TestCase):
                 _outputs_inode=0,
             )
             with patch(
-                "branespace.app.services.agent_runs.defaults.inspect_agent_run_defaults",
+                "branespace.app.services.agents.runs.defaults.inspect_agent_run_defaults",
                 side_effect=AssertionError("Execution must not read mutable defaults"),
             ):
                 runner.invoke(
@@ -271,7 +271,7 @@ class CapturedRunLimitsTests(unittest.TestCase):
                         )
 
     def test_legacy_omission_preserves_event_and_digest_shape(self):
-        from branespace.app.services.agent_sessions.lifecycle import submission
+        from branespace.app.services.agents.sessions.lifecycle import submission
 
         with patch.object(
             submission,
@@ -311,10 +311,10 @@ class CapturedRunLimitsTests(unittest.TestCase):
         ]
         with (
             patch(
-                "branespace.app.services.agent_sessions.lifecycle.submission.store_text_blocks_content"
+                "branespace.app.services.agents.sessions.lifecycle.submission.store_text_blocks_content"
             ) as content,
             patch(
-                "branespace.app.services.agent_sessions.lifecycle.submission.SQLiteCommandIdempotencyRegistry"
+                "branespace.app.services.agents.sessions.lifecycle.submission.SQLiteCommandIdempotencyRegistry"
             ) as idempotency,
         ):
             for value in invalid:

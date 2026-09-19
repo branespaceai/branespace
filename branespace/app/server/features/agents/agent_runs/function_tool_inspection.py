@@ -1,9 +1,9 @@
 """Compose durable tool readers without a mounted provider or execution runtime."""
 
-from branespace.app.services.agent_runs.function_tools.inspection.runs import (
+from branespace.app.services.agents.runs.function_tools.inspection.runs import (
     inspect_function_tool_run,
 )
-from branespace.app.services.agent_runs.function_tools.inspection.turn_receipts import (
+from branespace.app.services.agents.runs.function_tools.inspection.turn_receipts import (
     read_function_tool_turn_receipts,
 )
 

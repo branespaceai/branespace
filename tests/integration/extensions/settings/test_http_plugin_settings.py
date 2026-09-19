@@ -14,12 +14,12 @@ from branespace.app.server.application.main import create_server_app
 from branespace.app.server.features.extensions.plugin_management.composition import (
     AppPluginSettingsService,
 )
-from branespace.app.services.plugin_management.settings import (
+from branespace.app.services.extensions.management.settings import (
     PluginSettingsInspectResult,
     PluginSettingsListResult,
     PluginSettingsSnapshotResult,
 )
-from branespace.app.services.plugin_runtime import PluginRuntimeLoadingResult
+from branespace.app.services.extensions.runtime import PluginRuntimeLoadingResult
 from branespace.bootstrap.home.paths import ensure_home
 from branespace.data_layer.sqlite.database.manager import (
     connect_database,

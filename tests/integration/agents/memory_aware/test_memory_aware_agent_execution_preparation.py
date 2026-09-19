@@ -11,12 +11,12 @@ from pathlib import Path
 from unittest.mock import patch
 from uuid import uuid4
 
-from branespace.app.services.agent_runs.memory_aware import execution as memory_aware_execution
-from branespace.app.services.agent_runs.memory_aware.coordinator import (
+from branespace.app.services.agents.runs.memory_aware import execution as memory_aware_execution
+from branespace.app.services.agents.runs.memory_aware.coordinator import (
     _MEMORY_AWARE_COORDINATOR_GUARD,
     _AgentRunMemoryAwareHostCallbacks,
 )
-from branespace.app.services.agent_runs.memory_aware.execution import (
+from branespace.app.services.agents.runs.memory_aware.execution import (
     _AgentRunMemoryAwareExecutionUnavailable,
 )
 from branespace.app.services.memory.operation_authority.caller_operations import (

@@ -8,8 +8,8 @@ import unittest
 from contextlib import closing, nullcontext
 from unittest.mock import patch
 
-from branespace.app.services.authorizations.ceremony import discovery
-from branespace.app.services.authorizations.custody.pending import OAuthPrivateVault
+from branespace.app.services.governance.authorizations.ceremony import discovery
+from branespace.app.services.governance.authorizations.custody.pending import OAuthPrivateVault
 from branespace.data_layer.sqlite.database.manager import connect_existing_database, database_path
 from branespace.data_layer.sqlite.governance.authorizations.ceremonies import (
     SQLiteAuthorizationCeremonyStore,
@@ -114,7 +114,9 @@ class OAuthCallbackExchangeTests(fixture.OAuthDiscoveryScenario, unittest.TestCa
     def test_browser_launch_persists_pending_state_before_releasing_the_exact_url(self):
         from urllib.parse import parse_qs, urlencode, urlsplit
 
-        from branespace.app.services.authorizations.ceremony import callback as callback_attempt
+        from branespace.app.services.governance.authorizations.ceremony import (
+            callback as callback_attempt,
+        )
 
         source, *_ = self.selected()
         vault, urls = PendingVault(), []
@@ -197,10 +199,16 @@ class OAuthCallbackExchangeTests(fixture.OAuthDiscoveryScenario, unittest.TestCa
         from branespace.app.server.features.governance.connections.oauth import (
             AppOAuthCallbackEndpoint,
         )
-        from branespace.app.services.authorizations.ceremony import callback as callback_attempt
-        from branespace.app.services.authorizations.ceremony import exchange as token_attempt
-        from branespace.app.services.authorizations.custody.credentials import OAuthCredentialVault
-        from branespace.app.services.authorizations.lifecycle.commands import (
+        from branespace.app.services.governance.authorizations.ceremony import (
+            callback as callback_attempt,
+        )
+        from branespace.app.services.governance.authorizations.ceremony import (
+            exchange as token_attempt,
+        )
+        from branespace.app.services.governance.authorizations.custody.credentials import (
+            OAuthCredentialVault,
+        )
+        from branespace.app.services.governance.authorizations.lifecycle.commands import (
             connect_from_controlling_terminal,
             inspect_oauth_operation,
         )
@@ -300,8 +308,12 @@ class OAuthCallbackExchangeTests(fixture.OAuthDiscoveryScenario, unittest.TestCa
     def test_callback_exchange_publishes_one_complete_bundle_and_does_not_replay(self):
         from urllib.parse import parse_qs, urlencode, urlsplit
 
-        from branespace.app.services.authorizations.ceremony import exchange as token_attempt
-        from branespace.app.services.authorizations.custody.credentials import OAuthCredentialVault
+        from branespace.app.services.governance.authorizations.ceremony import (
+            exchange as token_attempt,
+        )
+        from branespace.app.services.governance.authorizations.custody.credentials import (
+            OAuthCredentialVault,
+        )
 
         source, *_ = self.selected()
         vault, urls = PendingVault(), []
@@ -480,7 +492,7 @@ class OAuthCallbackExchangeTests(fixture.OAuthDiscoveryScenario, unittest.TestCa
     def test_resource_readiness_rechecks_parents_and_expiry_without_secrets_or_network(self):
         from types import SimpleNamespace
 
-        from branespace.app.services.authorizations.lifecycle import (
+        from branespace.app.services.governance.authorizations.lifecycle import (
             readiness as resource_authorization,
         )
         from tests.support.connections.fixtures import last_event_sequence
@@ -616,9 +628,13 @@ class OAuthCallbackExchangeTests(fixture.OAuthDiscoveryScenario, unittest.TestCa
         self.assert_recovery(after_deadline=True)
 
     def assert_recovery(self, *, replace_existing=False, after_deadline=False):
-        from branespace.app.services.authorizations.ceremony import callback as callback_attempt
-        from branespace.app.services.authorizations.custody.credentials import OAuthCredentialVault
-        from branespace.app.services.authorizations.lifecycle import reconciliation
+        from branespace.app.services.governance.authorizations.ceremony import (
+            callback as callback_attempt,
+        )
+        from branespace.app.services.governance.authorizations.custody.credentials import (
+            OAuthCredentialVault,
+        )
+        from branespace.app.services.governance.authorizations.lifecycle import reconciliation
 
         class SimulatedProcessExit(BaseException):
             pass
@@ -725,8 +741,10 @@ class OAuthCallbackExchangeTests(fixture.OAuthDiscoveryScenario, unittest.TestCa
             self.assertEqual(again, result)
 
     def test_recovery_settles_an_already_published_bundle_without_provider_or_credential_read(self):
-        from branespace.app.services.authorizations.custody.credentials import OAuthCredentialVault
-        from branespace.app.services.authorizations.lifecycle import reconciliation
+        from branespace.app.services.governance.authorizations.custody.credentials import (
+            OAuthCredentialVault,
+        )
+        from branespace.app.services.governance.authorizations.lifecycle import reconciliation
 
         class SimulatedProcessExit(BaseException):
             pass
@@ -780,8 +798,10 @@ class OAuthCallbackExchangeTests(fixture.OAuthDiscoveryScenario, unittest.TestCa
         self.assertEqual(len(vault.values), 1)
 
     def test_recovery_closes_a_pending_callback_without_reopening_browser_or_network(self):
-        from branespace.app.services.authorizations.custody.credentials import OAuthCredentialVault
-        from branespace.app.services.authorizations.lifecycle import reconciliation
+        from branespace.app.services.governance.authorizations.custody.credentials import (
+            OAuthCredentialVault,
+        )
+        from branespace.app.services.governance.authorizations.lifecycle import reconciliation
 
         source, *_ = self.selected()
         vault = PendingVault()
@@ -824,8 +844,10 @@ class OAuthCallbackExchangeTests(fixture.OAuthDiscoveryScenario, unittest.TestCa
         self.assertEqual(vault.values, {})
 
     def test_recovery_preserves_an_interrupted_dispatched_exchange_as_unknown(self):
-        from branespace.app.services.authorizations.ceremony import exchange as token_attempt
-        from branespace.app.services.authorizations.lifecycle import reconciliation
+        from branespace.app.services.governance.authorizations.ceremony import (
+            exchange as token_attempt,
+        )
+        from branespace.app.services.governance.authorizations.lifecycle import reconciliation
 
         class SimulatedProcessExit(BaseException):
             pass

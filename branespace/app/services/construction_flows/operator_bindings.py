@@ -8,13 +8,13 @@ from dataclasses import dataclass, field
 from types import FunctionType
 
 from branespace.app.runtime.plugins.artifacts import PluginRuntimeArtifactSnapshot
-from branespace.app.services.plugin_runtime import (
+from branespace.app.services.extensions.runtime import (
     ActivatedPluginManifestDigest,
     PluginRuntimeLoadingResult,
     ProviderContractSidecarResult,
     ProviderHandlerReference,
 )
-from branespace.app.services.plugin_runtime.loading.queries import (
+from branespace.app.services.extensions.runtime.loading.queries import (
     _ExactProviderRuntimeRouteSeal,
     _ExactProviderRuntimeRouteUnavailable,
     _require_exact_provider_runtime_route_identity,

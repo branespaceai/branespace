@@ -5,12 +5,12 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
-from branespace.app.services.plugin_management.settings import (
+from branespace.app.services.extensions.management.settings import (
     PluginSettingsNotFoundError,
     PluginSettingsSnapshotResult,
     get_plugin_settings,
 )
-from branespace.app.services.plugin_management.settings.commands import (
+from branespace.app.services.extensions.management.settings.commands import (
     resolve_activated_plugin_settings_schema,
 )
 

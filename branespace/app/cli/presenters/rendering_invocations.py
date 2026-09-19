@@ -3,18 +3,20 @@ from __future__ import annotations
 import json
 
 from branespace.app.cli.presenters.rendering_values import yes_no
-from branespace.app.services.capabilities.invocation_traces import (
-    CapabilityInvocationTraceListResult,
-    CapabilityProviderTracedInvocationResult,
-)
-from branespace.app.services.capabilities.invocations import CapabilityProviderInvocationResult
-from branespace.app.services.conversations import (
+from branespace.app.services.agents.conversations import (
     CapabilityInvocationTraceInspectResult,
     MessageCapabilityResultProvenanceRelationResult,
     MessageModelProvenanceRelationResult,
     ModelCapabilityRequestCausalityRelationResult,
     TerminalModelInvocationEventInspectResult,
     TurnStepChainInspectResult,
+)
+from branespace.app.services.governance.capabilities.invocation_traces import (
+    CapabilityInvocationTraceListResult,
+    CapabilityProviderTracedInvocationResult,
+)
+from branespace.app.services.governance.capabilities.invocations import (
+    CapabilityProviderInvocationResult,
 )
 from branespace.kernel.domain.substrate.json_values import to_json_compatible
 

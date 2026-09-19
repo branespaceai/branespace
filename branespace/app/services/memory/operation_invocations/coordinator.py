@@ -4,6 +4,7 @@ from collections.abc import Callable
 from contextlib import suppress
 from pathlib import Path
 
+from branespace.app.services.extensions.runtime import MountedPluginRuntime
 from branespace.app.services.memory.operation_authority.authority_checks import (
     _inspect_memory_observe_plan_authority,
     _inspect_memory_recall_plan_authority,
@@ -36,7 +37,6 @@ from branespace.app.services.memory.operation_invocations.fanout_validation impo
     _observe_result,
     _recall_result,
 )
-from branespace.app.services.plugin_runtime import MountedPluginRuntime
 from branespace.kernel.ports.substrate.secrets import SecretVault
 
 __all__: tuple[str, ...] = ()

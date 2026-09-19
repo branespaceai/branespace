@@ -6,11 +6,13 @@ import unittest
 from unittest.mock import patch
 
 from branespace.app.runtime.agent_worker.session import AgentRunSequentialWorkerUnavailableError
-from branespace.app.services.agent_runs.sequential.execution.lifecycle.lifecycle_types import (
+from branespace.app.services.agents.runs.sequential.execution.lifecycle.lifecycle_types import (
     SequentialMoveLifecycleSnapshot,
     SequentialMoveOutcomeUnknown,
 )
-from branespace.app.services.connections.network.policy import RemoteNetworkPolicyUnavailable
+from branespace.app.services.governance.connections.network.policy import (
+    RemoteNetworkPolicyUnavailable,
+)
 from branespace.kernel.domain.extensions.runtime import JobState, MoveState, RunState
 from tests.integration.agents.function_tool_approval.worker import test_host_session as host_fixture
 from tests.integration.agents.function_tool_approval.worker import (

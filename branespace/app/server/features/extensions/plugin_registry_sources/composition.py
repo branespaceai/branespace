@@ -2,8 +2,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from branespace.app.services.plugin_registry import RegistryReadTransport
-from branespace.app.services.plugin_registry_sources import (
+from branespace.app.services.extensions.registry import RegistryReadTransport
+from branespace.app.services.extensions.registry_sources import (
     PluginRegistryCatalogItemResult,
     PluginRegistryCatalogPageResult,
     PluginRegistryProbeResult,

@@ -6,12 +6,12 @@ import unittest
 from contextlib import closing
 from pathlib import Path
 
-from branespace.app.services.capabilities.routes import inspect_capability_route
-from branespace.app.services.plugin_management.lifecycle.commands import (
+from branespace.app.services.extensions.management.lifecycle.commands import (
     activate_plugin,
     enable_plugin,
     install_plugin,
 )
+from branespace.app.services.governance.capabilities.routes import inspect_capability_route
 from branespace.bootstrap.home.paths import ensure_home
 from branespace.data_layer.sqlite.database.manager import (
     connect_database,

@@ -204,11 +204,13 @@ class ConnectionLifecycleArchitectureTests(unittest.TestCase):
             # ADR-159/160: this exact catalog comparison owner may load and
             # revalidate the registered runtime. SDKs and dynamic loaders stay
             # forbidden here, and inert connection CRUD retains the full guard.
-            if path == (PACKAGE_ROOT / "app/services/connections/catalog/runtime_observation.py"):
+            if path == (
+                PACKAGE_ROOT / "app/services/governance/connections/catalog/runtime_observation.py"
+            ):
                 forbidden_prefixes = tuple(
                     prefix
                     for prefix in forbidden_prefixes
-                    if prefix != "branespace.app.services.plugin_runtime"
+                    if prefix != "branespace.app.services.extensions.runtime"
                 )
             for reference in import_references_with_package_context(path, PACKAGE_ROOT):
                 if imports_forbidden_prefix(
@@ -224,7 +226,7 @@ class ConnectionLifecycleArchitectureTests(unittest.TestCase):
         self.assertEqual(offenders, [])
 
     def test_catalog_observation_runtime_allowance_still_rejects_sdk_and_loaders(self) -> None:
-        path = PACKAGE_ROOT / "app/services/connections/catalog/runtime_observation.py"
+        path = PACKAGE_ROOT / "app/services/governance/connections/catalog/runtime_observation.py"
         for module in ("openai", "subprocess", "importlib", "runpy"):
             with (
                 self.subTest(module=module),
@@ -310,7 +312,7 @@ class ConnectionLifecycleArchitectureTests(unittest.TestCase):
             PACKAGE_ROOT / "kernel" / "ports" / "substrate" / "connections.py",
             PACKAGE_ROOT / "kernel" / "services" / "connections" / "service.py",
         )
-        connection_root = PACKAGE_ROOT / "app/services/connections"
+        connection_root = PACKAGE_ROOT / "app/services/governance/connections"
         app_service_paths = tuple(
             path
             for path in sorted(connection_root.rglob("*.py"))
@@ -456,11 +458,11 @@ class SecretLifecycleArchitectureTests(unittest.TestCase):
             PACKAGE_ROOT / "kernel" / "services" / "secrets" / "service.py",
         )
         connection_secret_paths = (
-            PACKAGE_ROOT / "app" / "services" / "connections" / "lifecycle/onboarding.py",
-            PACKAGE_ROOT / "app" / "services" / "connections" / "lifecycle/secret_cleanup.py",
+            PACKAGE_ROOT / "app/services/governance/connections/lifecycle/onboarding.py",
+            PACKAGE_ROOT / "app/services/governance/connections/lifecycle/secret_cleanup.py",
         )
         app_secret_paths = tuple(
-            sorted((PACKAGE_ROOT / "app" / "services" / "secrets").glob("*.py"))
+            sorted((PACKAGE_ROOT / "app/services/governance/secrets").glob("*.py"))
         )
         bootstrap_secret_paths = tuple(
             sorted((PACKAGE_ROOT / "bootstrap" / "adapters" / "secrets").glob("*.py"))
@@ -599,9 +601,9 @@ class LocalHttpConnectionOnboardingArchitectureTests(unittest.TestCase):
     @staticmethod
     def _local_http_onboarding_boundary_paths() -> tuple[Path, ...]:
         boundary_roots = (
-            PACKAGE_ROOT / "app/services/local_access/http_connections",
-            PACKAGE_ROOT / "app/services/local_access/http_secrets",
-            PACKAGE_ROOT / "app/services/local_access/http_setup",
+            PACKAGE_ROOT / "app/services/governance/local_access/http_connections",
+            PACKAGE_ROOT / "app/services/governance/local_access/http_secrets",
+            PACKAGE_ROOT / "app/services/governance/local_access/http_setup",
         )
         return (
             *tuple(sorted(path for root in boundary_roots for path in root.rglob("*.py"))),
@@ -674,7 +676,7 @@ class RuntimeConnectionSecretResolutionArchitectureTests(unittest.TestCase):
         offenders = []
 
         for path in sorted(
-            (PACKAGE_ROOT / "app" / "services" / "runtime_connection_context").glob("*.py")
+            (PACKAGE_ROOT / "app/services/governance/connection_context").glob("*.py")
         ):
             for reference in import_references_with_package_context(path, PACKAGE_ROOT):
                 if imports_forbidden_prefix(reference.module_name, forbidden_prefixes):
@@ -744,7 +746,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             / "extensions"
             / "plugins"
             / "connection_type_catalog.py",
-            PACKAGE_ROOT / "app/services/plugin_management/activated_contracts/queries.py",
+            PACKAGE_ROOT / "app/services/extensions/management/activated_contracts/queries.py",
         )
         forbidden_imports = (
             "branespace.data_layer",

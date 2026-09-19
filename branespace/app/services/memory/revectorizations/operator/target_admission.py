@@ -3,16 +3,16 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from branespace.app.services.models.embedding.bindings import (
-    ModelEmbeddingOperationBindingContext,
-)
-from branespace.app.services.plugin_management.settings import (
+from branespace.app.services.extensions.management.settings import (
     PluginSettingsInspectResult,
     PluginSettingsSnapshotResult,
     get_plugin_settings,
 )
-from branespace.app.services.plugin_management.settings.commands import (
+from branespace.app.services.extensions.management.settings.commands import (
     resolve_activated_plugin_settings_schema,
+)
+from branespace.app.services.models.embedding.bindings import (
+    ModelEmbeddingOperationBindingContext,
 )
 from branespace.data_layer.sqlite.database.manager import database_path
 from branespace.data_layer.sqlite.governance.permissions.scoped_store import (

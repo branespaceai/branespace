@@ -7,7 +7,8 @@ from typing import Any
 from branespace.app.server.features.governance.connections.composition import (
     connection_record_projection_from_result,
 )
-from branespace.app.services.connections import (
+from branespace.app.services.extensions.runtime import MountedPluginRuntime
+from branespace.app.services.governance.connections import (
     CONNECTION_ONBOARD_COMMAND,
     DEFAULT_CONNECTION_CREDENTIAL_CONFIGURE_COMMAND,
     ConnectionCommandError,
@@ -17,7 +18,7 @@ from branespace.app.services.connections import (
     DefaultConnectionCredentialUnavailable,
     inspect_default_connection_credential,
 )
-from branespace.app.services.local_access.http_secrets import (
+from branespace.app.services.governance.local_access.http_secrets import (
     LocalHttpSecretCommandResult,
     configure_default_connection_credential_from_local_http,
     delete_secret_from_local_http,
@@ -25,11 +26,10 @@ from branespace.app.services.local_access.http_secrets import (
     store_secret_from_local_http,
     update_secret_from_local_http,
 )
+from branespace.app.services.governance.secrets import SecretCommandError, SecretCommandResult
 from branespace.app.services.onboarding.runtime_reconciliation import (
     reconcile_standard_sequential_preset_resource_state,
 )
-from branespace.app.services.plugin_runtime import MountedPluginRuntime
-from branespace.app.services.secrets import SecretCommandError, SecretCommandResult
 from branespace.bootstrap.adapters.secrets.registry import default_secret_vault_registry
 from branespace.kernel.domain.governance.commands import LOCAL_HTTP_COMMAND_ORIGIN
 from branespace.kernel.ports.substrate.secrets import SecretVault

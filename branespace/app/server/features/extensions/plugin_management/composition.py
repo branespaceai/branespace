@@ -4,16 +4,16 @@ from collections.abc import Iterable, Mapping
 from pathlib import Path
 from typing import Any
 
-from branespace.app.services.plugin_management.activated_contracts import (
+from branespace.app.services.extensions.management.activated_contracts import (
     ActivatedPluginContractCatalogResult,
     list_activated_plugin_contracts,
 )
-from branespace.app.services.plugin_management.contract_inspection import (
+from branespace.app.services.extensions.management.contract_inspection import (
     PluginContractCatalogResult,
     PluginContractProjectionLimitExceeded,
     list_plugin_contracts,
 )
-from branespace.app.services.plugin_management.lifecycle import (
+from branespace.app.services.extensions.management.lifecycle import (
     PluginActivationCommandError,
     PluginActivationCommandResult,
     PluginInstallError,
@@ -30,10 +30,10 @@ from branespace.app.services.plugin_management.lifecycle import (
     list_plugins,
     preflight_plugins,
 )
-from branespace.app.services.plugin_management.lifecycle import (
+from branespace.app.services.extensions.management.lifecycle import (
     PluginLifecycleIdentityConflict as AppPluginLifecycleIdentityConflict,
 )
-from branespace.app.services.plugin_management.settings import (
+from branespace.app.services.extensions.management.settings import (
     PluginSettingsCommandValidationError,
     PluginSettingsNotFoundError,
     PluginSettingsQueryError,
@@ -44,7 +44,7 @@ from branespace.app.services.plugin_management.settings import (
     list_plugin_settings,
     replace_plugin_settings,
 )
-from branespace.app.services.plugin_runtime import (
+from branespace.app.services.extensions.runtime import (
     MountedPluginRuntime,
     PluginRuntimeLoadingResult,
     PluginRuntimeLoadState,

@@ -7,11 +7,11 @@ from pathlib import Path
 from unittest.mock import patch
 
 from branespace.app.runtime.agent_worker import semantic_protocol
-from branespace.app.services.agent_runs.sequential.execution.coordinator.production_preparation import (
+from branespace.app.services.agents.runs.sequential.execution.coordinator.production_preparation import (
     _claim_consumed_sequential_run_for_worker_launch,
     _launch_and_prepare_sequential_agent_run_execution,
 )
-from branespace.app.services.agent_runs.sequential.preparation.initial.challenge import (
+from branespace.app.services.agents.runs.sequential.preparation.initial.challenge import (
     SequentialRunInitialChallengeState,
 )
 from branespace.app.services.computer_executions.custody.gates import (
@@ -51,7 +51,7 @@ class SequentialAgentSemanticStartAdmissionTests(unittest.TestCase):
                     ) as connection,
                     patch.object(semantic_protocol, "_MAX_SEMANTIC_FRAME_BYTES", 1),
                     patch(
-                        "branespace.app.services.agent_runs.sequential.execution.coordinator.production_preparation.launch_agent_run_sequential_worker"
+                        "branespace.app.services.agents.runs.sequential.execution.coordinator.production_preparation.launch_agent_run_sequential_worker"
                     ) as launch,
                 ):
                     refused = _launch_and_prepare_sequential_agent_run_execution(

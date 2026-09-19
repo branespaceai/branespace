@@ -5,11 +5,11 @@ import binascii
 import json
 from pathlib import Path, PurePosixPath
 
-from branespace.app.services.plugin_management.skills.catalog import (
+from branespace.app.services.extensions.management.skills.catalog import (
     installed_skills,
     skill_snapshot,
 )
-from branespace.app.services.plugin_management.skills.commands import install_skill_package
+from branespace.app.services.extensions.management.skills.commands import install_skill_package
 from branespace.kernel.domain.extensions._plugin_manifest_shape import is_skill_only_manifest
 from branespace.kernel.domain.extensions.plugins import PluginManifest
 from branespace.kernel.domain.governance.commands import LOCAL_HTTP_COMMAND_ORIGIN

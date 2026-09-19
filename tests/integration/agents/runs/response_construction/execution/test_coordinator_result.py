@@ -6,41 +6,41 @@ from contextlib import closing, suppress
 from pathlib import Path
 from unittest.mock import patch
 
-from branespace.app.services.agent_runs.sequential.construction.local_cli.publication.foreground_handoff import (
+from branespace.app.services.agents.runs.sequential.construction.local_cli.publication.foreground_handoff import (
     _acknowledge_foreground_response_construction_cleanup,
     _mint_foreground_run_journal,
     _reconcile_foreground_response_construction_cleanup,
 )
-from branespace.app.services.agent_runs.sequential.construction.local_cli.runtime import (
+from branespace.app.services.agents.runs.sequential.construction.local_cli.runtime import (
     result as local_production_result,
 )
-from branespace.app.services.agent_runs.sequential.construction.operation.operation import (
+from branespace.app.services.agents.runs.sequential.construction.operation.operation import (
     _PreparedSequentialResponseConstructionOperation,
 )
-from branespace.app.services.agent_runs.sequential.construction.production import (
+from branespace.app.services.agents.runs.sequential.construction.production import (
     execution as production,
 )
-from branespace.app.services.agent_runs.sequential.construction.production.cleanup import (
+from branespace.app.services.agents.runs.sequential.construction.production.cleanup import (
     _SequentialResponseConstructionPreparedExecutionOwner,
 )
-from branespace.app.services.agent_runs.sequential.construction.production.coordinator_result_handoff import (
+from branespace.app.services.agents.runs.sequential.construction.production.coordinator_result_handoff import (
     _open_sequential_response_construction_coordinator_result_handoff,
     _SequentialResponseConstructionCoordinatorResultHandoff,
 )
-from branespace.app.services.agent_runs.sequential.construction.production.execution import (
+from branespace.app.services.agents.runs.sequential.construction.production.execution import (
     _execute_local_cli_sequential_response_construction_production_owner,
     _open_local_cli_sequential_response_construction_production_execution_owner,
 )
-from branespace.app.services.agent_runs.sequential.execution.coordinator.coordinator import (
+from branespace.app.services.agents.runs.sequential.execution.coordinator.coordinator import (
     SequentialAgentRunCoordinator,
 )
-from branespace.app.services.agent_runs.sequential.execution.coordinator.preparation import (
+from branespace.app.services.agents.runs.sequential.execution.coordinator.preparation import (
     _SequentialAgentRunExecutionCustody,
 )
-from branespace.app.services.agent_runs.sequential.execution.coordinator.results import (
+from branespace.app.services.agents.runs.sequential.execution.coordinator.results import (
     SequentialAgentRunExecutionResult,
 )
-from branespace.app.services.agent_runs.sequential.execution.foreground.execution import (
+from branespace.app.services.agents.runs.sequential.execution.foreground.execution import (
     _open_sequential_agent_foreground_execution_owner,
 )
 from branespace.data_layer.sqlite.database.manager import (
@@ -250,7 +250,7 @@ class SequentialResponseConstructionCoordinatorResultTests(unittest.TestCase):
                 type(destination), "_require_foreground_destination", new=require_destination
             ),
             patch(
-                "branespace.app.services.agent_runs.sequential.construction.local_cli.publication.foreground_handoff._complete_foreground_coordinator_publication",
+                "branespace.app.services.agents.runs.sequential.construction.local_cli.publication.foreground_handoff._complete_foreground_coordinator_publication",
                 new=interrupt_before_completion,
             ),
             self.assertRaises(KeyboardInterrupt),

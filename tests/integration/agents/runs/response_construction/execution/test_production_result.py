@@ -11,40 +11,40 @@ from contextlib import closing, contextmanager
 from pathlib import Path
 from unittest.mock import patch
 
-from branespace.app.services.agent_runs.sequential.construction.local_cli.publication import (
+from branespace.app.services.agents.runs.sequential.construction.local_cli.publication import (
     retention as result_retention,
 )
-from branespace.app.services.agent_runs.sequential.construction.local_cli.publication import (
+from branespace.app.services.agents.runs.sequential.construction.local_cli.publication import (
     retention_facade as result_retention_facade,
 )
-from branespace.app.services.agent_runs.sequential.construction.local_cli.runtime import (
+from branespace.app.services.agents.runs.sequential.construction.local_cli.runtime import (
     fence as runtime_fence,
 )
-from branespace.app.services.agent_runs.sequential.construction.local_cli.runtime import (
+from branespace.app.services.agents.runs.sequential.construction.local_cli.runtime import (
     result as local_production_result,
 )
-from branespace.app.services.agent_runs.sequential.construction.local_cli.runtime.fence import (
+from branespace.app.services.agents.runs.sequential.construction.local_cli.runtime.fence import (
     _open_local_cli_sequential_response_construction_runtime_fence,
 )
-from branespace.app.services.agent_runs.sequential.construction.production import (
+from branespace.app.services.agents.runs.sequential.construction.production import (
     execution as production,
 )
-from branespace.app.services.agent_runs.sequential.construction.production.execution import (
+from branespace.app.services.agents.runs.sequential.construction.production.execution import (
     LocalCliSequentialResponseConstructionProductionExecutionOwner,
     _claim_initialized_local_cli_sequential_response_construction_production_execution,
     _execute_local_cli_sequential_response_construction_production_owner,
     _open_local_cli_sequential_response_construction_production_execution_owner,
 )
-from branespace.app.services.agent_runs.sequential.construction.session import (
+from branespace.app.services.agents.runs.sequential.construction.session import (
     initialization as session_service,
 )
-from branespace.app.services.agent_runs.sequential.construction.session.cleanup import (
+from branespace.app.services.agents.runs.sequential.construction.session.cleanup import (
     SequentialResponseConstructionSessionInitializationHandoff,
 )
-from branespace.app.services.agent_runs.sequential.construction.session.initialization import (
+from branespace.app.services.agents.runs.sequential.construction.session.initialization import (
     _initialize_approved_sequential_response_construction_agent_session,
 )
-from branespace.app.services.agent_runs.sequential.execution.foreground.execution import (
+from branespace.app.services.agents.runs.sequential.execution.foreground.execution import (
     _open_sequential_agent_foreground_execution_owner,
 )
 from branespace.data_layer.sqlite.database.manager import (

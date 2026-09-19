@@ -16,6 +16,7 @@ import branespace.app.services.memory.operation_invocations.observe_execution as
 import branespace.app.services.memory.operation_invocations.recall_context as recall_invocations_recall_context_1
 import branespace.app.services.memory.operation_invocations.recall_execution as recall_invocations_recall_execution_2
 import branespace.app.services.memory.operation_invocations.recall_outcomes as recall_invocations_recall_outcomes_3
+from branespace.app.services.extensions.management.settings import replace_plugin_settings
 from branespace.app.services.memory.operation_contracts.dtos import (
     MemoryLimitsProfile,
     MemoryPolicyProfile,
@@ -34,7 +35,6 @@ from branespace.app.services.memory.operation_invocations.recall_context import 
     _MemoryRecallContextUnavailable,
 )
 from branespace.app.services.models.inference import bound_invocations
-from branespace.app.services.plugin_management.settings import replace_plugin_settings
 from branespace.data_layer.sqlite.database.manager import database_path
 from branespace.data_layer.sqlite.extensions.plugins.migrations import (
     connect_plugin_database,

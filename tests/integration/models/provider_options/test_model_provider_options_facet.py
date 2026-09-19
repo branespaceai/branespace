@@ -6,6 +6,13 @@ from dataclasses import fields, replace
 from pathlib import Path
 from unittest.mock import patch
 
+from branespace.app.services.extensions.runtime import (
+    PluginRuntimeLoadResult,
+    PluginRuntimeLoadState,
+    RuntimeRegistrationContext,
+    load_and_mount_plugin_runtime,
+    runtime_admission_unavailable_reason,
+)
 from branespace.app.services.models.provider_options import (
     MODEL_PROVIDER_OPTION_INSPECTION_REJECTED,
     ModelProviderOption,
@@ -15,13 +22,6 @@ from branespace.app.services.models.provider_options import (
     list_model_provider_options,
     list_model_provider_options_from_mounted_runtime,
     resolve_model_provider_option,
-)
-from branespace.app.services.plugin_runtime import (
-    PluginRuntimeLoadResult,
-    PluginRuntimeLoadState,
-    RuntimeRegistrationContext,
-    load_and_mount_plugin_runtime,
-    runtime_admission_unavailable_reason,
 )
 from branespace.kernel.domain.governance.permissions import RiskClass
 from branespace.kernel.domain.models.model_embedding import (

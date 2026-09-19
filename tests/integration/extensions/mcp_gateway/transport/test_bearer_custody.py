@@ -12,7 +12,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from branespace.app.services.secrets.mcp_bearer_response import McpBearerResponseCustody
+from branespace.app.services.governance.secrets.mcp_bearer_response import McpBearerResponseCustody
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
 from branespace.kernel.domain.governance.credential_response_policy import (
     CredentialReflectionBlocked,

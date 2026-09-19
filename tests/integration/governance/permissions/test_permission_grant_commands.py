@@ -7,7 +7,7 @@ import unittest
 from contextlib import closing
 from pathlib import Path
 
-from branespace.app.services.permissions.commands import (
+from branespace.app.services.governance.permissions.commands import (
     PERMISSION_GRANTS_GRANT_COMMAND,
     PERMISSION_GRANTS_REVOKE_COMMAND,
     PermissionGrantCommandError,
@@ -41,7 +41,7 @@ class PermissionGrantCommandTests(unittest.TestCase):
         )
 
     def test_read_only_permission_package_does_not_import_command_module(self) -> None:
-        package_name = "branespace.app.services.permissions"
+        package_name = "branespace.app.services.governance.permissions"
         command_module_name = f"{package_name}.commands"
         package_module = sys.modules.pop(package_name, None)
         command_module = sys.modules.pop(command_module_name, None)

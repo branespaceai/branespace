@@ -6,14 +6,14 @@ from contextlib import closing
 from dataclasses import replace
 from pathlib import Path
 
-import branespace.app.services.sequential_agent_run_composition_presets as preset_commands
-from branespace.app.services.sequential_agent_run_composition_presets import (
+import branespace.app.services.agents.sequential_presets as preset_commands
+from branespace.app.services.agents.sequential_presets import (
     SequentialAgentRunCompositionPresetCommandConflict,
     get_sequential_agent_run_composition_preset,
     list_sequential_agent_run_composition_presets,
     set_default_sequential_agent_run_composition_preset,
 )
-from branespace.app.services.sequential_agent_run_composition_presets.commands import (
+from branespace.app.services.agents.sequential_presets.commands import (
     replace_sequential_agent_run_composition_preset_family_v3,
 )
 from branespace.bootstrap.home.paths import ensure_home

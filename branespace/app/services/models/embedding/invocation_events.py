@@ -7,7 +7,7 @@ from contextlib import closing
 from dataclasses import dataclass
 from pathlib import Path
 
-from branespace.app.services.capabilities.invocations.dtos import (
+from branespace.app.services.governance.capabilities.invocations.dtos import (
     PreparedCapabilityProviderInvocation,
 )
 from branespace.app.services.operational_failures.fallback import capture_model_invocation

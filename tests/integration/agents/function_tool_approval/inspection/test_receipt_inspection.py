@@ -13,11 +13,13 @@ from unittest.mock import patch
 from uuid import uuid4
 
 from branespace.app.runtime.agent_worker.session import AgentRunSequentialWorkerUnavailableError
-from branespace.app.services.agent_runs.function_tools.inspection.receipts import (
+from branespace.app.services.agents.runs.function_tools.inspection.receipts import (
     FunctionToolReceiptsUnavailable,
     read_function_tool_receipts,
 )
-from branespace.app.services.connections.network.policy import RemoteNetworkPolicyUnavailable
+from branespace.app.services.governance.connections.network.policy import (
+    RemoteNetworkPolicyUnavailable,
+)
 from branespace.data_layer.sqlite.database.manager import database_path
 from branespace.data_layer.sqlite.serialization.json_codec import encode_canonical_json
 from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
@@ -57,7 +59,7 @@ class FunctionToolReceiptInspectionTests(unittest.TestCase):
                 """
 import json, sys
 from pathlib import Path
-from branespace.app.services.agent_runs.function_tools.inspection.receipts import read_function_tool_receipts
+from branespace.app.services.agents.runs.function_tools.inspection.receipts import read_function_tool_receipts
 page = read_function_tool_receipts(home=Path(sys.argv[1]), job_id=sys.argv[2])
 print(json.dumps({'known_attempt_count': page.known_attempt_count,
                   'known_unsuccessful_count': page.known_unsuccessful_count,
@@ -238,7 +240,7 @@ print(json.dumps({'known_attempt_count': page.known_attempt_count,
 class FunctionToolReceiptQueryTests(unittest.TestCase):
     def test_invalid_identity_and_bounds_fail_before_database_access(self):
         with patch(
-            "branespace.app.services.agent_runs.function_tools.inspection.receipts."
+            "branespace.app.services.agents.runs.function_tools.inspection.receipts."
             "SQLiteFunctionToolReceiptReader",
             side_effect=AssertionError("must not open database"),
         ):

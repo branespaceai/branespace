@@ -5,7 +5,7 @@ from copy import deepcopy
 from dataclasses import asdict
 from unittest.mock import patch
 
-from branespace.app.services.agent_runs.function_tools.preparation.delegation import (
+from branespace.app.services.agents.runs.function_tools.preparation.delegation import (
     materialize_function_tool_read_requests,
 )
 from branespace.kernel.domain.tools.agent.authority.approvals import (

@@ -5,7 +5,7 @@ import unittest
 from contextlib import closing
 from pathlib import Path
 
-from branespace.app.services.local_access.browser_bindings import (
+from branespace.app.services.governance.local_access.browser_bindings import (
     revoke_browser_bindings_for_origin_rebind,
 )
 from branespace.bootstrap.home.paths import ensure_home

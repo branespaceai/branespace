@@ -9,14 +9,14 @@ from unittest.mock import patch
 from branespace.app.server.features.extensions.domain_records.composition import (
     AppDomainRecordEndpoint,
 )
-from branespace.app.services.domain_records.authority import (
+from branespace.app.services.extensions.domain_records.authority import (
     ResolvedDomainRecordAuthority,
 )
-from branespace.app.services.domain_records.dtos import (
+from branespace.app.services.extensions.domain_records.dtos import (
     DomainRecordDisplayResult,
     DomainRecordReadResult,
 )
-from branespace.app.services.domain_records.external_authority import (
+from branespace.app.services.extensions.domain_records.external_authority import (
     ExternalDomainRecordInvocationResult,
     ExternalDomainRecordProjection,
 )

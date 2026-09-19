@@ -13,6 +13,7 @@ from typing import Any
 from unittest.mock import patch
 
 import branespace.app.services.memory.operation_coordination.active_generation.plan_admission as plan_admission
+from branespace.app.services.extensions.runtime import mount_plugin_runtime
 from branespace.app.services.memory.operation_authority.caller_operations import (
     _begin_memory_observe_profile_caller_construction,
     _begin_memory_recall_profile_caller_construction,
@@ -38,7 +39,6 @@ from branespace.app.services.memory.operation_coordination.active_generation.pla
 from branespace.app.services.memory.operation_coordination.plans.models import (
     PreparedMemoryRecallParticipant,
 )
-from branespace.app.services.plugin_runtime import mount_plugin_runtime
 from tests.support.memory.profiles import profile_scoped_callers as profile_fixtures
 from tests.support.memory.profiles.profile_plan_admission import (
     _admit_pin_recall,
@@ -58,13 +58,13 @@ class _FatalProbe(BaseException):
 
 class MemoryProfilePreparedCoordinationTests(unittest.TestCase):
     def test_provider_currentness_borrows_exact_mount_reader_and_keeps_live_failures(self):
+        from branespace.app.services.extensions.management.lifecycle.commands import (
+            disable_plugin,
+            enable_plugin,
+        )
         from branespace.app.services.memory.operation_coordination.plans import currentness
         from branespace.app.services.memory.operation_coordination.plans.models import (
             MemoryOperationPlanError,
-        )
-        from branespace.app.services.plugin_management.lifecycle.commands import (
-            disable_plugin,
-            enable_plugin,
         )
         from branespace.data_layer.sqlite.substrate.events import (
             profile_preparation_changes as changes,

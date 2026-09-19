@@ -5,13 +5,13 @@ from __future__ import annotations
 from contextlib import contextmanager
 from dataclasses import asdict
 
-from branespace.app.services.sequential_agent_run_composition_presets.function_tool_authority import (
+from branespace.app.services.agents.sequential_presets.function_tool_authority import (
     FunctionToolAuthorityConflict,
     FunctionToolAuthorityOutcomeUnknown,
     FunctionToolAuthorityToolsChanged,
     FunctionToolAuthorityUnavailable,
 )
-from branespace.app.services.sequential_agent_run_composition_presets.function_tool_grant_reviews import (
+from branespace.app.services.agents.sequential_presets.function_tool_grant_reviews import (
     FunctionToolGrantReviews,
 )
 from branespace.surfaces.http.features.agents.sequential_presets.contracts import (

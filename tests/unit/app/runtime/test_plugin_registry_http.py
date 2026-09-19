@@ -12,7 +12,7 @@ from branespace.app.runtime.plugins.registry_http import (
     UrllibRegistryReadTransport,
     _build_registry_opener,
 )
-from branespace.app.services.plugin_registry import (
+from branespace.app.services.extensions.registry import (
     REGISTRY_READ_TIMEOUT_SECONDS,
     RegistryTransportError,
 )

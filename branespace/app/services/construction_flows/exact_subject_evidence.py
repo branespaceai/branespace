@@ -7,7 +7,7 @@ from dataclasses import dataclass, field
 
 from branespace.app.runtime.plugins.artifacts import verify_plugin_runtime_artifact_stage
 from branespace.app.runtime.plugins.sources import discover_source_plugins
-from branespace.app.services.plugin_runtime import (
+from branespace.app.services.extensions.runtime import (
     ActivatedPluginManifestDigest,
     ProviderContractSidecarResult,
 )

@@ -6,17 +6,17 @@ import threading
 import unittest
 from unittest.mock import patch
 
-from branespace.app.services.agent_runs.sequential.execution.foreground.activity import (
+from branespace.app.services.agents.runs.sequential.execution.foreground.activity import (
     _bind_sequential_agent_activity_sink,
 )
-from branespace.app.services.agent_runs.sequential.execution.host.session import (
+from branespace.app.services.agents.runs.sequential.execution.host.session import (
     SequentialAgentWorkerHostSessionUnavailable,
 )
-from branespace.app.services.agent_runs.sequential.execution.host.session_contracts import (
+from branespace.app.services.agents.runs.sequential.execution.host.session_contracts import (
     SequentialAgentHostCallbacksFreezeProof,
     _create_host_callbacks_freeze_proof,
 )
-from branespace.app.services.agent_runs.sequential.execution.lifecycle.lifecycle_types import (
+from branespace.app.services.agents.runs.sequential.execution.lifecycle.lifecycle_types import (
     SequentialMoveRole,
 )
 from tests.unit.agents.runs import _sequential_agent_worker_host_fixtures as fixtures

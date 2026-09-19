@@ -17,7 +17,7 @@ from typing import Any, NoReturn
 from uuid import RFC_4122, UUID
 from weakref import WeakValueDictionary
 
-from branespace.app.services.plugin_runtime.computer.computer_mounts import (
+from branespace.app.services.extensions.runtime.computer.computer_mounts import (
     MountedComputerResourceCatalog,
     PreparedComputerResource,
 )
@@ -527,7 +527,7 @@ def claim_live_computer_challenge_owner_transition(
         )
         if _response_construction_handoff is None:
             return custody
-        from branespace.app.services.agent_runs.sequential.construction.session.cleanup import (
+        from branespace.app.services.agents.runs.sequential.construction.session.cleanup import (
             _deposit_live_computer_challenge_transition_from_source,
             _session_initialization_handoff_owns_live_transition,
         )
@@ -546,7 +546,7 @@ def claim_live_computer_challenge_owner_transition(
     except BaseException:
         if not deposited and custody is not None and _response_construction_handoff is not None:
             with suppress(BaseException):
-                from branespace.app.services.agent_runs.sequential.construction.session.cleanup import (
+                from branespace.app.services.agents.runs.sequential.construction.session.cleanup import (
                     _session_initialization_handoff_owns_live_transition,
                 )
 

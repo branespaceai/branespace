@@ -179,7 +179,7 @@ class ModelInferenceDownstreamBindingArchitectureTests(unittest.TestCase):
             Path("app") / "services" / "models" / "inference" / "bindings.py",
             Path("app") / "services" / "models" / "inference" / "bound_invocations.py",
             Path("app") / "services" / "models" / "inference" / "commands.py",
-            Path("app/services/capabilities/invocations/queries.py"),
+            Path("app/services/governance/capabilities/invocations/queries.py"),
             Path("app/services/memory/operation_contracts/bindings.py"),
             Path("app/services/memory/operation_coordination/plans/currentness.py"),
             # Configured Memory retention uses the same narrow provider binding context.
@@ -203,14 +203,12 @@ class ModelInferenceDownstreamBindingArchitectureTests(unittest.TestCase):
     def test_adr_112_provider_invocation_context_exposes_only_binding_data(
         self,
     ) -> None:
-        service_path = (
-            PACKAGE_ROOT / "app" / "services" / "runtime_connection_context" / "queries.py"
-        )
+        service_path = PACKAGE_ROOT / "app/services/governance/connection_context/queries.py"
         source = service_path.read_text(encoding="utf-8")
         forbidden_import_prefixes = (
-            "branespace.app.services.capabilities.invocations",
+            "branespace.app.services.governance.capabilities.invocations",
             "branespace.app.services.models.inference",
-            "branespace.app.services.plugin_runtime",
+            "branespace.app.services.extensions.runtime",
             "branespace.data_layer",
             "branespace.kernel.services.capabilities",
             "branespace.kernel.services.events",
@@ -261,9 +259,7 @@ class ModelInferenceDownstreamBindingArchitectureTests(unittest.TestCase):
         self.assertEqual(exact_symbol_references(service_path, forbidden_exact_symbols), ())
 
     def test_adr_115_bound_model_context_api_stays_model_agnostic(self) -> None:
-        service_path = (
-            PACKAGE_ROOT / "app" / "services" / "runtime_connection_context" / "queries.py"
-        )
+        service_path = PACKAGE_ROOT / "app/services/governance/connection_context/queries.py"
         source = service_path.read_text(encoding="utf-8")
         forbidden_symbols = (
             "ModelInference",
@@ -298,9 +294,7 @@ class ModelInferenceDownstreamBindingArchitectureTests(unittest.TestCase):
     def test_adr_115_provider_invocation_context_api_surface_stays_narrow(
         self,
     ) -> None:
-        service_path = (
-            PACKAGE_ROOT / "app" / "services" / "runtime_connection_context" / "queries.py"
-        )
+        service_path = PACKAGE_ROOT / "app/services/governance/connection_context/queries.py"
         source = service_path.read_text(encoding="utf-8")
         tree = ast.parse(source)
         context_class = next(
@@ -531,10 +525,10 @@ class ModelInferenceDownstreamBindingArchitectureTests(unittest.TestCase):
         forbidden_import_prefixes = (
             "branespace.app.cli",
             "branespace.app.server",
-            "branespace.app.services.capabilities.invocation_traces",
-            "branespace.app.services.capabilities.invocations",
-            "branespace.app.services.plugin_runtime",
-            "branespace.app.services.plugin_management.lifecycle",
+            "branespace.app.services.governance.capabilities.invocation_traces",
+            "branespace.app.services.governance.capabilities.invocations",
+            "branespace.app.services.extensions.runtime",
+            "branespace.app.services.extensions.management.lifecycle",
             "branespace.data_layer",
             "branespace.kernel.services.extensions.plugins",
             "branespace.surfaces",
@@ -620,9 +614,9 @@ class ModelInferenceDownstreamBindingArchitectureTests(unittest.TestCase):
         forbidden_import_prefixes = (
             "branespace.app.cli",
             "branespace.app.server",
-            "branespace.app.services.capabilities.invocation_traces",
-            "branespace.app.services.capabilities.invocations",
-            "branespace.app.services.plugin_management.lifecycle.commands",
+            "branespace.app.services.governance.capabilities.invocation_traces",
+            "branespace.app.services.governance.capabilities.invocations",
+            "branespace.app.services.extensions.management.lifecycle.commands",
             "branespace.data_layer.sqlite.capability_invocation_traces",
             "branespace.data_layer.sqlite.substrate.events",
             "branespace.data_layer.sqlite.extensions.plugins",

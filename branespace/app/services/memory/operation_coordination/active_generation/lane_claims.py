@@ -2,6 +2,9 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from branespace.app.services.extensions.runtime import (
+    MountedPluginRuntime,
+)
 from branespace.app.services.memory.operation_authority.caller_owners import (
     _MemoryObserveParticipantCallerSeal,
     _MemoryRecallParticipantCallerSeal,
@@ -14,9 +17,6 @@ from branespace.app.services.memory.operation_contracts.active_generation_pin_va
 from branespace.app.services.memory.operation_coordination.plans.models import (
     PreparedMemoryObserveParticipant,
     PreparedMemoryRecallParticipant,
-)
-from branespace.app.services.plugin_runtime import (
-    MountedPluginRuntime,
 )
 
 from .admission import (

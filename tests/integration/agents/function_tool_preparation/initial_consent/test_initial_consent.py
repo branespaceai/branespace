@@ -9,30 +9,30 @@ from dataclasses import replace
 from datetime import UTC, datetime
 from unittest.mock import patch
 
-from branespace.app.services.agent_runs.function_tools.preparation.initial import (
+from branespace.app.services.agents.runs.function_tools.preparation.initial import (
     FunctionToolInitialConsentUnavailable,
     prepare_function_tool_initial_consent,
     prepare_function_tool_web_initial_consent,
 )
-from branespace.app.services.agent_runs.function_tools.preparation.owner import (
+from branespace.app.services.agents.runs.function_tools.preparation.owner import (
     FunctionToolInitialOwnerUnavailable,
     prepare_function_tool_cli_initial_run,
 )
-from branespace.app.services.agent_runs.sequential.preparation.initial.persistence import (
+from branespace.app.services.agents.runs.sequential.preparation.initial.persistence import (
     apply_cli_sequential_run_challenge_decision_with_receipt,
     prepare_durable_sequential_run_challenge,
     read_durable_sequential_run_challenge,
 )
-from branespace.app.services.agent_runs.sequential.preparation.initial.presenter import (
+from branespace.app.services.agents.runs.sequential.preparation.initial.presenter import (
     render_sequential_run_initial_challenge,
 )
-from branespace.app.services.agent_sessions.runtime.function_tool_preparation import (
+from branespace.app.services.agents.sessions.runtime.function_tool_preparation import (
     prepare_function_tool_web_roles,
 )
-from branespace.app.services.agent_tools.preparation.profile import (
+from branespace.app.services.agents.tools.preparation.profile import (
     prepare_function_tool_profile,
 )
-from branespace.app.services.local_access.web_shell_presenter import (
+from branespace.app.services.governance.local_access.web_shell_presenter import (
     InMemoryWebShellPresenterRegistry,
     WebShellPresenterBootstrap,
 )
@@ -122,7 +122,7 @@ class FunctionToolInitialConsentTests(unittest.TestCase):
             self.assertEqual(plan["saved_profile_revision"], h.preset.revision)
             self.assertEqual(h.events.list_events(), before)
             with patch(
-                "branespace.app.services.agent_runs.function_tools.preparation.owner."
+                "branespace.app.services.agents.runs.function_tools.preparation.owner."
                 "FunctionToolInitialRunOwner",
                 side_effect=AssertionError("Web custody reached the CLI owner"),
             ) as owner:

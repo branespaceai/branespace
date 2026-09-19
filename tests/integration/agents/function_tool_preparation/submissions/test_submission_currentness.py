@@ -9,17 +9,19 @@ from dataclasses import replace
 from unittest.mock import Mock, patch
 from uuid import uuid4
 
-from branespace.app.services.agent_runs.function_tools.inspection.turn_facts import (
+from branespace.app.services.agents.runs.function_tools.inspection.turn_facts import (
     require_function_tool_turn,
 )
-from branespace.app.services.agent_sessions.contracts.errors import AgentSessionConflict
-from branespace.app.services.agent_sessions.lifecycle import submission
-from branespace.app.services.agent_sessions.lifecycle.command_support import (
+from branespace.app.services.agents.sessions.contracts.errors import AgentSessionConflict
+from branespace.app.services.agents.sessions.lifecycle import submission
+from branespace.app.services.agents.sessions.lifecycle.command_support import (
     AGENT_SESSION_TURN_PROFILE_NAMESPACE,
     AGENT_SESSION_TURN_SUBMIT_COMMAND,
 )
-from branespace.app.services.agent_sessions.runtime import function_tool_preparation as roles_module
-from branespace.app.services.agent_tools.preparation import profile as profile_module
+from branespace.app.services.agents.sessions.runtime import (
+    function_tool_preparation as roles_module,
+)
+from branespace.app.services.agents.tools.preparation import profile as profile_module
 from branespace.data_layer.sqlite.agents.conversation_turns.store import SQLiteAgentSessionTurnStore
 from branespace.data_layer.sqlite.agents.delegations.function_tool_turns import (
     function_tool_turn_by_id,

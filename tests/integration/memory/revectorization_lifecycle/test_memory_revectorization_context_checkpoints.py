@@ -11,6 +11,7 @@ from unittest.mock import patch
 
 import branespace.app.services.memory.revectorizations.execution.reacquisition as reacquisition
 import branespace.app.services.memory.revectorizations.provider.checkpoints as checkpoints
+from branespace.app.services.extensions.management.settings import replace_plugin_settings
 from branespace.app.services.memory.revectorizations.execution.acquisition import (
     _acquire_memory_revectorization_job,
     _MemoryRevectorizationJobAcquisition,
@@ -26,7 +27,6 @@ from branespace.app.services.memory.revectorizations.provider.checkpoints import
     _MemoryRevectorizationCheckpointUnavailable,
     _reserve_memory_revectorization_cutover,
 )
-from branespace.app.services.plugin_management.settings import replace_plugin_settings
 from branespace.data_layer.sqlite.database.manager import (
     connect_existing_database,
     database_path,

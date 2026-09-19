@@ -14,45 +14,45 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from unittest.mock import patch
 
-from branespace.app.services.agent_runs.sequential.construction.initial import (
+from branespace.app.services.agents.runs.sequential.construction.initial import (
     approval_abandon as approval_abandon,
 )
-from branespace.app.services.agent_runs.sequential.construction.initial import (
+from branespace.app.services.agents.runs.sequential.construction.initial import (
     approved_session_handoff as approval_handoff,
 )
-from branespace.app.services.agent_runs.sequential.construction.initial import (
+from branespace.app.services.agents.runs.sequential.construction.initial import (
     challenge as challenge_service,
 )
-from branespace.app.services.agent_runs.sequential.construction.initial.challenge import (
+from branespace.app.services.agents.runs.sequential.construction.initial.challenge import (
     PreparedLocalHttpSequentialResponseConstructionRun,
     PreparedSequentialRunResponseConstructionInitialChallenge,
     _open_approved_sequential_response_construction_initial_challenge,
     _open_prepared_local_http_sequential_response_construction_run,
 )
-from branespace.app.services.agent_runs.sequential.construction.initial.challenge_contracts import (
+from branespace.app.services.agents.runs.sequential.construction.initial.challenge_contracts import (
     SequentialRunResponseConstructionInitialChallengePreparationState,
 )
-from branespace.app.services.agent_runs.sequential.construction.initial.challenge_persistence import (
+from branespace.app.services.agents.runs.sequential.construction.initial.challenge_persistence import (
     apply_verified_web_sequential_run_response_construction_challenge_decision_with_receipt,
     prepare_durable_sequential_run_response_construction_challenge,
 )
-from branespace.app.services.agent_runs.sequential.construction.preparation.owner import (
+from branespace.app.services.agents.runs.sequential.construction.preparation.owner import (
     PreparedSequentialRunResponseConstructionComposition,
     _InitialChallengeRegistrationCustody,
 )
-from branespace.app.services.agent_runs.sequential.construction.session import (
+from branespace.app.services.agents.runs.sequential.construction.session import (
     initialization as session_service,
 )
-from branespace.app.services.agent_runs.sequential.construction.session.cleanup import (
+from branespace.app.services.agents.runs.sequential.construction.session.cleanup import (
     SequentialResponseConstructionSessionInitializationHandoff,
 )
-from branespace.app.services.agent_runs.sequential.construction.session.initialization import (
+from branespace.app.services.agents.runs.sequential.construction.session.initialization import (
     _initialize_approved_sequential_response_construction_agent_session,
 )
-from branespace.app.services.agent_runs.sequential.http.construction.ceremony import (
+from branespace.app.services.agents.runs.sequential.http.construction.ceremony import (
     _preflight_local_http_response_construction_start,
 )
-from branespace.app.services.agent_runs.sequential.preparation.initial.surface import (
+from branespace.app.services.agents.runs.sequential.preparation.initial.surface import (
     _local_http_surface,
     _SequentialPreparationSurface,
 )

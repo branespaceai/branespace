@@ -22,7 +22,7 @@ from branespace.app.services.construction_flows.exact_subjects import (
 from branespace.app.services.construction_flows.operator_bindings import (
     _bounded_wrapped_chain,
 )
-from branespace.app.services.plugin_runtime import PluginRuntimeOperationScopeRegistry
+from branespace.app.services.extensions.runtime import PluginRuntimeOperationScopeRegistry
 from branespace.kernel.domain.construction_flows.primitives import (
     ConstructionContractIdentity,
     Sha256Digest,

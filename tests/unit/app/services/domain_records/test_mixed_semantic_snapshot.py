@@ -7,25 +7,25 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
-from branespace.app.services.domain_records.authority import (
+from branespace.app.services.extensions.domain_records.authority import (
     ResolvedDomainRecordAuthority,
 )
-from branespace.app.services.domain_records.catalog import ActivatedDomainRecordType
-from branespace.app.services.domain_records.dtos import DomainRecordSemanticRow
-from branespace.app.services.domain_records.external_authority import (
+from branespace.app.services.extensions.domain_records.catalog import ActivatedDomainRecordType
+from branespace.app.services.extensions.domain_records.dtos import DomainRecordSemanticRow
+from branespace.app.services.extensions.domain_records.external_authority import (
     ExternalDomainRecordInvocationResult,
     ExternalDomainRecordProjection,
 )
-from branespace.app.services.domain_records.queries import DomainRecordQueryUnavailable
-from branespace.app.services.domain_records.semantic_authorities import (
+from branespace.app.services.extensions.domain_records.queries import DomainRecordQueryUnavailable
+from branespace.app.services.extensions.domain_records.semantic_authorities import (
     DomainRecordSemanticAuthorityPartition,
     compose_domain_record_semantic_authorities,
 )
-from branespace.app.services.domain_records.semantic_snapshots import (
+from branespace.app.services.extensions.domain_records.semantic_snapshots import (
     _local_authority_coordinate_digest,
     read_domain_record_semantic_authority_snapshot,
 )
-from branespace.app.services.plugin_runtime import (
+from branespace.app.services.extensions.runtime import (
     PluginRuntimeLoadingResult,
     mount_plugin_runtime,
 )

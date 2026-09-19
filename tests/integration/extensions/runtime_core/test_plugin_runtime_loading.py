@@ -26,7 +26,7 @@ from tests.support.extensions.runtime_loading import (
 
 class PluginRuntimeLoadingTests(unittest.TestCase):
     def test_remote_catalog_caller_is_inert_and_requires_current_activation(self) -> None:
-        from branespace.app.services.plugin_runtime import load_plugin_runtime_providers
+        from branespace.app.services.extensions.runtime import load_plugin_runtime_providers
         from branespace.kernel.domain.extensions.plugins import PluginLifecycleState
         from tools.repository.repository_paths import REPOSITORY_ROOT
 
@@ -108,7 +108,7 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
             )
 
     def test_runtime_loading_stages_provider_handler_without_invoking_it(self) -> None:
-        from branespace.app.services.plugin_runtime import PluginRuntimeLoadState
+        from branespace.app.services.extensions.runtime import PluginRuntimeLoadState
 
         result = runtime_result_for_single_activated_plugin(
             runtime_source="\n".join(
@@ -142,7 +142,7 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
         )
 
     def test_runtime_loading_carries_model_inference_authority_declarations(self) -> None:
-        from branespace.app.services.plugin_runtime import PluginRuntimeLoadState
+        from branespace.app.services.extensions.runtime import PluginRuntimeLoadState
 
         result = runtime_result_for_single_activated_plugin(
             plugin_id="ai.branespace.fixture.scoped_model_provider",
@@ -180,7 +180,7 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
         self.assertEqual(result.model_inference_authorities[0].provider_class, "cloud_api")
 
     def test_runtime_loading_rejects_model_provider_without_authority(self) -> None:
-        from branespace.app.services.plugin_runtime import PluginRuntimeLoadState
+        from branespace.app.services.extensions.runtime import PluginRuntimeLoadState
 
         result = runtime_result_for_single_activated_plugin(
             plugin_id="ai.branespace.fixture.unscoped_model_provider",
@@ -215,7 +215,7 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
         )
 
     def test_runtime_loading_rejects_unsupported_model_authority_values(self) -> None:
-        from branespace.app.services.plugin_runtime import PluginRuntimeLoadState
+        from branespace.app.services.extensions.runtime import PluginRuntimeLoadState
 
         result = runtime_result_for_single_activated_plugin(
             plugin_id="ai.branespace.fixture.invalid_model_authority",
@@ -252,7 +252,7 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
         self.assertIn("provider_class is unsupported", result.plugin_results[0].detail)
 
     def test_runtime_loading_keeps_handlerless_provider_active(self) -> None:
-        from branespace.app.services.plugin_runtime import PluginRuntimeLoadState
+        from branespace.app.services.extensions.runtime import PluginRuntimeLoadState
 
         result = runtime_result_for_single_activated_plugin(
             runtime_source="\n".join(
@@ -276,7 +276,7 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
         self.assertEqual(result.plugin_results[0].provider_handler_ids, ())
 
     def test_runtime_loading_rejects_provider_for_undeclared_capability(self) -> None:
-        from branespace.app.services.plugin_runtime import PluginRuntimeLoadState
+        from branespace.app.services.extensions.runtime import PluginRuntimeLoadState
 
         result = runtime_result_for_single_activated_plugin(
             runtime_source="\n".join(
@@ -300,7 +300,7 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
         self.assertIn("not declared by activated plugin", result.plugin_results[0].detail)
 
     def test_runtime_loading_rejects_provider_risk_downgrade(self) -> None:
-        from branespace.app.services.plugin_runtime import PluginRuntimeLoadState
+        from branespace.app.services.extensions.runtime import PluginRuntimeLoadState
 
         result = runtime_result_for_single_activated_plugin(
             runtime_source="\n".join(
@@ -327,7 +327,7 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
         )
 
     def test_runtime_loading_rejects_provider_for_different_plugin_id(self) -> None:
-        from branespace.app.services.plugin_runtime import PluginRuntimeLoadState
+        from branespace.app.services.extensions.runtime import PluginRuntimeLoadState
 
         result = runtime_result_for_single_activated_plugin(
             runtime_source="\n".join(
@@ -364,12 +364,12 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
     def test_runtime_loading_rejects_provider_handler_without_matching_provider(
         self,
     ) -> None:
-        from branespace.app.services.plugin_runtime import PluginRuntimeLoadState
+        from branespace.app.services.extensions.runtime import PluginRuntimeLoadState
 
         result = runtime_result_for_single_activated_plugin(
             runtime_source="\n".join(
                 [
-                    "from branespace.app.services.plugin_runtime import ProviderHandlerReference",
+                    "from branespace.app.services.extensions.runtime import ProviderHandlerReference",
                     "",
                     "def handle(*args, **kwargs):",
                     "    raise AssertionError('provider handler must not be invoked')",
@@ -404,12 +404,12 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
     def test_runtime_loading_rejects_provider_handler_capability_mismatch(
         self,
     ) -> None:
-        from branespace.app.services.plugin_runtime import PluginRuntimeLoadState
+        from branespace.app.services.extensions.runtime import PluginRuntimeLoadState
 
         result = runtime_result_for_single_activated_plugin(
             runtime_source="\n".join(
                 [
-                    "from branespace.app.services.plugin_runtime import ProviderHandlerReference",
+                    "from branespace.app.services.extensions.runtime import ProviderHandlerReference",
                     "",
                     "def handle(*args, **kwargs):",
                     "    raise AssertionError('provider handler must not be invoked')",
@@ -447,12 +447,12 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
         )
 
     def test_runtime_loading_rejects_duplicate_provider_handlers(self) -> None:
-        from branespace.app.services.plugin_runtime import PluginRuntimeLoadState
+        from branespace.app.services.extensions.runtime import PluginRuntimeLoadState
 
         result = runtime_result_for_single_activated_plugin(
             runtime_source="\n".join(
                 [
-                    "from branespace.app.services.plugin_runtime import ProviderHandlerReference",
+                    "from branespace.app.services.extensions.runtime import ProviderHandlerReference",
                     "",
                     "def handle_one(*args, **kwargs):",
                     "    raise AssertionError('provider handler must not be invoked')",
@@ -509,7 +509,7 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
         )
 
     def test_runtime_loading_skips_source_plugin_that_is_not_activated(self) -> None:
-        from branespace.app.services.plugin_runtime import (
+        from branespace.app.services.extensions.runtime import (
             PluginRuntimeLoadState,
             load_plugin_runtime_providers,
         )
@@ -548,7 +548,7 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
         )
 
     def test_runtime_loading_reports_database_diagnostics_without_importing(self) -> None:
-        from branespace.app.services.plugin_runtime import (
+        from branespace.app.services.extensions.runtime import (
             PluginRuntimeLoadState,
             load_plugin_runtime_providers,
         )
@@ -588,7 +588,7 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
         )
 
     def test_runtime_loading_skips_activated_plugin_without_python_entrypoint(self) -> None:
-        from branespace.app.services.plugin_runtime import (
+        from branespace.app.services.extensions.runtime import (
             PluginRuntimeLoadState,
             load_plugin_runtime_providers,
         )
@@ -632,7 +632,7 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
         )
 
     def test_runtime_loading_imports_only_currently_activated_plugin_runtime(self) -> None:
-        from branespace.app.services.plugin_runtime import (
+        from branespace.app.services.extensions.runtime import (
             PluginRuntimeLoadState,
             load_plugin_runtime_providers,
         )
@@ -708,7 +708,7 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
         )
 
     def test_host_include_set_filters_activated_plugin_before_runtime_import(self) -> None:
-        from branespace.app.services.plugin_runtime import (
+        from branespace.app.services.extensions.runtime import (
             PluginRuntimeLoadState,
             load_plugin_runtime_providers,
         )
@@ -802,7 +802,7 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
         )
 
     def test_inspect_plugin_runtime_loading_loads_and_reports_active_providers(self) -> None:
-        from branespace.app.services.plugin_runtime import (
+        from branespace.app.services.extensions.runtime import (
             PluginRuntimeLoadState,
             inspect_plugin_runtime_loading,
         )

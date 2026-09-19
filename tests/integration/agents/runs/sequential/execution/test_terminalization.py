@@ -21,28 +21,28 @@ from branespace.app.runtime.agent_worker.session import (
     AgentRunSequentialWorkerLaunchFailedError,
     launch_agent_run_sequential_worker,
 )
-from branespace.app.services.agent_runs.sequential.execution.currentness.contracts import (
+from branespace.app.services.agents.runs.sequential.execution.currentness.contracts import (
     SEQUENTIAL_EXECUTION_CURRENT,
     SEQUENTIAL_EXECUTION_CURRENTNESS_DENIED,
     SEQUENTIAL_EXECUTION_CURRENTNESS_UNAVAILABLE,
     SequentialExecutionLifecycleCurrentnessPhase,
 )
-from branespace.app.services.agent_runs.sequential.execution.currentness.currentness import (
+from branespace.app.services.agents.runs.sequential.execution.currentness.currentness import (
     SequentialAgentExecutionCurrentnessCustody,
 )
-from branespace.app.services.agent_runs.sequential.execution.currentness.prelaunch import (
+from branespace.app.services.agents.runs.sequential.execution.currentness.prelaunch import (
     SequentialAgentPrelaunchFailureCurrentnessCustody,
 )
-from branespace.app.services.agent_runs.sequential.execution.host.session import (
+from branespace.app.services.agents.runs.sequential.execution.host.session import (
     SequentialAgentWorkerHostSession,
 )
-from branespace.app.services.agent_runs.sequential.execution.host.session_contracts import (
+from branespace.app.services.agents.runs.sequential.execution.host.session_contracts import (
     _create_host_callbacks_freeze_proof,
 )
-from branespace.app.services.agent_runs.sequential.execution.lifecycle.cancellation import (
+from branespace.app.services.agents.runs.sequential.execution.lifecycle.cancellation import (
     SequentialAgentRunCancellationCoordinator,
 )
-from branespace.app.services.agent_runs.sequential.execution.lifecycle.lifecycle_types import (
+from branespace.app.services.agents.runs.sequential.execution.lifecycle.lifecycle_types import (
     SEQUENTIAL_MODEL_INFERENCE_MOVE_TYPE,
     SequentialMoveIntentEvidence,
     SequentialMoveLifecycleSnapshot,
@@ -50,15 +50,15 @@ from branespace.app.services.agent_runs.sequential.execution.lifecycle.lifecycle
     SequentialMoveRole,
     SequentialMoveTerminalEvidence,
 )
-from branespace.app.services.agent_runs.sequential.execution.terminal.delegation_integrity import (
+from branespace.app.services.agents.runs.sequential.execution.terminal.delegation_integrity import (
     final_sequential_delegation_revision_is_consistent,
 )
-from branespace.app.services.agent_runs.sequential.execution.terminal.fact_integrity import (
+from branespace.app.services.agents.runs.sequential.execution.terminal.fact_integrity import (
     SequentialTerminalIntegrityError,
     _require_model_child_identity,
     _require_move_metadata,
 )
-from branespace.app.services.agent_runs.sequential.execution.terminal.integrity import (
+from branespace.app.services.agents.runs.sequential.execution.terminal.integrity import (
     SequentialTerminalCurrentnessUnavailable,
     SequentialWorkerTerminationEvidence,
     _mint_clean_sequential_worker_termination_proof,
@@ -66,7 +66,7 @@ from branespace.app.services.agent_runs.sequential.execution.terminal.integrity 
     _require_currentness,
     _require_no_pending_computer_approval,
 )
-from branespace.app.services.agent_runs.sequential.execution.terminal.terminalization import (
+from branespace.app.services.agents.runs.sequential.execution.terminal.terminalization import (
     SEQUENTIAL_CANCELLATION_CLOSURE_EVENT_TYPE,
     SEQUENTIAL_FAILURE_CLOSURE_EVENT_TYPE,
     SequentialAgentRunTerminalizer,

@@ -5,8 +5,8 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch, sentinel
 
-import branespace.app.services.spatial_semantic_neighborhoods.foreground as foreground
-from branespace.app.services.spatial_semantic_neighborhoods import (
+import branespace.app.services.relevance.spatial_neighborhoods.foreground as foreground
+from branespace.app.services.relevance.spatial_neighborhoods import (
     SpatialSemanticNeighborhoodQuery,
 )
 from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN

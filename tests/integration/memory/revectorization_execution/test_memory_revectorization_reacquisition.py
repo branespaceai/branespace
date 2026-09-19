@@ -12,6 +12,11 @@ from unittest.mock import patch
 
 import branespace.app.services.memory.operation_coordination.active_generation.profile_participant_admission as pins
 import branespace.app.services.memory.revectorizations.execution.reacquisition as reacquisition
+from branespace.app.services.extensions.management.settings import replace_plugin_settings
+from branespace.app.services.extensions.runtime import (
+    PluginRuntimeOperationScope,
+    ProviderHandlerReference,
+)
 from branespace.app.services.memory.provider_databases.commands import (
     _open_memory_provider_database,
 )
@@ -31,11 +36,6 @@ from branespace.app.services.memory.revectorizations.execution.reacquisition imp
 from branespace.app.services.memory.revectorizations.provider.context import (
     _MemoryRevectorizationActiveGenerationRole,
     _MemoryRevectorizationProviderContextPhase,
-)
-from branespace.app.services.plugin_management.settings import replace_plugin_settings
-from branespace.app.services.plugin_runtime import (
-    PluginRuntimeOperationScope,
-    ProviderHandlerReference,
 )
 from branespace.data_layer.sqlite.database.manager import (
     connect_existing_database,

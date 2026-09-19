@@ -5,7 +5,7 @@ import unittest
 from concurrent.futures import ThreadPoolExecutor
 from copy import copy
 
-from branespace.app.services.agent_sessions import (
+from branespace.app.services.agents.sessions import (
     AgentSessionActivityError,
     AgentSessionActivityHub,
 )

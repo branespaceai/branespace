@@ -210,7 +210,7 @@ class FirstPartyProviderBoundaryArchitectureTests(unittest.TestCase):
         )
         allowed_source = "\n".join(
             (
-                "from branespace.app.services.plugin_runtime import load_plugin_runtime_providers",
+                "from branespace.app.services.extensions.runtime import load_plugin_runtime_providers",
                 'plugin_id = "ai.branespace.provider.openai"',
                 "runtime = load_plugin_runtime_providers(",
                 "    home=app_home, plugin_source_roots=source_roots",

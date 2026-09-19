@@ -9,6 +9,14 @@ from pathlib import Path
 from threading import Event, RLock
 from typing import Any
 
+from branespace.app.services.extensions.runtime import (
+    MountedPluginRuntime,
+    PluginRuntimeLoadingResult,
+    ProviderHandlerReference,
+)
+from branespace.app.services.extensions.runtime.loading.provider_registration_views import (
+    rematerialize_provider_handler_reference,
+)
 from branespace.app.services.memory.operation_contracts.active_generation_pin_values import (
     _VolatileMemoryActiveGenerationPin,
 )
@@ -38,14 +46,6 @@ from branespace.app.services.models.embedding.bindings import (
 )
 from branespace.app.services.models.embedding.bound_invocations import (
     _PresealedModelEmbeddingChild,
-)
-from branespace.app.services.plugin_runtime import (
-    MountedPluginRuntime,
-    PluginRuntimeLoadingResult,
-    ProviderHandlerReference,
-)
-from branespace.app.services.plugin_runtime.loading.provider_registration_views import (
-    rematerialize_provider_handler_reference,
 )
 from branespace.bootstrap.home.paths import resolve_home
 from branespace.kernel.domain.governance.scoped_permissions import (

@@ -6,11 +6,11 @@ import time
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 
-from branespace.app.services.agent_runs.sequential.http.challenge.contracts import (
+from branespace.app.services.agents.runs.sequential.http.challenge.contracts import (
     SequentialHttpCancellationDurablePreflightResult,
     SequentialHttpCancellationDurablePreflightState,
 )
-from branespace.app.services.agent_runs.sequential.http.challenge.custody import (
+from branespace.app.services.agents.runs.sequential.http.challenge.custody import (
     SequentialHttpCancellationCommand,
     SequentialHttpChallengeCancellationDisposition,
     SequentialHttpChallengeCancellationError,
@@ -23,7 +23,7 @@ from branespace.app.services.agent_runs.sequential.http.challenge.custody import
     SequentialHttpStartCommand,
     SequentialHttpStartPreflight,
 )
-from branespace.app.services.agent_runs.sequential.http.commands.idempotency import (
+from branespace.app.services.agents.runs.sequential.http.commands.idempotency import (
     SequentialHttpIdempotencyCoordinator,
 )
 from branespace.kernel.domain.agents.sequential.admission.sequential_command_results import (

@@ -1,0 +1,210 @@
+"""One catalog command's independent runtime comparison, never execution authority.
+
+Registration runs once only while all inert inputs remain exactly unchanged.
+Every use rereads canonical lifecycle/activation and actual staged bytes. This
+owner closes before network preparation and never enters a saved snapshot.
+"""
+
+from contextlib import closing
+from dataclasses import astuple
+from threading import get_ident
+
+from branespace.app.runtime.plugins.artifacts import verify_plugin_runtime_artifact_stage
+from branespace.app.runtime.plugins.sources import (
+    discover_activation_manifest_candidates,
+    discover_source_plugins,
+)
+from branespace.app.services.extensions.management.lifecycle.queries import (
+    activation_statuses_for_home,
+    lifecycle_records_for_home,
+)
+from branespace.app.services.extensions.runtime import load_plugin_runtime_providers
+from branespace.app.services.extensions.runtime.loading.queries import (
+    _revalidate_exact_provider_runtime_route,
+    _seal_exact_provider_runtime_route,
+)
+from branespace.data_layer.sqlite.database.manager import (
+    connect_readonly_database,
+    database_path,
+)
+from branespace.data_layer.sqlite.transactions.snapshots import sqlite_read_snapshot
+from branespace.kernel.services.capabilities.registry import ActiveCapabilityRegistry
+from branespace.kernel.services.extensions.plugins.activated_contracts import (
+    currently_activated_plugin_manifests,
+)
+from branespace.kernel.services.extensions.plugins.activation import manifest_contract_digest
+
+
+class _CatalogRuntimeObservation:
+    def __init__(self, *, home, roots, mounted):
+        self._home, self._roots, self._mounted = home, roots, mounted
+        self._thread, self._closed = get_ident(), False
+        self._generation = mounted.loading_result_for_host(app_home=home, source_roots=roots)
+        self._scope = mounted.open_operation_scope()
+        self._fresh = self._fingerprint = self._namespaces = None
+        self._routes = {}
+
+    def fresh(self, *, home, roots, mounted, generation):
+        self._require_owner(home, roots, mounted, generation)
+        if self._fresh is None:
+            before = _inert_fingerprint(home, roots)
+            fresh = load_plugin_runtime_providers(home=home, plugin_source_roots=roots)
+            after = _inert_fingerprint(home, roots)
+            if before != after:
+                raise ValueError("catalog runtime changed")
+            # Loose-source runtime imports have no complete pinned-byte witness.
+            # They retain ordinary full loading at every currentness boundary.
+            if before is None:
+                self._require_owner(home, roots, mounted, generation)
+                return fresh
+            self._fresh, self._fingerprint = fresh, before
+            self._namespaces = (_namespace(generation), _namespace(fresh))
+            self._require_owner(home, roots, mounted, generation)
+            return fresh
+        self.require_current()
+        return self._fresh
+
+    def retain_client(self, runtime, client):
+        self._require_owner(self._home, self._roots, self._mounted, self._generation)
+        if self._fresh is None:
+            return
+        if runtime is not self._generation and runtime is not self._fresh:
+            raise ValueError("catalog runtime changed")
+        value = client.binding.payload
+        for role, capability in (("catalog", "mcp.catalog.read"), ("invoke", "mcp.tool.invoke")):
+            provider_id = value[f"{role}_provider_id"]
+            key = (id(runtime), provider_id, capability)
+            if key not in self._routes:
+                provider = next(
+                    item
+                    for item in runtime.active_capabilities.descriptors_for(capability)
+                    if item.provider_id == provider_id
+                )
+                self._routes[key] = _seal_exact_provider_runtime_route(
+                    runtime_snapshot=runtime,
+                    provider_id=provider_id,
+                    provider_plugin_id=client.owner.plugin_id,
+                    capability_name=capability,
+                    risk_class=provider.risk_class,
+                    contract_steward_plugin_id="ai.branespace.core.tools",
+                    contract_id=value[f"{role}_contract_id"],
+                    contract_digest=value[f"{role}_contract_digest"],
+                    require_context=True,
+                )
+
+    def require_current(self):
+        self._require_owner(self._home, self._roots, self._mounted, self._generation)
+        if self._fresh is None:
+            return
+        if (
+            _inert_fingerprint(self._home, self._roots) != self._fingerprint
+            or (_namespace(self._generation), _namespace(self._fresh)) != self._namespaces
+        ):
+            raise ValueError("catalog runtime changed")
+        for route in self._routes.values():
+            _revalidate_exact_provider_runtime_route(
+                runtime_snapshot=route._runtime_snapshot, seal=route
+            )
+        self._require_owner(self._home, self._roots, self._mounted, self._generation)
+
+    def _require_owner(self, home, roots, mounted, generation):
+        if (
+            self._closed
+            or self._thread != get_ident()
+            or (home, roots) != (self._home, self._roots)
+            or mounted is not self._mounted
+            or generation is not self._generation
+            or generation is None
+            or mounted.loading_result_for_host(app_home=home, source_roots=roots) is not generation
+        ):
+            raise ValueError("catalog runtime observation unavailable")
+        self._scope._run_while_active(lambda: None)
+
+    def close(self):
+        self._closed = True
+        self._fresh = self._fingerprint = self._namespaces = None
+        self._routes.clear()
+        self._scope.revoke()
+
+
+def _inert_fingerprint(home, roots):
+    discovery = discover_source_plugins(roots)
+    if discovery.errors or discovery.conflicts:
+        raise ValueError("catalog runtime source unavailable")
+    with (
+        closing(connect_readonly_database(database_path(home))) as database,
+        sqlite_read_snapshot(database),
+    ):
+        lifecycle, lifecycle_error = lifecycle_records_for_home(home, database=database)
+        statuses, activation_error = activation_statuses_for_home(home, database=database)
+    if lifecycle_error is not None or activation_error is not None:
+        raise ValueError("catalog runtime lifecycle unavailable")
+    activated = currently_activated_plugin_manifests(
+        lifecycle_records=lifecycle,
+        activation_candidates=discover_activation_manifest_candidates(discovery),
+        activation_statuses=statuses,
+    )
+    stages = []
+    for item in activated:
+        if item.manifest.entrypoints.get("python") is None:
+            continue
+        if item.runtime_artifact_revision is None:
+            return None
+        stage = verify_plugin_runtime_artifact_stage(
+            app_home=home,
+            plugin_id=item.plugin_id,
+            runtime_artifact_revision=item.runtime_artifact_revision,
+        )
+        if tuple(artifact.path for artifact in stage.artifacts) != item.manifest.runtime_artifacts:
+            raise ValueError("catalog runtime artifact changed")
+        stages.append(
+            (
+                item.plugin_id,
+                item.runtime_artifact_revision,
+                tuple(astuple(artifact) for artifact in stage.artifacts),
+            )
+        )
+    return (
+        tuple(
+            (item.source_root, item.manifest_path, manifest_contract_digest(item.manifest))
+            for item in discovery.records
+        ),
+        tuple(sorted(astuple(item) for item in lifecycle)),
+        tuple((key, astuple(value)) for key, value in sorted(statuses.items())),
+        tuple(
+            (
+                item.plugin_id,
+                item.version,
+                item.manifest_path,
+                item.manifest_digest,
+                item.runtime_artifact_revision,
+            )
+            for item in activated
+        ),
+        tuple(stages),
+    )
+
+
+def _namespace(runtime):
+    registry = runtime.active_capabilities
+    if type(registry) is not ActiveCapabilityRegistry or not registry.sealed:
+        raise ValueError("catalog runtime registry unavailable")
+    return (
+        id(registry),
+        tuple(sorted(registry._plugin_ids)),
+        tuple(sorted(registry._provider_ids)),
+        tuple(
+            tuple(
+                sorted(
+                    (key, tuple(sorted(value))) for key, value in getattr(registry, name).items()
+                )
+            )
+            for name in (
+                "_providers_by_capability",
+                "_requirements_by_capability",
+                "_provided_by_plugin",
+                "_required_by_plugin",
+            )
+        ),
+        tuple(astuple(item) for item in registry.descriptors()),
+    )

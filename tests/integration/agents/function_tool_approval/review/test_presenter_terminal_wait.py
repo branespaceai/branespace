@@ -15,7 +15,7 @@ from fastapi.testclient import TestClient
 from branespace.app.server.features.agents.agent_sessions.function_tools import (
     AppFunctionToolWebEndpoint,
 )
-from branespace.app.services.local_access.web_shell_presenter.tool_operation_delivery import (
+from branespace.app.services.governance.local_access.web_shell_presenter.tool_operation_delivery import (
     FunctionToolPresenterUnavailable,
 )
 from branespace.surfaces.http.application.asgi import create_asgi_app

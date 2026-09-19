@@ -3,6 +3,10 @@ from __future__ import annotations
 from collections.abc import Iterable
 from pathlib import Path
 
+from branespace.app.services.extensions.runtime import (
+    ActivatedPluginManifestDigest,
+    PluginRuntimeLoadingResult,
+)
 from branespace.app.services.memory.operation_contracts.bindings import (
     derive_memory_observe_binding,
     derive_memory_recall_binding,
@@ -43,10 +47,6 @@ from branespace.app.services.memory.operation_coordination.plans.runtime_evidenc
     _validate_caller,
 )
 from branespace.app.services.models.embedding.bindings import ModelEmbeddingOperationBindingContext
-from branespace.app.services.plugin_runtime import (
-    ActivatedPluginManifestDigest,
-    PluginRuntimeLoadingResult,
-)
 from branespace.kernel.domain.memory.memory_operation_authority import (
     MemoryObserveAuthorityScope,
     MemoryRecallAuthorityScope,

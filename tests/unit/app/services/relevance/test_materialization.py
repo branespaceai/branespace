@@ -3,8 +3,8 @@ from __future__ import annotations
 import unittest
 from dataclasses import replace
 
-from branespace.app.services.domain_records.catalog import ActivatedDomainRecordType
-from branespace.app.services.domain_records.dtos import DomainRecordRelevanceSource
+from branespace.app.services.extensions.domain_records.catalog import ActivatedDomainRecordType
+from branespace.app.services.extensions.domain_records.dtos import DomainRecordRelevanceSource
 from branespace.app.services.relevance.sources.materialization import (
     MAX_RELEVANCE_MATERIAL_TEXT_CHARACTERS,
     TEXT_FIELD_REPRESENTATION_RECIPE_ID,

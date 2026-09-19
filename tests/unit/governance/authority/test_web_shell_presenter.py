@@ -6,7 +6,7 @@ import threading
 import unittest
 from datetime import UTC, datetime
 
-from branespace.app.services.local_access.web_shell_presenter import (
+from branespace.app.services.governance.local_access.web_shell_presenter import (
     WEB_SHELL_PRESENTER_BOOTSTRAP_SCHEMA_ID,
     WEB_SHELL_PRESENTER_PROOF_SCHEMA_ID,
     WEB_SHELL_PRESENTER_SESSION_SCHEMA_ID,

@@ -3,18 +3,7 @@ from __future__ import annotations
 from collections.abc import Iterable
 from pathlib import Path
 
-from branespace.app.services.computer_executions.direct.queries import (
-    ComputerExecutionQueryUnavailableError,
-    durable_quarantined_computer_resource_lock_ids,
-)
-from branespace.app.services.plugin_runtime import MountedPluginRuntime
-from branespace.app.services.plugin_runtime.computer.computer_mount_state import (
-    MountedComputerResourcesUnavailable,
-)
-from branespace.app.services.plugin_runtime.mounted.scopes import (
-    PluginRuntimeOperationScopeUnavailable,
-)
-from branespace.app.services.sequential_agent_run_composition_presets import (
+from branespace.app.services.agents.sequential_presets import (
     SequentialAgentRunCompositionPresetAvailabilityResult,
     SequentialAgentRunCompositionPresetCommandConflict,
     SequentialAgentRunCompositionPresetCommandError,
@@ -34,6 +23,17 @@ from branespace.app.services.sequential_agent_run_composition_presets import (
     replace_sequential_agent_run_composition_preset_family_v5,
     replace_sequential_agent_run_composition_preset_v5,
     set_default_sequential_agent_run_composition_preset,
+)
+from branespace.app.services.computer_executions.direct.queries import (
+    ComputerExecutionQueryUnavailableError,
+    durable_quarantined_computer_resource_lock_ids,
+)
+from branespace.app.services.extensions.runtime import MountedPluginRuntime
+from branespace.app.services.extensions.runtime.computer.computer_mount_state import (
+    MountedComputerResourcesUnavailable,
+)
+from branespace.app.services.extensions.runtime.mounted.scopes import (
+    PluginRuntimeOperationScopeUnavailable,
 )
 from branespace.kernel.domain.agents.presets.sequential_composition_presets import (
     SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_FAMILY_V4,

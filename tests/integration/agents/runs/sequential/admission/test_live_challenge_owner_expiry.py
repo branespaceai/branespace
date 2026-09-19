@@ -9,13 +9,13 @@ from pathlib import Path
 from threading import Event, Thread
 from unittest.mock import patch
 
-from branespace.app.services.agent_runs.sequential.preparation.initial import (
+from branespace.app.services.agents.runs.sequential.preparation.initial import (
     challenge as challenge_service,
 )
-from branespace.app.services.agent_runs.sequential.preparation.initial.challenge import (
+from branespace.app.services.agents.runs.sequential.preparation.initial.challenge import (
     SequentialRunInitialChallengeState,
 )
-from branespace.app.services.agent_runs.sequential.preparation.initial.persistence import (
+from branespace.app.services.agents.runs.sequential.preparation.initial.persistence import (
     apply_cli_sequential_run_challenge_decision,
 )
 from branespace.app.services.computer_executions.custody import (
@@ -174,7 +174,7 @@ class LiveChallengeOwnerExpiryTests(unittest.TestCase):
                 challenge = arranged.prepared.challenge
                 if approved:
                     with patch(
-                        "branespace.app.services.agent_runs.sequential.preparation.initial.persistence._transaction_utc_timestamp",
+                        "branespace.app.services.agents.runs.sequential.preparation.initial.persistence._transaction_utc_timestamp",
                         return_value=arranged.accessed_at,
                     ):
                         decision = apply_cli_sequential_run_challenge_decision(

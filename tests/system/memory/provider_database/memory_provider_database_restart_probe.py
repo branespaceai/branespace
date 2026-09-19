@@ -9,18 +9,18 @@ from pathlib import Path
 from typing import Any
 
 from branespace.app.cli.main import main as cli_main
+from branespace.app.services.extensions.management.lifecycle.commands import (
+    activate_plugin,
+    enable_plugin,
+    install_plugin,
+)
+from branespace.app.services.extensions.runtime import load_and_mount_plugin_runtime
 from branespace.app.services.memory.provider_databases.commands import (
     _open_memory_provider_database,
 )
 from branespace.app.services.memory.provider_databases.queries import (
     _prepare_memory_provider_database,
 )
-from branespace.app.services.plugin_management.lifecycle.commands import (
-    activate_plugin,
-    enable_plugin,
-    install_plugin,
-)
-from branespace.app.services.plugin_runtime import load_and_mount_plugin_runtime
 from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
 from branespace.kernel.domain.memory.memory_operations import (
     MEMORY_OBSERVE_CAPABILITY_NAME,

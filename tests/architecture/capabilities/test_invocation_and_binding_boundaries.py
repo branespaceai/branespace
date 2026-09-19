@@ -105,10 +105,10 @@ class ProviderModelScopedAuthorityArchitectureTests(unittest.TestCase):
             "_prepare_untyped_capability_provider_invocation",
         )
         allowed_paths = {
-            PACKAGE_ROOT / "app/services/capabilities/invocations/queries.py",
+            PACKAGE_ROOT / "app/services/governance/capabilities/invocations/queries.py",
             PACKAGE_ROOT / "app" / "services" / "models" / "inference" / "commands.py",
             # ADR-116's strict child uses the already-prepared leaf handler exactly once.
-            PACKAGE_ROOT / "app/services/agent_runs/core/model_child.py",
+            PACKAGE_ROOT / "app/services/agents/runs/core/model_child.py",
         }
         offenders = []
 
@@ -233,7 +233,7 @@ class CapabilityBindingArchitectureTests(unittest.TestCase):
     def test_capability_binding_inspection_service_remains_read_only(
         self,
     ) -> None:
-        service_root = PACKAGE_ROOT / "app/services/capabilities/bindings"
+        service_root = PACKAGE_ROOT / "app/services/governance/capabilities/bindings"
         forbidden_terms = (
             "append(",
             ".append(",
@@ -264,14 +264,14 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         self,
     ) -> None:
         capability_route_paths = tuple(
-            sorted((PACKAGE_ROOT / "app/services/capabilities/routes").rglob("*.py"))
+            sorted((PACKAGE_ROOT / "app/services/governance/capabilities/routes").rglob("*.py"))
         ) + (
             PACKAGE_ROOT / "kernel" / "domain" / "capabilities" / "capability_routing.py",
             PACKAGE_ROOT / "kernel" / "services" / "capabilities" / "routing.py",
             PACKAGE_ROOT / "kernel" / "services" / "capabilities" / "__init__.py",
         )
         forbidden_import_roots = (
-            "branespace.app.services.permissions",
+            "branespace.app.services.governance.permissions",
             "branespace.kernel.services.permissions",
             "branespace.kernel.domain.governance.commands",
             "branespace.data_layer.sqlite.substrate.events",
@@ -312,12 +312,12 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         self,
     ) -> None:
         admission_paths = tuple(
-            sorted((PACKAGE_ROOT / "app/services/capabilities/admissions").rglob("*.py"))
+            sorted((PACKAGE_ROOT / "app/services/governance/capabilities/admissions").rglob("*.py"))
         ) + (PACKAGE_ROOT / "kernel" / "services" / "permissions" / "broker.py",)
         forbidden_import_roots = (
             "branespace.kernel.domain.governance.commands",
-            "branespace.app.services.plugin_management.lifecycle.commands",
-            "branespace.app.services.permissions.commands",
+            "branespace.app.services.extensions.management.lifecycle.commands",
+            "branespace.app.services.governance.permissions.commands",
             "branespace.data_layer.sqlite.substrate.events",
             "branespace.data_layer.sqlite.extensions.plugins",
             "branespace.surfaces.http",
@@ -359,15 +359,19 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         self,
     ) -> None:
         preflight_paths = tuple(
-            sorted((PACKAGE_ROOT / "app/services/capabilities/invocation_preflights").rglob("*.py"))
+            sorted(
+                (PACKAGE_ROOT / "app/services/governance/capabilities/invocation_preflights").rglob(
+                    "*.py"
+                )
+            )
         )
         forbidden_import_roots = (
             "branespace.app.server",
-            "branespace.app.services.capabilities.invocations",
-            "branespace.app.services.capabilities.invocation_envelopes",
-            "branespace.app.services.capabilities.invocation_traces.commands",
-            "branespace.app.services.permissions.commands",
-            "branespace.app.services.plugin_management.lifecycle.commands",
+            "branespace.app.services.governance.capabilities.invocations",
+            "branespace.app.services.governance.capabilities.invocation_envelopes",
+            "branespace.app.services.governance.capabilities.invocation_traces.commands",
+            "branespace.app.services.governance.permissions.commands",
+            "branespace.app.services.extensions.management.lifecycle.commands",
             "branespace.data_layer.sqlite.substrate.events",
             "branespace.data_layer.sqlite.governance.permissions",
             "branespace.data_layer.sqlite.extensions.plugins",
@@ -420,13 +424,17 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         self,
     ) -> None:
         envelope_paths = tuple(
-            sorted((PACKAGE_ROOT / "app/services/capabilities/invocation_envelopes").rglob("*.py"))
+            sorted(
+                (PACKAGE_ROOT / "app/services/governance/capabilities/invocation_envelopes").rglob(
+                    "*.py"
+                )
+            )
         ) + (PACKAGE_ROOT / "kernel" / "domain" / "capabilities" / "capability_invocations.py",)
         forbidden_import_roots = (
             "branespace.app.server",
-            "branespace.app.services.permissions.commands",
-            "branespace.app.services.plugin_management.lifecycle.commands",
-            "branespace.app.services.plugin_runtime",
+            "branespace.app.services.governance.permissions.commands",
+            "branespace.app.services.extensions.management.lifecycle.commands",
+            "branespace.app.services.extensions.runtime",
             "branespace.data_layer",
             "branespace.surfaces.http",
             "plugins",
@@ -465,7 +473,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
     def test_capability_invocations_do_not_import_http_sql_or_mutation_paths(
         self,
     ) -> None:
-        invocation_root = PACKAGE_ROOT / "app/services/capabilities/invocations"
+        invocation_root = PACKAGE_ROOT / "app/services/governance/capabilities/invocations"
         invocation_paths = tuple(sorted(invocation_root.rglob("*.py")))
         self.assertEqual(
             invocation_storage_and_mutation_import_offenders(
@@ -477,7 +485,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
     def test_capability_invocation_traces_confine_storage_and_mutation_imports(
         self,
     ) -> None:
-        trace_root = PACKAGE_ROOT / "app/services/capabilities/invocation_traces"
+        trace_root = PACKAGE_ROOT / "app/services/governance/capabilities/invocation_traces"
         trace_paths = tuple(sorted(trace_root.rglob("*.py")))
 
         self.assertEqual(
@@ -495,9 +503,9 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             "branespace.kernel.services.events",
             "branespace.kernel.services.permissions.grants",
             "branespace.kernel.services.extensions.runtime",
-            "branespace.app.services.capabilities.invocations",
-            "branespace.app.services.capabilities.invocation_envelopes",
-            "branespace.app.services.capabilities.invocation_traces.commands",
+            "branespace.app.services.governance.capabilities.invocations",
+            "branespace.app.services.governance.capabilities.invocation_envelopes",
+            "branespace.app.services.governance.capabilities.invocation_traces.commands",
         )
         forbidden_symbols = (
             "append_event",
@@ -546,13 +554,13 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         self,
     ) -> None:
         public_output_paths = (
-            PACKAGE_ROOT / "app/services/capabilities/invocations/dtos.py",
-            PACKAGE_ROOT / "app/services/capabilities/invocation_traces/dtos.py",
+            PACKAGE_ROOT / "app/services/governance/capabilities/invocations/dtos.py",
+            PACKAGE_ROOT / "app/services/governance/capabilities/invocation_traces/dtos.py",
             PACKAGE_ROOT / "app" / "cli" / "commands" / "agentic" / "capabilities.py",
             PACKAGE_ROOT / "app" / "cli" / "presenters" / "rendering_invocations.py",
         )
         trace_public_output_paths = (
-            PACKAGE_ROOT / "app/services/capabilities/invocation_traces/dtos.py",
+            PACKAGE_ROOT / "app/services/governance/capabilities/invocation_traces/dtos.py",
             HTTP_FEATURES_ROOT / "governance/capabilities/schemas.py",
             HTTP_FEATURES_ROOT / "governance/capabilities/routes.py",
         )
@@ -601,7 +609,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             "branespace.app",
             "branespace.data_layer",
             "branespace.kernel.services.commands",
-            "branespace.app.services.plugin_runtime",
+            "branespace.app.services.extensions.runtime",
         )
         offenders = []
         for reference in import_references(route_path):

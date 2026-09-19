@@ -10,9 +10,11 @@ from types import SimpleNamespace
 from unittest.mock import patch
 from uuid import uuid4
 
-from branespace.app.services.authorizations.lifecycle import readiness as resource_authorization
-from branespace.app.services.connections import update_connection
-from branespace.app.services.connections.catalog import discovery
+from branespace.app.services.governance.authorizations.lifecycle import (
+    readiness as resource_authorization,
+)
+from branespace.app.services.governance.connections import update_connection
+from branespace.app.services.governance.connections.catalog import discovery
 from branespace.data_layer.sqlite.database.manager import connect_readonly_database, database_path
 from branespace.data_layer.sqlite.governance.authorizations.ceremonies import (
     SQLiteAuthorizationCeremonyStore,

@@ -8,20 +8,20 @@ import unittest
 from contextlib import closing
 from unittest.mock import patch
 
-from branespace.app.services.authorizations.ceremony import discovery
-from branespace.app.services.authorizations.ceremony.sources import (
-    OAuthDiscoverySourceUnavailable,
-    resolve_oauth_discovery_source,
-)
-from branespace.app.services.authorizations.registration.selections import (
-    OAuthClientRegistrationSelectionCommands,
-)
-from branespace.app.services.plugin_management.lifecycle.commands import (
+from branespace.app.services.extensions.management.lifecycle.commands import (
     activate_plugin,
     enable_plugin,
     install_plugin,
 )
-from branespace.app.services.plugin_runtime import load_plugin_runtime_providers
+from branespace.app.services.extensions.runtime import load_plugin_runtime_providers
+from branespace.app.services.governance.authorizations.ceremony import discovery
+from branespace.app.services.governance.authorizations.ceremony.sources import (
+    OAuthDiscoverySourceUnavailable,
+    resolve_oauth_discovery_source,
+)
+from branespace.app.services.governance.authorizations.registration.selections import (
+    OAuthClientRegistrationSelectionCommands,
+)
 from branespace.data_layer.sqlite.database.manager import connect_existing_database, database_path
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.extensions.plugins import PluginManifest

@@ -30,18 +30,18 @@ from branespace.kernel.domain.memory.memory_operations import (
 )
 
 if TYPE_CHECKING:
-    from branespace.app.services.agent_runs.memory_aware.bindings import (
+    from branespace.app.services.agents.runs.memory_aware.bindings import (
         _AgentRunMemoryAwareOuterPrebinding,
     )
-    from branespace.app.services.agent_runs.sequential.memory.preparation.outer_prebinding import (
+    from branespace.app.services.agents.runs.sequential.memory.preparation.outer_prebinding import (
         _AgentRunSequentialMemoryOuterPrebinding,
         _SequentialMemoryProfileCallerConstructionPairCustody,
     )
+    from branespace.app.services.extensions.runtime import ActivatedPluginManifestDigest
     from branespace.app.services.memory.operation_contracts.active_generation_pin_values import (
         _MemoryObservePrebindingSelection,
         _MemoryRecallPrebindingSelection,
     )
-    from branespace.app.services.plugin_runtime import ActivatedPluginManifestDigest
 
 __all__: tuple[str, ...] = ()
 
@@ -99,7 +99,7 @@ def _build_caller_evidence(
     capability_name: str,
 ) -> _ProfileScopedCallerEvidence:
     try:
-        from branespace.app.services.agent_runs.memory_aware.bindings import (
+        from branespace.app.services.agents.runs.memory_aware.bindings import (
             _AgentRunMemoryAwareOuterPrebinding,
         )
 
@@ -137,7 +137,7 @@ def _build_sequential_caller_evidence(
     construction_pair_custody: _SequentialMemoryProfileCallerConstructionPairCustody,
 ) -> _ProfileScopedCallerEvidence:
     try:
-        from branespace.app.services.agent_runs.sequential.memory.preparation.outer_prebinding import (
+        from branespace.app.services.agents.runs.sequential.memory.preparation.outer_prebinding import (
             _AgentRunSequentialMemoryOuterPrebinding,
         )
 
@@ -226,7 +226,7 @@ def _revalidate_stored_caller_evidence_and_plan_structure(
             or type(execution_identity) is not _MemoryProfileCallerExecutionIdentity
         ):
             raise ValueError
-        from branespace.app.services.agent_runs.sequential.memory.preparation.outer_prebinding import (
+        from branespace.app.services.agents.runs.sequential.memory.preparation.outer_prebinding import (
             _AgentRunSequentialMemoryOuterPrebinding,
             _SequentialMemoryProfileCallerConstructionPairCustody,
         )
@@ -264,14 +264,14 @@ def _require_evidence_outer(
         raise _unavailable()
     try:
         if evidence.profile == "memory_aware":
-            from branespace.app.services.agent_runs.memory_aware.bindings import (
+            from branespace.app.services.agents.runs.memory_aware.bindings import (
                 _AgentRunMemoryAwareOuterPrebinding,
             )
 
             if type(evidence.outer_prebinding) is not _AgentRunMemoryAwareOuterPrebinding:
                 raise ValueError
         elif evidence.profile == "sequential":
-            from branespace.app.services.agent_runs.sequential.memory.preparation.outer_prebinding import (
+            from branespace.app.services.agents.runs.sequential.memory.preparation.outer_prebinding import (
                 _AgentRunSequentialMemoryOuterPrebinding,
             )
 
@@ -308,7 +308,7 @@ def _revalidate_construction_pair_for_evidence(
         return
     if evidence.profile != "sequential":
         raise _unavailable()
-    from branespace.app.services.agent_runs.sequential.memory.preparation.outer_prebinding import (
+    from branespace.app.services.agents.runs.sequential.memory.preparation.outer_prebinding import (
         _SequentialMemoryProfileCallerConstructionPairCustody,
     )
 
@@ -323,7 +323,7 @@ def _revoke_construction_pair_for_evidence(evidence: _ProfileScopedCallerEvidenc
         return
     if evidence.profile != "sequential":
         return
-    from branespace.app.services.agent_runs.sequential.memory.preparation.outer_prebinding import (
+    from branespace.app.services.agents.runs.sequential.memory.preparation.outer_prebinding import (
         _SequentialMemoryProfileCallerConstructionPairCustody,
     )
 
@@ -352,7 +352,7 @@ def _transfer_construction_pair_for_finalization(
         return
     if recall_evidence.profile != "sequential" or observe_evidence.profile != "sequential":
         raise _unavailable()
-    from branespace.app.services.agent_runs.sequential.memory.preparation.outer_prebinding import (
+    from branespace.app.services.agents.runs.sequential.memory.preparation.outer_prebinding import (
         _SequentialMemoryProfileCallerConstructionPairCustody,
     )
 
@@ -585,7 +585,7 @@ def _validate_final_plan(
     """Preserve the exact standalone ADR-121 lane-finalization contract."""
 
     try:
-        from branespace.app.services.agent_runs.memory_aware.bindings import (
+        from branespace.app.services.agents.runs.memory_aware.bindings import (
             _AgentRunMemoryAwareOuterPrebinding,
         )
 

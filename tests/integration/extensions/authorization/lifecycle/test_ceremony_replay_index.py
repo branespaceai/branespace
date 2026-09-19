@@ -9,7 +9,9 @@ from types import SimpleNamespace
 from unittest.mock import patch
 from uuid import UUID, uuid4, uuid5
 
-from branespace.app.services.authorizations.custody.credentials import OAuthCredentialVault
+from branespace.app.services.governance.authorizations.custody.credentials import (
+    OAuthCredentialVault,
+)
 from branespace.data_layer.sqlite.database.manager import connect_existing_database
 from branespace.data_layer.sqlite.governance.authorizations import (
     ceremony_graph,

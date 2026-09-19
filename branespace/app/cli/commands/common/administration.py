@@ -23,7 +23,28 @@ from branespace.app.cli.presenters.rendering_admin import (
     print_secret_command_result,
 )
 from branespace.app.cli.presenters.rendering_values import record_word
-from branespace.app.services.connections import (
+from branespace.app.services.extensions.management.lifecycle import (
+    PluginActivationCommandError,
+    PluginInstallError,
+    PluginLifecycleChangeError,
+    activate_plugin,
+    disable_plugin,
+    enable_plugin,
+    install_plugin,
+    list_plugins,
+    preflight_plugins,
+)
+from branespace.app.services.extensions.management.settings import (
+    PluginSettingsCommandError,
+    PluginSettingsQueryError,
+    get_plugin_settings,
+    list_plugin_settings,
+    replace_plugin_settings,
+)
+from branespace.app.services.extensions.management.settings_schemas import (
+    list_plugin_settings_schemas,
+)
+from branespace.app.services.governance.connections import (
     ConnectionCommandError,
     ConnectionQueryError,
     create_connection,
@@ -35,26 +56,7 @@ from branespace.app.services.connections import (
     set_global_default_connection,
     update_connection,
 )
-from branespace.app.services.plugin_management.lifecycle import (
-    PluginActivationCommandError,
-    PluginInstallError,
-    PluginLifecycleChangeError,
-    activate_plugin,
-    disable_plugin,
-    enable_plugin,
-    install_plugin,
-    list_plugins,
-    preflight_plugins,
-)
-from branespace.app.services.plugin_management.settings import (
-    PluginSettingsCommandError,
-    PluginSettingsQueryError,
-    get_plugin_settings,
-    list_plugin_settings,
-    replace_plugin_settings,
-)
-from branespace.app.services.plugin_management.settings_schemas import list_plugin_settings_schemas
-from branespace.app.services.secrets import (
+from branespace.app.services.governance.secrets import (
     SecretCommandError,
     delete_secret,
     store_secret,

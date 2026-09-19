@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import unittest
 
-from branespace.app.services.plugin_management.skills.packages import (
+from branespace.app.services.extensions.management.skills.packages import (
     new_skill_document,
     wrap_skill_files,
 )

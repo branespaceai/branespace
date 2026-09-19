@@ -5,14 +5,14 @@ from contextlib import closing
 from pathlib import Path
 from uuid import UUID
 
-from branespace.app.services.connections.lifecycle.contract_resolution import (
-    ResolvedConnectionType,
-    resolve_activated_connection_type,
-)
-from branespace.app.services.plugin_runtime import (
+from branespace.app.services.extensions.runtime import (
     ModelEmbeddingProviderAuthorityDescriptor,
     PluginRuntimeLoadingResult,
     runtime_admission_unavailable_reason,
+)
+from branespace.app.services.governance.connections.lifecycle.contract_resolution import (
+    ResolvedConnectionType,
+    resolve_activated_connection_type,
 )
 from branespace.bootstrap.home.paths import resolve_home
 from branespace.data_layer.sqlite.database.manager import (

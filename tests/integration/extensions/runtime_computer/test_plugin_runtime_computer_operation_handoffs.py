@@ -9,13 +9,13 @@ from unittest.mock import patch
 from branespace.app.runtime.computer.supervisor import (
     ComputerProviderSupervisorOutcomeUnknownError,
 )
-from branespace.app.services.plugin_runtime.computer.computer_mounts import (
+from branespace.app.services.extensions.runtime.computer.computer_mounts import (
     ComputerResourceOperationHandoff,
     ComputerResourceOperationOutcomeUnknown,
     MountedComputerResourceCatalog,
     MountedComputerResourcesUnavailable,
 )
-from branespace.app.services.plugin_runtime.mounted.scopes import (
+from branespace.app.services.extensions.runtime.mounted.scopes import (
     PluginRuntimeOperationScope,
 )
 from tests.support.computer.resources.mounts import (
@@ -39,7 +39,7 @@ class MountedComputerResourceCatalogTests(unittest.TestCase):
         operation_id = "00000000-0000-4000-8000-000000000101"
         with (
             patch(
-                "branespace.app.services.plugin_runtime.computer.computer_mount_state."
+                "branespace.app.services.extensions.runtime.computer.computer_mount_state."
                 "ComputerProviderSupervisorManager",
                 return_value=manager,
             ),
@@ -80,7 +80,7 @@ class MountedComputerResourceCatalogTests(unittest.TestCase):
         manager = _FakeSupervisorManager()
         with (
             patch(
-                "branespace.app.services.plugin_runtime.computer.computer_mount_state."
+                "branespace.app.services.extensions.runtime.computer.computer_mount_state."
                 "ComputerProviderSupervisorManager",
                 return_value=manager,
             ),
@@ -167,7 +167,7 @@ class MountedComputerResourceCatalogTests(unittest.TestCase):
 
         with (
             patch(
-                "branespace.app.services.plugin_runtime.computer.computer_mount_state."
+                "branespace.app.services.extensions.runtime.computer.computer_mount_state."
                 "ComputerProviderSupervisorManager",
                 return_value=manager,
             ),
@@ -210,7 +210,7 @@ class MountedComputerResourceCatalogTests(unittest.TestCase):
         manager = _FakeSupervisorManager()
         with (
             patch(
-                "branespace.app.services.plugin_runtime.computer.computer_mount_state."
+                "branespace.app.services.extensions.runtime.computer.computer_mount_state."
                 "ComputerProviderSupervisorManager",
                 return_value=manager,
             ),
@@ -252,7 +252,7 @@ class MountedComputerResourceCatalogTests(unittest.TestCase):
         second_manager = _FakeSupervisorManager()
         with (
             patch(
-                "branespace.app.services.plugin_runtime.computer.computer_mount_state."
+                "branespace.app.services.extensions.runtime.computer.computer_mount_state."
                 "ComputerProviderSupervisorManager",
                 side_effect=(first_manager, second_manager),
             ),
@@ -317,7 +317,7 @@ class MountedComputerResourceCatalogTests(unittest.TestCase):
 
         with (
             patch(
-                "branespace.app.services.plugin_runtime.computer.computer_mount_state."
+                "branespace.app.services.extensions.runtime.computer.computer_mount_state."
                 "ComputerProviderSupervisorManager",
                 return_value=manager,
             ),
@@ -381,7 +381,7 @@ class MountedComputerResourceCatalogTests(unittest.TestCase):
 
         with (
             patch(
-                "branespace.app.services.plugin_runtime.computer.computer_mount_state."
+                "branespace.app.services.extensions.runtime.computer.computer_mount_state."
                 "ComputerProviderSupervisorManager",
                 return_value=manager,
             ),
@@ -431,7 +431,7 @@ class MountedComputerResourceCatalogTests(unittest.TestCase):
 
         with (
             patch(
-                "branespace.app.services.plugin_runtime.computer.computer_mount_state."
+                "branespace.app.services.extensions.runtime.computer.computer_mount_state."
                 "ComputerProviderSupervisorManager",
                 return_value=manager,
             ),
@@ -473,7 +473,7 @@ class MountedComputerResourceCatalogTests(unittest.TestCase):
         manager = _FakeSupervisorManager()
         with (
             patch(
-                "branespace.app.services.plugin_runtime.computer.computer_mount_state."
+                "branespace.app.services.extensions.runtime.computer.computer_mount_state."
                 "ComputerProviderSupervisorManager",
                 return_value=manager,
             ),

@@ -9,15 +9,15 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from branespace.app.runtime.plugins.artifacts import stage_plugin_runtime_artifacts
-from branespace.app.services.connections.catalog.authority import (
+from branespace.app.services.extensions.runtime import load_plugin_runtime_providers
+from branespace.app.services.governance.connections.catalog.authority import (
     RemoteCatalogAuthority,
     RemoteCatalogAuthorityUnavailable,
 )
-from branespace.app.services.connections.catalog.discovery import (
+from branespace.app.services.governance.connections.catalog.discovery import (
     RemoteCatalogDiscovery,
     RemoteCatalogDiscoveryUnavailable,
 )
-from branespace.app.services.plugin_runtime import load_plugin_runtime_providers
 from branespace.data_layer.sqlite.database.manager import connect_existing_database, database_path
 from branespace.data_layer.sqlite.governance.authorizations.resource_use import (
     OAuthResourceUseUnavailable,
@@ -169,8 +169,10 @@ class OAuthMcpCatalogTests(unittest.TestCase):
         self.assertIsNotNone(current.terminal_fact["response_admission_digest"])
 
     def test_disconnect_allows_the_existing_dispatch_to_settle_and_blocks_the_next_call(self):
-        from branespace.app.services.authorizations.custody import credentials as credential_custody
-        from branespace.app.services.authorizations.lifecycle.disconnect import (
+        from branespace.app.services.governance.authorizations.custody import (
+            credentials as credential_custody,
+        )
+        from branespace.app.services.governance.authorizations.lifecycle.disconnect import (
             disconnect_oauth_authorization,
         )
 
@@ -209,11 +211,15 @@ class OAuthMcpCatalogTests(unittest.TestCase):
         self.assertEqual(self.vault.values, {})
 
     def test_catalog_refreshes_before_reserving_and_uses_the_new_access_token_once(self):
-        from branespace.app.services.authorizations.custody.credentials import OAuthCredentialVault
-        from branespace.app.services.authorizations.lifecycle import (
+        from branespace.app.services.governance.authorizations.custody.credentials import (
+            OAuthCredentialVault,
+        )
+        from branespace.app.services.governance.authorizations.lifecycle import (
             readiness as resource_authorization,
         )
-        from branespace.app.services.authorizations.lifecycle import refresh as refresh_attempt
+        from branespace.app.services.governance.authorizations.lifecycle import (
+            refresh as refresh_attempt,
+        )
 
         authority = self.setup_catalog(expires_in=110, allow_refresh=True)
         original_refresh = refresh_attempt.refresh_oauth_authorization
@@ -290,8 +296,12 @@ class OAuthMcpCatalogTests(unittest.TestCase):
         self.assertEqual(self.inspect().binding, self.authorization.binding)
 
     def test_rejected_catalog_allows_refresh_after_expiry_and_owner_restart(self):
-        from branespace.app.services.authorizations.custody.credentials import OAuthCredentialVault
-        from branespace.app.services.authorizations.lifecycle import refresh as refresh_attempt
+        from branespace.app.services.governance.authorizations.custody.credentials import (
+            OAuthCredentialVault,
+        )
+        from branespace.app.services.governance.authorizations.lifecycle import (
+            refresh as refresh_attempt,
+        )
 
         authority = self.setup_catalog(expires_in=180, allow_refresh=True)
 
