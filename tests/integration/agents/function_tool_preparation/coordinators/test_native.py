@@ -7,13 +7,13 @@ from unittest.mock import patch
 from uuid import uuid4
 
 from branespace.app.runtime.agent_worker.session import AgentRunSequentialWorkerBootstrapSession
-from branespace.app.server.features.agent_runs.sequential_composition import (
+from branespace.app.server.features.agents.agent_runs.sequential_composition import (
     AppSequentialAgentRunsHttpEndpoint,
 )
-from branespace.app.server.features.agent_runs.sequential_execution_lanes import (
+from branespace.app.server.features.agents.agent_runs.sequential_execution_lanes import (
     SequentialHttpServerExecutionLanes,
 )
-from branespace.app.server.features.agent_sessions.composition import AppAgentSessionEndpoint
+from branespace.app.server.features.agents.agent_sessions.composition import AppAgentSessionEndpoint
 from branespace.app.services.agent_runs.function_tools.execution.native_roles import (
     FunctionToolNativeRoles,
 )

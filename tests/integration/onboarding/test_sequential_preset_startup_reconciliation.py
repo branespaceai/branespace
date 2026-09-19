@@ -8,7 +8,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from branespace.app.server.features.agent_sessions import AgentSessionWorker
+from branespace.app.server.features.agents.agent_sessions import AgentSessionWorker
 from branespace.app.services.agent_run_composition_presets import (
     create_agent_run_composition_preset,
 )

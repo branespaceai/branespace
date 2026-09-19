@@ -213,7 +213,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             PACKAGE_ROOT / "app/services/plugin_management/activated_contracts/__init__.py",
             PACKAGE_ROOT / "app/services/plugin_management/activated_contracts/dtos.py",
             PACKAGE_ROOT / "app/services/plugin_management/activated_contracts/queries.py",
-            PACKAGE_ROOT / "app/server/features/plugin_management/composition.py",
+            PACKAGE_ROOT / "app/server/features/extensions/plugin_management/composition.py",
             HTTP_FEATURES_ROOT / "plugin_management/contracts.py",
             HTTP_FEATURES_ROOT / "plugin_management/catalog_schemas.py",
             HTTP_FEATURES_ROOT / "plugin_management/routes.py",
@@ -662,7 +662,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
     ) -> None:
         catalog_paths = (
             PACKAGE_ROOT / "app/services/plugin_management/settings_schemas/queries.py",
-            PACKAGE_ROOT / "app/server/features/plugin_management/settings_schemas.py",
+            PACKAGE_ROOT / "app/server/features/extensions/plugin_management/settings_schemas.py",
             PACKAGE_ROOT
             / "kernel"
             / "services"

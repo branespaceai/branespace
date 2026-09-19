@@ -16,16 +16,16 @@ from fastapi.testclient import TestClient
 
 from branespace.app.server.application.lifespan import AppServerLifespan
 from branespace.app.server.application.main import create_server_app
-from branespace.app.server.features.agent_runs.function_tool_inspection import (
+from branespace.app.server.features.agents.agent_runs.function_tool_inspection import (
     AppFunctionToolInspectionEndpoint,
 )
-from branespace.app.server.features.sequential_agent_run_composition_presets.composition import (
+from branespace.app.server.features.agents.sequential_agent_run_composition_presets.composition import (
     AppSequentialAgentRunCompositionPresetEndpoint,
 )
-from branespace.app.server.features.sequential_agent_run_composition_presets.function_tool_grants import (
+from branespace.app.server.features.agents.sequential_agent_run_composition_presets.function_tool_grants import (
     AppFunctionToolGrantReviews,
 )
-from branespace.app.server.features.sequential_agent_run_composition_presets.function_tools import (
+from branespace.app.server.features.agents.sequential_agent_run_composition_presets.function_tools import (
     AppFunctionToolPresetEndpoint,
 )
 from branespace.app.services.local_access.web_shell_presenter import (

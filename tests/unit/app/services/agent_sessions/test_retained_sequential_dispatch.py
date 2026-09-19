@@ -4,7 +4,7 @@ import asyncio
 import unittest
 from types import SimpleNamespace
 
-from branespace.app.server.features.agent_sessions.composition import AgentSessionWorker
+from branespace.app.server.features.agents.agent_sessions.composition import AgentSessionWorker
 from branespace.kernel.domain.agents.runs.agent_run_primitives import (
     AGENT_RUN_LIVE_SEQUENTIAL_EXECUTION_PROFILES,
     AGENT_RUN_RECORDED_SEQUENTIAL_EXECUTION_PROFILES,

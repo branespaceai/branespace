@@ -8,7 +8,9 @@ from pathlib import Path
 
 from fastapi.testclient import TestClient
 
-from branespace.app.server.features.permissions.composition import AppPermissionGrantAuditReader
+from branespace.app.server.features.governance.permissions.composition import (
+    AppPermissionGrantAuditReader,
+)
 from branespace.bootstrap.home.paths import ensure_home
 from branespace.data_layer.sqlite.database.manager import (
     connect_database,

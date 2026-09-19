@@ -299,7 +299,7 @@ class TypedOAuthSourceTests(OAuthDiscoveryScenario, unittest.TestCase):
         return tuple(item for item in result.traces if item.schema_version == 3)
 
     def test_ordinary_capability_call_uses_its_exact_oauth_context(self):
-        from branespace.app.server.features.capabilities.composition import (
+        from branespace.app.server.features.governance.capabilities.composition import (
             capability_invocation_trace_projection_from_entry,
         )
         from branespace.app.services.capabilities.invocation_traces.commands import (

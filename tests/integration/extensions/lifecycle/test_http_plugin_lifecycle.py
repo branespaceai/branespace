@@ -15,7 +15,7 @@ from fastapi.testclient import TestClient
 from pydantic import ValidationError
 from starlette.requests import Request
 
-from branespace.app.server.features.plugin_management.composition import (
+from branespace.app.server.features.extensions.plugin_management.composition import (
     AppPluginLifecycleCommand,
     AppPluginListReader,
 )

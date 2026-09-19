@@ -273,7 +273,7 @@ class StaticRecipientReviewTests(unittest.TestCase):
         self.assertIsNone(self.record())
 
     def test_normal_http_composition_requires_the_signed_recipient_proof(self):
-        from branespace.app.server.features.sequential_agent_run_composition_presets.function_tools import (
+        from branespace.app.server.features.agents.sequential_agent_run_composition_presets.function_tools import (
             AppFunctionToolPresetEndpoint,
         )
 

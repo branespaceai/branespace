@@ -11,7 +11,9 @@ from dataclasses import replace
 from unittest.mock import patch
 from uuid import uuid4
 
-from branespace.app.server.features.agent_sessions.function_tools import AppFunctionToolWebEndpoint
+from branespace.app.server.features.agents.agent_sessions.function_tools import (
+    AppFunctionToolWebEndpoint,
+)
 from branespace.app.services.agent_runs.function_tools.inspection.turn_facts import (
     require_function_tool_turn,
 )

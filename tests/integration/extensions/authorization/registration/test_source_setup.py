@@ -129,7 +129,7 @@ class OAuthSourceSetupTests(unittest.TestCase):
         )
 
     def test_web_can_create_oauth_source_without_registration_or_network_effects(self):
-        from branespace.app.server.features.sequential_agent_run_composition_presets.function_tools import (
+        from branespace.app.server.features.agents.sequential_agent_run_composition_presets.function_tools import (
             AppFunctionToolPresetEndpoint,
         )
         from tests.integration.extensions.mcp_gateway.commands.test_http_client_selection import (

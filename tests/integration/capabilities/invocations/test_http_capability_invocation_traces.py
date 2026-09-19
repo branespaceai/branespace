@@ -7,7 +7,7 @@ from pathlib import Path
 
 from fastapi.testclient import TestClient  # noqa: F401
 
-from branespace.app.server.features.capabilities.composition import (
+from branespace.app.server.features.governance.capabilities.composition import (
     AppCapabilityInvocationTraceReader,
 )
 from branespace.bootstrap.home.paths import ensure_home

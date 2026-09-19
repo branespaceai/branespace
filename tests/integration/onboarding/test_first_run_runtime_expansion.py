@@ -197,7 +197,7 @@ class FirstRunRuntimeExpansionTests(unittest.TestCase):
                     return_value=vault,
                 ),
                 patch(
-                    "branespace.app.server.features.secrets.composition."
+                    "branespace.app.server.features.governance.secrets.composition."
                     "default_secret_vault_registry",
                     return_value=vault,
                 ),

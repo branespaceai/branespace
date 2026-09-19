@@ -12,7 +12,9 @@ from uuid import uuid4
 
 from fastapi.testclient import TestClient
 
-from branespace.app.server.features.agent_sessions.function_tools import AppFunctionToolWebEndpoint
+from branespace.app.server.features.agents.agent_sessions.function_tools import (
+    AppFunctionToolWebEndpoint,
+)
 from branespace.app.services.local_access.web_shell_presenter.tool_operation_delivery import (
     FunctionToolPresenterUnavailable,
 )

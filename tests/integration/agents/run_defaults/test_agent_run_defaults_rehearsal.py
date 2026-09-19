@@ -6,8 +6,8 @@ from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 
-from branespace.app.server.features.agent_runs.defaults import AppAgentRunDefaultsEndpoint
-from branespace.app.server.features.sequential_agent_run_composition_presets.function_tool_grants import (
+from branespace.app.server.features.agents.agent_runs.defaults import AppAgentRunDefaultsEndpoint
+from branespace.app.server.features.agents.sequential_agent_run_composition_presets.function_tool_grants import (
     AppFunctionToolGrantReviews,
 )
 from branespace.app.services.agent_sessions.runtime.function_tool_preparation import (

@@ -10,7 +10,9 @@ from uuid import uuid4
 
 from fastapi.testclient import TestClient
 
-from branespace.app.server.features.agent_sessions.function_tools import AppFunctionToolWebEndpoint
+from branespace.app.server.features.agents.agent_sessions.function_tools import (
+    AppFunctionToolWebEndpoint,
+)
 from branespace.app.services.agent_runs.sequential.preparation.initial.persistence import (
     read_durable_sequential_run_challenge,
 )

@@ -9,7 +9,7 @@ from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 
-from branespace.app.server.features.agent_runs.composition import (
+from branespace.app.server.features.agents.agent_runs.composition import (
     AppAgentRunModelAuthorityEndpoint,
 )
 from branespace.app.services.agent_runs.core import (

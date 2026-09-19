@@ -4,7 +4,7 @@ from collections.abc import Iterable, Mapping
 from pathlib import Path
 from typing import Any
 
-from branespace.app.server.features.connections.composition import (
+from branespace.app.server.features.governance.connections.composition import (
     connection_record_projection_from_result,
 )
 from branespace.app.services.connections import (

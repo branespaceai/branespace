@@ -5,7 +5,7 @@ from collections.abc import Iterable, Mapping
 from pathlib import Path
 from typing import Any
 
-from branespace.app.server.features.agent_runs._sequential_composition_projections import (
+from branespace.app.server.features.agents.agent_runs._sequential_composition_projections import (
     _exact_mapping,
     _operation_decision_projection_from_result,
     _operation_decision_unavailable,
@@ -17,7 +17,7 @@ from branespace.app.server.features.agent_runs._sequential_composition_projectio
     profile_aware_agent_run_inspection_projection_from_result,
     sequential_run_composition_options_projection_from_result,
 )
-from branespace.app.server.features.agent_runs.sequential_execution_lanes import (
+from branespace.app.server.features.agents.agent_runs.sequential_execution_lanes import (
     SequentialHttpServerExecutionLanes,
 )
 from branespace.app.services.agent_runs.core import (

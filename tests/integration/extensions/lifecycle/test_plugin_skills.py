@@ -10,8 +10,12 @@ from types import SimpleNamespace
 
 from fastapi.testclient import TestClient
 
-from branespace.app.server.features.plugin_management.composition import AppPluginLifecycleCommand
-from branespace.app.server.features.plugin_management.skills import AppSkillManagementEndpoint
+from branespace.app.server.features.extensions.plugin_management.composition import (
+    AppPluginLifecycleCommand,
+)
+from branespace.app.server.features.extensions.plugin_management.skills import (
+    AppSkillManagementEndpoint,
+)
 from branespace.app.services.plugin_management.skills.catalog import installed_skills
 from branespace.app.services.plugin_management.skills.invocation import resolve_explicit_skills
 from branespace.app.services.plugin_management.skills.packages import new_skill_document

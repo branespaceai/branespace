@@ -153,7 +153,7 @@ class RemoteCatalogProfileOptionsTests(unittest.TestCase):
             reader = FunctionToolPresetService(home=self.home)
             self.addCleanup(reader.close)
             self.assertEqual(reader.get(saved.preset_id), saved)
-            from branespace.app.server.features.sequential_agent_run_composition_presets.function_tools import (
+            from branespace.app.server.features.agents.sequential_agent_run_composition_presets.function_tools import (
                 _projection,
             )
 

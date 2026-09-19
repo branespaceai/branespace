@@ -9,7 +9,7 @@ from typing import Any
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
-from branespace.app.server.features.agent_run_composition_presets.composition import (
+from branespace.app.server.features.agents.agent_run_composition_presets.composition import (
     AppAgentRunCompositionPresetEndpoint,
 )
 from branespace.app.services.plugin_runtime import PluginRuntimeLoadingResult

@@ -7,7 +7,9 @@ from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 
-from branespace.app.server.features.capabilities.composition import AppCapabilityInvocationCommand
+from branespace.app.server.features.governance.capabilities.composition import (
+    AppCapabilityInvocationCommand,
+)
 from branespace.app.services.capabilities.invocation_preflights import (
     LOCAL_HTTP_MODEL_INFERENCE_UNSUPPORTED_REASON,
 )
@@ -89,11 +91,11 @@ class HttpCapabilityInvocationTests(unittest.TestCase):
 
         with (
             patch(
-                "branespace.app.server.features.capabilities.composition.invoke_capability_from_local_http",
+                "branespace.app.server.features.governance.capabilities.composition.invoke_capability_from_local_http",
                 return_value=object(),
             ) as invoke,
             patch(
-                "branespace.app.server.features.capabilities.composition."
+                "branespace.app.server.features.governance.capabilities.composition."
                 "capability_invocation_command_projection_from_result",
                 return_value=projection,
             ),

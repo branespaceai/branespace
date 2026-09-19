@@ -6,7 +6,7 @@ from contextlib import contextmanager
 from dataclasses import asdict
 from pathlib import Path
 
-from branespace.app.server.features.connections.remote_tools import AppRemoteToolEndpoint
+from branespace.app.server.features.governance.connections.remote_tools import AppRemoteToolEndpoint
 from branespace.app.services.agent_tools.preparation.selection import (
     saved_tool_connection_ids,
     tool_selection_metadata,

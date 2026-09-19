@@ -242,7 +242,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
     def test_server_permission_recovery_adapter_is_fixed_local_http_subject(
         self,
     ) -> None:
-        path = PACKAGE_ROOT / "app/server/features/permissions/composition.py"
+        path = PACKAGE_ROOT / "app/server/features/governance/permissions/composition.py"
         source = path.read_text(encoding="utf-8")
         tree = ast.parse(source)
         imports_by_module: dict[str, list[str]] = {}
@@ -341,7 +341,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             alias.name
             for node in ast.walk(tree)
             if isinstance(node, ast.ImportFrom)
-            if node.module == "branespace.app.server.features.permissions.composition"
+            if node.level == 2 and node.module == "features.governance.permissions.composition"
             for alias in node.names
         )
         self.assertIn("AppPermissionRecoveryCommand", permission_imports)

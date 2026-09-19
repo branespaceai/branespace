@@ -12,11 +12,11 @@ from unittest.mock import patch
 
 from branespace.app.server.application.lifespan import AppServerLifespan
 from branespace.app.server.application.main import create_server_app
-from branespace.app.server.features.agent_runs.sequential_composition import (
+from branespace.app.server.features.agents.agent_runs.sequential_composition import (
     AppSequentialAgentRunsHttpEndpoint,
     profile_aware_agent_run_inspection_projection_from_result,
 )
-from branespace.app.server.features.agent_runs.sequential_execution_lanes import (
+from branespace.app.server.features.agents.agent_runs.sequential_execution_lanes import (
     SequentialHttpServerExecutionLanes,
 )
 from branespace.app.services.agent_runs.core import (
@@ -163,12 +163,12 @@ class SequentialHttpEndpointCompositionTests(unittest.TestCase):
         service_result = object()
         with (
             patch(
-                "branespace.app.server.features.agent_runs.sequential_composition."
+                "branespace.app.server.features.agents.agent_runs.sequential_composition."
                 "query_sequential_run_composition_options",
                 return_value=service_result,
             ) as query,
             patch(
-                "branespace.app.server.features.agent_runs.sequential_composition."
+                "branespace.app.server.features.agents.agent_runs.sequential_composition."
                 "sequential_run_composition_options_projection_from_result",
                 return_value=None,
             ) as project,
@@ -197,7 +197,7 @@ class SequentialHttpEndpointCompositionTests(unittest.TestCase):
         project.assert_called_once_with(service_result)
 
         with patch(
-            "branespace.app.server.features.agent_runs.sequential_composition."
+            "branespace.app.server.features.agents.agent_runs.sequential_composition."
             "query_sequential_run_composition_options"
         ) as rejected_query:
             rejected = asyncio.run(

@@ -13,7 +13,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from unittest.mock import patch
 
-from branespace.app.server.features.agent_sessions import (
+from branespace.app.server.features.agents.agent_sessions import (
     AgentSessionWorker,
     AppAgentSessionEndpoint,
 )
@@ -2050,7 +2050,7 @@ class DurableAgentSessionWorkerTests(unittest.TestCase):
                     await worker.stop()
 
             with patch(
-                "branespace.app.server.features.agent_sessions.composition._LOGGER.exception"
+                "branespace.app.server.features.agents.agent_sessions.composition._LOGGER.exception"
             ) as logged:
                 asyncio.run(exercise())
             reopened = service.get_turn(
@@ -2162,7 +2162,7 @@ class DurableAgentSessionWorkerTests(unittest.TestCase):
                     side_effect=AgentSessionOutcomeUnknown("injected transaction uncertainty"),
                 ),
                 patch(
-                    "branespace.app.server.features.agent_sessions.composition._LOGGER.exception"
+                    "branespace.app.server.features.agents.agent_sessions.composition._LOGGER.exception"
                 ) as logged,
             ):
                 asyncio.run(exercise())
@@ -2280,7 +2280,7 @@ class DurableAgentSessionWorkerTests(unittest.TestCase):
                     side_effect=AgentSessionUnavailable("injected known publication failure"),
                 ),
                 patch(
-                    "branespace.app.server.features.agent_sessions.composition._LOGGER.exception"
+                    "branespace.app.server.features.agents.agent_sessions.composition._LOGGER.exception"
                 ) as logged,
             ):
                 asyncio.run(exercise())
@@ -2408,7 +2408,7 @@ class DurableAgentSessionWorkerTests(unittest.TestCase):
                         await current_worker.stop()
 
                 with patch(
-                    "branespace.app.server.features.agent_sessions.composition._LOGGER.exception"
+                    "branespace.app.server.features.agents.agent_sessions.composition._LOGGER.exception"
                 ) as logged:
                     asyncio.run(exercise(worker, service, submitted))
                 reopened = service.get_turn(

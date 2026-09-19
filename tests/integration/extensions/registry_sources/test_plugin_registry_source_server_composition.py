@@ -11,7 +11,7 @@ from unittest.mock import patch
 from fastapi.testclient import TestClient
 
 from branespace.app.server.application.main import create_server_app
-from branespace.app.server.features.plugin_registry_sources.composition import (
+from branespace.app.server.features.extensions.plugin_registry_sources.composition import (
     AppPluginRegistrySourceEndpoint,
 )
 from branespace.app.services.plugin_registry import RegistryHttpResponse
@@ -98,7 +98,7 @@ class PluginRegistrySourceServerCompositionTests(unittest.TestCase):
 
             with (
                 patch(
-                    "branespace.app.server.features.plugin_registry_sources.composition."
+                    "branespace.app.server.features.extensions.plugin_registry_sources.composition."
                     "get_plugin_registry_source",
                     side_effect=PluginRegistrySourceQueryUnavailable("private-read-sentinel"),
                 ),

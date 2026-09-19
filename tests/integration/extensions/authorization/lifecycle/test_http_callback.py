@@ -5,7 +5,7 @@ from unittest.mock import Mock, patch
 
 from fastapi.testclient import TestClient
 
-from branespace.app.server.features.connections.oauth import AppOAuthCallbackEndpoint
+from branespace.app.server.features.governance.connections.oauth import AppOAuthCallbackEndpoint
 from branespace.app.services.authorizations.lifecycle.commands import authorization_status
 from branespace.kernel.domain.substrate.status import KernelStatus
 from branespace.surfaces.http.application.asgi import create_asgi_app
@@ -191,7 +191,7 @@ class OAuthHttpCallbackTests(unittest.TestCase):
             core_port=8765,
         )
         with patch(
-            "branespace.app.server.features.connections.oauth.open_oauth_callback"
+            "branespace.app.server.features.governance.connections.oauth.open_oauth_callback"
         ) as opened:
             for scheme, authority in (
                 ("https", b"127.0.0.1:8765"),

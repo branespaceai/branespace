@@ -11,7 +11,9 @@ from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
 from branespace.app.server.application.main import create_server_app
-from branespace.app.server.features.plugin_management.composition import AppPluginSettingsService
+from branespace.app.server.features.extensions.plugin_management.composition import (
+    AppPluginSettingsService,
+)
 from branespace.app.services.plugin_management.settings import (
     PluginSettingsInspectResult,
     PluginSettingsListResult,
@@ -377,18 +379,18 @@ class AppPluginSettingsServiceTests(unittest.TestCase):
 
         with (
             patch(
-                "branespace.app.server.features.plugin_management.composition.replace_plugin_settings",
+                "branespace.app.server.features.extensions.plugin_management.composition.replace_plugin_settings",
                 return_value=command,
             ) as replace,
             patch(
-                "branespace.app.server.features.plugin_management.composition.get_plugin_settings",
+                "branespace.app.server.features.extensions.plugin_management.composition.get_plugin_settings",
                 return_value=PluginSettingsInspectResult(
                     app_home=app_home,
                     snapshot=snapshot,
                 ),
             ) as get,
             patch(
-                "branespace.app.server.features.plugin_management.composition.list_plugin_settings",
+                "branespace.app.server.features.extensions.plugin_management.composition.list_plugin_settings",
                 return_value=PluginSettingsListResult(
                     app_home=app_home,
                     limit=7,

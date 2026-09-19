@@ -16,7 +16,7 @@ from branespace.app.runtime.computer.protocol import (
     COMPUTER_SUPERVISOR_PROVIDER_CLEANUP_GRACE_SECONDS,
     COMPUTER_SUPERVISOR_RESPONSE_IPC_MARGIN_SECONDS,
 )
-from branespace.app.server.features.agent_runs.sequential_execution_lanes import (
+from branespace.app.server.features.agents.agent_runs.sequential_execution_lanes import (
     SequentialHttpServerExecutionLanes,
 )
 from branespace.app.services.agent_runs.sequential.http.challenge.contracts import (

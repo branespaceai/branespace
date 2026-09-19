@@ -16,108 +16,6 @@ import branespace.app.services.agent_sessions as agent_sessions
 from branespace.app.runtime.inspection.status import local_status_service
 from branespace.app.runtime.web_shell.development_binding import prepare_development_shell_binding
 from branespace.app.server.application.lifespan import AppServerLifespan
-from branespace.app.server.features.agent_runs.composition import (
-    AppAgentRunCommand,
-    AppMemoryAwareAgentRunCommand,
-    compose_agent_run_metadata_endpoints,
-)
-from branespace.app.server.features.agent_runs.defaults import AppAgentRunDefaultsEndpoint
-from branespace.app.server.features.agent_runs.sequential_composition import (
-    AppSequentialAgentRunsHttpEndpoint,
-)
-from branespace.app.server.features.agent_runs.sequential_execution_lanes import (
-    SequentialHttpServerExecutionLanes,
-)
-from branespace.app.server.features.agent_sessions import (
-    AgentSessionWorker,
-    AppAgentSessionEndpoint,
-)
-from branespace.app.server.features.artifacts.composition import AppArtifactImportEndpoint
-from branespace.app.server.features.capabilities.composition import (
-    AppCapabilityCatalogReader,
-    AppCapabilityInvocationCommand,
-    AppCapabilityInvocationPreflightReader,
-    AppCapabilityInvocationTraceReader,
-    AppLocalHttpCapabilityInvocationPreflightReader,
-)
-from branespace.app.server.features.computer_executions.composition import (
-    AppComputerExecutionEndpoint,
-)
-from branespace.app.server.features.connections.composition import (
-    AppConnectionCommand,
-    AppConnectionReader,
-)
-from branespace.app.server.features.connections.oauth import compose_oauth_endpoint
-from branespace.app.server.features.domain_record_authorities import (
-    AppDomainRecordAuthorityEndpoint,
-)
-from branespace.app.server.features.domain_records.composition import AppDomainRecordEndpoint
-from branespace.app.server.features.local_access.composition import (
-    AppBrowserBindingEndpoint,
-    AppShellAuthorityHandoffCommand,
-    AppShellSessionReattachmentCommand,
-    AppWebShellPresenterBootstrapCommand,
-)
-from branespace.app.server.features.memory.composition import AppMemoryRevectorizationEndpoint
-from branespace.app.server.features.memory.manager_composition import AppMemoryManagerEndpoint
-from branespace.app.server.features.model_embedding_target_presets.composition import (
-    AppModelEmbeddingTargetPresetEndpoint,
-)
-from branespace.app.server.features.models.composition import (
-    AppModelProviderAccountCatalogReader,
-    AppModelProviderOptionsReader,
-)
-from branespace.app.server.features.onboarding.composition import (
-    AppOnboardingCommand,
-    AppOnboardingReader,
-)
-from branespace.app.server.features.operational_status import AppOperationalEndpoint
-from branespace.app.server.features.permissions.composition import (
-    AppPermissionDecisionReader,
-    AppPermissionGrantAuditReader,
-    AppPermissionGrantReader,
-    AppPermissionPromptabilityReader,
-    AppPermissionRecoveryCommand,
-)
-from branespace.app.server.features.plugin_management.composition import (
-    AppActivatedPluginContractReader,
-    AppPluginContractCatalogReader,
-    AppPluginLifecycleCommand,
-    AppPluginListReader,
-    AppPluginPreflightReader,
-    AppPluginSettingsService,
-)
-from branespace.app.server.features.plugin_management.settings_schemas import (
-    AppPluginSettingsSchemaCatalogReader,
-)
-from branespace.app.server.features.plugin_management.skills import AppSkillManagementEndpoint
-from branespace.app.server.features.plugin_registry_sources.composition import (
-    AppPluginRegistrySourceEndpoint,
-)
-from branespace.app.server.features.plugin_runtime.composition import (
-    AppPluginRuntimeInspectionReader,
-    AppPluginRuntimeObservationRecorder,
-)
-from branespace.app.server.features.plugin_runtime.composition import (
-    runtime_loaded_plugin_ids as runtime_loaded_plugin_ids,
-)
-from branespace.app.server.features.plugin_views.composition import AppPluginViewEndpoint
-from branespace.app.server.features.relevance_federation import (
-    AppRelevanceFederationEndpoint,
-    RelevanceFederationQueryService,
-)
-from branespace.app.server.features.secrets.composition import AppSecretCommand
-from branespace.app.server.features.spatial_semantic_neighborhoods.relevance import (
-    AppRelevanceMessageNeighborhoodEndpoint,
-)
-from branespace.app.server.features.substrate_inspection.composition import (
-    AppBraneRegistryReader,
-    AppEventLedgerReader,
-    AppObjectStoreReader,
-    AppRelationRegistryReader,
-    AppRuntimeReader,
-    AppSettingRegistryReader,
-)
 from branespace.app.services.agent_runs.sequential.execution.foreground.artifact_handoff import (
     SequentialGeneratedArtifactHandoff,
 )
@@ -203,6 +101,94 @@ from branespace.bootstrap.adapters.secrets.registry import default_secret_vault_
 from branespace.data_layer.sqlite.database.manager import database_path, inspect_database
 from branespace.data_layer.sqlite.local_shell_browser_bindings import (
     SQLiteLocalShellBrowserBindingStore,
+)
+
+from ..features.agents.agent_runs.composition import (
+    AppAgentRunCommand,
+    AppMemoryAwareAgentRunCommand,
+    compose_agent_run_metadata_endpoints,
+)
+from ..features.agents.agent_runs.defaults import AppAgentRunDefaultsEndpoint
+from ..features.agents.agent_runs.sequential_composition import AppSequentialAgentRunsHttpEndpoint
+from ..features.agents.agent_runs.sequential_execution_lanes import (
+    SequentialHttpServerExecutionLanes,
+)
+from ..features.agents.agent_sessions import AgentSessionWorker, AppAgentSessionEndpoint
+from ..features.artifacts.composition import AppArtifactImportEndpoint
+from ..features.computer_executions.composition import AppComputerExecutionEndpoint
+from ..features.extensions.domain_record_authorities import AppDomainRecordAuthorityEndpoint
+from ..features.extensions.domain_records.composition import AppDomainRecordEndpoint
+from ..features.extensions.plugin_management.composition import (
+    AppActivatedPluginContractReader,
+    AppPluginContractCatalogReader,
+    AppPluginLifecycleCommand,
+    AppPluginListReader,
+    AppPluginPreflightReader,
+    AppPluginSettingsService,
+)
+from ..features.extensions.plugin_management.settings_schemas import (
+    AppPluginSettingsSchemaCatalogReader,
+)
+from ..features.extensions.plugin_management.skills import AppSkillManagementEndpoint
+from ..features.extensions.plugin_registry_sources.composition import (
+    AppPluginRegistrySourceEndpoint,
+)
+from ..features.extensions.plugin_runtime.composition import (
+    AppPluginRuntimeInspectionReader,
+    AppPluginRuntimeObservationRecorder,
+)
+from ..features.extensions.plugin_runtime.composition import (
+    runtime_loaded_plugin_ids as runtime_loaded_plugin_ids,
+)
+from ..features.extensions.plugin_views.composition import AppPluginViewEndpoint
+from ..features.governance.capabilities.composition import (
+    AppCapabilityCatalogReader,
+    AppCapabilityInvocationCommand,
+    AppCapabilityInvocationPreflightReader,
+    AppCapabilityInvocationTraceReader,
+    AppLocalHttpCapabilityInvocationPreflightReader,
+)
+from ..features.governance.connections.composition import AppConnectionCommand, AppConnectionReader
+from ..features.governance.connections.oauth import compose_oauth_endpoint
+from ..features.governance.local_access.composition import (
+    AppBrowserBindingEndpoint,
+    AppShellAuthorityHandoffCommand,
+    AppShellSessionReattachmentCommand,
+    AppWebShellPresenterBootstrapCommand,
+)
+from ..features.governance.permissions.composition import (
+    AppPermissionDecisionReader,
+    AppPermissionGrantAuditReader,
+    AppPermissionGrantReader,
+    AppPermissionPromptabilityReader,
+    AppPermissionRecoveryCommand,
+)
+from ..features.governance.secrets.composition import AppSecretCommand
+from ..features.memory.composition import AppMemoryRevectorizationEndpoint
+from ..features.memory.manager_composition import AppMemoryManagerEndpoint
+from ..features.model_embedding_target_presets.composition import (
+    AppModelEmbeddingTargetPresetEndpoint,
+)
+from ..features.models.composition import (
+    AppModelProviderAccountCatalogReader,
+    AppModelProviderOptionsReader,
+)
+from ..features.onboarding.composition import AppOnboardingCommand, AppOnboardingReader
+from ..features.operational_status import AppOperationalEndpoint
+from ..features.relevance_federation import (
+    AppRelevanceFederationEndpoint,
+    RelevanceFederationQueryService,
+)
+from ..features.spatial_semantic_neighborhoods.relevance import (
+    AppRelevanceMessageNeighborhoodEndpoint,
+)
+from ..features.substrate_inspection.composition import (
+    AppBraneRegistryReader,
+    AppEventLedgerReader,
+    AppObjectStoreReader,
+    AppRelationRegistryReader,
+    AppRuntimeReader,
+    AppSettingRegistryReader,
 )
 
 DEFAULT_SERVER_HOST = "127.0.0.1"

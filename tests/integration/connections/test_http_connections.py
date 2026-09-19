@@ -9,7 +9,7 @@ from unittest.mock import patch
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
-from branespace.app.server.features.connections.composition import (
+from branespace.app.server.features.governance.connections.composition import (
     AppConnectionCommand,
     AppConnectionReader,
 )
@@ -330,7 +330,7 @@ class HttpConnectionRouteTests(unittest.TestCase):
 
             with (
                 patch(
-                    "branespace.app.server.features.connections.composition."
+                    "branespace.app.server.features.governance.connections.composition."
                     "MAX_CONNECTION_PROJECTION_RECORDS",
                     0,
                 ),

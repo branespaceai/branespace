@@ -14,7 +14,7 @@ from httpx import Response
 
 import branespace.app.services.agent_runs.sequential.callbacks.model.facts as model_facts
 from branespace.app.server.application import main as server_main
-from branespace.app.server.features.agent_runs.sequential_composition import (
+from branespace.app.server.features.agents.agent_runs.sequential_composition import (
     AppSequentialAgentRunsHttpEndpoint,
 )
 from branespace.app.services.agent_runs.sequential.execution.coordinator.coordinator import (

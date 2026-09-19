@@ -6,7 +6,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from branespace.app.server.features.plugin_views.composition import AppPluginViewEndpoint
+from branespace.app.server.features.extensions.plugin_views.composition import AppPluginViewEndpoint
 from branespace.app.services.plugin_management.lifecycle.commands import (
     activate_plugin,
     enable_plugin,

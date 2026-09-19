@@ -9,8 +9,10 @@ from uuid import uuid4
 
 from fastapi.testclient import TestClient
 
-from branespace.app.server.features.agent_sessions.function_tools import AppFunctionToolWebEndpoint
-from branespace.app.server.features.sequential_agent_run_composition_presets.function_tool_grants import (
+from branespace.app.server.features.agents.agent_sessions.function_tools import (
+    AppFunctionToolWebEndpoint,
+)
+from branespace.app.server.features.agents.sequential_agent_run_composition_presets.function_tool_grants import (
     AppFunctionToolGrantReviews,
 )
 from branespace.app.services.agent_sessions.runtime import function_tool_web

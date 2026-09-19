@@ -8,7 +8,9 @@ from pathlib import Path
 
 from fastapi.testclient import TestClient
 
-from branespace.app.server.features.permissions.composition import AppPermissionDecisionReader
+from branespace.app.server.features.governance.permissions.composition import (
+    AppPermissionDecisionReader,
+)
 from branespace.app.services.permissions.commands import grant_permission
 from branespace.data_layer.sqlite.database.manager import connect_database, database_path
 from branespace.data_layer.sqlite.events.store import SQLiteEventStore

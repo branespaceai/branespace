@@ -9,7 +9,7 @@ from unittest.mock import patch
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
-from branespace.app.server.features.secrets.composition import (
+from branespace.app.server.features.governance.secrets.composition import (
     AppSecretCommand,
     secret_command_projection_from_result,
 )
@@ -792,7 +792,7 @@ class HttpSecretRouteTests(unittest.TestCase):
                     vault=vault,
                 )
                 with patch(
-                    "branespace.app.server.features.secrets.composition."
+                    "branespace.app.server.features.governance.secrets.composition."
                     "reconcile_standard_sequential_preset_resource_state",
                     return_value=reconciliation_state,
                 ) as reconcile:
@@ -839,7 +839,7 @@ class HttpSecretRouteTests(unittest.TestCase):
                 vault=RecordingSecretVault(),
             )
             with patch(
-                "branespace.app.server.features.secrets.composition."
+                "branespace.app.server.features.governance.secrets.composition."
                 "reconcile_standard_sequential_preset_resource_state",
                 side_effect=RuntimeError(private_failure),
             ):

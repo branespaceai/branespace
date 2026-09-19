@@ -9,10 +9,10 @@ from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 
-from branespace.app.server.features.agent_runs.sequential_composition import (
+from branespace.app.server.features.agents.agent_runs.sequential_composition import (
     AppSequentialAgentRunsHttpEndpoint,
 )
-from branespace.app.server.features.agent_runs.sequential_execution_lanes import (
+from branespace.app.server.features.agents.agent_runs.sequential_execution_lanes import (
     SequentialHttpServerExecutionLanes,
 )
 from branespace.app.services.agent_runs.sequential.construction.initial.challenge_persistence import (

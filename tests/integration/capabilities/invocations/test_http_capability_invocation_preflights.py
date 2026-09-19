@@ -9,7 +9,7 @@ from unittest.mock import patch
 
 from fastapi.testclient import TestClient  # noqa: F401
 
-from branespace.app.server.features.capabilities.composition import (
+from branespace.app.server.features.governance.capabilities.composition import (
     AppCapabilityInvocationPreflightReader,
 )
 from branespace.app.services.permissions.commands import grant_permission

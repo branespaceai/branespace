@@ -6,7 +6,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from branespace.app.server.features.domain_records.composition import (
+from branespace.app.server.features.extensions.domain_records.composition import (
     AppDomainRecordEndpoint,
 )
 from branespace.app.services.domain_records.authority import (
@@ -81,17 +81,17 @@ class DomainRecordEndpointExternalRecoveryTests(unittest.TestCase):
         )
         with (
             patch(
-                "branespace.app.server.features.domain_records.composition."
+                "branespace.app.server.features.extensions.domain_records.composition."
                 "list_activated_domain_record_types",
                 return_value=(self.activated,),
             ),
             patch(
-                "branespace.app.server.features.domain_records.composition."
+                "branespace.app.server.features.extensions.domain_records.composition."
                 "resolve_domain_record_authority",
                 return_value=_external_authority(),
             ),
             patch(
-                "branespace.app.server.features.domain_records.composition."
+                "branespace.app.server.features.extensions.domain_records.composition."
                 "invoke_external_domain_record",
                 return_value=invocation,
             ) as invoke,
@@ -183,17 +183,17 @@ class DomainRecordEndpointExternalRecoveryTests(unittest.TestCase):
         )
         with (
             patch(
-                "branespace.app.server.features.domain_records.composition."
+                "branespace.app.server.features.extensions.domain_records.composition."
                 "resolve_activated_domain_record_type",
                 return_value=self.activated,
             ),
             patch(
-                "branespace.app.server.features.domain_records.composition."
+                "branespace.app.server.features.extensions.domain_records.composition."
                 "resolve_domain_record_authority",
                 return_value=_external_authority(),
             ),
             patch(
-                "branespace.app.server.features.domain_records.composition."
+                "branespace.app.server.features.extensions.domain_records.composition."
                 "invoke_external_domain_record",
                 return_value=invocation,
             ),
@@ -231,17 +231,17 @@ class DomainRecordEndpointExternalRecoveryTests(unittest.TestCase):
         )
         with (
             patch(
-                "branespace.app.server.features.domain_records.composition."
+                "branespace.app.server.features.extensions.domain_records.composition."
                 "resolve_activated_domain_record_type",
                 return_value=self.activated,
             ),
             patch(
-                "branespace.app.server.features.domain_records.composition."
+                "branespace.app.server.features.extensions.domain_records.composition."
                 "resolve_domain_record_authority",
                 return_value=_local_authority(),
             ),
             patch(
-                "branespace.app.server.features.domain_records.composition.read_domain_record",
+                "branespace.app.server.features.extensions.domain_records.composition.read_domain_record",
                 return_value=canonical,
             ),
         ):
@@ -258,17 +258,17 @@ class DomainRecordEndpointExternalRecoveryTests(unittest.TestCase):
     def test_local_authority_fails_closed_without_dispatch(self) -> None:
         with (
             patch(
-                "branespace.app.server.features.domain_records.composition."
+                "branespace.app.server.features.extensions.domain_records.composition."
                 "list_activated_domain_record_types",
                 return_value=(self.activated,),
             ),
             patch(
-                "branespace.app.server.features.domain_records.composition."
+                "branespace.app.server.features.extensions.domain_records.composition."
                 "resolve_domain_record_authority",
                 return_value=_local_authority(),
             ),
             patch(
-                "branespace.app.server.features.domain_records.composition."
+                "branespace.app.server.features.extensions.domain_records.composition."
                 "invoke_external_domain_record",
             ) as invoke,
             self.assertRaises(DomainRecordEndpointUnavailable),
@@ -355,41 +355,41 @@ class DomainRecordEndpointExternalRecoveryTests(unittest.TestCase):
         )
         with (
             patch(
-                "branespace.app.server.features.domain_records.composition."
+                "branespace.app.server.features.extensions.domain_records.composition."
                 "resolve_activated_domain_record_type",
                 return_value=self.activated,
             ),
             patch(
-                "branespace.app.server.features.domain_records.composition."
+                "branespace.app.server.features.extensions.domain_records.composition."
                 "list_activated_domain_record_types",
                 return_value=(self.activated,),
             ),
             patch(
-                "branespace.app.server.features.domain_records.composition."
+                "branespace.app.server.features.extensions.domain_records.composition."
                 "resolve_domain_record_authority",
                 return_value=plugin_local,
             ),
             patch(
-                "branespace.app.server.features.domain_records.composition.query_domain_records"
+                "branespace.app.server.features.extensions.domain_records.composition.query_domain_records"
             ) as query_local,
             patch(
-                "branespace.app.server.features.domain_records.composition.read_domain_record"
+                "branespace.app.server.features.extensions.domain_records.composition.read_domain_record"
             ) as read_local,
             patch(
-                "branespace.app.server.features.domain_records.composition.create_domain_record"
+                "branespace.app.server.features.extensions.domain_records.composition.create_domain_record"
             ) as create_local,
             patch(
-                "branespace.app.server.features.domain_records.composition.replace_domain_record"
+                "branespace.app.server.features.extensions.domain_records.composition.replace_domain_record"
             ) as replace_local,
             patch(
-                "branespace.app.server.features.domain_records.composition.tombstone_domain_record"
+                "branespace.app.server.features.extensions.domain_records.composition.tombstone_domain_record"
             ) as tombstone_local,
             patch(
-                "branespace.app.server.features.domain_records.composition."
+                "branespace.app.server.features.extensions.domain_records.composition."
                 "invoke_external_domain_record"
             ) as invoke_external,
             patch(
-                "branespace.app.server.features.domain_records.composition."
+                "branespace.app.server.features.extensions.domain_records.composition."
                 "validate_domain_record_document"
             ) as validate_document,
         ):
@@ -436,17 +436,17 @@ class DomainRecordEndpointExternalRecoveryTests(unittest.TestCase):
         )
         with (
             patch(
-                "branespace.app.server.features.domain_records.composition."
+                "branespace.app.server.features.extensions.domain_records.composition."
                 "list_activated_domain_record_types",
                 return_value=(self.activated,),
             ),
             patch(
-                "branespace.app.server.features.domain_records.composition."
+                "branespace.app.server.features.extensions.domain_records.composition."
                 "resolve_domain_record_authority",
                 return_value=_external_authority(),
             ),
             patch(
-                "branespace.app.server.features.domain_records.composition."
+                "branespace.app.server.features.extensions.domain_records.composition."
                 "invoke_external_domain_record",
                 return_value=invocation,
             ),
@@ -462,11 +462,11 @@ class DomainRecordEndpointExternalRecoveryTests(unittest.TestCase):
     def test_invalid_correlation_is_rejected_before_catalog_or_dispatch(self) -> None:
         with (
             patch(
-                "branespace.app.server.features.domain_records.composition."
+                "branespace.app.server.features.extensions.domain_records.composition."
                 "list_activated_domain_record_types",
             ) as catalog,
             patch(
-                "branespace.app.server.features.domain_records.composition."
+                "branespace.app.server.features.extensions.domain_records.composition."
                 "invoke_external_domain_record",
             ) as invoke,
             self.assertRaises(DomainRecordEndpointInvalid),
@@ -489,22 +489,22 @@ class DomainRecordEndpointExternalRecoveryTests(unittest.TestCase):
         )
         with (
             patch(
-                "branespace.app.server.features.domain_records.composition."
+                "branespace.app.server.features.extensions.domain_records.composition."
                 "resolve_activated_domain_record_type",
                 return_value=self.activated,
             ),
             patch(
-                "branespace.app.server.features.domain_records.composition."
+                "branespace.app.server.features.extensions.domain_records.composition."
                 "resolve_domain_record_authority",
                 return_value=_external_authority(),
             ),
             patch(
-                "branespace.app.server.features.domain_records.composition."
+                "branespace.app.server.features.extensions.domain_records.composition."
                 "validate_domain_record_document",
                 return_value={"title": "Private value"},
             ),
             patch(
-                "branespace.app.server.features.domain_records.composition."
+                "branespace.app.server.features.extensions.domain_records.composition."
                 "invoke_external_domain_record",
                 return_value=invocation,
             ) as invoke,

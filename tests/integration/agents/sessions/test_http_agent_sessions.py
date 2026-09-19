@@ -12,7 +12,7 @@ from fastapi.testclient import TestClient
 from httpx import ASGITransport, AsyncClient
 from starlette.datastructures import QueryParams
 
-from branespace.app.server.features.agent_sessions import (
+from branespace.app.server.features.agents.agent_sessions import (
     AgentSessionWorker,
     AppAgentSessionEndpoint,
 )

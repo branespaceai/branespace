@@ -11,7 +11,7 @@ from unittest.mock import patch
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
-from branespace.app.server.features.sequential_agent_run_composition_presets import (
+from branespace.app.server.features.agents.sequential_agent_run_composition_presets import (
     AppSequentialAgentRunCompositionPresetEndpoint,
 )
 from branespace.app.services.plugin_runtime import (

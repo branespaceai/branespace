@@ -11,10 +11,10 @@ from uuid import uuid4
 from fastapi.testclient import TestClient
 
 from branespace.app.server.application.lifespan import AppServerLifespan
-from branespace.app.server.features.agent_runs.function_tool_inspection import (
+from branespace.app.server.features.agents.agent_runs.function_tool_inspection import (
     AppFunctionToolInspectionEndpoint,
 )
-from branespace.app.server.features.agent_sessions.composition import AppAgentSessionEndpoint
+from branespace.app.server.features.agents.agent_sessions.composition import AppAgentSessionEndpoint
 from branespace.app.services.artifacts import import_artifact
 from branespace.kernel.domain.substrate.json_values import to_json_compatible
 from branespace.kernel.domain.tools.agent.authority.scopes import (

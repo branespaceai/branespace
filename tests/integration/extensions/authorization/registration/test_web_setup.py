@@ -11,7 +11,7 @@ from urllib.parse import parse_qs, urlencode, urlsplit
 from uuid import uuid4
 
 from branespace.app.runtime.oauth.writer_owner import OAuthWriterOwner
-from branespace.app.server.features.connections.oauth import AppOAuthCallbackEndpoint
+from branespace.app.server.features.governance.connections.oauth import AppOAuthCallbackEndpoint
 from branespace.app.services.authorizations.ceremony import callback as callback_attempt
 from branespace.app.services.authorizations.ceremony import discovery as discovery_attempt
 from branespace.app.services.authorizations.ceremony import exchange as token_attempt

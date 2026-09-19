@@ -11,7 +11,7 @@ from unittest.mock import patch
 from fastapi.testclient import TestClient
 from httpx import ASGITransport, AsyncClient
 
-from branespace.app.server.features.agent_runs.composition import AppAgentRunCommand
+from branespace.app.server.features.agents.agent_runs.composition import AppAgentRunCommand
 from branespace.app.services.plugin_runtime import PluginRuntimeLoadingResult
 from branespace.data_layer.sqlite.database.manager import connect_database, database_path
 from branespace.data_layer.sqlite.events.store import SQLiteEventStore
@@ -65,11 +65,11 @@ class HttpAgentRunTests(unittest.TestCase):
 
         with (
             patch(
-                "branespace.app.server.features.agent_runs.composition.invoke_agent_run_from_local_http",
+                "branespace.app.server.features.agents.agent_runs.composition.invoke_agent_run_from_local_http",
                 return_value=object(),
             ) as invoke,
             patch(
-                "branespace.app.server.features.agent_runs.composition.agent_run_command_projection_from_result",
+                "branespace.app.server.features.agents.agent_runs.composition.agent_run_command_projection_from_result",
                 return_value=projection,
             ),
         ):

@@ -14,7 +14,7 @@ from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 
-from branespace.app.server.features.agent_runs.defaults import AppAgentRunDefaultsEndpoint
+from branespace.app.server.features.agents.agent_runs.defaults import AppAgentRunDefaultsEndpoint
 from branespace.app.services.agent_runs.defaults import (
     AgentRunDefaultsConflict,
     AgentRunDefaultsRejected,

@@ -4,14 +4,16 @@ from collections.abc import Callable, Iterable, Mapping
 from pathlib import Path
 from typing import Any
 
-from branespace.app.server.features.agent_run_composition_presets.composition import (
+from branespace.app.server.features.agents.agent_run_composition_presets.composition import (
     AppAgentRunCompositionPresetEndpoint,
 )
-from branespace.app.server.features.agent_runs.function_tool_inspection import (
+from branespace.app.server.features.agents.agent_runs.function_tool_inspection import (
     AppFunctionToolInspectionEndpoint,
 )
-from branespace.app.server.features.agent_sessions.function_tools import AppFunctionToolWebEndpoint
-from branespace.app.server.features.sequential_agent_run_composition_presets.function_tools import (
+from branespace.app.server.features.agents.agent_sessions.function_tools import (
+    AppFunctionToolWebEndpoint,
+)
+from branespace.app.server.features.agents.sequential_agent_run_composition_presets.function_tools import (
     compose_preset_endpoints,
 )
 from branespace.app.services.agent_runs.core import (

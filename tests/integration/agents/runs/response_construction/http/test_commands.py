@@ -10,10 +10,10 @@ from threading import get_ident
 from typing import Any, cast
 from unittest.mock import patch
 
-from branespace.app.server.features.agent_runs.sequential_composition import (
+from branespace.app.server.features.agents.agent_runs.sequential_composition import (
     AppSequentialAgentRunsHttpEndpoint,
 )
-from branespace.app.server.features.agent_runs.sequential_execution_lanes import (
+from branespace.app.server.features.agents.agent_runs.sequential_execution_lanes import (
     SequentialHttpServerExecutionLanes,
 )
 from branespace.app.services.agent_runs.sequential.http.challenge.contracts import (

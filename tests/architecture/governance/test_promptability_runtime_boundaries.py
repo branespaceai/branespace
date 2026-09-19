@@ -211,7 +211,9 @@ class ArchitectureBoundaryTests(unittest.TestCase):
     def test_permission_promptability_reader_shape_is_fixed_subject(
         self,
     ) -> None:
-        server_permissions_path = PACKAGE_ROOT / "app/server/features/permissions/composition.py"
+        server_permissions_path = (
+            PACKAGE_ROOT / "app/server/features/governance/permissions/composition.py"
+        )
         contracts_permissions_path = HTTP_FEATURES_ROOT / "permissions/contracts.py"
         forbidden_request_control_symbols = (
             "caller_plugin_id",
@@ -349,7 +351,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             PACKAGE_ROOT / "app" / "services" / "permissions" / "promptability_queries.py",
             PACKAGE_ROOT / "app" / "services" / "permissions" / "recovery_commands.py",
             PACKAGE_ROOT / "app/server/application/main.py",
-            PACKAGE_ROOT / "app/server/features/permissions/composition.py",
+            PACKAGE_ROOT / "app/server/features/governance/permissions/composition.py",
             PACKAGE_ROOT / "app" / "cli" / "commands" / "agentic" / "capabilities.py",
             HTTP_FEATURES_ROOT / "permissions/contracts.py",
             HTTP_APPLICATION_ROOT / "services.py",
@@ -360,7 +362,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             PACKAGE_ROOT / "app" / "services" / "permissions" / "dtos.py",
             PACKAGE_ROOT / "app" / "services" / "permissions" / "recovery_commands.py",
             PACKAGE_ROOT / "app/server/application/main.py",
-            PACKAGE_ROOT / "app/server/features/permissions/composition.py",
+            PACKAGE_ROOT / "app/server/features/governance/permissions/composition.py",
             PACKAGE_ROOT / "app" / "cli" / "commands" / "agentic" / "capabilities.py",
             HTTP_FEATURES_ROOT / "permissions/contracts.py",
             HTTP_APPLICATION_ROOT / "services.py",

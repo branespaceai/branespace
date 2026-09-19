@@ -28,8 +28,14 @@ from tests.support.plugins.catalog import CONFORMANCE_PLUGIN_SOURCE_ROOT
 _CONVERSATION_IDENTITY_TERMS = frozenset(("conversation_id", "message_id"))
 _SPATIAL_PROVIDER_AND_MESSAGE_TERMS = frozenset(("default_provider_id", "message_id"))
 _GOVERNED_MODEL_INFERENCE_SCAN_BOUNDARIES = (
-    (("branespace", "app", "server", "features", "agent_sessions"), _CONVERSATION_IDENTITY_TERMS),
-    (("branespace", "app", "server", "features", "agent_runs"), _CONVERSATION_IDENTITY_TERMS),
+    (
+        ("branespace", "app", "server", "features", "agents", "agent_sessions"),
+        _CONVERSATION_IDENTITY_TERMS,
+    ),
+    (
+        ("branespace", "app", "server", "features", "agents", "agent_runs"),
+        _CONVERSATION_IDENTITY_TERMS,
+    ),
     (("branespace", "app", "services", "agent_runs"), _CONVERSATION_IDENTITY_TERMS),
     (("branespace", "app", "services", "agent_sessions"), _CONVERSATION_IDENTITY_TERMS),
     (("branespace", "app", "services", "conversations"), _CONVERSATION_IDENTITY_TERMS),

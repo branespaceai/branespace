@@ -14,7 +14,7 @@ from uuid import uuid4
 from fastapi.testclient import TestClient
 
 from branespace.app.cli.main import main
-from branespace.app.server.features.agent_runs.function_tool_inspection import (
+from branespace.app.server.features.agents.agent_runs.function_tool_inspection import (
     AppFunctionToolInspectionEndpoint,
 )
 from branespace.kernel.domain.substrate.status import KernelStatus, StatusCheck, StatusState

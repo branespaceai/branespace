@@ -7,7 +7,7 @@ from typing import Any
 from fastapi.testclient import TestClient
 from httpx import Response
 
-from branespace.app.server.features.agent_runs.sequential_composition import (
+from branespace.app.server.features.agents.agent_runs.sequential_composition import (
     sequential_run_composition_options_projection_from_result,
 )
 from branespace.app.services.agent_runs.sequential.inspection.option_values import (

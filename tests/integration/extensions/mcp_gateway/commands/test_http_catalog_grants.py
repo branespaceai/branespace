@@ -6,7 +6,7 @@ import unittest
 from unittest.mock import patch
 from uuid import uuid4
 
-from branespace.app.server.features.sequential_agent_run_composition_presets.function_tools import (
+from branespace.app.server.features.agents.sequential_agent_run_composition_presets.function_tools import (
     AppFunctionToolPresetEndpoint,
 )
 from branespace.app.services.connections.catalog.authority import (

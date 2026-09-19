@@ -174,7 +174,7 @@ class RememberedWebCoordinatorTests(unittest.TestCase):
 
         from fastapi.testclient import TestClient
 
-        from branespace.app.server.features.agent_sessions.function_tools import (
+        from branespace.app.server.features.agents.agent_sessions.function_tools import (
             AppFunctionToolWebEndpoint,
         )
         from branespace.app.services.agent_runs.function_tools.inspection.runs import (

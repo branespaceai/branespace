@@ -194,7 +194,9 @@ class OAuthCallbackExchangeTests(fixture.OAuthDiscoveryScenario, unittest.TestCa
     def test_connect_entry_and_http_callback_complete_after_the_initiating_context_closes(self):
         from urllib.parse import parse_qs, urlencode, urlsplit
 
-        from branespace.app.server.features.connections.oauth import AppOAuthCallbackEndpoint
+        from branespace.app.server.features.governance.connections.oauth import (
+            AppOAuthCallbackEndpoint,
+        )
         from branespace.app.services.authorizations.ceremony import callback as callback_attempt
         from branespace.app.services.authorizations.ceremony import exchange as token_attempt
         from branespace.app.services.authorizations.custody.credentials import OAuthCredentialVault
