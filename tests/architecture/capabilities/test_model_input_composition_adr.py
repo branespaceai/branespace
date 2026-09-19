@@ -21,8 +21,8 @@ from tests.support.architecture.adr_corpus import (
 
 class ModelInputCompositionAdrTests(unittest.TestCase):
     def setUp(self):
-        self.adr159 = next(ADR_DIRECTORY.glob("ADR-159-*.md")).read_text()
-        self.adr123 = next(ADR_DIRECTORY.glob("ADR-123-*.md")).read_text()
+        self.adr159 = next(ADR_DIRECTORY.rglob("ADR-159-*.md")).read_text()
+        self.adr123 = next(ADR_DIRECTORY.rglob("ADR-123-*.md")).read_text()
         self.register = (ADR_DIRECTORY / "README.md").read_text()
         self.companion = (
             ADR_DIRECTORY / "companions/2026-09-06-profile-bound-agent-tools-v1-contract.md"

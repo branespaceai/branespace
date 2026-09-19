@@ -52,7 +52,12 @@ class ArchitectureBoundaryTests(unittest.TestCase):
     def test_adr_010_governs_permission_promptability_and_trusted_recovery(
         self,
     ) -> None:
-        adr_path = PROJECT_ROOT / "docs" / "adr" / "ADR-010-durable-permission-grant-registry.md"
+        adr_path = (
+            PROJECT_ROOT
+            / "docs"
+            / "adr"
+            / "decisions/governance/ADR-010-durable-permission-grant-registry.md"
+        )
         source = adr_path.read_text(encoding="utf-8")
         normalized_source = re.sub(r"\s+", " ", source)
         required_contract_terms = (
@@ -77,7 +82,10 @@ class ArchitectureBoundaryTests(unittest.TestCase):
 
     def test_adr_034_governs_invocation_trace_eligibility(self) -> None:
         adr_path = (
-            PROJECT_ROOT / "docs" / "adr" / "ADR-034-first-local-capability-provider-invocation.md"
+            PROJECT_ROOT
+            / "docs"
+            / "adr"
+            / "decisions/governance/ADR-034-first-local-capability-provider-invocation.md"
         )
         source = adr_path.read_text(encoding="utf-8")
         normalized_source = re.sub(r"\s+", " ", source)
@@ -97,7 +105,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             PROJECT_ROOT
             / "docs"
             / "adr"
-            / "ADR-040-local-http-command-authority-and-bounded-idempotency-registry.md"
+            / "decisions/surfaces/ADR-040-local-http-command-authority-and-bounded-idempotency-registry.md"
         )
         source = adr_path.read_text(encoding="utf-8")
         normalized_source = re.sub(r"\s+", " ", source)

@@ -14,7 +14,7 @@ class AcceptedProviderFailureAdrTests(unittest.TestCase):
     def test_accepted_provider_failure_boundary_is_closed_and_reciprocal(self) -> None:
         path = (
             ADR_DIRECTORY
-            / "ADR-139-closed-provider-failure-signal-and-diagnostic-projection-boundary.md"
+            / "decisions/extensions/ADR-139-closed-provider-failure-signal-and-diagnostic-projection-boundary.md"
         )
         adr = path.read_text(encoding="utf-8")
         normalized_adr = " ".join(adr.split())
@@ -57,16 +57,18 @@ class AcceptedProviderFailureAdrTests(unittest.TestCase):
             self.assertIn(required_rule, normalized_adr)
 
         reciprocal_checks = {
-            "ADR-004-plugin-communication-is-kernel-mediated.md": (
+            "decisions/substrate/ADR-004-plugin-communication-is-kernel-mediated.md": (
                 "branespace.plugin_api.runtime.provider_failure_v1",
             ),
-            "ADR-034-first-local-capability-provider-invocation.md": (
+            "decisions/governance/ADR-034-first-local-capability-provider-invocation.md": (
                 "capability.provider_failure.v1",
             ),
-            "ADR-079-provider-model-scoped-invocation-authority-boundary.md": (
+            "decisions/governance/ADR-079-provider-model-scoped-invocation-authority-boundary.md": (
                 "provider_failure_code",
             ),
-            "ADR-081-official-model-provider-runtime-boundary.md": ("CapabilityProviderFailure",),
+            "decisions/models/ADR-081-official-model-provider-runtime-boundary.md": (
+                "CapabilityProviderFailure",
+            ),
             "ADR-134-durable-agent-session-and-conversation-turn-boundary.md": (
                 "provider_failure_code",
             ),

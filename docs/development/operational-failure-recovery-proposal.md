@@ -2,7 +2,7 @@
 
 Date: 2026-09-17, revised after the owner's simplicity and global-envelope review.
 Status: **Design accepted by the owner on 2026-09-17.**
-Architecture authority is [ADR-167](../adr/ADR-167-kernel-owned-operational-failures-and-capability-mediated-recovery.md);
+Architecture authority is [ADR-167](../adr/decisions/substrate/ADR-167-kernel-owned-operational-failures-and-capability-mediated-recovery.md);
 this supporting proposal and its implementation sequence remain non-authoritative.
 Mode: R&D; acceptance authorizes implementation, not release qualification.
 

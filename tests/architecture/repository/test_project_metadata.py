@@ -42,16 +42,18 @@ from tools.repository.repository_paths import REPOSITORY_ROOT as PROJECT_ROOT
 
 BROWSER_BINDING_ADR_FILE = (
     ADR_DIRECTORY
-    / "ADR-162-durable-browser-profile-shell-binding-and-stable-installed-origin-boundary.md"
+    / "decisions/surfaces/ADR-162-durable-browser-profile-shell-binding-and-stable-installed-origin-boundary.md"
 )
 BROWSER_BINDING_COMPANION_FILE = (
     ADR_COMPANION_DIRECTORY / "2026-09-05-local-shell-browser-binding-v2-contract.md"
 )
 CONTROLLED_RUNTIME_ROLLOVER_ADR_FILE = (
-    ADR_DIRECTORY / "ADR-164-supervisor-owned-controlled-runtime-generation-rollover.md"
+    ADR_DIRECTORY
+    / "decisions/surfaces/ADR-164-supervisor-owned-controlled-runtime-generation-rollover.md"
 )
 LOCAL_HTTP_COMMAND_AUTHORITY_ADR_FILE = (
-    ADR_DIRECTORY / "ADR-040-local-http-command-authority-and-bounded-idempotency-registry.md"
+    ADR_DIRECTORY
+    / "decisions/surfaces/ADR-040-local-http-command-authority-and-bounded-idempotency-registry.md"
 )
 
 
@@ -158,14 +160,17 @@ class ProjectMetadataTests(unittest.TestCase):
         self.assertEqual(python_version, "3.14.5")
 
     def test_migration_adr_matches_current_trigger_based_baseline(self) -> None:
-        adr = (PROJECT_ROOT / "docs/adr/ADR-001-sqlite-migrations.md").read_text(encoding="utf-8")
+        adr = (
+            PROJECT_ROOT / "docs/adr/decisions/substrate/ADR-001-sqlite-migrations.md"
+        ).read_text(encoding="utf-8")
 
         self.assertNotIn("trigger-heavy SQL scripts", adr)
 
     def test_plugin_activation_policy_documents_inert_migration_file_checks(self) -> None:
-        adr = (PROJECT_ROOT / "docs/adr/ADR-008-durable-plugin-lifecycle-registry.md").read_text(
-            encoding="utf-8"
-        )
+        adr = (
+            PROJECT_ROOT
+            / "docs/adr/decisions/extensions/ADR-008-durable-plugin-lifecycle-registry.md"
+        ).read_text(encoding="utf-8")
 
         normalized_adr = " ".join(adr.split())
         self.assertIn("migration file presence", normalized_adr)
@@ -175,7 +180,8 @@ class ProjectMetadataTests(unittest.TestCase):
         self,
     ) -> None:
         adr = (
-            PROJECT_ROOT / "docs/adr/ADR-012-plugin-activation-is-separate-from-runtime-loading.md"
+            PROJECT_ROOT
+            / "docs/adr/decisions/extensions/ADR-012-plugin-activation-is-separate-from-runtime-loading.md"
         ).read_text(encoding="utf-8")
         normalized_adr = " ".join(adr.split())
 
@@ -188,7 +194,7 @@ class ProjectMetadataTests(unittest.TestCase):
     ) -> None:
         adr = (
             PROJECT_ROOT
-            / "docs/adr/ADR-013-plugin-activation-orchestrates-plugin-owned-migrations.md"
+            / "docs/adr/decisions/extensions/ADR-013-plugin-activation-orchestrates-plugin-owned-migrations.md"
         ).read_text(encoding="utf-8")
         normalized_adr = " ".join(adr.split())
 
@@ -531,7 +537,10 @@ class ProjectMetadataTests(unittest.TestCase):
         ):
             self.assertNotIn(forbidden, normalized, path)
 
-        adr_133_path = ADR_DIRECTORY / "ADR-133-bounded-onboarding-runtime-generation-expansion.md"
+        adr_133_path = (
+            ADR_DIRECTORY
+            / "decisions/surfaces/ADR-133-bounded-onboarding-runtime-generation-expansion.md"
+        )
         adr_133 = adr_133_path.read_text(encoding="utf-8")
         self.assertIn("Amended by ADR-140 on 2026-08-26", adr_133)
         closed_runtime_match = re.search(
@@ -577,7 +586,10 @@ class ProjectMetadataTests(unittest.TestCase):
         ):
             self.assertIn(required, normalized_133, adr_133_path)
 
-        adr_146_path = ADR_DIRECTORY / "ADR-146-standard-agentic-foundation-onboarding-boundary.md"
+        adr_146_path = (
+            ADR_DIRECTORY
+            / "decisions/surfaces/ADR-146-standard-agentic-foundation-onboarding-boundary.md"
+        )
         normalized_146 = " ".join(adr_146_path.read_text(encoding="utf-8").split())
         for required in (
             "closed foundation-addition set",

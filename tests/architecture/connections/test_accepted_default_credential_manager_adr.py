@@ -7,7 +7,10 @@ from tests.support.architecture.adr_corpus import ADR_DIRECTORY, adr_status
 
 class AcceptedDefaultCredentialManagerAdrTests(unittest.TestCase):
     def test_adr_074_ref_free_default_credential_ceremony_is_closed(self) -> None:
-        path = ADR_DIRECTORY / "ADR-074-connection-settings-and-secret-vault-boundary.md"
+        path = (
+            ADR_DIRECTORY
+            / "decisions/governance/ADR-074-connection-settings-and-secret-vault-boundary.md"
+        )
         contents = path.read_text(encoding="utf-8")
         normalized = " ".join(contents.split())
 

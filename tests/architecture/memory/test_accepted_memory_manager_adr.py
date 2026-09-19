@@ -14,7 +14,7 @@ class AcceptedMemoryManagerAdrTests(unittest.TestCase):
     def test_adr_149_is_accepted_bounded_and_reciprocal(self) -> None:
         path = (
             ADR_DIRECTORY
-            / "ADR-149-provider-private-memory-inspection-and-logical-forget-boundary.md"
+            / "decisions/memory/ADR-149-provider-private-memory-inspection-and-logical-forget-boundary.md"
         )
         contents = path.read_text(encoding="utf-8")
 

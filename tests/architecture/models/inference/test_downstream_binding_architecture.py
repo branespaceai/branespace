@@ -501,7 +501,7 @@ class ModelInferenceDownstreamBindingArchitectureTests(unittest.TestCase):
             PROJECT_ROOT
             / "docs"
             / "adr"
-            / "ADR-115-composite-model-provider-safety-and-agent-runtime-separation-boundary.md"
+            / "decisions/models/ADR-115-composite-model-provider-safety-and-agent-runtime-separation-boundary.md"
         ).read_text(encoding="utf-8")
         normalized_source = re.sub(r"\s+", " ", source)
         required_contract_terms = (

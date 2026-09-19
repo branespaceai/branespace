@@ -31,7 +31,7 @@ class BoundModelInferenceArchitectureTests(unittest.TestCase):
     def test_accepted_structured_memory_contract_keeps_bindings_independent(self) -> None:
         documents = {}
         for number in (71, 79, 81, 121):
-            text = next(ADR_DIRECTORY.glob(f"ADR-{number:03}-*.md")).read_text()
+            text = next(ADR_DIRECTORY.rglob(f"ADR-{number:03}-*.md")).read_text()
             self.assertEqual(adr_status(text), "Accepted")
             documents[number] = " ".join(text.split())
             self.assertIn("2026-09-15", text)

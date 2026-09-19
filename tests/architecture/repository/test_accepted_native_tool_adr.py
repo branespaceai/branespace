@@ -13,7 +13,10 @@ from tests.support.architecture.adr_corpus import (
 
 class AcceptedNativeToolAdrTests(unittest.TestCase):
     def test_adr_148_is_accepted_closed_and_reciprocal(self) -> None:
-        path = ADR_DIRECTORY / "ADR-148-explicit-native-image-generation-and-web-search-boundary.md"
+        path = (
+            ADR_DIRECTORY
+            / "decisions/agents/ADR-148-explicit-native-image-generation-and-web-search-boundary.md"
+        )
         adr = path.read_text(encoding="utf-8")
         normalized = " ".join(adr.split())
 

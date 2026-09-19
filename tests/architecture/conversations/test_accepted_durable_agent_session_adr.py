@@ -13,7 +13,8 @@ from tests.support.architecture.adr_corpus import (
 class AcceptedDurableAgentSessionAdrTests(unittest.TestCase):
     def test_captured_limits_preserve_legacy_acceptance_and_execution_boundaries(self):
         adr = (
-            ADR_DIRECTORY / "ADR-147-durable-conversation-agentic-tool-loop-boundary.md"
+            ADR_DIRECTORY
+            / "decisions/agents/ADR-147-durable-conversation-agentic-tool-loop-boundary.md"
         ).read_text()
         companion = (
             ADR_DIRECTORY
@@ -65,7 +66,8 @@ class AcceptedDurableAgentSessionAdrTests(unittest.TestCase):
         )
         self.assertIn("alternate model-context source", spine)
         deletion_path = (
-            ADR_DIRECTORY / "ADR-143-irreversible-archived-conversation-deletion-boundary.md"
+            ADR_DIRECTORY
+            / "decisions/conversations/ADR-143-irreversible-archived-conversation-deletion-boundary.md"
         )
         deletion_adr = deletion_path.read_text(encoding="utf-8")
         normalized_deletion = " ".join(deletion_adr.split())
@@ -81,7 +83,10 @@ class AcceptedDurableAgentSessionAdrTests(unittest.TestCase):
             self.assertIn(rule, normalized_deletion)
 
     def test_generated_output_is_a_bounded_core_published_durable_artifact(self) -> None:
-        path = ADR_DIRECTORY / "ADR-144-agent-authored-durable-artifact-output-boundary.md"
+        path = (
+            ADR_DIRECTORY
+            / "decisions/artifacts/ADR-144-agent-authored-durable-artifact-output-boundary.md"
+        )
         adr = path.read_text(encoding="utf-8")
         normalized_adr = " ".join(adr.split())
 
@@ -104,7 +109,10 @@ class AcceptedDurableAgentSessionAdrTests(unittest.TestCase):
         self.assertIn("ADR-144", spine)
 
     def test_completed_artifacts_are_bounded_default_next_turn_context(self) -> None:
-        path = ADR_DIRECTORY / "ADR-145-default-bounded-conversation-artifact-context-boundary.md"
+        path = (
+            ADR_DIRECTORY
+            / "decisions/artifacts/ADR-145-default-bounded-conversation-artifact-context-boundary.md"
+        )
         adr = path.read_text(encoding="utf-8")
         normalized_adr = " ".join(adr.split())
 
@@ -150,7 +158,10 @@ class AcceptedDurableAgentSessionAdrTests(unittest.TestCase):
             self.assertIn(f"| `{profile}` | Reserved historical profile | ADR-145 |", legacy_map)
 
     def test_standard_onboarding_mounts_memory_and_computer_without_authority(self) -> None:
-        path = ADR_DIRECTORY / "ADR-146-standard-agentic-foundation-onboarding-boundary.md"
+        path = (
+            ADR_DIRECTORY
+            / "decisions/surfaces/ADR-146-standard-agentic-foundation-onboarding-boundary.md"
+        )
         adr = path.read_text(encoding="utf-8")
         normalized_adr = " ".join(adr.split())
 
@@ -176,7 +187,10 @@ class AcceptedDurableAgentSessionAdrTests(unittest.TestCase):
         self.assertIn("ADR-146", spine)
 
     def test_durable_conversations_use_generic_agentic_tools_with_exact_approval(self) -> None:
-        path = ADR_DIRECTORY / "ADR-147-durable-conversation-agentic-tool-loop-boundary.md"
+        path = (
+            ADR_DIRECTORY
+            / "decisions/agents/ADR-147-durable-conversation-agentic-tool-loop-boundary.md"
+        )
         adr = path.read_text(encoding="utf-8")
         normalized_adr = " ".join(adr.split())
 

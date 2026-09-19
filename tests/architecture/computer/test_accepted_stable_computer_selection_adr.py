@@ -15,7 +15,7 @@ class AcceptedStableComputerSelectionAdrTests(unittest.TestCase):
     def test_adr_163_is_accepted_bounded_and_reciprocal(self) -> None:
         path = (
             ADR_DIRECTORY
-            / "ADR-163-restart-stable-computer-selection-for-durable-agent-profiles-boundary.md"
+            / "decisions/computer/ADR-163-restart-stable-computer-selection-for-durable-agent-profiles-boundary.md"
         )
         contents = path.read_text(encoding="utf-8")
         normalized = " ".join(contents.split())

@@ -47,7 +47,7 @@ def json_section(number: int, heading: str):
 class AcceptedAgentToolsAdrTests(unittest.TestCase):
     def test_prepared_configuration_amendment_retains_live_authority_boundaries(self):
         for number in (16, 71, 118, 148, 159):
-            text = next(ADR_DIRECTORY.glob(f"ADR-{number:03}-*.md")).read_text()
+            text = next(ADR_DIRECTORY.rglob(f"ADR-{number:03}-*.md")).read_text()
             self.assertEqual(adr_status(text), "Accepted")
             self.assertIn("2026-09-15", text)
         section = (
@@ -66,7 +66,7 @@ class AcceptedAgentToolsAdrTests(unittest.TestCase):
     def test_original_shell_initiation_delegates_no_additional_effect_authority(self):
         amendment = "2026-09-14 no-additional-effect initiation amendment"
         for number in (123, 147, 159):
-            text = next(ADR_DIRECTORY.glob(f"ADR-{number}-*.md")).read_text()
+            text = next(ADR_DIRECTORY.rglob(f"ADR-{number}-*.md")).read_text()
             self.assertEqual(adr_status(text), "Accepted")
             self.assertIn(amendment, " ".join(text.split()))
         self.assertIn(amendment, " ".join((ADR_DIRECTORY / "README.md").read_text().split()))
@@ -102,8 +102,8 @@ class AcceptedAgentToolsAdrTests(unittest.TestCase):
     def test_stable_context_amendment_excludes_only_mount_handles_without_reusing_v3(self):
         paths = (
             "README.md",
-            "ADR-159-profile-bound-agent-tools-and-resilient-invocation-boundary.md",
-            "ADR-163-restart-stable-computer-selection-for-durable-agent-profiles-boundary.md",
+            "decisions/agents/ADR-159-profile-bound-agent-tools-and-resilient-invocation-boundary.md",
+            "decisions/computer/ADR-163-restart-stable-computer-selection-for-durable-agent-profiles-boundary.md",
         )
         for path in paths:
             self.assertIn("2026-09-13 stable-context amendment", (ADR_DIRECTORY / path).read_text())
@@ -139,7 +139,7 @@ class AcceptedAgentToolsAdrTests(unittest.TestCase):
             self.assertIn(phrase, text)
 
     def test_saved_defaults_remain_non_authorizing_request_templates(self):
-        adr = next(ADR_DIRECTORY.glob("ADR-159-*.md")).read_text()
+        adr = next(ADR_DIRECTORY.rglob("ADR-159-*.md")).read_text()
         text = " ".join(companion(159).split())
         spine = (ADR_DIRECTORY / "README.md").read_text()
         self.assertIn("saved-defaults amendment", spine)
@@ -166,7 +166,7 @@ class AcceptedAgentToolsAdrTests(unittest.TestCase):
             self.assertIn(phrase, text)
 
     def test_catalog_preflight_amendment_is_user_triggered_and_uses_existing_authority(self):
-        adr = next(ADR_DIRECTORY.glob("ADR-159-*.md")).read_text()
+        adr = next(ADR_DIRECTORY.rglob("ADR-159-*.md")).read_text()
         spine = (ADR_DIRECTORY / "README.md").read_text()
         for text in (adr, spine, companion(159)):
             self.assertIn("2026-09-13 preflight amendment", text)
@@ -187,7 +187,7 @@ class AcceptedAgentToolsAdrTests(unittest.TestCase):
             self.assertIn(phrase, text)
 
     def test_catalog_readiness_amendment_keeps_saved_identity_and_prepared_deadlines(self):
-        adr = next(ADR_DIRECTORY.glob("ADR-159-*.md")).read_text()
+        adr = next(ADR_DIRECTORY.rglob("ADR-159-*.md")).read_text()
         self.assertIn("Amended 2026-09-13", adr)
         self.assertIn("2026-09-13 readiness amendment", (ADR_DIRECTORY / "README.md").read_text())
         text = " ".join(companion(159).split())
@@ -205,12 +205,12 @@ class AcceptedAgentToolsAdrTests(unittest.TestCase):
         amendment = "2026-09-11 catalog terminal-rejection amendment"
         for path in (
             "README.md",
-            "ADR-159-profile-bound-agent-tools-and-resilient-invocation-boundary.md",
+            "decisions/agents/ADR-159-profile-bound-agent-tools-and-resilient-invocation-boundary.md",
         ):
             self.assertIn(amendment, (ADR_DIRECTORY / path).read_text())
         source = (
             ADR_DIRECTORY
-            / "ADR-160-oauth-connection-authorization-and-reauthorization-lifecycle-boundary.md"
+            / "decisions/governance/ADR-160-oauth-connection-authorization-and-reauthorization-lifecycle-boundary.md"
         ).read_text()
         self.assertIn("## Status\n\nAccepted", source)
         self.assertIn("closes its context before recording", source)
@@ -584,7 +584,7 @@ class AcceptedAgentToolsAdrTests(unittest.TestCase):
             )
         )
         self.assertIn(
-            "Clarification on 2026-09-07", next(ADR_DIRECTORY.glob("ADR-160-*.md")).read_text()
+            "Clarification on 2026-09-07", next(ADR_DIRECTORY.rglob("ADR-160-*.md")).read_text()
         )
 
         for vector in json_section(160, "Frozen conformance vectors")["credential_response"]:
@@ -630,7 +630,7 @@ class AcceptedAgentToolsAdrTests(unittest.TestCase):
             },
             {"declare_agent_tool_remote_client"},
         )
-        text = " ".join(next(ADR_DIRECTORY.glob("ADR-159-*.md")).read_text().split())
+        text = " ".join(next(ADR_DIRECTORY.rglob("ADR-159-*.md")).read_text().split())
         self.assertIn("Publication creates no selection or", text)
         self.assertIn("OAuth selectors alone cannot establish registration eligibility", text)
 
@@ -657,7 +657,7 @@ class AcceptedAgentToolsAdrTests(unittest.TestCase):
             "positive signed-64-bit revision",
         ):
             self.assertIn(phrase, text)
-        adr = next(ADR_DIRECTORY.glob("ADR-159-*.md")).read_text()
+        adr = next(ADR_DIRECTORY.rglob("ADR-159-*.md")).read_text()
         self.assertIn("Amended in place on 2026-09-07", adr)
         self.assertIn("rather than its digest alone", " ".join(adr.split()))
 
@@ -695,7 +695,7 @@ class AcceptedAgentToolsAdrTests(unittest.TestCase):
             'H("connection.endpoint.v1", {"schema_version": 1, "endpoint": E})', companion(159)
         )
         self.assertIn("it cannot rewrite a granted endpoint", companion(159))
-        text = " ".join(next(ADR_DIRECTORY.glob("ADR-159-*.md")).read_text().split())
+        text = " ".join(next(ADR_DIRECTORY.rglob("ADR-159-*.md")).read_text().split())
         self.assertIn("canonicalization cannot silently retarget a granted source", text)
 
     def test_catalog_operation_facts_close_the_one_use_dispatch_prefix_without_replay_authority(
@@ -743,7 +743,7 @@ class AcceptedAgentToolsAdrTests(unittest.TestCase):
                 (ADR_DIRECTORY / "README.md").read_text() if phrase.endswith("custody") else text
             )
             self.assertIn(phrase, haystack)
-        adr = next(ADR_DIRECTORY.glob("ADR-159-*.md")).read_text()
+        adr = next(ADR_DIRECTORY.rglob("ADR-159-*.md")).read_text()
         self.assertIn("frozen event table omitted the durable prefix", adr)
         self.assertIn("Rejection proves no catalog was admitted", adr)
 
@@ -754,7 +754,7 @@ class AcceptedAgentToolsAdrTests(unittest.TestCase):
 
         method = RemoteConnectionContextV1.mark_dispatch_started
         self.assertIs(inspect.signature(method).return_annotation, int)
-        text = " ".join(next(ADR_DIRECTORY.glob("ADR-159-*.md")).read_text().split())
+        text = " ".join(next(ADR_DIRECTORY.rglob("ADR-159-*.md")).read_text().split())
         self.assertIn("Clarification on 2026-09-07", text)
         self.assertIn("positive signed-64-bit integer", companion(159))
         self.assertIn("time.monotonic_ns()", companion(159))
@@ -769,7 +769,7 @@ class AcceptedAgentToolsAdrTests(unittest.TestCase):
         )
         self.assertIs(field.default, MISSING)
         self.assertIs(field.default_factory, MISSING)
-        text = " ".join(next(ADR_DIRECTORY.glob("ADR-159-*.md")).read_text().split())
+        text = " ".join(next(ADR_DIRECTORY.rglob("ADR-159-*.md")).read_text().split())
         self.assertIn("Clarification on 2026-09-06", text)
         self.assertIn("cannot switch contracts, rewrite saved bindings", text)
         self.assertIn("canonical `catalog.observed` event sequence", text)
@@ -782,7 +782,7 @@ class AcceptedAgentToolsAdrTests(unittest.TestCase):
     def test_joint_acceptance_is_bounded_and_has_no_unfrozen_placeholders(self) -> None:
         for number in COMPANIONS:
             with self.subTest(adr=number):
-                text = next(ADR_DIRECTORY.glob(f"ADR-{number}-*.md")).read_text()
+                text = next(ADR_DIRECTORY.rglob(f"ADR-{number}-*.md")).read_text()
                 self.assertEqual(adr_status(text), "Accepted")
                 # ADR-159 is an amended Accepted decision. The register's 300-line
                 # guidance is for new ADRs; its review threshold is 400 lines.

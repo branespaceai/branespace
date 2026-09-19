@@ -482,7 +482,7 @@ class LocalHttpConnectionOnboardingArchitectureTests(unittest.TestCase):
             PROJECT_ROOT
             / "docs"
             / "adr"
-            / "ADR-074-connection-settings-and-secret-vault-boundary.md"
+            / "decisions/governance/ADR-074-connection-settings-and-secret-vault-boundary.md"
         )
         source = adr_path.read_text(encoding="utf-8")
         normalized_source = re.sub(r"\s+", " ", source)
@@ -622,7 +622,7 @@ class RuntimeConnectionSecretResolutionArchitectureTests(unittest.TestCase):
             PROJECT_ROOT
             / "docs"
             / "adr"
-            / "ADR-074-connection-settings-and-secret-vault-boundary.md"
+            / "decisions/governance/ADR-074-connection-settings-and-secret-vault-boundary.md"
         )
         source = adr_path.read_text(encoding="utf-8")
         normalized_source = re.sub(r"\s+", " ", source)

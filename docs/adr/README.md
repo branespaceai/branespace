@@ -86,6 +86,11 @@ choice, not its rollout.
 
 ## Document Placement
 
+Numbered decisions are grouped by subject under `decisions/`. Eight ADRs remain
+beside this register because the pinned [Web Shell integration v2 contract](../release/0.1.0rc1-web-shell-integration-v2.md)
+links to those exact paths. Directory placement changes neither decision identity
+nor authority; this register governs every location.
+
 | Document | Purpose | Authority |
 | --- | --- | --- |
 | ADR | Durable architecture choice and tradeoffs | According to ADR status |

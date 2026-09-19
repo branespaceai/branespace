@@ -127,7 +127,7 @@ LEGACY_ROW_PATTERN = re.compile(
 
 def adr_records() -> tuple[tuple[str, Path, str], ...]:
     records: list[tuple[str, Path, str]] = []
-    for path in sorted(ADR_DIRECTORY.glob("ADR-*.md")):
+    for path in sorted(ADR_DIRECTORY.rglob("ADR-*.md"), key=lambda path: path.name):
         filename_match = ADR_FILENAME_PATTERN.fullmatch(path.name)
         if filename_match is None:
             raise AssertionError(f"ADR filename is invalid: {path}")

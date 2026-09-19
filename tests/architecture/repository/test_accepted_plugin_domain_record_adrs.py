@@ -13,11 +13,11 @@ from tests.support.architecture.adr_corpus import (
 from tools.repository.repository_paths import REPOSITORY_ROOT
 
 ADR_FILES = {
-    "150": "ADR-150-plugin-authored-canonical-domain-record-brane-crud-boundary.md",
-    "151": "ADR-151-bounded-plugin-domain-record-semantic-and-spatial-projection-boundary.md",
-    "152": "ADR-152-inert-plugin-domain-record-presentation-boundary.md",
-    "154": "ADR-154-provider-neutral-remote-authoritative-domain-record-boundary.md",
-    "158": "ADR-158-plugin-local-canonical-domain-record-authority-boundary.md",
+    "150": "decisions/domain_records/ADR-150-plugin-authored-canonical-domain-record-brane-crud-boundary.md",
+    "151": "decisions/domain_records/ADR-151-bounded-plugin-domain-record-semantic-and-spatial-projection-boundary.md",
+    "152": "decisions/domain_records/ADR-152-inert-plugin-domain-record-presentation-boundary.md",
+    "154": "decisions/domain_records/ADR-154-provider-neutral-remote-authoritative-domain-record-boundary.md",
+    "158": "decisions/domain_records/ADR-158-plugin-local-canonical-domain-record-authority-boundary.md",
 }
 
 

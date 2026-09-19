@@ -106,19 +106,19 @@ class AcceptedConstructionOperatorAdrTests(unittest.TestCase):
             self.assertIn(required, normalized)
 
         reciprocal_checks = {
-            "ADR-034-first-local-capability-provider-invocation.md": (
+            "decisions/governance/ADR-034-first-local-capability-provider-invocation.md": (
                 "Amended by ADR-141 on 2026-08-25",
                 "construction.transform",
                 "dedicated host-sealed construction path",
                 "Generic invocation rejects it",
             ),
-            "ADR-040-local-http-command-authority-and-bounded-idempotency-registry.md": (
+            "decisions/surfaces/ADR-040-local-http-command-authority-and-bounded-idempotency-registry.md": (
                 "Amended by ADR-141 on 2026-08-25",
                 "construction.transform",
                 "generic HTTP invocation",
                 "No generic construction HTTP command",
             ),
-            "ADR-124-authorized-information-construction-flow-boundary.md": (
+            "decisions/construction/ADR-124-authorized-information-construction-flow-boundary.md": (
                 "Amended by ADR-141 on 2026-08-25",
                 "typed-only",
                 "construction.transform",
@@ -137,7 +137,7 @@ class AcceptedConstructionOperatorAdrTests(unittest.TestCase):
         normalized = " ".join(adr.split())
         adr_125 = (
             ADR_DIRECTORY
-            / "ADR-125-sequential-agent-response-construction-and-public-disclosure-boundary.md"
+            / "decisions/construction/ADR-125-sequential-agent-response-construction-and-public-disclosure-boundary.md"
         ).read_text(encoding="utf-8")
 
         for required in (

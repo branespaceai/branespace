@@ -20,9 +20,9 @@ from tools.repository.repository_paths import REPOSITORY_ROOT as PROJECT_ROOT
 
 
 def assert_adr125_acceptance(test: unittest.TestCase) -> None:
-    path = (
-        PROJECT_ROOT
-        / "docs/adr/ADR-125-sequential-agent-response-construction-and-public-disclosure-boundary.md"
+    path = PROJECT_ROOT / (
+        "docs/adr/decisions/construction/"
+        "ADR-125-sequential-agent-response-construction-and-public-disclosure-boundary.md"
     )
     companion_path = (
         PROJECT_ROOT
@@ -327,7 +327,8 @@ def assert_adr125_acceptance(test: unittest.TestCase) -> None:
                 test.assertIn(clause, reciprocal)
 
     adr_124 = (
-        PROJECT_ROOT / "docs/adr/ADR-124-authorized-information-construction-flow-boundary.md"
+        PROJECT_ROOT
+        / "docs/adr/decisions/construction/ADR-124-authorized-information-construction-flow-boundary.md"
     ).read_text(encoding="utf-8")
     test.assertNotIn("Amended by ADR-125", adr_124)
     register = (ADR_DIRECTORY / "README.md").read_text(encoding="utf-8")

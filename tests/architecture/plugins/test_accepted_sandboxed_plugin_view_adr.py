@@ -12,7 +12,10 @@ from tests.support.architecture.adr_corpus import (
     markdown_section,
 )
 
-ADR_FILE = ADR_DIRECTORY / "ADR-153-installed-plugin-sandboxed-view-application-boundary.md"
+ADR_FILE = (
+    ADR_DIRECTORY
+    / "decisions/surfaces/ADR-153-installed-plugin-sandboxed-view-application-boundary.md"
+)
 AMENDMENT_TARGETS = {"006", "064", "126", "149", "152"}
 
 

@@ -621,7 +621,10 @@ class PluginSourceCatalogTests(unittest.TestCase):
                 self.assertEqual(active_registry.providers_for(capability_name), ())
 
         governing_text = (
-            PROJECT_ROOT / "docs" / "adr" / "ADR-095-conversation-stage-ownership-boundary.md"
+            PROJECT_ROOT
+            / "docs"
+            / "adr"
+            / "decisions/conversations/ADR-095-conversation-stage-ownership-boundary.md"
         ).read_text(encoding="utf-8")
         normalized_governing_text = " ".join(governing_text.split())
         required_contract_terms = (

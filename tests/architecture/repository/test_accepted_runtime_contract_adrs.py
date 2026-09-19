@@ -18,9 +18,9 @@ from tools.repository.repository_paths import REPOSITORY_ROOT as PROJECT_ROOT
 
 class ProjectMetadataTests(unittest.TestCase):
     def test_accepted_memory_adr_closes_identity_and_amendment_gate(self) -> None:
-        path = (
-            PROJECT_ROOT
-            / "docs/adr/ADR-121-plugin-owned-memory-observation-recall-private-corpus-and-vector-space-boundary.md"
+        path = PROJECT_ROOT / (
+            "docs/adr/decisions/memory/"
+            "ADR-121-plugin-owned-memory-observation-recall-private-corpus-and-vector-space-boundary.md"
         )
         adr = path.read_text(encoding="utf-8")
         normalized_adr = " ".join(adr.split())
@@ -114,35 +114,35 @@ class ProjectMetadataTests(unittest.TestCase):
         self.assertIn("not shared, portable, or editable branespace truth", normalized_adr)
 
         reciprocal_identity_checks = {
-            "ADR-013-plugin-activation-orchestrates-plugin-owned-migrations.md": (
+            "decisions/extensions/ADR-013-plugin-activation-orchestrates-plugin-owned-migrations.md": (
                 "memory.provider_database.transaction.v1",
             ),
-            "ADR-040-local-http-command-authority-and-bounded-idempotency-registry.md": (
+            "decisions/surfaces/ADR-040-local-http-command-authority-and-bounded-idempotency-registry.md": (
                 "kernel.plugin_settings.replace",
                 "kernel.memory_revectorizations.start",
                 "kernel.memory_revectorizations.cancel",
             ),
-            "ADR-064-plugin-contract-vocabulary-boundary.md": (
+            "decisions/extensions/ADR-064-plugin-contract-vocabulary-boundary.md": (
                 "plugin.settings.capability_model_options.v1",
                 "plugin.settings.action.v1",
             ),
-            "ADR-071-model-inference-capability-and-provider-boundary.md": (
+            "decisions/models/ADR-071-model-inference-capability-and-provider-boundary.md": (
                 "model.embed.v1",
                 "model.provider_options.v1",
             ),
-            "ADR-074-connection-settings-and-secret-vault-boundary.md": (
+            "decisions/governance/ADR-074-connection-settings-and-secret-vault-boundary.md": (
                 "model target/options query",
                 "ProviderInvocationContext",
             ),
-            "ADR-079-provider-model-scoped-invocation-authority-boundary.md": (
+            "decisions/governance/ADR-079-provider-model-scoped-invocation-authority-boundary.md": (
                 "model.embed.authority_scope.v1",
                 "kernel.model.embedding.response_invalid",
             ),
-            "ADR-081-official-model-provider-runtime-boundary.md": (
+            "decisions/models/ADR-081-official-model-provider-runtime-boundary.md": (
                 "ai.branespace.provider.openai.embedding",
                 "ai.branespace.provider.ollama.embedding",
             ),
-            "ADR-116-distinct-bounded-agent-run-capability-and-durable-single-move-boundary.md": (
+            "decisions/agents/ADR-116-distinct-bounded-agent-run-capability-and-durable-single-move-boundary.md": (
                 "agent.run.single_move.memory_aware.v1",
                 "agent.run.memory_aware.runtime_requirement.v1",
                 "agent.run.memory_aware.authority_scope.v1",
@@ -157,9 +157,9 @@ class ProjectMetadataTests(unittest.TestCase):
     def test_accepted_computer_execution_adr_closes_identity_and_amendment_gate(
         self,
     ) -> None:
-        path = (
-            PROJECT_ROOT
-            / "docs/adr/ADR-122-plugin-owned-computer-execution-trusted-host-authority-and-resource-binding-boundary.md"
+        path = PROJECT_ROOT / (
+            "docs/adr/decisions/computer/"
+            "ADR-122-plugin-owned-computer-execution-trusted-host-authority-and-resource-binding-boundary.md"
         )
         adr = path.read_text(encoding="utf-8")
         normalized_adr = " ".join(adr.split())
@@ -424,11 +424,11 @@ recorded_at
         self.assertIn("dedicated, single-purpose provider supervisor process", companion)
 
         reciprocal_identity_checks = {
-            "ADR-034-first-local-capability-provider-invocation.md": (
+            "decisions/governance/ADR-034-first-local-capability-provider-invocation.md": (
                 "computer.execute",
                 "one-attempt execution",
             ),
-            "ADR-040-local-http-command-authority-and-bounded-idempotency-registry.md": (
+            "decisions/surfaces/ADR-040-local-http-command-authority-and-bounded-idempotency-registry.md": (
                 "computer.execute",
                 "Dedicated Computer Execution",
                 "Run-bound delegation",
@@ -446,7 +446,7 @@ recorded_at
 
         path = (
             ADR_DIRECTORY
-            / "ADR-123-dynamic-sequential-agent-run-memory-computer-and-run-delegation-boundary.md"
+            / "decisions/agents/ADR-123-dynamic-sequential-agent-run-memory-computer-and-run-delegation-boundary.md"
         )
         adr = path.read_text(encoding="utf-8")
         companion_relative_path = (
@@ -594,7 +594,10 @@ recorded_at
         )
         adr_117 = (
             ADR_DIRECTORY
-            / "ADR-117-versioned-capability-contract-package-and-declared-compatibility-reference-boundary.md"
+            / (
+                "decisions/extensions/"
+                "ADR-117-versioned-capability-contract-package-and-declared-compatibility-reference-boundary.md"
+            )
         ).read_text(encoding="utf-8")
         normalized_adr_117 = " ".join(adr_117.split())
         self.assertIn(
@@ -768,7 +771,8 @@ recorded_at
 
     def test_accepted_information_construction_flow_boundary_is_closed(self) -> None:
         path = (
-            PROJECT_ROOT / "docs/adr/ADR-124-authorized-information-construction-flow-boundary.md"
+            PROJECT_ROOT
+            / "docs/adr/decisions/construction/ADR-124-authorized-information-construction-flow-boundary.md"
         )
         adr = path.read_text(encoding="utf-8")
         normalized_adr = " ".join(adr.split())

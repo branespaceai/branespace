@@ -13,15 +13,16 @@ from tests.support.architecture.adr_corpus import (
 
 ADR_FILE = (
     ADR_DIRECTORY
-    / "ADR-155-query-scoped-whole-conversation-semantic-snapshot-and-cursor-pagination-boundary.md"
+    / "decisions/relevance/ADR-155-query-scoped-whole-conversation-semantic-snapshot-and-cursor-pagination-boundary.md"
 )
 AMENDMENT_TARGETS = {"004", "140", "151", "154"}
 RELEVANCE_ADR_FILES = {
     "156": ADR_DIRECTORY
-    / "ADR-156-authority-affine-relevance-providers-and-federated-retrieval-boundary.md",
+    / "decisions/relevance/ADR-156-authority-affine-relevance-providers-and-federated-retrieval-boundary.md",
     "157": ADR_DIRECTORY
-    / "ADR-157-multimodal-semantic-material-and-embedding-authority-boundary.md",
-    "161": ADR_DIRECTORY / "ADR-161-durable-relevance-projection-maintenance-authority-boundary.md",
+    / "decisions/relevance/ADR-157-multimodal-semantic-material-and-embedding-authority-boundary.md",
+    "161": ADR_DIRECTORY
+    / "decisions/relevance/ADR-161-durable-relevance-projection-maintenance-authority-boundary.md",
 }
 RELEVANCE_AMENDMENT_TARGETS = {
     "156": {"004", "064", "140", "151", "154", "155"},
@@ -250,9 +251,9 @@ class AcceptedRelevanceAdrTests(unittest.TestCase):
         self.assertNotIn("remote corpus mirror", decision)
 
     def test_facade_register_and_numbering_are_current(self) -> None:
-        facade = (ADR_DIRECTORY / "ADR-004-plugin-communication-is-kernel-mediated.md").read_text(
-            encoding="utf-8"
-        )
+        facade = (
+            ADR_DIRECTORY / "decisions/substrate/ADR-004-plugin-communication-is-kernel-mediated.md"
+        ).read_text(encoding="utf-8")
         register = (ADR_DIRECTORY / "README.md").read_text(encoding="utf-8")
         legacy = (ADR_DIRECTORY / "LEGACY-MAP.md").read_text(encoding="utf-8")
         spine = markdown_section(register, "Current Decision Spine")
