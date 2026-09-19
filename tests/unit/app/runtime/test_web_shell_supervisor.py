@@ -23,29 +23,32 @@ from branespace.app.runtime.web_shell.control import (
     receive_control_payload,
     send_control_payload,
 )
+from branespace.app.runtime.web_shell.core_child import (
+    _CORE_RUNTIME_ROLLOVER_EXIT_CODE,
+    WebShellCoreChildError,
+    _adopt_bound_loopback_listener,
+    _adopt_core_control_socket,
+    _core_child_main,
+    _listener_is_accepting,
+    _parse_core_child_args,
+    _require_supervision_pipe,
+    _start_core_control_server,
+)
+from branespace.app.runtime.web_shell.processes import (
+    _BoundedTail,
+    _child,
+)
 from branespace.app.runtime.web_shell.protocol import (
     TrustedWebShellLaunch,
     WebShellCoreReadyV2,
 )
 from branespace.app.runtime.web_shell.release_custody import MaterializedWebShell
 from branespace.app.runtime.web_shell.supervisor import (
-    _CORE_RUNTIME_ROLLOVER_EXIT_CODE,
     WEB_SHELL_CHILD_RESTART_LIMIT,
-    WebShellCoreChildError,
     WebShellLaunchError,
-    WebShellLaunchSpec,
     WebShellSession,
-    _adopt_bound_loopback_listener,
-    _adopt_core_control_socket,
-    _BoundedTail,
-    _child,
-    _core_child_main,
-    _listener_is_accepting,
-    _parse_core_child_args,
-    _require_supervision_pipe,
     _settle_child,
     _shutdown_children,
-    _start_core_control_server,
     start_web_shell,
 )
 from branespace.bootstrap.home.installed_runtime import (
@@ -54,6 +57,12 @@ from branespace.bootstrap.home.installed_runtime import (
     persist_installed_runtime_metadata,
 )
 from branespace.bootstrap.home.paths import ensure_home
+from tests.unit.app.runtime.web_shell_supervisor_fixtures import (
+    _FakeControlListener,
+    _FakeListener,
+    _sleeping_child,
+    _spec,
+)
 
 SHELL_ORIGIN = "http://127.0.0.1:49152"
 CORE_ORIGIN = "http://127.0.0.1:49153"
@@ -103,29 +112,29 @@ class WebShellSupervisorTests(unittest.TestCase):
 
         with (
             patch(
-                "branespace.app.runtime.web_shell.supervisor._parse_core_child_args",
+                "branespace.app.runtime.web_shell.core_child._parse_core_child_args",
                 return_value=args,
             ),
             patch(
-                "branespace.app.runtime.web_shell.supervisor._adopt_bound_loopback_listener",
+                "branespace.app.runtime.web_shell.core_child._adopt_bound_loopback_listener",
                 return_value=listener,
             ),
             patch(
-                "branespace.app.runtime.web_shell.supervisor._adopt_core_control_socket",
+                "branespace.app.runtime.web_shell.core_child._adopt_core_control_socket",
                 return_value=control,
             ),
-            patch("branespace.app.runtime.web_shell.supervisor._require_supervision_pipe"),
-            patch("branespace.app.runtime.web_shell.supervisor.start_parent_death_watcher"),
+            patch("branespace.app.runtime.web_shell.core_child._require_supervision_pipe"),
+            patch("branespace.app.runtime.web_shell.core_child.start_parent_death_watcher"),
             patch(
-                "branespace.app.runtime.web_shell.supervisor.create_server_app",
+                "branespace.app.runtime.web_shell.core_child.create_server_app",
                 side_effect=create_app,
             ),
             patch(
-                "branespace.app.runtime.web_shell.supervisor._start_core_control_server",
+                "branespace.app.runtime.web_shell.core_child._start_core_control_server",
                 return_value=control_thread,
             ),
             patch(
-                "branespace.app.runtime.web_shell.supervisor._serve_core_child",
+                "branespace.app.runtime.web_shell.core_child._serve_core_child",
                 side_effect=serve_core,
             ),
         ):
@@ -171,29 +180,29 @@ class WebShellSupervisorTests(unittest.TestCase):
 
         with (
             patch(
-                "branespace.app.runtime.web_shell.supervisor._parse_core_child_args",
+                "branespace.app.runtime.web_shell.core_child._parse_core_child_args",
                 return_value=args,
             ),
             patch(
-                "branespace.app.runtime.web_shell.supervisor._adopt_bound_loopback_listener",
+                "branespace.app.runtime.web_shell.core_child._adopt_bound_loopback_listener",
                 return_value=listener,
             ),
             patch(
-                "branespace.app.runtime.web_shell.supervisor._adopt_core_control_socket",
+                "branespace.app.runtime.web_shell.core_child._adopt_core_control_socket",
                 return_value=control,
             ),
-            patch("branespace.app.runtime.web_shell.supervisor._require_supervision_pipe"),
-            patch("branespace.app.runtime.web_shell.supervisor.start_parent_death_watcher"),
+            patch("branespace.app.runtime.web_shell.core_child._require_supervision_pipe"),
+            patch("branespace.app.runtime.web_shell.core_child.start_parent_death_watcher"),
             patch(
-                "branespace.app.runtime.web_shell.supervisor.create_server_app",
+                "branespace.app.runtime.web_shell.core_child.create_server_app",
                 side_effect=create_app,
             ),
             patch(
-                "branespace.app.runtime.web_shell.supervisor._start_core_control_server",
+                "branespace.app.runtime.web_shell.core_child._start_core_control_server",
                 return_value=control_thread,
             ),
             patch(
-                "branespace.app.runtime.web_shell.supervisor._serve_core_child",
+                "branespace.app.runtime.web_shell.core_child._serve_core_child",
                 side_effect=serve_core,
             ),
         ):
@@ -953,59 +962,6 @@ class WebShellSupervisorTests(unittest.TestCase):
         process.stderr.close()
         self.assertLessEqual(len(tail.private_tail()), 32)
         self.assertTrue(tail.private_tail().rstrip().endswith(b"TAIL"))
-
-
-def _sleeping_child(role: str):
-    process = subprocess.Popen(
-        [sys.executable, "-I", "-B", "-c", "import time; time.sleep(60)"],
-        start_new_session=True,
-        stdin=subprocess.DEVNULL,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-    )
-    read_descriptor, write_descriptor = os.pipe()
-    os.close(read_descriptor)
-    return _child(role, process, write_descriptor)
-
-
-def _spec(root: Path) -> WebShellLaunchSpec:
-    path = root / "fixture"
-    path.write_bytes(b"fixture")
-    return WebShellLaunchSpec(
-        compatibility_record_path=path,
-        expected_compatibility_record_sha256="sha256:" + "1" * 64,
-        compatibility_lock_path=path,
-        shell_archive_path=path,
-        core_wheel_path=path,
-        integration_contract_path=path,
-        app_home=root / "home",
-    )
-
-
-class _FakeListener:
-    def __init__(self, port: int) -> None:
-        self.port = port
-        self.closed = False
-
-    def getsockname(self) -> tuple[str, int]:
-        return ("127.0.0.1", self.port)
-
-    def close(self) -> None:
-        self.closed = True
-
-
-class _RejectingControlSocket:
-    def accept(self):
-        raise OSError("closed")
-
-
-class _FakeControlListener:
-    def __init__(self) -> None:
-        self.socket = _RejectingControlSocket()
-        self.closed = False
-
-    def close(self) -> None:
-        self.closed = True
 
 
 if __name__ == "__main__":

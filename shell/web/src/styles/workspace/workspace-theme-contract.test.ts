@@ -1,7 +1,6 @@
-import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
-
 import { describe, expect, test } from "vitest";
+
+import { readCssSource as css } from "../foundation/cssSource.test.fixture";
 
 const WORKSPACE = css("workspace/workspace.css");
 const PRODUCT_SURFACE = css("chrome/product-surface.css");
@@ -135,10 +134,6 @@ describe("Workspace theme contract", () => {
     expect(WORKSPACE).not.toMatch(/#(?:ffd9d9|9b2938|7fe3e5|67cda4)\b/i);
   });
 });
-
-function css(name: string): string {
-  return readFileSync(resolve(process.cwd(), `src/styles/${name}`), "utf8");
-}
 
 function ruleBody(source: string, selector: string): string {
   const start = source.indexOf(`${selector} {`);

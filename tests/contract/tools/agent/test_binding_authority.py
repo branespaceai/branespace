@@ -43,7 +43,7 @@ from branespace.kernel.domain.tools.agent.values.json_values import tool_value_d
 from branespace.kernel.domain.tools.agent.values.primitives import AgentToolContractValidationError
 from branespace.kernel.domain.tools.remote.catalog import MCP_CATALOG_READ_CONTRACT_DIGEST
 from branespace.kernel.domain.tools.remote.invocation import MCP_TOOL_INVOKE_CONTRACT_DIGEST
-from tests.contract.agents.runs.test_sequential_agent_capability_contract_package import (
+from tests.contract.agents.runs.contract_digest_fixture import (
     _independent_digest_vector,
 )
 from tools.repository.repository_paths import REPOSITORY_ROOT

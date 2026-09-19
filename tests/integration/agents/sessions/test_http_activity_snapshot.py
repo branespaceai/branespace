@@ -18,7 +18,7 @@ from branespace.surfaces.http.features.agents.agent_sessions.routes import _sess
 from branespace.surfaces.http.features.agents.agent_sessions.schemas import (
     AgentSessionActivityResponse,
 )
-from tests.integration.agents.sessions.test_http_agent_sessions import (
+from tests.integration.agents.sessions.http_session_fixtures import (
     AUTHORIZATION,
     PATH,
     route_app,

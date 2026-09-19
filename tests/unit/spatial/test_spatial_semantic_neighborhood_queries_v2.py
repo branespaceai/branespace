@@ -476,17 +476,26 @@ class _Service(subject.SpatialSemanticNeighborhoodV2Service):
             corpus_revision_reader=corpus_revision_reader,  # type: ignore[arg-type]
         )
 
-    def _select_provider(self, command_origin: str) -> subject._ProviderSelection:
+        self._provider = _Provider(self.selection, self.requests, self._clock)
+
+
+class _Provider(subject.SpatialMessageRankProvider):
+    def __init__(self, selection, requests, clock) -> None:
+        self.selection = selection
+        self.requests = requests
+        self._clock = clock
+
+    def select(self, command_origin: str) -> subject._ProviderSelection:
         del command_origin
         return self.selection
 
-    def _provider_runtime_route_is_current(
+    def is_current(
         self,
         selection: subject._ProviderSelection,
     ) -> bool:
         return selection is self.selection
 
-    def _invoke(
+    def invoke(
         self,
         *,
         selection: subject._ProviderSelection,

@@ -41,11 +41,7 @@ from branespace.kernel.domain.agents.sessions.session_run_limits import (
 )
 from branespace.kernel.domain.agents.sessions.session_turns import AgentSessionTurnValidationError
 from branespace.surfaces.http.application.asgi import create_asgi_app
-from tests.integration.agents.sessions.test_agent_sessions import (
-    TEST_COMPUTER_SELECTION_ID,
-    configured_service,
-)
-from tests.integration.agents.sessions.test_http_agent_sessions import (
+from tests.integration.agents.sessions.http_session_fixtures import (
     AUTHORIZATION,
     PATH,
     route_services,
@@ -54,6 +50,10 @@ from tests.integration.agents.sessions.test_http_sequential_presenter_preflight 
     CURRENT_PRESENTER_SESSION_ID,
     REQUEST_PRESENTER_SESSION_ID,
     SHELL_ORIGIN,
+)
+from tests.support.agents.runs.session_service import (
+    TEST_COMPUTER_SELECTION_ID,
+    configured_service,
 )
 
 DEFAULTS = {

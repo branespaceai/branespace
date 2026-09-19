@@ -3,21 +3,16 @@ from __future__ import annotations
 import base64
 import hashlib
 import unittest
-from collections.abc import Callable, Iterable
 from copy import deepcopy
 from dataclasses import replace
-from typing import Any
 
-from branespace.app.runtime.plugins.sources import discover_source_plugins
 from branespace.kernel.domain.capabilities.contract_instances import (
     validate_capability_contract_instance,
 )
 from branespace.kernel.domain.capabilities.contract_primitives import (
     CapabilityContractInstanceBudgetExceeded,
-    CapabilityContractInstanceValidationError,
 )
 from branespace.kernel.domain.models.model_inference import (
-    ModelInferenceContractValidationError,
     validate_model_infer_request_payload,
     validate_model_infer_response_payload,
 )
@@ -27,8 +22,9 @@ from branespace.kernel.domain.models.model_inference_contextual import (
     validate_contextual_model_infer_request_payload,
 )
 from branespace.kernel.services.capabilities.catalog import CapabilityCatalog
-from branespace.kernel.services.extensions.plugins.capability_contract_catalog import (
-    DeclaredCapabilityContractCatalog,
+from tests.contract.models.inference.model_inference_contract_fixture import (
+    CORE_MODELS_PLUGIN_ID,
+    _ModelInferenceContractCase,
 )
 from tests.support.models.inference_contract_vectors import (
     FIXED_UNPADDED_WHITESPACE_CODE_POINTS,
@@ -47,9 +43,6 @@ from tests.support.models.inference_contract_vectors import (
     _root_json_type_matrix,
     _text_block,
 )
-from tests.support.plugins.catalog import PLUGIN_SOURCE_ROOTS
-
-CORE_MODELS_PLUGIN_ID = "ai.branespace.core.models"
 
 MODEL_CONTRACT_DIGEST = "sha256:1ca2594b0557448aaaf948b2eda8f6a0c1e38de6715c4a36d4fbb58cf9118391"
 
@@ -64,24 +57,7 @@ MODEL_RESPONSE_SCHEMA_DIGEST = (
 )
 
 
-class ModelInferenceCapabilityContractPackageTests(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls) -> None:
-        cls.discovery = discover_source_plugins(PLUGIN_SOURCE_ROOTS)
-        cls.catalog = DeclaredCapabilityContractCatalog.from_source_records(cls.discovery.records)
-        cls.package = next(
-            package
-            for package in cls.catalog.packages()
-            if package.declared_steward_plugin_id == CORE_MODELS_PLUGIN_ID
-            and package.contract_id == "model.infer.v1"
-        )
-        cls.contextual_package = next(
-            package
-            for package in cls.catalog.packages()
-            if package.declared_steward_plugin_id == CORE_MODELS_PLUGIN_ID
-            and package.contract_id == "model.infer.contextual.v1"
-        )
-
+class ModelInferenceCapabilityContractPackageTests(_ModelInferenceContractCase):
     def test_contextual_package_is_additive_and_both_provider_fixtures_reference_it(
         self,
     ) -> None:
@@ -189,227 +165,6 @@ class ModelInferenceCapabilityContractPackageTests(unittest.TestCase):
         self.assertEqual(core_models.entrypoints, {})
         self.assertEqual(core_models.capabilities.provides, ())
         self.assertEqual(capability_catalog.providers_for("model.infer"), ())
-
-    def test_request_root_and_top_level_field_mutation_matrix(self) -> None:
-        full = _request_payload(full=True)
-        cases = [
-            *_root_json_type_matrix(name="request", accepted_object=full),
-            *_json_type_matrix(
-                name="request.schema_version",
-                base=full,
-                path=("schema_version",),
-                accepted_type="integer",
-                accepted_value=1,
-            ),
-            *_json_type_matrix(
-                name="request.input",
-                base=full,
-                path=("input",),
-                accepted_type="array",
-                accepted_value=[_text_block()],
-            ),
-            *_json_type_matrix(
-                name="request.generation",
-                base=full,
-                path=("generation",),
-                accepted_type="object",
-                accepted_value={},
-            ),
-            *_json_type_matrix(
-                name="request.model",
-                base=full,
-                path=("model",),
-                accepted_type="object",
-                accepted_value={},
-            ),
-            *_json_type_matrix(
-                name="request.metadata",
-                base=full,
-                path=("metadata",),
-                accepted_type="object",
-                accepted_value={},
-            ),
-            DifferentialCase("request.minimal", _request_payload(), True),
-            DifferentialCase("request.full", full, True),
-            DifferentialCase(
-                "request.missing.schema_version",
-                _remove_path(full, ("schema_version",)),
-                False,
-            ),
-            DifferentialCase("request.missing.input", _remove_path(full, ("input",)), False),
-            DifferentialCase(
-                "request.missing.generation",
-                _remove_path(full, ("generation",)),
-                True,
-            ),
-            DifferentialCase("request.missing.model", _remove_path(full, ("model",)), True),
-            DifferentialCase(
-                "request.missing.metadata",
-                _remove_path(full, ("metadata",)),
-                True,
-            ),
-            DifferentialCase(
-                "request.extra",
-                {**full, "extra": None},
-                False,
-            ),
-            DifferentialCase(
-                "request.schema_version.wrong_integer",
-                _replace_path(full, ("schema_version",), 2),
-                False,
-            ),
-        ]
-
-        self._assert_differential_cases(
-            schema=self.package.request_schema,
-            validator=validate_model_infer_request_payload,
-            cases=cases,
-        )
-
-    def test_request_block_shape_type_and_cardinality_mutation_matrix(self) -> None:
-        base = _request_payload()
-        cases = [
-            *_json_type_matrix(
-                name="request.input.block",
-                base=base,
-                path=("input", 0),
-                accepted_type="object",
-                accepted_value=_text_block(),
-            ),
-            *_json_type_matrix(
-                name="request.input.block.type",
-                base=base,
-                path=("input", 0, "type"),
-                accepted_type="string",
-                accepted_value="text",
-            ),
-            *_json_type_matrix(
-                name="request.input.block.text",
-                base=base,
-                path=("input", 0, "text"),
-                accepted_type="string",
-                accepted_value="hello",
-            ),
-            DifferentialCase("request.input.cardinality=0", {**base, "input": []}, False),
-            DifferentialCase(
-                "request.input.cardinality=1",
-                {**base, "input": [_text_block("one")]},
-                True,
-            ),
-            DifferentialCase(
-                "request.input.cardinality=2",
-                {**base, "input": [_text_block("one"), _text_block("two")]},
-                True,
-            ),
-            DifferentialCase(
-                "request.input.cardinality=17",
-                {**base, "input": [_text_block(str(index)) for index in range(17)]},
-                True,
-            ),
-            DifferentialCase(
-                "request.input.block.missing.type",
-                _remove_path(base, ("input", 0, "type")),
-                False,
-            ),
-            DifferentialCase(
-                "request.input.block.missing.text",
-                _remove_path(base, ("input", 0, "text")),
-                False,
-            ),
-            DifferentialCase(
-                "request.input.block.extra",
-                _replace_path(base, ("input", 0), {**_text_block(), "extra": None}),
-                False,
-            ),
-            DifferentialCase(
-                "request.input.block.type.empty",
-                _replace_path(base, ("input", 0, "type"), ""),
-                False,
-            ),
-            DifferentialCase(
-                "request.input.block.type.wrong",
-                _replace_path(base, ("input", 0, "type"), "image"),
-                False,
-            ),
-            DifferentialCase(
-                "request.input.block.type.case_changed",
-                _replace_path(base, ("input", 0, "type"), "Text"),
-                False,
-            ),
-            DifferentialCase(
-                "request.input.block.text.empty",
-                _replace_path(base, ("input", 0, "text"), ""),
-                False,
-            ),
-        ]
-
-        self._assert_differential_cases(
-            schema=self.package.request_schema,
-            validator=validate_model_infer_request_payload,
-            cases=cases,
-        )
-
-    def test_request_generation_model_and_metadata_mutation_matrix(self) -> None:
-        base = _request_payload(full=True)
-        cases = [
-            *_json_type_matrix(
-                name="request.generation.max_output_tokens",
-                base=base,
-                path=("generation", "max_output_tokens"),
-                accepted_type="integer",
-                accepted_value=1,
-            ),
-            *_json_type_matrix(
-                name="request.model.requested_model_id",
-                base=base,
-                path=("model", "requested_model_id"),
-                accepted_type="string",
-                accepted_value="model.one",
-            ),
-            DifferentialCase(
-                "request.generation.empty",
-                _replace_path(base, ("generation",), {}),
-                True,
-            ),
-            DifferentialCase(
-                "request.generation.extra",
-                _replace_path(
-                    base,
-                    ("generation",),
-                    {"max_output_tokens": 64, "temperature": 0},
-                ),
-                False,
-            ),
-            DifferentialCase(
-                "request.model.empty",
-                _replace_path(base, ("model",), {}),
-                True,
-            ),
-            DifferentialCase(
-                "request.model.extra",
-                _replace_path(
-                    base,
-                    ("model",),
-                    {
-                        "requested_model_id": "model.one",
-                        "provider_id": "provider.one",
-                    },
-                ),
-                False,
-            ),
-            DifferentialCase("request.metadata.empty", base, True),
-            DifferentialCase(
-                "request.metadata.extra",
-                _replace_path(base, ("metadata",), {"correlation_id": "one"}),
-                False,
-            ),
-        ]
-
-        self._assert_differential_cases(
-            schema=self.package.request_schema,
-            validator=validate_model_infer_request_payload,
-            cases=cases,
-        )
 
     def test_response_root_and_top_level_field_mutation_matrix(self) -> None:
         full = _response_payload(full=True)
@@ -961,55 +716,6 @@ class ModelInferenceCapabilityContractPackageTests(unittest.TestCase):
                         payload,
                         budget=one_below_budget,
                     )
-
-    def _assert_differential_cases(
-        self,
-        *,
-        schema: Any,
-        validator: Callable[[Any], Any],
-        cases: Iterable[DifferentialCase],
-    ) -> None:
-        for case in cases:
-            with self.subTest(case=case.name):
-                model_accepted = self._model_validator_accepts(validator, case.payload)
-                package_accepted = self._package_schema_accepts(schema, case.payload)
-                self.assertEqual(
-                    model_accepted,
-                    case.accepted,
-                    f"{case.name}: model validator acceptance differed from expectation",
-                )
-                self.assertEqual(
-                    package_accepted,
-                    case.accepted,
-                    f"{case.name}: package schema acceptance differed from expectation",
-                )
-                self.assertEqual(
-                    package_accepted,
-                    model_accepted,
-                    f"{case.name}: package schema and model validator diverged",
-                )
-
-    def _model_validator_accepts(
-        self,
-        validator: Callable[[Any], Any],
-        payload: Any,
-    ) -> bool:
-        try:
-            validator(deepcopy(payload))
-        except ModelInferenceContractValidationError:
-            return False
-        return True
-
-    def _package_schema_accepts(self, schema: Any, payload: Any) -> bool:
-        try:
-            validate_capability_contract_instance(
-                schema,
-                deepcopy(payload),
-                budget=GENEROUS_VALIDATION_BUDGET,
-            )
-        except CapabilityContractInstanceValidationError:
-            return False
-        return True
 
 
 if __name__ == "__main__":

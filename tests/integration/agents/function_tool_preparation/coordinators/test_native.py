@@ -43,7 +43,7 @@ from tests.integration.agents.function_tool_preparation.submissions import (
     test_submission as submission,
 )
 from tests.integration.agents.runs.sequential.computer import (
-    test_web_operation_approval as computer_proof,
+    web_operation_fixtures as computer_proof,
 )
 
 HANDLER = """

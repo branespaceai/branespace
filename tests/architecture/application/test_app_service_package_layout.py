@@ -71,6 +71,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 "availability.py",
             },
             Path("app/services/agents/sequential_presets"): {
+                "command_values.py",
                 "availability.py",
                 "function_tool_authority.py",
                 "function_tool_choices.py",
@@ -84,6 +85,8 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 "availability.py",
             },
             Path("app/services/onboarding"): {
+                "command_errors.py",
+                "managed_profiles.py",
                 "agent_tool_selection.py",
                 "provider_catalog.py",
                 "runtime_reconciliation.py",
@@ -97,6 +100,8 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 "service.py",
             },
             Path("app/services/models/inference"): {
+                "_invocation_event_inspection.py",
+                "_local_invocation_values.py",
                 "authority_commands.py",
                 "binding_inspection.py",
                 "bindings.py",
@@ -118,6 +123,9 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 "foreground.py",
             },
             Path("app/services/relevance/spatial_neighborhoods"): {
+                "page_projection_v2.py",
+                "provider_v2.py",
+                "provider_invocation.py",
                 "dtos_v2.py",
                 "foreground.py",
                 "pagination.py",
@@ -134,6 +142,9 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 "authority_ceremony.py",
                 "catalog.py",
                 "external_authority.py",
+                "external_authority_admission.py",
+                "external_authority_responses.py",
+                "external_authority_values.py",
                 "semantic_authorities.py",
                 "semantic_snapshots.py",
             },
@@ -141,6 +152,9 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 "mcp_bearer_response.py",
             },
             Path("app/services/relevance/record_neighborhoods"): {
+                "page_projection_v2.py",
+                "provider_v2.py",
+                "query_inputs.py",
                 "dtos_v2.py",
                 "queries_v2.py",
             },
@@ -181,6 +195,9 @@ class ArchitectureBoundaryTests(unittest.TestCase):
 
         grouped_service_modules = {
             "relevance/spatial_neighborhoods": {
+                "page_projection_v2.py",
+                "provider_v2.py",
+                "provider_invocation.py",
                 "dtos.py",
                 "dtos_v2.py",
                 "foreground.py",
@@ -189,6 +206,9 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 "queries_v2.py",
             },
             "relevance/record_neighborhoods": {
+                "page_projection_v2.py",
+                "provider_v2.py",
+                "query_inputs.py",
                 "dtos.py",
                 "dtos_v2.py",
                 "queries.py",
@@ -198,6 +218,8 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 "computer_challenge_preparation_handoff.py",
                 "computer_mount_state.py",
                 "computer_mounts.py",
+                "computer_preparation_values.py",
+                "computer_resource_identity.py",
                 "computer_stop_evidence.py",
             },
             "extensions/runtime/facets": {
@@ -421,6 +443,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 "worker_protocol.py",
             },
             "relevance/query": {
+                "preparation_values.py",
                 "authorization.py",
                 "coordinator.py",
                 "federation.py",
@@ -640,6 +663,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             },
             Path("revectorizations/operator"): {
                 "__init__.py",
+                "_start_values.py",
                 "cancel.py",
                 "cancel_dtos.py",
                 "dtos.py",

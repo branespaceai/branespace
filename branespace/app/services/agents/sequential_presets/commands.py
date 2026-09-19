@@ -4,6 +4,17 @@ from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 
+from branespace.app.services.agents.sequential_presets.command_values import (
+    SequentialAgentRunCompositionPresetCommandConflict,
+    SequentialAgentRunCompositionPresetCommandError,
+    SequentialAgentRunCompositionPresetCommandOutcomeUnknown,
+    SequentialAgentRunCompositionPresetCommandUnavailable,
+    _document,
+    _document_v3,
+    _document_v4,
+    _document_v5,
+    _timestamp,
+)
 from branespace.bootstrap.home.paths import resolve_home
 from branespace.data_layer.sqlite.agents.conversation_turns.store import (
     SQLiteAgentSessionTurnStore,
@@ -21,12 +32,7 @@ from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfW
 from branespace.kernel.domain.agents.presets.composition_presets import new_preset_id
 from branespace.kernel.domain.agents.presets.sequential_composition_presets import (
     SequentialAgentRunCompositionPresetAnyDocument,
-    SequentialAgentRunCompositionPresetDocument,
-    SequentialAgentRunCompositionPresetDocumentV3,
-    SequentialAgentRunCompositionPresetDocumentV4,
-    SequentialAgentRunCompositionPresetDocumentV5,
     SequentialAgentRunCompositionPresetValidationError,
-    SequentialAgentRunMemoryMode,
 )
 from branespace.kernel.domain.computer.resources.resource_selections import (
     ComputerSelectionId,
@@ -84,28 +90,6 @@ SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_COMMAND_POLICY = CommandPolicy(
         )
     )
 )
-
-
-class SequentialAgentRunCompositionPresetCommandError(RuntimeError):
-    pass
-
-
-class SequentialAgentRunCompositionPresetCommandConflict(
-    SequentialAgentRunCompositionPresetCommandError
-):
-    pass
-
-
-class SequentialAgentRunCompositionPresetCommandUnavailable(
-    SequentialAgentRunCompositionPresetCommandError
-):
-    pass
-
-
-class SequentialAgentRunCompositionPresetCommandOutcomeUnknown(
-    SequentialAgentRunCompositionPresetCommandUnavailable
-):
-    pass
 
 
 def _utc_now() -> datetime:
@@ -967,42 +951,6 @@ def _mutation_result(result) -> SequentialAgentRunCompositionPresetMutationResul
     )
 
 
-def _document(**values: object) -> SequentialAgentRunCompositionPresetDocument:
-    try:
-        normalized = dict(values)
-        normalized["memory_mode"] = SequentialAgentRunMemoryMode(values["memory_mode"])
-        return SequentialAgentRunCompositionPresetDocument(**normalized)
-    except (SequentialAgentRunCompositionPresetValidationError, ValueError) as exc:
-        raise SequentialAgentRunCompositionPresetCommandError(str(exc)) from exc
-
-
-def _document_v3(**values: object) -> SequentialAgentRunCompositionPresetDocumentV3:
-    try:
-        normalized = dict(values)
-        normalized["memory_mode"] = SequentialAgentRunMemoryMode(values["memory_mode"])
-        return SequentialAgentRunCompositionPresetDocumentV3(**normalized)
-    except (SequentialAgentRunCompositionPresetValidationError, ValueError) as exc:
-        raise SequentialAgentRunCompositionPresetCommandError(str(exc)) from exc
-
-
-def _document_v4(**values: object) -> SequentialAgentRunCompositionPresetDocumentV4:
-    try:
-        normalized = dict(values)
-        normalized["memory_mode"] = SequentialAgentRunMemoryMode(values["memory_mode"])
-        return SequentialAgentRunCompositionPresetDocumentV4(**normalized)
-    except (SequentialAgentRunCompositionPresetValidationError, ValueError) as exc:
-        raise SequentialAgentRunCompositionPresetCommandError(str(exc)) from exc
-
-
-def _document_v5(**values: object) -> SequentialAgentRunCompositionPresetDocumentV5:
-    try:
-        normalized = dict(values)
-        normalized["memory_mode"] = SequentialAgentRunMemoryMode(values["memory_mode"])
-        return SequentialAgentRunCompositionPresetDocumentV5(**normalized)
-    except (SequentialAgentRunCompositionPresetValidationError, ValueError) as exc:
-        raise SequentialAgentRunCompositionPresetCommandError(str(exc)) from exc
-
-
 def _require_command(
     command_name: str,
     command_origin: str | None,
@@ -1043,12 +991,3 @@ class _composition:
 
     def __exit__(self, *_args: object) -> None:
         self._connection.close()
-
-
-def _timestamp(clock: Callable[[], datetime]) -> str:
-    value = clock()
-    if not isinstance(value, datetime) or value.tzinfo is None:
-        raise SequentialAgentRunCompositionPresetCommandError(
-            "clock must return an aware datetime."
-        )
-    return value.astimezone(UTC).isoformat(timespec="milliseconds").replace("+00:00", "Z")

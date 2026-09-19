@@ -1,0 +1,218 @@
+.registry-manager {
+  display: grid;
+  gap: 1rem;
+  padding: 1.1rem;
+  border: 1px solid var(--shell-border);
+  border-radius: 1rem;
+  background: color-mix(in srgb, var(--shell-panel) 88%, transparent);
+}
+
+.registry-manager--onboarding {
+  margin: 1rem 0;
+}
+
+.registry-manager__heading,
+.registry-source-card > header,
+.registry-catalog article > header,
+.registry-catalog__summary {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 1rem;
+}
+
+.registry-manager__heading h3,
+.registry-manager__heading p,
+.registry-proof h4,
+.registry-proof h5,
+.registry-source-card h4,
+.registry-catalog h4,
+.registry-catalog p {
+  margin: 0;
+}
+
+.registry-choice {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr));
+  gap: 0.75rem;
+  padding: 0;
+  border: 0;
+}
+
+.registry-choice legend {
+  margin-bottom: 0.65rem;
+  font-weight: 650;
+}
+
+.registry-choice > label {
+  display: flex;
+  gap: 0.7rem;
+  padding: 0.8rem;
+  border: 1px solid var(--shell-border);
+  border-radius: 0.75rem;
+  cursor: pointer;
+}
+
+.registry-choice label > span,
+.registry-custom-fields label,
+.registry-catalog-search label {
+  display: grid;
+  gap: 0.35rem;
+  min-width: 0;
+}
+
+.registry-choice code,
+.registry-source-card code,
+.registry-proof code,
+.registry-catalog code {
+  overflow-wrap: anywhere;
+}
+
+.registry-custom-fields {
+  display: grid;
+  gap: 0.7rem;
+}
+
+.registry-custom-fields input[type="url"],
+.registry-catalog-search input {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 0.65rem 0.75rem;
+  color: var(--shell-text);
+  border: 1px solid var(--shell-border);
+  border-radius: 0.65rem;
+  background: var(--shell-panel);
+}
+
+.registry-checkbox {
+  display: flex !important;
+  align-items: center;
+}
+
+.registry-manager__actions,
+.registry-source-card__actions,
+.registry-source-edit__actions,
+.registry-catalog-search {
+  display: flex;
+  align-items: end;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+}
+
+.registry-source-edit {
+  display: grid;
+  grid-template-columns: minmax(12rem, 1fr) minmax(6rem, 0.3fr);
+  gap: 0.7rem;
+  padding: 0.75rem;
+  border: 1px solid var(--shell-border);
+  border-radius: 0.7rem;
+  background: var(--shell-panel-subtle);
+}
+
+.registry-source-edit label {
+  display: grid;
+  gap: 0.35rem;
+}
+
+.registry-source-edit input {
+  width: 100%;
+  padding: 0.55rem 0.65rem;
+  color: var(--shell-text);
+  border: 1px solid var(--shell-border);
+  border-radius: 0.55rem;
+  background: var(--shell-panel);
+}
+
+.registry-source-edit__actions {
+  grid-column: 1 / -1;
+}
+
+.registry-proof,
+.registry-source-card,
+.registry-catalog article {
+  display: grid;
+  gap: 0.75rem;
+  padding: 0.9rem;
+  border: 1px solid var(--shell-border);
+  border-radius: 0.8rem;
+  background: var(--shell-panel);
+}
+
+.registry-proof dl,
+.registry-source-card dl,
+.registry-catalog dl {
+  display: grid;
+  gap: 0.5rem;
+  margin: 0;
+}
+
+.registry-proof dl > div,
+.registry-source-card dl > div,
+.registry-catalog dl > div {
+  display: grid;
+  grid-template-columns: minmax(7rem, 0.35fr) minmax(0, 1fr);
+  gap: 0.65rem;
+}
+
+.registry-proof dt,
+.registry-source-card dt,
+.registry-catalog dt {
+  color: var(--shell-muted);
+}
+
+.registry-proof dd,
+.registry-source-card dd,
+.registry-catalog dd {
+  min-width: 0;
+  margin: 0;
+}
+
+.registry-keys {
+  display: grid;
+  gap: 0.55rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.registry-keys li {
+  display: grid;
+  gap: 0.2rem;
+}
+
+.registry-source-list,
+.registry-catalog__grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 17rem), 1fr));
+  gap: 0.65rem;
+}
+
+.registry-state {
+  padding: 0.25rem 0.5rem;
+  color: var(--shell-muted);
+  border: 1px solid var(--shell-border);
+  border-radius: 999px;
+  font-size: 0.78rem;
+}
+
+.registry-state.is-enabled {
+  color: var(--shell-pass);
+}
+
+.registry-catalog-search label {
+  flex: 1 1 16rem;
+}
+
+.registry-catalog {
+  display: grid;
+  gap: 0.8rem;
+}
+
+.registry-catalog__summary {
+  color: var(--shell-muted);
+}
+
+.registry-categories {
+  color: var(--shell-muted);
+  font-size: 0.84rem;
+}

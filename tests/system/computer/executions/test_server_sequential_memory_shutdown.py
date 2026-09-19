@@ -13,7 +13,7 @@ from branespace.app.services.agents.runs.sequential.http.challenge.contracts imp
 from branespace.app.services.agents.runs.sequential.http.challenge.custody import (
     SequentialHttpChallengeStartError,
 )
-from tests.integration.agents.runs.sequential.http.test_challenge_custody import (
+from tests.integration.agents.runs.sequential.http.challenge_custody_fixtures import (
     _Behavior,
     _initial_command,
     _manager,

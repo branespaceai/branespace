@@ -3,7 +3,8 @@ import { resolve } from "node:path";
 
 import { describe, expect, test } from "vitest";
 
-const STYLES = resolve(process.cwd(), "src/styles");
+import { readCssSource as css } from "./cssSource.test.fixture";
+
 const SOURCE = resolve(process.cwd(), "src");
 
 describe("application tooltip overlay contract", () => {
@@ -63,10 +64,6 @@ function runtimeSourceFiles(directory: string): string[] {
     }
     return [path];
   });
-}
-
-function css(name: string): string {
-  return readFileSync(resolve(STYLES, name), "utf8");
 }
 
 function ruleBody(source: string, selector: string): string {

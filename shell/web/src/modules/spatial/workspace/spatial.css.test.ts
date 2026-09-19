@@ -3,10 +3,9 @@ import { resolve } from "node:path";
 
 import { describe, expect, test } from "vitest";
 
-const CSS = readFileSync(
-  resolve(process.cwd(), "src/modules/spatial/workspace/spatial.css"),
-  "utf8",
-);
+import { readCssSource } from "../../../styles/foundation/cssSource.test.fixture";
+
+const CSS = readCssSource("../modules/spatial/workspace/spatial.css");
 const THEME_CSS = readFileSync(
   resolve(process.cwd(), "src/styles/foundation/themes.css"),
   "utf8",

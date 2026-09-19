@@ -9,7 +9,9 @@ import unittest
 from dataclasses import dataclass
 from pathlib import Path
 
-from tests.unit.release.four_role.four_role_fixtures import lock_fixture
+from tests.unit.release.four_role.four_role_lock_fixture import (
+    lock_fixture,
+)
 from tests.unit.release.web_shell_distribution.web_shell_fixtures import WebShellArtifactFixture
 from tools.compatibility.compatibility_primitives import canonical_json_bytes
 from tools.web_shell.artifact.web_shell_artifact import validate_manifest_bytes

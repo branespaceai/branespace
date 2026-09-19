@@ -63,7 +63,7 @@ from branespace.kernel.domain.governance.command_idempotency import (
     CommandIdempotencyRecordState,
     CommandIdempotencyReservationState,
 )
-from tests.integration.agents.runs.sequential.http import test_challenge_custody as custody
+from tests.integration.agents.runs.sequential.http import challenge_custody_fixtures as custody
 from tests.support.agents.sequential.http_cancellation import (
     FakeSequentialHttpCancellationPreflightReader,
 )

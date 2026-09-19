@@ -56,7 +56,6 @@ from branespace.kernel.domain.governance.scoped_permissions import (
 from branespace.kernel.domain.models.model_inference import (
     MODEL_INFER_CAPABILITY_NAME,
     MODEL_INFER_CONTRACT_STEWARD_PLUGIN_ID,
-    MODEL_INFER_REQUEST_SCHEMA_VERSION,
     ModelInferenceContractValidationError,
     ModelInferenceRequest,
     ModelInferenceResponse,
@@ -72,9 +71,29 @@ from branespace.kernel.domain.models.model_inference_contextual import (
     ContextualModelInferenceContractValidationError,
     ContextualModelInferenceRequest,
 )
-from branespace.kernel.domain.substrate.json_values import to_json_compatible
 from branespace.kernel.ports.substrate.secrets import SecretVault
 
+from ._local_invocation_values import (
+    LOCAL_MODEL_INPUT_BLOCKS_EMPTY_REASON as LOCAL_MODEL_INPUT_BLOCKS_EMPTY_REASON,
+)
+from ._local_invocation_values import (
+    LOCAL_MODEL_INPUT_EMPTY_REASON as LOCAL_MODEL_INPUT_EMPTY_REASON,
+)
+from ._local_invocation_values import (
+    local_model_inference_request_payload as local_model_inference_request_payload,
+)
+from ._local_invocation_values import (
+    local_model_inference_request_payload_from_text_blocks as local_model_inference_request_payload_from_text_blocks,
+)
+from ._local_invocation_values import (
+    local_model_inference_result_from_trace as local_model_inference_result_from_trace,
+)
+from ._local_invocation_values import (
+    selected_metadata_from_invocation as selected_metadata_from_invocation,
+)
+from ._local_invocation_values import (
+    text_outputs_from_invocation as text_outputs_from_invocation,
+)
 from .delegation_runtime import (
     CompositeModelDelegationController,
     finalize_composite_model_delegation,
@@ -94,8 +113,6 @@ MODEL_BINDING_CONTEXT_UNDELIVERABLE_REASON = (
 MODEL_REVALIDATION_DRIFT_REASON = (
     "prepared model invocation no longer matches current capability admission."
 )
-LOCAL_MODEL_INPUT_EMPTY_REASON = "model input text must be non-empty."
-LOCAL_MODEL_INPUT_BLOCKS_EMPTY_REASON = "model input text blocks must be non-empty."
 
 
 @dataclass(frozen=True)
@@ -103,52 +120,6 @@ class ModelInferenceAuthorityDecision:
     allowed: bool
     reason: str
     scope: ModelInferenceAuthorityScope | None = None
-
-
-def local_model_inference_request_payload_from_text_blocks(
-    *,
-    input_text_blocks: Iterable[str],
-    model_id: str,
-) -> dict[str, Any]:
-    normalized_blocks = tuple(input_text_blocks)
-    if not normalized_blocks:
-        raise ValueError(LOCAL_MODEL_INPUT_BLOCKS_EMPTY_REASON)
-    if any(not isinstance(text, str) or not text for text in normalized_blocks):
-        raise ValueError(LOCAL_MODEL_INPUT_BLOCKS_EMPTY_REASON)
-
-    payload = {
-        "schema_version": MODEL_INFER_REQUEST_SCHEMA_VERSION,
-        "input": [
-            {
-                "type": "text",
-                "text": text,
-            }
-            for text in normalized_blocks
-        ],
-        "generation": {},
-        "model": {
-            "requested_model_id": model_id,
-        },
-        "metadata": {},
-    }
-    request = ModelInferenceRequest.from_payload(payload)
-    compatible_payload = to_json_compatible(request.payload)
-    if not isinstance(compatible_payload, dict):
-        raise ValueError("model inference request payload must be a JSON object.")
-    return compatible_payload
-
-
-def local_model_inference_request_payload(
-    *,
-    input_text: str,
-    model_id: str,
-) -> dict[str, Any]:
-    if not isinstance(input_text, str) or not input_text:
-        raise ValueError(LOCAL_MODEL_INPUT_EMPTY_REASON)
-    return local_model_inference_request_payload_from_text_blocks(
-        input_text_blocks=(input_text,),
-        model_id=model_id,
-    )
 
 
 def invoke_local_model_inference(
@@ -179,72 +150,6 @@ def invoke_local_model_inference(
         traced=traced,
         selected_model_id=model_id,
     )
-
-
-def local_model_inference_result_from_trace(
-    *,
-    traced: CapabilityProviderTracedInvocationResult,
-    selected_model_id: str,
-) -> LocalModelInferenceInvocationResult:
-    invocation = traced.invocation_result
-    selected = selected_metadata_from_invocation(invocation)
-    return LocalModelInferenceInvocationResult(
-        app_home=invocation.app_home,
-        invocation_state=invocation.invocation_state,
-        invocation_reason=invocation.invocation_reason,
-        command_name=invocation.command_name,
-        command_origin=invocation.command_origin,
-        caller_plugin_id=invocation.caller_plugin_id,
-        requested_provider_id=invocation.requested_provider_id,
-        selected_provider_id=selected["selected_provider_id"],
-        selected_provider_plugin_id=selected["selected_provider_plugin_id"],
-        selected_model_id=selected_model_id,
-        provider_error_type=invocation.provider_error_type,
-        provider_error_reason=invocation.provider_error_reason,
-        response_error=invocation.response_error,
-        trace_state=traced.trace_state,
-        trace_reason=traced.trace_reason,
-        trace_event_id=traced.trace_event_id,
-        trace_event_sequence=traced.trace_event_sequence,
-        text_outputs=text_outputs_from_invocation(invocation),
-    )
-
-
-def selected_metadata_from_invocation(
-    result: CapabilityProviderInvocationResult,
-) -> dict[str, str | None]:
-    request = result.request_envelope
-    if request is not None:
-        return {
-            "selected_provider_id": getattr(request, "selected_provider_id", None),
-            "selected_provider_plugin_id": getattr(
-                request,
-                "selected_provider_plugin_id",
-                None,
-            ),
-        }
-
-    preflight = getattr(result.preparation, "preflight", None)
-    return {
-        "selected_provider_id": getattr(preflight, "selected_provider_id", None),
-        "selected_provider_plugin_id": getattr(
-            preflight,
-            "selected_provider_plugin_id",
-            None,
-        ),
-    }
-
-
-def text_outputs_from_invocation(
-    result: CapabilityProviderInvocationResult,
-) -> tuple[str, ...]:
-    if result.response_envelope is None:
-        return ()
-    try:
-        response = ModelInferenceResponse.from_payload(result.response_envelope.data)
-    except ModelInferenceContractValidationError:
-        return ()
-    return response.text_outputs
 
 
 def invoke_model_inference_with_trace(

@@ -1,39 +1,36 @@
+import type { BrowserBindingRecord, PendingBrowserBindingRecord } from "../../browserBindings/browserBindingStore";
+import { BROWSER_BINDING_CREDENTIAL_SCHEMA } from "../../browserBindings/browserBindingStore";
 import {
-  PROTOCOL_VERSION,
-  NO_STORE_DIRECTIVE,
+  BrowserBindingClientError,
   CANONICAL_UUID,
   CANONICAL_UUID_V4,
-  HMAC_SHA256,
-  BrowserBindingClientError,
-  parseError,
-  requireNoStoreJson,
-  readStrictJson,
-  isOrderedMicrosecondRange,
-  isCanonicalMicrosecondTimestamp,
-  optionalTimestamp,
-  isLoopbackShellOrigin,
-  isTrustedLaunchUrl,
-  isValidAuthorityScope,
-  requirePresenterKey,
-  requireSigningKey,
-  requireOpaqueToken,
-  requireUuid,
-  isCanonicalBase64Url,
   decodeCanonicalBase64Url,
   encodeBase64Url,
+  HMAC_SHA256,
+  isCanonicalBase64Url,
+  isCanonicalMicrosecondTimestamp,
   isExactRecord,
+  isLoopbackShellOrigin,
+  isOrderedMicrosecondRange,
+  isTrustedLaunchUrl,
+  isValidAuthorityScope,
+  NO_STORE_DIRECTIVE,
+  optionalTimestamp,
+  parseError,
+  PROTOCOL_VERSION,
+  readStrictJson,
+  requireNoStoreJson,
+  requireOpaqueToken,
+  requirePresenterKey,
+  requireSigningKey,
+  requireUuid,
 } from "./browserBindingValidation";
-import type {
-  BrowserBindingRecord,
-  PendingBrowserBindingRecord,
-} from "../../bootstrap/browserBindingStore";
-import { BROWSER_BINDING_CREDENTIAL_SCHEMA } from "../../bootstrap/browserBindingStore";
 import { createTrustedShellSession, type TrustedShellSession } from "./trustedShellSession";
 
 export {
-  type BrowserBindingProtocolErrorCode,
-  type BrowserBindingClientErrorCode,
   BrowserBindingClientError,
+  type BrowserBindingClientErrorCode,
+  type BrowserBindingProtocolErrorCode,
 } from "./browserBindingValidation";
 
 interface BrowserBindingClientOptions {

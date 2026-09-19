@@ -1,0 +1,866 @@
+import {
+  afterEach,
+  describe,
+  expect,
+  test,
+  vi,
+} from "vitest";
+
+import type { TrustedRouteClient } from "../transport/trustedRouteClient";
+import { createAgenticHostOperations, type AgenticPresenterAuthority } from "./agenticClient";
+import {
+  APPROVAL_COMMITMENT,
+  APPROVAL_ID,
+  CHALLENGE_ID,
+  CURRENT_PRESENTER_ID,
+  MODEL_ID,
+  PRESET_ID,
+  PRESET_REVISION,
+  SEQUENTIAL_PRESET_ID,
+  SEQUENTIAL_PRESET_REVISION,
+  SESSION_ID,
+  TURN_ID,
+  computerOperationApprovalResponse,
+  currentPresenterAuthority,
+  importedArtifact,
+  outputArtifactResponse,
+  routeClient,
+  sequentialPresetCatalogResponse,
+  sessionResponse,
+  sessionSummaryResponse,
+  sessionTurnResponse,
+} from "./agenticClient.test.fixture";
+import {
+  deleteAgentSessionPermanently,
+  getAgentSession,
+  getAgentSessionArtifactContent,
+  getAgentSessionTurn,
+} from "./agentSessionClient";
+
+describe("Agentic Core HTTP adapter", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  test("creates, submits, and restores a durable Agentic session through Core", async () => {
+    const get = vi.fn<TrustedRouteClient["get"]>(async (path) => {
+      if (path === "/api/v1/agent-sessions?limit=100") {
+        return { sessions: [sessionSummaryResponse()] };
+      }
+      if (
+        path ===
+        `/api/v1/agent-sessions/${SESSION_ID}?limit=100`
+      ) {
+        return sessionResponse();
+      }
+      throw new Error(`unexpected GET ${path}`);
+    });
+    const post = vi.fn<TrustedRouteClient["post"]>(async (path) => {
+      if (path === "/api/v1/agent-sessions") {
+        return { session: sessionSummaryResponse(), duplicate: false };
+      }
+      if (path === `/api/v1/agent-sessions/${SESSION_ID}/turns`) {
+        return { turn: sessionTurnResponse(), duplicate: false };
+      }
+      throw new Error(`unexpected POST ${path}`);
+    });
+    const host = createAgenticHostOperations(
+      routeClient(get, post),
+      currentPresenterAuthority(),
+    );
+    const operations = host.operations.bindAgenticView({
+      moduleId: "ai.branespace.shell.agentic",
+      viewId: "view-durable-session",
+    });
+
+    const catalog = await operations.listAgentSessions?.({ limit: 100 });
+    const created = await operations.createAgentSession?.();
+    const restored = await operations.getAgentSession?.({ sessionId: SESSION_ID });
+    const accepted = await operations.submitAgentSessionTurn?.({
+      sessionId: SESSION_ID,
+      presetId: PRESET_ID,
+      presetRevision: PRESET_REVISION,
+      sequentialPresetId: SEQUENTIAL_PRESET_ID,
+      sequentialPresetRevision: SEQUENTIAL_PRESET_REVISION,
+      modelId: MODEL_ID,
+      goalTextBlocks: ["Continue even if this browser closes."],
+      attachments: [importedArtifact()],
+      attachmentEgressConfirmed: true,
+    });
+
+    expect(catalog?.sessions[0]).toMatchObject({
+      sessionId: SESSION_ID,
+      activeTurnState: "running",
+    });
+    expect(created?.session.sessionId).toBe(SESSION_ID);
+    expect(restored?.turns[0]).toMatchObject({
+      turnId: TURN_ID,
+      state: "running",
+      submittedTextBlocks: ["Continue even if this browser closes."],
+    });
+    expect(accepted?.turn.turnId).toBe(TURN_ID);
+    const createRequest = post.mock.calls.find(([path]) => path === "/api/v1/agent-sessions")?.[1];
+    const turnRequest = post.mock.calls.find(([path]) => path.endsWith("/turns"))?.[1];
+    expect(createRequest?.headers?.["Idempotency-Key"]).toMatch(
+      /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/,
+    );
+    expect(turnRequest?.headers).toEqual({
+      "Idempotency-Key": expect.stringMatching(
+        /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/,
+      ),
+      "Branespace-Presenter-Session-Id": CURRENT_PRESENTER_ID,
+    });
+    expect(turnRequest?.body).not.toHaveProperty("run_defaults");
+    expect(turnRequest?.body).toEqual({
+      preset_id: PRESET_ID,
+      preset_revision: PRESET_REVISION,
+      sequential_preset_id: SEQUENTIAL_PRESET_ID,
+      sequential_preset_revision: SEQUENTIAL_PRESET_REVISION,
+      model_id: MODEL_ID,
+      goal: [{ type: "text", text: "Continue even if this browser closes." }],
+      attachments: [
+        {
+          position: 1,
+          artifact_id: `brane_${"e".repeat(32)}`,
+          artifact_version_id: `brane_${"f".repeat(32)}`,
+          content_object_id: "a".repeat(64),
+          display_name: "workspace.png",
+          media_type: "image/png",
+          size_bytes: 4,
+        },
+      ],
+      attachment_egress_confirmed: true,
+    });
+    expect(JSON.stringify(turnRequest?.body)).not.toContain(
+      CURRENT_PRESENTER_ID,
+    );
+    host.clear();
+  });
+
+  test("preserves ordinary trailing whitespace in a free-form session message", async () => {
+    const post = vi.fn<TrustedRouteClient["post"]>(async (path) => {
+      if (path === `/api/v1/agent-sessions/${SESSION_ID}/turns`) {
+        return { turn: sessionTurnResponse(), duplicate: false };
+      }
+      throw new Error(`unexpected POST ${path}`);
+    });
+    const host = createAgenticHostOperations(routeClient(vi.fn(), post));
+    const operations = host.operations.bindAgenticView({
+      moduleId: "ai.branespace.shell.agentic",
+      viewId: "view-free-form-message",
+    });
+    const message = "The C++ is one of the greatest programming languages. ";
+
+    await operations.submitAgentSessionTurn?.({
+      sessionId: SESSION_ID,
+      presetId: PRESET_ID,
+      presetRevision: PRESET_REVISION,
+      modelId: MODEL_ID,
+      goalTextBlocks: [message],
+    });
+
+    expect(post).toHaveBeenCalledWith(
+      `/api/v1/agent-sessions/${SESSION_ID}/turns`,
+      expect.objectContaining({
+        headers: {
+          "Idempotency-Key": expect.stringMatching(
+            /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/,
+          ),
+        },
+        body: expect.objectContaining({
+          goal: [{ type: "text", text: message }],
+        }),
+      }),
+    );
+    host.clear();
+  });
+
+  test("classifies invalid local turn input before any HTTP dispatch", async () => {
+    const post = vi.fn<TrustedRouteClient["post"]>();
+    const host = createAgenticHostOperations(
+      routeClient(vi.fn(), post),
+      currentPresenterAuthority(),
+    );
+    const operations = host.operations.bindAgenticView({
+      moduleId: "ai.branespace.shell.agentic",
+      viewId: "view-invalid-local-message",
+    });
+
+    await expect(
+      operations.submitAgentSessionTurn?.({
+        sessionId: SESSION_ID,
+        presetId: PRESET_ID,
+        presetRevision: PRESET_REVISION,
+        modelId: MODEL_ID,
+        goalTextBlocks: [""],
+      }),
+    ).rejects.toMatchObject({
+      name: "ApiClientError",
+      kind: "invalid_request",
+      status: undefined,
+    });
+    expect(post).not.toHaveBeenCalled();
+    host.clear();
+  });
+
+  test("captures ordinary Agent limits once without looking up mutable saved defaults", async () => {
+    let finish!: (value: unknown) => void;
+    const post = vi.fn<TrustedRouteClient["post"]>(() => new Promise((resolve) => { finish = resolve; }));
+    const get = vi.fn<TrustedRouteClient["get"]>();
+    const host = createAgenticHostOperations(routeClient(get, post), currentPresenterAuthority());
+    const operations = host.operations.bindAgenticView({ moduleId: "ai.branespace.shell.agentic", viewId: "captured-limits" });
+    const runDefaults = { computerAllowance: 4, delegationLifetimeSeconds: 600, responseOperators: null };
+    const submitted = operations.submitAgentSessionTurn!({ sessionId: SESSION_ID, presetId: PRESET_ID,
+      presetRevision: PRESET_REVISION, sequentialPresetId: SEQUENTIAL_PRESET_ID,
+      sequentialPresetRevision: SEQUENTIAL_PRESET_REVISION, goalTextBlocks: ["Use captured limits."], runDefaults });
+    runDefaults.computerAllowance = 16; runDefaults.delegationLifetimeSeconds = 1800;
+    expect(post).toHaveBeenCalledTimes(1); expect(get).not.toHaveBeenCalled();
+    expect(post.mock.calls[0]![1].body).toMatchObject({ run_defaults: {
+      computer_allowance: 4, delegation_lifetime_seconds: 600, response_operators: null,
+    } });
+    finish({ turn: sessionTurnResponse(), duplicate: false });
+    await expect(submitted).resolves.toMatchObject({ duplicate: false }); host.clear();
+  });
+
+  test.each([
+    null,
+    { computerAllowance: 4, delegationLifetimeSeconds: 600, responseOperators: [] },
+    { computerAllowance: 4, delegationLifetimeSeconds: 600, responseOperators: ["fixture.filter"] },
+    { computerAllowance: true, delegationLifetimeSeconds: 600, responseOperators: null },
+    { computerAllowance: 17, delegationLifetimeSeconds: 600, responseOperators: null },
+    { computerAllowance: 4, delegationLifetimeSeconds: 3601, responseOperators: null },
+    { computerAllowance: 4, delegationLifetimeSeconds: 600 },
+    { computerAllowance: 4, delegationLifetimeSeconds: 600, responseOperators: null, extra: true },
+  ])("rejects unsupported or malformed ordinary run defaults before dispatch", async (runDefaults) => {
+    const post = vi.fn<TrustedRouteClient["post"]>();
+    const host = createAgenticHostOperations(routeClient(vi.fn(), post), currentPresenterAuthority());
+    const operations = host.operations.bindAgenticView({ moduleId: "ai.branespace.shell.agentic", viewId: "invalid-limits" });
+    await expect(operations.submitAgentSessionTurn!({ sessionId: SESSION_ID, presetId: PRESET_ID,
+      presetRevision: PRESET_REVISION, sequentialPresetId: SEQUENTIAL_PRESET_ID,
+      sequentialPresetRevision: SEQUENTIAL_PRESET_REVISION, goalTextBlocks: ["Do not dispatch."],
+      runDefaults: runDefaults as unknown as import("../../contracts/agents/agenticRunDefaults").AgenticRunDefaults,
+    })).rejects.toMatchObject({ kind: "invalid_request" });
+    expect(post).not.toHaveBeenCalled(); host.clear();
+  });
+
+  test("Basic Inference cannot receive unused Agent run limits", async () => {
+    const post = vi.fn<TrustedRouteClient["post"]>();
+    const host = createAgenticHostOperations(routeClient(vi.fn(), post), currentPresenterAuthority());
+    const operations = host.operations.bindAgenticView({ moduleId: "ai.branespace.shell.agentic", viewId: "wrong-profile-limits" });
+    await expect(operations.submitAgentSessionTurn!({ sessionId: SESSION_ID, presetId: PRESET_ID,
+      presetRevision: PRESET_REVISION, goalTextBlocks: ["Do not dispatch."],
+      runDefaults: { computerAllowance: 4, delegationLifetimeSeconds: 600, responseOperators: null },
+    })).rejects.toMatchObject({ kind: "invalid_request" });
+    expect(post).not.toHaveBeenCalled(); host.clear();
+  });
+
+  test("rejects turn submission without presenter authority before dispatch", () => {
+    const post = vi.fn<TrustedRouteClient["post"]>();
+    const host = createAgenticHostOperations(routeClient(vi.fn(), post));
+    const operations = host.operations.bindAgenticView({
+      moduleId: "ai.branespace.shell.agentic",
+      viewId: "view-missing-turn-presenter",
+    });
+
+    expect(() =>
+      operations.submitAgentSessionTurn?.({
+        sessionId: SESSION_ID,
+        presetId: PRESET_ID,
+        presetRevision: PRESET_REVISION,
+        sequentialPresetId: SEQUENTIAL_PRESET_ID,
+        sequentialPresetRevision: SEQUENTIAL_PRESET_REVISION,
+        modelId: MODEL_ID,
+        goalTextBlocks: ["Do not dispatch this turn."],
+      }),
+    ).toThrow("Agent session turn presentation is unavailable.");
+    expect(post).not.toHaveBeenCalled();
+    host.clear();
+  });
+
+  test("uses a refreshed presenter to inspect and decide one exact computer operation", async () => {
+    const get = vi.fn<TrustedRouteClient["get"]>(async (path, options) => {
+      if (path === "/api/v1/agent-run-sequential-composition-presets?limit=100") {
+        return sequentialPresetCatalogResponse();
+      }
+      if (
+        path ===
+        `/api/v1/agent-sessions/${SESSION_ID}/turns/${TURN_ID}/sequential-challenge`
+      ) {
+        return {
+          schema_id: "conversation.turn.sequential_challenge.v1",
+          schema_version: 1,
+          state: "active",
+          challenge_id: CHALLENGE_ID,
+        };
+      }
+      if (
+        path ===
+        `/api/v1/agent-runs/sequential/challenges/${CHALLENGE_ID}` +
+          "/computer-operation-approval"
+      ) {
+        expect(options?.headers).toEqual({
+          "Branespace-Presenter-Session-Id": CURRENT_PRESENTER_ID,
+        });
+        return computerOperationApprovalResponse();
+      }
+      throw new Error(`unexpected GET ${path}`);
+    });
+    const post = vi.fn<TrustedRouteClient["post"]>(async () => ({
+      schema_id: "agent.run.computer_operation_approval_decision_result.v1",
+      schema_version: 1,
+      approval_id: APPROVAL_ID,
+      state: "approved",
+    }));
+    const sign = vi.fn<AgenticPresenterAuthority["sign"]>(async (unsigned) => ({
+      ...unsigned,
+      mac: `hmac-sha256:${"f".repeat(64)}`,
+    }));
+    const presenterAuthority: AgenticPresenterAuthority = {
+      currentMetadata: () => ({
+        presenterSessionId: CURRENT_PRESENTER_ID,
+        shellOrigin: "http://127.0.0.1:5173",
+        actorId: "local.node.operator",
+        authorityScope: "app_home:/tmp/branespace-dev",
+        issuedAt: "2026-08-27T10:00:00Z",
+        expiresAt: "2026-08-27T18:00:00Z",
+      }),
+      sign,
+    };
+    const host = createAgenticHostOperations(
+      routeClient(get, post),
+      presenterAuthority,
+    );
+    const operations = host.operations.bindAgenticView({
+      moduleId: "ai.branespace.shell.agentic",
+      viewId: "view-computer-approval",
+    });
+
+    const presets = await operations.listSequentialCompositionPresets?.();
+    const query = await operations.getAgentSessionComputerOperationApproval?.({
+      sessionId: SESSION_ID,
+      turnId: TURN_ID,
+    });
+    const outcome = await operations.decideAgentSessionComputerOperation?.({
+      sessionId: SESSION_ID,
+      turnId: TURN_ID,
+      approvalId: APPROVAL_ID,
+      decision: "approve",
+    });
+
+    expect(presets?.defaultPresetId).toBe(SEQUENTIAL_PRESET_ID);
+    expect(query).toEqual({
+      state: "pending",
+      operation: {
+        approvalId: APPROVAL_ID,
+        executable: "/usr/bin/env",
+        arguments: ["lp", "-d", "HP30138B534DD6", "summary.pdf"],
+        cwd: "/tmp/branespace-work/outputs",
+        resourceReference: "aaaaaaaa-0000-4000-8000-00000000000a",
+        principalClass: "current_user",
+        fingerprint: "aaaaaaaaaaaaaaaa",
+        expiresAt: "2026-08-27T10:05:00Z",
+      },
+    });
+    expect(sign).toHaveBeenCalledWith(
+      expect.objectContaining({
+        presenter_session_id: CURRENT_PRESENTER_ID,
+        target_id: APPROVAL_ID,
+        target_commitment: APPROVAL_COMMITMENT,
+        presenter_nonce: "A".repeat(43),
+      }),
+    );
+    expect(outcome).toEqual({ approvalId: APPROVAL_ID, state: "approved" });
+    expect(post).toHaveBeenCalledWith(
+      `/api/v1/agent-runs/sequential/challenges/${CHALLENGE_ID}` +
+        `/computer-operation-approvals/${APPROVAL_ID}/decisions`,
+      expect.objectContaining({
+        acceptedStatuses: [409, 410, 503],
+        body: expect.objectContaining({
+          approval_id: APPROVAL_ID,
+          approval_plan_commitment: APPROVAL_COMMITMENT,
+          decision: "approve",
+        }),
+      }),
+    );
+    host.clear();
+  });
+
+  test("waits on the bounded metadata-only canonical corpus revision route", async () => {
+    const get = vi.fn<TrustedRouteClient["get"]>(async () => ({
+      revision: 42,
+      changed: true,
+    }));
+    const host = createAgenticHostOperations(routeClient(get, vi.fn()));
+    const controller = new AbortController();
+
+    const observation = await host.operations.sessionWorkspace
+      ?.waitForAgentSessionCorpusRevision({
+        afterRevision: 41,
+        waitMilliseconds: 15_000,
+        signal: controller.signal,
+      });
+
+    expect(observation).toEqual({ revision: 42, changed: true });
+    expect(get).toHaveBeenCalledWith(
+      "/api/v1/agent-sessions/corpus-revision?after_revision=41&wait_ms=15000",
+      {
+        signal: controller.signal,
+        maxResponseBytes: 1_024,
+      },
+    );
+    host.clear();
+  });
+
+  test("permanently deletes one exact archived session through the bounded Core route", async () => {
+    const client = routeClient(vi.fn(), vi.fn());
+    const postWithoutBody = vi.mocked(client.postWithoutBody);
+    postWithoutBody.mockResolvedValue({
+      session_id: SESSION_ID,
+      deleted: true,
+      duplicate: false,
+      content_cleanup_pending: true,
+    });
+    const controller = new AbortController();
+
+    const outcome = await deleteAgentSessionPermanently(client, {
+      sessionId: SESSION_ID,
+      signal: controller.signal,
+    });
+
+    expect(outcome).toEqual({
+      sessionId: SESSION_ID,
+      deleted: true,
+      duplicate: false,
+      contentCleanupPending: true,
+    });
+    expect(postWithoutBody).toHaveBeenCalledWith(
+      `/api/v1/agent-sessions/${SESSION_ID}/delete-permanently`,
+      {
+        signal: controller.signal,
+        headers: { "Idempotency-Key": expect.any(String) },
+        maxResponseBytes: 262_144,
+      },
+    );
+  });
+
+  test("rejects a contradictory canonical corpus revision projection", async () => {
+    const get = vi.fn<TrustedRouteClient["get"]>(async () => ({
+      revision: 41,
+      changed: true,
+    }));
+    const host = createAgenticHostOperations(routeClient(get, vi.fn()));
+
+    await expect(
+      host.operations.sessionWorkspace?.waitForAgentSessionCorpusRevision({
+        afterRevision: 41,
+        waitMilliseconds: 0,
+      }),
+    ).rejects.toThrow(
+      "Agent session corpus revision result is inconsistent.",
+    );
+    host.clear();
+  });
+
+  test("reads one exact durable turn through its bounded Core route", async () => {
+    const get = vi.fn<TrustedRouteClient["get"]>(async () =>
+      sessionTurnResponse(),
+    );
+
+    const turn = await getAgentSessionTurn(routeClient(get, vi.fn()), {
+      sessionId: SESSION_ID,
+      turnId: TURN_ID,
+    });
+
+    expect(turn).toMatchObject({
+      sessionId: SESSION_ID,
+      turnId: TURN_ID,
+      submittedMessageId: "5aaaaaaa-0000-4000-8000-000000000005",
+    });
+    expect(get).toHaveBeenCalledWith(
+      `/api/v1/agent-sessions/${SESSION_ID}/turns/${TURN_ID}`,
+      { signal: undefined, maxResponseBytes: 2_097_152 },
+    );
+  });
+
+  test("parses and reads one exact durable generated artifact", async () => {
+    const artifactVersionId = `brane_${"7".repeat(32)}`;
+    const get = vi.fn<TrustedRouteClient["get"]>(async () => ({
+      ...sessionTurnResponse(),
+      output_artifacts: [
+        {
+          position: 1,
+          artifact_id: `brane_${"6".repeat(32)}`,
+          artifact_version_id: artifactVersionId,
+          content_object_id: "b".repeat(64),
+          display_name: "john-von-neumann.pdf",
+          media_type: "application/pdf",
+          size_bytes: 4,
+        },
+      ],
+    }));
+    const getBinary = vi.fn<NonNullable<TrustedRouteClient["getBinary"]>>(
+      async () => new Blob(["%PDF"], { type: "application/pdf" }),
+    );
+    const client = routeClient(
+      get,
+      vi.fn(),
+      vi.fn(),
+      vi.fn(),
+      vi.fn(),
+      undefined,
+      getBinary,
+    );
+
+    const turn = await getAgentSessionTurn(client, {
+      sessionId: SESSION_ID,
+      turnId: TURN_ID,
+    });
+    const artifact = turn.outputArtifacts[0]!;
+    const content = await getAgentSessionArtifactContent(client, {
+      sessionId: SESSION_ID,
+      turnId: TURN_ID,
+      artifact,
+    });
+
+    expect(artifact).toMatchObject({
+      position: 1,
+      sessionId: SESSION_ID,
+      turnId: TURN_ID,
+      versionId: artifactVersionId,
+      displayName: "john-von-neumann.pdf",
+      mediaType: "application/pdf",
+      contentSizeBytes: 4,
+    });
+    expect(await content.text()).toBe("%PDF");
+    expect(getBinary).toHaveBeenCalledWith(
+      `/api/v1/agent-sessions/${SESSION_ID}/turns/${TURN_ID}` +
+        `/artifacts/${artifactVersionId}/content`,
+      { signal: undefined, maxResponseBytes: 4 },
+    );
+  });
+
+  test("accepts native image output metadata at the eight MiB file and sixteen MiB aggregate bounds", async () => {
+    const get = vi.fn<TrustedRouteClient["get"]>(async () => ({
+      ...sessionTurnResponse(),
+      output_artifacts: [
+        outputArtifactResponse(1, "one.png", 8 * 1024 * 1024),
+        outputArtifactResponse(2, "two.png", 8 * 1024 * 1024),
+      ],
+    }));
+
+    const turn = await getAgentSessionTurn(routeClient(get, vi.fn()), {
+      sessionId: SESSION_ID,
+      turnId: TURN_ID,
+    });
+
+    expect(turn.outputArtifacts.map((artifact) => artifact.contentSizeBytes)).toEqual([
+      8 * 1024 * 1024,
+      8 * 1024 * 1024,
+    ]);
+  });
+
+  test("rejects output metadata above the native file or mixed aggregate bounds", async () => {
+    const invalidOutputs = [
+      [outputArtifactResponse(1, "too-large.png", 8 * 1024 * 1024 + 1)],
+      [
+        outputArtifactResponse(1, "one.png", 8 * 1024 * 1024),
+        outputArtifactResponse(2, "two.png", 8 * 1024 * 1024),
+        outputArtifactResponse(3, "extra.txt", 1),
+      ],
+    ];
+    for (const outputArtifacts of invalidOutputs) {
+      const get = vi.fn<TrustedRouteClient["get"]>(async () => ({
+        ...sessionTurnResponse(),
+        output_artifacts: outputArtifacts,
+      }));
+
+      await expect(
+        getAgentSessionTurn(routeClient(get, vi.fn()), {
+          sessionId: SESSION_ID,
+          turnId: TURN_ID,
+        }),
+      ).rejects.toThrow();
+    }
+  });
+
+  test("reads one exact durable input attachment through the turn-bound route", async () => {
+    const artifact = {
+      position: 1,
+      artifactId: `brane_${"8".repeat(32)}`,
+      versionId: `brane_${"9".repeat(32)}`,
+      contentObjectId: "c".repeat(64),
+      displayName: "reference.png",
+      mediaType: "image/png",
+      contentSizeBytes: 8_388_608,
+    } as const;
+    const getBinary = vi.fn<NonNullable<TrustedRouteClient["getBinary"]>>(
+      async () => new Blob([new Uint8Array(artifact.contentSizeBytes)], { type: "image/png" }),
+    );
+    const client = routeClient(
+      vi.fn(),
+      vi.fn(),
+      vi.fn(),
+      vi.fn(),
+      vi.fn(),
+      undefined,
+      getBinary,
+    );
+
+    await expect(
+      getAgentSessionArtifactContent(client, {
+        sessionId: SESSION_ID,
+        turnId: TURN_ID,
+        artifact,
+      }),
+    ).resolves.toHaveProperty("size", artifact.contentSizeBytes);
+    expect(getBinary).toHaveBeenCalledWith(
+      `/api/v1/agent-sessions/${SESSION_ID}/turns/${TURN_ID}` +
+        `/artifacts/${artifact.versionId}/content`,
+      { signal: undefined, maxResponseBytes: artifact.contentSizeBytes },
+    );
+  });
+
+  test("rejects an exact-turn response whose canonical identity mismatches the request", async () => {
+    const get = vi.fn<TrustedRouteClient["get"]>(async () => ({
+      ...sessionTurnResponse(),
+      turn_id: "4bbbbbbb-0000-4000-8000-000000000004",
+    }));
+
+    await expect(
+      getAgentSessionTurn(routeClient(get, vi.fn()), {
+        sessionId: SESSION_ID,
+        turnId: TURN_ID,
+      }),
+    ).rejects.toThrow(
+      "Agent session turn identity does not match the request.",
+    );
+  });
+
+  test("parses only the closed nullable provider failure code contract", async () => {
+    const get = vi.fn<TrustedRouteClient["get"]>(async () => ({
+      ...sessionResponse(),
+      turns: [
+        {
+          ...sessionTurnResponse(),
+          provider_failure_code: "timeout",
+        },
+      ],
+    }));
+
+    const restored = await getAgentSession(routeClient(get, vi.fn()), {
+      sessionId: SESSION_ID,
+    });
+
+    expect(restored.turns[0]?.providerFailureCode).toBe("timeout");
+  });
+
+  test("rejects an unknown provider failure code from the session projection", async () => {
+    const get = vi.fn<TrustedRouteClient["get"]>(async () => ({
+      ...sessionResponse(),
+      turns: [
+        {
+          ...sessionTurnResponse(),
+          provider_failure_code: "request req_secret_123 failed",
+        },
+      ],
+    }));
+
+    await expect(
+      getAgentSession(routeClient(get, vi.fn()), { sessionId: SESSION_ID }),
+    ).rejects.toThrow("Provider failure code is invalid.");
+  });
+
+  test("parses exact Core live activity without turning deltas into durable messages", async () => {
+    const stream = vi.fn<NonNullable<TrustedRouteClient["stream"]>>(
+      async (_path, options) => {
+        options.onEvent({
+          event: "activity",
+          id: `activity.${TURN_ID}.1`,
+          data: JSON.stringify({
+            session_id: SESSION_ID,
+            turn_id: TURN_ID,
+            sequence: 1,
+            timestamp: "2026-08-23T10:00:00.000Z",
+            kind: "output_text_delta",
+            source_class: "model",
+            payload: { text: "real provider delta" },
+          }),
+        });
+      },
+    );
+    const host = createAgenticHostOperations(
+      routeClient(vi.fn(), vi.fn(), vi.fn(), vi.fn(), vi.fn(), stream),
+    );
+    const operations = host.operations.bindAgenticView({
+      moduleId: "ai.branespace.shell.agentic",
+      viewId: "view-live-activity",
+    });
+    const onSnapshot = vi.fn();
+    const onActivity = vi.fn();
+
+    await operations.streamAgentSession?.({
+      sessionId: SESSION_ID,
+      activityAfterByTurn: { [TURN_ID]: 4 },
+      onSnapshot,
+      onActivity,
+    });
+
+    expect(stream.mock.calls[0]?.[0]).toBe(
+      `/api/v1/agent-sessions/${SESSION_ID}/stream?limit=100&activity_after=${encodeURIComponent(`${TURN_ID}:4`)}`,
+    );
+    expect(stream.mock.calls[0]?.[1].headers).toEqual({ "X-Branespace-Activity-Features": "output_text_snapshot" });
+    expect(onSnapshot).not.toHaveBeenCalled();
+    expect(onActivity).toHaveBeenCalledWith({
+      sessionId: SESSION_ID,
+      turnId: TURN_ID,
+      sequence: 1,
+      timestamp: "2026-08-23T10:00:00.000Z",
+      kind: "output_text_delta",
+      sourceClass: "model",
+      payload: { text: "real provider delta" },
+    });
+    host.clear();
+  });
+
+  test("preserves whitespace-bearing free-form activity from the Core stream", async () => {
+    const activity = [
+      {
+        kind: "output_text_snapshot",
+        sourceClass: "core",
+        payload: { text_blocks: ["", " Complete answer. \n", "Second block."] },
+      },
+      {
+        kind: "output_text_delta",
+        sourceClass: "model",
+        payload: { text: " \t " },
+      },
+      {
+        kind: "status",
+        sourceClass: "core",
+        payload: { message: "  Waiting for the exact effect.  " },
+      },
+      {
+        kind: "reasoning_summary",
+        sourceClass: "agent",
+        payload: { summary: "\n Preserving the exact reasoning summary. \t" },
+      },
+      {
+        kind: "tool_progress",
+        sourceClass: "tool",
+        payload: {
+          tool_name: "Search",
+          summary: "  Reading the selected artifact. \n",
+        },
+      },
+    ] as const;
+    const stream = vi.fn<NonNullable<TrustedRouteClient["stream"]>>(
+      async (_path, options) => {
+        activity.forEach((item, index) => {
+          options.onEvent({
+            event: "activity",
+            id: `activity.${TURN_ID}.${index + 1}`,
+            data: JSON.stringify({
+              session_id: SESSION_ID,
+              turn_id: TURN_ID,
+              sequence: index + 1,
+              timestamp: `2026-08-23T10:00:0${index}.000Z`,
+              kind: item.kind,
+              source_class: item.sourceClass,
+              payload: item.payload,
+            }),
+          });
+        });
+      },
+    );
+    const host = createAgenticHostOperations(
+      routeClient(vi.fn(), vi.fn(), vi.fn(), vi.fn(), vi.fn(), stream),
+    );
+    const operations = host.operations.bindAgenticView({
+      moduleId: "ai.branespace.shell.agentic",
+      viewId: "view-whitespace-activity",
+    });
+    const onActivity = vi.fn();
+
+    await operations.streamAgentSession?.({
+      sessionId: SESSION_ID,
+      onSnapshot: vi.fn(),
+      onActivity,
+    });
+
+    expect(onActivity.mock.calls.map(([item]) => item.payload)).toEqual(
+      activity.map((item) => item.payload),
+    );
+    host.clear();
+  });
+
+  test.each([
+    ...["model", "agent", "tool"].map((source_class) =>
+      ({ source_class, payload: { text_blocks: ["Answer"] } })),
+    { source_class: "core", payload: { text_blocks: ["Answer"], secret: "excluded" } },
+    { source_class: "core", payload: { text: "Answer" } },
+    { source_class: "core", payload: { text_blocks: "Answer" } },
+    { source_class: "core", payload: { text_blocks: [17] } },
+    { source_class: "core", payload: { text_blocks: [] } },
+    { source_class: "core", payload: { text_blocks: [""] } },
+    { source_class: "core", payload: { text_blocks: ["é".repeat(8_200)] } },
+    { source_class: "core", payload: { text_blocks: ["a".repeat(16_370)] } },
+  ])("rejects malformed or oversized Core output snapshots: %j", async (item) => {
+    const stream = vi.fn<NonNullable<TrustedRouteClient["stream"]>>(
+      async (_path, options) => options.onEvent({
+        event: "activity",
+        id: `activity.${TURN_ID}.1`,
+        data: JSON.stringify({
+          session_id: SESSION_ID,
+          turn_id: TURN_ID,
+          sequence: 1,
+          timestamp: "2026-08-23T10:00:00.000Z",
+          kind: "output_text_snapshot",
+          ...item,
+        }),
+      }),
+    );
+    const host = createAgenticHostOperations(
+      routeClient(vi.fn(), vi.fn(), vi.fn(), vi.fn(), vi.fn(), stream),
+    );
+    const operations = host.operations.bindAgenticView({
+      moduleId: "ai.branespace.shell.agentic",
+      viewId: "view-invalid-snapshot",
+    });
+    const onActivity = vi.fn();
+    await expect(operations.streamAgentSession?.({
+      sessionId: SESSION_ID,
+      onSnapshot: vi.fn(),
+      onActivity,
+    })).rejects.toThrow();
+    expect(onActivity).not.toHaveBeenCalled();
+    host.clear();
+  });
+
+  test("records a successful HTTP acceptance even when its projection is invalid", async () => {
+    const post = vi.fn<TrustedRouteClient["post"]>(async () => ({
+      turn: { unexpected: true },
+      duplicate: false,
+    }));
+    const host = createAgenticHostOperations(routeClient(vi.fn(), post));
+    const operations = host.operations.bindAgenticView({
+      moduleId: "ai.branespace.shell.agentic",
+      viewId: "view-invalid-accepted-projection",
+    });
+
+    await expect(
+      operations.submitAgentSessionTurn?.({
+        sessionId: SESSION_ID,
+        presetId: PRESET_ID,
+        presetRevision: PRESET_REVISION,
+        modelId: MODEL_ID,
+        goalTextBlocks: ["Reconcile this accepted turn."],
+      }),
+    ).rejects.toMatchObject({
+      name: "ApiClientError",
+      kind: "invalid_json",
+      status: 202,
+    });
+    expect(post).toHaveBeenCalledTimes(1);
+    host.clear();
+  });
+});

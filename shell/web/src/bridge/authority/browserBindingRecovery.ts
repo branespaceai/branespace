@@ -1,14 +1,7 @@
-import type {
-  ActiveBrowserBindingRecord,
-  BrowserBindingStore,
-  ManagedRuntimeRecoveryNoticeRecord,
-} from "../../bootstrap/browserBindingStore";
+import type { ActiveBrowserBindingRecord, BrowserBindingStore, ManagedRuntimeRecoveryNoticeRecord } from "../../browserBindings/browserBindingStore";
 import type { FullRestartRecoveryNotice } from "../../contracts/plugins/pluginLifecycle";
+import { BrowserBindingClientError, renewBrowserBinding } from "./browserBindingClient";
 import type { ManagedRuntimeVerificationSubject } from "./managedRuntimeVerification";
-import {
-  BrowserBindingClientError,
-  renewBrowserBinding,
-} from "./browserBindingClient";
 import type { TrustedShellSession } from "./trustedShellSession";
 
 const RECOVERY_RENEWAL_DEADLINE_MS = 10_000;

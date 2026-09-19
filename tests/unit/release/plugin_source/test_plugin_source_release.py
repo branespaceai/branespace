@@ -13,7 +13,9 @@ from dataclasses import replace
 from pathlib import Path, PurePosixPath
 from unittest.mock import patch
 
-from tests.unit.release.four_role.four_role_fixtures import lock_fixture
+from tests.unit.release.four_role.four_role_lock_fixture import (
+    lock_fixture,
+)
 from tests.unit.release.plugin_source.plugin_source_release_archive_fixtures import (
     archive_files as _archive_files,
 )

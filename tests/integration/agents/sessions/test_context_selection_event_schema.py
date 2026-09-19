@@ -13,7 +13,7 @@ from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
 from branespace.kernel.domain.agents.sessions.session_turns import (
     AGENT_SESSION_TURN_CONTEXT_SELECTED_EVENT_TYPE,
 )
-from tests.integration.agents.sessions.test_agent_sessions import (
+from tests.support.agents.runs.session_service import (
     _completed_turn_and_claimed_successor,
     configured_service,
 )

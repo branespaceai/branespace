@@ -1,0 +1,580 @@
+import {
+  createMemo,
+  createSignal,
+  onCleanup,
+  onMount,
+} from "solid-js";
+import { ApiClientError } from "../../../bridge/transport/apiClient";
+import type {
+  PluginRegistryCatalogPage,
+  PluginRegistryKind,
+  PluginRegistryList,
+  PluginRegistryOperations,
+  PluginRegistryProbe,
+  PluginRegistrySource,
+} from "../../../contracts/plugins/pluginRegistry";
+
+export interface RegistryManagerProps {
+  operations: PluginRegistryOperations | undefined;
+  context: "onboarding" | "system";
+  onEnabledStateChange?(hasEnabledSource: boolean): void;
+  onLocalOnlyChange?(useLocalSourcesOnly: boolean): void;
+}
+
+interface CheckedRegistry {
+  readonly kind: PluginRegistryKind;
+  readonly requestedBaseUrl: string;
+  readonly allowInsecureHttp: boolean;
+  readonly probe: PluginRegistryProbe;
+}
+
+type RegistrySelection = "recommended" | "custom";
+
+type SystemRegistryDialog =
+  | "add"
+  | "catalog"
+  | "delete"
+  | "details"
+  | "edit";
+
+export function createRegistryManagerController(props: RegistryManagerProps) {
+  const [listing, setListing] = createSignal<PluginRegistryList>();
+  const [selection, setSelection] = createSignal<RegistrySelection>("recommended");
+  const [customUrl, setCustomUrl] = createSignal("");
+  const [allowInsecureHttp, setAllowInsecureHttp] = createSignal(false);
+  const [checked, setChecked] = createSignal<CheckedRegistry>();
+  const [catalog, setCatalog] = createSignal<PluginRegistryCatalogPage>();
+  const [catalogSourceId, setCatalogSourceId] = createSignal<string>();
+  const [query, setQuery] = createSignal("");
+  const [busy, setBusy] = createSignal(false);
+  const [loadingSources, setLoadingSources] = createSignal(false);
+  const [checking, setChecking] = createSignal(false);
+  const [localOnly, setLocalOnly] = createSignal(false);
+  const [error, setError] = createSignal<string>();
+  const [status, setStatus] = createSignal<string>();
+  const [deleteConfirmation, setDeleteConfirmation] = createSignal<string>();
+  const [editSourceId, setEditSourceId] = createSignal<string>();
+  const [editDisplayName, setEditDisplayName] = createSignal("");
+  const [editPriority, setEditPriority] = createSignal("");
+  const [editEnabled, setEditEnabled] = createSignal(false);
+  const [systemDialog, setSystemDialog] = createSignal<SystemRegistryDialog>();
+  const [systemSourceId, setSystemSourceId] = createSignal<string>();
+  let controller: AbortController | undefined;
+
+  const recommendedUrl = createMemo(
+    () => listing()?.recommended.baseUrl ?? "",
+  );
+
+  const candidateUrl = createMemo(() =>
+    selection() === "recommended" ? recommendedUrl() : customUrl().trim(),
+  );
+
+  const sources = createMemo(() =>
+    [...(listing()?.sources ?? [])]
+      .filter((source) => source.status === "active")
+      .sort(
+        (left, right) =>
+          left.priority - right.priority ||
+          (left.sourceId < right.sourceId
+            ? -1
+            : left.sourceId > right.sourceId
+              ? 1
+              : 0),
+      ),
+  );
+
+  const systemSource = createMemo(() =>
+    sources().find((source) => source.sourceId === systemSourceId()),
+  );
+
+  const checkedSource = createMemo(() => {
+    const candidate = checked();
+    return candidate === undefined
+      ? undefined
+      : exactConfiguredSource(sources(), candidate);
+  });
+
+  onMount(() => void refreshSources());
+
+  onCleanup(() => controller?.abort());
+
+  function applyListing(next: PluginRegistryList): void {
+    setListing(next);
+    props.onEnabledStateChange?.(
+      next.sources.some((source) => source.status === "active" && source.enabled),
+    );
+  }
+
+  async function refreshSources(options: { preserveNotice?: boolean } = {}) {
+    const operations = props.operations;
+    if (operations === undefined) {
+      props.onEnabledStateChange?.(false);
+      return;
+    }
+    controller?.abort();
+    controller = new AbortController();
+    setBusy(true);
+    setLoadingSources(true);
+    if (!options.preserveNotice) {
+      setError(undefined);
+      setStatus(undefined);
+    }
+    try {
+      applyListing(
+        await operations.listPluginRegistries({ signal: controller.signal }),
+      );
+    } catch (caught) {
+      setError(registryMessage(caught));
+      props.onEnabledStateChange?.(false);
+    } finally {
+      setLoadingSources(false);
+      setBusy(false);
+    }
+  }
+
+  function chooseSelection(next: RegistrySelection): void {
+    setSelection(next);
+    setChecked(undefined);
+    setError(undefined);
+    setStatus(undefined);
+  }
+
+  function editCustomUrl(value: string): void {
+    setCustomUrl(value);
+    setChecked(undefined);
+    setError(undefined);
+    setStatus(undefined);
+  }
+
+  function editInsecure(allowed: boolean): void {
+    setAllowInsecureHttp(allowed);
+    setChecked(undefined);
+    setError(undefined);
+    setStatus(undefined);
+  }
+
+  function continueWithLocalSources(): void {
+    setLocalOnly(true);
+    setChecked(undefined);
+    setError(undefined);
+    setStatus(
+      "Using Core's local plugin source roots for this Shell session. Continuing this way does not contact a registry and never acquires a plugin.",
+    );
+    props.onLocalOnlyChange?.(true);
+  }
+
+  async function checkRegistry() {
+    const operations = props.operations;
+    const baseUrl = candidateUrl();
+    if (operations === undefined || busy()) return;
+    if (!baseUrl) {
+      setError("Enter the custom registry base URL before checking it.");
+      return;
+    }
+    controller?.abort();
+    controller = new AbortController();
+    setBusy(true);
+    setChecking(true);
+    setChecked(undefined);
+    setCatalog(undefined);
+    setError(undefined);
+    setStatus(undefined);
+    try {
+      const probe = await operations.probePluginRegistry({
+        baseUrl,
+        allowInsecureHttp:
+          selection() === "recommended"
+            ? (listing()?.recommended.allowInsecureHttp ?? false)
+            : allowInsecureHttp(),
+        signal: controller.signal,
+      });
+      setChecked({
+        kind:
+          selection() === "recommended"
+            ? (listing()?.recommended.kind ?? "official")
+            : "custom",
+        requestedBaseUrl: baseUrl,
+        allowInsecureHttp:
+          selection() === "recommended"
+            ? (listing()?.recommended.allowInsecureHttp ?? false)
+            : allowInsecureHttp(),
+        probe,
+      });
+      if (!probe.anonymousAccess) {
+        setError(
+          "This registry requires authentication. Authenticated registry access is not supported by this browsing milestone, so it cannot be added.",
+        );
+      }
+    } catch (caught) {
+      setError(registryMessage(caught));
+    } finally {
+      setChecking(false);
+      setBusy(false);
+    }
+  }
+
+  async function confirmRegistry() {
+    const operations = props.operations;
+    const candidate = checked();
+    if (
+      operations === undefined ||
+      candidate === undefined ||
+      !candidate.probe.anonymousAccess ||
+      busy()
+    ) {
+      return;
+    }
+    const configured = checkedSource();
+    if (configured !== undefined) {
+      if (configured.enabled) {
+        setStatus(`${configured.displayName} is already added and enabled.`);
+        return;
+      }
+      await toggleSource(configured);
+      return;
+    }
+    controller?.abort();
+    controller = new AbortController();
+    setBusy(true);
+    setError(undefined);
+    setStatus(undefined);
+    try {
+      const existing = sources();
+      const priority = nextPriority(existing);
+      await operations.addPluginRegistry({
+        kind: candidate.kind,
+        baseUrl: candidate.requestedBaseUrl,
+        allowInsecureHttp: candidate.allowInsecureHttp,
+        displayName: candidate.probe.registryName,
+        enabled: true,
+        priority,
+        expectedRegistryId: candidate.probe.registryId,
+        expectedIdentityDigest: candidate.probe.identityDigest,
+        signal: controller.signal,
+      });
+      setChecked(undefined);
+      if (props.context === "system") closeSystemDialog();
+      setStatus(`${candidate.probe.registryName} was added and enabled.`);
+      await refreshSources({ preserveNotice: true });
+    } catch (caught) {
+      await handleCreateFailure(caught, candidate);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleCreateFailure(
+    caught: unknown,
+    candidate: CheckedRegistry,
+  ): Promise<void> {
+    if (caught instanceof ApiClientError && caught.status === 409) {
+      await refreshSources({ preserveNotice: true });
+      const configured = exactConfiguredSource(sources(), candidate);
+      if (configured !== undefined) {
+        setError(undefined);
+        setStatus(
+          configured.enabled
+            ? `${configured.displayName} is already added and enabled.`
+            : `${configured.displayName} is already added but disabled. Enable the existing source to continue.`,
+        );
+        return;
+      }
+      setError(
+        "Core reports a registry-source identity conflict. The source list was refreshed and the add command was not retried.",
+      );
+      return;
+    }
+    await handleMutationFailure(caught);
+  }
+
+  async function toggleSource(source: PluginRegistrySource) {
+    const operations = props.operations;
+    if (operations === undefined || busy()) return;
+    controller?.abort();
+    controller = new AbortController();
+    setBusy(true);
+    setError(undefined);
+    setStatus(undefined);
+    try {
+      await operations.updatePluginRegistry({
+        sourceId: source.sourceId,
+        expectedRevision: source.revision,
+        displayName: source.displayName,
+        enabled: !source.enabled,
+        priority: source.priority,
+        signal: controller.signal,
+      });
+      setStatus(`${source.displayName} was ${source.enabled ? "disabled" : "enabled"}.`);
+      await refreshSources({ preserveNotice: true });
+    } catch (caught) {
+      await handleMutationFailure(caught, source.sourceId);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function beginSourceEdit(source: PluginRegistrySource): void {
+    setEditSourceId(source.sourceId);
+    setEditDisplayName(source.displayName);
+    setEditPriority(String(source.priority));
+    setEditEnabled(source.enabled);
+    if (props.context === "system") {
+      setSystemSourceId(source.sourceId);
+      setSystemDialog("edit");
+    }
+    setError(undefined);
+    setStatus(undefined);
+  }
+
+  function cancelSourceEdit(): void {
+    setEditSourceId(undefined);
+    setEditDisplayName("");
+    setEditPriority("");
+    setEditEnabled(false);
+  }
+
+  async function saveSourceEdit(source: PluginRegistrySource) {
+    const operations = props.operations;
+    const displayName = editDisplayName().trim();
+    const priority = Number(editPriority());
+    if (operations === undefined || busy() || editSourceId() !== source.sourceId) {
+      return;
+    }
+    if (
+      !displayName ||
+      new TextEncoder().encode(displayName).byteLength > 128
+    ) {
+      setError("Registry display name must be 1 to 128 UTF-8 bytes.");
+      return;
+    }
+    if (!Number.isInteger(priority) || priority < 0 || priority > 1_000) {
+      setError("Registry priority must be an integer from 0 to 1000.");
+      return;
+    }
+    controller?.abort();
+    controller = new AbortController();
+    setBusy(true);
+    setError(undefined);
+    setStatus(undefined);
+    try {
+      await operations.updatePluginRegistry({
+        sourceId: source.sourceId,
+        expectedRevision: source.revision,
+        displayName,
+        enabled: editEnabled(),
+        priority,
+        signal: controller.signal,
+      });
+      cancelSourceEdit();
+      if (props.context === "system") closeSystemDialog();
+      setStatus(`${displayName} was saved at a new Core revision.`);
+      await refreshSources({ preserveNotice: true });
+    } catch (caught) {
+      await handleMutationFailure(caught, source.sourceId);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function removeSource(source: PluginRegistrySource) {
+    const operations = props.operations;
+    if (deleteConfirmation() !== source.sourceId) {
+      setDeleteConfirmation(source.sourceId);
+      setError(undefined);
+      setStatus("Select Confirm removal to remove this registry source.");
+      return;
+    }
+    if (operations === undefined || busy()) return;
+    controller?.abort();
+    controller = new AbortController();
+    setBusy(true);
+    setDeleteConfirmation(undefined);
+    setError(undefined);
+    setStatus(undefined);
+    try {
+      await operations.deletePluginRegistry({
+        sourceId: source.sourceId,
+        expectedRevision: source.revision,
+        signal: controller.signal,
+      });
+      setCatalog(undefined);
+      setCatalogSourceId(undefined);
+      if (props.context === "system") closeSystemDialog();
+      setStatus(`${source.displayName} was removed.`);
+      await refreshSources({ preserveNotice: true });
+    } catch (caught) {
+      await handleMutationFailure(caught, source.sourceId);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function browseSource(source: PluginRegistrySource) {
+    const operations = props.operations;
+    if (operations === undefined || busy()) return;
+    controller?.abort();
+    controller = new AbortController();
+    setBusy(true);
+    setCatalog(undefined);
+    setCatalogSourceId(source.sourceId);
+    setError(undefined);
+    setStatus(undefined);
+    try {
+      setCatalog(
+        await operations.listPluginRegistryCatalog({
+          sourceId: source.sourceId,
+          page: 1,
+          pageSize: 24,
+          query: query(),
+          signal: controller.signal,
+        }),
+      );
+    } catch (caught) {
+      setError(registryMessage(caught));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function openSystemDialog(
+    dialog: SystemRegistryDialog,
+    source?: PluginRegistrySource,
+  ): void {
+    setError(undefined);
+    setStatus(undefined);
+    if (dialog === "add") setChecked(undefined);
+    setSystemSourceId(source?.sourceId);
+    setSystemDialog(dialog);
+    if (dialog === "delete" && source !== undefined) {
+      setDeleteConfirmation(source.sourceId);
+    }
+  }
+
+  function closeSystemDialog(): void {
+    if (systemDialog() === "add") setChecked(undefined);
+    setSystemDialog(undefined);
+    setSystemSourceId(undefined);
+    setDeleteConfirmation(undefined);
+    if (editSourceId() !== undefined) cancelSourceEdit();
+  }
+
+  function openSystemCatalog(source: PluginRegistrySource): void {
+    openSystemDialog("catalog", source);
+    void browseSource(source);
+  }
+
+  async function handleMutationFailure(caught: unknown, sourceId?: string) {
+    if (caught instanceof ApiClientError && caught.status === 409) {
+      await refreshSources({ preserveNotice: true });
+      setError(
+        "Core has a newer registry-source revision. The source list was refreshed and the command was not retried.",
+      );
+      closeDialogForMissingSource(sourceId);
+      return;
+    }
+    let inspected: PluginRegistrySource | undefined;
+    if (sourceId !== undefined && props.operations !== undefined) {
+      try {
+        inspected = await props.operations.inspectPluginRegistry({ sourceId });
+      } catch {
+        // The bounded active-source list below remains the common reconciliation
+        // fallback when exact tombstone inspection is unavailable.
+      }
+    }
+    await refreshSources({ preserveNotice: true });
+    const inspection =
+      inspected === undefined
+        ? ""
+        : ` Core inspection reports ${inspected.status} at revision ${inspected.revision}.`;
+    setError(
+      `${registryMessage(caught)} The outcome may be unknown.${inspection} Core state was refetched and the command was not retried.`,
+    );
+    closeDialogForMissingSource(sourceId);
+  }
+
+  function closeDialogForMissingSource(sourceId?: string): void {
+    if (
+      props.context === "system" &&
+      sourceId !== undefined &&
+      systemSourceId() === sourceId &&
+      !sources().some((source) => source.sourceId === sourceId)
+    ) {
+      closeSystemDialog();
+    }
+  }
+
+  return {
+    listing,
+    selection,
+    customUrl,
+    allowInsecureHttp,
+    checked,
+    catalog,
+    catalogSourceId,
+    query,
+    setQuery,
+    busy,
+    loadingSources,
+    checking,
+    localOnly,
+    error,
+    status,
+    deleteConfirmation,
+    editSourceId,
+    editDisplayName,
+    setEditDisplayName,
+    editPriority,
+    setEditPriority,
+    editEnabled,
+    setEditEnabled,
+    systemDialog,
+    recommendedUrl,
+    candidateUrl,
+    sources,
+    systemSource,
+    checkedSource,
+    refreshSources,
+    chooseSelection,
+    editCustomUrl,
+    editInsecure,
+    continueWithLocalSources,
+    checkRegistry,
+    confirmRegistry,
+    toggleSource,
+    beginSourceEdit,
+    cancelSourceEdit,
+    saveSourceEdit,
+    removeSource,
+    browseSource,
+    openSystemDialog,
+    closeSystemDialog,
+    openSystemCatalog,
+  };
+}
+
+function exactConfiguredSource(
+  sources: readonly PluginRegistrySource[],
+  candidate: CheckedRegistry,
+): PluginRegistrySource | undefined {
+  return sources.find(
+    (source) =>
+      source.registryId === candidate.probe.registryId &&
+      source.identityDigest === candidate.probe.identityDigest,
+  );
+}
+
+function registryMessage(caught: unknown): string {
+  if (caught instanceof Error) return caught.message;
+  return "The plugin registry operation could not continue.";
+}
+
+function nextPriority(sources: readonly PluginRegistrySource[]): number {
+  if (sources.length === 0) return 0;
+  const used = new Set(sources.map((source) => source.priority));
+  const afterLast = Math.max(...used) + 10;
+  if (afterLast <= 1_000) return afterLast;
+  for (let candidate = 0; candidate <= 1_000; candidate += 1) {
+    if (!used.has(candidate)) return candidate;
+  }
+  throw new Error("No registry priority slot is available.");
+}

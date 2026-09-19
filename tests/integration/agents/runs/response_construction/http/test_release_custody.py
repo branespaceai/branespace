@@ -65,7 +65,7 @@ from branespace.kernel.domain.governance.command_idempotency import (
     CommandIdempotencyRecordState,
     CommandIdempotencyReservationState,
 )
-from tests.integration.agents.runs.sequential.http import test_challenge_custody as v1
+from tests.integration.agents.runs.sequential.http import challenge_custody_fixtures as v1
 from tests.support.computer.resources.descriptors import _descriptor
 from tests.support.substrate.command_idempotency import initialize_home
 

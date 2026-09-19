@@ -1,0 +1,694 @@
+import { Show, createSignal } from "solid-js";
+import { render } from "solid-js/web";
+import {
+  describe,
+  expect,
+  test,
+  vi,
+} from "vitest";
+import { FrontendModuleCatalog } from "../../../composition/catalog";
+import type { FrontendContributionModule } from "../../../composition/contracts";
+import { ExtensionRegistry } from "../../../composition/extensionRegistry";
+import { FrontendHostRegistry, nativeDomHost } from "../../../composition/hostRegistry";
+import { LocalUiCommandRegistry } from "../../../composition/localUiCommandRegistry";
+import { FrontendModuleRuntimeManager } from "../../../composition/moduleRuntime";
+import { PresentationRegistry } from "../../../composition/presentationRegistry";
+import { FrontendViewManager } from "../../../composition/viewManager";
+import type { AgentSessionWorkspaceOperations } from "../../../contracts/agents/agentic";
+import { ShellCompositionWorkspace, WorkspaceViewPane } from "./ShellCompositionWorkspace";
+import {
+  activeDisposers,
+  agenticHost,
+  agenticViewOperations,
+  agenticViewOperationsForSessions,
+  bindAgenticView,
+  chooseViewType,
+  flushMicrotasks,
+  numberedAgentSession,
+  openSessionOptions,
+  queryButton,
+  renderWorkspace,
+  sessionWorkspace,
+  setupWorkspaceFixtures,
+  spatialAgentSession,
+  viewMenuSummary,
+  waitFor,
+  waitForElement,
+} from "./workspaceFixtures";
+
+describe("Shell contribution workspace", () => {
+  setupWorkspaceFixtures();
+
+  test("releases the actual workspace pane before an HMR-style remount", async () => {
+    let controllerNumber = 0;
+    let firstDisposalStarted = false;
+    let resolveFirstDisposal: (() => void) | undefined;
+    const firstDisposal = new Promise<void>((resolve) => {
+      resolveFirstDisposal = resolve;
+    });
+    const module: FrontendContributionModule = {
+      apiVersion: 1,
+      activate() {
+        return {
+          createView() {
+            controllerNumber += 1;
+            const exactControllerNumber = controllerNumber;
+            return {
+              kind: "dom",
+              mount(container) {
+                container.textContent = `controller ${exactControllerNumber}`;
+              },
+              async dispose() {
+                if (exactControllerNumber === 1) {
+                  firstDisposalStarted = true;
+                  await firstDisposal;
+                }
+              },
+            };
+          },
+          dispose() {},
+        };
+      },
+    };
+    const catalog = new FrontendModuleCatalog([
+      {
+        descriptor: {
+          id: "ai.test.hmr",
+          title: "HMR test module",
+          version: "1.0.0",
+          apiVersion: 1,
+          trust: "bundled-trusted",
+          backendPluginDependencies: [],
+          views: [
+            {
+              id: "workspace",
+              title: "Workspace",
+              description: "An HMR lifecycle test workspace.",
+              hostId: nativeDomHost.id,
+            },
+          ],
+        },
+        load: async () => module,
+      },
+    ]);
+    const extensions = new ExtensionRegistry();
+    const modules = new FrontendModuleRuntimeManager(
+      catalog,
+      extensions,
+      new PresentationRegistry(),
+      new LocalUiCommandRegistry(),
+    );
+    const hosts = new FrontendHostRegistry();
+    const hostRegistration = hosts.register("ai.branespace.shell", nativeDomHost);
+    const views = new FrontendViewManager(modules, hosts, extensions);
+    const viewId = views.createView("ai.test.hmr", "workspace");
+    const [generation, setGeneration] = createSignal<object | undefined>({});
+    const host = document.createElement("div");
+    document.body.append(host);
+    const disposeSolid = render(
+      () => (
+        <Show when={generation()} keyed>
+          <WorkspaceViewPane
+            viewId={viewId}
+            snapshot={views.snapshot()[0]}
+            views={views}
+          />
+        </Show>
+      ),
+      host,
+    );
+
+    try {
+      await waitFor(() => views.snapshot()[0]?.state === "mounted");
+      const firstTarget = host.querySelector(".workspace-pane__mount");
+      expect(firstTarget?.textContent).toBe("controller 1");
+
+      setGeneration(undefined);
+      setGeneration({});
+      await waitFor(
+        () => firstDisposalStarted && views.snapshot()[0]?.state === "loading",
+      );
+
+      expect(firstDisposalStarted).toBe(true);
+      expect(controllerNumber).toBe(1);
+      expect(views.snapshot()[0]?.state).toBe("loading");
+      expect(host.querySelector(".workspace-pane__mount")).not.toBe(firstTarget);
+
+      resolveFirstDisposal?.();
+      await waitFor(() => views.snapshot()[0]?.state === "mounted");
+      expect(controllerNumber).toBe(2);
+      expect(host.querySelector(".workspace-pane__mount")?.textContent).toBe(
+        "controller 2",
+      );
+    } finally {
+      resolveFirstDisposal?.();
+      disposeSolid();
+      await views.closeAll().catch(() => undefined);
+      await modules.disposeAll().catch(() => undefined);
+      hostRegistration.dispose();
+      host.remove();
+    }
+  });
+
+  test("renames a tab, remeasures overflow, and keeps the browser title as a projection", async () => {
+    const renamedTitle =
+      "Renamed durable session with a substantially longer title";
+    vi.stubGlobal("prompt", vi.fn(() => renamedTitle));
+    const { host } = renderWorkspace(agenticHost());
+    await waitFor(() => host.querySelectorAll("[role='tab']").length === 1);
+    const tabList = host.querySelector<HTMLDivElement>(".workspace-tab-list");
+    if (tabList === null) throw new Error("Missing workspace tab scrollport.");
+    let contentWidth = 240;
+    Object.defineProperties(tabList, {
+      clientWidth: { configurable: true, value: 320 },
+      scrollWidth: {
+        configurable: true,
+        get: () => contentWidth,
+      },
+    });
+    window.dispatchEvent(new Event("resize"));
+    expect(
+      host.querySelector('button[aria-label="Scroll workspace tabs right"]'),
+    ).toBeNull();
+    const rename = Array.from(
+      openSessionOptions(host).panel.querySelectorAll<HTMLButtonElement>("button"),
+    ).find((button) => button.textContent?.trim() === "Rename");
+
+    contentWidth = 640;
+    rename?.click();
+
+    await waitFor(
+      () => vi.mocked(sessionWorkspace.renameAgentSession).mock.calls.length === 1,
+    );
+    expect(sessionWorkspace.renameAgentSession).toHaveBeenCalledWith({
+      sessionId: spatialAgentSession().summary.sessionId,
+      title: renamedTitle,
+    });
+    expect(host.querySelector("[role='tab']")?.textContent).toContain(
+      renamedTitle,
+    );
+    const forward = await waitForElement<HTMLButtonElement>(
+      host,
+      'button[aria-label="Scroll workspace tabs right"]',
+    );
+    expect(forward.disabled).toBe(false);
+  });
+
+  test("opens a fresh default view when the product chrome requests one", async () => {
+    const host = document.createElement("div");
+    document.body.append(host);
+    const [openViewRequest, setOpenViewRequest] = createSignal(0);
+    const disposeSolid = render(
+      () => (
+        <ShellCompositionWorkspace
+          agenticHost={agenticHost()}
+          openViewRequest={openViewRequest()}
+          showViewMenu={false}
+        />
+      ),
+      host,
+    );
+    activeDisposers.push(() => {
+      disposeSolid();
+      host.remove();
+    });
+
+    await waitFor(() => host.querySelectorAll(".agentic-workspace").length === 1);
+    expect(host.querySelector(".workspace-view-menu")).toBeNull();
+
+    setOpenViewRequest(1);
+    await waitFor(() => host.querySelectorAll(".agentic-workspace").length === 2);
+    expect(bindAgenticView).toHaveBeenCalledTimes(2);
+  });
+
+  test("bounds a stalled create response and reconciles the durable view from Core", async () => {
+    vi.useFakeTimers();
+    try {
+      const original = spatialAgentSession().summary;
+      const reconciled = {
+        ...original,
+        sessionId: "9bbbbbbb-0000-4000-8000-000000000001",
+        title: "Reconciled session",
+        turnCount: 0,
+        latestTurnId: null,
+        latestTurnState: null,
+        activeTurnId: null,
+        activeTurnState: null,
+      };
+      let listCount = 0;
+      sessionWorkspace.listAgentSessions = vi.fn(async () => {
+        listCount += 1;
+        return { sessions: listCount === 1 ? [original] : [reconciled, original] };
+      });
+      sessionWorkspace.createAgentSession = vi.fn<
+        AgentSessionWorkspaceOperations["createAgentSession"]
+      >(
+        ({ signal } = {}) =>
+          new Promise<never>((_resolve, reject) => {
+            signal?.addEventListener(
+              "abort",
+              () => reject(new Error("request aborted")),
+              { once: true },
+            );
+          }),
+      );
+      const { host } = renderWorkspace(agenticHost());
+      await vi.advanceTimersByTimeAsync(0);
+      await flushMicrotasks();
+      expect(host.querySelectorAll("[role='tab']")).toHaveLength(1);
+
+      chooseViewType(host, "Conversation");
+      expect(document.body.querySelector(".workspace-toast")?.textContent).toContain(
+        "Creating a view…",
+      );
+
+      await vi.advanceTimersByTimeAsync(3_000);
+      await flushMicrotasks();
+
+      expect(host.querySelectorAll("[role='tab']")).toHaveLength(2);
+      expect(host.textContent).toContain("Reconciled session");
+      expect(document.body.querySelector(".workspace-toast")?.textContent).toContain(
+        "reconciling with Core",
+      );
+      expect(sessionWorkspace.createAgentSession).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  test("bounds a stalled archive response and removes a Core-confirmed archived view", async () => {
+    vi.useFakeTimers();
+    try {
+      let listCount = 0;
+      sessionWorkspace.listAgentSessions = vi.fn(async () => {
+        listCount += 1;
+        const active = spatialAgentSession().summary;
+        return {
+          sessions:
+            listCount === 1
+              ? [active]
+              : [{ ...active, archived: true, revision: active.revision + 1 }],
+        };
+      });
+      sessionWorkspace.archiveAgentSession = vi.fn<
+        AgentSessionWorkspaceOperations["archiveAgentSession"]
+      >(
+        ({ signal }) =>
+          new Promise<never>((_resolve, reject) => {
+            signal?.addEventListener(
+              "abort",
+              () => reject(new Error("request aborted")),
+              { once: true },
+            );
+          }),
+      );
+      const { host } = renderWorkspace(agenticHost());
+      await vi.advanceTimersByTimeAsync(0);
+      await flushMicrotasks();
+      const archive = Array.from(
+        openSessionOptions(host).panel.querySelectorAll<HTMLButtonElement>("button"),
+      ).find((button) => button.textContent?.trim() === "Archive");
+
+      archive?.click();
+      expect(document.body.querySelector(".workspace-toast")?.textContent).toContain(
+        "Archiving the session…",
+      );
+
+      await vi.advanceTimersByTimeAsync(3_000);
+      await flushMicrotasks();
+
+      expect(host.querySelectorAll("[role='tab']")).toHaveLength(0);
+      expect(document.body.querySelector(".workspace-toast")?.textContent).toContain(
+        "reconciling with Core",
+      );
+      expect(sessionWorkspace.archiveAgentSession).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  test("explains missing command authority instead of silently ignoring + View", async () => {
+    const host = document.createElement("div");
+    const tabsMount = document.createElement("nav");
+    document.body.append(tabsMount, host);
+    const disposeSolid = render(
+      () => (
+        <ShellCompositionWorkspace
+          agenticHost={undefined}
+          compactControls
+          tabMount={tabsMount}
+        />
+      ),
+      host,
+    );
+    activeDisposers.push(() => {
+      disposeSolid();
+      tabsMount.remove();
+      host.remove();
+    });
+
+    await waitFor(() => viewMenuSummary(tabsMount) !== undefined);
+    expect(host.textContent).toContain(
+      "Reconnect this browser to open your saved work. Your workspace and setup remain on this computer.",
+    );
+
+    chooseViewType(tabsMount, "Conversation");
+
+    await waitFor(() =>
+      document.body.querySelector(".workspace-toast")?.textContent?.includes(
+        "This browser is not connected. Reconnect to Branespace to open your saved work.",
+      ),
+    );
+    expect(tabsMount.querySelector("[role='tab']")).toBeNull();
+    expect(bindAgenticView).not.toHaveBeenCalled();
+  });
+
+  test("preserves open view custody while transient command authority is locked", async () => {
+    const host = document.createElement("div");
+    const stableHost = agenticHost();
+    const [authorityState, setAuthorityState] = createSignal<
+      "active" | "locked" | "suspended"
+    >("active");
+    document.body.append(host);
+    const disposeSolid = render(
+      () => (
+        <ShellCompositionWorkspace
+          agenticHost={stableHost}
+          authorityState={authorityState()}
+        />
+      ),
+      host,
+    );
+    activeDisposers.push(() => {
+      disposeSolid();
+      host.remove();
+    });
+
+    await waitFor(() => host.querySelectorAll(".agentic-workspace").length === 1);
+    const retainedView = host.querySelector(".agentic-workspace");
+    const retainedTab = host.querySelector("[role='tab']");
+
+    setAuthorityState("locked");
+    await waitFor(
+      () =>
+        host
+          .querySelector("[data-frontend-contribution-host]")
+          ?.getAttribute("data-command-authority-state") === "locked" &&
+        host.textContent?.includes("Reconnecting to local Core"),
+    );
+
+    expect(host.querySelector(".agentic-workspace")).toBe(retainedView);
+    expect(host.querySelector("[role='tab']")).toBe(retainedTab);
+    expect(host.querySelectorAll(".agentic-workspace")).toHaveLength(1);
+    expect(bindAgenticView).toHaveBeenCalledTimes(1);
+
+    setAuthorityState("active");
+    await waitFor(
+      () =>
+        host
+          .querySelector("[data-frontend-contribution-host]")
+          ?.getAttribute("data-command-authority-state") === "active",
+    );
+    expect(host.querySelector(".agentic-workspace")).toBe(retainedView);
+    expect(host.querySelector("[role='tab']")).toBe(retainedTab);
+    expect(bindAgenticView).toHaveBeenCalledTimes(1);
+  });
+
+  test("automatically dismisses workspace notifications after five seconds", async () => {
+    vi.useFakeTimers();
+    try {
+      const host = document.createElement("div");
+      document.body.append(host);
+      const disposeSolid = render(
+        () => <ShellCompositionWorkspace agenticHost={undefined} />,
+        host,
+      );
+      activeDisposers.push(() => {
+        disposeSolid();
+        host.remove();
+      });
+
+      await vi.advanceTimersByTimeAsync(0);
+      expect(document.body.querySelector(".workspace-toast")?.textContent).toContain(
+        "This browser is not connected. Reconnect to Branespace to open your saved work.",
+      );
+
+      await vi.advanceTimersByTimeAsync(4_999);
+      expect(document.body.querySelector(".workspace-toast")).not.toBeNull();
+
+      await vi.advanceTimersByTimeAsync(1);
+      expect(document.body.querySelector(".workspace-toast")).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  test("projects real tabs into product chrome and preserves the spatial canvas across semantic refreshes", async () => {
+    const host = document.createElement("div");
+    const tabsMount = document.createElement("nav");
+    document.body.append(tabsMount, host);
+    const operations = agenticViewOperations();
+    bindAgenticView.mockImplementation(() => operations);
+    const disposeSolid = render(
+      () => (
+        <ShellCompositionWorkspace
+          agenticHost={agenticHost()}
+          compactControls
+          spatialEnabledByDefault
+          tabMount={tabsMount}
+        />
+      ),
+      host,
+    );
+    activeDisposers.push(() => {
+      disposeSolid();
+      tabsMount.remove();
+      host.remove();
+    });
+
+    await waitFor(() => host.querySelectorAll(".agentic-workspace").length === 1);
+    await waitFor(() => host.querySelectorAll(".spatial-enhancement").length === 1);
+    expect(host.querySelector("[role='tab']")).toBeNull();
+    expect(tabsMount.querySelectorAll("[role='tab']")).toHaveLength(1);
+    expect(tabsMount.textContent).toContain("Spatial durable session");
+    const toolbarTabs = tabsMount.querySelector(".workspace-tabs");
+    expect(
+      toolbarTabs?.lastElementChild?.classList.contains(
+        "workspace-view-menu--toolbar",
+      ),
+    ).toBe(true);
+    const tabWrap = tabsMount.querySelector(".workspace-tab-wrap");
+    expect(
+      tabWrap?.firstElementChild?.classList.contains("workspace-tab-menu"),
+    ).toBe(true);
+    expect(tabWrap?.querySelector(".workspace-tab__icon")).toBeNull();
+    expect(toolbarTabs?.textContent).toContain("+ View");
+    expect(host.textContent).toContain("Spatial: loaded");
+
+    const field = host.querySelector<HTMLElement>(".spatial-field");
+    expect(field).not.toBeNull();
+    await waitFor(() => field?.querySelectorAll(".spatial-card").length === 2);
+    const initialUserCard = field?.querySelector<HTMLElement>(
+      ".spatial-card--user",
+    );
+    const initialAssistantCard = field?.querySelector<HTMLElement>(
+      ".spatial-card--assistant",
+    );
+    const canvas = document.createElement("canvas");
+    canvas.className = "spatial-three-canvas";
+    field?.prepend(canvas);
+    queryButton(host, "Refresh")?.click();
+    await waitFor(
+      () =>
+        vi.mocked(operations.getAgentSession!).mock.calls.length >= 2,
+    );
+    await waitFor(() => field?.querySelectorAll(".spatial-card").length === 2);
+    expect(field?.querySelectorAll(".spatial-card--user")).toHaveLength(1);
+    expect(field?.querySelectorAll(".spatial-card--assistant")).toHaveLength(1);
+    expect(field?.querySelectorAll(".spatial-card__header")).toHaveLength(2);
+    expect(field?.querySelectorAll(".spatial-card__footer")).toHaveLength(2);
+    expect(field?.querySelector(".spatial-card--user")).toBe(initialUserCard);
+    expect(field?.querySelector(".spatial-card--assistant")).toBe(
+      initialAssistantCard,
+    );
+    expect(field?.textContent).toContain("Preserve this turn across refreshes.");
+    expect(field?.textContent).toContain("Durable spatial lifecycle evidence.");
+    expect(canvas.isConnected).toBe(true);
+    expect(field?.firstElementChild).toBe(canvas);
+  });
+
+  test("keeps many product tabs locally scrollable through active-session archive", async () => {
+    const sessions = Array.from({ length: 8 }, (_, index) =>
+      numberedAgentSession(index + 1),
+    );
+    sessionWorkspace.listAgentSessions = vi.fn(async () => ({
+      sessions: sessions.map((session) => session.summary),
+    }));
+    sessionWorkspace.createAgentSession = vi.fn();
+    bindAgenticView.mockImplementation(() =>
+      agenticViewOperationsForSessions(sessions),
+    );
+
+    const host = document.createElement("div");
+    const tabsMount = document.createElement("nav");
+    tabsMount.className = "product-toolbar-tabs";
+    document.body.append(tabsMount, host);
+    const disposeSolid = render(
+      () => (
+        <ShellCompositionWorkspace
+          agenticHost={agenticHost()}
+          compactControls
+          tabMount={tabsMount}
+        />
+      ),
+      host,
+    );
+    activeDisposers.push(() => {
+      disposeSolid();
+      tabsMount.remove();
+      host.remove();
+    });
+
+    await waitFor(() => tabsMount.querySelectorAll("[role='tab']").length === 8);
+    const tabList = tabsMount.querySelector<HTMLDivElement>(
+      ".workspace-tab-list",
+    );
+    if (tabList === null) throw new Error("Missing workspace tab scrollport.");
+    let scrollLeft = 0;
+    Object.defineProperties(tabList, {
+      clientWidth: { configurable: true, value: 320 },
+      scrollWidth: { configurable: true, value: 1_200 },
+      scrollLeft: {
+        configurable: true,
+        get: () => scrollLeft,
+        set: (value: number) => {
+          scrollLeft = value;
+        },
+      },
+    });
+    const scrollBy = vi.fn(({ left = 0 }: ScrollToOptions) => {
+      scrollLeft = Math.min(880, Math.max(0, scrollLeft + left));
+      tabList.dispatchEvent(new Event("scroll"));
+    });
+    Object.defineProperty(tabList, "scrollBy", {
+      configurable: true,
+      value: scrollBy,
+    });
+    window.dispatchEvent(new Event("resize"));
+
+    const backward = await waitForElement<HTMLButtonElement>(
+      tabsMount,
+      'button[aria-label="Scroll workspace tabs left"]',
+    );
+    const forward = await waitForElement<HTMLButtonElement>(
+      tabsMount,
+      'button[aria-label="Scroll workspace tabs right"]',
+    );
+    expect(tabList.contains(backward)).toBe(false);
+    expect(tabList.contains(forward)).toBe(false);
+    expect(backward.disabled).toBe(true);
+    expect(forward.disabled).toBe(false);
+
+    forward.click();
+    expect(scrollBy).toHaveBeenCalledWith(
+      expect.objectContaining({ left: expect.any(Number) }),
+    );
+    expect(backward.disabled).toBe(false);
+    scrollLeft = 880;
+    tabList.dispatchEvent(new Event("scroll"));
+    expect(forward.disabled).toBe(true);
+
+    const tabs = Array.from(
+      tabsMount.querySelectorAll<HTMLButtonElement>("[role='tab']"),
+    );
+    const finalTab = tabs.at(-1);
+    if (finalTab === undefined) throw new Error("Missing final workspace tab.");
+    tabList.getBoundingClientRect = () =>
+      ({ left: 0, right: 320 }) as DOMRect;
+    finalTab.getBoundingClientRect = () =>
+      ({ left: 1_000, right: 1_200 }) as DOMRect;
+    const unboundedReveal = vi.fn();
+    Object.defineProperty(finalTab, "scrollIntoView", {
+      configurable: true,
+      value: unboundedReveal,
+    });
+    scrollBy.mockClear();
+    tabs[0]?.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "End", bubbles: true }),
+    );
+    expect(finalTab.getAttribute("aria-selected")).toBe("true");
+    expect(scrollBy).toHaveBeenCalledWith(
+      expect.objectContaining({ left: 880 }),
+    );
+    expect(unboundedReveal).not.toHaveBeenCalled();
+
+    const { trigger, panel } = openSessionOptions(tabsMount, 7);
+    expect(trigger.getAttribute("aria-expanded")).toBe("true");
+    expect(panel.getAttribute("role")).toBe("menu");
+    expect(tabList.contains(panel)).toBe(false);
+    expect(document.body.contains(panel)).toBe(true);
+    const menuItems = Array.from(
+      panel.querySelectorAll<HTMLElement>('[role="menuitem"]'),
+    );
+    await waitFor(() => document.activeElement === menuItems[0]);
+    expect(menuItems[0]?.textContent?.trim()).toBe("Close");
+    menuItems[0]?.dispatchEvent(
+      new KeyboardEvent("keydown", {
+        key: "ArrowDown",
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+    expect(document.activeElement?.textContent?.trim()).toBe("Rename");
+
+    document.activeElement?.dispatchEvent(
+      new KeyboardEvent("keydown", {
+        key: "Escape",
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+    expect(document.body.contains(panel)).toBe(false);
+    expect(trigger.getAttribute("aria-expanded")).toBe("false");
+    expect(document.activeElement).toBe(trigger);
+
+    const fallbackTab = tabs.at(-2);
+    if (fallbackTab === undefined) {
+      throw new Error("Missing fallback workspace tab.");
+    }
+    fallbackTab.getBoundingClientRect = () =>
+      ({ left: 800, right: 1_020 }) as DOMRect;
+    scrollBy.mockClear();
+    const archivePanel = openSessionOptions(tabsMount, 7).panel;
+    const archive = Array.from(
+      archivePanel.querySelectorAll<HTMLButtonElement>("button"),
+    ).find((button) => button.textContent?.trim() === "Archive");
+    archive?.click();
+
+    await waitFor(
+      () => tabsMount.querySelectorAll("[role='tab']").length === 7,
+    );
+    const survivingTabs = Array.from(
+      tabsMount.querySelectorAll<HTMLButtonElement>("[role='tab']"),
+    );
+    expect(sessionWorkspace.archiveAgentSession).toHaveBeenCalledOnce();
+    expect(sessionWorkspace.archiveAgentSession).toHaveBeenCalledWith({
+      sessionId: sessions[0]?.summary.sessionId,
+      signal: expect.any(AbortSignal),
+    });
+    expect(survivingTabs.at(-1)).toBe(fallbackTab);
+    expect(fallbackTab.getAttribute("aria-selected")).toBe("true");
+    expect(fallbackTab.tabIndex).toBe(0);
+    expect(document.activeElement).toBe(fallbackTab);
+    expect(
+      host.querySelectorAll(".workspace-pane:not([hidden])"),
+    ).toHaveLength(1);
+    expect(new URL(window.location.href).searchParams.get("session")).toBe(
+      sessions[1]?.summary.sessionId,
+    );
+    await waitFor(() => scrollBy.mock.calls.length > 0);
+    expect(scrollBy).toHaveBeenCalledWith(
+      expect.objectContaining({ left: 700 }),
+    );
+  });
+});

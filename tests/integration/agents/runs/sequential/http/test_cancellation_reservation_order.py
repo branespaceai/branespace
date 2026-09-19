@@ -28,7 +28,7 @@ from branespace.kernel.domain.agents.sequential.admission.sequential_command_res
 from branespace.kernel.domain.agents.sequential.admission.sequential_http_idempotency import (
     SequentialHttpCancelIdempotencyInput,
 )
-from tests.integration.agents.runs.sequential.http import test_challenge_custody as custody
+from tests.integration.agents.runs.sequential.http import challenge_custody_fixtures as custody
 from tests.support.agents.sequential.http_cancellation import (
     FakeSequentialHttpCancellationPreflightReader,
 )

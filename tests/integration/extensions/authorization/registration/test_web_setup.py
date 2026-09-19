@@ -417,7 +417,7 @@ class OAuthWebSetupTests(OAuthDiscoveryScenario, unittest.TestCase):
 class OAuthSetupLifespanTests(unittest.IsolatedAsyncioTestCase):
     async def test_handles_close_once_before_presenter_and_runtime_teardown(self):
         from branespace.app.server.application.lifespan import AppServerLifespan
-        from tests.system.computer.executions import test_server_lifespan_shutdown as fixture
+        from tests.system.computer.executions import lifespan_fixtures as fixture
 
         events = []
         lifespan = AppServerLifespan(

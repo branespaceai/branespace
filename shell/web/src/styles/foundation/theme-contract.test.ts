@@ -3,6 +3,8 @@ import { relative, resolve } from "node:path";
 
 import { describe, expect, test } from "vitest";
 
+import { readCssSource as css } from "./cssSource.test.fixture";
+
 const TOKENS = css("foundation/tokens.css");
 const PRODUCT_SHELL = css("chrome/product-shell.css");
 const PRODUCT_SURFACE = css("chrome/product-surface.css");
@@ -11,10 +13,7 @@ const SYSTEM_CORE = css("system/system-core.css");
 const ONBOARDING = css("setup/onboarding.css");
 const UI_PRIMITIVES = css("foundation/ui-primitives.css");
 const WORKSPACE = css("workspace/workspace.css");
-const AGENTIC = readFileSync(
-  resolve(process.cwd(), "src/modules/agentic/workspace/agentic.css"),
-  "utf8",
-);
+const AGENTIC = css("../modules/agentic/workspace/agentic.css");
 const CSS_SOURCES = cssSources(resolve(process.cwd(), "src"));
 const THEME_VALUE_FILES = new Set([
   "src/styles/foundation/tokens.css",
@@ -325,10 +324,6 @@ describe("Shell semantic theme contract", () => {
     ).toContain("display: grid");
   });
 });
-
-function css(name: string): string {
-  return readFileSync(resolve(process.cwd(), `src/styles/${name}`), "utf8");
-}
 
 type CssSource = {
   readonly path: string;

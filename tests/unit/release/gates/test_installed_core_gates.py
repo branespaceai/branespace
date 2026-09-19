@@ -10,7 +10,7 @@ from contextlib import contextmanager, redirect_stderr
 from pathlib import Path
 from unittest.mock import Mock, call, patch
 
-from tests.unit.release.gates.test_direct_gate_runner import (
+from tests.unit.release.gates.direct_gate_fixtures import (
     OTHER_PINS,
     PIN,
     _evidence_contents,

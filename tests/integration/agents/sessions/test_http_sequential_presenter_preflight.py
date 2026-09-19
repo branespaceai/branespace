@@ -10,15 +10,15 @@ from branespace.app.server.features.agents.agent_sessions import AppAgentSession
 from branespace.app.services.agents.sequential_presets import (
     create_sequential_agent_run_composition_preset_v5,
 )
-from tests.integration.agents.sessions.test_agent_sessions import (
-    AUTHORITY_SCOPE,
-    TEST_COMPUTER_SELECTION_ID,
-    configured_service,
-)
-from tests.integration.agents.sessions.test_http_agent_sessions import (
+from tests.integration.agents.sessions.http_session_fixtures import (
     AUTHORIZATION,
     PATH,
     route_app,
+)
+from tests.support.agents.runs.session_service import (
+    AUTHORITY_SCOPE,
+    TEST_COMPUTER_SELECTION_ID,
+    configured_service,
 )
 
 SHELL_ORIGIN = "http://127.0.0.1:5173"

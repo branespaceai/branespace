@@ -17,7 +17,7 @@ from branespace.app.runtime.agent_worker.session import (
     launch_agent_run_sequential_worker,
 )
 from branespace.kernel.domain.substrate.json_values import to_json_compatible
-from tests.integration.extensions.runtime_agents.test_sequential_agent_worker_protocol import (
+from tests.integration.extensions.runtime_agents.worker_protocol_fixtures import (
     DeferredComputerResult,
     RecordingHostCallbacks,
     RevokedComputerHostCallbacks,

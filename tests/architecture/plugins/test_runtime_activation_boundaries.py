@@ -264,6 +264,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         allowed_subprocess_paths = {
             # ADR-162/164: exact Core/Shell bootstrap and child-process custody.
             Path("app/runtime/web_shell/supervisor.py"),
+            Path("app/runtime/web_shell/processes.py"),
             # ADR-160: bounded old-owner liveness evidence before credential closure.
             Path("app/runtime/oauth/writer_owner.py"),
         }

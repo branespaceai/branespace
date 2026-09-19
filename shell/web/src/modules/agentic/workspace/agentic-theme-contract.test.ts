@@ -3,10 +3,9 @@ import { resolve } from "node:path";
 
 import { describe, expect, test } from "vitest";
 
-const AGENTIC = readFileSync(
-  resolve(process.cwd(), "src/modules/agentic/workspace/agentic.css"),
-  "utf8",
-);
+import { readCssSource } from "../../../styles/foundation/cssSource.test.fixture";
+
+const AGENTIC = readCssSource("../modules/agentic/workspace/agentic.css");
 const ATTACHMENTS = readFileSync(
   resolve(process.cwd(), "src/modules/agentic/artifacts/attachments.css"),
   "utf8",

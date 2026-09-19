@@ -17,7 +17,7 @@ from branespace.kernel.domain.tools.agent.authority.scopes import FUNCTION_TOOLS
 from branespace.kernel.domain.tools.agent.declarations.definitions import tool_definition_set_digest
 from branespace.kernel.domain.tools.agent.execution.worker_values import ToolObservation
 from branespace.kernel.domain.tools.agent.values.json_values import parse_bounded_json
-from tests.integration.extensions.runtime_agents.test_sequential_agent_worker_protocol import (
+from tests.integration.extensions.runtime_agents.worker_protocol_fixtures import (
     RecordingHostCallbacks,
     _semantic_input,
 )

@@ -64,7 +64,7 @@ from tests.integration.agents.runs.composition.test_http_sequential_presets impo
     document_body,
 )
 from tests.support.http.fakes import FakeAuthorityVerifier, StaticStatusService
-from tests.system.computer.executions import test_server_lifespan_shutdown as lifespan_fixture
+from tests.system.computer.executions import lifespan_fixtures as lifespan_fixture
 
 PATH = "/api/v1/agent-run-sequential-function-tool-composition-presets"
 OPTIONS = "/api/v1/agent-run-sequential-function-tool-options"

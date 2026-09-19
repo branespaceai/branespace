@@ -70,7 +70,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             Path("app/services/relevance/maintenance/planning.py"),
             Path("app/services/relevance/runtime/production.py"),
             # ADR-154: exact external-record provider route sealing and revalidation.
-            Path("app/services/extensions/domain_records/external_authority.py"),
+            Path("app/services/extensions/domain_records/external_authority_admission.py"),
             # ADR-159: saved finite Profile configuration, with live mounted custody.
             Path("app/services/agents/sequential_presets/function_tools.py"),
             Path("app/services/agents/sequential_presets/function_tool_choices.py"),
@@ -248,9 +248,11 @@ class MountedComputerResourcesArchitectureTests(unittest.TestCase):
         mount_paths = (
             mount_path,
             mount_path.with_name("computer_mount_state.py"),
+            mount_path.with_name("computer_preparation_values.py"),
+            mount_path.with_name("computer_resource_identity.py"),
             mount_path.with_name("computer_stop_evidence.py"),
         )
-        self.assertEqual(len(mount_paths), 3)
+        self.assertEqual(len(mount_paths), 5)
         allowed_prefixes = (
             "branespace.app.runtime.computer.host",
             "branespace.app.runtime.computer.supervisor",
@@ -258,6 +260,8 @@ class MountedComputerResourcesArchitectureTests(unittest.TestCase):
             "branespace.app.services.extensions.runtime.computer.computer_challenge_preparation_handoff",
             "branespace.app.services.extensions.runtime.facets.computer_facets",
             "branespace.app.services.extensions.runtime.computer.computer_mount_state",
+            "branespace.app.services.extensions.runtime.computer.computer_preparation_values",
+            "branespace.app.services.extensions.runtime.computer.computer_resource_identity",
             "branespace.app.services.extensions.runtime.computer.computer_stop_evidence",
             "branespace.app.services.extensions.runtime.mounted.scopes",
             "branespace.kernel.domain.computer.resources.computer_resources",
@@ -550,6 +554,7 @@ class DirectSupervisedComputerExecutionPersistenceArchitectureTests(unittest.Tes
             "store.py",
             "records.py",
             "evidence.py",
+            "evidence_rows.py",
             "shared_quarantine_evidence.py",
             "challenge_coordination.py",
         )
@@ -564,6 +569,7 @@ class DirectSupervisedComputerExecutionPersistenceArchitectureTests(unittest.Tes
         allowed_modules = {
             "branespace.data_layer.sqlite.agents.challenges.records",
             "branespace.data_layer.sqlite.computer_executions.evidence",
+            "branespace.data_layer.sqlite.computer_executions.evidence_rows",
             "branespace.data_layer.sqlite.computer_executions.records",
             "branespace.data_layer.sqlite.computer_executions.shared_quarantine_evidence",
             "branespace.data_layer.sqlite.computer_executions.challenge_coordination",

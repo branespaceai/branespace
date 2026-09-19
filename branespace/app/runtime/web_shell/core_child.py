@@ -1,0 +1,313 @@
+from __future__ import annotations
+
+import argparse
+import asyncio
+import errno
+import os
+import signal
+import socket
+import stat
+import threading
+from pathlib import Path
+from uuid import RFC_4122, UUID
+
+from branespace.app.runtime.web_shell.control import (
+    WebShellControlError,
+    WebShellCoreControlRequest,
+    WebShellCoreControlResult,
+    receive_control_payload,
+    send_control_payload,
+)
+from branespace.app.runtime.web_shell.protocol import (
+    TrustedWebShellLaunch,
+    WebShellCoreReadyV2,
+    send_core_ready_v2_frame,
+    start_parent_death_watcher,
+)
+from branespace.app.server.application.main import (
+    create_server_app,
+)
+from branespace.app.server.application.web_shell_core_child import (
+    SupervisedRuntimeRolloverLatch,
+    WebShellCoreChildError,
+)
+from branespace.app.server.application.web_shell_core_child import (
+    serve_web_shell_core_child as _serve_core_child,
+)
+
+from .processes import (
+    _close_quietly,
+)
+
+# Private child/supervisor protocol value. Only a supervised Core child that
+# armed its runtime-rollover latch may return this exit status.
+_CORE_RUNTIME_ROLLOVER_EXIT_CODE = 75
+
+
+def _core_child_main(argv: list[str] | None = None) -> int:
+    args = _parse_core_child_args(argv)
+    listener = _adopt_bound_loopback_listener(
+        args.listen_fd,
+        allow_accepting=args.listener_already_active,
+    )
+    control = _adopt_core_control_socket(args.control_fd)
+    shell_origin = f"http://127.0.0.1:{args.shell_port}"
+    core_origin = f"http://127.0.0.1:{listener.getsockname()[1]}"
+    request_drain_signal = asyncio.Event()
+    runtime_rollover_latch = SupervisedRuntimeRolloverLatch()
+    ready_sent = False
+    control_thread: threading.Thread | None = None
+    try:
+        _require_supervision_pipe(args.ready_fd, label="Core ready")
+        _require_supervision_pipe(args.parent_death_fd, label="Core parent-death")
+        start_parent_death_watcher(
+            args.parent_death_fd,
+            request_shutdown=lambda: os.kill(os.getpid(), signal.SIGTERM),
+            thread_name="web-shell-core-parent-death",
+        )
+        app = create_server_app(
+            app_home=args.home,
+            core_port=listener.getsockname()[1],
+            plugin_source_roots=tuple(args.plugin_source_root),
+            local_shell_authority_handoff_shell_url=f"{shell_origin}/",
+            installed_runtime_installation_id=args.installation_id,
+            supervisor_lifetime_id=args.supervisor_lifetime_id,
+            issue_initial_trusted_shell_launch=args.issue_initial_pairing,
+            request_drain_signal=request_drain_signal,
+            request_runtime_rollover=runtime_rollover_latch.request,
+        )
+        launch_url = getattr(app.state, "shell_authority_handoff_launch_url", None)
+        if args.issue_initial_pairing:
+            if type(launch_url) is not str:
+                raise WebShellCoreChildError("trusted Web Shell launch is unavailable.")
+            delattr(app.state, "shell_authority_handoff_launch_url")
+            initial_launch = TrustedWebShellLaunch(launch_url)
+        else:
+            if launch_url is not None:
+                raise WebShellCoreChildError("unexpected trusted Web Shell launch was issued.")
+            initial_launch = None
+        control_thread = _start_core_control_server(control, app=app)
+
+        def publish_ready() -> None:
+            nonlocal ready_sent
+            send_core_ready_v2_frame(
+                args.ready_fd,
+                WebShellCoreReadyV2(
+                    core_origin=core_origin,
+                    initial_trusted_launch=initial_launch,
+                ),
+            )
+            ready_sent = True
+
+        runtime_rollover_completed = _serve_core_child(
+            app=app,
+            listener=listener,
+            request_drain_signal=request_drain_signal,
+            publish_ready=publish_ready,
+            runtime_rollover_requested=lambda: runtime_rollover_latch.armed,
+        )
+        return _CORE_RUNTIME_ROLLOVER_EXIT_CODE if runtime_rollover_completed else 0
+    finally:
+        listener.close()
+        control.close()
+        if control_thread is not None:
+            control_thread.join(timeout=1.0)
+        if not ready_sent:
+            _close_quietly(args.ready_fd)
+
+
+def _start_core_control_server(channel: socket.socket, *, app: object) -> threading.Thread:
+    def serve() -> None:
+        while True:
+            try:
+                request = WebShellCoreControlRequest.from_payload(receive_control_payload(channel))
+            except OSError, WebShellControlError:
+                return
+            try:
+                if request.operation == "pair":
+                    issuer = app.state.trusted_shell_launch_issuer
+                    issued = issuer.issue_launch()
+                    result = WebShellCoreControlResult(
+                        request_id=request.request_id,
+                        operation=request.operation,
+                        state="ok",
+                        trusted_launch=TrustedWebShellLaunch(issued.url),
+                        pairing_launch_id=issued.launch_id,
+                        expires_at=issued.expires_at,
+                    )
+                else:
+                    coordinator = app.state.browser_binding_coordinator
+                    count = coordinator.revoke_all_active(reason_code="origin_rebound")
+                    result = WebShellCoreControlResult(
+                        request_id=request.request_id,
+                        operation=request.operation,
+                        state="ok",
+                        revoked_binding_count=count,
+                    )
+            except Exception:
+                result = WebShellCoreControlResult(
+                    request_id=request.request_id,
+                    operation=request.operation,
+                    state="error",
+                    error_code="operation_unavailable",
+                )
+            try:
+                send_control_payload(channel, result.to_payload())
+            except OSError, WebShellControlError:
+                return
+
+    thread = threading.Thread(
+        target=serve,
+        name="web-shell-core-control",
+        daemon=True,
+    )
+    thread.start()
+    return thread
+
+
+def _adopt_core_control_socket(descriptor: int) -> socket.socket:
+    if type(descriptor) is not int or descriptor < 3:
+        raise WebShellCoreChildError("Core control descriptor is invalid.")
+    channel: socket.socket | None = None
+    try:
+        status = os.fstat(descriptor)
+        if not stat.S_ISSOCK(status.st_mode):
+            raise WebShellCoreChildError("Core control descriptor is not a socket.")
+        channel = socket.socket(fileno=descriptor)
+        if channel.family != socket.AF_UNIX or channel.type & 0xF != socket.SOCK_STREAM:
+            raise WebShellCoreChildError("Core control descriptor is invalid.")
+        channel.set_inheritable(False)
+        return channel
+    except WebShellCoreChildError:
+        if channel is not None:
+            channel.close()
+        raise
+    except OSError as exc:
+        if channel is not None:
+            channel.close()
+        raise WebShellCoreChildError("Core control descriptor is unavailable.") from exc
+
+
+def _adopt_bound_loopback_listener(
+    descriptor: int,
+    *,
+    allow_accepting: bool = False,
+) -> socket.socket:
+    if type(descriptor) is not int or descriptor < 3:
+        raise WebShellCoreChildError("Core listener descriptor is invalid.")
+    if type(allow_accepting) is not bool:
+        raise WebShellCoreChildError("Core listener activation policy is invalid.")
+    listener: socket.socket | None = None
+    try:
+        listener = socket.socket(fileno=descriptor)
+        family = listener.family
+        kind = listener.type & 0xF
+        address = listener.getsockname()
+        accepting = _listener_is_accepting(listener)
+    except OSError as exc:
+        if listener is not None:
+            listener.close()
+        raise WebShellCoreChildError("Core listener descriptor is unavailable.") from exc
+    assert listener is not None
+    if (
+        family != socket.AF_INET
+        or kind != socket.SOCK_STREAM
+        or type(address) is not tuple
+        or len(address) < 2
+        or address[0] != "127.0.0.1"
+        or type(address[1]) is not int
+        or not 1 <= address[1] <= 65535
+        or accepting != allow_accepting
+    ):
+        listener.close()
+        raise WebShellCoreChildError(
+            "Core listener descriptor is not an exact bound loopback socket."
+        )
+    listener.set_inheritable(False)
+    return listener
+
+
+def _listener_is_accepting(listener: socket.socket) -> bool:
+    try:
+        return listener.getsockopt(socket.SOL_SOCKET, socket.SO_ACCEPTCONN) != 0
+    except OSError as exc:
+        if exc.errno not in {errno.EINVAL, errno.ENOPROTOOPT}:
+            raise
+    previous_timeout = listener.gettimeout()
+    try:
+        listener.setblocking(False)
+        try:
+            accepted, _ = listener.accept()
+        except BlockingIOError:
+            return True
+        except OSError as exc:
+            if exc.errno in {errno.EINVAL, errno.ENOTCONN, errno.EOPNOTSUPP}:
+                return False
+            raise
+        else:
+            accepted.close()
+            return True
+    finally:
+        listener.settimeout(previous_timeout)
+
+
+def _require_supervision_pipe(descriptor: int, *, label: str) -> None:
+    if type(descriptor) is not int or descriptor < 3:
+        raise WebShellCoreChildError(f"{label} descriptor is invalid.")
+    try:
+        status = os.fstat(descriptor)
+        os.set_inheritable(descriptor, False)
+    except OSError as exc:
+        raise WebShellCoreChildError(f"{label} descriptor is unavailable.") from exc
+    if not stat.S_ISFIFO(status.st_mode):
+        raise WebShellCoreChildError(f"{label} descriptor is not a supervision pipe.")
+
+
+def _parse_core_child_args(argv: list[str] | None) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(add_help=False)
+    parser.add_argument("--home", type=Path, required=True)
+    parser.add_argument("--plugin-source-root", type=Path, action="append", default=[])
+    parser.add_argument("--listen-fd", type=int, required=True)
+    parser.add_argument("--ready-fd", type=int, required=True)
+    parser.add_argument("--parent-death-fd", type=int, required=True)
+    parser.add_argument("--shell-port", type=int, required=True)
+    parser.add_argument("--installation-id", required=True)
+    parser.add_argument("--supervisor-lifetime-id", required=True)
+    parser.add_argument("--control-fd", type=int, required=True)
+    parser.add_argument("--issue-initial-pairing", action="store_true")
+    parser.add_argument("--listener-already-active", action="store_true")
+    args = parser.parse_args(argv)
+    if (
+        not args.home.is_absolute()
+        or not 1 <= args.shell_port <= 65535
+        or not _is_canonical_uuid4(args.installation_id)
+        or not _is_canonical_uuid4(args.supervisor_lifetime_id)
+    ):
+        raise WebShellCoreChildError("Core launch arguments are invalid.")
+    if any(not root.is_absolute() for root in args.plugin_source_root):
+        raise WebShellCoreChildError("Core plugin-source roots are invalid.")
+    descriptors = (
+        args.listen_fd,
+        args.ready_fd,
+        args.parent_death_fd,
+        args.control_fd,
+    )
+    if len(set(descriptors)) != len(descriptors):
+        raise WebShellCoreChildError("Core inherited descriptor roles overlap.")
+    try:
+        identities = {(status.st_dev, status.st_ino) for status in map(os.fstat, descriptors)}
+    except OSError as exc:
+        raise WebShellCoreChildError("Core inherited descriptor role is unavailable.") from exc
+    if len(identities) != len(descriptors):
+        raise WebShellCoreChildError("Core inherited descriptor roles alias.")
+    return args
+
+
+def _is_canonical_uuid4(value: object) -> bool:
+    if type(value) is not str or len(value) != 36:
+        return False
+    try:
+        parsed = UUID(value)
+    except AttributeError, ValueError:
+        return False
+    return str(parsed) == value and parsed.variant == RFC_4122 and parsed.version == 4

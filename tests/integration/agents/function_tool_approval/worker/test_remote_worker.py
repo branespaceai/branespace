@@ -64,7 +64,7 @@ from tests.integration.agents.function_tools.execution import (
 from tests.integration.agents.function_tools.execution.test_session_authority import (
     initialize_session,
 )
-from tests.integration.extensions.runtime_agents.test_sequential_agent_worker_protocol import (
+from tests.integration.extensions.runtime_agents.worker_protocol_fixtures import (
     RecordingHostCallbacks,
     _semantic_input,
 )

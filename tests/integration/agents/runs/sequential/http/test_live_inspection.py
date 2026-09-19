@@ -93,7 +93,7 @@ from branespace.kernel.domain.computer.resources.computer_resources import (
     ComputerExecutionRequest,
 )
 from tests.integration.agents.runs.sequential.computer import (
-    test_web_operation_approval as approval_cases,
+    web_operation_fixtures as approval_cases,
 )
 from tests.integration.agents.runs.sequential.execution import test_currentness as currentness_cases
 from tests.integration.agents.runs.sequential.http import (

@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import re
 from collections.abc import Callable, Iterable
 from contextlib import suppress
 from dataclasses import dataclass
@@ -8,7 +7,7 @@ from enum import StrEnum
 from pathlib import Path
 from threading import RLock
 from typing import Any, NoReturn, final
-from uuid import RFC_4122, UUID, uuid4
+from uuid import uuid4
 
 from branespace.app.runtime.computer.host import (
     ComputerHostFacts,
@@ -44,12 +43,10 @@ from branespace.kernel.domain.computer.resources.resource_descriptors import (
     inspect_computer_resource,
 )
 from branespace.kernel.domain.computer.resources.resource_primitives import (
-    COMPUTER_RESOURCE_ARGUMENT_TRANSPORT_POSIX_ARGV,
     COMPUTER_RESOURCE_MAX_MOUNTED_DESCRIPTORS,
 )
 from branespace.kernel.domain.computer.resources.resource_sealing import (
     revalidate_mounted_computer_resource,
-    seal_mounted_computer_resource,
 )
 from branespace.kernel.domain.computer.resources.resource_selections import (
     ComputerSelectionId,
@@ -59,9 +56,14 @@ from branespace.kernel.domain.computer.resources.resource_selections import (
 
 from ..facets.computer_facets import ComputerProviderRuntimeFacet
 from ..mounted.scopes import PluginRuntimeOperationScopeRegistry
+from .computer_resource_identity import (
+    _SHA256_DIGEST_PATTERN,
+    _canonical_uuid,
+    _host_facts_match_resource,
+    _seal_resource,
+)
 
 MOUNTED_COMPUTER_RESOURCES_UNAVAILABLE_REASON = "mounted computer resources unavailable."
-_SHA256_DIGEST_PATTERN = re.compile(r"^sha256:[0-9a-f]{64}$")
 
 
 class MountedComputerResourcesUnavailable(RuntimeError):
@@ -978,56 +980,6 @@ def _materialize_initial_resources(
     return resources
 
 
-def _seal_resource(
-    *,
-    host_generation_id: str,
-    resource_reference: str,
-    facet: ComputerProviderRuntimeFacet,
-    declaration: ComputerResourceDescriptorDeclaration,
-    host_facts: ComputerHostFacts,
-) -> ComputerResourceMountedSeal:
-    sidecar = facet.contract_sidecar
-    return seal_mounted_computer_resource(
-        host_generation_id=host_generation_id,
-        declaration=declaration,
-        resource_reference=resource_reference,
-        provider_id=facet.provider_id,
-        provider_plugin_id=facet.provider_plugin_id,
-        capability_name=facet.capability_name,
-        risk_class=facet.provider.risk_class.value,
-        activated_manifest_digest=facet.activated_manifest_digest,
-        runtime_artifact_revision=facet.runtime_artifact_revision,
-        contract_steward_plugin_id=sidecar.steward_plugin_id,
-        contract_id=sidecar.contract_id,
-        contract_digest=sidecar.contract_digest,
-        runtime_sidecar_steward_plugin_id=sidecar.steward_plugin_id,
-        runtime_sidecar_contract_id=sidecar.contract_id,
-        runtime_sidecar_contract_digest=sidecar.contract_digest,
-        argument_transport_id=COMPUTER_RESOURCE_ARGUMENT_TRANSPORT_POSIX_ARGV,
-        host_platform_family=host_facts.platform_family,
-        host_platform_release=host_facts.platform_release,
-        host_platform_build=host_facts.platform_build,
-        host_architecture=host_facts.architecture,
-    )
-
-
-def _host_facts_match_resource(
-    facts: ComputerHostFacts, resource: _MountedComputerResource
-) -> bool:
-    descriptor = resource.mounted_resource.descriptor
-    return (
-        facts.platform_family,
-        facts.platform_release,
-        facts.platform_build,
-        facts.architecture,
-    ) == (
-        descriptor.platform_family,
-        descriptor.platform_release,
-        descriptor.platform_build,
-        descriptor.architecture,
-    )
-
-
 def _host_facts_tuple(facts: ComputerHostFacts) -> tuple[str, str, str, str, str]:
     return (
         facts.platform_family,
@@ -1040,15 +992,3 @@ def _host_facts_tuple(facts: ComputerHostFacts) -> tuple[str, str, str, str, str
 
 def _raise_identity_drift(code: MountedComputerResourceIdentityDriftCode) -> NoReturn:
     raise MountedComputerResourceIdentityDrift(code)
-
-
-def _canonical_uuid(value: object) -> str:
-    if type(value) is not str:
-        raise ValueError("value must be a canonical UUID.")
-    try:
-        parsed = UUID(value)
-    except ValueError, AttributeError:
-        raise ValueError("value must be a canonical UUID.") from None
-    if parsed.variant != RFC_4122 or str(parsed) != value:
-        raise ValueError("value must be a canonical UUID.")
-    return value

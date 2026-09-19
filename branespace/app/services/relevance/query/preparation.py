@@ -2,15 +2,22 @@
 
 from __future__ import annotations
 
-import hashlib
-import time
 import uuid
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Iterable
 from pathlib import Path
 from threading import Lock
-from typing import Any
 
 from branespace.app.services.extensions.runtime.mounted.mount import MountedPluginRuntime
+from branespace.app.services.relevance.query.preparation_values import (
+    RelevanceIndexingNeedsAttention,
+    RelevanceIndexingPending,
+    _authority_local_readiness_snapshot,
+    _canonical_digest,
+    _LaneUnavailable,
+    _timestamp,
+    _uuid,
+    _wall_clock_unix_ms,
+)
 from branespace.bootstrap.home.paths import resolve_home
 from branespace.data_layer.sqlite.database.manager import (
     DatabaseSessionError,
@@ -27,7 +34,6 @@ from branespace.data_layer.sqlite.relevance.queries.store import (
     RelevanceQueryOperationConflict,
     SQLiteRelevanceQueryOperationStore,
 )
-from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
 from branespace.kernel.domain.extensions.domain_record_authorities import (
     DomainRecordAuthorityKind,
 )
@@ -215,19 +221,14 @@ class ProductionRelevanceQueryService(_ProductionRelevanceRouteDiscoveryMixin):
             raise RelevancePreparationUnavailable("relevance presentation is unavailable") from None
         except Exception:
             raise RelevancePreparationUnavailable("relevance presentation is unavailable") from None
-        return (
-            "sha256:"
-            + hashlib.sha256(
-                canonical_json_bytes(
-                    {
-                        "generation": projection.generation_digest,
-                        "ranking": projection.ranking,
-                        "route": projection.maintenance_route_digest,
-                        "query_scope": discovered.authority_scope.digest,
-                        "maintenance_scope": projection.source_coordinate.maintenance_authority_scope_digest,
-                    }
-                )
-            ).hexdigest()
+        return _canonical_digest(
+            {
+                "generation": projection.generation_digest,
+                "ranking": projection.ranking,
+                "route": projection.maintenance_route_digest,
+                "query_scope": discovered.authority_scope.digest,
+                "maintenance_scope": projection.source_coordinate.maintenance_authority_scope_digest,
+            }
         )
 
     def query(
@@ -978,53 +979,6 @@ class ProductionRelevanceQueryService(_ProductionRelevanceRouteDiscoveryMixin):
                 sealed_route.operation_route_digest,
                 RelevanceProviderInvocationLane(),
             )
-
-
-class RelevanceIndexingPending(RelevancePreparationUnavailable):
-    """A current source projection has an active maintenance job."""
-
-
-class RelevanceIndexingNeedsAttention(RelevancePreparationUnavailable):
-    """An unconfirmed indexing operation fences the current source projection."""
-
-
-class _LaneUnavailable(RuntimeError):
-    def __init__(self, state: RelevanceLanePreparationState) -> None:
-        self.state = state
-        super().__init__(state.value)
-
-
-def _canonical_digest(payload: Mapping[str, Any]) -> str:
-    return "sha256:" + hashlib.sha256(canonical_json_bytes(payload)).hexdigest()
-
-
-def _authority_local_readiness_snapshot(
-    response: RelevanceAuthorityLocalReadinessResponse,
-) -> Mapping[str, Any]:
-    return {
-        field_name: value
-        for field_name, value in response.payload.items()
-        if field_name != "operation_id"
-    }
-
-
-def _uuid(field_name: str, value: object) -> str:
-    try:
-        parsed = uuid.UUID(value) if type(value) is str else None
-    except (TypeError, ValueError) as exc:
-        raise ValueError(f"{field_name} is invalid") from exc
-    if parsed is None or parsed.version != 4 or str(parsed) != value:
-        raise ValueError(f"{field_name} is invalid")
-    return value
-
-
-def _wall_clock_unix_ms() -> int:
-    return time.time_ns() // 1_000_000
-
-
-def _timestamp(unix_ms: int) -> str:
-    seconds, millis = divmod(unix_ms, 1000)
-    return time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime(seconds)) + f".{millis:03d}Z"
 
 
 __all__ = (

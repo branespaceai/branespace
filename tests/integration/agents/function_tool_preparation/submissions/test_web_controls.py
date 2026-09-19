@@ -40,7 +40,7 @@ from tests.integration.agents.function_tools.profiles.test_http_presets import (
     services,
 )
 from tests.support.http.fakes import FakeAuthorityVerifier
-from tests.system.computer.executions import test_server_lifespan_shutdown as lifespan_fixture
+from tests.system.computer.executions import lifespan_fixtures as lifespan_fixture
 
 
 class FunctionToolWebHttpWorkerTests(endpoint_fixture.FunctionToolHostedWebEndpointTests):

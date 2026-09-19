@@ -198,13 +198,19 @@ _GOVERNED_MODEL_INFERENCE_SCAN_FILES = {
     # ADR-151/155: bounded record ranking against exact conversation messages.
     Path("branespace/app/services/relevance/record_neighborhoods/queries.py"): {"message_id"},
     Path("branespace/app/services/relevance/record_neighborhoods/queries_v2.py"): {"message_id"},
+    Path("branespace/app/services/relevance/record_neighborhoods/page_projection_v2.py"): {
+        "message_id"
+    },
 }
 
 _SPATIAL_RANK_PROVIDER_CONSTANTS = {
     Path("branespace/app/services/relevance/record_neighborhoods/queries.py"): (
         "SPATIAL_SEMANTIC_RECORD_NEIGHBORHOOD_RANK_DEFAULT_PROVIDER_ID"
     ),
-    Path("branespace/app/services/relevance/record_neighborhoods/queries_v2.py"): (
+    Path("branespace/app/services/relevance/record_neighborhoods/provider_v2.py"): (
+        "SPATIAL_SEMANTIC_RECORD_NEIGHBORHOOD_RANK_V2_DEFAULT_PROVIDER_ID"
+    ),
+    Path("branespace/app/services/relevance/record_neighborhoods/page_projection_v2.py"): (
         "SPATIAL_SEMANTIC_RECORD_NEIGHBORHOOD_RANK_V2_DEFAULT_PROVIDER_ID"
     ),
 }

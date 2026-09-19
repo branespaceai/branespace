@@ -1,13 +1,20 @@
 import { webcrypto } from "node:crypto";
-import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  test,
+  vi,
+} from "vitest";
 
 import {
   BROWSER_BINDING_CREDENTIAL_SCHEMA,
-  type ActiveBrowserBindingRecord,
   createBrowserBindingStore,
   createPendingBrowserBinding,
   decodeManagedRuntimeHoldRecord,
   decodeManagedRuntimeRecoveryNoticeRecord,
+  type ActiveBrowserBindingRecord,
 } from "./browserBindingStore";
 
 const SHELL_ORIGIN = "http://127.0.0.1:49152";

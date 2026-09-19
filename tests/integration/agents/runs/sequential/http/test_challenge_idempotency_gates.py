@@ -38,7 +38,7 @@ from branespace.kernel.domain.agents.sequential.admission.sequential_run_challen
     SequentialRunApprovalDecisionResultState,
     new_sequential_run_approval_decision_result,
 )
-from tests.integration.agents.runs.sequential.http import test_challenge_custody as custody
+from tests.integration.agents.runs.sequential.http import challenge_custody_fixtures as custody
 from tests.support.agents.sequential.http_cancellation import (
     FakeSequentialHttpCancellationPreflightReader,
 )

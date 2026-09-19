@@ -3,6 +3,8 @@ import { resolve } from "node:path";
 
 import { describe, expect, test } from "vitest";
 
+import { readCssSource as css } from "../foundation/cssSource.test.fixture";
+
 const CORE = css("system/system-core.css");
 const PLUGINS = css("system/system-plugins.css");
 const PROFILES = css("system/system-profiles.css");
@@ -176,10 +178,6 @@ describe("System settings semantic theme contract", () => {
     expect(current).toContain("background: var(--shell-pass-bg)");
   });
 });
-
-function css(name: string): string {
-  return readFileSync(resolve(process.cwd(), `src/styles/${name}`), "utf8");
-}
 
 function source(name: string): string {
   return readFileSync(resolve(process.cwd(), name), "utf8");

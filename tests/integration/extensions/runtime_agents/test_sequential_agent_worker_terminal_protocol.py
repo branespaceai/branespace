@@ -12,7 +12,7 @@ from branespace.app.runtime.agent_worker.session import (
     AgentRunSequentialWorkerUnavailableError,
     launch_agent_run_sequential_worker,
 )
-from tests.integration.extensions.runtime_agents.test_sequential_agent_worker_protocol import (
+from tests.integration.extensions.runtime_agents.worker_protocol_fixtures import (
     RUN_ID,
     SESSION_ID,
     RecordingHostCallbacks,

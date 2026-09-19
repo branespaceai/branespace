@@ -1,28 +1,15 @@
+import { BrowserBindingClientError, registerBrowserBinding, renewBrowserBinding } from "../bridge/authority/browserBindingClient";
+import { createBrowserBindingRecovery, fullRestartRecoveryNotice, type ShellAuthorityRecovery } from "../bridge/authority/browserBindingRecovery";
+import { managedRuntimeSubjectVerified } from "../bridge/authority/managedRuntimeVerification";
 import {
-  redeemShellSessionReattachment,
   redeemShellAuthorityHandoff,
+  redeemShellSessionReattachment,
   redeemWebShellPresenterHandoff,
   registerShellSessionReattachment,
 } from "../bridge/authority/shellAuthorityClient";
-import { fetchJson } from "../bridge/transport/apiClient";
+import { createTrustedShellSession, type TrustedShellSession } from "../bridge/authority/trustedShellSession";
 import { parsePluginRuntime } from "../bridge/plugins/pluginRuntimeInventoryParser";
-import {
-  BrowserBindingClientError,
-  registerBrowserBinding,
-  renewBrowserBinding,
-} from "../bridge/authority/browserBindingClient";
-import {
-  createBrowserBindingRecovery,
-  fullRestartRecoveryNotice,
-  type ShellAuthorityRecovery,
-} from "../bridge/authority/browserBindingRecovery";
-import {
-  createTrustedShellSession,
-  type TrustedShellSession,
-} from "../bridge/authority/trustedShellSession";
-import { managedRuntimeSubjectVerified } from "../bridge/authority/managedRuntimeVerification";
-import type { FullRestartRecoveryNotice } from "../contracts/plugins/pluginLifecycle";
-import type { CapturedLaunchFragment } from "./launchFragment";
+import { fetchJson } from "../bridge/transport/apiClient";
 import {
   createBrowserBindingStore,
   createPendingBrowserBinding,
@@ -31,7 +18,9 @@ import {
   type BrowserBindingStore,
   type ManagedRuntimeHoldInspection,
   type ManagedRuntimeRecoveryNoticeRecord,
-} from "./browserBindingStore";
+} from "../browserBindings/browserBindingStore";
+import type { FullRestartRecoveryNotice } from "../contracts/plugins/pluginLifecycle";
+import type { CapturedLaunchFragment } from "./launchFragment";
 import {
   createBrowserTrustedShellReattachmentStore,
   reattachmentRecordFromMaterial,

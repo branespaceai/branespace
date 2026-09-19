@@ -3,6 +3,10 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import TYPE_CHECKING
 
+from branespace.app.services.extensions.runtime import (
+    ActivatedPluginManifestDigest,
+    ProviderContractSidecarResult,
+)
 from branespace.app.services.governance.capabilities.invocations.dtos import (
     CapabilityProviderInvocationResult,
 )
@@ -10,6 +14,7 @@ from branespace.kernel.domain.capabilities.capability_invocations import (
     CapabilityInvocationRequestEnvelope,
 )
 from branespace.kernel.domain.capabilities.provider_failures import provider_failure_code_or_default
+from branespace.kernel.domain.governance.permissions import RiskClass
 from branespace.kernel.domain.models.model_inference import (
     MODEL_INFER_CAPABILITY_NAME,
     MODEL_INFER_CONTRACT_DIGEST,
@@ -29,6 +34,11 @@ from branespace.kernel.domain.models.model_inference import (
     selected_model_id,
     validate_model_infer_structured_result,
 )
+from branespace.kernel.domain.models.model_inference_authority import (
+    DATA_EGRESS_CLASS_DELEGATED,
+    PROVIDER_CLASS_COMPOSITE_MODEL,
+    ModelInferenceAuthorityScope,
+)
 from branespace.kernel.domain.models.model_inference_contextual import (
     MODEL_INFER_CONTEXTUAL_CONTRACT_DIGEST,
     MODEL_INFER_CONTEXTUAL_CONTRACT_ID,
@@ -45,6 +55,14 @@ from branespace.kernel.domain.models.model_invocations import (
     MODEL_RESULT_MAX_OUTPUT_TOKENS_REASON,
     MODEL_RESULT_PROVIDER_STOPPED_REASON,
     MODEL_RESULT_REFUSED_REASON,
+)
+from branespace.kernel.services.capabilities.registry import ActiveCapabilityProviderDescriptor
+
+from .bindings import (
+    MODEL_INFER_PRIMARY_PROVIDER_ROLE,
+    ModelInferenceProviderBindingContext,
+    ModelInferenceProviderBindingContextBinding,
+    model_inference_binding_context_digest,
 )
 
 if TYPE_CHECKING:
@@ -272,3 +290,60 @@ def _typed_bound_request(
         )
         else ModelInferenceRequest.from_payload(payload)
     )
+
+
+def _validate_child_evidence(child: _PresealedModelInferenceChild) -> None:
+    if (
+        type(child.caller_activation) is not ActivatedPluginManifestDigest
+        or type(child.provider) is not ActiveCapabilityProviderDescriptor
+        or type(child.provider_activation) is not ActivatedPluginManifestDigest
+        or type(child.provider_contract) is not ProviderContractSidecarResult
+        or type(child.authority_scope) is not ModelInferenceAuthorityScope
+        or type(child.binding_context) is not ModelInferenceProviderBindingContext
+    ):
+        raise ValueError
+    child.caller_activation.__post_init__()
+    child.provider.__post_init__()
+    child.provider_activation.__post_init__()
+    child.provider_contract.__post_init__()
+    child.authority_scope.__post_init__()
+    child.binding_context.__post_init__()
+    primary = child.binding_context.primary
+    scope = child.authority_scope.payload
+    if (
+        child.caller_activation.runtime_artifact_revision is None
+        or child.provider.capability_name != MODEL_INFER_CAPABILITY_NAME
+        or child.provider.risk_class is not RiskClass.HIGH
+        or child.provider_activation.plugin_id != child.provider.provider_plugin_id
+        or child.provider_activation.runtime_artifact_revision is None
+        or child.provider_contract.provider_id != child.provider.provider_id
+        or child.provider_contract.provider_plugin_id != child.provider.provider_plugin_id
+        or child.provider_contract.capability_name != MODEL_INFER_CAPABILITY_NAME
+        or child.provider_contract.activated_manifest_digest
+        != child.provider_activation.manifest_digest
+        or child.provider_contract.runtime_artifact_revision
+        != child.provider_activation.runtime_artifact_revision
+        or child.provider_contract.steward_plugin_id != MODEL_INFER_CONTRACT_STEWARD_PLUGIN_ID
+        or (
+            child.provider_contract.contract_id,
+            child.provider_contract.contract_digest,
+        )
+        not in _BOUND_CONTRACTS
+        or type(primary) is not ModelInferenceProviderBindingContextBinding
+        or primary.role != MODEL_INFER_PRIMARY_PROVIDER_ROLE
+        or primary.provider_id != child.provider.provider_id
+        or primary.provider_plugin_id != child.provider.provider_plugin_id
+        or primary.capability_name != MODEL_INFER_CAPABILITY_NAME
+        or primary.risk_class != RiskClass.HIGH.value
+        or child.binding_context.downstream_required
+        or child.binding_context.execution_profile is not None
+        or child.binding_context.downstream is not None
+        or child.binding_context.bindings != (primary,)
+        or child.binding_context.binding_digest
+        != model_inference_binding_context_digest(child.binding_context)
+        or scope["provider"]["provider_id"] != child.provider.provider_id
+        or scope["provider"]["provider_plugin_id"] != child.provider.provider_plugin_id
+        or scope["provider"]["provider_class"] == PROVIDER_CLASS_COMPOSITE_MODEL
+        or scope["data_egress"]["class"] == DATA_EGRESS_CLASS_DELEGATED
+    ):
+        raise ValueError

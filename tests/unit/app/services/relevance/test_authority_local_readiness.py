@@ -20,7 +20,7 @@ from branespace.app.services.relevance.runtime.authority_local_readiness import 
 )
 from branespace.kernel.domain.substrate.secrets import SecretValue
 from tests.contract.relevance._query_v1_test_support import _sha
-from tests.unit.app.services.relevance.test_invocations import (
+from tests.unit.app.services.relevance.invocation_fixtures import (
     _APP_HOME,
     _NOW_UNIX_MS,
     _SOURCE_PLUGIN_ID,

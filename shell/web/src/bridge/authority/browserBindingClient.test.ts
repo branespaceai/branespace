@@ -1,14 +1,21 @@
 import { webcrypto } from "node:crypto";
-import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  test,
+  vi,
+} from "vitest";
 
 import {
   createPendingBrowserBinding,
   type ActiveBrowserBindingRecord,
   type BrowserBindingStore,
-  type ManagedRuntimeHoldRecord,
   type ManagedRuntimeHoldInspection,
+  type ManagedRuntimeHoldRecord,
   type ManagedRuntimeRecoveryNoticeRecord,
-} from "../../bootstrap/browserBindingStore";
+} from "../../browserBindings/browserBindingStore";
 import {
   BrowserBindingClientError,
   createBrowserBindingOperations,

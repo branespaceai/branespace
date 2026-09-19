@@ -31,7 +31,7 @@ from tests.integration.agents.function_tool_preparation.profiles import (
     test_remote_preparation as tool_fixture,
 )
 from tests.integration.agents.function_tools.execution import test_model_moves as tool_model
-from tests.integration.agents.sessions.test_agent_sessions import (
+from tests.support.agents.runs.session_service import (
     CORE_PLUGIN_SOURCE_ROOT,
     configured_service,
 )

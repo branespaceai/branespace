@@ -3,12 +3,10 @@ import { resolve } from "node:path";
 
 import { describe, expect, test } from "vitest";
 
+import { readCssSource } from "../../../styles/foundation/cssSource.test.fixture";
 import { buildWorkspace } from "./view";
 
-const AGENTIC = readFileSync(
-  resolve(process.cwd(), "src/modules/agentic/workspace/agentic.css"),
-  "utf8",
-);
+const AGENTIC = readCssSource("../modules/agentic/workspace/agentic.css");
 const PRODUCT_SHELL = readFileSync(
   resolve(process.cwd(), "src/styles/chrome/product-shell.css"),
   "utf8",

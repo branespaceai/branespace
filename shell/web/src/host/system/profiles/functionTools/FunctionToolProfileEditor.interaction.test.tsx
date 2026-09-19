@@ -1,6 +1,13 @@
 import { createSignal } from "solid-js";
 import { render } from "solid-js/web";
-import { afterEach, describe, expect, test, vi } from "vitest";
+import {
+  afterEach,
+  describe,
+  expect,
+  test,
+  vi,
+} from "vitest";
+
 import {
   CHOICES,
   CONNECTION,
@@ -12,267 +19,44 @@ import {
   UUID,
   fixtureProfile,
 } from "../../../../../test-support/functionTools";
-import type { ConnectionOperations } from "../../../../contracts/connections/connections";
+import { agenticRuntimeOperations } from "../../../../bridge/agents/agenticClient";
 import {
   CONTEXTUAL_FUNCTION_TOOLS,
+  FunctionToolProfileMutationError,
   OPTIONAL_CONTEXT_FUNCTION_TOOLS,
   TEXT_FUNCTION_TOOLS,
-  FunctionToolProfileMutationError,
-  type FunctionToolProfile,
-  type FunctionToolProfileOperations,
 } from "../../../../contracts/functionTools/functionTools";
-import type { RemoteToolOperations } from "../../../../contracts/connections/remoteTools";
-import { FunctionToolProfileEditor } from "./FunctionToolProfileEditor";
+import { createSystemProfilesController } from "../catalog/systemProfilesController";
 import { AgentToolsFields } from "../configuration/AgentToolsFields";
 import { SystemRunProfileEditor } from "../runs/SystemRunProfileEditor";
-import { createSystemProfilesController } from "../catalog/systemProfilesController";
-import { agenticRuntimeOperations } from "../../../../bridge/agents/agenticClient";
 import {
   FunctionToolSelectionFields,
   type SelectedFunctionTool,
 } from "./FunctionToolSelectionFields";
-import type { FunctionToolProfileServices } from "./functionToolProfilesController";
+import {
+  button,
+  change,
+  chooseComposition,
+  disposers,
+  finishButton,
+  fixture,
+  input,
+  loadConnection,
+  loadTools,
+  select,
+} from "./functionToolProfileEditor.test.fixture";
 
 vi.mock("../../../../bridge/agents/agenticClient", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../../../../bridge/agents/agenticClient")>();
   return { ...actual, agenticRuntimeOperations: { ...actual.agenticRuntimeOperations, listProviders: vi.fn() } };
 });
 
-const disposers: (() => void)[] = [];
 afterEach(() => {
   disposers.splice(0).forEach((dispose) => dispose());
   document.body.replaceChildren();
   vi.useRealTimers();
   vi.restoreAllMocks();
 });
-
-function fixture(preset?: FunctionToolProfile, oauth = false) {
-  const profiles = {
-    listFunctionToolLeafDependents: vi.fn(),
-    listFunctionToolProfiles: vi.fn(),
-    inspectFunctionToolProfile: vi.fn(),
-    deleteFunctionToolProfile: vi.fn(),
-    listFunctionToolCompositionOptions: vi.fn().mockImplementation(async (query) => ({ ...CHOICES, executionProfile: query.executionProfile })),
-    listFunctionToolOptions: vi.fn().mockImplementation(async (query) => ({
-      ...OPTIONS,
-      modelContractId: query.executionProfile === TEXT_FUNCTION_TOOLS ? "model.infer.tools.v1"
-        : query.executionProfile === CONTEXTUAL_FUNCTION_TOOLS ? "model.infer.contextual_tools.v1" : "model.infer.contextual_tools.v2",
-      presetId: query.presetId ?? null,
-      presetRevision: query.presetRevision ?? null,
-      options: query.remoteCatalogOperationIds?.length
-        ? TOOL_OPTIONS
-        : [TOOL_OPTIONS[0]],
-    })),
-    createFunctionToolProfile: vi
-      .fn()
-      .mockResolvedValue({ preset: fixtureProfile(), changed: true }),
-    replaceFunctionToolProfile: vi
-      .fn()
-      .mockResolvedValue({ preset: fixtureProfile(), changed: true }),
-  } satisfies FunctionToolProfileOperations;
-  const remote = {
-    listRemoteSources: vi.fn().mockResolvedValue({
-      sources: [
-        {
-          sourceId: SOURCE,
-          publicName: "Fixture MCP",
-          state: "active",
-          originClass: "custom_brane",
-          revision: 1,
-          connectionId: CONNECTION,
-          connectionTypeId: "fixture.mcp.public",
-          endpointSettingField: "endpoint",
-          authenticationClass: oauth ? "oauth_bearer" : "none",
-          ownerPluginId: null,
-        },
-      ],
-      limit: 50,
-      returnedCount: 1,
-      nextAfterSourceId: null,
-    }),
-    inspectLatestRemoteCatalog: vi.fn().mockResolvedValue({
-      sourceId: SOURCE,
-      connectionId: CONNECTION,
-      operation: {
-        sourceId: SOURCE,
-        connectionId: CONNECTION,
-        operationId: UUID("9"),
-        status: "observed",
-        dispatchStatus: "started",
-        diagnosticCode: null,
-        expiresAtEpochMs: Date.now() + 60_000,
-        catalogAvailable: true,
-        duplicate: false,
-      },
-    }),
-    inspectRemoteClientSelection: vi.fn().mockResolvedValue({
-      sourceId: SOURCE,
-      connectionId: CONNECTION,
-      selectionId: UUID("a"),
-      state: "selected",
-      revision: 1,
-      clientId: "fixture.gateway",
-      providerPluginId: "fixture.provider",
-    }),
-    listRemoteClientOptions: vi.fn().mockResolvedValue({
-      sourceId: SOURCE,
-      connectionId: CONNECTION,
-      snapshotId: UUID("b"),
-      sourcePublicName: "Fixture MCP",
-      authenticationClass: "none",
-      options: [],
-      selectionRevision: 1,
-      expiresInSeconds: 60,
-    }),
-    reviewRemoteCatalogAccess: vi.fn().mockResolvedValue({
-      sourceId: SOURCE,
-      connectionId: CONNECTION,
-      requirementId: UUID("c"),
-      clientId: "fixture.gateway",
-      endpoint: "https://mcp.example/tools",
-      authenticationClass: "none",
-      selectionRevision: 1,
-      grantRevision: 1,
-      grantStatus: "active",
-      callerPluginId: "ai.branespace.core.remote_tool_catalog_caller",
-      capabilityName: "mcp.catalog.read",
-      riskClass: "high",
-      authorityScopeDigest: `sha256:${"a".repeat(64)}`,
-      providerId: "fixture.catalog",
-      providerPluginId: "fixture.provider",
-      networkPolicyClass: "remote_mcp_strict",
-      dataEgressClass: "external_provider",
-      expiresInSeconds: 60,
-    }),
-    discoverRemoteCatalog: vi.fn(),
-    authorizeRemoteCatalog: vi.fn(),
-    saveRemoteClientSelection: vi.fn(),
-  };
-  const connections = {
-    inspectOAuthAuthorization: vi.fn().mockResolvedValue({
-      connectionId: CONNECTION, authorizationId: UUID("8"), lifecycleState: "ready",
-      authorizationRevision: 1, leaseGeneration: 1, operationId: UUID("8"),
-      operationStage: "settled", operationDeadlineEpochMs: null, outcome: null,
-      disconnectPending: false, generation: 1, credentialRevision: 1,
-      expiresAtEpochMs: Date.now() + 60_000, refreshAvailable: false,
-    }),
-    listConnections: vi.fn().mockResolvedValue({
-      connections: [
-        {
-          connectionId: CONNECTION,
-          displayName: "Fixture connection",
-          connectionTypeId: "fixture.mcp.public",
-          status: "active",
-        },
-      ],
-    }),
-  };
-  const initial: FunctionToolProfileServices = {
-    profiles,
-    remoteTools: remote as unknown as RemoteToolOperations,
-    connections: connections as unknown as ConnectionOperations,
-  };
-  const [services, setServices] = createSignal<
-    FunctionToolProfileServices | undefined
-  >(initial);
-  const saved = vi.fn(),
-    inspect = vi.fn(),
-    busy = vi.fn();
-  const host = document.createElement("div");
-  document.body.append(host);
-  disposers.push(
-    render(
-      () => (
-        <FunctionToolProfileEditor
-          preset={preset}
-          services={services()}
-          providers={undefined}
-          onSaved={saved}
-          onInspectSaved={inspect}
-          onBusyChange={busy}
-          onCancel={vi.fn()}
-        />
-      ),
-      host,
-    ),
-  );
-  return {
-    host,
-    profiles,
-    remote,
-    connections,
-    saved,
-    inspect,
-    busy,
-    setServices,
-    services: initial,
-  };
-}
-function select(host: HTMLElement, label: string) {
-  return host.querySelector(
-    `select[aria-label="${label}"]`,
-  ) as HTMLSelectElement;
-}
-function input(host: HTMLElement, label: string) {
-  return host.querySelector(`input[aria-label="${label}"]`) as HTMLInputElement;
-}
-function button(host: HTMLElement, label: string) {
-  const value = [...host.querySelectorAll<HTMLButtonElement>("button")].find(
-    (item) =>
-      (item.getAttribute("aria-label") ?? item.textContent?.trim()) === label,
-  );
-  if (!value) throw new Error(`Button not found: ${label}`);
-  return value;
-}
-function finishButton(host: HTMLElement) {
-  button(host, "Review").click();
-  return button(host, "Finish");
-}
-function change(element: HTMLSelectElement | HTMLInputElement, value: string) {
-  element.value = value;
-  element.dispatchEvent(
-    new Event(element.tagName === "INPUT" ? "input" : "change", {
-      bubbles: true,
-    }),
-  );
-}
-async function chooseComposition(host: HTMLElement) {
-  await vi.waitFor(() => expect(button(host, "Purpose").disabled).toBe(false));
-  change(input(host, "Profile name"), DRAFT.displayName);
-  change(select(host, "Function-tool input support"), TEXT_FUNCTION_TOOLS);
-  await vi.waitFor(() =>
-    expect(select(host, "Agent provider").options.length).toBe(2),
-  );
-  expect(select(host, "Agent provider").value).toBe("");
-  expect(select(host, "Function-tool model").value).toBe("");
-  expect(select(host, "Function-tool computer").value).toBe("");
-  change(select(host, "Agent provider"), DRAFT.agentProviderId);
-  change(
-    select(host, "Function-tool model"),
-    JSON.stringify([DRAFT.modelProviderId, DRAFT.modelId]),
-  );
-  change(
-    select(host, "Function-tool computer"),
-    CHOICES.computerOptions[0]!.computerSelectionId,
-  );
-}
-function toolLoadButton(host: HTMLElement) {
-  return [...host.querySelectorAll<HTMLButtonElement>("button")].find((item) =>
-    ["Browse installed tools", "Refresh tools"].includes(item.textContent?.trim() ?? ""))!;
-}
-async function loadConnection(host: HTMLElement) {
-  button(host, "Load connection tools").click();
-  await vi.waitFor(() => expect(input(host, "Select tool Remote lookup")).not.toBeNull());
-  await vi.waitFor(() => expect(host.querySelector('.function-tool-selection')?.getAttribute("aria-busy")).toBe("false"));
-}
-async function loadTools(host: HTMLElement) {
-  await vi.waitFor(() => expect(button(host, "Review").disabled).toBe(false));
-  toolLoadButton(host).click();
-  await vi.waitFor(() =>
-    expect(input(host, "Select tool Read notes")).not.toBeNull(),
-  );
-  await vi.waitFor(() => expect(button(host, "Review").disabled).toBe(false));
-}
 
 describe("function-tool Profile editor", () => {
   test("the Agent wizard renews expired options on Finish without losing three explicit remote selections", async () => {
