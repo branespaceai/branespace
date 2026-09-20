@@ -40,6 +40,7 @@ import {
 describe("Agentic Core HTTP adapter", () => {
   afterEach(() => {
     vi.unstubAllGlobals();
+    vi.useRealTimers();
   });
 
   test("creates, submits, and restores a durable Agentic session through Core", async () => {
@@ -224,8 +225,8 @@ describe("Agentic Core HTTP adapter", () => {
 
   test.each([
     null,
-    { computerAllowance: 4, delegationLifetimeSeconds: 600, responseOperators: [] },
-    { computerAllowance: 4, delegationLifetimeSeconds: 600, responseOperators: ["fixture.filter"] },
+    { computerAllowance: 4, delegationLifetimeSeconds: 600, responseOperators: ["bad filter"] },
+    { computerAllowance: 4, delegationLifetimeSeconds: 600, responseOperators: Array(33).fill("fixture.filter") },
     { computerAllowance: true, delegationLifetimeSeconds: 600, responseOperators: null },
     { computerAllowance: 17, delegationLifetimeSeconds: 600, responseOperators: null },
     { computerAllowance: 4, delegationLifetimeSeconds: 3601, responseOperators: null },
@@ -861,6 +862,105 @@ describe("Agentic Core HTTP adapter", () => {
       status: 202,
     });
     expect(post).toHaveBeenCalledTimes(1);
+    host.clear();
+  });
+});
+
+
+describe("ordinary conversation response-filter approval", () => {
+  afterEach(() => vi.useRealTimers());
+  function fixture() {
+    vi.useFakeTimers(); vi.setSystemTime(new Date("2026-08-28T10:00:00Z"));
+    const parent = currentPresenterAuthority();
+    const metadata = parent.currentMetadata();
+    const sign = vi.fn(async (unsigned: Parameters<AgenticPresenterAuthority["sign"]>[0]) => ({ ...unsigned, mac: APPROVAL_COMMITMENT }));
+    const display = { schema_id: "agent.run.conversation.response_construction.v1", schema_version: 1,
+      selection: { schema_id: "agent.run.sequential.response_construction_selection.v1", schema_version: 1, operator_provider_ids: [] },
+      stages: [], source_adapter_id: "agent.run.conversation.response_source.v1", construction_port_id: "agent.run.conversation.response.before_conversation.v1",
+      gate_id: "agent.run.conversation.conversation_response_gate.v1", sink_adapter_id: "agent.run.conversation.conversation_response_sink.v1",
+      disclosure_schema_id: "agent.run.conversation.conversation_disclosure.v1", host_role_revision: "sha256:0fca7e1daf781ff5aa85da78033d3fba74172636b05dc5d6b2a1459fc72d3f87" };
+    const review = { schema_id: "conversation.turn.response_construction_plan.v1", schema_version: 1, conversation_id: SESSION_ID, turn_id: TURN_ID,
+      challenge_id: CHALLENGE_ID, presenter_session_id: metadata.presenterSessionId, presenter_nonce: "a".repeat(43), issued_at: "2026-08-28T09:59:00Z",
+      expires_at: "2026-08-28T10:05:00Z", actor_id: metadata.actorId, authority_scope: metadata.authorityScope, shell_origin: metadata.shellOrigin,
+      run_plan_commitment: APPROVAL_COMMITMENT, construction_display: display, plan_commitment: APPROVAL_COMMITMENT, fingerprint: APPROVAL_COMMITMENT.slice(12, 28) };
+    const prepared = { schema_id: "conversation.turn.response_construction_review.v1", schema_version: 1, session_id: SESSION_ID, turn_id: TURN_ID, state: "prepared", review };
+    const get = vi.fn<TrustedRouteClient["get"]>().mockResolvedValue(prepared);
+    const post = vi.fn<TrustedRouteClient["post"]>().mockResolvedValue({ ...prepared, state: "finished", review: null });
+    const host = createAgenticHostOperations(routeClient(get, post), { currentMetadata: () => metadata, sign });
+    const ops = host.operations.bindAgenticView({ moduleId: "ai.branespace.shell.agentic", viewId: "construction" }).responseConstruction!;
+    return { host, ops, get, post, sign, prepared, metadata, coordinates: { sessionId: SESSION_ID, turnId: TURN_ID } };
+  }
+  test.each(["approve", "deny"] as const)("%s signs only the inspected exact review and never replays it", async (decision) => {
+    const f = fixture();
+    const observed = await f.ops.observe(f.coordinates);
+    expect(observed.review).toMatchObject({ reviewId: CHALLENGE_ID, fingerprint: APPROVAL_COMMITMENT.slice(12, 28) });
+    expect(observed.review).not.toHaveProperty("presenterNonce"); expect(f.sign).not.toHaveBeenCalled();
+    await f.ops.decide({ ...f.coordinates, reviewId: CHALLENGE_ID, decision });
+    expect(f.sign).toHaveBeenCalledWith(expect.objectContaining({ target_kind: "run_plan", target_id: CHALLENGE_ID,
+      target_commitment: APPROVAL_COMMITMENT, decision, issued_at: "2026-08-28T10:00:00Z" }));
+    expect(f.post.mock.calls[0]![1].headers).toMatchObject({ Origin: f.metadata.shellOrigin, "Branespace-Presenter-Session-Id": CURRENT_PRESENTER_ID });
+    await expect(f.ops.decide({ ...f.coordinates, reviewId: CHALLENGE_ID, decision })).rejects.toThrow();
+    await expect(f.ops.observe(f.coordinates)).rejects.toThrow();
+    expect(f.post).toHaveBeenCalledOnce(); f.host.clear();
+  });
+  test.each(["owner", "expired", "filters", "fingerprint", "revision"])("refuses malformed %s before signing", async (kind) => {
+    const f = fixture();
+    if (kind === "owner") f.prepared.review.presenter_session_id = TURN_ID;
+    if (kind === "expired") f.prepared.review.expires_at = "2026-08-28T09:59:30Z";
+    if (kind === "filters") f.prepared.review.construction_display.gate_id = "agent.run.function_tools.conversation_response_gate.v1";
+    if (kind === "fingerprint") f.prepared.review.fingerprint = "f".repeat(16);
+    if (kind === "revision") f.prepared.review.construction_display.host_role_revision = `sha256:${"b".repeat(64)}`;
+    await expect(f.ops.observe(f.coordinates)).rejects.toThrow();
+    await expect(f.ops.decide({ ...f.coordinates, reviewId: CHALLENGE_ID, decision: "approve" })).rejects.toThrow();
+    expect(f.sign).not.toHaveBeenCalled(); expect(f.post).not.toHaveBeenCalled(); f.host.clear();
+  });
+  test("retired host or mismatched view cannot sign another view's review", async () => {
+    const f = fixture(); await f.ops.observe(f.coordinates);
+    const other = f.host.operations.bindAgenticView({ moduleId: "ai.branespace.shell.agentic", viewId: "other" }).responseConstruction!;
+    await expect(other.decide({ ...f.coordinates, reviewId: CHALLENGE_ID, decision: "approve" })).rejects.toThrow();
+    f.host.clear();
+    await expect(f.ops.decide({ ...f.coordinates, reviewId: CHALLENGE_ID, decision: "approve" })).rejects.toThrow();
+    expect(f.sign).not.toHaveBeenCalled(); expect(f.post).not.toHaveBeenCalled();
+  });
+  test("a refresh during signing cannot authorize a concurrent decision", async () => {
+    const f = fixture();
+    let finish!: () => void;
+    f.sign.mockImplementationOnce((unsigned) => new Promise((resolve) => { finish = () => resolve({ ...unsigned, mac: APPROVAL_COMMITMENT }); }));
+    await f.ops.observe(f.coordinates);
+    const first = f.ops.decide({ ...f.coordinates, reviewId: CHALLENGE_ID, decision: "approve" });
+    await f.ops.observe(f.coordinates);
+    await expect(f.ops.decide({ ...f.coordinates, reviewId: CHALLENGE_ID, decision: "approve" })).rejects.toThrow();
+    finish(); await first;
+    expect(f.sign).toHaveBeenCalledOnce(); expect(f.post).toHaveBeenCalledOnce(); f.host.clear();
+  });
+  test("aborting before signing finishes sends no decision and allows a fresh review", async () => {
+    const f = fixture(), abort = new AbortController();
+    let finish!: () => void;
+    f.sign.mockImplementationOnce((unsigned) => new Promise((resolve) => { finish = () => resolve({ ...unsigned, mac: APPROVAL_COMMITMENT }); }));
+    await f.ops.observe(f.coordinates);
+    const first = f.ops.decide({ ...f.coordinates, reviewId: CHALLENGE_ID, decision: "approve", signal: abort.signal });
+    const rejected = expect(first).rejects.toThrow(); abort.abort(); finish(); await rejected;
+    expect(f.post).not.toHaveBeenCalled();
+    await expect(f.ops.observe(f.coordinates)).resolves.toMatchObject({ state: "prepared" }); f.host.clear();
+  });
+  test("uncertain POST retains no replayable decision", async () => {
+    const f = fixture(); f.post.mockRejectedValue(new Error("Fixture lost response"));
+    await f.ops.observe(f.coordinates);
+    await expect(f.ops.decide({ ...f.coordinates, reviewId: CHALLENGE_ID, decision: "approve" })).rejects.toThrow();
+    await expect(f.ops.observe(f.coordinates)).rejects.toThrow();
+    await expect(f.ops.decide({ ...f.coordinates, reviewId: CHALLENGE_ID, decision: "approve" })).rejects.toThrow();
+    expect(f.sign).toHaveBeenCalledOnce(); expect(f.post).toHaveBeenCalledOnce(); f.host.clear();
+  });
+  test.each([{ providers: [] as string[] }, { providers: ["fixture.second", "fixture.first", "fixture.second"] }])("serializes the explicit ordered ordinary stack", async ({ providers }) => {
+    const post = vi.fn<TrustedRouteClient["post"]>().mockResolvedValue({ turn: sessionTurnResponse(), duplicate: false });
+    const host = createAgenticHostOperations(routeClient(vi.fn(), post), currentPresenterAuthority());
+    const ops = host.operations.bindAgenticView({ moduleId: "ai.branespace.shell.agentic", viewId: "ordinary-filters" });
+    await ops.submitAgentSessionTurn!({ sessionId: SESSION_ID, presetId: PRESET_ID, presetRevision: PRESET_REVISION,
+      sequentialPresetId: SEQUENTIAL_PRESET_ID, sequentialPresetRevision: SEQUENTIAL_PRESET_REVISION,
+      goalTextBlocks: ["Filter this ordinary turn."], runDefaults: { computerAllowance: 4, delegationLifetimeSeconds: 600, responseOperators: providers } });
+    expect(post.mock.calls[0]![1].body).toMatchObject({ run_defaults: { response_operators: [...providers] } });
+    providers.push("fixture.later");
+    expect((post.mock.calls[0]![1].body as { run_defaults: { response_operators: string[] } }).run_defaults.response_operators).not.toContain("fixture.later");
     host.clear();
   });
 });

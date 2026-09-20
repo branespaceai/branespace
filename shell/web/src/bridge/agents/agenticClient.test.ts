@@ -8,6 +8,10 @@ import {
 
 import {
   AGENT_PROVIDER,
+  SESSION_ID,
+  TURN_ID,
+  PRESET_REVISION,
+  sessionTurnResponse,
   EMBEDDING_MODEL_ID,
   EMBEDDING_PROVIDER,
   MODEL_ID,
@@ -43,6 +47,37 @@ import { parseModelOnlyRunAuthority } from "./agenticProfileProjections";
 describe("Agentic Core HTTP adapter", () => {
   afterEach(() => {
     vi.unstubAllGlobals();
+  });
+
+  test("recovers ordinary acceptance with the original view-owned key using reads only", async () => {
+    let available = false;
+    const get = vi.fn<TrustedRouteClient["get"]>(async (path) => {
+      if (path.includes("/turn-submission?")) return { turn_id: available ? TURN_ID : null };
+      if (path.endsWith(`/turns/${TURN_ID}`)) return sessionTurnResponse();
+      throw new Error("Unexpected receipt read");
+    });
+    const post = vi.fn<TrustedRouteClient["post"]>().mockRejectedValue(new ApiClientError("Lost acknowledgement", "network"));
+    const host = createAgenticHostOperations(routeClient(get, post));
+    const first = host.operations.bindAgenticView({ moduleId: "agentic", viewId: "first" });
+    const second = host.operations.bindAgenticView({ moduleId: "agentic", viewId: "second" });
+    const options = { sessionId: SESSION_ID, presetId: PRESET_ID, presetRevision: PRESET_REVISION,
+      modelId: MODEL_ID, goalTextBlocks: ["An exact message"] };
+    await expect(first.submitAgentSessionTurn!(options)).rejects.toBeInstanceOf(ApiClientError);
+    const query = { sessionId: SESSION_ID, agentProviderId: AGENT_PROVIDER };
+    expect(await second.recoverAgentSessionTurnSubmission!(query)).toBeNull();
+    expect(get).not.toHaveBeenCalled();
+    expect(await first.recoverAgentSessionTurnSubmission!(query)).toBeNull();
+    const key = post.mock.calls[0]![1].headers!["Idempotency-Key"];
+    expect(get.mock.calls[0]![1]?.headers?.["Idempotency-Key"]).toBe(key);
+    expect(get.mock.calls[0]![0]).not.toContain(key);
+    available = true;
+    const receipt = await first.recoverAgentSessionTurnSubmission!(query);
+    expect(receipt?.turn.turnId).toBe(TURN_ID);
+    expect(receipt?.duplicate).toBe(true);
+    expect(post).toHaveBeenCalledOnce();
+    await expect(second.submitAgentSessionTurn!(options)).rejects.toBeInstanceOf(ApiClientError);
+    expect(post.mock.calls[1]![1].headers!["Idempotency-Key"]).not.toBe(key);
+    host.clear();
   });
 
   test("reads only active handled providers from the real runtime projection", async () => {
@@ -426,6 +461,82 @@ describe("Agentic Core HTTP adapter", () => {
       ),
     ).toHaveLength(2);
     host.clear();
+  });
+
+  test.each(["listModelOnlyCompositionPresets", "listSequentialCompositionPresets"] as const)(
+    "%s isolates caller cancellation and cancels abandoned shared reads",
+    async (method) => {
+      const pending: { signal: AbortSignal; resolve: (value: unknown) => void }[] = [];
+      const get = vi.fn<TrustedRouteClient["get"]>((_path, options) => new Promise((resolve, reject) => {
+        const signal = options!.signal!;
+        pending.push({ signal, resolve });
+        signal.addEventListener("abort", () => reject(new DOMException("Cancelled", "AbortError")), { once: true });
+      }));
+      const host = createAgenticHostOperations(routeClient(get, vi.fn()));
+      const first = host.operations.bindAgenticView({ moduleId: "audit", viewId: "first" });
+      const second = host.operations.bindAgenticView({ moduleId: "audit", viewId: "second" });
+      const cancelled = new AbortController();
+      cancelled.abort();
+      await expect(first[method]!({ signal: cancelled.signal })).rejects.toMatchObject({ name: "AbortError" });
+      expect(get).not.toHaveBeenCalled();
+      const oneLifetime = new AbortController();
+      const twoLifetime = new AbortController();
+      const one = first[method]!({ signal: oneLifetime.signal });
+      const two = second[method]!({ signal: twoLifetime.signal });
+      expect(get).toHaveBeenCalledOnce();
+      const rejected = expect(one).rejects.toMatchObject({ name: "AbortError" });
+      oneLifetime.abort();
+      await rejected;
+      expect(pending[0]!.signal.aborted).toBe(false);
+      pending[0]!.resolve(method === "listModelOnlyCompositionPresets"
+        ? compositionPresets() : sequentialPresetCatalogResponse());
+      await expect(two).resolves.toHaveProperty("presets");
+
+      const threeLifetime = new AbortController();
+      const three = first[method]!({ signal: threeLifetime.signal });
+      const abandoned = expect(three).rejects.toMatchObject({ name: "AbortError" });
+      threeLifetime.abort();
+      await abandoned;
+      expect(pending[1]!.signal.aborted).toBe(true);
+      const fresh = second[method]!();
+      expect(get).toHaveBeenCalledTimes(3);
+      expect(pending[2]!.signal.aborted).toBe(false);
+      const closed = expect(fresh).rejects.toMatchObject({ name: "AbortError" });
+      host.clear();
+      await closed;
+      expect(pending[2]!.signal.aborted).toBe(true);
+      await expect(second[method]!()).rejects.toMatchObject({ name: "AbortError" });
+      expect(get).toHaveBeenCalledTimes(3);
+    },
+  );
+
+  test("bounds shared catalog reads even when transport ignores cancellation", async () => {
+    vi.useFakeTimers();
+    const pending: { signal: AbortSignal; resolve: (value: unknown) => void }[] = [];
+    const get = vi.fn<TrustedRouteClient["get"]>((_path, options) => new Promise(resolve => {
+      pending.push({ signal: options!.signal!, resolve });
+    }));
+    const host = createAgenticHostOperations(routeClient(get, vi.fn()));
+    try {
+      const view = host.operations.bindAgenticView({ moduleId: "audit", viewId: "deadline" });
+      const expired = expect(view.listModelOnlyCompositionPresets()).rejects.toMatchObject({ name: "AbortError" });
+      await vi.advanceTimersByTimeAsync(8_000);
+      await expired;
+      expect(pending[0]!.signal.aborted).toBe(true);
+      const fresh = view.listModelOnlyCompositionPresets();
+      pending[0]!.resolve(compositionPresets());
+      await vi.advanceTimersByTimeAsync(0);
+      const shared = view.listModelOnlyCompositionPresets();
+      expect(get).toHaveBeenCalledTimes(2);
+      expect(pending[1]!.signal.aborted).toBe(false);
+      pending[1]!.resolve(compositionPresets());
+      await expect(fresh).resolves.toHaveProperty("presets");
+      await expect(shared).resolves.toHaveProperty("presets");
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      host.clear();
+      vi.useRealTimers();
+    }
   });
 
   test("requires the exact history profile and both conjunctive grants", () => {

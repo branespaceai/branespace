@@ -149,7 +149,7 @@ class AcceptedAgentToolsAdrTests(unittest.TestCase):
             "canonical value and current projection must agree",
             "Missing or corrupt evidence is unavailable, never absence",
             "The Shell never retries a write automatically",
-            "Defaults do not expand the response-construction profiles admitted below",
+            "Defaults do not expand operator authority or the function-tool construction identities admitted below",
         ):
             self.assertIn(phrase, text)
 

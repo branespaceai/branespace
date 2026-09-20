@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+import hashlib
+import json
+import re
 import unittest
 
 from tests.support.architecture.adr_corpus import (
@@ -35,6 +38,86 @@ class AcceptedDurableAgentSessionAdrTests(unittest.TestCase):
             self.assertIn(rule, normalized)
         self.assertIn("16-operation/1800-second behavior", adr)
         self.assertIn("captured-limit amendment", (ADR_DIRECTORY / "README.md").read_text())
+
+    def test_ordinary_construction_requires_its_own_review_and_preserves_old_operations(self):
+        adr = (
+            ADR_DIRECTORY
+            / "decisions/agents/ADR-147-durable-conversation-agentic-tool-loop-boundary.md"
+        ).read_text()
+        companion = (
+            ADR_DIRECTORY
+            / "companions/2026-07-26-dynamic-sequential-agent-run-and-computer-delegation-contract.md"
+        ).read_text()
+        construction = " ".join(
+            companion.split("#### Ordinary conversation captured limits", 1)[1]
+            .split("`agent.run.prepare_request.sequential_trusted_host.v1`", 1)[0]
+            .split()
+        )
+        for rule in (
+            "`schema_version=3`",
+            "adds exactly top-level `response_operators`",
+            "null construction retains version 2",
+            "Order and repetition are preserved",
+            "local CLI selection rejects before content storage, idempotency reservation or acceptance",
+            "After ordinary Run preparation and before any source dispatch",
+            "expiry is no later than the underlying Run plan's expiry",
+            "explicit one-use presenter signature",
+            "Send still authorizes ordinary execution and approves no operator reveal",
+            "reconstructed after restart",
+            "suppresses all provider activity forwarding and raw response previews",
+            "terminal and Memory readback",
+            "existing atomic canonical conversation-message/turn transaction",
+            "uncertain publication remains `outcome_unknown` without replay",
+            "Basic Inference and private inner `model.infer` calls receive no ambient construction hook",
+        ):
+            with self.subTest(rule=rule):
+                self.assertIn(rule, construction)
+        self.assertIn("independent of function tools", " ".join(adr.split()))
+        adr125 = next(ADR_DIRECTORY.rglob("ADR-125-*.md")).read_text()
+        self.assertIn("Amended by ADR-147 on 2026-09-20", adr125)
+        self.assertIn(
+            "function-tool construction identities and revisions remain unchanged", adr125
+        )
+        self.assertIn("response-construction amendment", (ADR_DIRECTORY / "README.md").read_text())
+
+    def test_ordinary_construction_roles_match_the_companion_without_reusing_tool_roles(self):
+        from branespace.kernel.domain.agents.sessions import response_construction as ordinary
+        from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
+        from branespace.kernel.domain.tools.agent.authority import response_construction as tools
+
+        companion = (
+            ADR_DIRECTORY
+            / "companions/2026-07-26-dynamic-sequential-agent-run-and-computer-delegation-contract.md"
+        ).read_text()
+        section = companion.split("#### Ordinary conversation construction review", 1)[1]
+        preimage = json.loads(re.search(r"```json\n(.*?)\n```", section, re.DOTALL).group(1))
+        display = ordinary.construction_display(
+            selection={
+                "schema_id": "agent.run.sequential.response_construction_selection.v1",
+                "schema_version": 1,
+                "operator_provider_ids": [],
+            },
+            stages=[],
+        )
+        self.assertEqual(
+            display["host_role_revision"],
+            "sha256:" + hashlib.sha256(canonical_json_bytes(preimage)).hexdigest(),
+        )
+        for field in (
+            "source_adapter_id",
+            "construction_port_id",
+            "gate_id",
+            "sink_adapter_id",
+            "disclosure_schema_id",
+        ):
+            self.assertIn(display[field], preimage["roles"])
+            with self.subTest(field=field), self.assertRaises(ValueError):
+                ordinary.validate_construction_display({**display, field: "substituted.v1"})
+        with self.assertRaises(ValueError):
+            tools.validate_construction_display(display)
+        self.assertIn(ordinary.CONSTRUCTION_REVIEW_SCHEMA, section)
+        self.assertIn(ordinary.CONSTRUCTION_AUTHORITY, preimage["roles"])
+        self.assertIn(ordinary.CONSTRUCTION_PROFILE, preimage["roles"])
 
     def test_archived_sessions_have_bounded_restore_delete_actions_and_no_context(self) -> None:
         path = ADR_DIRECTORY / "ADR-134-durable-agent-session-and-conversation-turn-boundary.md"

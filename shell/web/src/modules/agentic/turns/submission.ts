@@ -9,14 +9,14 @@ import type { FunctionToolRunControls } from "../functionTools/functionToolContr
 import type { BoundedRequest } from "../lifecycle/requests";
 import { clearNode, type WorkspaceElements } from "../workspace/view";
 import { commandError, mutationAcceptanceWasConfirmed, mutationOutcomeMayBeUnknown, renderNotice } from "../workspace/feedback";
-import { durableSessionOperations, isTerminalSessionTurn, sessionViewWithAcceptedTurn } from "../sessions/snapshot";
+import { durableSessionOperations, isTerminalSessionTurn, sessionViewForExactTurn, sessionViewWithAcceptedTurn } from "../sessions/snapshot";
 import { SESSION_ACTIVE_POLL_MS, type SessionController } from "../sessions/session";
 const QUERY_DEADLINE_MS = 8_000;
 const SESSION_COMMAND_DEADLINE_MS = 15_000;
 // Catalog preparation (five minutes) plus permission inspection (one).
 const TOOL_PREFLIGHT_DEADLINE_MS = 360_000;
 interface TurnSubmissionOptions {
-  readonly operations: Pick<AgenticViewOperations, "getAgentSession" | "submitAgentSessionTurn" | "cancelAgentSessionTurn" | "streamAgentSession" | "functionTools"> | undefined;
+  readonly operations: Pick<AgenticViewOperations, "getAgentSession" | "submitAgentSessionTurn" | "cancelAgentSessionTurn" | "streamAgentSession" | "recoverAgentSessionTurnSubmission" | "functionTools"> | undefined;
   readonly sessionId: string;
   readonly getElements: () => WorkspaceElements | undefined;
   readonly isDisposed: () => boolean;
@@ -41,10 +41,10 @@ export class TurnSubmissionController {
   #running = false;
   #cancelling = false;
   #uncertainLock = false;
-  #uncertainTurnCount: number | undefined;
   #submissionAcceptanceConfirmed = false;
-  #pendingFunctionToolSubmission: {
-    operations: NonNullable<AgenticViewOperations["functionTools"]>;
+  #pendingSubmission: {
+    recover: (signal: AbortSignal) => Promise<AgentSessionTurnSubmissionOutcome | null>;
+    functionTools: boolean;
     profile: SelectableSequentialProfile;
     sessionId: string;
     knownPending: boolean;
@@ -58,27 +58,24 @@ export class TurnSubmissionController {
   get checkingDefaults(): boolean { return this.#defaultsCheck !== undefined; }
   get checkingTools(): boolean { return this.#toolPreflight !== undefined; }
   abortDefaultsCheck(): void { this.#defaultsCheck?.abort(); }
-  dispose(): void { this.#pendingFunctionToolSubmission = undefined; }
+  dispose(): void { this.#pendingSubmission = undefined; }
   reconcileSnapshot(selected: AgentSessionView): void {
     const elements = this.options.getElements();
     if (!elements) return;
-    const pendingSubmission = this.#pendingFunctionToolSubmission;
+    const pendingSubmission = this.#pendingSubmission;
     const acceptedTurn = pendingSubmission?.acceptedTurn;
     const recoveredTurn = acceptedTurn === undefined
       ? undefined
       : selected.turns.find((turn) => turn.turnId === acceptedTurn.turnId);
-    if (recoveredTurn !== undefined || (
-      pendingSubmission === undefined && this.#uncertainTurnCount !== undefined &&
-      selected.summary.turnCount > this.#uncertainTurnCount
-    )) {
-      this.#pendingFunctionToolSubmission = undefined;
+    if (recoveredTurn !== undefined) {
+      this.#pendingSubmission = undefined;
       this.#uncertainLock = false;
-      this.#uncertainTurnCount = undefined;
       this.#submissionAcceptanceConfirmed = false;
       setRunActionLabel(elements.run, "Send");
       this.options.artifacts.clearComposedAttachments();
       elements.goal.value = "";
-      if (recoveredTurn !== undefined && acceptedTurn !== undefined &&
+      this.options.onDraftAccepted();
+      if (pendingSubmission?.functionTools && acceptedTurn !== undefined &&
         !isTerminalSessionTurn(recoveredTurn) && !isTerminalSessionTurn(acceptedTurn)) {
         this.options.functionToolRun?.start(recoveredTurn.turnId);
       }
@@ -87,31 +84,33 @@ export class TurnSubmissionController {
   }
 
 
-  async recoverFunctionToolSubmission(): Promise<void> {
-    const pending = this.#pendingFunctionToolSubmission;
+  async recoverSubmission(): Promise<void> {
+    const pending = this.#pendingSubmission;
     if (pending === undefined || pending.acceptedTurn !== undefined) return;
     if (pending.recovery !== undefined) return pending.recovery;
     const request = this.options.request(QUERY_DEADLINE_MS);
     const { signal } = request;
     const current = () => !this.options.isDisposed() && this.options.getElements() !== undefined &&
-      this.#pendingFunctionToolSubmission === pending;
+      this.#pendingSubmission === pending;
     const recovery = (async () => {
       try {
-        const receipt = await pending.operations.recoverSubmission({ sessionId: this.options.sessionId, signal });
+        const receipt = await pending.recover(signal);
         if (!current()) return;
-        pending.knownPending = receipt === null && !signal.aborted;
+        pending.knownPending = pending.functionTools && receipt === null && !signal.aborted;
         if (receipt !== null) {
           // A validated receipt remains a durable fact when its read deadline
           // wins the race. Retain it for the next canonical read of this view.
           pending.acceptedTurn = receipt.turn;
           this.#submissionAcceptanceConfirmed = true;
+          if (!pending.functionTools && this.options.session.selected !== undefined) {
+            this.options.session.applySessionView(sessionViewForExactTurn(this.options.session.selected, receipt.turn));
+          }
         }
       } catch (error) {
         if (!current()) return;
-        if (!signal.aborted && error instanceof FunctionToolProfileToolsChangedError) {
-          this.#pendingFunctionToolSubmission = undefined;
+        if (pending.functionTools && !signal.aborted && error instanceof FunctionToolProfileToolsChangedError) {
+          this.#pendingSubmission = undefined;
           this.#uncertainLock = false;
-          this.#uncertainTurnCount = undefined;
           this.#submissionAcceptanceConfirmed = false;
           this.options.session.clearSessionPoll();
           setRunActionLabel(this.options.getElements()!.run, "Send");
@@ -137,7 +136,7 @@ export class TurnSubmissionController {
   renderSubmissionReconciliationNotice(): void {
     const elements = this.options.getElements();
     if (elements === undefined || !this.#uncertainLock) return;
-    const pending = this.#pendingFunctionToolSubmission;
+    const pending = this.#pendingSubmission;
     renderNotice(elements.result,
       this.#submissionAcceptanceConfirmed
         ? "Core accepted the message. Reconnecting to its durable conversation…"
@@ -225,10 +224,6 @@ export class TurnSubmissionController {
         ...snapshot.defaults,
         responseOperators: snapshot.defaults.responseOperators === null ? null : [...snapshot.defaults.responseOperators],
       };
-      if (profile.preset.family !== FUNCTION_TOOL_FAMILY && defaults.responseOperators !== null) {
-        this.renderRunSettingsNotice("This profile does not support response filters. Turn them off in Agentic Engine settings or choose a profile that supports them.");
-        return;
-      }
       // Selection is captured only after the authoritative settings read. Once
       // accepted, the turn keeps this snapshot regardless of later settings edits.
       checking.finish();
@@ -339,7 +334,6 @@ export class TurnSubmissionController {
       "working",
     );
     clearNode(elements.resultFacts);
-    const previousTurnCount = session.summary.turnCount;
     const submittedAttachments = this.options.artifacts.submissionAttachments();
     let request: BoundedRequest | undefined;
     try {
@@ -410,10 +404,17 @@ export class TurnSubmissionController {
             mutationOutcomeMayBeUnknown(error))
         ) {
           this.#uncertainLock = true;
-          this.#uncertainTurnCount = previousTurnCount;
           if (toolProfile !== undefined && toolOperations !== undefined) {
-            this.#pendingFunctionToolSubmission = {
-              operations: toolOperations, profile, sessionId: session.summary.sessionId, knownPending: false,
+            this.#pendingSubmission = {
+              recover: (signal) => toolOperations.recoverSubmission({ sessionId: session.summary.sessionId, signal }),
+              functionTools: true, profile, sessionId: session.summary.sessionId, knownPending: false,
+            };
+          } else {
+            this.#pendingSubmission = {
+              recover: (signal) => this.options.operations?.recoverAgentSessionTurnSubmission?.({
+                sessionId: session.summary.sessionId, agentProviderId: sequentialPreset.agentProviderId, signal,
+              }) ?? Promise.resolve(null),
+              functionTools: false, profile, sessionId: session.summary.sessionId, knownPending: false,
             };
           }
           this.#submissionAcceptanceConfirmed =

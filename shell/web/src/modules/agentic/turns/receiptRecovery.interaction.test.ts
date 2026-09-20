@@ -8,6 +8,44 @@ import { queryButton, waitForAbort, deferred } from "../interactionFixtures/brow
 describe("Agentic workspace interaction boundary", () => {
   const { renderAgentic, disposeRenderedAgenticViews } = createWorkspaceFixture();
 
+  test("ordinary acceptance ignores another browser's turn and recovers only its exact receipt", async () => {
+    const original = completedSessionTurn(["My original message."], completedSubmission());
+    const unrelated = { ...completedSessionTurn(["Another browser's message."], completedSubmission()),
+      turnId: "10000000-0000-4000-8000-000000000001" };
+    let visible = emptySession();
+    let receiptAvailable = false;
+    const submitAgentSessionTurn = vi.fn<NonNullable<AgenticViewOperations["submitAgentSessionTurn"]>>()
+      .mockRejectedValue(new ApiClientError("Acceptance response lost", "network"));
+    const recoverAgentSessionTurnSubmission = vi.fn<NonNullable<AgenticViewOperations["recoverAgentSessionTurnSubmission"]>>(async () =>
+      receiptAvailable ? { turn: original, duplicate: true } : null);
+    const getAgentSession = vi.fn<NonNullable<AgenticViewOperations["getAgentSession"]>>(async () => visible);
+    const streamAgentSession = vi.fn<NonNullable<AgenticViewOperations["streamAgentSession"]>>(async ({ onSnapshot }) => onSnapshot(visible));
+    vi.useFakeTimers();
+    const pending = renderAgentic({ submitAgentSessionTurn, recoverAgentSessionTurnSubmission,
+      getAgentSession, streamAgentSession });
+    await vi.advanceTimersByTimeAsync(250);
+    const { host } = await pending;
+    const goal = host.querySelector<HTMLTextAreaElement>(".agentic-field--goal textarea")!;
+    goal.value = "My original message.";
+    goal.dispatchEvent(new Event("input", { bubbles: true }));
+    queryButton(host, "Send")!.click();
+    await vi.advanceTimersByTimeAsync(0);
+    visible = sessionWithTurn(emptySession(), unrelated);
+    await vi.advanceTimersByTimeAsync(1_500);
+    expect(host.textContent).toContain("Another browser's message.");
+    expect(goal.value).toBe("My original message.");
+    expect(queryButton(host, "Locked pending reconciliation")?.disabled).toBe(true);
+    receiptAvailable = true;
+    visible = sessionWithTurn(visible, original);
+    await vi.advanceTimersByTimeAsync(1_500);
+    expect(goal.value).toBe("");
+    expect(queryButton(host, "Locked pending reconciliation")).toBeUndefined();
+    expect(submitAgentSessionTurn).toHaveBeenCalledOnce();
+    const recoveryCount = recoverAgentSessionTurnSubmission.mock.calls.length;
+    await vi.advanceTimersByTimeAsync(3_000);
+    expect(recoverAgentSessionTurnSubmission).toHaveBeenCalledTimes(recoveryCount);
+  });
+
 
   test("keeps unknown function-tool acceptance locked when recovery is pending and another tab adds a canonical turn", async () => {
     const tools = functionToolOperations();

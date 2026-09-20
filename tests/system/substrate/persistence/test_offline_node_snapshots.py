@@ -41,6 +41,10 @@ from branespace.data_layer.sqlite.extensions.plugins.migrations import (
 )
 from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
 from tests.support.substrate.cli import LocalCliTestCase
+from tests.support.substrate.snapshots import (
+    canonical_json_bytes,
+    minimal_compatibility_lock_bytes,
+)
 
 _PLUGIN_ID = "ai.branespace.fixture.snapshot_memory"
 _PLUGIN_MANIFEST_DIGEST = "sha256:" + "a" * 64
@@ -72,58 +76,6 @@ _PLUGIN_V2_MIGRATION = PluginMigration(
     INSERT INTO snapshot_upgrade_marker VALUES (1, 'forward-only');
     """,
 )
-
-
-def canonical_json_bytes(value: object) -> bytes:
-    return json.dumps(
-        value,
-        ensure_ascii=False,
-        allow_nan=False,
-        separators=(",", ":"),
-        sort_keys=True,
-    ).encode("utf-8")
-
-
-def minimal_compatibility_lock_bytes() -> bytes:
-    repositories = {
-        "agentic_engine": "agentic_engine",
-        "core": "branespace",
-        "macos_computer_resource": "agentic_computer_resource_local",
-        "memory": "memory",
-        "ollama_provider": "provider.ollama",
-        "openai_provider": "provider.openai",
-        "public_text_link_filter": "provider.public_text_link_filter",
-        "spatial_local_lexical": "spatial.local_lexical",
-    }
-    value = {
-        "artifacts": {},
-        "catalogs": {},
-        "dependency_locks": {},
-        "memory_candidate_probe": {},
-        "models": {},
-        "ollama": {},
-        "operator_documents": {},
-        "plugins": {},
-        "provider_sidecars": {},
-        "qualified_host": {},
-        "release": {
-            "channel": "internal_private_engineering_rc",
-            "execution_profile": "agent.run.sequential.trusted_host.v1",
-            "product": "branespace",
-            "support_envelope": "macos_arm64_single_node_loopback.v1",
-            "version": __version__,
-        },
-        "schema_id": "branespace.release_compatibility_lock.v1",
-        "schema_version": 1,
-        "source_pins": {
-            role: {
-                "commit": hashlib.sha1(role.encode(), usedforsecurity=False).hexdigest(),
-                "repository_id": repository_id,
-            }
-            for role, repository_id in repositories.items()
-        },
-    }
-    return canonical_json_bytes(value)
 
 
 class OfflineNodeSnapshotTests(LocalCliTestCase):
@@ -225,7 +177,16 @@ class OfflineNodeSnapshotTests(LocalCliTestCase):
                 inspected.compatibility_lock_sha256,
                 hashlib.sha256(compatibility_lock.read_bytes()).hexdigest(),
             )
-            self.assertEqual(len(inspected.databases[0].migration_ledger), 23)
+            core_database = next(
+                database for database in inspected.databases if database.kind == "core"
+            )
+            self.assertEqual(
+                tuple(
+                    (entry["version"], entry["name"], entry["checksum"])
+                    for entry in core_database.migration_ledger
+                ),
+                tuple((entry.version, entry.name, entry.checksum) for entry in load_migrations()),
+            )
             self.assertEqual((restored / "config" / "node.json").read_text(), "durable config\n")
             self.assertEqual(
                 (restored / "runtime_artifacts" / "fixture" / "runtime.py").read_text(), "x = 1\n"

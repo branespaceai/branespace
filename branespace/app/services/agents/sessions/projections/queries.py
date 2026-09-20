@@ -27,6 +27,8 @@ from branespace.app.services.agents.sessions.contracts.errors import (
 )
 from branespace.app.services.agents.sessions.lifecycle.command_support import (
     _SESSION_READ_ERRORS,
+    AGENT_SESSION_TURN_PROFILE_NAMESPACE,
+    AGENT_SESSION_TURN_SUBMIT_COMMAND,
     SESSION_CONTENT_MAX_BYTES,
     SESSION_TITLE_MAX_CHARACTERS,
 )
@@ -38,7 +40,11 @@ from branespace.data_layer.sqlite.database.manager import (
     connect_readonly_database,
     database_path,
 )
+from branespace.data_layer.sqlite.governance.command_idempotency.store import (
+    SQLiteCommandIdempotencyRegistry,
+)
 from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
+from branespace.data_layer.sqlite.transactions.snapshots import sqlite_read_snapshot
 from branespace.kernel.domain.agents.runs.agent_run_artifacts import (
     AGENT_RUN_ARTIFACT_PUBLICATION_MAX_AGGREGATE_CONTENT_BYTES,
 )
@@ -54,6 +60,12 @@ from branespace.kernel.domain.agents.sessions.session_turns import (
     AgentSessionTurnSelection,
     AgentSessionTurnState,
     AgentSessionTurnValidationError,
+    validate_uuid,
+)
+from branespace.kernel.domain.governance.command_idempotency import (
+    CommandIdempotencyRecordState,
+    CommandIdempotencyScope,
+    CommandIdempotencyValidationError,
 )
 from branespace.kernel.domain.substrate.message_content import (
     MessageContentValidationError,
@@ -64,6 +76,7 @@ from branespace.kernel.domain.substrate.objects import (
     ObjectNotFoundError,
     ObjectStoreIntegrityError,
 )
+from branespace.kernel.ports.substrate.transactions import TransactionError
 
 
 def _limit(value: int, *, maximum: int) -> int:
@@ -124,6 +137,57 @@ def get_session(
         has_more=len(records) > normalized_limit,
         next_cursor=(page[-1].accepted_event_sequence if page else after_sequence),
     )
+
+
+def submission_turn_id(
+    *,
+    app_home: Path,
+    session_id: str,
+    authority_scope: str,
+    agent_provider_id: str,
+    idempotency_key: str,
+) -> str | None:
+    """Read the exact accepted command; absence never proves it was rejected."""
+
+    try:
+        validate_uuid("session_id", session_id)
+        scope = CommandIdempotencyScope(
+            command_name=AGENT_SESSION_TURN_SUBMIT_COMMAND,
+            command_origin="local.http",
+            authority_scope=authority_scope,
+            profile_namespace=AGENT_SESSION_TURN_PROFILE_NAMESPACE,
+            requested_provider_id=agent_provider_id,
+        )
+        with (
+            closing(connect_readonly_database(database_path(app_home))) as connection,
+            sqlite_read_snapshot(connection),
+        ):
+            receipt = SQLiteCommandIdempotencyRegistry(connection).get(
+                scope=scope,
+                idempotency_key=idempotency_key,
+            )
+            if (
+                receipt is None
+                or receipt.state is not CommandIdempotencyRecordState.COMPLETED
+                or receipt.invocation_id is None
+            ):
+                return None
+            turns = SQLiteAgentSessionTurnStore(connection)
+            turn = turns.get(receipt.invocation_id)
+            session = turns.get_session(session_id)
+            if (
+                turn is None
+                or turn.conversation_id != session_id
+                or turn.selection.agent_provider_id != agent_provider_id
+                or session is None
+                or session.archived
+            ):
+                return None
+            return turn.turn_id
+    except (AgentSessionTurnValidationError, CommandIdempotencyValidationError) as exc:
+        raise AgentSessionConflict("turn submission receipt is invalid.") from exc
+    except (*_SESSION_READ_ERRORS, TransactionError) as exc:
+        raise AgentSessionUnavailable("turn submission receipt is unavailable.") from exc
 
 
 def get_turn(*, app_home: Path, session_id: str, turn_id: str) -> AgentSessionTurnView:

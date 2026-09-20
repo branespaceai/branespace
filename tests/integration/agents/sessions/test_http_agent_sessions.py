@@ -40,6 +40,64 @@ from tests.support.agents.runs.session_service import (
 
 
 class HttpDurableAgentSessionTests(unittest.TestCase):
+    def test_read_only_submission_receipt_matches_exact_key_provider_and_session(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            service, preset_id, revision = configured_service(Path(tmpdir))
+            endpoint = AppAgentSessionEndpoint(service=service, worker=None)
+            client = TestClient(route_app(endpoint))
+            created = client.post(
+                PATH, headers={**AUTHORIZATION, "Idempotency-Key": "receipt-create"}, json={}
+            )
+            session_id = created.json()["session"]["session_id"]
+            url = f"{PATH}/{session_id}/turn-submission?agent_provider_id=ai.example.agent.default"
+            headers = {**AUTHORIZATION, "Idempotency-Key": "original-request"}
+            before = client.get(url, headers=headers)
+            self.assertEqual(before.json(), {"turn_id": None})
+            self.assertEqual(before.headers["cache-control"], "no-store")
+            accepted = client.post(
+                f"{PATH}/{session_id}/turns",
+                headers=headers,
+                json={
+                    "preset_id": preset_id,
+                    "preset_revision": revision,
+                    "goal": [{"type": "text", "text": "Original message"}],
+                },
+            )
+            self.assertEqual(accepted.status_code, 202, accepted.text)
+            turn_id = accepted.json()["turn"]["turn_id"]
+            self.assertEqual(client.get(url, headers=headers).json(), {"turn_id": turn_id})
+            self.assertEqual(
+                client.get(url, headers={**headers, "Idempotency-Key": "different-request"}).json(),
+                {"turn_id": None},
+            )
+            self.assertEqual(
+                client.get(
+                    url.replace("ai.example.agent.default", "ai.example.other"), headers=headers
+                ).json(),
+                {"turn_id": None},
+            )
+            other = service.create_session(
+                command_origin="local.http",
+                authority_scope=AUTHORITY_SCOPE,
+                idempotency_key="other-session",
+            ).session
+            self.assertEqual(
+                client.get(url.replace(session_id, other.session_id), headers=headers).json(),
+                {"turn_id": None},
+            )
+            self.assertEqual(client.get(url, headers=AUTHORIZATION).status_code, 422)
+            denied = TestClient(route_app(endpoint, verifier=_Verifier(False)))
+            self.assertEqual(denied.get(url, headers=headers).status_code, 401)
+            self.assertIsNone(
+                service.submission_turn_id(
+                    session_id=session_id,
+                    authority_scope="foreign-authority",
+                    agent_provider_id="ai.example.agent.default",
+                    idempotency_key="original-request",
+                )
+            )
+            self.assertEqual(service.get_session(session_id=session_id).summary.turn_count, 1)
+
     def test_generated_pdf_metadata_and_exact_content_are_served_from_core(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             service, preset_id, preset_revision = configured_service(Path(tmpdir))
@@ -465,6 +523,13 @@ class HttpDurableAgentSessionTests(unittest.TestCase):
                 json=body,
             )
             control.presenter_available = False
+            receipt = client.get(
+                f"{PATH}/{session_id}/turn-submission",
+                params={"agent_provider_id": sequential.agent_provider_id},
+                headers={name: headers[name] for name in ("Authorization", "Idempotency-Key")},
+            )
+            self.assertEqual(receipt.status_code, 200, receipt.text)
+            self.assertEqual(receipt.json(), {"turn_id": accepted.json()["turn"]["turn_id"]})
             duplicate = client.post(
                 f"{PATH}/{session_id}/turns",
                 headers=headers,

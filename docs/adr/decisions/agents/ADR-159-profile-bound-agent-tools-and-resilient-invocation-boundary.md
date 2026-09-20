@@ -21,6 +21,7 @@ Builds on ADR-023, ADR-097, ADR-121, ADR-122, ADR-137, ADR-139, ADR-162, and ADR
 
 Accepted jointly with ADR-160 on the owner's reviewed instruction; release qualification is separate.
 Clarified 2026-09-09: initial consent retains Memory/native roles and closes finite typed-read delegation.
+Amended in place on 2026-09-20 on the owner's instruction: saved response-operator selection is also available to ADR-147 ordinary conversations through their distinct reviewed host operation. Function-tool support is not an operator requirement; existing construction identities, consent and packages remain exact.
 Amended 2026-09-09 on the owner's instruction: explicit MCP consent may persist for a conversation or selected Profile.
 Amended 2026-09-11 on the owner's instruction: one user-facing Agent profile supports optional tools and a shared Agent default; explicit editing may upgrade an existing current workspace preset in place.
 Amended 2026-09-13: later equivalent explicit discovery may refresh new preparation's readiness while preserving original saved lineage, mismatch quarantine and already-prepared tool deadlines. Further amended on the owner's instruction: trusted Shell preflight may refresh insufficient catalog readiness before a requested new Run or explicit permission review using only already granted catalog access.
@@ -73,7 +74,7 @@ companion fixes identities, bounds and replacement rules.
 ### Saved request defaults and permission navigation
 
 One local host-owned request template uses existing Setting events for allowance, lifetime and optional ordered response operators; it is neither Engine strategy configuration nor authority. The compiled manager admits only inspect and canonical-revision replacement. Absence uses fixed initial values; inconsistent custody fails closed. Unknown writes require inspection and are never retried automatically.
-Explicit Send captures current values before existing preparation and acceptance checks. Editing defaults does not alter an accepted turn, prepared Run, deadline, grant, or Profile. Changes invalidate pending review, including change-back. ADR-147 governs ordinary sequential capture; unsupported response construction fails before acceptance.
+Explicit Send captures current values before existing preparation and acceptance checks. Editing defaults does not alter an accepted turn, prepared Run, deadline, grant, or Profile. Changes invalidate pending review, including change-back. ADR-147 governs ordinary sequential capture and its separate signed construction review; defaults confer no operator-reveal consent.
 The composer links directly to exact Profile Details with captured limits. Opening performs no discovery or grant. Explicit refresh retains generic role checks and the separately admitted MCP preflight under existing access. Saving settings and discovering tools confer no access. The companion fixes closed values and CAS mechanics.
 
 ### A finite broker selected by a saved Profile

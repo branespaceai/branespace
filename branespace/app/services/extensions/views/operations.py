@@ -192,14 +192,14 @@ class PluginViewOperationService:
                         prepared,
                         pre_handler_check=before_handler,
                         provider_exception_is_outcome_unknown=True,
+                        response_validator=lambda response: _validate_value(
+                            package.response_schema, response, MAX_VIEW_OPERATION_RESPONSE_BYTES
+                        ),
                     )
-                    if result.invocation_state == "succeeded":
+                    if result.invocation_state in {"succeeded", "response_invalid"}:
                         try:
-                            _validate_value(
-                                package.response_schema,
-                                result.response_envelope.data,
-                                MAX_VIEW_OPERATION_RESPONSE_BYTES,
-                            )
+                            if result.invocation_state == "response_invalid":
+                                raise ValueError
                             if (
                                 current() is not None
                                 or revalidate_prepared_invocation(

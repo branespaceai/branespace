@@ -82,7 +82,6 @@ from branespace.kernel.domain.substrate.objects import (
     ObjectStoreIntegrityError,
 )
 from branespace.kernel.ports.substrate.transactions import (
-    TransactionCommitOutcomeUnknownError,
     TransactionOutcomeUnknownError,
 )
 
@@ -151,19 +150,7 @@ def complete_turn(
         history_message_ids=model_input_message_ids,
         terminal_required=True,
     )
-    try:
-        stored_output = store_text_blocks_content(
-            app_home,
-            response.text_outputs,
-        )
-    except MessageGraphWriteError as exc:
-        raise AgentSessionUnavailable("Agent Run output could not be stored.") from exc
     artifact_drafts = response.artifacts if type(response) is AgentRunArtifactResponse else ()
-    try:
-        objects = LocalObjectStore(root=app_home / "objects")
-        stored_artifacts = tuple(objects.put(draft.content) for draft in artifact_drafts)
-    except (OSError, ObjectStoreIntegrityError) as exc:
-        raise AgentSessionUnavailable("Agent Run artifact output could not be stored.") from exc
     timestamp = _timestamp_milliseconds(clock())
     try:
         with closing(connect_database(database_path(app_home))) as connection:
@@ -232,6 +219,22 @@ def complete_turn(
                     expected_agent_run_state="completed",
                     actor_id=current.selection.agent_provider_plugin_id,
                 )
+                try:
+                    stored_output = store_text_blocks_content(
+                        app_home,
+                        response.text_outputs,
+                    )
+                except MessageGraphWriteError as exc:
+                    raise AgentSessionUnavailable("Agent Run output could not be stored.") from exc
+                try:
+                    objects = LocalObjectStore(root=app_home / "objects")
+                    stored_artifacts = tuple(
+                        objects.put(draft.content) for draft in artifact_drafts
+                    )
+                except (OSError, ObjectStoreIntegrityError) as exc:
+                    raise AgentSessionUnavailable(
+                        "Agent Run artifact output could not be stored."
+                    ) from exc
                 output = record_message_graph_in_current_transaction(
                     registry=registry,
                     scope=scope,
@@ -299,7 +302,7 @@ def complete_turn(
                 )
     except AgentSessionError:
         raise
-    except TransactionCommitOutcomeUnknownError as exc:
+    except TransactionOutcomeUnknownError as exc:
         raise AgentSessionOutcomeUnknown("turn completion outcome is unknown.") from exc
     except _SESSION_OPERATION_ERRORS as exc:
         raise AgentSessionUnavailable("durable turn could not be completed.") from exc
@@ -348,30 +351,50 @@ def complete_sequential_turn(
         raise AgentSessionConflict("sequential Agent Run artifact output is invalid.")
     construction_provenance = None
     output_blocks = response.payload["output"]
+    from branespace.app.services.agents.sessions.construction.execution import (
+        ConstructedConversationOutput,
+    )
+    from branespace.app.services.agents.sessions.construction.review import (
+        ConversationConstructionReviewError,
+    )
+    from branespace.data_layer.sqlite.agents.conversation_turns.run_limits import (
+        read_sequential_conversation_run_limits,
+    )
+    from branespace.kernel.domain.agents.sessions.session_turns import (
+        AGENT_SESSION_SEQUENTIAL_CONTEXTUAL_TOOLS_EXECUTION_PROFILE,
+        AGENT_SESSION_SEQUENTIAL_TOOLS_EXECUTION_PROFILE,
+    )
+
+    if claimed.execution_profile in {
+        AGENT_SESSION_SEQUENTIAL_TOOLS_EXECUTION_PROFILE,
+        AGENT_SESSION_SEQUENTIAL_CONTEXTUAL_TOOLS_EXECUTION_PROFILE,
+    }:
+        with closing(connect_database(database_path(app_home))) as connection:
+            selected = read_sequential_conversation_run_limits(connection, claimed=claimed)
+        if (selected.response_operators is not None) != (
+            type(_constructed_output) is ConstructedConversationOutput
+        ):
+            raise AgentSessionConflict("Selected response filters require admitted output custody.")
     if _constructed_output is not None:
         from branespace.app.services.agents.runs.function_tools.construction.execution import (
             ConstructedFunctionToolOutput,
         )
 
-        if type(_constructed_output) is not ConstructedFunctionToolOutput:
+        if type(_constructed_output) not in {
+            ConstructedFunctionToolOutput,
+            ConstructedConversationOutput,
+        }:
             raise AgentSessionConflict("constructed output custody is invalid.")
-        output_blocks, construction_provenance = _constructed_output.claim(
-            response=response, turn=claimed
-        )
-    try:
-        stored_output = store_text_blocks_content(
-            app_home,
-            tuple(block["text"] for block in output_blocks),
-        )
-    except MessageGraphWriteError as exc:
-        raise AgentSessionUnavailable("sequential Agent Run output could not be stored.") from exc
-    try:
-        objects = LocalObjectStore(root=app_home / "objects")
-        stored_artifacts = tuple(objects.put(draft.content) for draft in artifact_drafts)
-    except (OSError, ObjectStoreIntegrityError) as exc:
-        raise AgentSessionUnavailable(
-            "sequential Agent Run artifact output could not be stored."
-        ) from exc
+        try:
+            output_blocks, construction_provenance = _constructed_output.claim(
+                response=response, turn=claimed
+            )
+        except (ValueError, ConversationConstructionReviewError) as exc:
+            # Lost presenter custody is a known pre-publication refusal. Keep
+            # it inside the worker's settlement path without releasing output.
+            raise AgentSessionConflict(
+                "Constructed output authority is no longer current."
+            ) from exc
     timestamp = _timestamp_milliseconds(clock())
     try:
         with closing(connect_database(database_path(app_home))) as connection:
@@ -404,6 +427,24 @@ def complete_sequential_turn(
                         actor_id=actor_id,
                     )
                 _require_current_claim(current, claimed=claimed, generation_id=generation_id)
+                try:
+                    stored_output = store_text_blocks_content(
+                        app_home,
+                        tuple(block["text"] for block in output_blocks),
+                    )
+                except MessageGraphWriteError as exc:
+                    raise AgentSessionUnavailable(
+                        "sequential Agent Run output could not be stored."
+                    ) from exc
+                try:
+                    objects = LocalObjectStore(root=app_home / "objects")
+                    stored_artifacts = tuple(
+                        objects.put(draft.content) for draft in artifact_drafts
+                    )
+                except (OSError, ObjectStoreIntegrityError) as exc:
+                    raise AgentSessionUnavailable(
+                        "sequential Agent Run artifact output could not be stored."
+                    ) from exc
                 output = record_message_graph_in_current_transaction(
                     registry=registry,
                     scope=scope,

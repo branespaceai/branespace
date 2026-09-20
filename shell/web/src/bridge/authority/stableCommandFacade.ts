@@ -6,6 +6,7 @@ import type {
 } from "../../contracts/agents/agentic";
 import type { TrustedCommandOperations } from "./trustedShellSession";
 import type { PluginLifecycleOperation } from "../../contracts/plugins/pluginLifecycle";
+import type { AgenticViewReceiptBinding, AgenticViewReceiptCustody } from "../agents/agenticClient";
 
 export interface ResolvedOperations<T extends object> {
   readonly generation: number;
@@ -68,15 +69,18 @@ export function createCommandFacade(
         moduleId: attribution.moduleId,
         viewId: attribution.viewId,
       });
+      const receipts: AgenticViewReceiptCustody = {};
+      const bind = (commands: TrustedCommandOperations) =>
+        (commands.bindAgenticView as AgenticViewReceiptBinding)(retainedAttribution, receipts);
       const initial = resolve();
       let boundGeneration = initial.generation;
-      let bound = initial.operations.bindAgenticView(retainedAttribution);
+      let bound = bind(initial.operations);
       const boundShape = captureOperationShape(bound, "agentic view commands");
       return createOperationFacade(
         () => {
           const current = resolve();
           if (current.generation !== boundGeneration) {
-            const replacement = current.operations.bindAgenticView(retainedAttribution);
+            const replacement = bind(current.operations);
             assertCompatibleOperationSet(boundShape, replacement, "agentic view commands");
             bound = replacement;
             boundGeneration = current.generation;

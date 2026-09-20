@@ -3,7 +3,7 @@ from __future__ import annotations
 import tempfile
 import unittest
 from contextlib import closing
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from pathlib import Path
 
 from branespace.app.services.models.inference.contracts import (
@@ -73,6 +73,16 @@ class ModelInvocationTerminalEventQueryTests(unittest.TestCase):
             db_path = database_path(app_home)
             after_sequence = read_latest_event_sequence(db_path)
 
+            for number in range(75):
+                record_model_invocation_terminal_event(
+                    app_home=app_home,
+                    context=replace(context, invocation_id=f"unrelated-{number}"),
+                    terminal_state="completed",
+                    terminal_reason=MODEL_RESPONSE_VALID_REASON,
+                    provider_error_type=None,
+                    provider_error_reason=None,
+                    response_error=None,
+                )
             completed = record_model_invocation_terminal_event(
                 app_home=app_home,
                 context=context,

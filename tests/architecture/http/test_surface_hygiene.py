@@ -477,6 +477,13 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 ): 1,
             }
         )
+        allowed_routes[
+            (
+                "features/agents/agent_sessions/construction_routes.py",
+                "/{session_id}/turns/{turn_id}/response-construction/decisions",
+                "post",
+            )
+        ] = 1
         allowed_routes.update(
             {
                 ("features/agents/agent_sessions/function_tool_routes.py", path, method): 1
@@ -594,7 +601,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             sum(
                 len(registered_http_route_path_methods(path)) for path in http_route_source_paths()
             ),
-            230,
+            233,
         )
         self.assertEqual(
             tuple(

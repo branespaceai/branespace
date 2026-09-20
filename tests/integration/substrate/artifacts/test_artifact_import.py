@@ -2,11 +2,13 @@ from __future__ import annotations
 
 import tempfile
 import unittest
-from contextlib import closing
+from contextlib import closing, contextmanager
 from pathlib import Path
+from unittest.mock import patch
 
 from branespace.app.services.artifacts import (
     ArtifactImportError,
+    ArtifactImportOutcomeUnknown,
     import_artifact,
     import_artifact_from_local_http,
     read_local_artifact_file,
@@ -16,14 +18,79 @@ from branespace.data_layer.sqlite.database.manager import connect_database, data
 from branespace.data_layer.sqlite.substrate.branes.store import SQLiteBraneStore
 from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
 from branespace.data_layer.sqlite.substrate.relations.store import SQLiteRelationStore
+from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
 from branespace.kernel.domain.substrate.objects import ObjectId
+from branespace.kernel.ports.substrate.transactions import TransactionCommitOutcomeUnknownError
 from tests.support.plugins.lifecycle import initialized_home
 
 PLUGIN_SOURCE_ROOT = Path(__file__).parents[4] / "plugins"
 
 
 class ArtifactImportTests(unittest.TestCase):
+    def test_lost_graph_commit_acknowledgement_keeps_import_unknown_and_fenced(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            app_home = initialized_home(Path(directory))
+            arguments = dict(
+                home=app_home,
+                authority_scope="test:artifact-unknown",
+                idempotency_key="lost-graph-ack",
+                plugin_source_roots=(PLUGIN_SOURCE_ROOT,),
+                content=b"committed artifact",
+                display_name="example.txt",
+                media_type="text/plain",
+            )
+
+            class LostGraphAcknowledgement(SQLiteUnitOfWork):
+                @contextmanager
+                def transaction(self):
+                    with super().transaction() as scope:
+                        yield scope
+                    raise TransactionCommitOutcomeUnknownError(
+                        "injected lost commit acknowledgement"
+                    )
+
+            with (
+                patch(
+                    "branespace.app.services.artifacts.commands.SQLiteUnitOfWork",
+                    LostGraphAcknowledgement,
+                ),
+                self.assertRaises(ArtifactImportOutcomeUnknown),
+            ):
+                import_artifact_from_local_http(**arguments)
+            duplicate = import_artifact_from_local_http(**arguments)
+            self.assertEqual(duplicate.result_state, "duplicate_in_progress")
+            self.assertEqual(duplicate.idempotency_record_state, "in_progress")
+            self.assertIsNone(duplicate.artifact_id)
+            with closing(connect_database(database_path(app_home))) as connection:
+                artifacts = connection.execute(
+                    "SELECT COUNT(*) FROM branes WHERE brane_type = 'core.artifact'"
+                ).fetchone()[0]
+            self.assertEqual(artifacts, 1)
+
+    def test_known_graph_failure_still_records_failed_idempotency(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            app_home = initialized_home(Path(directory))
+            arguments = dict(
+                home=app_home,
+                authority_scope="test:artifact-failed",
+                idempotency_key="known-failure",
+                plugin_source_roots=(PLUGIN_SOURCE_ROOT,),
+                content=b"failed artifact",
+                display_name="example.txt",
+                media_type="text/plain",
+            )
+            with (
+                patch(
+                    "branespace.app.services.artifacts.commands.record_artifact_graph_in_current_transaction",
+                    side_effect=ArtifactImportError("known rejection"),
+                ),
+                self.assertRaises(ArtifactImportError),
+            ):
+                import_artifact_from_local_http(**arguments)
+            duplicate = import_artifact_from_local_http(**arguments)
+            self.assertEqual(duplicate.result_state, "duplicate_failed")
+
     def test_import_creates_exact_artifact_version_and_content_graph(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             app_home = initialized_home(Path(directory))

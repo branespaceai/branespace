@@ -6,6 +6,7 @@ import hashlib
 import time
 import uuid
 from collections.abc import Mapping
+from dataclasses import replace
 from typing import Any
 
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
@@ -17,8 +18,40 @@ from ..sources.catalog import (
     RelevancePreparationUnavailable,
 )
 from .coordinator import (
+    RelevanceCoordinatedLane,
+    RelevanceCoordinationResult,
+    RelevanceLanePreparation,
     RelevanceLanePreparationState,
 )
+from .federation import RelevanceFederationDiscoveryFailure, include_relevance_discovery_failures
+
+
+def _with_query_deadline(
+    preparation: RelevanceLanePreparation, deadline_unix_ms: int
+) -> RelevanceLanePreparation:
+    if preparation.facts is None:
+        return preparation
+    return RelevanceLanePreparation.ready(
+        replace(preparation.facts, deadline_unix_ms=deadline_unix_ms)
+    )
+
+
+def _include_discovery_failures(
+    result: RelevanceCoordinationResult,
+    lanes: list[RelevanceCoordinatedLane],
+    failures: list[RelevanceFederationDiscoveryFailure],
+) -> RelevanceCoordinationResult:
+    if not lanes:
+        return result
+    return RelevanceCoordinationResult(
+        lanes=tuple(
+            sorted(
+                (*result.lanes, *lanes),
+                key=lambda lane: (lane.source_plugin_id, lane.authority_mode_id or ""),
+            )
+        ),
+        federation=include_relevance_discovery_failures(result.federation, failures),
+    )
 
 
 class RelevanceIndexingPending(RelevancePreparationUnavailable):

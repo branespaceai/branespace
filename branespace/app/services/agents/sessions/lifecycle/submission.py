@@ -101,6 +101,11 @@ from branespace.kernel.domain.governance.commands import (
     LOCAL_HTTP_COMMAND_ORIGIN,
 )
 from branespace.kernel.domain.substrate.branes import RelationTargetType
+from branespace.kernel.domain.substrate.message_content import (
+    MessageContentValidationError,
+    message_content_bytes_from_text_blocks,
+)
+from branespace.kernel.domain.substrate.objects import ObjectId
 from branespace.kernel.domain.tools.agent.authority.scopes import (
     function_tool_profile_accepts_artifacts,
 )
@@ -260,6 +265,14 @@ def _submit_turn(
             sequential_preset_id is None or _function_tool_profile is not None
         ):
             raise AgentSessionTurnValidationError("Captured Run limits require an Agent turn.")
+        if (
+            run_limits is not None
+            and run_limits.response_operators is not None
+            and origin != LOCAL_HTTP_COMMAND_ORIGIN
+        ):
+            raise AgentSessionTurnValidationError(
+                "Conversation response filters require a trusted Web presenter."
+            )
     except AgentSessionTurnValidationError as exc:
         raise AgentSessionConflict(str(exc)) from None
     service._require_ready()
@@ -379,9 +392,10 @@ def _submit_turn(
         ):
             raise AgentSessionConflict("Attachments require the exact contextual tool Profile.")
     try:
-        stored_input = store_text_blocks_content(service._app_home, text_blocks)
-    except MessageGraphWriteError as exc:
-        raise AgentSessionConflict(str(exc)) from exc
+        text_blocks = tuple(text_blocks)
+        input_object_id = ObjectId.from_bytes(message_content_bytes_from_text_blocks(text_blocks))
+    except MessageContentValidationError as exc:
+        raise AgentSessionConflict("message content is invalid.") from exc
 
     now_value = service._clock()
     timestamp = _timestamp_milliseconds(now_value)
@@ -397,7 +411,7 @@ def _submit_turn(
         scope=scope,
         payload={
             "session_id": session_id,
-            "submitted_content_object_id": stored_input.object_id.value,
+            "submitted_content_object_id": input_object_id.value,
             "execution_profile": execution_profile,
             "preset_id": selection.preset_id,
             "preset_revision": selection.preset_revision,
@@ -541,6 +555,11 @@ def _submit_turn(
                     attachments=normalized_attachments,
                 )
 
+                # Publish under the same writer fence as content deletion.
+                try:
+                    stored_input = store_text_blocks_content(service._app_home, text_blocks)
+                except MessageGraphWriteError as exc:
+                    raise AgentSessionConflict(str(exc)) from exc
                 turn_brane = registry.create_brane_in_current_transaction(
                     scope=transaction_scope,
                     brane_type=CORE_CONVERSATION_TURN_BRANE_TYPE,

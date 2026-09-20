@@ -465,7 +465,7 @@ export function createTrustedShellSession(
         !isActive() ||
         metadata === undefined ||
         key === undefined ||
-        unsigned.target_kind !== "computer_operation" ||
+        !["computer_operation", "run_plan"].includes(unsigned.target_kind) ||
         unsigned.presenter_session_id !== metadata.presenterSessionId ||
         unsigned.actor_id !== metadata.actorId ||
         unsigned.authority_scope !== metadata.authorityScope ||
@@ -473,7 +473,11 @@ export function createTrustedShellSession(
       ) {
         throw new Error("Presenter authority unavailable.");
       }
-      return signWebShellPresenterProof(unsigned, key);
+      const proof = await signWebShellPresenterProof(unsigned, key);
+      if (!isActive() || retainedPresenterKey !== key || retainedPresenterMetadata !== metadata) {
+        throw new Error("Presenter authority unavailable.");
+      }
+      return proof;
     },
   }, functionTools);
   clearAgenticAttempts = agentic.clear;

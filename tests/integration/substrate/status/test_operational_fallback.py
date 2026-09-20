@@ -452,6 +452,31 @@ class OperationalFallbackTests(unittest.TestCase):
         self.assertEqual(len(self.active()), 1)
         self.assertEqual(self.active()[0].operation, "app.lifecycle.ready")
 
+    def test_skipped_optional_hook_neither_creates_nor_resolves_a_failure(self) -> None:
+        descriptor = AppLifecycleHookDescriptor("same-hook", PLUGIN, "app.lifecycle.ready")
+
+        def skip():
+            result = asyncio.run(
+                deliver_app_lifecycle_signal(
+                    home=self.home,
+                    signal_name=descriptor.signal_name,
+                    descriptors=(descriptor,),
+                    handlers=(),
+                )
+            )
+            self.assertEqual(result.failed_count, 0)
+            return self.active()
+
+        self.assertEqual(skip(), ())
+
+        async def broken(context):
+            raise RuntimeError("private hook failure")
+
+        asyncio.run(self.deliver_lifecycle_hook(broken))
+        prior = self.active()
+        self.assertEqual(len(prior), 1)
+        self.assertEqual(skip(), prior)
+
     async def deliver_lifecycle_hook(self, handler):
         descriptor = AppLifecycleHookDescriptor("same-hook", PLUGIN, "app.lifecycle.ready")
         return await deliver_app_lifecycle_signal(

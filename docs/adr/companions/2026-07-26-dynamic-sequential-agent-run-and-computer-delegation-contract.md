@@ -959,7 +959,7 @@ filesystem access, or make cwd a sandbox.
 
 ### 5.2 Transport DTOs
 
-#### Ordinary conversation captured limits (ADR-147, 2026-09-13)
+#### Ordinary conversation captured limits and construction (ADR-147)
 
 The ordinary conversation submission may include one `run_defaults` object
 containing exactly `computer_allowance` (integer 1–16),
@@ -967,18 +967,29 @@ containing exactly `computer_allowance` (integer 1–16),
 an ordered list of at most 32 bounded provider identifiers). All fields are
 required when the object is present; booleans and an explicit null object are
 invalid. Omission preserves the legacy request and its fixed 16/1800 behavior.
-This path accepts only `response_operators=null`; every selected stack, including
-`[]`, rejects before input-content storage, idempotency reservation or acceptance.
-The request value is captured for explicit Send, not resolved from mutable
-settings during later execution. It confers no grant or consent authority.
+Malformed values reject before input-content storage, idempotency reservation or acceptance.
+Null selects no construction; `[]` explicitly selects its mandatory gate and sink.
+Order and repetition are preserved. The request value is captured for explicit
+Send, not resolved from mutable settings during later execution. It confers no
+grant or operator-reveal consent authority. Selected ordinary construction is
+admitted only for trusted Web turns; local CLI selection rejects before content
+storage, idempotency reservation or acceptance. ADR-125's separately selected
+direct CLI operation remains unchanged.
 
-Only explicitly captured ordinary submissions append
+An explicitly captured ordinary submission without construction appends
 `kernel.conversation.turn.accepted` from `kernel.conversation.runtime` with
 `schema_version=2`. The payload retains all current accepted-event identity,
 selection, attachment and origin fields and adds exactly `run_limits`, an object
 containing the two numeric fields above. It adds no `schema_id` or operator
-selection. Legacy submissions and their accepted-event version 1 remain
-byte-shape compatible; other lifecycle event versions do not change.
+selection. Legacy submissions and their accepted-event version 1 remain byte-shape compatible;
+other lifecycle event versions do not change.
+
+The owner-requested 2026-09-20 amendment admits a selected operator array through
+`schema_version=3`. It retains every version-2 field, including the unchanged
+two-field `run_limits`, and adds exactly top-level `response_operators`. That
+array retains the explicit order and repetitions, including zero entries. A null
+array is invalid in version 3; null construction retains version 2. No existing
+accepted fact or projection is rewritten.
 
 The idempotency digest includes `run_defaults` only when explicitly supplied;
 legacy omission never inserts default-valued keys into the existing digest.
@@ -988,18 +999,121 @@ revisions are neither Run authority nor mutable references retained by a turn.
 
 Execution reads the snapshot through the turn's exact accepted event id and
 sequence, verifying event source/type, turn/conversation, profile and sealed
-selection. A valid version-1 fact without `run_limits` yields only 16/1800.
-A version-2 fact requires the exact bounded two-field object; missing facts,
-wrong joins, unsupported versions and malformed snapshots fail closed. No
-projection migration or historical backfill is required. Initial presenter
+selection. A valid version-1 fact without `run_limits` yields only 16/1800 and no
+construction. A version-2 fact requires the exact bounded two-field object and no
+operator field. Version 3 additionally requires the bounded selected array.
+Missing facts, wrong joins, unsupported versions and malformed snapshots fail
+closed. No projection migration or historical backfill is required. Initial presenter
 preacceptance, later presenter resolution, preparation and transactional turn
 revalidation use the same captured lifetime and allowance. The presenter must
 retain the existing strict challenge-expiry-plus-delegation runway. Changing
 defaults never changes queued intent, prepared deadlines or an active Run.
 
 This surrounds the unchanged current text-v4/contextual-v5 Agent packages and
-preparation envelope. It does not add response construction to those packages,
-change the sole current-turn goal, mutate a Profile or approve a computer effect.
+preparation envelope. It changes no sole current-turn goal, Profile, model
+package, provider callback, or computer-effect approval. Basic Inference and
+private inner `model.infer` calls receive no ambient construction hook.
+
+#### Ordinary conversation construction review (ADR-147, 2026-09-20)
+
+Selected construction reuses ADR-124's evaluator and ADR-125's exact public-text
+subject and operator package, required ordered local stages, empty stage
+configuration, mandatory host gate and no-mediated-nested-effect rule. Its source,
+port, display, gate, sink and disclosure identities are distinct from ADR-125's
+CLI/HTTP operation and ADR-159's function-tool operation; neither existing host
+role revision changes. The closed display contains exactly `schema_id`,
+`schema_version=1`, `selection`, `stages`, `source_adapter_id`,
+`construction_port_id`, `gate_id`, `sink_adapter_id`, `disclosure_schema_id`, and
+`host_role_revision`. Its `schema_id` is
+`agent.run.conversation.response_construction.v1`. Selection retains
+`agent.run.sequential.response_construction_selection.v1`; stages retain the exact
+ADR-125 stage shape, selected order and consecutive ordinals. Canonical display
+bytes are bounded at 131,072.
+
+The ordinary operation's source, port, gate, sink, disclosure, explicit profile
+and authority use the roles below. Their shared `host_role_revision` is
+`sha256:0fca7e1daf781ff5aa85da78033d3fba74172636b05dc5d6b2a1459fc72d3f87`,
+derived as `sha256:` plus canonical-JSON SHA-256 of exactly:
+
+```json
+{
+  "schema_version": 1,
+  "roles": ["agent.run.conversation.conversation_disclosure.v1", "agent.run.conversation.conversation_response_gate.v1", "agent.run.conversation.conversation_response_sink.v1", "agent.run.conversation.response.before_conversation.v1", "agent.run.conversation.response_construction.explicit.v1", "agent.run.conversation.response_construction_authority.v1", "agent.run.conversation.response_source.v1"],
+  "source": "first_live_successful_ordinary_sequential_turn_after_terminal_and_memory_readback",
+  "operators": "explicit_required_local_public_text_0_to_32",
+  "sink": "one_canonical_conversation_output_with_content_free_provenance",
+  "failure": "withhold_without_fallback_retry_or_replay"
+}
+```
+
+After ordinary Run preparation and before any source dispatch, Core resolves the
+captured operator list to exact current routes and presents a content-free
+construction review to the accepted turn's exact trusted Web presenter or its
+authenticated rotation successor. The review binds the existing prepared Run-plan
+commitment, turn, conversation destination and exact construction display. Its
+expiry is no later than the underlying Run plan's expiry. The Shell displays the
+operator identities, order, recipient disclosure and final destination; an
+explicit one-use presenter signature authorizes only that construction custody.
+Send still authorizes ordinary execution and approves no operator reveal. A
+command bearer, saved default, enabled plugin, matching identifier or generic
+effect grant cannot substitute for this review. Rejection, expiry, cancellation,
+identity drift or unavailable presenter custody prevents source dispatch.
+
+The review envelope has exactly `schema_id=conversation.turn.response_construction_review.v1`,
+`schema_version=1`, `state` (`waiting`, `prepared`, or `finished`), `session_id`,
+`turn_id`, and nullable `review`. A prepared review contains exactly:
+
+```text
+schema_id: conversation.turn.response_construction_plan.v1
+schema_version: 1
+turn_id, conversation_id, challenge_id
+presenter_session_id, presenter_nonce
+issued_at, expires_at
+actor_id: local.node.operator
+authority_scope, shell_origin
+run_plan_commitment, construction_display
+plan_commitment, fingerprint
+```
+
+The challenge is a fresh UUID and its nonce is fresh 32-byte base64url data.
+The exact prepared Run selects the presenter, and its existing commitment supplies
+`run_plan_commitment`. Timestamps are whole UTC seconds; expiry is the minimum of
+five minutes after issue, the Run-plan expiry and the presenter expiry. The private
+process key HMAC commits all preceding plan fields; `fingerprint` is its first
+sixteen hexadecimal digits. Construction authority separately commits the entire
+closed review, including its commitment, fingerprint and destination, with
+canonical-JSON SHA-256 and a 262,144-byte bound. Neither digest is bearer authority.
+
+The exact session/turn response-construction decision endpoint accepts only
+`presenter_proof`, using the existing signed proof with `target_kind=run_plan`,
+the fresh challenge as `target_id`, and this review's plan commitment. Successful
+verification under the current-claim and active-presenter fence appends
+`kernel.conversation.turn.response_construction_decided`. Its exact content-free
+payload is `schema_id=conversation.turn.response_construction_decision.v1`,
+`schema_version=1`, `turn_id`, `conversation_id`, `generation_id`, `challenge_id`,
+`plan_commitment`, `run_plan_commitment`, and `decision` (`approve` or `deny`).
+Approval requires both that canonical fact and the same live approved custody.
+Review expiry bounds approval, not an already approved operation's later stages;
+Run and authority validity still apply. An uncertain decision commit consumes the
+live entry without replay, and reading the event never restores authority.
+
+The host keeps reviewed custody process-local and joins it to that same prepared
+Run and claimed turn. It cannot be transferred, reconstructed after restart, or
+replayed by a duplicate submission. A browser refresh may reattach only to the
+still-live exact host operation; it does not create approval or a new attempt.
+Every operator reveal, gate and publication revalidates the sealed identities,
+authority, runtime and current turn. Selected construction suppresses all provider
+activity forwarding and raw response previews, including for an empty stack.
+
+Only first live successful sequential output after terminal and Memory readback
+becomes the immutable candidate. Required-operator failure, invalid output, denied
+gate or lost custody withholds all candidate output and preserves Run truth.
+There is no raw fallback, last-good release, automatic retry or reconstruction.
+The sink alone publishes gated text through the existing atomic canonical
+conversation-message/turn transaction with content-free construction provenance;
+intermediate candidates and their commitments remain transient. Generated
+artifacts retain their separate publication rules. Cancellation prevents later
+publication, and uncertain publication remains `outcome_unknown` without replay.
 
 `agent.run.prepare_request.sequential_trusted_host.v1` contains exactly:
 

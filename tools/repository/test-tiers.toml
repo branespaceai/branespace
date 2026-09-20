@@ -1,35 +1,35 @@
 schema_version = 2
-test_count = 10021
-test_id_sha256 = "f300e9138e0fb1bc91bff73572503ea0f3fa5e847fdcf90aac249fd619a679b3"
+test_count = 10060
+test_id_sha256 = "9eacab5e15d78bd45f2519176ecfaa29b08b9c3004d2cdef40bbfde8d9488d1d"
 live_test_id = "tests.integration.models.providers.test_ollama_embedding_provider_runtime.OllamaEmbeddingLiveSmokeTests.test_qwen3_embedding_0_6b"
 
 [lanes.unit]
-test_count = 2219
-test_id_sha256 = "b60e54f7aa4fa8fc9a390d23ee31ccde4e2cd974bfb5ffb035779c2223684947"
+test_count = 2228
+test_id_sha256 = "0f39a56704523cebb9642a51881f5a8e407fa01f5ca7494a04936ced1e4de610"
 
 [lanes.contract]
 test_count = 922
 test_id_sha256 = "2f5cbfd39f2dc2fd12d8841a85d5808374359021be50b156de0984e82545f5e7"
 
 [lanes.architecture]
-test_count = 495
-test_id_sha256 = "7d7584e9d46e3b7fae32edc0a8edc481291323f504456f55dc41888895470f4d"
+test_count = 497
+test_id_sha256 = "06aefa92d5ae0e66c63d012bfd646c6e387d82246429184174a4c55068e1f82f"
 
 [lanes.fast]
-test_count = 3636
-test_id_sha256 = "f2a1185c572e702d9cd0a56bdf315006f65e16242a5915e90e4c9d7fd8f80b09"
+test_count = 3647
+test_id_sha256 = "4167f1de59057dbaf66c0dfdde6e10503aa63994b7da54ee419340c6463b52b2"
 
 [lanes.integration]
-test_count = 5622
-test_id_sha256 = "057239bd276533825fafdf9a547c171ffea0a94ba1c4f57a9383a7ba5af8cef3"
+test_count = 5650
+test_id_sha256 = "6cd5a99b57a63c646e5c04b90ee1b7a781a4879215566648a7a0f65ce3a59505"
 
 [lanes.system]
 test_count = 762
 test_id_sha256 = "6b581a4c0e9dbf721d5623656eb1b4edb1d34df604390b74d1512b3e5f9f2f2c"
 
 [lanes.extended]
-test_count = 6384
-test_id_sha256 = "ce3afc3024cc8a22f309fb7af22d7a901e94c95673fb96f4f4afed6bbde1eed6"
+test_count = 6412
+test_id_sha256 = "e747d98d86a843e5899202f7b919449b4d30272c46d268272907923d0990be3e"
 
 [lanes.live]
 test_count = 1
@@ -398,7 +398,9 @@ test_id_sha256 = "d0468b1101958087ae2f22cd50f6961c29ac6e386996b7f41e136daad8c24a
 "tests.integration.agents.runs.sequential.memory.test_currentness" = "integration"
 "tests.integration.agents.runs.sequential.memory.test_observation" = "integration"
 "tests.integration.agents.runs.sequential.memory.test_outer_prebinding" = "integration"
+"tests.integration.agents.session_workers.test_content_publication" = "integration"
 "tests.integration.agents.session_workers.test_conversation_history" = "integration"
+"tests.integration.agents.session_workers.test_model_publication" = "integration"
 "tests.integration.agents.session_workers.test_sequential_publication" = "integration"
 "tests.integration.agents.session_workers.test_worker_lifecycle" = "integration"
 "tests.integration.agents.sessions.test_agent_sessions" = "integration"
@@ -411,6 +413,8 @@ test_id_sha256 = "d0468b1101958087ae2f22cd50f6961c29ac6e386996b7f41e136daad8c24a
 "tests.integration.agents.sessions.test_http_sequential_presenter_preflight" = "integration"
 "tests.integration.agents.sessions.test_http_session_activity" = "integration"
 "tests.integration.agents.sessions.test_nonterminal_profile_revision_fence" = "integration"
+"tests.integration.agents.sessions.test_response_construction" = "integration"
+"tests.integration.agents.sessions.test_response_construction_review" = "integration"
 "tests.integration.agents.sessions.test_sequential_session_acceptance" = "integration"
 "tests.integration.agents.sessions.test_session_artifact_publication" = "integration"
 "tests.integration.capabilities.bindings.test_capability_admission_inspection" = "integration"
@@ -933,6 +937,7 @@ test_id_sha256 = "d0468b1101958087ae2f22cd50f6961c29ac6e386996b7f41e136daad8c24a
 "tests.unit.agents.runs.test_sequential_response_construction_local_cli_runtime_fence" = "unit"
 "tests.unit.agents.runs.test_sequential_response_construction_preproduction_abandonment" = "unit"
 "tests.unit.agents.sessions.test_operation_workspace" = "unit"
+"tests.unit.agents.sessions.test_response_construction" = "unit"
 "tests.unit.agents.sessions.test_session_turns" = "unit"
 "tests.unit.app.cli.test_sequential_response_construction_initial_challenge_presenter" = "unit"
 "tests.unit.app.cli.test_sequential_response_construction_output" = "unit"

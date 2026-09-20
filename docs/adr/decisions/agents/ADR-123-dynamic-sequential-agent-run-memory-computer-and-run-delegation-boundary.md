@@ -20,6 +20,10 @@ ADR-147's 2026-09-13 amendment seals explicitly captured ordinary-conversation
 computer limits before acceptance and uses them for presenter runway and this
 unchanged preparation envelope. Legacy shapes and limits remain exact; no
 execution package, approval rule or response-construction sink is widened.
+ADR-147's 2026-09-20 amendment additionally captures ordinary conversation response
+operators in accepted-event v3 and admits a distinct reviewed conversation sink.
+Its separate one-use signed Web review precedes source dispatch; this ADR's
+published packages, preparation envelope and execution authority remain unchanged.
 
 Amended by ADR-165 on 2026-09-09 for plugin-declared skill resources and the
 optional Run-bound skill-reading context. It adds no effect authority or generic

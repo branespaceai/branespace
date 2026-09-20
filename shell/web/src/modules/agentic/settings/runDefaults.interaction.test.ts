@@ -121,10 +121,10 @@ describe("Agentic workspace interaction boundary", () => {
     expect(host.textContent).not.toContain("Locked pending reconciliation");
   });
 
-  test.each(["filters", "empty_filters", "read_failure"] as const)("ordinary Profile %s offers direct settings recovery without submitting", async (failure) => {
+  test("ordinary Profile settings read failure offers direct settings recovery without submitting", async () => {
     const defaults = runDefaultsFixture({ computerAllowance: 8, delegationLifetimeSeconds: 600,
-      responseOperators: failure === "filters" ? ["fixture.filter"] : failure === "empty_filters" ? [] : null });
-    if (failure === "read_failure") defaults.refresh.mockRejectedValueOnce(new Error("Fixture settings unavailable"));
+      responseOperators: null });
+    defaults.refresh.mockRejectedValueOnce(new Error("Fixture settings unavailable"));
     const openSettings = vi.fn();
     const { host, operations } = await renderAgentic({ runDefaults: defaults.source, onOpenAgenticSettings: openSettings });
     const goal = host.querySelector<HTMLTextAreaElement>(".agentic-field--goal textarea")!;
@@ -137,10 +137,26 @@ describe("Agentic workspace interaction boundary", () => {
     queryButton(host, "Open Agentic Engine settings")!.click();
     expect(openSettings).toHaveBeenCalledOnce();
     expect(goal.value).toBe("Keep this message until I review settings.");
-    expect(host.textContent).toContain(failure === "read_failure" ? "Run settings could not be checked" : "This profile does not support response filters");
+    expect(host.textContent).toContain("Run settings could not be checked");
     expect(operations.submitAgentSessionTurn).not.toHaveBeenCalled();
     expect(operations.grantModelOnlyRunAuthority).not.toHaveBeenCalled();
     expect(host.textContent).not.toContain("Locked pending reconciliation");
+  });
+
+
+  test.each([{ providers: [] as string[] }, { providers: ["fixture.second", "fixture.first", "fixture.second"] }])("ordinary Profile captures selected filters without a function-tool Profile", async ({ providers }) => {
+    const defaults = runDefaultsFixture({ computerAllowance: 8, delegationLifetimeSeconds: 600, responseOperators: providers });
+    const { host, operations } = await renderAgentic({ runDefaults: defaults.source });
+    const goal = host.querySelector<HTMLTextAreaElement>(".agentic-field--goal textarea")!;
+    goal.value = "Filter an ordinary response."; goal.dispatchEvent(new Event("input", { bubbles: true }));
+    const send = host.querySelector<HTMLButtonElement>(".agentic-run-action")!;
+    await waitFor(() => !send.disabled); send.click();
+    await waitFor(() => vi.mocked(operations.submitAgentSessionTurn!).mock.calls.length === 1);
+    expect(operations.submitAgentSessionTurn).toHaveBeenCalledWith(expect.objectContaining({ runDefaults: {
+      computerAllowance: 8, delegationLifetimeSeconds: 600, responseOperators: [...providers],
+    } }));
+    providers.push("fixture.later");
+    expect(vi.mocked(operations.submitAgentSessionTurn!).mock.calls[0]![0].runDefaults!.responseOperators).not.toContain("fixture.later");
   });
 
   test("tool Profile settings check times out without waiting for an abort-ignoring settings source", async () => {

@@ -326,6 +326,7 @@ def _invoke_untyped_prepared_capability_provider(
     pre_handler_check: Callable[[], str | None] | None = None,
     activity_sink: Callable[[str, Mapping[str, Any]], None] | None = None,
     provider_exception_is_outcome_unknown: bool = False,
+    response_validator: Callable[[Mapping[str, Any]], None] | None = None,
 ) -> CapabilityProviderInvocationResult:
     preparation = prepared.preparation
     unsupported_capability_name = prepared_unsupported_capability_name(prepared)
@@ -387,6 +388,7 @@ def _invoke_untyped_prepared_capability_provider(
         activity_sink=activity_sink,
         pre_handler_check=pre_handler_check,
         provider_exception_is_outcome_unknown=provider_exception_is_outcome_unknown,
+        response_validator=response_validator,
     )
 
 
@@ -768,6 +770,7 @@ def invoke_provider_handler(
     activity_sink: Callable[[str, Mapping[str, Any]], None] | None = None,
     pre_handler_check: Callable[[], str | None] | None = None,
     provider_exception_is_outcome_unknown: bool = False,
+    response_validator: Callable[[Mapping[str, Any]], None] | None = None,
 ) -> CapabilityProviderInvocationResult:
     unsupported_capability_name = first_unsupported_capability_name(
         request_envelope.capability_name,
@@ -795,6 +798,7 @@ def invoke_provider_handler(
         activity_sink=activity_sink,
         pre_handler_check=pre_handler_check,
         provider_exception_is_outcome_unknown=provider_exception_is_outcome_unknown,
+        response_validator=response_validator,
     )
 
 
@@ -824,6 +828,7 @@ def _invoke_provider_handler_membrane(
     activity_sink: Callable[[str, Mapping[str, Any]], None] | None = None,
     pre_handler_check: Callable[[], str | None] | None = None,
     operation_authority_guard: Callable[[], bool] | None = None,
+    response_validator: Callable[[Mapping[str, Any]], None] | None = None,
 ) -> CapabilityProviderInvocationResult:
     if any(
         isinstance(candidate, str)
@@ -929,6 +934,7 @@ def _invoke_provider_handler_membrane(
         request_envelope=request_envelope,
         provider_return=provider_return,
         revealed_secret_values=activity_guard.revealed_secret_values,
+        response_validator=response_validator,
     )
     if result.invocation_state != "succeeded":
         activity_guard.discard()

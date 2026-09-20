@@ -66,10 +66,10 @@ class DurableAgentSessionWorkerTests(unittest.TestCase):
         self._assert_sequential_preparation_failure(
             reason_code="memory_active_generation_vector_space_mismatch",
             expected_reason=(
-                "Memory's active vector generation no longer matches its embedding provider. "
-                "Core stopped before dispatch; no model or tool ran, and stored memories "
-                "remain unchanged. Select Memory Off or create a profile with a new Memory "
-                "scope, then retry."
+                "Memory's vector generation no longer matches its embedding provider. "
+                "No model or tool ran; stored memories are unchanged. "
+                "Rebuild this profile's collection in System → Settings → Profiles → "
+                "Memory collections, then retry."
             ),
             idempotency_suffix="memory-vector-space",
         )

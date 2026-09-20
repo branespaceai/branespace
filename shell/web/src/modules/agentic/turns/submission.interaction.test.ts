@@ -165,7 +165,7 @@ describe("Agentic workspace interaction boundary", () => {
 
     await waitFor(() =>
       host.textContent?.includes(
-        "acceptance response was uncertain and no new turn is yet visible",
+        "acceptance response was uncertain. Checking the original request",
       ),
     );
     expect(
@@ -196,6 +196,7 @@ describe("Agentic workspace interaction boundary", () => {
     const { host } = await renderAgentic({
       getAgentSession,
       submitAgentSessionTurn,
+      recoverAgentSessionTurnSubmission: async () => ({ turn: acceptedTurn, duplicate: true }),
     });
 
     const goal = await waitForElement<HTMLTextAreaElement>(host, "textarea");
@@ -206,11 +207,13 @@ describe("Agentic workspace interaction boundary", () => {
 
     await waitFor(() => host.textContent?.includes("Keep the accepted message."));
     expect(host.textContent).not.toContain("acceptance response was uncertain");
+    await waitFor(() => goal.value === "");
     expect(submitAgentSessionTurn).toHaveBeenCalledTimes(1);
     expect(getAgentSession.mock.calls.length).toBeGreaterThanOrEqual(2);
   });
 
   test("keeps a newer terminal stream snapshot after an older reconciliation read fails", async () => {
+    const receipt = deferred<{ turn: AgentSessionTurn; duplicate: boolean } | null>();
     const failedTurn: AgentSessionTurn = {
       ...completedSessionTurn(
         ["Keep the durable terminal result."],
@@ -247,6 +250,7 @@ describe("Agentic workspace interaction boundary", () => {
       getAgentSession,
       streamAgentSession,
       submitAgentSessionTurn,
+      recoverAgentSessionTurnSubmission: () => receipt.promise,
     });
 
     const goal = await waitForElement<HTMLTextAreaElement>(host, "textarea");
@@ -258,6 +262,7 @@ describe("Agentic workspace interaction boundary", () => {
     await waitFor(() => publishSnapshot !== undefined);
 
     publishSnapshot?.(failedSession);
+    receipt.resolve({ turn: failedTurn, duplicate: true });
     await waitFor(() =>
       host.textContent?.includes("The Agent Run did not complete successfully."),
     );
@@ -272,6 +277,7 @@ describe("Agentic workspace interaction boundary", () => {
   });
 
   test("cancels a scheduled recovery poll when a half-open stream resumes", async () => {
+    const receipt = deferred<{ turn: AgentSessionTurn; duplicate: boolean } | null>();
     const failedTurn: AgentSessionTurn = {
       ...completedSessionTurn(
         ["Recover this durable conversation."],
@@ -305,6 +311,7 @@ describe("Agentic workspace interaction boundary", () => {
         getAgentSession,
         streamAgentSession,
         submitAgentSessionTurn,
+      recoverAgentSessionTurnSubmission: () => receipt.promise,
       });
 
       const goal = await waitForElement<HTMLTextAreaElement>(host, "textarea");
@@ -320,6 +327,7 @@ describe("Agentic workspace interaction boundary", () => {
       const clearCountBeforeSnapshot = clearTimeout.mock.calls.length;
 
       publishSnapshot?.(sessionWithTurn(emptySession(), failedTurn));
+      receipt.resolve({ turn: failedTurn, duplicate: true });
 
       await waitFor(() => goal.disabled === false);
       expect(clearTimeout.mock.calls.length).toBeGreaterThan(

@@ -25,6 +25,7 @@ from branespace.app.services.agents.sequential_presets import (
 from branespace.app.services.agents.sessions.context.operation_workspace import (
     AgentSessionOperationWorkspace,
 )
+from branespace.app.services.agents.sessions.contracts.errors import AgentSessionConflict
 from branespace.app.services.agents.sessions.runtime.sequential_runtime import (
     ProductionAgentSessionSequentialRunner,
 )
@@ -190,7 +191,59 @@ class CapturedRunLimitsTests(unittest.TestCase):
         self.assertEqual(limits.delegation_lifetime_seconds, 900)
         self.assertNotIn("run_defaults", event.payload)
         self.assertNotIn("response_operators", event.payload)
+        self.assertIsNone(limits.response_operators)
         self.assert_real_runner_capture(claimed, limits)
+
+    def test_explicit_empty_filters_are_captured_and_distinct_from_disabled(self):
+        self.assert_selected_capture([])
+
+    def test_filter_order_and_repeated_stages_are_captured_exactly(self):
+        self.assert_selected_capture(["operator.first", "operator.second", "operator.first"])
+
+    def assert_selected_capture(self, operators):
+        from branespace.app.services.agents.sessions.lifecycle import submission
+
+        defaults = {**DEFAULTS, "response_operators": operators}
+        with patch.object(
+            submission,
+            "command_idempotency_request_digest",
+            wraps=submission.command_idempotency_request_digest,
+        ) as digest:
+            accepted = self.submit(run_defaults=defaults)
+        self.assertEqual(accepted.status_code, 202, accepted.text)
+        self.assertEqual(digest.call_args.kwargs["payload"]["run_defaults"], defaults)
+        path = "/api/v1/agent-run-defaults"
+        current = self.client.get(path, headers=AUTHORIZATION)
+        replaced = self.client.put(
+            path,
+            headers=AUTHORIZATION,
+            json={
+                "expected_revision": current.json()["revision"],
+                "defaults": {**DEFAULTS, "response_operators": ["operator.changed"]},
+            },
+        )
+        self.assertEqual(replaced.status_code, 200, replaced.text)
+        self.control.available = False
+        duplicate = self.submit(run_defaults=defaults)
+        self.assertEqual(duplicate.status_code, 202, duplicate.text)
+        self.assertTrue(duplicate.json()["duplicate"])
+        self.assertEqual(self.control.lifetimes, [900])
+        changed = self.submit(run_defaults=DEFAULTS)
+        self.assertEqual(changed.status_code, 422, changed.text)
+        self.assertIn("idempotency key was already used", changed.text)
+        claimed, event, limits = self.claimed_and_event()
+        self.assertEqual(event.payload["schema_version"], 3)
+        self.assertEqual(tuple(event.payload["response_operators"]), tuple(operators))
+        self.assertEqual(limits.response_operators, tuple(operators))
+        self.assertEqual(limits.request_defaults(), defaults)
+        self.assertEqual(dict(event.payload["run_limits"]), limits.payload())
+        self.assertNotIn("response_operators", limits.payload())
+        self.assertNotIn("run_defaults", event.payload)
+        self.assertEqual(run_limits_from_accepted_event(event, claimed=claimed), limits)
+        changed_operators = [*operators, "operator.different"]
+        changed = self.submit(run_defaults={**defaults, "response_operators": changed_operators})
+        self.assertEqual(changed.status_code, 422, changed.text)
+        self.assertIn("idempotency key was already used", changed.text)
 
     def assert_real_runner_capture(self, claimed, limits):
         presenter = Mock(return_value=SimpleNamespace())
@@ -293,16 +346,21 @@ class CapturedRunLimitsTests(unittest.TestCase):
         _, event, limits = self.claimed_and_event()
         self.assertEqual(event.payload["schema_version"], 1)
         self.assertNotIn("run_limits", event.payload)
+        self.assertIsNone(limits.response_operators)
         self.assertEqual(
             limits.payload(), {"computer_allowance": 16, "delegation_lifetime_seconds": 1800}
         )
 
-    def test_unsupported_filters_and_invalid_limits_reject_before_storage(self):
+    def test_invalid_filters_and_limits_reject_before_storage(self):
         invalid = [
             None,
             {},
-            {**DEFAULTS, "response_operators": []},
-            {**DEFAULTS, "response_operators": ["operator.example"]},
+            {**DEFAULTS, "response_operators": "operator.example"},
+            {**DEFAULTS, "response_operators": ["invalid operator"]},
+            {**DEFAULTS, "response_operators": [""]},
+            {**DEFAULTS, "response_operators": ["x" * 256]},
+            {**DEFAULTS, "response_operators": ["operator.example"] * 33},
+            {**DEFAULTS, "response_operators": [True]},
             {**DEFAULTS, "computer_allowance": True},
             {**DEFAULTS, "computer_allowance": 0},
             {**DEFAULTS, "computer_allowance": 17},
@@ -325,6 +383,30 @@ class CapturedRunLimitsTests(unittest.TestCase):
             idempotency.assert_not_called()
         self.assertEqual(self.service.get_session(session_id=self.session_id).summary.turn_count, 0)
 
+    def test_selected_filters_require_trusted_web_before_content_storage(self):
+        with patch(
+            "branespace.app.services.agents.sessions.lifecycle.submission.store_text_blocks_content"
+        ) as content:
+            for operators in ([], ["operator.first"]):
+                with (
+                    self.subTest(operators=operators),
+                    self.assertRaisesRegex(AgentSessionConflict, "require a trusted Web presenter"),
+                ):
+                    self.service.submit_turn(
+                        session_id=self.session_id,
+                        preset_id=self.body["preset_id"],
+                        preset_revision=self.body["preset_revision"],
+                        sequential_preset_id=self.body["sequential_preset_id"],
+                        sequential_preset_revision=self.body["sequential_preset_revision"],
+                        run_defaults={**DEFAULTS, "response_operators": operators},
+                        model_id=None,
+                        text_blocks=("Hello.",),
+                        command_origin="local.cli",
+                        authority_scope="app_home:disposable",
+                        idempotency_key="selected-cli",
+                    )
+            content.assert_not_called()
+
     def test_canonical_limits_require_exact_event_and_valid_version(self):
         accepted = self.submit(run_defaults=DEFAULTS)
         self.assertEqual(accepted.status_code, 202, accepted.text)
@@ -339,6 +421,7 @@ class CapturedRunLimitsTests(unittest.TestCase):
             ),
             replace(event, payload={**event.payload, "schema_version": 1}),
             replace(event, payload={**event.payload, "schema_version": 3}),
+            replace(event, payload={**event.payload, "schema_version": True}),
             replace(event, payload={**event.payload, "run_limits": {"computer_allowance": 1}}),
             replace(
                 event,
@@ -355,6 +438,35 @@ class CapturedRunLimitsTests(unittest.TestCase):
         for malformed in mutations:
             with self.subTest(event=malformed), self.assertRaises(AgentSessionTurnValidationError):
                 run_limits_from_accepted_event(malformed, claimed=claimed)
+
+    def test_selected_filter_acceptance_has_a_closed_canonical_shape(self):
+        accepted = self.submit(run_defaults={**DEFAULTS, "response_operators": []})
+        self.assertEqual(accepted.status_code, 202, accepted.text)
+        claimed, event, _ = self.claimed_and_event()
+        mutations = [
+            {**event.payload, "schema_version": True},
+            {**event.payload, "schema_version": 1},
+            {**event.payload, "schema_version": 2},
+            {**event.payload, "schema_version": 4},
+            {**event.payload, "extra": True},
+            {**event.payload, "response_operators": None},
+            {**event.payload, "response_operators": "operator.first"},
+            {**event.payload, "response_operators": ["bad operator"]},
+            {**event.payload, "response_operators": ["operator.first"] * 33},
+            {key: value for key, value in event.payload.items() if key != "response_operators"},
+            {key: value for key, value in event.payload.items() if key != "run_limits"},
+            {
+                **event.payload,
+                "run_limits": {**event.payload["run_limits"], "response_operators": []},
+            },
+            {
+                **{key: value for key, value in event.payload.items() if key != "run_limits"},
+                "schema_version": 1,
+            },
+        ]
+        for payload in mutations:
+            with self.subTest(payload=payload), self.assertRaises(AgentSessionTurnValidationError):
+                run_limits_from_accepted_event(replace(event, payload=payload), claimed=claimed)
 
 
 class _Control:

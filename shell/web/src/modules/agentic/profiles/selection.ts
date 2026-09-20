@@ -181,21 +181,29 @@ export class ProfileSelectionController {
     elements.status.textContent = "Connecting";
     try {
       const listSequential = operations.listSequentialCompositionPresets;
-      if (typeof listSequential !== "function") {
-        throw new TypeError("Autonomous run profiles are unavailable.");
-      }
-      const [catalog, sequentialCatalog, toolProfiles] = await Promise.all([
+      const [modelRead, sequentialRead, toolRead] = await Promise.allSettled([
         operations.listModelOnlyCompositionPresets({ signal: request.signal }),
-        listSequential({ signal: request.signal }),
+        typeof listSequential === "function"
+          ? listSequential({ signal: request.signal })
+          : Promise.reject(new TypeError("Autonomous run profiles are unavailable.")),
         operations.functionTools
-          ? listConversationFunctionToolProfiles(operations.functionTools, request.signal).catch(() => null)
+          ? listConversationFunctionToolProfiles(operations.functionTools, request.signal)
           : Promise.resolve([] as readonly FunctionToolProfile[]),
       ]);
       if (sequence !== this.#presetSequence || this.#disposed) {
         return;
       }
+      const catalog = modelRead.status === "fulfilled" ? modelRead.value : null;
+      const sequentialCatalog = sequentialRead.status === "fulfilled" ? sequentialRead.value : null;
+      const toolProfiles = toolRead.status === "fulfilled" ? toolRead.value : null;
+      const failures = [modelRead, sequentialRead, toolRead].filter(read => read.status === "rejected");
+      const defaultPresetId = sequentialCatalog?.defaultPresetId ?? null;
       this.#profileChoices = [
-        ...selectableSequentialProfiles(catalog, sequentialCatalog),
+        ...(catalog !== null && sequentialCatalog !== null
+          ? selectableSequentialProfiles(catalog, sequentialCatalog)
+          : this.#profileChoices.filter(choice => choice.preset.family !== FUNCTION_TOOL_FAMILY)
+            .map(choice => ({ ...choice, availability: "unavailable" as const,
+              availabilityReason: "This profile's catalog could not be refreshed. Refresh before sending." }))),
         ...(toolProfiles === null
           ? this.#profileChoices.filter((choice) => choice.preset.family === FUNCTION_TOOL_FAMILY).map((choice) => ({ ...choice, availability: "unavailable" as const, availabilityReason: "Tool Profiles could not be refreshed. Refresh or review them in System → Profiles." }))
           : toolProfiles.map((preset) => ({
@@ -207,6 +215,7 @@ export class ProfileSelectionController {
               : preset.availabilityReason,
           }))),
       ];
+      if (this.#profileChoices.length === 0 && failures.length > 0) throw failures[0]!.reason;
       const previousId = this.#selectedProfile?.preset.presetId;
       const exactPreferredChoice = this.#profileChoices.find(
         (choice) => choice.preset.presetId === preferredPresetId,
@@ -218,7 +227,7 @@ export class ProfileSelectionController {
             (choice) => choice.companion?.presetId === preferredPresetId,
           );
       const preferredDefaultChoice = preferredCompanionChoices.find(
-        (choice) => choice.preset.presetId === sequentialCatalog.defaultPresetId,
+        (choice) => choice.preset.presetId === defaultPresetId,
       );
       const preferredChoice =
         exactPreferredChoice ??
@@ -232,7 +241,8 @@ export class ProfileSelectionController {
         preferredDefaultChoice === undefined &&
         preferredCompanionChoices.length > 1;
       let selectedId: string | null | undefined;
-      if (preferredCompanionIsAmbiguous) {
+      if (preferredCompanionIsAmbiguous ||
+        (failures.length > 0 && preferredPresetId !== undefined && preferredChoice === undefined)) {
         selectedId = null;
       } else if (preferredChoice !== undefined) {
         selectedId = preferredChoice.preset.presetId;
@@ -244,12 +254,12 @@ export class ProfileSelectionController {
       ) {
         selectedId = previousId;
       } else {
-        selectedId = sequentialCatalog.defaultPresetId;
+        selectedId = defaultPresetId;
       }
       renderPresetCatalog(
         elements,
         this.#profileChoices,
-        sequentialCatalog.defaultPresetId,
+        defaultPresetId,
         selectedId,
       );
       await this.selectProfile(selectedId ?? "", loadingSequence);
@@ -258,7 +268,7 @@ export class ProfileSelectionController {
         loadingSequence === this.#profileLoadingSequence &&
         !this.#disposed
       ) {
-        elements.status.textContent = "Ready";
+        elements.status.textContent = failures.length > 0 ? "Some profiles unavailable" : "Ready";
       }
     } catch (error) {
       if (sequence === this.#presetSequence && !this.#disposed) {

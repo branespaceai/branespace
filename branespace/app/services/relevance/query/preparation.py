@@ -13,10 +13,12 @@ from branespace.app.services.relevance.query.preparation_values import (
     RelevanceIndexingPending,
     _authority_local_readiness_snapshot,
     _canonical_digest,
+    _include_discovery_failures,
     _LaneUnavailable,
     _timestamp,
     _uuid,
     _wall_clock_unix_ms,
+    _with_query_deadline,
 )
 from branespace.bootstrap.home.paths import resolve_home
 from branespace.data_layer.sqlite.database.manager import (
@@ -99,7 +101,6 @@ from .coordinator import (
 )
 from .federation import (
     RelevanceFederationDiscoveryFailure,
-    include_relevance_discovery_failures,
 )
 from .focus import (
     RelevanceCompletedFocus,
@@ -299,9 +300,14 @@ class ProductionRelevanceQueryService(_ProductionRelevanceRouteDiscoveryMixin):
                 RelevanceCoordinationRouteInput(
                     source_plugin_id=route.source.source_plugin_id,
                     resolution=resolution,
-                    resolve_facts=lambda _sealed, value=preparation: value,
+                    resolve_facts=lambda _sealed, value=preparation: _with_query_deadline(
+                        value, query_deadline
+                    ),
                 )
             )
+        # Readiness has its own bounded operations. Seal query deadlines only
+        # after readiness finishes, before any query request is built or dispatched.
+        query_deadline = self._clock() + DEFAULT_RELEVANCE_QUERY_DEADLINE_SECONDS * 1000
         try:
             result = coordinate_relevance_query(
                 app_home=self._app_home,
@@ -340,23 +346,7 @@ class ProductionRelevanceQueryService(_ProductionRelevanceRouteDiscoveryMixin):
                     else "relevance.query_failed"
                 ),
             )
-        if not discovery_lanes:
-            return result
-        return RelevanceCoordinationResult(
-            lanes=tuple(
-                sorted(
-                    (*result.lanes, *discovery_lanes),
-                    key=lambda lane: (
-                        lane.source_plugin_id,
-                        "" if lane.authority_mode_id is None else lane.authority_mode_id,
-                    ),
-                )
-            ),
-            federation=include_relevance_discovery_failures(
-                result.federation,
-                discovery_failures,
-            ),
-        )
+        return _include_discovery_failures(result, discovery_lanes, discovery_failures)
 
     # The execution methods below deliberately remain on this concrete service:
     # they own the durable nonce, route currentness, and provider lane together.

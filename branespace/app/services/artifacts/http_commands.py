@@ -30,6 +30,7 @@ from branespace.kernel.domain.substrate.objects import ObjectId
 from .commands import (
     ARTIFACT_IMPORT_COMMAND,
     ArtifactImportError,
+    ArtifactImportOutcomeUnknown,
     import_artifact,
     validate_artifact_content,
     validate_artifact_display_name,
@@ -39,10 +40,6 @@ from .dtos import ArtifactImportResult, LocalHttpArtifactImportResult
 
 ARTIFACT_IMPORT_FAILURE_CATEGORY = "artifact_import"
 ARTIFACT_IMPORT_FAILURE_REASON = "command_failed"
-
-
-class ArtifactImportOutcomeUnknown(ArtifactImportError):
-    pass
 
 
 def import_artifact_from_local_http(
@@ -96,6 +93,9 @@ def import_artifact_from_local_http(
             command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
             actor_id=actor_id,
         )
+    except ArtifactImportOutcomeUnknown:
+        # The original reservation must continue to fence any possible commit.
+        raise
     except ArtifactImportError:
         with suppress(CommandIdempotencyCommandError):
             fail_command_idempotency(

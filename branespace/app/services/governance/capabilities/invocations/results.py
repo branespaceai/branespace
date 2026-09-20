@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import inspect
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -59,6 +59,7 @@ def result_from_provider_return(
     request_envelope: CapabilityInvocationRequestEnvelope,
     provider_return: Any,
     revealed_secret_values: frozenset[str] = frozenset(),
+    response_validator: Callable[[Mapping[str, Any]], None] | None = None,
 ) -> CapabilityProviderInvocationResult:
     try:
         provider_snapshot = to_json_compatible(provider_return)
@@ -116,6 +117,8 @@ def result_from_provider_return(
             capability_name=request_envelope.selected_capability_name,
             data=provider_snapshot,
         )
+        if response_validator is not None:
+            response_validator(response_envelope.data)
     except CapabilityInvocationValidationError:
         return CapabilityProviderInvocationResult(
             app_home=preparation.app_home,

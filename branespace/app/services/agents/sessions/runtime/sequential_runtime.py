@@ -47,6 +47,15 @@ from branespace.app.services.agents.sequential_presets.legacy_computer_selection
     LegacyV4ComputerSelectionLineageUnavailable,
     resolve_legacy_v4_computer_selection_from_managed_lineage,
 )
+from branespace.app.services.agents.sessions.construction.execution import (
+    ConversationTurnConstruction,
+)
+from branespace.app.services.agents.sessions.construction.preparation import (
+    prepare_conversation_construction,
+)
+from branespace.app.services.agents.sessions.construction.review import (
+    ConversationConstructionReviews,
+)
 from branespace.app.services.agents.sessions.context.operation_workspace import (
     AgentSessionOperationWorkspace,
 )
@@ -158,6 +167,7 @@ class AgentSessionSequentialRunResult:
     run_id: str | None = None
     response_payload: Mapping[str, Any] | None = None
     outcome_unknown: bool = False
+    constructed_output: object | None = field(default=None, repr=False)
     generated_artifacts: AgentRunNativeImageArtifactDrafts = field(
         default_factory=AgentRunNativeImageArtifactDrafts,
         repr=False,
@@ -232,6 +242,8 @@ class ProductionAgentSessionSequentialRunner:
         challenge_custody: SequentialHttpChallengeCustodyManager,
         command_coordinator: SequentialHttpAgentRunCommandCoordinator,
         generated_artifact_handoff: SequentialGeneratedArtifactHandoff,
+        mounted_runtime=None,
+        plugin_source_roots: tuple[Path, ...] = (),
     ) -> None:
         self._app_home = resolve_home(app_home)
         self._authority_scope = authority_scope
@@ -245,6 +257,15 @@ class ProductionAgentSessionSequentialRunner:
         if type(generated_artifact_handoff) is not SequentialGeneratedArtifactHandoff:
             raise TypeError("generated artifact handoff is invalid")
         self._generated_artifact_handoff = generated_artifact_handoff
+        self._mounted_runtime = mounted_runtime
+        self._plugin_source_roots = tuple(plugin_source_roots)
+        self._construction_reviews = ConversationConstructionReviews(
+            home=self._app_home,
+            presenter_registry=presenter_registry,
+            authority_scope=authority_scope,
+            shell_origin=shell_origin,
+            host_generation_id=host_generation_id,
+        )
         self._lock = Lock()
         self._challenge_by_turn: dict[str, str] = {}
 
@@ -417,6 +438,9 @@ class ProductionAgentSessionSequentialRunner:
                 )
             self._challenge_by_turn[claimed.turn_id] = challenge_id
         handoff_invocation_id: str | None = None
+        construction = None
+        constructed_output = None
+        construction_handed_off = False
         try:
             durable = read_durable_sequential_run_challenge(
                 app_home=self._app_home,
@@ -424,6 +448,37 @@ class ProductionAgentSessionSequentialRunner:
             )
             if durable is None:
                 raise RuntimeError("prepared challenge is unavailable")
+            if run_limits.response_operators is not None:
+                try:
+                    selected = prepare_conversation_construction(
+                        home=self._app_home,
+                        source_roots=self._plugin_source_roots,
+                        mounted_runtime=self._mounted_runtime,
+                        selection={
+                            "schema_id": "agent.run.sequential.response_construction_selection.v1",
+                            "schema_version": 1,
+                            "operator_provider_ids": list(run_limits.response_operators),
+                        },
+                    )
+                    review = self._construction_reviews.wait_for_approval(
+                        claimed=claimed,
+                        prepare_result=prepared,
+                        construction_display=selected.display,
+                        require_current=selected.require_current,
+                    )
+                    construction = ConversationTurnConstruction(
+                        home=self._app_home,
+                        claimed=claimed,
+                        prepared=selected,
+                        review=review,
+                        reviews=self._construction_reviews,
+                        prepare_result=prepared,
+                    )
+                except Exception:
+                    self._abandon_construction_challenge(durable)
+                    return AgentSessionSequentialRunResult(
+                        state="unavailable", reason_code="conversation_response_review_unavailable"
+                    )
             receipt = apply_implicit_per_operation_sequential_run_challenge_approval_with_receipt(
                 app_home=self._app_home,
                 expected=durable,
@@ -465,15 +520,33 @@ class ProductionAgentSessionSequentialRunner:
                     )
                 },
             )
+            if construction is not None:
+                construction.require_current()
             result = self._command_coordinator.start(
                 command=SequentialHttpStartCommand(
                     challenge_packet=prepared.challenge_packet,
                 ),
                 verified_authority_scope=self._authority_scope,
                 idempotency_key=f"conversation-turn-{claimed.turn_id}",
-                activity_sink=activity_sink,
+                # Any provider activity could carry the unfiltered answer. The
+                # selected response boundary permits only host status until LOS.
+                activity_sink=activity_sink if construction is None else None,
             )
             response = None if result.response is None else result.response.payload
+            if (
+                construction is not None
+                and result.state is AgentRunSequentialCommandResultState.SUCCEEDED
+            ):
+                try:
+                    constructed_output = construction.construct(result)
+                except Exception:
+                    return AgentSessionSequentialRunResult(
+                        state="failed",
+                        reason_code="conversation_response_withheld",
+                        agent_run_invocation_id=result.invocation_id,
+                        job_id=result.job_id,
+                        run_id=result.run_id,
+                    )
             generated_artifacts = AgentRunNativeImageArtifactDrafts()
             if result.state is AgentRunSequentialCommandResultState.SUCCEEDED:
                 if result.invocation_id is None or result.job_id is None or result.run_id is None:
@@ -484,18 +557,21 @@ class ProductionAgentSessionSequentialRunner:
                     run_id=result.run_id,
                 )
                 handoff_invocation_id = None
-            return AgentSessionSequentialRunResult(
+            outcome = AgentSessionSequentialRunResult(
                 state=result.state.value,
                 reason_code=result.reason_code or result.state.value,
                 agent_run_invocation_id=result.invocation_id,
                 job_id=result.job_id,
                 run_id=result.run_id,
                 response_payload=response,
+                constructed_output=constructed_output,
                 outcome_unknown=(
                     result.state is AgentRunSequentialCommandResultState.OUTCOME_UNKNOWN
                 ),
                 generated_artifacts=generated_artifacts,
             )
+            construction_handed_off = constructed_output is not None
+            return outcome
         except Exception:
             return AgentSessionSequentialRunResult(
                 state="outcome_unknown",
@@ -503,6 +579,10 @@ class ProductionAgentSessionSequentialRunner:
                 outcome_unknown=True,
             )
         finally:
+            if not construction_handed_off:
+                if constructed_output is not None:
+                    constructed_output.discard()
+                self._construction_reviews.finish(turn_id=claimed.turn_id)
             if handoff_invocation_id is not None:
                 self._generated_artifact_handoff.abandon(
                     invocation_id=handoff_invocation_id,
@@ -570,6 +650,35 @@ class ProductionAgentSessionSequentialRunner:
     def challenge_id_for_turn(self, *, turn_id: str) -> str | None:
         with self._lock:
             return self._challenge_by_turn.get(turn_id)
+
+    def response_construction_review(self, **surface):
+        return self._construction_reviews.response_construction_review(**surface)
+
+    def decide_response_construction(self, **surface):
+        return self._construction_reviews.decide_response_construction(**surface)
+
+    def _abandon_construction_challenge(self, durable):
+        from datetime import UTC, datetime
+
+        from branespace.app.services.agents.runs.sequential.preparation.initial.persistence import (
+            invalidate_durable_sequential_run_challenge,
+        )
+        from branespace.kernel.domain.agents.sequential.admission.sequential_run_challenges import (
+            SequentialRunSupervisedChallengeInvalidationCode,
+        )
+
+        # This path has never dispatched. Invalidating the prepared Run lets its
+        # existing owner settle Memory/resource custody without launching it.
+        with suppress(Exception):
+            invalidate_durable_sequential_run_challenge(
+                app_home=self._app_home,
+                expected=durable,
+                invalidation_code=SequentialRunSupervisedChallengeInvalidationCode.PRESENTER_DENIED,
+                transitioned_at=datetime.now(UTC)
+                .isoformat(timespec="seconds")
+                .replace("+00:00", "Z"),
+            )
+            self._challenge_custody.classify_initial_approval(challenge_id=durable.challenge_id)
 
     def decide_operation(
         self,

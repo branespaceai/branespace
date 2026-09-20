@@ -6,7 +6,7 @@ from pathlib import Path
 from branespace.bootstrap.home.paths import resolve_home
 from branespace.data_layer.sqlite.database.manager import database_path
 from branespace.data_layer.sqlite.substrate.events.store import (
-    read_event_results_by_types_after,
+    read_event_results_for_invocation_after,
 )
 from branespace.data_layer.sqlite.substrate.relations.store import (
     RelationReadError,
@@ -81,11 +81,11 @@ def read_model_invocation_terminal_event_after(
 ) -> ModelInvocationTerminalEventResult | None:
     normalized_invocation_id = require_non_empty("invocation_id", invocation_id)
     latest: ModelInvocationTerminalEventResult | None = None
-    results = read_event_results_by_types_after(
+    results = read_event_results_for_invocation_after(
         path,
         event_types=_MODEL_INVOCATION_TERMINAL_EVENT_TYPES,
+        invocation_id=normalized_invocation_id,
         after_sequence=after_sequence,
-        limit=50,
     )
     for result in results:
         event = result.event

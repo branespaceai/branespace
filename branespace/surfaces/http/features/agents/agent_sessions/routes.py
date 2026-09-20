@@ -475,6 +475,35 @@ async def get_agent_session_artifact_content(
     )
 
 
+@router.get("/{session_id}/turn-submission")
+async def read_agent_session_turn_submission(
+    session_id: str,
+    request: Request,
+    services: Annotated[HttpServices, Depends(get_http_services)],
+    authorization: Annotated[list[str] | None, Header(alias="Authorization")] = None,
+    idempotency_key: Annotated[list[str] | None, Header(alias="Idempotency-Key")] = None,
+) -> JSONResponse:
+    authority_scope = require_authority(services, authorization)
+    key = require_exact_idempotency_key(services, idempotency_key)
+    require_supported_query_parameters(request, {"agent_provider_id"})
+    providers = request.query_params.getlist("agent_provider_id")
+    if len(providers) != 1 or not providers[0] or len(providers[0]) > 255:
+        raise_error(422, "agent_provider_id is invalid.")
+    try:
+        turn_id = await run_in_threadpool(
+            require_endpoint(services).submission_turn_id,
+            session_id=session_id,
+            authority_scope=authority_scope,
+            agent_provider_id=providers[0],
+            idempotency_key=key,
+        )
+    except AgentSessionEndpointRejected as exc:
+        raise_error(422, str(exc))
+    except AgentSessionEndpointUnavailable as exc:
+        raise_error(503, str(exc))
+    return JSONResponse({"turn_id": turn_id}, headers=NO_STORE_HEADERS)
+
+
 @router.post(
     "/{session_id}/turns",
     response_model=AgentSessionTurnSubmissionResponse,

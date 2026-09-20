@@ -578,6 +578,7 @@ export type SpatialSemanticNeighborhoodQueryOptions =
 export interface AgenticViewOperations {
   readonly skills?: Pick<import("./skills").SkillOperations, "list">;
   readonly functionTools?: FunctionToolConversationOperations;
+  readonly responseConstruction?: import("./responseConstruction").ResponseConstructionOperations;
   importLocalArtifact(options: {
     input: LocalArtifactImportInput;
     signal?: AbortSignal;
@@ -658,6 +659,11 @@ export interface AgenticViewOperations {
     attachmentEgressConfirmed?: boolean;
     signal?: AbortSignal;
   }): Promise<AgentSessionTurnSubmissionOutcome>;
+  recoverAgentSessionTurnSubmission?(options: {
+    sessionId: string;
+    agentProviderId: string;
+    signal?: AbortSignal;
+  }): Promise<AgentSessionTurnSubmissionOutcome | null>;
   getAgentSessionComputerOperationApproval?(options: {
     sessionId: string;
     turnId: string;

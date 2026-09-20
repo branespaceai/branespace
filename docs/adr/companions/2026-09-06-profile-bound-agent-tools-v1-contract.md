@@ -40,9 +40,9 @@ Profile, provider, tool, credential, permission, or Run identity. Before explici
 Send the Shell reads and owns a value snapshot;
 the existing preparation seals it under ordinary permission rules. Changes
 invalidate only pending reviews and new preparations, never accepted Runs.
-ADR-147 fixes capture for ordinary sequential turns; non-null response operators
-are ineligible there, including an empty selected array. Defaults do not expand
-the response-construction profiles admitted below.
+ADR-147 fixes capture and separate signed construction review for ordinary
+sequential turns, including an empty selected array. Defaults do not expand
+operator authority or the function-tool construction identities admitted below.
 
 ### Tools Belong To An Exact Agent Run Profile
 

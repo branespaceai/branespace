@@ -537,6 +537,8 @@ def create_server_app(
             challenge_custody=sequential_http_challenge_custody,
             command_coordinator=sequential_http_commands,
             generated_artifact_handoff=sequential_generated_artifact_handoff,
+            mounted_runtime=mounted_runtime,
+            plugin_source_roots=source_roots,
         )
         if trusted_shell_origin is not None and web_shell_presenter_registry is not None
         else None

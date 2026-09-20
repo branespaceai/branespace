@@ -102,6 +102,7 @@ CORE_CONVERSATION_EVENT_TYPES = (
     "kernel.conversation.session.deleted",
     "kernel.conversation.turn.accepted",
     "kernel.conversation.turn.dispatch_started",
+    "kernel.conversation.turn.agent_run_bound",
     "kernel.conversation.turn.cancellation_requested",
     "kernel.conversation.turn.cancelled",
     "kernel.conversation.turn.context_selected",
@@ -473,7 +474,7 @@ class PluginSourceCatalogTests(unittest.TestCase):
 
         self.assertEqual(manifest.entrypoints, {})
         self.assertEqual(manifest.capabilities.provides, ())
-        self.assertEqual(len(manifest.capabilities.contracts), 4)
+        self.assertEqual(len(manifest.capabilities.contracts), 8)
         self.assertEqual(
             tuple(contract.contract_id for contract in manifest.capabilities.contracts),
             (
@@ -481,6 +482,10 @@ class PluginSourceCatalogTests(unittest.TestCase):
                 "model.infer.contextual.v1",
                 "model.embed.v1",
                 "model.embed.multimodal.v1",
+                "model.infer.tools.v1",
+                "model.infer.contextual_tools.v1",
+                "model.infer.structured.v1",
+                "model.infer.contextual_tools.v2",
             ),
         )
         self.assertEqual(manifest.capabilities.requires, ())
@@ -533,7 +538,7 @@ class PluginSourceCatalogTests(unittest.TestCase):
             MODEL_INFER_CAPABILITY,
         )
         self.assertEqual(declarations, ())
-        self.assertEqual(capability_contract_catalog.package_count(), 4)
+        self.assertEqual(capability_contract_catalog.package_count(), 8)
         packages_by_id = {
             package.contract_id: package for package in capability_contract_catalog.packages()
         }

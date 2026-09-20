@@ -134,6 +134,7 @@ class FunctionToolNativeRoles:
     def compose_memory(self, *, original_input):
         from branespace.app.services.agents.runs.sequential.execution.coordinator.coordinator import (
             _memory_callback,
+            _now,
             _observation,
         )
 
@@ -167,7 +168,7 @@ class FunctionToolNativeRoles:
                 transactions=model._transactions,
             ),
         )
-        self.observation = _observation(**values, runtime_store=model._store)
+        self.observation = _observation(**values, runtime_store=model._store, clock=_now)
 
     def invoke_memory(self, *, operation_ordinal, payload):
         if self._closed or self.memory_callback is None or payload:

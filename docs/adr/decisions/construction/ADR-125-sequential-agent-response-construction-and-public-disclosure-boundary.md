@@ -18,6 +18,12 @@ operator package with distinct initial consent and source/sink identities;
 its gated conversation output may be durable. The original CLI/HTTP v2
 operation, host-role revisions, and no-persistence disclosure remain unchanged.
 
+Amended by ADR-147 on 2026-09-20 for explicitly selected ordinary conversation
+construction. Its distinct host roles and one-use signed Web review reuse only
+this public-text operator package and ADR-124's evaluator. The gate may publish
+one canonical conversation output; the original CLI/HTTP operation and ADR-159's
+function-tool construction identities and revisions remain unchanged.
+
 Builds on ADR-097, ADR-117, ADR-118, and ADR-124.
 
 Acceptance establishes the v2 contract boundary only. Providers and adapters
@@ -29,28 +35,16 @@ source-result commitment and transient operation/execution/stage derivations com
 
 ## Context
 
-ADR-124 admits a shared construction-flow family but makes no concrete adapter
-production-eligible. Its package-excluded proofs pass an unchanged ADR-123
-response through ordered text transforms and a mandatory gate into distinct
-test-only CLI and HTTP disclosures. They allocate neither production contracts
-nor durable release custody.
+ADR-124 provides shared construction mechanics but no production adapter. The
+first consumer is the successful public response of
+`agent.run.sequential.trusted_host.v1`, preserving its provider result and terminal
+Job/Run/Move truth. Users must review operator recipients before the Run starts;
+a serializer hook would authorize disclosure too late. HTTP duplicate suppression
+must also cover construction and release across restart and concurrent workers.
+Known Run success with withheld disclosure needs a distinct command-result family.
 
-The first production consumer is the successful public response of
-`agent.run.sequential.trusted_host.v1`. Users need to select an exact ordered
-response-processing stack before approving the Run, while preserving the agent
-provider result, terminal Job/Run/Move truth, and `agent.run.sequential.response.v1` unchanged.
-
-This cannot be a serializer hook. Selection determines who will receive
-response content and must therefore be displayed and authorized before the
-Run starts. HTTP duplicate suppression must also cover construction and
-release before finalization; otherwise restart or another worker can repeat a
-disclosure effect. Known Run success with withheld disclosure is a public
-state not expressible by `agent.run.sequential.command_result.v1`.
-
-The admission gate is met: real response proofs create pressure; identity,
-consent, authority, restart, and idempotency choices are durable; alternatives
-differ; ADR-124 leaves this operation unallocated; it spans CLI and HTTP
-independently of one operator; and governing ADR ownership is exact.
+The admission gate is met: exact consent, authority, restart and disclosure
+choices span CLI and HTTP, with materially different alternatives below.
 
 ## Decision
 

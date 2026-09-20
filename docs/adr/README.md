@@ -756,6 +756,10 @@ replays candidate content, and acceptance alone grants no production eligibility
 ADR-159's 2026-09-09 amendment reuses only its public-text operator package for
 explicitly selected function-tool conversation construction, with separate
 consent and source/sink identities and one canonical gated output publication.
+ADR-147's 2026-09-20 response-construction amendment admits the same operator
+package for ordinary text-v4/contextual-v5 conversations, with distinct host roles
+and a separate signed review before source dispatch. Neither amendment changes
+ADR-125's original operation or admits ambient model-response interception.
 
 ADR-126 makes the production Web Shell a separately pinned artifact served by
 its own loopback process. The browser uses that process as its sole Origin and
@@ -846,6 +850,9 @@ permanent deletion alongside Restore. While archived, the session is not a
 view, conversation/history selector, or alternate model-context source.
 Durable history does not silently become model context, and the underlying
 Agent Run profile remains unchanged.
+Its 2026-09-20 clarification requires exact command receipts for lost-response
+reconciliation and preserves successful Run truth when conversation output
+publication fails. Neither path authorizes automatic resubmission.
 
 ADR-136 admits the separate attachment-aware
 `agent.run.single_move.contextual.v1` and `model.infer.contextual.v1`
@@ -1018,8 +1025,12 @@ conversations without moving user-goal semantics into Core. The Agentic Engine
 retains its execution packages under the 2026-09-13 captured-limit amendment:
 explicit Send seals computer allowance/lifetime in accepted-event v2, while
 legacy omitted requests retain their exact digest/event shape and 16/1800 limits.
-Unsupported response construction rejects before acceptance; settings changes
-cannot alter accepted work. The Agentic Engine
+Its 2026-09-20 response-construction amendment adds accepted-event v3 for selected
+operators, preserving null, empty, order and repetition semantics. A separate
+one-use signed Web review binds the prepared Run, turn, destination and exact
+operators before source dispatch. Provider activity and raw previews are withheld;
+only gated output may become canonical. Settings changes cannot alter accepted
+work; restart cannot reconstruct construction custody. The Agentic Engine
 continues to own arbitrary planning, decomposition, tool choice, verification,
 and replanning. A server-owned turn and process-local exact-operation presenter
 survive browser refresh; every actual computer effect remains an exact,

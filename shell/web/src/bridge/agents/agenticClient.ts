@@ -1,5 +1,6 @@
 import { ApiClientError, fetchJson } from "../transport/apiClient";
 import { createSkillOperations } from "./skillsClient";
+import { createResponseConstructionOperations } from "./responseConstructionClient";
 import type { TrustedRouteClient } from "../transport/trustedRouteClient";
 import type {
   AgentRunAuthorityGrantKind,
@@ -49,6 +50,7 @@ import {
   getAgentSession,
   getAgentSessionArtifactContent,
   getAgentSessionTurn,
+  recoverAgentSessionTurnSubmission,
   listAgentSessions,
   renameAgentSession,
   restoreAgentSession,
@@ -83,6 +85,50 @@ const MAX_EVENT_PAGES = 50;
 
 const MAX_HISTORY_RUNS = 50;
 
+function sharedCatalogRead<T>(load: (signal: AbortSignal) => Promise<T>) {
+  let pending: { controller: AbortController; promise: Promise<T>; readers: number } | undefined;
+  let closed = false;
+  return {
+    read(signal?: AbortSignal): Promise<T> {
+      if (closed || signal?.aborted) return Promise.reject(new DOMException("Catalog read cancelled.", "AbortError"));
+      if (pending === undefined) {
+        const controller = new AbortController();
+        const timeout = setTimeout(() => controller.abort(), 8_000);
+        controller.signal.addEventListener("abort", () => clearTimeout(timeout), { once: true });
+        const current = { controller, readers: 0, promise: undefined! as Promise<T> };
+        current.promise = load(controller.signal).finally(() => {
+          clearTimeout(timeout);
+          if (pending === current) pending = undefined;
+        });
+        pending = current;
+      }
+      const current = pending;
+      current.readers += 1;
+      return new Promise<T>((resolve, reject) => {
+        let settled = false;
+        const finish = (deliver: () => void) => {
+          if (settled) return;
+          settled = true;
+          signal?.removeEventListener("abort", abort);
+          current.controller.signal.removeEventListener("abort", abort);
+          current.readers -= 1;
+          if (current.readers === 0) {
+            if (pending === current) pending = undefined;
+            current.controller.abort();
+          }
+          deliver();
+        };
+        const abort = () => finish(() => reject(new DOMException("Catalog read cancelled.", "AbortError")));
+        signal?.addEventListener("abort", abort, { once: true });
+        current.controller.signal.addEventListener("abort", abort, { once: true });
+        current.promise.then(value => finish(() => resolve(value)), error => finish(() => reject(error)));
+        if (signal?.aborted || current.controller.signal.aborted) abort();
+      });
+    },
+    clear() { closed = true; pending?.controller.abort(); pending = undefined; },
+  };
+}
+
 interface RetainedAttempt {
   readonly attemptId: string;
   readonly idempotencyKey: string;
@@ -96,6 +142,17 @@ export interface AgenticPresenterAuthority {
     unsigned: UnsignedWebShellPresenterProof,
   ): Promise<WebShellPresenterProof>;
 }
+
+/** Read-only receipt custody follows one stable view, never presenter authority. */
+export interface AgenticViewReceiptCustody {
+  pendingSubmission?: { sessionId: string; idempotencyKey: string; authorityScope: string | undefined };
+}
+
+/** Host-private binding extension; modules receive only AgenticViewOperations. */
+export type AgenticViewReceiptBinding = (
+  attribution: AgenticViewAttribution,
+  receipts?: AgenticViewReceiptCustody,
+) => AgenticViewOperations;
 
 export interface RevocableAgenticHostOperations {
   readonly operations: AgenticHostOperations;
@@ -118,60 +175,13 @@ export function createAgenticHostOperations(
   functionTools?: FunctionToolConversationHost,
 ): RevocableAgenticHostOperations {
   const attempts = new Map<string, RetainedAttempt>();
-  let modelOnlyPresetCatalogRequest:
-    | Promise<ModelOnlyCompositionPresetCatalog>
-    | undefined;
-  let sequentialPresetCatalogRequest:
-    | ReturnType<typeof getSequentialCompositionPresets>
-    | undefined;
+  let active = true;
+  const modelCatalog = sharedCatalogRead(signal => listModelOnlyCompositionPresets(client, signal));
+  const sequentialCatalog = sharedCatalogRead(signal => getSequentialCompositionPresets(client, { signal }));
   const retainedComputerApprovals = new Map<
     string,
     RetainedComputerOperationApproval
   >();
-  const listSharedModelOnlyCompositionPresets = (
-    signal: AbortSignal | undefined,
-  ): Promise<ModelOnlyCompositionPresetCatalog> => {
-    if (modelOnlyPresetCatalogRequest !== undefined) {
-      return modelOnlyPresetCatalogRequest;
-    }
-    const request = listModelOnlyCompositionPresets(client, signal);
-    modelOnlyPresetCatalogRequest = request;
-    void request.then(
-      () => {
-        if (modelOnlyPresetCatalogRequest === request) {
-          modelOnlyPresetCatalogRequest = undefined;
-        }
-      },
-      () => {
-        if (modelOnlyPresetCatalogRequest === request) {
-          modelOnlyPresetCatalogRequest = undefined;
-        }
-      },
-    );
-    return request;
-  };
-  const listSharedSequentialCompositionPresets = (
-    signal: AbortSignal | undefined,
-  ): ReturnType<typeof getSequentialCompositionPresets> => {
-    if (sequentialPresetCatalogRequest !== undefined) {
-      return sequentialPresetCatalogRequest;
-    }
-    const request = getSequentialCompositionPresets(client, { signal });
-    sequentialPresetCatalogRequest = request;
-    void request.then(
-      () => {
-        if (sequentialPresetCatalogRequest === request) {
-          sequentialPresetCatalogRequest = undefined;
-        }
-      },
-      () => {
-        if (sequentialPresetCatalogRequest === request) {
-          sequentialPresetCatalogRequest = undefined;
-        }
-      },
-    );
-    return request;
-  };
   const sessionWorkspace = Object.freeze({
     waitForAgentSessionCorpusRevision(options) {
       return waitForAgentSessionCorpusRevision(client, options);
@@ -198,19 +208,20 @@ export function createAgenticHostOperations(
 
   const operations: AgenticHostOperations = Object.freeze({
     sessionWorkspace,
-    bindAgenticView(attribution: AgenticViewAttribution): AgenticViewOperations {
+    bindAgenticView(attribution: AgenticViewAttribution, receipts: AgenticViewReceiptCustody = {}): AgenticViewOperations {
       const exactAttribution = validateAttribution(attribution);
       const viewOperations: AgenticViewOperations = {
         skills: Object.freeze({ list: createSkillOperations(client).list }),
         functionTools: functionTools?.bindView(exactAttribution),
+        responseConstruction: presenterAuthority ? createResponseConstructionOperations(client, presenterAuthority, () => active) : undefined,
         importLocalArtifact(options) {
           return importLocalArtifact(client, options.input, options.signal);
         },
         listModelOnlyCompositionPresets(options = {}) {
-          return listSharedModelOnlyCompositionPresets(options.signal);
+          return modelCatalog.read(options.signal);
         },
         listSequentialCompositionPresets(options = {}) {
-          return listSharedSequentialCompositionPresets(options.signal);
+          return sequentialCatalog.read(options.signal);
         },
         inspectModelOnlyRunAuthority(options) {
           return inspectModelOnlyRunAuthority(
@@ -286,6 +297,7 @@ export function createAgenticHostOperations(
           return getAgentSessionArtifactContent(client, options);
         },
         submitAgentSessionTurn(options) {
+          if (!active) throw new Error("Agent session turn submission is unavailable.");
           let presenterSessionId: string | undefined;
           if (options.sequentialPresetId !== undefined) {
             if (presenterAuthority === undefined) {
@@ -296,7 +308,17 @@ export function createAgenticHostOperations(
             presenterSessionId =
               presenterAuthority.currentMetadata().presenterSessionId;
           }
-          return submitAgentSessionTurn(client, presenterSessionId, options);
+          const pending = { sessionId: options.sessionId, idempotencyKey: crypto.randomUUID(),
+            authorityScope: presenterAuthority?.currentMetadata().authorityScope };
+          receipts.pendingSubmission = pending;
+          return submitAgentSessionTurn(client, presenterSessionId, options, pending.idempotencyKey);
+        },
+        recoverAgentSessionTurnSubmission(options) {
+          if (!active) throw new Error("Agent session turn recovery is unavailable.");
+          const pending = receipts.pendingSubmission;
+          if (pending?.sessionId !== options.sessionId ||
+            pending.authorityScope !== presenterAuthority?.currentMetadata().authorityScope) return Promise.resolve(null);
+          return recoverAgentSessionTurnSubmission(client, { ...options, idempotencyKey: pending.idempotencyKey });
         },
         getAgentSessionComputerOperationApproval(options) {
           return getAgentSessionComputerOperationApproval(
@@ -343,6 +365,9 @@ export function createAgenticHostOperations(
   return {
     operations,
     clear() {
+      active = false;
+      modelCatalog.clear();
+      sequentialCatalog.clear();
       attempts.clear();
       retainedComputerApprovals.clear();
       functionTools?.clear();

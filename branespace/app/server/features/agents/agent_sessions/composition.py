@@ -30,8 +30,15 @@ from branespace.app.services.agents.sessions import (
     AgentSessionView,
     read_agent_session_corpus_revision,
 )
+from branespace.app.services.agents.sessions.construction.review import (
+    ConversationConstructionReviewError,
+)
 from branespace.app.services.agents.sessions.runtime.sequential_runtime import (
     AgentSessionSequentialControl,
+)
+from branespace.app.services.governance.local_access.web_shell_presenter import (
+    WebShellPresenterProofRejectedError,
+    WebShellPresenterValidationError,
 )
 from branespace.kernel.domain.agents.sessions.session_run_limits import captured_run_limits
 from branespace.kernel.domain.agents.sessions.session_turns import (
@@ -270,6 +277,26 @@ class AppAgentSessionEndpoint:
             provider_failure_code_reader=self._read_provider_failure_code,
         )
 
+    def submission_turn_id(
+        self,
+        *,
+        session_id: str,
+        authority_scope: str,
+        agent_provider_id: str,
+        idempotency_key: str,
+    ) -> str | None:
+        try:
+            return self._service.submission_turn_id(
+                session_id=session_id,
+                authority_scope=authority_scope,
+                agent_provider_id=agent_provider_id,
+                idempotency_key=idempotency_key,
+            )
+        except AgentSessionConflict as exc:
+            raise AgentSessionEndpointRejected(str(exc)) from None
+        except AgentSessionUnavailable as exc:
+            raise AgentSessionEndpointUnavailable(str(exc)) from None
+
     def get_turn(
         self,
         *,
@@ -329,6 +356,33 @@ class AppAgentSessionEndpoint:
             media_type=result.media_type,
             content=result.content,
         )
+
+    def response_construction_review(self, **kwargs) -> Mapping[str, Any]:
+        return self._construction_control("response_construction_review", kwargs)
+
+    def decide_response_construction(self, **kwargs) -> Mapping[str, Any]:
+        return self._construction_control("decide_response_construction", kwargs)
+
+    def _construction_control(self, operation, kwargs):
+        self.get_turn(session_id=kwargs["session_id"], turn_id=kwargs["turn_id"])
+        control = self._sequential_control
+        if control is None:
+            raise AgentSessionEndpointUnavailable("Response-filter review is unavailable.")
+        try:
+            return getattr(control, operation)(**kwargs)
+        except (
+            ConversationConstructionReviewError,
+            WebShellPresenterProofRejectedError,
+            WebShellPresenterValidationError,
+            AgentSessionConflict,
+        ):
+            raise AgentSessionEndpointRejected(
+                "Response-filter review is no longer available. Submit a new turn."
+            ) from None
+        except Exception:
+            raise AgentSessionEndpointUnavailable(
+                "Response-filter review is unavailable."
+            ) from None
 
     def submit_turn(
         self,

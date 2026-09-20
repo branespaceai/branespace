@@ -5,8 +5,10 @@ import unittest
 import uuid
 from collections.abc import Callable
 from dataclasses import replace
+from pathlib import Path
 from threading import Barrier, Lock
-from unittest.mock import patch
+from types import SimpleNamespace
+from unittest.mock import MagicMock, patch
 
 from branespace.app.services.relevance.query.coordinator import (
     PreparedRelevanceLaneFacts,
@@ -249,6 +251,79 @@ def _lane_resolver() -> Callable[[SealedRelevanceRoute], RelevanceProviderInvoca
 
 
 class RelevanceCoordinatorTests(unittest.TestCase):
+    def test_slow_readiness_cannot_expire_a_healthy_query_before_dispatch(self):
+        from branespace.app.services.relevance.query.preparation import (
+            ProductionRelevanceQueryService,
+            RelevanceCompletedFocus,
+            _DiscoveredRoute,
+        )
+
+        clock = [1_800_000_000_000]
+        source, resolution = _resolved_external_route()
+        discovered = [_DiscoveredRoute(source=source, resolution=resolution)]
+        for index in range(4):
+            slow_source, slow_resolution = _resolved_external_route(
+                source_plugin_id=f"example.slow{index}"
+            )
+            discovered.append(_DiscoveredRoute(source=slow_source, resolution=slow_resolution))
+        context = _context()
+        focus = RelevanceCompletedFocus(
+            context_focus=context.focus,
+            authority_query=_facts(source, operation=1).query,
+            focus_digest=_sha("a"),
+            focus_session_id=_id(1),
+            focus_turn_id=None,
+        )
+        service = ProductionRelevanceQueryService(
+            app_home=Path("/tmp/branespace-relevance-route-tests"),
+            plugin_source_roots=(),
+            mounted_runtime=_mounted_runtime(provider_manifest_digest=SOURCE_MANIFEST_DIGEST),
+            database_sessions=MagicMock(),
+            now_unix_ms=lambda: clock[0],
+        )
+        operation = SimpleNamespace(operation_id=_id(101))
+
+        def prepare(route, *, focus):
+            if route.source.source_plugin_id == source.source_plugin_id:
+                return RelevanceLanePreparation.ready(
+                    replace(
+                        _facts(source, operation=1),
+                        deadline_unix_ms=clock[0] + 15_000,
+                    )
+                ), operation
+            clock[0] += 5_000
+            return RelevanceLanePreparation.unavailable(
+                RelevanceLanePreparationState.RANKING_UNAVAILABLE
+            ), None
+
+        with (
+            patch.object(service, "_recover_prior_runtime_once"),
+            patch.object(service, "_read_completed_focus", return_value=focus),
+            patch.object(service, "_discover_routes", return_value=tuple(discovered)),
+            patch.object(service, "_prepare_query_lane", side_effect=prepare),
+            patch.object(service, "_settle_query_operation") as settle,
+            patch(
+                "branespace.app.services.relevance.query.invocations._invoke_in_mounted_scope",
+                side_effect=_accepted_invocation,
+            ) as provider,
+        ):
+            result = service.query(
+                focus_session_id=_id(1),
+                focus_turn_id=None,
+                max_results=8,
+                caller_coordinate="trusted-http-session",
+            )
+        self.assertEqual(provider.call_count, 1)
+        healthy = next(
+            lane for lane in result.lanes if lane.source_plugin_id == source.source_plugin_id
+        )
+        self.assertIs(healthy.state, RelevanceCoordinationLaneState.RESPONSE_ACCEPTED)
+        self.assertEqual(healthy.request.payload["deadline_unix_ms"], clock[0] + 15_000)
+        self.assertEqual(len(result.federation.failed_routes), 4)
+        settle.assert_called_once_with(
+            operation, succeeded=True, failure_code="relevance.query_failed"
+        )
+
     def test_builds_exact_scope_seal_request_and_federates_accepted_response(self) -> None:
         source, resolution = _resolved_external_route()
         preparation = RelevanceLanePreparation.ready(_facts(source, operation=1))

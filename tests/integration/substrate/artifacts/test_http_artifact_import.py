@@ -1,14 +1,21 @@
 from __future__ import annotations
 
 import json
+import tempfile
 import unittest
+from contextlib import contextmanager
+from pathlib import Path
+from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 
+from branespace.app.server.features.artifacts.composition import AppArtifactImportEndpoint
+from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.governance.http_command_authority import (
     LocalHttpCommandAuthorityDecision,
 )
 from branespace.kernel.domain.substrate.status import KernelStatus, StatusCheck, StatusState
+from branespace.kernel.ports.substrate.transactions import TransactionCommitOutcomeUnknownError
 from branespace.surfaces.http.application.asgi import create_asgi_app
 from branespace.surfaces.http.application.services import HttpServices
 from branespace.surfaces.http.features.artifacts.contracts import (
@@ -19,12 +26,40 @@ from branespace.surfaces.http.features.artifacts.routes import (
     ARTIFACT_IMPORT_CONTENT_TYPE,
 )
 from tests.support.http.fakes import StaticStatusService
+from tests.support.plugins.lifecycle import initialized_home
 
 PATH = "/api/v1/artifact-imports"
 AUTHORIZATION = "Bearer artifact-test"
 
 
 class HttpArtifactImportTests(unittest.TestCase):
+    def test_real_import_with_lost_commit_acknowledgement_is_unknown_without_replay(self):
+        class LostGraphAcknowledgement(SQLiteUnitOfWork):
+            @contextmanager
+            def transaction(self):
+                with super().transaction() as scope:
+                    yield scope
+                raise TransactionCommitOutcomeUnknownError("lost acknowledgement")
+
+        with tempfile.TemporaryDirectory() as directory:
+            endpoint = AppArtifactImportEndpoint(
+                app_home=initialized_home(Path(directory)),
+                plugin_source_roots=(Path(__file__).parents[4] / "plugins",),
+            )
+            client = self._client(endpoint)
+            body = _envelope("example.txt", "text/plain", b"exact artifact")
+            headers = _headers("uncertain-import")
+            with patch(
+                "branespace.app.services.artifacts.commands.SQLiteUnitOfWork",
+                LostGraphAcknowledgement,
+            ):
+                response = client.post(PATH, content=body, headers=headers)
+            self.assertEqual(response.status_code, 503, response.text)
+            self.assertIn("unknown", response.text)
+            duplicate = client.post(PATH, content=body, headers=headers)
+            self.assertEqual(duplicate.json()["result_state"], "duplicate_in_progress")
+            self.assertIsNone(duplicate.json()["artifact_id"])
+
     def test_authority_rejection_precedes_body_and_endpoint(self) -> None:
         endpoint = _Endpoint(_projection())
 

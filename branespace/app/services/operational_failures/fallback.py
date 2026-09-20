@@ -292,6 +292,8 @@ def report_lifecycle_delivery(
     delivery_id = uuid4().hex
     for result in results:
         try:
+            if result.state == "skipped_no_handler":
+                continue
             key = _lifecycle_key(result)
             evidence = (
                 FailureEvidence(RelationTargetType.OBJECT, f"lifecycle-delivery:{delivery_id}"),

@@ -5,9 +5,35 @@ import { completedSubmission, completedSessionTurn } from "../interactionFixture
 import { waitFor, waitForElement, queryButton } from "../interactionFixtures/browser.test.fixture";
 import { SEQUENTIAL_PRESET_ID, AGENT_PROVIDER, MODEL_PROVIDER, MODEL_ID, sequentialPresetV5, QWEN_SEQUENTIAL_PRESET_ID, QWEN_SEQUENTIAL_PRESET_REVISION, OLLAMA_MODEL_PROVIDER, OLLAMA_MODEL_PLUGIN, QWEN_MODEL_ID, authority, defaultModelOptions, AGENT_PLUGIN, PRESET_ID, defaultCatalog, preset, sequentialPresetV4, defaultSequentialCatalog } from "../interactionFixtures/profiles.test.fixture";
 import { ApiClientError } from "../../../bridge/transport/apiClient";
+import { functionToolOperations, CONVERSATION_TOOL_PROFILE } from "../../../../test-support/functionToolConversation";
 describe("Agentic workspace interaction boundary", () => {
   const { renderAgentic, renderAgenticWithoutCommands } = createWorkspaceFixture();
 
+
+  test.each(["listModelOnlyCompositionPresets", "listSequentialCompositionPresets"] as const)(
+    "keeps healthy tool profiles usable when %s fails", async (method) => {
+      const tools = functionToolOperations();
+      const { host } = await renderAgentic({
+        functionTools: tools,
+        [method]: vi.fn().mockRejectedValue(new Error("Catalog unavailable")),
+        sequentialCatalog: { defaultPresetId: CONVERSATION_TOOL_PROFILE.presetId, presets: [] },
+      });
+      await waitFor(() => host.textContent?.includes("Some profiles unavailable"));
+      const profile = host.querySelector<HTMLSelectElement>(".agentic-field--profile select")!;
+      expect([...profile.options].some(option => option.value === CONVERSATION_TOOL_PROFILE.presetId)).toBe(true);
+      profile.value = CONVERSATION_TOOL_PROFILE.presetId;
+      profile.dispatchEvent(new Event("change", { bubbles: true }));
+      const goal = host.querySelector<HTMLTextAreaElement>("textarea")!;
+      goal.value = "Use the healthy profile.";
+      goal.dispatchEvent(new Event("input", { bubbles: true }));
+      await waitFor(() => queryButton(host, "Send")?.disabled === false);
+      queryButton(host, "Send")!.click();
+      await waitFor(() => tools.submit.mock.calls.length === 1);
+      expect(tools.submit).toHaveBeenCalledWith(expect.objectContaining({
+        presetId: CONVERSATION_TOOL_PROFILE.presetId,
+      }));
+    },
+  );
 
   test("uses the exact default autonomous profile and submits its saved model", async () => {
     const submitModelOnlyRun = vi

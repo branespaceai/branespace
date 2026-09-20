@@ -6,6 +6,10 @@ Date: 2026-08-22
 
 Accepted
 
+Clarified on 2026-09-20: acceptance recovery uses the exact original command
+receipt, and failed conversation publication preserves successful Run truth.
+This adds no execution, retry, grant, or durable identity authority.
+
 Amended by ADR-147 on 2026-08-27 so an ordinary durable turn may seal and run
 the current standard sequential preset, retain server-owned custody across
 browser refresh, pause for exact computer-operation approval, and publish
@@ -325,6 +329,19 @@ commit together. A matching duplicate returns the original turn identity;
 reuse for different content or selection conflicts. The background dispatch
 uses a separate deterministic idempotency key derived from the turn identity
 for the unchanged Agent Run command.
+
+After a lost response, an authority-verified read may recover the accepted turn
+identity from the original authority scope, provider scope, and idempotency
+key. The read creates no reservation and dispatches no work. An absent receipt
+does not prove rejection. The Shell retains its draft until this exact receipt
+and canonical turn are known; a turn count or another page's submission is
+never acceptance evidence for that draft.
+
+When a successful Run cannot publish its conversation output, the worker
+settles the turn using the existing failed or outcome-unknown state. It
+preserves the completed Run and validated input lineage, does not fabricate an
+output, and never repeats inference. Canonical completion already committed
+before an acknowledgement was lost takes precedence over failure settlement.
 
 Session reads that reveal message content require trusted local authority and
 `Cache-Control: no-store`. List and inspection results are bounded. The Shell

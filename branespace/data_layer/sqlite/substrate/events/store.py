@@ -338,6 +338,37 @@ def read_event_result_by_id(path: Path, *, event_id: str) -> EventReadResult | N
     return _event_read_result_from_row(row)
 
 
+def read_event_results_for_invocation_after(
+    path: Path,
+    *,
+    event_types: tuple[str, ...],
+    invocation_id: str,
+    after_sequence: int,
+) -> tuple[EventReadResult, ...]:
+    """Select one invocation before decoding, independent of unrelated traffic."""
+    if not event_types:
+        return ()
+    normalized_types = tuple(require_non_empty("event_type", value) for value in event_types)
+    normalized_id = require_non_empty("invocation_id", invocation_id)
+    placeholders = ", ".join("?" for _ in normalized_types)
+    try:
+        with closing(connect_readonly_database(path)) as connection:
+            rows = connection.execute(
+                f"""
+                SELECT sequence, id, event_type, actor_id, source, payload_json, created_at
+                FROM events
+                WHERE event_type IN ({placeholders}) AND sequence > ?
+                  AND CASE WHEN json_valid(payload_json)
+                      THEN json_extract(payload_json, '$.invocation_id') END = ?
+                ORDER BY sequence
+                """,
+                (*normalized_types, after_sequence, normalized_id),
+            ).fetchall()
+    except sqlite3.Error as exc:
+        raise EventReadError(EVENT_READ_FAILED_REASON) from exc
+    return tuple(_event_read_result_from_row(row) for row in rows)
+
+
 def read_event_results_by_types_after(
     path: Path,
     *,

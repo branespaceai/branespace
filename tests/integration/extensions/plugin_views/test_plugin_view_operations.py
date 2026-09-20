@@ -109,11 +109,22 @@ class PluginViewOperationTests(unittest.TestCase):
         self.assertEqual(self.calls(), 0)
 
     def test_response_schema_failure_and_provider_exception_preserve_unknown_without_replay(self):
+        from branespace.app.services.operational_failures.commands import operational_connection
+        from branespace.data_layer.sqlite.operational_failures.store import (
+            SQLiteOperationalFailureStore,
+        )
+
         for value in (13, 14):
             request = self.request(payload={"value": value})
             self.assertEqual(self.invoke(request), {"outcome": "outcome_unknown"})
             self.assertEqual(self.invoke(request), {"outcome": "outcome_unknown"})
         self.assertEqual(self.calls(), 2)
+        with operational_connection(self.home, readonly=True) as connection:
+            active = SQLiteOperationalFailureStore(connection).list_active()
+        self.assertEqual(len(active), 2)
+        self.assertEqual({item.observation.outcome for item in active}, {"outcome_unknown"})
+        self.assertIn("response_invalid", {item.diagnostic_code for item in active})
+        self.assertNotIn("private-sentinel", repr(active))
 
     def test_completed_duplicate_never_repeats_effect(self):
         request = self.request()

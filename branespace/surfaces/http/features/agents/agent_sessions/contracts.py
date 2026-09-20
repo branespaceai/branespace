@@ -197,6 +197,15 @@ class AgentSessionArtifactContentProjection:
 
 
 class AgentSessionEndpoint(Protocol):
+    def submission_turn_id(
+        self,
+        *,
+        session_id: str,
+        authority_scope: str,
+        agent_provider_id: str,
+        idempotency_key: str,
+    ) -> str | None: ...
+
     def corpus_revision(self) -> AgentSessionCorpusRevisionProjection: ...
 
     def create(
@@ -275,6 +284,27 @@ class AgentSessionEndpoint(Protocol):
         turn_id: str,
         artifact_version_id: str,
     ) -> AgentSessionArtifactContentProjection: ...
+
+    def response_construction_review(
+        self,
+        *,
+        session_id: str,
+        turn_id: str,
+        authority_scope: str,
+        shell_origin: str | None,
+        presenter_session_id: str,
+    ) -> Mapping[str, Any]: ...
+
+    def decide_response_construction(
+        self,
+        *,
+        session_id: str,
+        turn_id: str,
+        authority_scope: str,
+        shell_origin: str,
+        presenter_session_id: str,
+        proof: Mapping[str, Any],
+    ) -> Mapping[str, Any]: ...
 
     def submit_turn(
         self,

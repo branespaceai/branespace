@@ -32,6 +32,7 @@ from branespace.kernel.domain.governance.commands import (
 from branespace.kernel.domain.substrate.branes import BraneValidationError
 from branespace.kernel.domain.substrate.events import EventValidationError
 from branespace.kernel.domain.substrate.objects import ObjectStoreIntegrityError
+from branespace.kernel.ports.substrate.transactions import TransactionOutcomeUnknownError
 from branespace.kernel.services.branes.service import BraneRegistryService
 from branespace.kernel.services.commands import CommandPolicy, CommandPolicyDenied
 from branespace.kernel.services.extensions.plugins.contract_catalog import (
@@ -78,6 +79,10 @@ class ArtifactImportError(RuntimeError):
     """Raised when a trusted local artifact import cannot be completed."""
 
 
+class ArtifactImportOutcomeUnknown(ArtifactImportError):
+    """The graph or its acknowledgement may already have committed."""
+
+
 def import_artifact(
     *,
     home: Path | None,
@@ -97,11 +102,6 @@ def import_artifact(
     _require_core_artifacts_source_contract(plugin_source_roots)
 
     try:
-        stored_object = LocalObjectStore(root=app_home / "objects").put(normalized_content)
-    except OSError, ObjectStoreIntegrityError:
-        raise ArtifactImportError("artifact content object could not be stored.") from None
-
-    try:
         with closing(connect_database(database_path(app_home))) as connection:
             transactions = SQLiteUnitOfWork(connection)
             registry = BraneRegistryService(
@@ -111,12 +111,25 @@ def import_artifact(
                 transactions=transactions,
             )
             with transactions.transaction() as scope:
+                # Deletion holds this same writer lock while checking references.
+                try:
+                    stored_object = LocalObjectStore(root=app_home / "objects").put(
+                        normalized_content
+                    )
+                except OSError, ObjectStoreIntegrityError:
+                    raise ArtifactImportError(
+                        "artifact content object could not be stored."
+                    ) from None
                 graph = record_artifact_graph_in_current_transaction(
                     registry=registry,
                     scope=scope,
                     stored_object=stored_object,
                     actor_id=actor_id,
                 )
+    except TransactionOutcomeUnknownError as exc:
+        raise ArtifactImportOutcomeUnknown(
+            "artifact import outcome is unknown; inspect durable state before retrying."
+        ) from exc
     except _ARTIFACT_OPERATION_ERRORS:
         raise ArtifactImportError("artifact graph could not be recorded.") from None
 

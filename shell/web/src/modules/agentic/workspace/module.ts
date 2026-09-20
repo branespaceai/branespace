@@ -21,6 +21,7 @@ import { RequestScope } from "../lifecycle/requests";
 import { SessionController, SESSION_ACTIVE_POLL_MS } from "../sessions/session";
 import { SessionActivityProjection } from "../sessions/activity";
 import { ComputerApprovalController } from "../sessions/computerApproval";
+import { ResponseConstructionController } from "../sessions/responseConstruction";
 import { MessageActions } from "../sessions/messageActions";
 import { durableSessionOperations, sessionStatusText } from "../sessions/snapshot";
 import { TurnSubmissionController } from "../turns/submission";
@@ -135,6 +136,8 @@ class AgenticWorkspaceController implements FrontendViewController {
   #functionToolReceipts: FunctionToolReceiptControls | undefined;
   #functionToolAttention = false;
   #computerAttention = false;
+  #constructionAttention = false;
+  #responseConstruction: ResponseConstructionController | undefined;
   #elements: WorkspaceElements | undefined;
   #tooltipBinding: UiTooltipBinding | undefined;
   #runDefaultsSubscription: Disposable | undefined;
@@ -189,7 +192,7 @@ class AgenticWorkspaceController implements FrontendViewController {
       onSelected: (view) => this.applySessionProjection(view),
       onActivity: (activity) => this.#projection?.applySessionActivity(activity),
       activityCursors: () => this.#projection?.activityCursors ?? new Map(),
-      recoverSubmission: () => this.#turns?.recoverFunctionToolSubmission() ?? Promise.resolve(),
+      recoverSubmission: () => this.#turns?.recoverSubmission() ?? Promise.resolve(),
       onReadFailed: () => this.#neighborhood.sessionReadFailed(), onChange,
     });
     this.#approval = new ComputerApprovalController({
@@ -256,11 +259,17 @@ class AgenticWorkspaceController implements FrontendViewController {
         },
       );
     }
+    if (this.#operations?.responseConstruction) {
+      this.#responseConstruction = new ResponseConstructionController(this.#operations.responseConstruction,
+        this.#sessionId, elements, (milliseconds) => this.#requests.request(milliseconds), () => this.#active, (pending) => {
+          this.#constructionAttention = pending; this.notifyApprovalAttention();
+        });
+    }
     this.#profiles.mount(elements);
     this.#projection = new SessionActivityProjection({
       sessionId: this.#sessionId, getElements: () => this.#elements,
       getSession: () => this.#session.selected, isDisposed: () => this.#disposed,
-      hasPendingApproval: () => this.#approval.pending, artifacts: this.#artifacts,
+      hasPendingApproval: () => this.#approval.pending || this.#responseConstruction?.pending === true, artifacts: this.#artifacts,
       functionToolRun: this.#functionToolRun, functionToolReceipts: this.#functionToolReceipts,
       onThumbnailsChanged: () => this.#artifactPresentation?.refreshThumbnails(),
     });
@@ -490,6 +499,8 @@ class AgenticWorkspaceController implements FrontendViewController {
     this.#artifactPresentation?.dispose();
     this.#artifactPresentation = undefined;
     this.#approval.dispose();
+    this.#responseConstruction?.dispose();
+    this.#responseConstruction = undefined;
     this.#session.dispose();
     this.#requests.abortAll();
     this.#lifecycle.abort();
@@ -522,21 +533,23 @@ class AgenticWorkspaceController implements FrontendViewController {
     this.renderProjection(selected);
     this.#artifactPresentation?.refreshSession();
     this.#approval.syncComputerOperationApproval(selected);
+    this.#responseConstruction?.sync(selected);
     if (this.#turns?.uncertain) {
       this.#session.scheduleSessionPoll(SESSION_ACTIVE_POLL_MS);
       clearNode(elements.resultFacts);
       this.#turns.renderSubmissionReconciliationNotice();
     }
-    elements.sessionStatus.textContent = this.#approval.pending ? "Waiting for approval." : sessionStatusText(selected.summary);
+    const pendingApproval = this.#approval.pending || this.#responseConstruction?.pending === true;
+    elements.sessionStatus.textContent = pendingApproval ? "Waiting for approval." : sessionStatusText(selected.summary);
     elements.sessionStatus.removeAttribute("title");
     elements.sessionStatus.removeAttribute("aria-busy");
-    elements.status.textContent = this.#turns?.uncertain ? "Waiting for confirmation" : this.#approval.pending ? "Waiting for approval" : selected.summary.activeTurnState === null ? "Ready" : "Working";
+    elements.status.textContent = this.#turns?.uncertain ? "Waiting for confirmation" : pendingApproval ? "Waiting for approval" : selected.summary.activeTurnState === null ? "Ready" : "Working";
     this.#neighborhood.refresh(selected);
     this.#spatialSurface.notify();
     this.updateCommandAvailability();
   }
   private notifyApprovalAttention(): void {
-    try { this.bindings.onComputerOperationApprovalAttentionChange?.(this.context.view.id, this.#computerAttention || this.#functionToolAttention); }
+    try { this.bindings.onComputerOperationApprovalAttentionChange?.(this.context.view.id, this.#computerAttention || this.#functionToolAttention || this.#constructionAttention); }
     catch { /* Attention cannot affect approval custody or the exact decision path. */ }
   }
 

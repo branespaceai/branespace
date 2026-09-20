@@ -63,9 +63,14 @@ Branespace is currently a local-first, same-user, trusted-host system:
   Job-specific tool-signing keys derive from the private parent presenter key;
   HTTP returns only public derivation metadata. A command bearer cannot fetch
   that signing key or substitute for argument consent.
-- Explicit response filters for function-tool conversations use a separate,
-  initially approved construction stack. They receive final text after model
-  and Memory processing; generated artifacts keep their own publication rules.
+- Explicit response filters use separately approved construction custody.
+  Function-tool conversations retain their initial review. Ordinary sequential
+  conversations capture the selected stack at acceptance, then require a one-use
+  signed Web review of the prepared Run, turn, operators and destination before
+  source dispatch. Send and saved defaults confer no operator-reveal authority;
+  selected construction suppresses provider activity and raw previews. Filters
+  receive final text after model and Memory processing; generated artifacts keep
+  their own publication rules.
   Only gated text and content-free provenance become canonical conversation
   output. A required filter failure withholds text and preserves Run truth;
   restart or duplicate submission does not replay construction. This is not a

@@ -145,14 +145,6 @@ def create_text_message(
 
     object_store = LocalObjectStore(root=app_home / "objects")
     try:
-        stored_object = object_store.put(content_bytes)
-    except (
-        OSError,
-        ObjectStoreIntegrityError,
-    ):
-        raise ConversationCommandError("message content object could not be stored.") from None
-
-    try:
         with closing(connect_database(database_path(app_home))) as connection:
             transactions = SQLiteUnitOfWork(connection)
             registry = BraneRegistryService(
@@ -162,6 +154,12 @@ def create_text_message(
                 transactions=transactions,
             )
             with transactions.transaction() as scope:
+                try:
+                    stored_object = object_store.put(content_bytes)
+                except OSError, ObjectStoreIntegrityError:
+                    raise ConversationCommandError(
+                        "message content object could not be stored."
+                    ) from None
                 conversation = registry.create_brane_in_current_transaction(
                     scope=scope,
                     brane_type=CORE_CONVERSATION_BRANE_TYPE,

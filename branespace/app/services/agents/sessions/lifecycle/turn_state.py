@@ -347,6 +347,7 @@ def fail_turn(
     reason_code: str,
     reason: str,
     outcome_unknown: bool,
+    agent_run_completed: bool = False,
     agent_run_invocation_id: str | None,
     job_id: str | None,
     run_id: str | None,
@@ -357,6 +358,10 @@ def fail_turn(
     actor_id: str | None,
 ) -> AgentSessionTurnRecord:
     _require_claimed_record(claimed, generation_id=generation_id)
+    # Failure to publish a successful Run is a turn failure, not a Run failure.
+    expected_run_state = (
+        "completed" if agent_run_completed else (None if outcome_unknown else "failed")
+    )
     terminal_event_id, lineage_message_ids = _validated_model_input_lineage(
         submitted_message_id=claimed.submitted_message_id,
         terminal_event_id=model_invocation_terminal_event_id,
@@ -411,7 +416,7 @@ def fail_turn(
                         run_id=run_id,
                         move_id=move_id,
                         agent_run_authority_scope=agent_run_authority_scope,
-                        expected_agent_run_state=(None if outcome_unknown else "failed"),
+                        expected_agent_run_state=expected_run_state,
                         actor_id=current.selection.agent_provider_plugin_id,
                     )
                     return _cancel_current_turn(
@@ -442,7 +447,7 @@ def fail_turn(
                     run_id=run_id,
                     move_id=move_id,
                     agent_run_authority_scope=agent_run_authority_scope,
-                    expected_agent_run_state=(None if outcome_unknown else "failed"),
+                    expected_agent_run_state=expected_run_state,
                     actor_id=current.selection.agent_provider_plugin_id,
                 )
                 if all(value is not None for value in (job_id, run_id, move_id)):

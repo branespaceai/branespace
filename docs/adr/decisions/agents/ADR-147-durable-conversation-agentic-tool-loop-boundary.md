@@ -9,7 +9,14 @@ Accepted
 Amended in place on 2026-09-13: explicit Send may capture local request defaults
 for the existing finite computer allowance and delegation lifetime. The accepted
 turn retains those values; subsequent settings changes cannot alter queued or
-active work. This adds no authority or response-construction path.
+active work. That amendment added no authority or response-construction path.
+
+Amended in place on 2026-09-20 on the owner's instruction: ordinary text-v4 and
+contextual-v5 conversation responses may select ADR-124 construction independently
+of function-tool support. Selection is captured before acceptance; a separate
+one-use signed Web review binds the exact prepared Run, operators and destination
+before source dispatch. Published execution packages and existing consent are
+unchanged. The ADR-123 companion fixes the additive accepted event and host roles.
 
 Amended by ADR-165 on 2026-09-09 for plugin-declared skill resources and the
 optional Run-bound skill-reading context. It adds no effect authority or generic
@@ -105,7 +112,7 @@ blocks in private challenge-affine custody and supplies them to every
 request-schema v2 are unchanged. Managed-standard preset family v4 maps only
 to that current text-v4/contextual-v5 pair.
 
-Amends: ADR-123, ADR-134, ADR-135, ADR-138, ADR-144, ADR-145, ADR-146
+Amends: ADR-123, ADR-125, ADR-134, ADR-135, ADR-138, ADR-144, ADR-145, ADR-146
 
 Builds on ADR-042, ADR-065, ADR-088, ADR-095, ADR-103, ADR-105, ADR-116,
 ADR-121, ADR-122, ADR-132, ADR-136, and ADR-137.
@@ -211,10 +218,22 @@ both values, and preparation and presenter runway use that same snapshot.
 Omitted legacy requests, their digests and accepted events retain their exact
 shape and fixed 16-operation/1800-second behavior. Missing or malformed new
 canonical evidence fails closed; mutable settings never supply a replacement.
-Response construction remains restricted to ADR-159's supported conversation
-profiles: any non-null selected stack, including an empty stack, rejects on this
-ordinary path before content storage or turn acceptance. The ADR-123 companion
-fixes the bounded request/event forms without changing any execution package.
+Response construction is a surrounding host operation, independent of function
+tools. An explicitly selected ordered stack, including an empty stack, is sealed
+in additive accepted-event v3; omission and null retain the existing v1/v2 forms.
+After Run preparation and before source dispatch, a separate one-use signed Web
+review binds the exact Run-plan commitment, turn, destination and ordinary
+conversation construction display. Send authorizes ordinary execution; neither
+Send nor saved settings substitutes for this operator-reveal review.
+
+The source admits only fresh successful sequential output after terminal and
+Memory readback. Selected construction suppresses provider activity and raw
+previews. The mandatory host gate and exact sink alone may publish one canonical
+conversation output with content-free provenance. Failure withholds output while
+preserving Run truth; cancellation, uncertainty or custody loss grants no fallback,
+replay or reconstruction after restart. Basic Inference and private model callbacks
+are unchanged. The ADR-123 companion fixes the bounded request/event and host-role
+forms; ADR-125's public-text operators and all execution packages remain exact.
 
 For a Web-submitted sequential turn, the accepted turn also seals the exact
 non-secret presenter-session selector supplied by the trusted top-level Shell.

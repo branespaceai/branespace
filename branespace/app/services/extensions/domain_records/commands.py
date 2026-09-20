@@ -51,6 +51,7 @@ from branespace.kernel.domain.substrate.branes import (
     RelationParticipant,
     RelationTargetType,
 )
+from branespace.kernel.domain.substrate.objects import ObjectId
 from branespace.kernel.ports.substrate.transactions import (
     TransactionOutcomeUnknownError,
     TransactionScope,
@@ -108,7 +109,7 @@ def create_domain_record(
         frozen,
     )
     content = _content_bytes(activated, frozen)
-    stored = LocalObjectStore(root=app_home / "objects").put(content)
+    content_object_id = ObjectId.from_bytes(content).value
     scope = _scope(
         command_name=DOMAIN_RECORD_CREATE_COMMAND,
         authority_scope=authority_scope,
@@ -119,7 +120,7 @@ def create_domain_record(
         payload={
             "action_id": action_id,
             "declaration_digest": declaration_digest,
-            "content_object_id": stored.object_id.value,
+            "content_object_id": content_object_id,
         },
     )
     connection = connect_existing_database(database_path(app_home))
@@ -142,6 +143,7 @@ def create_domain_record(
                         events=events,
                         projections=projections,
                     )
+                stored = LocalObjectStore(root=app_home / "objects").put(content)
                 stable = branes.create_brane_in_current_transaction(
                     scope=transaction,
                     brane_type=activated.declaration.stable_brane_type,
@@ -262,7 +264,7 @@ def replace_domain_record(
         frozen,
     )
     content = _content_bytes(activated, frozen)
-    stored = LocalObjectStore(root=app_home / "objects").put(content)
+    content_object_id = ObjectId.from_bytes(content).value
     return _mutate_existing(
         kind="replace",
         app_home=app_home,
@@ -276,9 +278,9 @@ def replace_domain_record(
             "declaration_digest": declaration_digest,
             "record_id": record_id,
             "expected_revision": expected_revision,
-            "content_object_id": stored.object_id.value,
+            "content_object_id": content_object_id,
         },
-        content_object_id=stored.object_id.value,
+        content=content,
         projected_text=(label, summary, semantic_text),
         reference_document=frozen,
         reference_targets=reference_targets,
@@ -328,7 +330,7 @@ def tombstone_domain_record(
             "record_id": record_id,
             "expected_revision": expected_revision,
         },
-        content_object_id=None,
+        content=None,
         projected_text=None,
         reference_document=None,
         reference_targets={},
@@ -346,7 +348,7 @@ def _mutate_existing(
     record_id: str,
     expected_revision: int,
     request_payload: Mapping[str, Any],
-    content_object_id: str | None,
+    content: bytes | None,
     projected_text: tuple[str, str, str] | None,
     reference_document: Mapping[str, Any] | None,
     reference_targets: Mapping[str, ActivatedDomainRecordType],
@@ -416,10 +418,13 @@ def _mutate_existing(
                         "domain record projection disappeared during mutation."
                     )
                 if kind == "replace":
-                    if content_object_id is None or projected_text is None:
+                    if content is None or projected_text is None:
                         raise DomainRecordCommandUnavailable(
                             "Domain-record replacement content is unavailable."
                         )
+                    content_object_id = (
+                        LocalObjectStore(root=app_home / "objects").put(content).object_id.value
+                    )
                     version = branes.create_brane_in_current_transaction(
                         scope=transaction,
                         brane_type=activated.declaration.version_brane_type,

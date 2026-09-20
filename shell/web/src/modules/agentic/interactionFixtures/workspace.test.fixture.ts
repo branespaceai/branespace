@@ -14,6 +14,7 @@ import type { FrontendModuleContext, FrontendViewContext, Disposable } from "../
 
 export interface RenderOptions {
   readonly functionTools?: AgenticViewOperations["functionTools"];
+  readonly responseConstruction?: AgenticViewOperations["responseConstruction"];
   readonly runDefaults?: AgenticRunDefaultsSource;
   readonly onOpenFunctionToolProfileDetails?: AgenticModuleBindings["onOpenFunctionToolProfileDetails"];
   readonly onOpenAgenticSettings?: AgenticModuleBindings["onOpenAgenticSettings"];
@@ -35,6 +36,7 @@ export interface RenderOptions {
   readonly getAgentSession?: AgenticViewOperations["getAgentSession"];
   readonly getAgentSessionTurn?: AgenticViewOperations["getAgentSessionTurn"];
   readonly getAgentSessionArtifactContent?: AgenticViewOperations["getAgentSessionArtifactContent"];
+  readonly recoverAgentSessionTurnSubmission?: AgenticViewOperations["recoverAgentSessionTurnSubmission"];
   readonly submitAgentSessionTurn?: AgenticViewOperations["submitAgentSessionTurn"];
   readonly getAgentSessionComputerOperationApproval?: AgenticViewOperations["getAgentSessionComputerOperationApproval"];
   readonly decideAgentSessionComputerOperation?: AgenticViewOperations["decideAgentSessionComputerOperation"];
@@ -208,6 +210,7 @@ export function createWorkspaceFixture() {
       options.submitModelOnlyRun ?? vi.fn(async () => completedSubmission());
     const operations: AgenticViewOperations = {
       functionTools: options.functionTools,
+      responseConstruction: options.responseConstruction,
       importLocalArtifact:
         options.importLocalArtifact ??
         vi.fn(async ({ input }) => completedArtifactImport(input.content)),
@@ -274,6 +277,7 @@ export function createWorkspaceFixture() {
       getAgentSessionTurn: options.getAgentSessionTurn,
       getAgentSessionArtifactContent:
         options.getAgentSessionArtifactContent,
+      recoverAgentSessionTurnSubmission: options.recoverAgentSessionTurnSubmission,
       submitAgentSessionTurn: options.submitAgentSessionTurn ?? vi.fn(async (submission) => {
         const legacy = await submitLegacy({
           intent: {

@@ -89,6 +89,14 @@ _SAFE_AGENT_RUN_FAILURE_REASONS: Mapping[str, str] = {
 
 
 _SAFE_SEQUENTIAL_AGENT_RUN_FAILURE_REASONS: Mapping[str, str] = {
+    "conversation_response_review_unavailable": (
+        "The response-filter review was denied, expired, or became unavailable. "
+        "No Agent Run started. Review the selected filters and send a new turn when ready."
+    ),
+    "conversation_response_withheld": (
+        "The Agent Run completed, but its selected response filters could not release "
+        "the answer. The unfiltered answer was withheld. Inspect the Run before retrying."
+    ),
     "computer_operation_approval_expired": (
         "The approval request expired before this computer operation started, so that "
         "operation did not run. Review the turn activity before deciding whether to "
@@ -102,10 +110,10 @@ _SAFE_SEQUENTIAL_AGENT_RUN_FAILURE_REASONS: Mapping[str, str] = {
         "The sequential Agent Run could not be prepared before dispatch."
     ),
     "memory_active_generation_vector_space_mismatch": (
-        "Memory's active vector generation no longer matches its embedding provider. "
-        "Core stopped before dispatch; no model or tool ran, and stored memories remain "
-        "unchanged. Open System → Settings → Profiles → Memory collections, rebuild the "
-        "collection for this profile, then retry."
+        "Memory's vector generation no longer matches its embedding provider. "
+        "No model or tool ran; stored memories are unchanged. "
+        "Rebuild this profile's collection in System → Settings → Profiles → "
+        "Memory collections, then retry."
     ),
 }
 
@@ -340,9 +348,19 @@ class AgentSessionWorker:
                     model_input_message_ids=projection.model_input_message_ids,
                     agent_run_authority_scope=self._authority_scope,
                 )
+            except AgentSessionOutcomeUnknown:
+                await self._terminalize_model_publication_failure(
+                    claimed,
+                    projection=projection,
+                    outcome_unknown=True,
+                )
+                return
             except AgentSessionConflict, AgentSessionUnavailable:
-                # A commit may already have happened. Startup reconciliation or
-                # the durable projection remains the authority; never redispatch.
+                await self._terminalize_model_publication_failure(
+                    claimed,
+                    projection=projection,
+                    outcome_unknown=False,
+                )
                 return
             core_activity_sink(
                 "status",
@@ -464,65 +482,70 @@ class AgentSessionWorker:
             and result.agent_run_invocation_id is not None
         ):
             try:
-                workspace_artifacts = await asyncio.to_thread(workspace.collect_output_drafts)
-                artifacts = merge_agent_session_output_drafts(
-                    workspace=workspace_artifacts,
-                    generated=result.generated_artifacts,
-                )
-            except AgentSessionOperationWorkspaceError:
-                _LOGGER.exception(
-                    "A successful sequential Agent run produced artifact output "
-                    "that cannot be safely published."
-                )
-                await self._terminalize_sequential_artifact_output_failure(
-                    claimed,
-                    result=result,
+                try:
+                    workspace_artifacts = await asyncio.to_thread(workspace.collect_output_drafts)
+                    artifacts = merge_agent_session_output_drafts(
+                        workspace=workspace_artifacts,
+                        generated=result.generated_artifacts,
+                    )
+                except AgentSessionOperationWorkspaceError:
+                    _LOGGER.exception(
+                        "A successful sequential Agent run produced artifact output "
+                        "that cannot be safely published."
+                    )
+                    await self._terminalize_sequential_artifact_output_failure(
+                        claimed,
+                        result=result,
+                    )
+                    return
+                try:
+                    await asyncio.to_thread(
+                        self._service.complete_sequential_turn,
+                        claimed=claimed,
+                        generation_id=self._generation_id,
+                        response_payload=result.response_payload,
+                        agent_run_invocation_id=result.agent_run_invocation_id,
+                        artifacts=artifacts,
+                        _constructed_output=result.constructed_output,
+                    )
+                except AgentSessionOutcomeUnknown:
+                    _LOGGER.exception(
+                        "A successful sequential Agent run could not be published "
+                        "to its durable conversation turn."
+                    )
+                    # The sequential lifecycle and any external effects may already
+                    # be terminal. Never redispatch or retry a possibly effected Run.
+                    await self._terminalize_sequential_completion_uncertain(
+                        claimed,
+                        result=result,
+                    )
+                    return
+                except AgentSessionConflict:
+                    _LOGGER.exception(
+                        "A successful sequential Agent run was not published "
+                        "to its durable conversation turn."
+                    )
+                    await self._terminalize_sequential_publication_failure(
+                        claimed,
+                    )
+                    return
+                except AgentSessionUnavailable:
+                    _LOGGER.exception(
+                        "A successful sequential Agent run was not published "
+                        "to its durable conversation turn."
+                    )
+                    await self._terminalize_sequential_publication_failure(
+                        claimed,
+                    )
+                    return
+                core_activity_sink(
+                    "status",
+                    {"message": "Core committed the durable sequential Agent run result."},
                 )
                 return
-            try:
-                await asyncio.to_thread(
-                    self._service.complete_sequential_turn,
-                    claimed=claimed,
-                    generation_id=self._generation_id,
-                    response_payload=result.response_payload,
-                    agent_run_invocation_id=result.agent_run_invocation_id,
-                    artifacts=artifacts,
-                )
-            except AgentSessionOutcomeUnknown:
-                _LOGGER.exception(
-                    "A successful sequential Agent run could not be published "
-                    "to its durable conversation turn."
-                )
-                # The sequential lifecycle and any external effects may already
-                # be terminal. Never redispatch or retry a possibly effected Run.
-                await self._terminalize_sequential_completion_uncertain(
-                    claimed,
-                    result=result,
-                )
-                return
-            except AgentSessionConflict:
-                _LOGGER.exception(
-                    "A successful sequential Agent run was not published "
-                    "to its durable conversation turn."
-                )
-                await self._terminalize_sequential_publication_failure(
-                    claimed,
-                )
-                return
-            except AgentSessionUnavailable:
-                _LOGGER.exception(
-                    "A successful sequential Agent run was not published "
-                    "to its durable conversation turn."
-                )
-                await self._terminalize_sequential_publication_failure(
-                    claimed,
-                )
-                return
-            core_activity_sink(
-                "status",
-                {"message": "Core committed the durable sequential Agent run result."},
-            )
-            return
+            finally:
+                if result.constructed_output is not None:
+                    result.constructed_output.discard()
         reason_code = (
             "sequential_agent_run_outcome_unknown" if result.outcome_unknown else result.reason_code
         )
@@ -554,6 +577,39 @@ class AgentSessionWorker:
                 agent_run_authority_scope=self._authority_scope,
             )
         except AgentSessionConflict, AgentSessionUnavailable:
+            return
+
+    async def _terminalize_model_publication_failure(
+        self,
+        claimed: AgentSessionTurnRecord,
+        *,
+        projection: AgentRunCommandProjection,
+        outcome_unknown: bool,
+    ) -> None:
+        reason_code = "turn_completion_uncertain" if outcome_unknown else "turn_publication_failed"
+        reason = "The Agent Run result could not be published to the conversation."
+        try:
+            # fail_turn reads the durable state under its write lock. A completed
+            # turn wins over a lost acknowledgement; the Run is never repeated.
+            await asyncio.to_thread(
+                self._service.fail_turn,
+                claimed=claimed,
+                generation_id=self._generation_id,
+                reason_code=reason_code,
+                reason=reason,
+                outcome_unknown=outcome_unknown,
+                agent_run_completed=True,
+                agent_run_authority_scope=self._authority_scope,
+                **_projection_identities(projection),
+            )
+        except AgentSessionConflict:
+            # Invalid provenance must not prevent closure or fabricate linkage.
+            await self._terminalize_uncertain_failure(
+                claimed,
+                reason_code=reason_code,
+                reason=reason,
+            )
+        except AgentSessionUnavailable:
             return
 
     async def _terminalize_sequential_completion_uncertain(

@@ -680,6 +680,7 @@ class AgentSessionService:
         reason_code: str,
         reason: str,
         outcome_unknown: bool,
+        agent_run_completed: bool = False,
         agent_run_invocation_id: str | None = None,
         job_id: str | None = None,
         run_id: str | None = None,
@@ -697,6 +698,7 @@ class AgentSessionService:
             reason_code=reason_code,
             reason=reason,
             outcome_unknown=outcome_unknown,
+            agent_run_completed=agent_run_completed,
             agent_run_invocation_id=agent_run_invocation_id,
             job_id=job_id,
             run_id=run_id,
@@ -705,6 +707,23 @@ class AgentSessionService:
             model_input_message_ids=model_input_message_ids,
             agent_run_authority_scope=agent_run_authority_scope,
             actor_id=actor_id,
+        )
+
+    def submission_turn_id(
+        self,
+        *,
+        session_id: str,
+        authority_scope: str,
+        agent_provider_id: str,
+        idempotency_key: str,
+    ) -> str | None:
+        self._require_ready()
+        return queries.submission_turn_id(
+            app_home=self._app_home,
+            session_id=session_id,
+            authority_scope=authority_scope,
+            agent_provider_id=agent_provider_id,
+            idempotency_key=idempotency_key,
         )
 
     def reconcile_interrupted_turns(self) -> AgentSessionRecoveryResult:

@@ -3,6 +3,11 @@
 from collections.abc import Mapping
 from dataclasses import dataclass
 
+from branespace.kernel.domain.agents.construction.sequential_response_construction import (
+    AGENT_RUN_SEQUENTIAL_RESPONSE_CONSTRUCTION_SELECTION_SCHEMA_ID,
+    AgentRunSequentialResponseConstructionSelection,
+    AgentRunSequentialResponseConstructionValidationError,
+)
 from branespace.kernel.domain.agents.sessions.session_turns import (
     AGENT_SESSION_SEQUENTIAL_CONTEXTUAL_TOOLS_EXECUTION_PROFILE,
     AGENT_SESSION_SEQUENTIAL_TOOLS_EXECUTION_PROFILE,
@@ -25,6 +30,7 @@ _PROFILES = {
 class SequentialConversationRunLimits:
     computer_allowance: int = 16
     delegation_lifetime_seconds: int = 1800
+    response_operators: tuple[str, ...] | None = None
 
     def __post_init__(self):
         for value, maximum in (
@@ -33,6 +39,20 @@ class SequentialConversationRunLimits:
         ):
             if type(value) is not int or not 1 <= value <= maximum:
                 raise AgentSessionTurnValidationError("Conversation Run limits are invalid.")
+        if self.response_operators is not None:
+            try:
+                selection = AgentRunSequentialResponseConstructionSelection(
+                    {
+                        "schema_id": AGENT_RUN_SEQUENTIAL_RESPONSE_CONSTRUCTION_SELECTION_SCHEMA_ID,
+                        "schema_version": 1,
+                        "operator_provider_ids": self.response_operators,
+                    }
+                )
+            except AgentRunSequentialResponseConstructionValidationError:
+                raise AgentSessionTurnValidationError(
+                    "Conversation response filters are invalid."
+                ) from None
+            object.__setattr__(self, "response_operators", selection.operator_provider_ids)
 
     def payload(self):
         return {
@@ -41,21 +61,22 @@ class SequentialConversationRunLimits:
         }
 
     def request_defaults(self):
-        return {**self.payload(), "response_operators": None}
+        return {
+            **self.payload(),
+            "response_operators": (
+                None if self.response_operators is None else list(self.response_operators)
+            ),
+        }
 
 
 def captured_run_limits(value: object) -> SequentialConversationRunLimits:
-    """Validate an explicitly supplied request, rejecting unsupported construction."""
+    """Capture an explicit request without resolving routes or granting authority."""
     if not isinstance(value, Mapping) or set(value) != _LIMIT_FIELDS | {"response_operators"}:
         raise AgentSessionTurnValidationError("Conversation Run defaults are invalid.")
-    if value["response_operators"] is not None:
-        raise AgentSessionTurnValidationError(
-            "Response filters are unavailable for this Agent Profile. "
-            "Disable response filters before sending."
-        )
     return SequentialConversationRunLimits(
         computer_allowance=value["computer_allowance"],
         delegation_lifetime_seconds=value["delegation_lifetime_seconds"],
+        response_operators=value["response_operators"],
     )
 
 
@@ -68,6 +89,8 @@ def accepted_turn_event_payload(value, *, run_limits=None):
         ):
             raise AgentSessionTurnValidationError("Captured Run limits require an Agent turn.")
         payload.update(schema_version=2, run_limits=run_limits.payload())
+        if run_limits.response_operators is not None:
+            payload.update(schema_version=3, response_operators=list(run_limits.response_operators))
         validate_payload(payload)
     return payload
 
@@ -126,11 +149,17 @@ def run_limits_from_accepted_event(
     version = payload.get("schema_version")
     if type(version) is not int:
         raise AgentSessionTurnValidationError("Accepted conversation event version is invalid.")
-    if version == 1 and "run_limits" not in payload:
+    fields = set(expected) | {"schema_version"}
+    if version == 1 and set(payload) == fields:
         return SequentialConversationRunLimits()
-    if version != 2 or set(payload) != set(expected) | {"schema_version", "run_limits"}:
+    if version not in (2, 3) or set(payload) != fields | {"run_limits"} | (
+        {"response_operators"} if version == 3 else set()
+    ):
         raise AgentSessionTurnValidationError("Accepted conversation Run limits are invalid.")
     limits = payload["run_limits"]
     if not isinstance(limits, Mapping) or set(limits) != _LIMIT_FIELDS:
         raise AgentSessionTurnValidationError("Accepted conversation Run limits are invalid.")
-    return SequentialConversationRunLimits(**limits)
+    operators = payload.get("response_operators")
+    if version == 3 and operators is None:
+        raise AgentSessionTurnValidationError("Accepted conversation response filters are invalid.")
+    return SequentialConversationRunLimits(**limits, response_operators=operators)

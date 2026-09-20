@@ -391,10 +391,11 @@ export async function submitAgentSessionTurn(
   client: TrustedRouteClient,
   presenterSessionId: string | undefined,
   options: AgentSessionTurnSubmitOptions,
+  idempotencyKey: string = crypto.randomUUID(),
 ): Promise<AgentSessionTurnSubmissionOutcome> {
   const request = validateAgentSessionTurnRequest(options);
   const headers: Record<string, string> = {
-    "Idempotency-Key": crypto.randomUUID(),
+    "Idempotency-Key": idempotencyKey,
   };
   if (presenterSessionId !== undefined) {
     headers["Branespace-Presenter-Session-Id"] = requireIdentity(
@@ -427,6 +428,24 @@ export async function submitAgentSessionTurn(
     }
     throw error;
   }
+}
+
+export async function recoverAgentSessionTurnSubmission(
+  client: TrustedRouteClient,
+  options: { sessionId: string; agentProviderId: string; idempotencyKey: string; signal?: AbortSignal },
+): Promise<AgentSessionTurnSubmissionOutcome | null> {
+  const sessionId = requireIdentity(options.sessionId, "Agent session identity");
+  const provider = requireIdentity(options.agentProviderId, "Agent provider identity");
+  const query = new URLSearchParams({ agent_provider_id: provider });
+  const record = requireExactRecord(await client.get(
+    `/api/v1/agent-sessions/${encodeURIComponent(sessionId)}/turn-submission?${query}`,
+    { signal: options.signal, headers: { "Idempotency-Key": options.idempotencyKey }, maxResponseBytes: 1_024 },
+  ), ["turn_id"]);
+  if (record.turn_id === null) return null;
+  const turnId = requireIdentity(record.turn_id, "Accepted turn identity");
+  const turn = await getAgentSessionTurn(client, { sessionId, turnId, signal: options.signal });
+  if (turn.selection.agentProviderId !== provider) throw new TypeError("Accepted turn provider differs from its receipt.");
+  return { turn, duplicate: true };
 }
 
 function validateAgentSessionTurnRequest(options: AgentSessionTurnSubmitOptions) {
@@ -510,8 +529,12 @@ function buildOrdinaryRunDefaults(value: AgenticRunDefaults) {
     typeof lifetime !== "number" || !Number.isSafeInteger(lifetime) || lifetime < 1 || lifetime > 3600) {
     throw new TypeError("Agent run limits are invalid.");
   }
-  if (fields.responseOperators !== null) throw new TypeError("Response filters are not supported for this Agent profile.");
-  return { computer_allowance: computer, delegation_lifetime_seconds: lifetime, response_operators: null };
+  const providers = fields.responseOperators;
+  if (providers !== null && (!Array.isArray(providers) || providers.length > 32 ||
+    providers.some((id) => typeof id !== "string" || !/^[A-Za-z0-9_.:-]{1,255}$/.test(id)))) {
+    throw new TypeError("Response filters are invalid.");
+  }
+  return { computer_allowance: computer, delegation_lifetime_seconds: lifetime, response_operators: providers === null ? null : [...providers] };
 }
 
 export function buildAgentSessionAttachmentRequest(

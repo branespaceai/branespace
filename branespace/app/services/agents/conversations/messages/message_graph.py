@@ -73,13 +73,12 @@ def record_text_blocks_message_for_conversation(
     text_blocks: Sequence[str],
     actor_id: str | None,
 ) -> MessageGraphRecord:
-    stored_object = store_text_blocks_content(app_home, text_blocks)
-
     try:
         with closing(connect_database(database_path(app_home))) as connection:
             transactions = SQLiteUnitOfWork(connection)
             registry = _brane_registry(connection, transactions=transactions)
             with transactions.transaction() as scope:
+                stored_object = store_text_blocks_content(app_home, text_blocks)
                 record = _record_message_graph_in_current_transaction(
                     registry=registry,
                     scope=scope,
@@ -103,13 +102,12 @@ def record_text_blocks_message_with_model_invocation_relation_for_conversation(
     relation_type: str,
     actor_id: str | None,
 ) -> tuple[MessageGraphRecord, str]:
-    stored_object = store_text_blocks_content(app_home, text_blocks)
-
     try:
         with closing(connect_database(database_path(app_home))) as connection:
             transactions = SQLiteUnitOfWork(connection)
             registry = _brane_registry(connection, transactions=transactions)
             with transactions.transaction() as scope:
+                stored_object = store_text_blocks_content(app_home, text_blocks)
                 record = _record_message_graph_in_current_transaction(
                     registry=registry,
                     scope=scope,
@@ -150,13 +148,12 @@ def record_text_blocks_message_with_capability_invocation_relation_for_conversat
     relation_type: str,
     actor_id: str | None,
 ) -> tuple[MessageGraphRecord, str]:
-    stored_object = store_text_blocks_content(app_home, text_blocks)
-
     try:
         with closing(connect_database(database_path(app_home))) as connection:
             transactions = SQLiteUnitOfWork(connection)
             registry = _brane_registry(connection, transactions=transactions)
             with transactions.transaction() as scope:
+                stored_object = store_text_blocks_content(app_home, text_blocks)
                 record = _record_message_graph_in_current_transaction(
                     registry=registry,
                     scope=scope,
@@ -188,6 +185,8 @@ def record_text_blocks_message_with_capability_invocation_relation_for_conversat
 
 
 def store_text_blocks_content(app_home: Path, text_blocks: Sequence[str]) -> StoredObject:
+    """Publish content under the caller's graph write transaction to fence deletion."""
+
     try:
         content_bytes = message_content_bytes_from_text_blocks(tuple(text_blocks))
     except MessageContentValidationError:

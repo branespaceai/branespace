@@ -10,7 +10,7 @@ from tests.support.architecture.paths import (
 
 
 class ArchitectureBoundaryTests(unittest.TestCase):
-    def test_repository_plugin_catalog_contains_only_core_contract_stewards(self) -> None:
+    def test_repository_plugin_catalog_contains_only_core_stewards_and_catalog_caller(self) -> None:
         plugin_root = PROJECT_ROOT / "plugins"
         expected_directories = {
             "core.agent_runtime",
@@ -22,16 +22,28 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             "core.memory",
             "core.models",
             "core.relevance",
+            "core.remote_tool_catalog_caller",
             "core.settings",
             "core.spatial_semantics",
             "core.tools",
         }
 
-        self.assertEqual(
-            {path.name for path in plugin_root.iterdir() if path.is_dir()},
-            expected_directories,
-        )
-        self.assertEqual(tuple(plugin_root.rglob("*.py")), ())
+        # ADR-159 admits only this exact source-only production catalog caller.
+        # Manifest membership ignores empty checkout leftovers and still rejects
+        # executable plugins, including sources nested under ADR-007 groups.
+        with self.subTest(boundary="source_membership"):
+            self.assertEqual(
+                {
+                    str(path.parent.relative_to(plugin_root))
+                    for path in plugin_root.rglob("plugin.json")
+                },
+                expected_directories,
+            )
+        with self.subTest(boundary="no_runtime_source"):
+            self.assertEqual(
+                sorted(str(path.relative_to(plugin_root)) for path in plugin_root.rglob("*.py")),
+                [],
+            )
 
     def test_active_capability_registry_does_not_accept_plugin_manifests(self) -> None:
         registry_path = PACKAGE_ROOT / "kernel" / "services" / "capabilities" / "registry.py"
@@ -145,10 +157,10 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         self.assertEqual(plugin_files, ["plugin.json"])
         self.assertEqual(manifest["id"], "ai.branespace.core.models")
         self.assertEqual(manifest["entrypoints"], {})
-        self.assertEqual(manifest["version"], "0.1.4")
+        self.assertEqual(manifest["version"], "0.1.5")
         self.assertEqual(manifest["capabilities"]["provides"], [])
         self.assertEqual(manifest["capabilities"]["requires"], [])
-        self.assertEqual(len(manifest["capabilities"]["contracts"]), 4)
+        self.assertEqual(len(manifest["capabilities"]["contracts"]), 8)
         contracts = {
             contract["contract_id"]: contract for contract in manifest["capabilities"]["contracts"]
         }
@@ -159,6 +171,10 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 "model.infer.contextual.v1",
                 "model.embed.v1",
                 "model.embed.multimodal.v1",
+                "model.infer.tools.v1",
+                "model.infer.contextual_tools.v1",
+                "model.infer.structured.v1",
+                "model.infer.contextual_tools.v2",
             },
         )
         model_contract = contracts["model.infer.v1"]
@@ -218,6 +234,38 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             multimodal_contract["response_schema"]["schema_id"],
             "model.embed.response.multimodal.v1",
         )
+        for contract_id, semantics_id, request_id, response_id in (
+            (
+                "model.infer.tools.v1",
+                "model.infer.semantics.tools.v1",
+                "model.infer.request.tools.v1",
+                "model.infer.response.tools.v1",
+            ),
+            (
+                "model.infer.contextual_tools.v1",
+                "model.infer.semantics.contextual_tools.v1",
+                "model.infer.request.contextual_tools.v1",
+                "model.infer.response.tools.v1",
+            ),
+            (
+                "model.infer.structured.v1",
+                "model.infer.semantics.structured.v1",
+                "model.infer.request.structured.v1",
+                "model.infer.response.structured.v1",
+            ),
+            (
+                "model.infer.contextual_tools.v2",
+                "model.infer.semantics.contextual_tools.v2",
+                "model.infer.request.contextual_tools.v2",
+                "model.infer.response.tools.v1",
+            ),
+        ):
+            with self.subTest(contract_id=contract_id):
+                contract = contracts[contract_id]
+                self.assertEqual(contract["capability_name"], "model.infer")
+                self.assertEqual(contract["semantic_profile"]["profile_id"], semantics_id)
+                self.assertEqual(contract["request_schema"]["schema_id"], request_id)
+                self.assertEqual(contract["response_schema"]["schema_id"], response_id)
         self.assertEqual(manifest["brane_types"], [])
         self.assertEqual(
             manifest["relation_types"],
@@ -339,6 +387,8 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 "name",
                 "projections",
                 "relation_types",
+                "relevance_routes",
+                "semantic_facets",
                 "settings_schema",
                 "streams",
                 "type",
@@ -388,6 +438,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 "kernel.conversation.session.deleted",
                 "kernel.conversation.turn.accepted",
                 "kernel.conversation.turn.dispatch_started",
+                "kernel.conversation.turn.agent_run_bound",
                 "kernel.conversation.turn.cancellation_requested",
                 "kernel.conversation.turn.cancelled",
                 "kernel.conversation.turn.context_selected",
@@ -408,6 +459,25 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         self.assertEqual(manifest["streams"], [])
         self.assertEqual(manifest["migrations"], [])
         self.assertEqual(manifest["settings_schema"], {})
+        self.assertEqual(
+            manifest["semantic_facets"],
+            [
+                {
+                    "facet_id": "message.text",
+                    "stable_brane_type": "core.message",
+                    "version_brane_type": "core.message",
+                    "has_version_relation_type": None,
+                    "material_kind": "text",
+                    "material_selector": "/text",
+                    "representation_recipe_id": "message.text.v1",
+                    "presentable_source_relation_type": "core.conversation.has_message",
+                },
+            ],
+        )
+        self.assertEqual(
+            manifest["relevance_routes"],
+            [{"authority_mode_id": "local", "kind": "host_local_projection"}],
+        )
 
     def test_core_context_assembly_manifest_remains_inert_stewardship_data(
         self,
