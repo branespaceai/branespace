@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import unittest
 
@@ -7,9 +8,29 @@ from tests.support.architecture.paths import (
     PACKAGE_ROOT,
     PROJECT_ROOT,
 )
+from tests.support.plugins.catalog import conformance_plugin_directory
 
 
 class ArchitectureBoundaryTests(unittest.TestCase):
+    def test_connection_plugin_snapshots_are_exact_test_only_external_sources(self) -> None:
+        for name in ("core.connections", "integration.mcp", "provider.mcp"):
+            with self.subTest(plugin=name):
+                root = conformance_plugin_directory(name)
+                origin = json.loads((root / "SOURCE.json").read_text())
+                manifest = json.loads((root / "plugin.json").read_text())
+                self.assertEqual(origin["repository"], name)
+                self.assertRegex(origin["commit"], r"^[0-9a-f]{40}$")
+                self.assertRegex(origin["core_extraction_commit"], r"^[0-9a-f]{40}$")
+                self.assertEqual(manifest["id"], "ai.branespace." + name)
+                expected = {"plugin.json", *manifest["runtime_artifacts"]}
+                self.assertEqual({item["path"] for item in origin["files"]}, expected)
+                self.assertEqual({path.name for path in root.iterdir()}, expected | {"SOURCE.json"})
+                for item in origin["files"]:
+                    self.assertEqual(
+                        hashlib.sha256((root / item["path"]).read_bytes()).hexdigest(),
+                        item["sha256"],
+                    )
+
     def test_repository_plugin_catalog_contains_only_core_stewards_and_catalog_caller(self) -> None:
         plugin_root = PROJECT_ROOT / "plugins"
         expected_directories = {

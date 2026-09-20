@@ -50,6 +50,13 @@ export BRANESPACE_WEB="$BRANESPACE_WORKSPACE/branespace_web"
 export BRANESPACE_DEV_HOME=/tmp/branespace-dev
 ```
 
+The OAuth and MCP implementations are independent checkouts under
+`$BRANESPACE_PLUGINS/core.connections`, `$BRANESPACE_PLUGINS/integration.mcp`,
+and `$BRANESPACE_PLUGINS/provider.mcp`. Their canonical plugin IDs and runtime
+artifacts are unchanged. Core's `plugins` catalog contains only inert contract
+stewards and the source-only remote-tool catalog caller; test snapshots under
+`tests/fixtures` are not development source roots.
+
 Prepare Core and the Web Shell once:
 
 ```sh
@@ -77,6 +84,25 @@ process using the home and rerun `branespace init` for that home before
 restarting. `serve` never migrates a live or unrecognized database: it fails
 closed and prints the exact stopped-node upgrade command only when the existing
 ledger is a recognized prefix missing packaged tail migrations.
+
+### Existing OAuth or MCP installations after source extraction
+
+With Core stopped, replace each plugin previously installed from Core's old
+`plugins/core.connections` or `plugins/mcp` paths through the normal lifecycle.
+For each plugin you intend to keep enabled, substitute its canonical ID:
+`ai.branespace.core.connections`, `ai.branespace.integration.mcp`, or
+`ai.branespace.provider.mcp`.
+
+```sh
+branespace plugins install PLUGIN_ID --home "$BRANESPACE_DEV_HOME" --plugin-source-root "$BRANESPACE_CORE/plugins" --plugin-source-root "$BRANESPACE_PLUGINS"
+branespace plugins enable PLUGIN_ID --home "$BRANESPACE_DEV_HOME"
+branespace plugins activate PLUGIN_ID --home "$BRANESPACE_DEV_HOME" --plugin-source-root "$BRANESPACE_CORE/plugins" --plugin-source-root "$BRANESPACE_PLUGINS"
+```
+
+Restart with both explicit roots as below. Existing connection records remain
+in the same home. Source-path replacement changes the installed release identity;
+complete any fresh selection or permission review requested by Core. Restarting
+alone cannot rebind a saved manifest path or grant authority.
 
 ### 2. Terminal 1 — start the local Registry
 

@@ -58,7 +58,7 @@ from branespace.plugin_api.contracts.connection_authorization_oauth_v1._protocol
 )
 from tests.support.connections.fixtures import last_event_sequence
 from tests.support.extensions.contract_sidecars import install_and_activate
-from tools.repository.repository_paths import REPOSITORY_ROOT
+from tests.support.plugins.catalog import conformance_plugin_directory
 
 
 class OAuthSourceSetupTests(unittest.TestCase):
@@ -72,8 +72,7 @@ class OAuthSourceSetupTests(unittest.TestCase):
         initialize_database(cls.home)
         for name in ("core.connections", "integration.mcp"):
             source = cls.roots[0] / name
-            catalog = "plugins/mcp" if name in {"provider.mcp", "integration.mcp"} else "plugins"
-            shutil.copytree(REPOSITORY_ROOT / catalog / name, source)
+            shutil.copytree(conformance_plugin_directory(name), source)
             path = source / "plugin.json"
             manifest = PluginManifest.from_mapping(json.loads(path.read_text()))
             staged = stage_plugin_runtime_artifacts(

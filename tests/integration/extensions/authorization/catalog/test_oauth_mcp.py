@@ -40,6 +40,7 @@ from tests.support.extensions.mcp_gateway import (
     save_client_selection,
     tool,
 )
+from tests.support.plugins.catalog import conformance_plugin_directory
 from tools.repository.repository_paths import REPOSITORY_ROOT
 
 
@@ -49,8 +50,12 @@ class OAuthMcpCatalogTests(unittest.TestCase):
         source_fixture.OAuthDiscoverySourceTests.setUpClass.__func__(cls)
         for name in ("core.tools", "provider.mcp", "core.remote_tool_catalog_caller"):
             source = cls.roots[0] / name
-            catalog = "plugins/mcp" if name in {"provider.mcp", "integration.mcp"} else "plugins"
-            shutil.copytree(REPOSITORY_ROOT / catalog / name, source)
+            original = (
+                conformance_plugin_directory(name)
+                if name in {"provider.mcp", "integration.mcp"}
+                else REPOSITORY_ROOT / "plugins" / name
+            )
+            shutil.copytree(original, source)
             if name == "core.tools":
                 continue
             path = source / "plugin.json"

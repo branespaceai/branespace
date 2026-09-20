@@ -23,6 +23,7 @@ from branespace.plugin_api.contracts.agent_tools_v1 import (
 )
 from tests.contract.tools.remote.test_mcp_contracts import request
 from tests.support.extensions.contract_sidecars import install_and_activate
+from tests.support.plugins.catalog import conformance_plugin_directory
 from tools.repository.repository_paths import REPOSITORY_ROOT
 
 PLUGIN = "ai.branespace.provider.mcp"
@@ -136,8 +137,12 @@ def stage_gateway(root, *, include_sources=False, include_catalog_caller=False):
         *(("core.remote_tool_catalog_caller",) if include_catalog_caller else ()),
     ):
         source = plugins / name
-        catalog = "plugins/mcp" if name in {"provider.mcp", "integration.mcp"} else "plugins"
-        shutil.copytree(REPOSITORY_ROOT / catalog / name, source, dirs_exist_ok=True)
+        original = (
+            conformance_plugin_directory(name)
+            if name in {"provider.mcp", "integration.mcp"}
+            else REPOSITORY_ROOT / "plugins" / name
+        )
+        shutil.copytree(original, source, dirs_exist_ok=True)
         if name == "core.tools":
             continue
         path = source / "plugin.json"

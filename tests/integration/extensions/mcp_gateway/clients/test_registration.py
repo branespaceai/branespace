@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import shutil
 import tempfile
 import unittest
 from dataclasses import replace
@@ -37,7 +38,7 @@ from branespace.kernel.services.extensions.plugins.connection_type_catalog impor
     connection_type_digest,
 )
 from tests.support.extensions.mcp_gateway import DIGEST, PLUGIN, load_gateway
-from tools.repository.repository_paths import REPOSITORY_ROOT
+from tests.support.plugins.catalog import conformance_plugin_directory
 
 OWNER = "ai.branespace.integration.mcp"
 
@@ -64,7 +65,7 @@ class RemoteRegistrationTests(unittest.TestCase):
     def fixture(self, plugin=PLUGIN):
         contribution = self.contributions[plugin]
         directory = "provider.mcp" if plugin == PLUGIN else "integration.mcp"
-        path = REPOSITORY_ROOT / "plugins/mcp" / directory / "plugin.json"
+        path = conformance_plugin_directory(directory) / "plugin.json"
         manifest = PluginManifest.from_mapping(json.loads(path.read_text()))
         activated = ActivatedPluginManifest(
             plugin,
@@ -114,7 +115,9 @@ class RemoteRegistrationTests(unittest.TestCase):
 
     def source_fixture(self, change, *, authentication="none"):
         activated, inputs = self.fixture(OWNER)
-        raw = json.loads((REPOSITORY_ROOT / "plugins/mcp/integration.mcp/plugin.json").read_text())
+        raw = json.loads(
+            (conformance_plugin_directory("integration.mcp") / "plugin.json").read_text()
+        )
         facet = next(
             item
             for item in self.contributions[OWNER].remote_sources
@@ -250,6 +253,72 @@ class RemoteRegistrationTests(unittest.TestCase):
             self.assertEqual(
                 {item.plugin_id for item in restored.function_tool_contributions}, {OWNER, PLUGIN}
             )
+            self.assertEqual(get_connection(home=home, connection_id=created.connection_id), before)
+
+    def test_external_repository_replacement_preserves_runtime_bytes_and_oauth_connections(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary).resolve()
+            load_gateway(root, include_sources=True)
+            home, catalog = root / "home", root / "plugins"
+            shutil.copytree(
+                conformance_plugin_directory("core.connections"), catalog / "core.connections"
+            )
+            arguments = {
+                "home": home,
+                "plugin_id": "ai.branespace.core.connections",
+                "plugin_source_roots": (catalog,),
+                "command_origin": LOCAL_CLI_COMMAND_ORIGIN,
+            }
+            install_plugin(**arguments)
+            enable_plugin(**arguments)
+            activated = activate_plugin(**arguments)
+            self.assertTrue(activated.activated, activated)
+            initial = load_plugin_runtime_providers(home=home, plugin_source_roots=(catalog,))
+            revisions = {
+                item.plugin_id: item.runtime_artifact_revision
+                for item in initial.activated_manifest_digests
+            }
+            created = create_connection(
+                home=home,
+                plugin_source_roots=(catalog,),
+                connection_type_id=OWNER + ".oauth",
+                display_name="Relocated OAuth connection",
+                settings={"endpoint": "https://mcp.example/endpoint"},
+                secret_refs={},
+                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+            )
+            before = get_connection(home=home, connection_id=created.connection_id)
+            external = root / "independent-plugin-repositories"
+            external.mkdir()
+            names = ("core.connections", "integration.mcp", "provider.mcp")
+            for name in names:
+                (catalog / name).rename(external / name)
+            roots = (catalog, external)
+            unavailable = load_plugin_runtime_providers(home=home, plugin_source_roots=roots)
+            self.assertEqual(unavailable.provider_handlers, ())
+            self.assertEqual(unavailable.authorization_profiles, ())
+            self.assertEqual(unavailable.authorization_metadata_adapters, ())
+
+            for name in names:
+                arguments.update(plugin_id="ai.branespace." + name, plugin_source_roots=roots)
+                installed = install_plugin(**arguments)
+                self.assertTrue(installed.release_replaced)
+                self.assertFalse(installed.enabled)
+                enable_plugin(**arguments)
+                activated = activate_plugin(**arguments)
+                self.assertTrue(activated.activated, activated)
+                self.assertEqual(
+                    activated.runtime_artifact_revision, revisions[arguments["plugin_id"]]
+                )
+
+            restored = load_plugin_runtime_providers(home=home, plugin_source_roots=roots)
+            self.assertEqual(
+                {item.provider_id for item in restored.provider_handlers},
+                {item.provider_id for item in initial.provider_handlers},
+            )
+            self.assertEqual(len(restored.provider_handlers), 7)
+            self.assertEqual(len(restored.authorization_profiles), 1)
+            self.assertEqual(len(restored.authorization_metadata_adapters), 1)
             self.assertEqual(get_connection(home=home, connection_id=created.connection_id), before)
 
     def test_missing_duplicated_wrong_owner_handler_or_sidecar_rejects_entire_client(self):

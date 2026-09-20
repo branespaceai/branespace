@@ -17,4 +17,6 @@ PLUGIN_SOURCE_ROOTS = (
 
 
 def conformance_plugin_directory(directory_name: str) -> Path:
+    if directory_name in {"core.connections", "integration.mcp", "provider.mcp"}:
+        return CONFORMANCE_PLUGIN_SOURCE_ROOT / "connections" / directory_name
     return CONFORMANCE_PLUGIN_SOURCE_ROOT / directory_name

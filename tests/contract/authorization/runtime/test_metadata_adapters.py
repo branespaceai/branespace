@@ -24,7 +24,7 @@ from branespace.plugin_api.contracts.connection_authorization_oauth_v1._protocol
     value_digest,
 )
 from tests.contract.authorization.protocol.test_oauth_contracts import frozen
-from tools.repository.repository_paths import REPOSITORY_ROOT
+from tests.support.plugins.catalog import conformance_plugin_directory
 
 PLUGIN = "ai.branespace.integration.mcp"
 
@@ -124,7 +124,7 @@ class MetadataAdapterContractTests(unittest.TestCase):
             api.oauth_metadata_runtime_contribution_digest(value)
 
     def activation(self, manifest=None):
-        path = REPOSITORY_ROOT / "plugins/mcp/integration.mcp/plugin.json"
+        path = conformance_plugin_directory("integration.mcp") / "plugin.json"
         manifest = (
             PluginManifest.from_mapping(json.loads(path.read_text()))
             if manifest is None
@@ -209,7 +209,9 @@ class MetadataAdapterContractTests(unittest.TestCase):
         ):
             with self.subTest(fields=tuple(changes)), self.assertRaises(ValueError):
                 self.materialize(context, replace(activated, **changes))
-        data = json.loads((REPOSITORY_ROOT / "plugins/mcp/integration.mcp/plugin.json").read_text())
+        data = json.loads(
+            (conformance_plugin_directory("integration.mcp") / "plugin.json").read_text()
+        )
         data["connection_types"][0]["settings_schema"]["properties"]["endpoint"]["maxLength"] = 2047
         with self.assertRaises(ValueError):
             self.materialize(context, self.activation(PluginManifest.from_mapping(data)))

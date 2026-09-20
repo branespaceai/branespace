@@ -1,0 +1,17 @@
+{
+  "purpose": "Frozen external plugin snapshot for Core interoperability tests only; edit the source repository.",
+  "repository": "core.connections",
+  "commit": "ba94fb3201cca796d8d85911d6e174c8be9eb05d",
+  "core_extraction_commit": "8c4586ca5e084da16f2182a800fc808b9d5615d6",
+  "core_source_directory": "plugins/core.connections",
+  "files": [
+    {
+      "path": "plugin.json",
+      "sha256": "f4b81ad90cbdb2b4d036fc78bb0c1c5f67522c69049a8ef8b323311a1623c89f"
+    },
+    {
+      "path": "branespace_oauth_connections.py",
+      "sha256": "a66358cd3d1bf7f20bc1cbb283675997c6f0737e66b9f98fc253dc7993e9caa8"
+    }
+  ]
+}

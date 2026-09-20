@@ -56,9 +56,9 @@ from tests.contract.authorization.protocol.test_oauth_metadata import (
 )
 from tests.support.extensions.contract_sidecars import install_and_activate
 from tests.support.extensions.mcp_gateway import public_dns
+from tests.support.plugins.catalog import conformance_plugin_directory
 from tests.unit.connections.test_oauth_metadata_http import FakeTlsSocket
 from tests.unit.connections.test_oauth_metadata_http import response as http_response
-from tools.repository.repository_paths import REPOSITORY_ROOT
 
 
 class OAuthMetadataProviderTests(unittest.TestCase):
@@ -72,8 +72,7 @@ class OAuthMetadataProviderTests(unittest.TestCase):
         plugins = root / "plugins"
         for name in ("core.connections", "integration.mcp"):
             source = plugins / name
-            catalog = "plugins/mcp" if name in {"provider.mcp", "integration.mcp"} else "plugins"
-            shutil.copytree(REPOSITORY_ROOT / catalog / name, source)
+            shutil.copytree(conformance_plugin_directory(name), source)
             manifest_path = source / "plugin.json"
             manifest = PluginManifest.from_mapping(json.loads(manifest_path.read_text()))
             revision = stage_plugin_runtime_artifacts(

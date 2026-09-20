@@ -86,7 +86,8 @@ can:
   contract; and
 - create, independently verify, and restore stopped-node snapshots.
 
-The top-level `plugins/` catalog contains only inert Core contract stewards.
+The top-level `plugins/` catalog contains inert Core contract stewards and the
+source-only remote-tool catalog caller admitted by ADR-159.
 Concrete first-party providers live in independently versioned repositories;
 conformance-only providers live under `tests/fixtures/plugin_catalog`. A
 manifest in any source catalog is not proof that a provider is installed,

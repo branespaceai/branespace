@@ -16,6 +16,7 @@ from branespace.plugin_api.contracts.connection_authorization_oauth_v1._protocol
     bounded_value,
     parse_protocol_json,
 )
+from tests.support.plugins.catalog import conformance_plugin_directory
 from tools.repository.repository_paths import REPOSITORY_ROOT
 
 
@@ -110,7 +111,7 @@ class OAuthContractTests(unittest.TestCase):
             PUBLIC_REGISTRATION_POLICY_DIGEST, expected["registration_network_policy_digest"]
         )
         manifest = json.loads(
-            (REPOSITORY_ROOT / "plugins/core.connections/plugin.json").read_text()
+            (conformance_plugin_directory("core.connections") / "plugin.json").read_text()
         )
         self.assertIn(expected["package"], manifest["capabilities"]["contracts"])
         self.assertIn("connection.authorization.oauth.client_setup.v1", manifest["brane_types"])

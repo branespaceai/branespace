@@ -22,12 +22,12 @@ from branespace.plugin_api.contracts.connection_authorization_oauth_v1 import (
     OAUTH_STEWARD_PLUGIN_ID,
     STANDARD_OAUTH_AUTHORIZATION_PROFILE,
 )
-from tools.repository.repository_paths import REPOSITORY_ROOT
+from tests.support.plugins.catalog import conformance_plugin_directory
 
 
 class AuthorizationProfilePublicationTests(unittest.TestCase):
     def setUp(self):
-        self.path = REPOSITORY_ROOT / "plugins/core.connections/plugin.json"
+        self.path = conformance_plugin_directory("core.connections") / "plugin.json"
         self.manifest = PluginManifest.from_mapping(json.loads(self.path.read_text()))
         self.activated = self.activation(self.manifest)
         self.context = RuntimeRegistrationContext(plugin_id=self.manifest.id)

@@ -1,0 +1,25 @@
+{
+  "purpose": "Frozen external plugin snapshot for Core interoperability tests only; edit the source repository.",
+  "repository": "provider.mcp",
+  "commit": "cce5f40c8898ef3e4df947058fa99cfdef938dda",
+  "core_extraction_commit": "8c4586ca5e084da16f2182a800fc808b9d5615d6",
+  "core_source_directory": "plugins/mcp/provider.mcp",
+  "files": [
+    {
+      "path": "plugin.json",
+      "sha256": "58302eaf2f6349d45e60e3351970d607db54ec1542e1e0c7c20eb891b1c5a193"
+    },
+    {
+      "path": "branespace_mcp_gateway.py",
+      "sha256": "f481518bfeca35e6b00414af368a54c1e05e4f6bc14e048c22c5096761182003"
+    },
+    {
+      "path": "branespace_mcp_http.py",
+      "sha256": "73511c3ec826f4798ba2f89215027b103a770d882571f1be6d83349bc98fbe47"
+    },
+    {
+      "path": "branespace_mcp_wire.py",
+      "sha256": "43aae463c98fa4ee7fb3acab05e765089ed77368706bc7b500a40e346bcdb3c8"
+    }
+  ]
+}

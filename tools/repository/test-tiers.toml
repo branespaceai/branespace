@@ -1,6 +1,6 @@
 schema_version = 2
-test_count = 10060
-test_id_sha256 = "9eacab5e15d78bd45f2519176ecfaa29b08b9c3004d2cdef40bbfde8d9488d1d"
+test_count = 10036
+test_id_sha256 = "adcfc980c871741b0ab452b5f607ad6418d04b3d9d2b394cc8fd77f70556ee79"
 live_test_id = "tests.integration.models.providers.test_ollama_embedding_provider_runtime.OllamaEmbeddingLiveSmokeTests.test_qwen3_embedding_0_6b"
 
 [lanes.unit]
@@ -12,24 +12,24 @@ test_count = 922
 test_id_sha256 = "2f5cbfd39f2dc2fd12d8841a85d5808374359021be50b156de0984e82545f5e7"
 
 [lanes.architecture]
-test_count = 497
-test_id_sha256 = "06aefa92d5ae0e66c63d012bfd646c6e387d82246429184174a4c55068e1f82f"
+test_count = 498
+test_id_sha256 = "1a875dbffcdd47301b829d0034d194485a3cdac8beb0690159757b06860b6277"
 
 [lanes.fast]
-test_count = 3647
-test_id_sha256 = "4167f1de59057dbaf66c0dfdde6e10503aa63994b7da54ee419340c6463b52b2"
+test_count = 3648
+test_id_sha256 = "8abc5a2fccb2ef38d1109e2275dfa7666f32b4ac1530ff58836c35b14fc22c76"
 
 [lanes.integration]
-test_count = 5650
-test_id_sha256 = "6cd5a99b57a63c646e5c04b90ee1b7a781a4879215566648a7a0f65ce3a59505"
+test_count = 5625
+test_id_sha256 = "5344ac22688894535482269422123b809d9d272651a2def5bdfa295f43463488"
 
 [lanes.system]
 test_count = 762
 test_id_sha256 = "6b581a4c0e9dbf721d5623656eb1b4edb1d34df604390b74d1512b3e5f9f2f2c"
 
 [lanes.extended]
-test_count = 6412
-test_id_sha256 = "e747d98d86a843e5899202f7b919449b4d30272c46d268272907923d0990be3e"
+test_count = 6387
+test_id_sha256 = "56edb447f3801a51364407b60d5aa629425c8f75f48797630030675d7f0c912f"
 
 [lanes.live]
 test_count = 1
@@ -550,7 +550,6 @@ test_id_sha256 = "d0468b1101958087ae2f22cd50f6961c29ac6e386996b7f41e136daad8c24a
 "tests.integration.extensions.mcp_gateway.commands.test_recipient_review" = "integration"
 "tests.integration.extensions.mcp_gateway.transport.test_bearer_custody" = "integration"
 "tests.integration.extensions.mcp_gateway.transport.test_gateway" = "integration"
-"tests.integration.extensions.mcp_gateway.transport.test_transport" = "integration"
 "tests.integration.extensions.plugin_views.test_http_plugin_views" = "integration"
 "tests.integration.extensions.plugin_views.test_plugin_view_catalog" = "integration"
 "tests.integration.extensions.plugin_views.test_plugin_view_operations" = "integration"

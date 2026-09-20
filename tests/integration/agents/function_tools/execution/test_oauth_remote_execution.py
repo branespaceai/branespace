@@ -54,7 +54,7 @@ from tests.integration.agents.function_tools.profiles.test_tool_options import Q
 from tests.integration.extensions.authorization.catalog import test_oauth_mcp as oauth
 from tests.support.extensions.contract_sidecars import install_and_activate
 from tests.support.extensions.mcp_gateway import fault_server, reply, stage_gateway, tool
-from tools.repository.repository_paths import REPOSITORY_ROOT
+from tests.support.plugins.catalog import conformance_plugin_directory
 
 TOKEN = "oauth.mcp.private.fixture"
 
@@ -64,7 +64,7 @@ class OAuthRemoteToolExecutionTests(unittest.TestCase):
         h = self.h = profiles.FunctionToolProfilePreparationTests.harness(self)
         stage_gateway(h.directory, include_sources=True, include_catalog_caller=True)
         source = h.root / "core.connections"
-        shutil.copytree(REPOSITORY_ROOT / "plugins" / "core.connections", source)
+        shutil.copytree(conformance_plugin_directory("core.connections"), source)
         path = source / "plugin.json"
         manifest = PluginManifest.from_mapping(json.loads(path.read_text()))
         staged = stage_plugin_runtime_artifacts(
