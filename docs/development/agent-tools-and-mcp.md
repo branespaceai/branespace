@@ -169,15 +169,29 @@ need `--plugin-source-root` for each catalog in the chosen source composition.
 Use `--help` on the exact command for required selectors. Setup changes and Run
 consent use the controlling terminal, while the Run prompt comes from stdin.
 
+Use the same home and source roots as the running Core. The examples below use
+the [explicit plugin workspace](plugin-workspace-and-local-registry.md), with
+MCP Connections and MCP Gateway installed and activated from their independent
+repositories. OAuth also requires Core Connection Authorization. Existing
+Core-local installations need the workspace guide's replacement and activation
+steps before using the new paths.
+
 ```sh
+export BRANESPACE_CORE=/absolute/path/to/branespace
+export BRANESPACE_PLUGINS=/absolute/path/to/branespace_plugins
+export BRANESPACE_DEMO_HOME=/absolute/path/to/existing-home
+
 branespace agent-tools remote-sources list --home "$BRANESPACE_DEMO_HOME"
 branespace agent-tools remote-clients list --source SOURCE --connection CONNECTION \
-  --home "$BRANESPACE_DEMO_HOME" --plugin-source-root plugins
+  --home "$BRANESPACE_DEMO_HOME" \
+  --plugin-source-root "$BRANESPACE_CORE/plugins" --plugin-source-root "$BRANESPACE_PLUGINS"
 branespace agent-tools catalog-grant-requirement show \
   --source SOURCE --connection CONNECTION \
-  --home "$BRANESPACE_DEMO_HOME" --plugin-source-root plugins
+  --home "$BRANESPACE_DEMO_HOME" \
+  --plugin-source-root "$BRANESPACE_CORE/plugins" --plugin-source-root "$BRANESPACE_PLUGINS"
 branespace agent-tools refresh --source SOURCE --connection CONNECTION \
-  --home "$BRANESPACE_DEMO_HOME" --plugin-source-root plugins
+  --home "$BRANESPACE_DEMO_HOME" \
+  --plugin-source-root "$BRANESPACE_CORE/plugins" --plugin-source-root "$BRANESPACE_PLUGINS"
 ```
 
 `remote-clients select` explicitly chooses a client. The catalog grant has
@@ -187,7 +201,8 @@ they require its current revision and the same Run limits used for execution.
 
 ```sh
 branespace agent-sessions run-tools SESSION_ID \
-  --home "$BRANESPACE_DEMO_HOME" --plugin-source-root plugins \
+  --home "$BRANESPACE_DEMO_HOME" \
+  --plugin-source-root "$BRANESPACE_CORE/plugins" --plugin-source-root "$BRANESPACE_PLUGINS" \
   --preset-id PROFILE_ID --preset-revision PROFILE_REVISION \
   --idempotency-key UNIQUE_REQUEST_ID \
   --computer-allowance 4 --delegation-lifetime-seconds 600 \
