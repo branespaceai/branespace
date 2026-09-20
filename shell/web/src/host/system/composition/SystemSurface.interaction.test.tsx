@@ -351,7 +351,7 @@ describe("SystemSurface Core projection boundary", () => {
     const plugin = navigation?.querySelector<HTMLButtonElement>(
       'button[aria-current="true"]',
     );
-    expect(plugin?.getAttribute("aria-label")).toBe("Example settings");
+    expect(plugin?.getAttribute("aria-label")).toBe("Example plugin settings");
     expect(plugin?.hasAttribute("aria-describedby")).toBe(false);
     expect(describedTooltip(plugin)).toBeNull();
     expect(
@@ -359,7 +359,7 @@ describe("SystemSurface Core projection boundary", () => {
     ).toBe(PLUGIN_ID);
 
     const editor = panel?.querySelector<HTMLTextAreaElement>(
-      'textarea[aria-label="Complete settings document for Example"]',
+      'textarea[aria-label="Complete settings document for Example plugin"]',
     );
     expect(editor).not.toBeNull();
     expect(panel?.textContent).not.toContain("Complete settings document");
@@ -626,7 +626,7 @@ describe("SystemSurface Core projection boundary", () => {
     ).toBe("true");
     expect(
       host
-        .querySelector(`[aria-label="Example settings"]`)
+        .querySelector(`[aria-label="Example plugin settings"]`)
         ?.getAttribute("aria-current"),
     ).toBe("true");
     expect(host.querySelector(".system-agenda-dialog-layer")).toBeNull();

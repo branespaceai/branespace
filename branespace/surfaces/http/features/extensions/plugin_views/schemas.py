@@ -26,6 +26,23 @@ class PluginViewAssetReadRequest(BaseModel):
     content_digest: str
 
 
+class PluginViewOperationRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    declaring_plugin_id: str
+    plugin_version: str
+    view_type_id: str
+    declaration_digest: str
+    manifest_digest: str
+    activation_lifecycle_revision: int = Field(ge=1)
+    runtime_artifact_revision: str
+    operation_id: str = Field(min_length=1, max_length=255)
+    action_id: str = Field(
+        pattern=r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+    )
+    payload: dict[str, Any]
+
+
 class PluginViewTypeCatalogResponse(BaseModel):
     schema_version: int = 1
     view_types: tuple[dict[str, Any], ...]

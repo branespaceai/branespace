@@ -25,7 +25,6 @@ import { SpatialPerspective } from "../presentation/perspective";
 import { type SpatialViewProjection } from "../presentation/projection";
 import { SpatialReaderLayout } from "../presentation/readerLayout";
 import { rendererProjection } from "../presentation/rendererProjection";
-import "../records/domain-records.css";
 import { SpatialRecordNeighborhood, type RecordNeighborhoodChange } from "../records/neighborhood";
 import type { SpatialModuleOptions } from "./options";
 import "./spatial.css";

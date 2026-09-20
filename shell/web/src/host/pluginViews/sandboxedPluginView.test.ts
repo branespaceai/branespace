@@ -150,6 +150,51 @@ describe("ADR-153 sandboxed installed-plugin view", () => {
     expect(second.pluginPort.closed).toBe(true);
   });
 
+  test("v2 operations use a closed request and preserve uncertainty after dispatch", async () => {
+    const invoke = vi.fn().mockResolvedValue({outcome: "completed", result: {value: 4}});
+    const h = await mountedController({}, invoke);
+    const replies: any[] = [];
+    h.pluginPort.onmessage = (event) => replies.push(event.data);
+    const message = (id: string) => ({protocol: "branespace.sandbox_view.bridge.v2", kind: "request", mount_nonce: h.mountNonce,
+      request_id: id, method: "plugin.operation", operation_id: "move", payload: {value: 3}});
+    h.pluginPort.postMessage({...message("invalid"), provider_id: "foreign"});
+    await waitFor(() => replies.length === 1);
+    expect(replies[0].code).toBe("invalid_request");
+    expect(invoke).not.toHaveBeenCalled();
+    h.pluginPort.postMessage(message("valid"));
+    await waitFor(() => replies.length === 2);
+    expect(replies[1]).toMatchObject({outcome: "completed", result: {value: 4}});
+    expect(invoke).toHaveBeenCalledWith("move", {value: 3}, expect.any(AbortSignal));
+    invoke.mockImplementationOnce(async () => {
+      h.pluginViews.listPluginViewTypes.mockResolvedValue({schemaVersion: 1, viewTypes: []});
+      return {outcome: "completed", result: {value: 5}};
+    });
+    h.pluginPort.postMessage(message("stale-after-effect"));
+    await waitFor(() => replies.length === 3);
+    expect(replies[2]).toMatchObject({outcome: "outcome_unknown"});
+    expect(replies[2]).not.toHaveProperty("result");
+    await waitFor(() => h.terminated.mock.calls.length === 1);
+  });
+
+  test("v2 preserves a maximal result and bounds it separately from its envelope", async () => {
+    const result = { text: "x".repeat(1_048_576 - 11) };
+    const invoke = vi.fn().mockResolvedValue({ outcome: "completed", result });
+    const h = await mountedController({}, invoke);
+    const replies: any[] = [];
+    h.pluginPort.onmessage = (event) => replies.push(event.data);
+    const message = (id: string) => ({ protocol: "branespace.sandbox_view.bridge.v2", kind: "request", mount_nonce: h.mountNonce,
+      request_id: id, method: "plugin.operation", operation_id: "move", payload: {} });
+    h.pluginPort.postMessage(message("\u0000".repeat(128)));
+    await waitFor(() => replies.length === 1);
+    expect(replies[0].outcome).toBe("completed");
+    expect(replies[0].result.text === result.text).toBe(true);
+    invoke.mockResolvedValueOnce({ outcome: "completed", result: { text: result.text + "x" } });
+    h.pluginPort.postMessage(message("too-large"));
+    await waitFor(() => replies.length === 2);
+    expect(replies[1]).toMatchObject({ outcome: "outcome_unknown" });
+    expect(replies[1]).not.toHaveProperty("result");
+  });
+
   test("uses the fixed child host with no nonce, hash, or external script source", () => {
     const host = readFileSync(
       resolve(process.cwd(), "public/plugin-view-host.html"),
@@ -176,11 +221,13 @@ describe("ADR-153 sandboxed installed-plugin view", () => {
 
 async function mountedController(
   presentationOverrides: Record<string, unknown> = {},
+  operation?: (id: string, payload: never, signal: AbortSignal) => Promise<never>,
 ) {
   const source = 'window.addEventListener("message",function(){});';
   const sourceBytes = new TextEncoder().encode(source);
   const sourceBase64 = btoa(source);
-  const view = viewDescriptor(sourceBytes.byteLength, sha256(sourceBytes));
+  const view = { ...viewDescriptor(sourceBytes.byteLength, sha256(sourceBytes)),
+    ...(operation ? { bridgeVersion: 2 as const, placement: "system.module" as const, recordAccess: [] } : {}) };
   const pluginViews = {
     listPluginViewTypes: vi.fn().mockResolvedValue({ schemaVersion: 1, viewTypes: [view] }),
     readPluginViewAsset: vi.fn().mockResolvedValue({
@@ -204,6 +251,7 @@ async function mountedController(
     pluginViews,
     domainRecords,
     presentations: presentations as never,
+    ...(operation ? { operations: { invoke: operation as never } } : {}),
     onTerminated: terminated,
     postHostChallenge: (_target, message, port) => {
       const challenge = message.challenge as string;
@@ -218,7 +266,7 @@ async function mountedController(
           challenge,
         });
         pluginPort.postMessage({
-          protocol: SANDBOX_VIEW_PROTOCOL,
+          protocol: operation ? "branespace.sandbox_view.bridge.v2" : SANDBOX_VIEW_PROTOCOL,
           kind: "ready",
           mount_nonce: install.mount_nonce,
         });
@@ -242,6 +290,7 @@ async function mountedController(
   await mounted;
   return {
     controller,
+    pluginViews,
     pluginPort: exactPort,
     mountNonce,
     presentations,

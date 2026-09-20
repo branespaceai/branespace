@@ -88,6 +88,7 @@ is_semantic_contract_only_manifest = _plugin_manifest_shape.is_semantic_contract
 schema_contains_secret_like_property_names = (
     _plugin_manifest_shape.schema_contains_secret_like_property_names
 )
+validate_capability_risk_class = _plugin_manifest_shape.validate_capability_risk_class
 validate_connection_settings_schema = _plugin_manifest_shape.validate_connection_settings_schema
 validate_entrypoints = _plugin_manifest_shape.validate_entrypoints
 validate_identifier = _plugin_manifest_shape.validate_identifier
@@ -640,6 +641,10 @@ class PluginManifest:
                 domain_record_types=domain_record_types,
                 domain_record_presentations=domain_record_presentations,
                 runtime_artifacts=runtime_artifacts,
+                plugin_id=plugin_id,
+                provided_contracts={
+                    item.name: item.contract_references for item in capabilities.provides
+                },
             )
             domain_record_authority = parse_domain_record_authority_declaration(
                 value.get("domain_record_authority"),
@@ -771,16 +776,6 @@ def validate_construction_transform_declaration(
         raise PluginManifestValidationError(
             "construction.transform must declare at least one exact contract reference."
         )
-
-
-def validate_capability_risk_class(value: Any) -> RiskClass:
-    risk_class = validate_non_empty_string("capabilities.provides.risk_class", value)
-    try:
-        return RiskClass(risk_class)
-    except ValueError as exc:
-        raise PluginManifestValidationError(
-            "capabilities.provides.risk_class is not supported."
-        ) from exc
 
 
 def validate_provider_runtime_artifacts(

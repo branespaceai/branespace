@@ -1,9 +1,11 @@
 from __future__ import annotations
 
 import base64
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from pathlib import Path
+from typing import Any
 
+from branespace.app.services.extensions.runtime import MountedPluginRuntime
 from branespace.app.services.extensions.views.catalog import (
     PluginViewAssetNotFound,
     PluginViewCatalogUnavailable,
@@ -11,6 +13,7 @@ from branespace.app.services.extensions.views.catalog import (
     list_activated_plugin_view_types,
     read_activated_plugin_view_asset,
 )
+from branespace.app.services.extensions.views.operations import PluginViewOperationService
 from branespace.surfaces.http.features.extensions.plugin_views.contracts import (
     PluginViewAssetProjection,
     PluginViewEndpointNotFound,
@@ -25,9 +28,38 @@ class AppPluginViewEndpoint:
         *,
         app_home: Path,
         plugin_source_roots: Iterable[Path],
+        mounted_runtime: MountedPluginRuntime | None = None,
     ) -> None:
         self._app_home = Path(app_home)
         self._plugin_source_roots = tuple(Path(root) for root in plugin_source_roots)
+        self._operations = (
+            None
+            if mounted_runtime is None
+            else PluginViewOperationService(
+                app_home=self._app_home,
+                plugin_source_roots=self._plugin_source_roots,
+                mounted_runtime=mounted_runtime,
+            )
+        )
+
+    def invoke_operation(
+        self,
+        *,
+        coordinate: Mapping[str, Any],
+        operation_id: str,
+        payload: Mapping[str, Any],
+        authority_scope: str,
+        action_id: str,
+    ) -> Mapping[str, Any]:
+        if self._operations is None:
+            raise PluginViewEndpointUnavailable
+        return self._operations.invoke(
+            coordinate=coordinate,
+            operation_id=operation_id,
+            payload=payload,
+            authority_scope=authority_scope,
+            action_id=action_id,
+        )
 
     def list_view_types(self) -> PluginViewTypeCatalogProjection:
         try:

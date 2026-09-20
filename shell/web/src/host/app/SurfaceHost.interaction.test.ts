@@ -726,7 +726,7 @@ describe("Shell application surface composition", () => {
     expect(open).toBeTypeOf("function");
     open();
     await waitFor(() => document.body.querySelector(".system-module-dialog__mount")?.textContent?.includes("Memory manager content") === true);
-    expect(document.body.querySelector<HTMLDialogElement>(".system-module-dialog")?.open).toBe(true);
+    expect(document.body.querySelector<HTMLDialogElement>('.system-module-dialog[aria-labelledby="system-module-dialog-title"]')?.open).toBe(true);
     expect(host.querySelector<HTMLDialogElement>(".system-modal")?.open).toBe(false);
     document.body.querySelector<HTMLButtonElement>('button[aria-label="Close module manager"]')?.click();
     await waitFor(() => runtimeDisposed.mock.calls.length === 1);

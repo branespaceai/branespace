@@ -29,8 +29,10 @@ from branespace.kernel.domain.extensions.domain_records import (
 from branespace.kernel.domain.extensions.plugin_views import (
     MAX_ACTIVATED_PLUGIN_VIEW_TYPES,
     MAX_PLUGIN_VIEW_TYPE_CATALOG_BYTES,
+    PluginViewOperationDeclaration,
     PluginViewTypeDeclaration,
     ViewTypeValidationError,
+    view_operation_manifest_value,
     view_type_declaration_digest,
 )
 from branespace.kernel.domain.extensions.runtime_artifacts import (
@@ -86,6 +88,9 @@ class ActivatedPluginViewType:
     runtime_artifact_revision: str
     assets: tuple[PluginViewAssetCoordinate, ...]
     record_access: tuple[PluginViewRecordAccessCoordinate, ...]
+    bridge_version: int = 1
+    placement: str = "workspace"
+    operation_access: tuple[PluginViewOperationDeclaration, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -318,6 +323,9 @@ def _activated_view(
         activation_lifecycle_revision=activation_lifecycle_revision,
         runtime_artifact_revision=plugin.runtime_artifact_revision,
         assets=tuple(assets),
+        bridge_version=declaration.bridge_version,
+        placement=declaration.placement,
+        operation_access=declaration.operation_access,
         record_access=tuple(
             PluginViewRecordAccessCoordinate(
                 record_type_id=access.record_type_id,
@@ -334,6 +342,17 @@ def _activated_view(
 
 def activated_plugin_view_type_value(view: ActivatedPluginViewType) -> dict[str, object]:
     return {
+        **(
+            {
+                "bridge_version": view.bridge_version,
+                "placement": view.placement,
+                "operation_access": [
+                    view_operation_manifest_value(item) for item in view.operation_access
+                ],
+            }
+            if view.bridge_version == 2
+            else {}
+        ),
         "declaring_plugin_id": view.declaring_plugin_id,
         "plugin_name": view.plugin_name,
         "plugin_version": view.plugin_version,

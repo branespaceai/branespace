@@ -6,8 +6,9 @@ import type {
   PluginViewOperations,
   PluginViewTypeDescriptor,
 } from "../../contracts/plugins/pluginViews";
-import { DomainRecordPresentationHost } from "../../modules/spatial/records/domainRecordPresentationHost";
+import { DomainRecordPresentationHost } from "../recordPresentations/domainRecordPresentationHost";
 import type { PluginWorkspaceViewInstance } from "./PluginWorkspaceView";
+import { PluginOperationHost } from "./pluginOperationHost";
 import {
   SandboxedPluginViewController,
   type SandboxedPluginPresentationGateway,
@@ -43,11 +44,17 @@ export function createInstalledViewLifecycle(options: InstalledViewLifecycleOpti
   >(new Map());
   const pluginViewControllers = new Map<string, SandboxedPluginViewController>();
   const pluginViewMountTargets = new Map<string, HTMLDivElement>();
+  const retryControllers = new Map<string, AbortController>();
   let pluginViewCatalogController: AbortController | undefined;
   let pluginViewCatalogTimer: number | undefined;
   let pluginRecordPresentationHost: DomainRecordPresentationHost | undefined;
   let previousPluginViews = options.pluginViews();
   let destroyed = false;
+  const [pendingRevision, setPendingRevision] = createSignal(0);
+  const operationHost = new PluginOperationHost({
+    authority: options.pluginViews,
+    onPendingChanged: () => setPendingRevision((value) => value + 1),
+  });
 
   const pluginPresentations: SandboxedPluginPresentationGateway = {
     async presentCreate(reference, signal) {
@@ -145,6 +152,7 @@ export function createInstalledViewLifecycle(options: InstalledViewLifecycleOpti
   function reconcilePluginViewCatalog(
     currentViews: readonly PluginViewTypeDescriptor[],
   ): void {
+    operationHost.reconcile(currentViews);
     for (const instance of pluginViewInstances().values()) {
       const current = currentViews.find(
         (candidate) =>
@@ -168,7 +176,7 @@ export function createInstalledViewLifecycle(options: InstalledViewLifecycleOpti
       destroyed ||
       options.safeMode() ||
       options.pluginViews() === undefined ||
-      options.domainRecords() === undefined
+      (view.recordAccess.length > 0 && options.domainRecords() === undefined)
     ) {
       return { kind: "unavailable" };
     }
@@ -192,9 +200,9 @@ export function createInstalledViewLifecycle(options: InstalledViewLifecycleOpti
       options.safeMode() ||
       instance?.state !== "consent" ||
       pluginViews === undefined ||
-      domainRecords === undefined ||
+      (instance.view.recordAccess.length > 0 && domainRecords === undefined) ||
       mountTarget === undefined ||
-      pluginRecordPresentationHost === undefined
+      (instance.view.recordAccess.length > 0 && pluginRecordPresentationHost === undefined)
     ) {
       failPluginView(
         instanceId,
@@ -208,6 +216,7 @@ export function createInstalledViewLifecycle(options: InstalledViewLifecycleOpti
       pluginViews,
       domainRecords,
       presentations: pluginPresentations,
+      operations: operationHost.forView(instance.view),
       onTerminated: (message) => failPluginView(instanceId, message),
     });
     pluginViewControllers.set(instanceId, controller);
@@ -252,6 +261,8 @@ export function createInstalledViewLifecycle(options: InstalledViewLifecycleOpti
   function failPluginView(instanceId: string, message: string): void {
     const instance = pluginViewInstances().get(instanceId);
     if (instance === undefined) return;
+    retryControllers.get(instanceId)?.abort();
+    retryControllers.delete(instanceId);
     const controller = pluginViewControllers.get(instanceId);
     pluginViewControllers.delete(instanceId);
     controller?.dispose();
@@ -260,6 +271,8 @@ export function createInstalledViewLifecycle(options: InstalledViewLifecycleOpti
 
   function close(instanceId: string): InstalledViewClosed | undefined {
     if (!pluginViewInstances().has(instanceId)) return undefined;
+    retryControllers.get(instanceId)?.abort();
+    retryControllers.delete(instanceId);
     pluginViewControllers.get(instanceId)?.dispose();
     pluginViewControllers.delete(instanceId);
     pluginViewMountTargets.delete(instanceId);
@@ -273,6 +286,8 @@ export function createInstalledViewLifecycle(options: InstalledViewLifecycleOpti
   }
 
   function closeAll(): readonly string[] {
+    for (const controller of retryControllers.values()) controller.abort();
+    retryControllers.clear();
     stopPluginViewCatalogRefresh();
     for (const controller of pluginViewControllers.values()) controller.dispose();
     pluginViewControllers.clear();
@@ -283,6 +298,8 @@ export function createInstalledViewLifecycle(options: InstalledViewLifecycleOpti
   }
 
   function suspendPrivilegedPluginViews(): void {
+    for (const controller of retryControllers.values()) controller.abort();
+    retryControllers.clear();
     stopPluginViewCatalogRefresh();
     for (const controller of pluginViewControllers.values()) {
       controller.dispose();
@@ -309,6 +326,7 @@ export function createInstalledViewLifecycle(options: InstalledViewLifecycleOpti
     setPluginViewCatalogError(undefined);
     const closedIds = previousPluginViews === undefined ? [] : closeAll();
     previousPluginViews = operations;
+    operationHost.clear();
     return closedIds;
   }
 
@@ -329,6 +347,7 @@ export function createInstalledViewLifecycle(options: InstalledViewLifecycleOpti
     if (destroyed) return;
     destroyed = true;
     closeAll();
+    operationHost.clear();
     pluginRecordPresentationHost?.dispose();
     pluginRecordPresentationHost = undefined;
   }
@@ -338,6 +357,18 @@ export function createInstalledViewLifecycle(options: InstalledViewLifecycleOpti
     catalogLoading: pluginViewCatalogLoading,
     catalogError: pluginViewCatalogError,
     instances: pluginViewInstances,
+    pending(view: PluginViewTypeDescriptor) { pendingRevision(); return operationHost.pending(view); },
+    async retry(instanceId: string, key: string) {
+      const instance = pluginViewInstances().get(instanceId);
+      if (options.safeMode() || instance?.state !== "mounted") return;
+      if (retryControllers.has(instanceId)) return;
+      const controller = new AbortController();
+      retryControllers.set(instanceId, controller);
+      const timer = window.setTimeout(() => controller.abort(), 30 * 60_000);
+      // This is an explicit host action using the retained provider-private id.
+      try { return await operationHost.retry(instance.view, key, controller.signal); }
+      finally { window.clearTimeout(timer); retryControllers.delete(instanceId); }
+    },
     openConsent,
     authorize: authorizePluginView,
     close,

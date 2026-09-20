@@ -16,7 +16,7 @@ ADR_FILE = (
     ADR_DIRECTORY
     / "decisions/surfaces/ADR-153-installed-plugin-sandboxed-view-application-boundary.md"
 )
-AMENDMENT_TARGETS = {"006", "064", "126", "149", "152"}
+AMENDMENT_TARGETS = {"006", "064", "117", "118", "126", "149", "152"}
 
 
 def _decision() -> str:
@@ -33,7 +33,8 @@ class AcceptedSandboxedPluginViewAdrTests(unittest.TestCase):
         for target in AMENDMENT_TARGETS:
             with self.subTest(target=target):
                 self.assertIn(
-                    "Amended by ADR-153 on 2026-08-29",
+                    "Amended by ADR-153 on "
+                    + ("2026-09-19" if target in {"117", "118"} else "2026-08-29"),
                     markdown_section(records[target], "Status"),
                 )
 
@@ -69,6 +70,15 @@ class AcceptedSandboxedPluginViewAdrTests(unittest.TestCase):
             self.assertIn(method, decision)
 
         self.assertIn("`branespace.sandbox_view.bridge.v1`", decision)
+        for clause in (
+            "`branespace.sandbox_view.bridge.v2`",
+            "`operation_access[]`",
+            "`plugin.operation`",
+            "runtime sidecar",
+            "preserve `outcome_unknown`",
+            "provider-private idempotency",
+        ):
+            self.assertIn(clause, decision)
         self.assertIn("Each opened iframe, tab id, view instance, consent, port", decision)
         self.assertIn("adds no Core view brane, event stream", decision)
 

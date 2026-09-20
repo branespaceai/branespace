@@ -1,4 +1,24 @@
 export type PluginViewAssetRole = "script" | "style";
+import type { JsonValue } from "./pluginSettings";
+
+export const MAX_PLUGIN_VIEW_OPERATION_RESULT_BYTES = 1_048_576;
+// Fixed response fields, including a maximally escaped request id, fit in 1 KiB.
+export const MAX_PLUGIN_VIEW_OPERATION_REPLY_BYTES = MAX_PLUGIN_VIEW_OPERATION_RESULT_BYTES + 1_024;
+
+export interface PluginViewOperation {
+  readonly operationId: string;
+  readonly providerId: string;
+  readonly capabilityName: string;
+  readonly contractReference: {
+    readonly stewardPluginId: string;
+    readonly contractId: string;
+    readonly contractDigest: string;
+  };
+}
+
+export type PluginViewOperationResult =
+  | { readonly outcome: "completed"; readonly result: JsonValue }
+  | { readonly outcome: "refused" | "cancelled" | "outcome_unknown" };
 
 export type PluginViewRecordOperation =
   | "query"
@@ -25,6 +45,9 @@ export interface PluginViewRecordAccess {
  * catalog data only; it carries neither executable bytes nor browser authority.
  */
 export interface PluginViewTypeDescriptor {
+  readonly bridgeVersion?: 2;
+  readonly placement?: "workspace" | "system.module";
+  readonly operationAccess?: readonly PluginViewOperation[];
   readonly declaringPluginId: string;
   readonly pluginName: string;
   readonly pluginVersion: string;
@@ -58,6 +81,13 @@ export interface PluginViewAssetBytes {
 
 /** Narrow trusted-host facade for the ADR-153 catalog and exact asset read. */
 export interface PluginViewOperations {
+  invokePluginViewOperation?(options: {
+    readonly view: PluginViewTypeDescriptor;
+    readonly operationId: string;
+    readonly actionId: string;
+    readonly payload: Readonly<Record<string, JsonValue>>;
+    readonly signal?: AbortSignal;
+  }): Promise<PluginViewOperationResult>;
   listPluginViewTypes(options?: {
     readonly signal?: AbortSignal;
   }): Promise<PluginViewTypeCatalog>;

@@ -6,6 +6,10 @@ Date: 2026-07-11
 
 Accepted
 
+Amended by ADR-153 on 2026-09-19: its opt-in v2 installed-view operations require
+exact activated provider-sidecar intersection and current runtime identity at
+dispatch and result release. This does not widen generic capability routing.
+
 Amended by ADR-159 on 2026-09-15: the already validated mounted release supplies
 immutable artifact and contract identity for prepared Profiles. Source edits
 outside the lifecycle do not invalidate loaded code. Explicit lifecycle changes

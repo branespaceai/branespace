@@ -6,6 +6,7 @@ import {
   createSignal,
   onCleanup,
   onMount,
+  type JSX,
 } from "solid-js";
 import { Portal } from "solid-js/web";
 
@@ -37,6 +38,7 @@ import type {
 import { UiAlert, UiLoadingIndicator } from "../../ui/UiPrimitives";
 
 interface SystemModuleHostProps {
+  readonly declaredModules?: JSX.Element;
   readonly registrations: readonly BundledSystemModuleRegistration[];
   readonly inventory: PluginInventory | undefined;
   readonly inventoryError: string | undefined;
@@ -459,7 +461,7 @@ export function SystemModuleHost(props: SystemModuleHostProps) {
               ? "Checking…"
               : inventoryUnavailable()
                 ? "Unavailable"
-                : `${visibleEntries().length}`}
+                : props.declaredModules ? "Manage" : `${visibleEntries().length}`}
           </span>
         </summary>
         <div
@@ -480,7 +482,7 @@ export function SystemModuleHost(props: SystemModuleHostProps) {
           <Show
             when={!inventoryUnavailable() && visibleEntries().length > 0}
             fallback={
-              <Show when={!props.inventoryLoading && !inventoryUnavailable()}>
+              <Show when={!props.declaredModules && !props.inventoryLoading && !inventoryUnavailable()}>
                 <p class="system-menu__module-status">No installed module managers.</p>
               </Show>
             }
@@ -504,6 +506,7 @@ export function SystemModuleHost(props: SystemModuleHostProps) {
               )}
             </For>
           </Show>
+          {props.declaredModules}
         </div>
       </details>
 

@@ -7,7 +7,11 @@ import type {
   PluginViewRecordOperation,
   PluginViewTypeCatalog,
   PluginViewTypeDescriptor,
+  PluginViewOperation,
+  PluginViewOperationResult,
 } from "../../contracts/plugins/pluginViews";
+import type { JsonValue } from "../../contracts/plugins/pluginSettings";
+import { MAX_PLUGIN_VIEW_OPERATION_REPLY_BYTES } from "../../contracts/plugins/pluginViews";
 import type { TrustedRouteClient } from "../transport/trustedRouteClient";
 
 const MAX_RESPONSE_BYTES = 8 * 1_024 * 1_024;
@@ -37,6 +41,28 @@ export function createPluginViewOperations(
   let currentViews = new Map<string, PluginViewTypeDescriptor>();
 
   const operations: PluginViewOperations = {
+    async invokePluginViewOperation(options): Promise<PluginViewOperationResult> {
+      const view = requireCurrentView(options.view, currentViews);
+      if (view.bridgeVersion !== 2 || !view.operationAccess?.some((item) => item.operationId === options.operationId)) {
+        return { outcome: "refused" };
+      }
+      const response = requireRecord(await client.post("/api/v1/plugin-view-operations/invoke", {
+        body: {
+          declaring_plugin_id: view.declaringPluginId, plugin_version: view.pluginVersion,
+          view_type_id: view.viewTypeId, declaration_digest: view.declarationDigest,
+          manifest_digest: view.manifestDigest, activation_lifecycle_revision: view.activationLifecycleRevision,
+          runtime_artifact_revision: view.runtimeArtifactRevision,
+          operation_id: options.operationId, action_id: options.actionId, payload: options.payload,
+        }, signal: options.signal, maxResponseBytes: MAX_PLUGIN_VIEW_OPERATION_REPLY_BYTES,
+      }), "View operation response");
+      if (response.outcome === "completed") {
+        requireKeys(response, ["outcome", "result"]);
+        return { outcome: "completed", result: response.result as JsonValue };
+      }
+      requireKeys(response, ["outcome"]);
+      if (response.outcome !== "refused" && response.outcome !== "outcome_unknown") throw new TypeError("Invalid view operation outcome.");
+      return { outcome: response.outcome };
+    },
     async listPluginViewTypes(options = {}): Promise<PluginViewTypeCatalog> {
       const response = await client.get("/api/v1/plugin-view-types", {
         signal: options.signal,
@@ -103,6 +129,7 @@ function parseCatalog(value: unknown): PluginViewTypeCatalog {
 function parseViewType(value: unknown): PluginViewTypeDescriptor {
   const record = requireRecord(value, "Plugin view type");
   requireKeys(record, [
+    ...(record.bridge_version === 2 ? ["bridge_version", "placement", "operation_access"] : []),
     "declaring_plugin_id",
     "plugin_name",
     "plugin_version",
@@ -135,6 +162,7 @@ function parseViewType(value: unknown): PluginViewTypeDescriptor {
     "Plugin view contains duplicate record access.",
   );
   return {
+    ...(record.bridge_version === 2 ? parseOperationAccess(record) : {}),
     declaringPluginId: requireRouteId(
       record.declaring_plugin_id,
       "Plugin identity",
@@ -176,6 +204,28 @@ function parseViewType(value: unknown): PluginViewTypeDescriptor {
     assets,
     recordAccess,
   };
+}
+
+function parseOperationAccess(record: Record<string, unknown>): Pick<PluginViewTypeDescriptor, "bridgeVersion" | "placement" | "operationAccess"> {
+  if (record.placement !== "workspace" && record.placement !== "system.module") throw new TypeError("Invalid view placement.");
+  const declaringPluginId = requireRouteId(record.declaring_plugin_id, "Plugin identity");
+  const operations: PluginViewOperation[] = requireArray(record.operation_access, 16, "View operations").map((value) => {
+    const item = requireRecord(value, "View operation");
+    requireKeys(item, ["operation_id", "provider_id", "capability_name", "contract_reference"]);
+    const reference = requireRecord(item.contract_reference, "View operation contract");
+    requireKeys(reference, ["steward_plugin_id", "contract_id", "contract_digest"]);
+    const providerId = requireRouteId(item.provider_id, "View provider");
+    const capabilityName = requireRouteId(item.capability_name, "View capability");
+    const contractId = requireRouteId(reference.contract_id, "View contract");
+    if (!providerId.startsWith(`${declaringPluginId}.`) || !contractId.startsWith(`${capabilityName}.`)) throw new TypeError("Foreign view operation.");
+    return {
+      operationId: requireRouteId(item.operation_id, "View operation identity"), providerId, capabilityName,
+      contractReference: { stewardPluginId: requireRouteId(reference.steward_plugin_id, "View contract steward"),
+        contractId, contractDigest: requireDigest(reference.contract_digest, "View contract digest") },
+    };
+  });
+  requireUnique(operations.map((item) => item.operationId), "Duplicate view operation.");
+  return { bridgeVersion: 2, placement: record.placement, operationAccess: operations };
 }
 
 function parseAssetDescriptor(value: unknown): PluginViewAssetDescriptor {
@@ -292,6 +342,9 @@ function sameViewCoordinate(
   right: PluginViewTypeDescriptor,
 ): boolean {
   return (
+    left.bridgeVersion === right.bridgeVersion &&
+    left.placement === right.placement &&
+    JSON.stringify(left.operationAccess) === JSON.stringify(right.operationAccess) &&
     left.declaringPluginId === right.declaringPluginId &&
     left.pluginVersion === right.pluginVersion &&
     left.viewTypeId === right.viewTypeId &&

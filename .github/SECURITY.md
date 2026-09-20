@@ -382,9 +382,11 @@ Branespace is currently a local-first, same-user, trusted-host system:
   settings schema. Missing, different, custom, ambiguous, or uninspectable
   state fails closed; the rebind grants no model, Memory, computer, or tool
   authority and performs no provider effect.
-  System Modules are audited compile-time Shell code with exact backend
-  dependencies and narrow host-authored facades; installing a plugin does not
-  add frontend bytes to that same-realm trust class or grant Shell authority.
+  Compiled System Modules retain exact backend dependencies and narrow
+  host-authored facades; installing a plugin does not add frontend bytes to
+  that same-realm trust class or grant Shell authority. Activated declarations
+  also drive generic host-owned module settings and credential forms. Custom
+  plugin managers use the separate verified sandboxed-view lane.
 - An activated plugin may separately declare an ADR-153 sandboxed application
   view backed by exact verified local JavaScript and optional CSS. Before any
   such byte executes, host-owned UI requires memory-only consent bound to the
@@ -392,7 +394,14 @@ Branespace is currently a local-first, same-user, trusted-host system:
   digests, and same-manifest record types and query/read scopes. The frame gets
   no bearer, generic transport, direct record writer, or destructive
   confirmation; create, update, and logical delete open trusted host-owned
-  forms. Close, refresh, currentness drift, or revocation ends the grant.
+  forms. The additive v2 profile permits only finitely declared same-plugin
+  operations through exact capability references and runtime sidecars. The host
+  checks bounded request/response schemas, current release and live policy;
+  effects require separate host confirmation. Private Memory contracts retain
+  typed custody and provider-private idempotency outside the generic ledger.
+  Frames cannot supply action identities or credential inputs. Post-dispatch
+  uncertainty never triggers automatic replay. Close, refresh, currentness
+  drift, or revocation ends the grant.
 - An ADR-153 frame is an authority reduction, not malicious-code containment.
   It uses an opaque origin, exactly `sandbox="allow-scripts"`, a closed
   `MessagePort`, and a child CSP with no connection, frame, worker, form, or

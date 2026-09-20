@@ -6,6 +6,11 @@ Date: 2026-07-11
 
 Accepted
 
+Amended by ADR-153 on 2026-09-19 for its opt-in v2 installed-view consumer:
+exact declared operation references intersect activated source and runtime
+sidecars, and bounded request/response instance validation is enforced before
+dispatch and release. Existing package bytes and other consumers are unchanged.
+
 Accepted on 2026-07-11.
 
 Normative companion: docs/adr/companions/2026-07-11-capability-contract-package-and-declared-compatibility-reference-boundary.md

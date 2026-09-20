@@ -7,6 +7,10 @@ from dataclasses import dataclass
 from enum import StrEnum
 from typing import Any
 
+from branespace.kernel.domain.capabilities.contract_declarations import (
+    CapabilityContractReference,
+    parse_capability_contract_references,
+)
 from branespace.kernel.domain.capabilities.contract_encoding import (
     canonical_json_bytes,
     is_capability_contract_unpadded,
@@ -49,8 +53,14 @@ PLUGIN_VIEW_TYPE_REQUIRED_FIELDS = frozenset(
         "record_access",
     }
 )
-PLUGIN_VIEW_TYPE_FIELDS = PLUGIN_VIEW_TYPE_REQUIRED_FIELDS | frozenset({"style_path"})
+PLUGIN_VIEW_TYPE_FIELDS = PLUGIN_VIEW_TYPE_REQUIRED_FIELDS | frozenset(
+    {"style_path", "bridge_version", "placement", "operation_access"}
+)
 PLUGIN_VIEW_RECORD_ACCESS_FIELDS = frozenset({"record_type_id", "operations"})
+MAX_PLUGIN_VIEW_OPERATION_ACCESS = 16
+_OPERATION_FIELDS = frozenset(
+    {"operation_id", "provider_id", "capability_name", "contract_reference"}
+)
 
 
 class ViewTypeValidationError(ValueError):
@@ -107,6 +117,22 @@ class PluginViewRecordAccessDeclaration:
 
 
 @dataclass(frozen=True, slots=True)
+class PluginViewOperationDeclaration:
+    operation_id: str
+    provider_id: str
+    capability_name: str
+    contract_reference: CapabilityContractReference
+
+    def __post_init__(self) -> None:
+        for name in ("operation_id", "provider_id", "capability_name"):
+            object.__setattr__(self, name, _view_identifier(name, getattr(self, name)))
+        if type(self.contract_reference) is not CapabilityContractReference:
+            raise ViewTypeValidationError("view operation requires an exact contract reference.")
+        if not self.contract_reference.contract_id.startswith(self.capability_name + "."):
+            raise ViewTypeValidationError("view operation contract must match its capability.")
+
+
+@dataclass(frozen=True, slots=True)
 class PluginViewTypeDeclaration:
     view_type_id: str
     title: str
@@ -114,8 +140,28 @@ class PluginViewTypeDeclaration:
     script_path: str
     record_access: tuple[PluginViewRecordAccessDeclaration, ...]
     style_path: str | None = None
+    bridge_version: int = 1
+    placement: str = "workspace"
+    operation_access: tuple[PluginViewOperationDeclaration, ...] = ()
 
     def __post_init__(self) -> None:
+        if type(self.bridge_version) is not int or self.bridge_version not in (1, 2):
+            raise ViewTypeValidationError("view_types.bridge_version is unsupported.")
+        if self.placement not in ("workspace", "system.module"):
+            raise ViewTypeValidationError("view_types.placement is unsupported.")
+        if self.bridge_version == 1 and (self.placement != "workspace" or self.operation_access):
+            raise ViewTypeValidationError("v1 views cannot declare module placement or operations.")
+        operations = _bounded_sequence(
+            "view_types.operation_access",
+            self.operation_access,
+            maximum_items=MAX_PLUGIN_VIEW_OPERATION_ACCESS,
+        )
+        if not all(type(item) is PluginViewOperationDeclaration for item in operations):
+            raise ViewTypeValidationError("view_types.operation_access is invalid.")
+        _reject_duplicates("view operation ids", tuple(item.operation_id for item in operations))
+        object.__setattr__(
+            self, "operation_access", tuple(sorted(operations, key=lambda item: item.operation_id))
+        )
         object.__setattr__(
             self,
             "view_type_id",
@@ -185,6 +231,8 @@ def parse_view_type_declarations(
     domain_record_types: Sequence[DomainRecordTypeDeclaration],
     domain_record_presentations: Sequence[DomainRecordPresentationDeclaration],
     runtime_artifacts: Sequence[str],
+    plugin_id: str | None = None,
+    provided_contracts: Mapping[str, tuple[CapabilityContractReference, ...]] | None = None,
 ) -> tuple[PluginViewTypeDeclaration, ...]:
     items = _bounded_sequence(
         "view_types",
@@ -208,6 +256,15 @@ def parse_view_type_declarations(
         raise ViewTypeValidationError(str(exc)) from exc
 
     for declaration in declarations:
+        for operation in declaration.operation_access:
+            if plugin_id is None or not operation.provider_id.startswith(plugin_id + "."):
+                raise ViewTypeValidationError("view operations must name same-plugin providers.")
+            if operation.contract_reference not in (provided_contracts or {}).get(
+                operation.capability_name, ()
+            ):
+                raise ViewTypeValidationError(
+                    "view operations must reference a same-manifest provided contract."
+                )
         for access in declaration.record_access:
             if access.record_type_id not in record_type_ids:
                 raise ViewTypeValidationError(
@@ -254,7 +311,29 @@ def view_type_declaration_manifest_value(
     }
     if declaration.style_path is not None:
         value["style_path"] = declaration.style_path
+    if declaration.bridge_version == 2:
+        value.update(
+            bridge_version=2,
+            placement=declaration.placement,
+            operation_access=[
+                view_operation_manifest_value(item) for item in declaration.operation_access
+            ],
+        )
     return value
+
+
+def view_operation_manifest_value(operation: PluginViewOperationDeclaration) -> dict[str, Any]:
+    reference = operation.contract_reference
+    return {
+        "operation_id": operation.operation_id,
+        "provider_id": operation.provider_id,
+        "capability_name": operation.capability_name,
+        "contract_reference": {
+            "steward_plugin_id": reference.steward_plugin_id,
+            "contract_id": reference.contract_id,
+            "contract_digest": reference.contract_digest,
+        },
+    }
 
 
 def view_type_declaration_digest(
@@ -322,12 +401,26 @@ def _parse_view_type_declaration(value: Any) -> PluginViewTypeDeclaration:
     )
     if "style_path" in mapping and mapping["style_path"] is None:
         raise ViewTypeValidationError("view_types.style_path must be omitted rather than null.")
+    if mapping.get("bridge_version", 1) == 1 and any(
+        key in mapping for key in ("bridge_version", "placement", "operation_access")
+    ):
+        raise ViewTypeValidationError("v1 declarations must retain their original closed grammar.")
     return PluginViewTypeDeclaration(
         view_type_id=mapping["view_type_id"],
         title=mapping["title"],
         description=mapping["description"],
         script_path=mapping["script_path"],
         style_path=mapping.get("style_path"),
+        bridge_version=mapping.get("bridge_version", 1),
+        placement=mapping.get("placement", "workspace"),
+        operation_access=tuple(
+            _parse_view_operation(item)
+            for item in _bounded_sequence(
+                "view_types.operation_access",
+                mapping.get("operation_access", ()),
+                maximum_items=MAX_PLUGIN_VIEW_OPERATION_ACCESS,
+            )
+        ),
         record_access=tuple(
             _parse_view_record_access(item)
             for item in _bounded_sequence(
@@ -336,6 +429,25 @@ def _parse_view_type_declaration(value: Any) -> PluginViewTypeDeclaration:
                 maximum_items=MAX_PLUGIN_VIEW_RECORD_ACCESS,
             )
         ),
+    )
+
+
+def _parse_view_operation(value: Any) -> PluginViewOperationDeclaration:
+    mapping = _closed_mapping(
+        "view operation", value, required=_OPERATION_FIELDS, allowed=_OPERATION_FIELDS
+    )
+    try:
+        references = parse_capability_contract_references(
+            [mapping["contract_reference"]],
+            field_name="view operation contract",
+        )
+    except CapabilityContractDeclarationValidationError as exc:
+        raise ViewTypeValidationError(str(exc)) from exc
+    return PluginViewOperationDeclaration(
+        operation_id=mapping["operation_id"],
+        provider_id=mapping["provider_id"],
+        capability_name=mapping["capability_name"],
+        contract_reference=references[0],
     )
 
 

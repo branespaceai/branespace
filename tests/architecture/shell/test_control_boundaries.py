@@ -21,12 +21,6 @@ from tests.support.architecture.web_shell import (
     shell_web_source_map,
 )
 
-ADR_149_MEMORY_MANAGER_VIEW = "modules/memory/view.tsx"
-ADR_149_LOGICAL_FORGET_PRESENTATION = (
-    "Retry / reconcile",
-    "Retry or reconcile uncertain forget",
-)
-
 
 class ArchitectureBoundaryTests(unittest.TestCase):
     def test_local_production_shell_serves_module_workers_under_its_csp(self) -> None:
@@ -237,11 +231,11 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                         "",
                         source,
                     )
-            if relative_path == ADR_149_MEMORY_MANAGER_VIEW:
+            if relative_path == "host/pluginViews/PluginWorkspaceView.tsx":
                 # ADR-149 deliberately presents a user-initiated retry of one
                 # outcome-unknown logical forget. This is not permission-prompt
                 # recovery; the separate invariant below fences its authority.
-                for label in ADR_149_LOGICAL_FORGET_PRESENTATION:
+                for label in ("Retry / reconcile",):
                     source = re.sub(
                         re.escape(label),
                         "",
@@ -329,197 +323,53 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             (),
         )
 
-    def test_adr149_memory_module_has_only_host_mediated_forget_authority(
-        self,
-    ) -> None:
+    def test_plugin_managers_are_external_and_memory_action_custody_stays_in_host(self):
         sources = shell_web_source_map()
-        contract_source = shell_web_required_source(
-            sources,
-            "contracts/memory/memoryManager.ts",
+        self.assertFalse(
+            any(path.startswith(("modules/memory/", "modules/brave-search/")) for path in sources)
         )
-        module_source = shell_web_required_source(
-            sources,
-            "modules/memory/module.tsx",
-        )
-        view_source = shell_web_required_source(
-            sources,
-            ADR_149_MEMORY_MANAGER_VIEW,
-        )
-        bootstrap_source = shell_web_required_source(
-            sources,
-            "bootstrap/bundledSystemModules.ts",
-        )
+        production = {
+            path: source
+            for path, source in sources.items()
+            if ".test." not in path and ".fixture." not in path
+        }
+        for path, source in production.items():
+            with self.subTest(path=path):
+                self.assertNotIn("ai.branespace.memory.local_vector", source)
+        host = shell_web_required_source(sources, "host/pluginViews/pluginOperationHost.ts")
+        self.assertIn("crypto.randomUUID()", host)
+        self.assertIn("confirmPluginOperation", host)
+        self.assertIn("state.pending", host)
+        self.assertIn("expected_revision,memory_id,memory_scope_id", host)
+        self.assertIn('"outcome_unknown"', host)
 
-        facade_match = re.search(
-            r"export interface MemoryManagerViewOperations\s*\{(?P<body>.*?)\n\}",
-            contract_source,
-            flags=re.DOTALL,
-        )
-        self.assertIsNotNone(facade_match)
-        facade_body = facade_match.group("body") if facade_match else ""
-        facade_methods = tuple(
-            re.findall(
-                r"^\s{2}([A-Za-z][A-Za-z0-9]*)\(",
-                facade_body,
-                flags=re.MULTILINE,
-            )
-        )
-        expected_facade_methods = frozenset(
-            {
-                "queryMemoryItems",
-                "listUnresolvedForgetRequests",
-                "requestForgetMemoryItem",
-            }
-        )
-        self.assertEqual(len(facade_methods), 3)
-        self.assertEqual(
-            frozenset(facade_methods),
-            expected_facade_methods,
-        )
-        self.assertEqual(
-            frozenset(
-                re.findall(
-                    r"props\.operations\.([A-Za-z][A-Za-z0-9]*)\s*\(",
-                    view_source,
-                )
-            ),
-            expected_facade_methods,
-        )
-
-        presentation_source = module_source + view_source
-        forbidden_module_authority = (
-            "MemoryManagerOperations",
-            "BundledSystemModuleHostActions",
-            "HostDestructiveConfirmationRequest",
-            "requestDestructiveConfirmation",
-            "actionId",
-            "crypto.randomUUID",
-            "TrustedRouteClient",
-            "fetch(",
-            "postJson",
-            "Authorization",
-            "Idempotency-Key",
-            "/api/",
-            "PermissionPrompt",
-            "PermissionRecovery",
-            "recoverPermissionGate",
-            "permissionPromptability",
-            "WEB_SHELL_PERMISSION_RECOVERY_ROUTE",
-        )
-        self.assertEqual(
-            [symbol for symbol in forbidden_module_authority if symbol in presentation_source],
-            [],
-        )
-        self.assertIsNone(
-            re.search(
-                r"(?<![A-Za-z0-9_])forgetMemoryItem\s*\(",
-                presentation_source,
-            )
-        )
-        self.assertIn("Reflect.ownKeys(operations)", module_source)
-        self.assertIn("keys.length !== 3", module_source)
-        for method_name in (
-            "listUnresolvedForgetRequests",
-            "queryMemoryItems",
-            "requestForgetMemoryItem",
-        ):
-            self.assertIn(f'"{method_name}"', module_source)
-        self.assertIn(
-            "hostActions.requestDestructiveConfirmation",
-            bootstrap_source,
-        )
-        self.assertIn("authority.forgetMemoryItem", bootstrap_source)
-
-        for label in ADR_149_LOGICAL_FORGET_PRESENTATION:
-            self.assertEqual(
-                tuple(
-                    relative_path
-                    for relative_path, source in sorted(sources.items())
-                    if label.casefold() in source.casefold()
-                ),
-                (ADR_149_MEMORY_MANAGER_VIEW,),
-            )
-
-    def test_bundled_brave_search_module_has_only_exact_credential_facade(
-        self,
-    ) -> None:
+    def test_module_credentials_derive_from_declarations_without_provider_switches(self) -> None:
         sources = shell_web_source_map()
-        contract_source = shell_web_required_source(
-            sources,
-            "contracts/connections/braveSearchManager.ts",
-        )
-        descriptor_source = shell_web_required_source(
-            sources,
-            "modules/brave-search/descriptor.ts",
-        )
-        module_source = shell_web_required_source(
-            sources,
-            "modules/brave-search/module.tsx",
-        )
-        view_source = shell_web_required_source(
-            sources,
-            "modules/brave-search/view.tsx",
-        )
-        bootstrap_source = shell_web_required_source(
-            sources,
-            "bootstrap/bundledSystemModules.ts",
-        )
-
-        facade_match = re.search(
-            r"export interface BraveSearchManagerViewOperations\s*\{(?P<body>.*?)\n\}",
-            contract_source,
-            flags=re.DOTALL,
-        )
-        self.assertIsNotNone(facade_match)
-        facade_body = facade_match.group("body") if facade_match else ""
-        self.assertEqual(
-            frozenset(
-                re.findall(
-                    r"^\s{2}([A-Za-z][A-Za-z0-9]*)\(",
-                    facade_body,
-                    flags=re.MULTILINE,
-                )
-            ),
-            frozenset({"inspectConfiguration", "configureApiKey"}),
-        )
-        self.assertIn('trust: "bundled-trusted"', descriptor_source)
-        self.assertIn('placement: "system.module"', descriptor_source)
-        self.assertIn(
-            'BRAVE_SEARCH_BACKEND_PLUGIN_ID = "ai.branespace.search.brave"',
-            descriptor_source,
-        )
-
-        presentation_source = module_source + view_source
-        forbidden_presentation_authority = (
-            "DefaultConnectionCredentialOperations",
-            "TrustedCommandOperations",
-            "TrustedRouteClient",
-            "fetch(",
-            "Authorization",
-            "Idempotency-Key",
-            "/api/",
-            "connectionTypeId",
-            "requirementName",
-            "secret_ref",
-            "secretValue",
-        )
-        self.assertEqual(
-            [
-                symbol
-                for symbol in forbidden_presentation_authority
-                if symbol in presentation_source
-            ],
-            [],
-        )
-        self.assertIn("Reflect.ownKeys(operations)", module_source)
-        self.assertIn("keys.length !== 2", module_source)
-        self.assertIn(
-            '"ai.branespace.search.brave.connection.account"',
-            bootstrap_source,
-        )
-        self.assertIn('BRAVE_SEARCH_API_KEY_REQUIREMENT = "api_key"', bootstrap_source)
-        self.assertIn("inspectDefaultConnectionCredential", bootstrap_source)
-        self.assertIn("configureDefaultConnectionCredential", bootstrap_source)
+        production = {path: source for path, source in sources.items() if ".test." not in path}
+        self.assertFalse(any("brave" in source.casefold() for path, source in production.items()))
+        form = shell_web_required_source(sources, "host/system/modules/ModuleCredentialForm.tsx")
+        host = shell_web_required_source(sources, "host/system/modules/DeclaredModuleHost.tsx")
+        self.assertIn("connectionTypeId: props.connection.connectionTypeId", form)
+        self.assertIn("requirementName: props.requirement.name", form)
+        self.assertIn("fetchActivatedSettingsCatalog", host)
+        self.assertIn("secretRequirements", host)
+        self.assertIn("configureDefaultConnectionCredential", form)
+        self.assertIn('type="password"', form)
+        self.assertNotIn("replacePluginSettings", form)
+        for path, source in production.items():
+            if path.startswith("modules/"):
+                with self.subTest(path=path):
+                    for symbol in (
+                        "TrustedRouteClient",
+                        "fetch(",
+                        "postJson",
+                        "Idempotency-Key",
+                        "/api/",
+                    ):
+                        self.assertFalse(
+                            re.search(r"(?<![A-Za-z0-9_])" + re.escape(symbol), source),
+                            f"{path}: {symbol}",
+                        )
 
     def test_web_shell_permission_promptability_display_allows_only_read_surface(
         self,

@@ -21,6 +21,7 @@ from branespace.surfaces.http.features.extensions.plugin_views.contracts import 
 from branespace.surfaces.http.features.extensions.plugin_views.schemas import (
     PluginViewAssetReadRequest,
     PluginViewAssetResponse,
+    PluginViewOperationRequest,
     PluginViewTypeCatalogResponse,
 )
 from branespace.surfaces.http.transport.request_validation import (
@@ -32,6 +33,37 @@ router = APIRouter(prefix="/api/v1", tags=["plugin-views"])
 
 NO_STORE_HEADERS = {"Cache-Control": "no-store"}
 MAX_PLUGIN_VIEW_ASSET_REQUEST_BYTES = 16 * 1_024
+
+
+@router.post("/plugin-view-operations/invoke")
+async def post_plugin_view_operation(
+    request: Request,
+    services: Annotated[HttpServices, Depends(get_http_services)],
+    authorization: Annotated[list[str] | None, Header(alias="Authorization")] = None,
+) -> JSONResponse:
+    authority_scope = require_authority(services, authorization)
+    payload = await parse_bounded_json_body(
+        request,
+        maximum_bytes=80 * 1_024,
+        reject_duplicate_keys=True,
+        headers=NO_STORE_HEADERS,
+    )
+    try:
+        body = PluginViewOperationRequest.model_validate(payload)
+    except ValidationError:
+        raise_http_error(422, "Plugin view operation request is invalid.")
+    try:
+        result = await run_in_threadpool(
+            require_endpoint(services).invoke_operation,
+            coordinate=body.model_dump(exclude={"payload", "operation_id", "action_id"}),
+            payload=body.payload,
+            operation_id=body.operation_id,
+            action_id=body.action_id,
+            authority_scope=authority_scope,
+        )
+    except PluginViewEndpointUnavailable:
+        raise_http_error(503, "Plugin view operation is unavailable.")
+    return JSONResponse(content=dict(result), headers=NO_STORE_HEADERS)
 
 
 @router.get("/plugin-view-types", response_model=PluginViewTypeCatalogResponse)

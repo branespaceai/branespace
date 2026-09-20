@@ -43,9 +43,6 @@ from branespace.kernel.domain.memory.memory_management import (
 )
 
 _OPERATION_BINDING_PROTOCOL = "branespace.memory_management.operation_binding.v1"
-_MEMORY_MANAGER_PROVIDER_PLUGIN_ID = "ai.branespace.memory.local_vector"
-_MEMORY_ITEMS_QUERY_PROVIDER_ID = "ai.branespace.memory.local_vector.items_query"
-_MEMORY_ITEM_FORGET_PROVIDER_ID = "ai.branespace.memory.local_vector.item_forget"
 
 
 class MemoryManagerUnavailable(RuntimeError):
@@ -70,7 +67,6 @@ class _MemoryManagerProviderContext:
 
 @dataclass(frozen=True, slots=True)
 class _ManagerContractRoute:
-    provider_id: str
     capability_name: str
     contract_steward_plugin_id: str
     contract_id: str
@@ -80,7 +76,6 @@ class _ManagerContractRoute:
 
 
 _QUERY_ROUTE = _ManagerContractRoute(
-    provider_id=_MEMORY_ITEMS_QUERY_PROVIDER_ID,
     capability_name=MEMORY_ITEMS_QUERY_CAPABILITY_NAME,
     contract_steward_plugin_id=MEMORY_ITEMS_QUERY_CONTRACT_STEWARD_PLUGIN_ID,
     contract_id=MEMORY_ITEMS_QUERY_CONTRACT_ID,
@@ -89,7 +84,6 @@ _QUERY_ROUTE = _ManagerContractRoute(
     response_type=MemoryItemsQueryResponse,
 )
 _FORGET_ROUTE = _ManagerContractRoute(
-    provider_id=_MEMORY_ITEM_FORGET_PROVIDER_ID,
     capability_name=MEMORY_ITEM_FORGET_CAPABILITY_NAME,
     contract_steward_plugin_id=MEMORY_ITEM_FORGET_CONTRACT_STEWARD_PLUGIN_ID,
     contract_id=MEMORY_ITEM_FORGET_CONTRACT_ID,
@@ -108,12 +102,20 @@ class MemoryManagerService:
         app_home: Path,
         plugin_source_roots: tuple[Path, ...],
         mounted_runtime: MountedPluginRuntime,
+        provider_plugin_id: str | None = None,
+        query_provider_id: str | None = None,
+        forget_provider_id: str | None = None,
     ) -> None:
         if type(mounted_runtime) is not MountedPluginRuntime:
             raise TypeError("mounted_runtime must be a MountedPluginRuntime.")
         self._app_home = Path(app_home)
         self._plugin_source_roots = tuple(Path(root) for root in plugin_source_roots)
         self._mounted_runtime = mounted_runtime
+        self._provider_plugin_id = provider_plugin_id
+        self._provider_ids = {
+            MEMORY_ITEMS_QUERY_CAPABILITY_NAME: query_provider_id,
+            MEMORY_ITEM_FORGET_CAPABILITY_NAME: forget_provider_id,
+        }
 
     def query(self, request: MemoryItemsQueryRequest) -> MemoryItemsQueryResponse:
         if type(request) is not MemoryItemsQueryRequest:
@@ -153,10 +155,38 @@ class MemoryManagerService:
         snapshot: MemoryProviderDatabaseOperationSnapshot | None = None
         try:
             runtime_snapshot = self._mounted_runtime.loading_result
+            registry = runtime_snapshot.active_capabilities
+            provider_plugin_id = self._provider_plugin_id
+            if provider_plugin_id is None:
+                # Legacy typed HTTP clients may select only an unambiguous manager.
+                query_owners = {
+                    item.provider_plugin_id
+                    for item in registry.descriptors_for(MEMORY_ITEMS_QUERY_CAPABILITY_NAME)
+                }
+                forget_owners = {
+                    item.provider_plugin_id
+                    for item in registry.descriptors_for(MEMORY_ITEM_FORGET_CAPABILITY_NAME)
+                }
+                owners = query_owners & forget_owners
+                if len(owners) != 1:
+                    raise ValueError
+                provider_plugin_id = owners.pop()
+            selected = tuple(
+                item
+                for item in registry.descriptors_for(route.capability_name)
+                if item.provider_plugin_id == provider_plugin_id
+                and (
+                    self._provider_ids[route.capability_name] is None
+                    or item.provider_id == self._provider_ids[route.capability_name]
+                )
+            )
+            if len(selected) != 1:
+                raise ValueError
+            provider_id = selected[0].provider_id
             route_seal = _seal_exact_provider_runtime_route(
                 runtime_snapshot=runtime_snapshot,
-                provider_id=route.provider_id,
-                provider_plugin_id=_MEMORY_MANAGER_PROVIDER_PLUGIN_ID,
+                provider_id=provider_id,
+                provider_plugin_id=provider_plugin_id,
                 capability_name=route.capability_name,
                 risk_class=route.risk_class,
                 contract_steward_plugin_id=route.contract_steward_plugin_id,
@@ -170,7 +200,7 @@ class MemoryManagerService:
                 home=self._app_home,
                 plugin_source_roots=self._plugin_source_roots,
                 mounted_runtime=self._mounted_runtime,
-                provider_id=route.provider_id,
+                provider_id=provider_id,
                 capability_name=route.capability_name,
                 operation_binding_digest=_operation_binding_digest(
                     capability_name=route.capability_name,

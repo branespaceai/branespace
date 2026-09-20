@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
-import { ApiClientError } from "../../../bridge/transport/apiClient";
+import { ApiClientError } from "../../bridge/transport/apiClient";
 import {
   DomainRecordMutationOutcomeUnknownError,
   type DomainRecord,
@@ -8,7 +8,7 @@ import {
   type DomainRecordOperations,
   type DomainRecordType,
   type DomainRecordTypeCatalog,
-} from "../../../contracts/records/domainRecords";
+} from "../../contracts/records/domainRecords";
 import { DomainRecordPresentationHost } from "./domainRecordPresentationHost";
 
 const ACTION_ID = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";

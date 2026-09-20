@@ -690,6 +690,7 @@ def create_server_app(
         plugin_view_endpoint=AppPluginViewEndpoint(
             app_home=app_home,
             plugin_source_roots=source_roots,
+            mounted_runtime=mounted_runtime,
         ),
         relevance_federation_endpoint=AppRelevanceFederationEndpoint(
             query_service=(

@@ -167,12 +167,14 @@ describe("installed view lifecycle", () => {
   test("cannot authorize without the current records bridge or outside normal mode", async () => {
     const harness = setup();
     const mounts = deferMounts();
-    const instanceId = open(harness.lifecycle, harness.view);
+    const recordView = {...harness.view, recordAccess: [{recordTypeId: "example.records.v1", declarationDigest: harness.view.declarationDigest, operations: ["query" as const]}]};
+    const instanceId = open(harness.lifecycle, recordView);
     harness.lifecycle.setMountTarget(instanceId, document.createElement("div"));
     harness.disableRecords();
     await harness.lifecycle.authorize(instanceId);
     expect(harness.lifecycle.instances().get(instanceId)?.state).toBe("failed");
-    expect(harness.lifecycle.openConsent(harness.view)).toEqual({ kind: "unavailable" });
+    expect(harness.lifecycle.openConsent(recordView)).toEqual({ kind: "unavailable" });
+    expect(harness.lifecycle.openConsent({...harness.view, bridgeVersion: 2})).toMatchObject({ kind: "opened" });
     expect(mounts.controllers).toHaveLength(0);
     expect(harness.pluginViews.readPluginViewAsset).not.toHaveBeenCalled();
 

@@ -6,6 +6,7 @@ import { PluginIcon } from "../plugins/SystemPluginsPanel";
 import { UiLoadingIndicator, UiTooltip } from "../../ui/UiPrimitives";
 
 interface SystemPluginSettingsPanelProps {
+  pluginNames?: ReadonlyMap<string, string>;
   authorityAvailable: boolean;
   catalog: ActivatedSettingsCatalog | undefined;
   catalogError: string | undefined;
@@ -26,6 +27,7 @@ interface SystemPluginSettingsPanelProps {
 export function SystemPluginSettingsPanel(
   props: SystemPluginSettingsPanelProps,
 ) {
+  const pluginDisplayName = (id: string | undefined) => id ? (props.pluginNames?.get(id) ?? id) : "Plugin settings";
   const selectedFields = () =>
     schemaPropertyKeys(props.catalog, props.selectedPluginId);
 
@@ -245,22 +247,6 @@ function schemaPropertyKeys(
     return [];
   }
   return Object.keys(properties);
-}
-
-function pluginDisplayName(pluginId: string | undefined): string {
-  if (!pluginId) return "Plugin settings";
-  const known: Readonly<Record<string, string>> = {
-    "ai.branespace.provider.openai": "OpenAI",
-    "ai.branespace.provider.ollama": "Ollama",
-    "ai.branespace.core.agentic_engine": "Agentic Engine",
-  };
-  if (known[pluginId] !== undefined) return known[pluginId];
-  const segment = pluginId.split(".").at(-1) ?? pluginId;
-  return segment
-    .split(/[_-]+/u)
-    .filter(Boolean)
-    .map((part) => part[0]?.toUpperCase() + part.slice(1))
-    .join(" ");
 }
 
 function SystemError(props: { message: string }) {

@@ -22,14 +22,20 @@ The iframe still receives no provider, connection, secret, cursor interior,
 grant, direct mutation, or network authority, and its exact-view data-release
 consent remains separate from remote-record authority.
 
-Amends: ADR-006, ADR-064, ADR-126, ADR-149, ADR-152
+Amended in place on 2026-09-19 with owner approval: plugin-owned module views
+may use an additive v2 bridge for finitely declared same-plugin capability
+operations. The v1 record bridge and its declaration digests remain unchanged.
+Declarative settings and credential forms remain host-rendered.
+
+Amends: ADR-006, ADR-064, ADR-117, ADR-118, ADR-126, ADR-149, ADR-152
 
 Builds on ADR-004, ADR-005, ADR-007, ADR-008, ADR-012, ADR-013, ADR-016,
 ADR-040, ADR-042, ADR-118, ADR-130, ADR-134, ADR-150, and ADR-151.
 
 ## Context
 
-ADR-149 admits only audited, compile-time `bundled-trusted` System Modules.
+Before this amendment, ADR-149 admitted only audited, compile-time
+`bundled-trusted` System Modules.
 ADR-152 lets any activated domain-record plugin contribute inert CRUD
 presentations rendered entirely by the host, but expressly excludes executable
 plugin UI. Those boundaries cannot provide an independently released
@@ -260,11 +266,65 @@ writer, object or database handle, secret or connection reference, model or
 Agent context, file API, clipboard, download, notification, or cross-plugin
 facade. The iframe cannot register methods or request a broader bridge.
 
+### Plugin-Owned Module Views And Declared Operations (2026-09-19)
+
+Settings -> Modules derives names, ordinary settings, and credential forms from
+activated plugin inventory and declarations. It has no concrete-provider switch.
+Settings use the existing schema and compare-and-swap service; credentials use
+ADR-074's host-owned forms and vault ceremony. Plugin code receives neither raw
+credentials nor secret references. A custom manager belongs to its plugin's
+verified frontend artifacts, with optional `placement: system.module`.
+
+An additive `bridge_version: 2` view may declare `operation_access[]`: a finite
+list of local operation ids, exact same-plugin provider ids, capability names,
+and ADR-117 contract references. These references describe the view's consumer
+requirements, not grants or an independent contract registry. Each reference
+must intersect the activated manifest's provides declaration, registered
+provider, ADR-118 runtime sidecar and exact contract package. Version one
+continues to admit only its five record operations. A changed access scope needs
+a new view identity; existing package bytes and declaration digests stay exact.
+
+A v2 declaration permits at most sixteen unique operation ids. Each operation
+contains exactly `operation_id`, `provider_id`, `capability_name` and
+`contract_reference`. Ordinary operations must also be declared capability
+requirements of the owning plugin; frontend declarations do not self-grant them.
+The request payload is at most 64 KiB and a validated result at most 1 MiB.
+V2 operation replies reserve a further 1 KiB for the fixed transport envelope;
+the result and request limits remain unchanged.
+Queries and operations retain the host's bounded request/concurrency budget;
+confirmation permits thirty minutes of human review, then execution has a
+fifteen-second client deadline. This aborts waiting, not an already entered
+provider effect, and makes no hard cancellation or process-containment claim.
+
+The `branespace.sandbox_view.bridge.v2` bridge adds only `plugin.operation`, carrying a declared operation id and
+a bounded JSON request. The host derives the caller, provider and risk from the
+exact mounted view and current registered contract. It validates requests and
+responses with the package's bounded schema validator and rechecks activation,
+runtime identity and live policy before dispatch and result release. Neither
+the frame nor its payload selects a route, permission, caller or foreign plugin.
+The HTTP surface is a thin adapter to these existing application and kernel
+services, with no plugin-specific routes or second broker.
+
+Existing typed contracts keep their stronger custody and effect rules. In
+particular ADR-149 private Memory operations still use their revocable database
+facet, content-minimizing audit and provider-private idempotency; the generic
+HTTP capability endpoint remains closed to them. Mutation approval is separate
+host-owned UI based on registered contract metadata. View consent, manifest
+declaration and bridge messages cannot approve effects. Post-dispatch failures
+preserve `outcome_unknown`; closing a view or timing out does not undo an effect
+and never causes automatic replay. Streaming, cross-plugin dispatch and secret
+operations are outside this profile.
+
+This replaces the compiled provider-manager rule in ADR-149. Generic AI/kernel
+contract touchpoints and host-owned Agent request defaults remain legitimate
+Shell components. The tradeoff is bounded bridge validation and lifecycle
+fencing, in exchange for independently owned and released plugin managers.
+
 ### View-Scoped Consent And Trust Limit
 
 Before any plugin byte executes, host-owned UI identifies the exact plugin
 release and view, its manifest/declaration/runtime and individual asset digests,
-and every record type and query/read release scope. The user must authorize that
+and every record type, query/read release scope and declared plugin operation. The user must authorize that
 exact view instance. Installation, activation, picker selection, or an earlier
 view is not consent. Consent is memory-only, revocable, and ends on close,
 refresh, teardown, or coordinate drift; version one defines no durable or
@@ -312,6 +372,6 @@ shipping a same-realm manager.
 The cost is a new manifest family, verified frontend artifact roles, a second
 Shell controller and fixed iframe host, an exact bridge, per-view consent,
 currentness fencing, and honest trust UX. Remote apps, cross-plugin data,
-plugin-defined transport or capabilities, direct iframe mutation, persistent
+plugin-defined transport, undeclared capability invocation, direct iframe mutation, persistent
 view grants, durable workspace layouts, and hostile-code confidentiality or
 availability containment remain outside this decision.

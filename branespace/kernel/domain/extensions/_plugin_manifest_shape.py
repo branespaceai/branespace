@@ -11,6 +11,7 @@ from branespace.kernel.domain.extensions.runtime_artifacts import (
     RuntimeArtifactValidationError,
     validate_runtime_artifact_paths,
 )
+from branespace.kernel.domain.governance.permissions import RiskClass
 from branespace.kernel.domain.substrate.json_values import (
     JsonValueValidationError,
     freeze_json_like,
@@ -431,3 +432,13 @@ def duplicate_values(values: Sequence[str]) -> set[str]:
 
 def _format_field_names(field_names: set[str]) -> str:
     return format_field_names(field_names)
+
+
+def validate_capability_risk_class(value: Any) -> RiskClass:
+    risk_class = validate_non_empty_string("capabilities.provides.risk_class", value)
+    try:
+        return RiskClass(risk_class)
+    except ValueError as exc:
+        raise PluginManifestValidationError(
+            "capabilities.provides.risk_class is not supported."
+        ) from exc

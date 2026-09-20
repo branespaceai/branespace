@@ -32,12 +32,11 @@ class AcceptedMemoryManagerAdrTests(unittest.TestCase):
             "excluded from generic HTTP capability invocation",
             "Core neither queries private tables nor persists item text",
             "bundled-trusted",
-            "does not admit executable frontend bytes from installed plugins",
-            "Memory and Brave Search now provide the two concrete consumers",
             "`completed`, `not_applicable`, or `required` managed-profile reconciliation state",
             "no preset id or revision, provider selection, secret or ref",
-            "compile-time registered `bundled-trusted` frontend modules",
-            "Installing, activating, or loading a backend plugin cannot register a menu item",
+            "Custom managers, including Memory, belong to the owning plugin",
+            "frame-supplied confirmation copy cannot replace that evidence",
+            "Explicit reconciliation reuses the same action identity",
             "does not admit a generic trusted-route client",
         ):
             self.assertIn(clause, normalized)
@@ -54,7 +53,7 @@ class AcceptedMemoryManagerAdrTests(unittest.TestCase):
         self.assertIn("ADR-115 -> ADR-116 -> ADR-121", register)
         self.assertIn("                    -> ADR-149", register)
         self.assertIn(
-            "Memory and Brave\nSearch as the two concrete consumers",
+            "custom managers belong to their plugin's verified sandboxed view",
             register,
         )
         self.assertIn("The next eligible number is `168`", register)

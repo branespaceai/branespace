@@ -3,6 +3,7 @@ from __future__ import annotations
 import tempfile
 import unittest
 import uuid
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -28,6 +29,11 @@ from branespace.app.services.memory.provider_databases.dtos import (
 from branespace.kernel.domain.memory.memory_management import (
     MemoryItemForgetRequest,
     MemoryItemsQueryRequest,
+)
+from branespace.kernel.services.capabilities.registry import (
+    ActiveCapabilityProviderDescriptor,
+    ActiveCapabilityRegistry,
+    ActivePluginDescriptor,
 )
 
 
@@ -276,11 +282,44 @@ class MemoryManagerServiceTests(unittest.TestCase):
         self.assertTrue(operation.revoked)
         self.assertNotIn("sentinel-secret", str(raised.exception))
 
+    def test_contract_compatible_replacement_is_selected_without_core_provider_constant(self):
+        for plugin_ids, selected in (
+            (("example.memory",), None),
+            (("example.memory", "other.memory"), "example.memory"),
+        ):
+            with self.subTest(plugin_ids=plugin_ids):
+                operation = _Operation(_snapshot(mode=MemoryProviderDatabaseSessionMode.READ))
+                with (
+                    _ServiceFixture(plugin_ids, selected) as service,
+                    _PatchedInvocation(
+                        handler=lambda request, context: {"schema_version": 1, "items": []},
+                        operation=operation,
+                    ),
+                ):
+                    self.assertEqual(
+                        service.query(
+                            MemoryItemsQueryRequest.from_payload({"schema_version": 1, "limit": 1})
+                        ).items,
+                        (),
+                    )
+                self.assertEqual(operation.prepared_provider_id, "example.memory.items_query")
+
+    def test_legacy_query_refuses_ambiguous_provider_ownership(self):
+        with (
+            _ServiceFixture(("example.memory", "other.memory")) as service,
+            self.assertRaises(MemoryManagerUnavailable),
+        ):
+            service.query(MemoryItemsQueryRequest.from_payload({"schema_version": 1, "limit": 1}))
+
     def _service(self):
         return _ServiceFixture()
 
 
 class _ServiceFixture:
+    def __init__(self, plugin_ids=("ai.branespace.memory.local_vector",), selected_plugin_id=None):
+        self.plugin_ids = plugin_ids
+        self.selected_plugin_id = selected_plugin_id
+
     def __enter__(self) -> MemoryManagerService:
         self._temporary_directory = tempfile.TemporaryDirectory()
         root = Path(self._temporary_directory.name)
@@ -288,15 +327,37 @@ class _ServiceFixture:
         self._source_root = root / "plugins"
         self._home.mkdir()
         self._source_root.mkdir()
+        registry = ActiveCapabilityRegistry.from_descriptors(
+            active_plugins=tuple(
+                ActivePluginDescriptor(plugin_id) for plugin_id in self.plugin_ids
+            ),
+            providers=tuple(
+                ActiveCapabilityProviderDescriptor(
+                    provider_id=f"{plugin_id}.{suffix}",
+                    provider_plugin_id=plugin_id,
+                    capability_name=capability,
+                    risk_class="high",
+                )
+                for plugin_id in self.plugin_ids
+                for capability, suffix in (
+                    ("memory.items.query", "items_query"),
+                    ("memory.item.forget", "item_forget"),
+                )
+            ),
+        )
+        registry.seal()
         mounted = mount_plugin_runtime(
             home=self._home,
-            loading_result=PluginRuntimeLoadingResult.empty(),
+            loading_result=replace(
+                PluginRuntimeLoadingResult.empty(), active_capabilities=registry
+            ),
             source_roots=(self._source_root,),
         )
         return MemoryManagerService(
             app_home=self._home,
             plugin_source_roots=(self._source_root,),
             mounted_runtime=mounted,
+            provider_plugin_id=self.selected_plugin_id,
         )
 
     def __exit__(self, *_exc_info: object) -> None:

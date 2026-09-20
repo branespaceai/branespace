@@ -36,6 +36,14 @@ ADR-064, ADR-117, ADR-118, and ADR-126.
 Amended in place on 2026-09-13: ADR-159's host-owned Agentic Engine request-default manager is a third compiled
 consumer of the same exact-dependency and narrow-facade convention. It adds no installed-plugin frontend lane.
 
+Amended by ADR-153 on 2026-09-19: activated declarations now supply generic
+module settings and credentials; custom provider managers use verified plugin
+views and finitely declared operations. This replaces the compiled Memory and
+Brave manager ownership rule below, preserving all private Memory custody,
+confirmation, revision, idempotency and uncertain-effect requirements. Exact
+same-plugin provider bindings come from the current view declaration rather
+than a Core constant. Host-owned Agent request defaults remain compiled.
+
 ## Context
 
 ADR-121 gives each selected Memory provider private authority over its own
@@ -164,49 +172,36 @@ score, or content digest. Errors are bounded and secret-free.
 
 ### Shell Presentation
 
-The trusted Shell may present exact management operations through audited,
-digest-pinned, compile-time registered `bundled-trusted` frontend modules.
-`System -> Modules` is host-owned navigation for such managers, not a plugin
-frontend API or backend authority surface. A module declares exact backend
-plugin dependencies and is visible and callable only while each dependency is
-installed, enabled, activated, and loaded. Preserved private data may therefore
-remain temporarily unmanageable while its owning provider is unavailable.
+The 2026-09-19 ADR-153 amendment replaces the former compiled Memory and Brave
+manager convention. `Settings -> Modules` derives generic settings and credential
+forms from exact activated declarations. Custom managers, including Memory,
+belong to the owning plugin and execute as verified sandboxed views. Backend
+activation never grants same-realm `bundled-trusted` execution or effect authority.
 
-The host owns the module menu, dialog chrome, focus, safe-mode unloading,
-loading and failure presentation, and destructive confirmation. The Memory
-module receives only a narrow typed Memory-manager facade. It receives no HTTP
-bearer, generic transport, plugin runtime object, database handle, or opaque
-`plugin_id + payload` dispatcher.
+The host owns navigation, dialog chrome, focus, safe-mode unloading, lifecycle
+fences and destructive confirmation. The Memory view requests only declared
+query and forget operations. It receives no HTTP bearer, route client, plugin
+runtime object, database handle, permission writer or private action identity.
+Before forget confirmation the host obtains the exact item text, scope and
+revision from the typed inventory response; frame-supplied confirmation copy
+cannot replace that evidence. The host retains at most eight uncertain forget
+actions across view closure in the same session and exact release. Explicit
+reconciliation reuses the same action identity even when the item disappears
+from active inventory. Session replacement or release drift ends that custody.
 
-The second concrete manager configures Brave Search through ADR-074's exact
-default-credential ceremony. Its presentation module receives only a typed
-configuration-status and API-key-replacement facade. The trusted Shell
-bootstrap, not the module or installed backend plugin, fixes the exact Brave
-backend dependency, connection type, and requirement name. The presentation
-receives no connection id, secret ref, vault, bearer, idempotency key, generic
-connection operation, or provider runtime object; it clears submitted key
-material from retained UI state and receives no key material back.
-Its API-key replacement result may additionally carry only ADR-074's bounded
-`completed`, `not_applicable`, or `required` managed-profile reconciliation
-state. That enum conveys no preset id or revision, provider selection, secret
-or ref, diagnostic detail, generic callback, or profile-mutation authority.
+Credentials use ADR-074's exact host-owned ceremony. Plugin views receive no
+connection id, secret ref, vault, stored value or credential input. The host
+clears submitted values from retained UI state and accepts only the bounded
+`completed`, `not_applicable`, or `required` managed-profile reconciliation state;
+that state conveys no preset id or revision, provider selection, secret or ref,
+diagnostic detail, generic callback or profile-mutation authority.
 
-Every later bundled manager requires deliberate compiled Shell source, an
-exact dependency, and the smallest manager-specific typed facade. Installing,
-activating, or loading a backend plugin cannot register a menu item or transfer
-frontend authority by itself.
-
-The Agentic Engine settings manager is compiled with the Shell and depends on the exact active
-`ai.branespace.core.agentic_engine` backend. Its facade has only inspect and compare-and-replace operations
-for ADR-159's host-owned saved request defaults. It receives no settings namespace, capability invoker,
-generic transport, permission writer, or plugin object. The host owns direct module navigation, availability,
-safe-mode fences, dialog lifecycle, and focus restoration just as for the other compiled managers.
-
-This placement does not admit executable frontend bytes from installed
-plugins, a public frontend manifest family, marketplace UI, dynamic URL,
-same-realm third-party code, or a sandbox protocol. Those require a separate
-decision. It also does not admit a generic trusted-route client, arbitrary
-`plugin_id + payload` dispatch, or manager access to another plugin's facade.
+The Agentic Engine settings manager remains compiled because it edits ADR-159's
+host-owned saved request defaults. Its facade has only typed inspect and
+compare-and-replace operations, with the exact active Agentic Engine dependency.
+This exception does not move provider-specific settings or presentation into Core.
+The installed-view lane does not admit a generic trusted-route client,
+arbitrary `plugin_id + payload` dispatch or access to another plugin's facade.
 
 ## Alternatives Considered
 
@@ -225,9 +220,8 @@ decision. It also does not admit a generic trusted-route client, arbitrary
 - **Add one generic management action.** Rejected because disclosure and
   mutation require different access modes and an opaque dispatcher would
   bypass closed contracts.
-- **Load plugin-supplied frontend code.** Rejected because the current Shell
-  admits only bundled trusted modules and has no acquisition, compatibility,
-  isolation, CSP, message, permission, or lifecycle contract for arbitrary UI.
+- **Load plugin-supplied code in the Shell realm.** Rejected. ADR-153 now supplies
+  a separate verified sandboxed-view lane, preserving host custody and consent.
 
 ## Consequences
 
@@ -235,12 +229,11 @@ Users can inspect propositions an active Memory provider currently uses and
 withdraw an exact item from future active use without making Core the owner of
 private Memory. The cost is two exact contracts, one provider-private
 tombstone/idempotency lifecycle, bounded dedicated HTTP operations, and an
-audited Shell manager. The compile-time System Modules convention can also
-present a provider's narrow host-managed configuration without making plugin
-installation executable Shell composition or exposing generic transport and
-secret authority.
+plugin-owned manager under ADR-153. Generic declaration-driven host forms
+present settings and credentials without exposing transport or secret authority
+to plugin code.
 
 Editing, consolidation, portable/public Memory, whole-corpus purge, provider
 uninstall erasure, backup deletion, disabled-provider recovery, cross-provider
-inventory, semantic suppression of future observations, dynamic plugin UI, and
+inventory, semantic suppression of future observations, and
 forensic erasure remain outside this decision.

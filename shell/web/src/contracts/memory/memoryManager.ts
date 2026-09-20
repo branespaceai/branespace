@@ -34,21 +34,6 @@ export interface MemoryForgetOptions {
   readonly signal?: AbortSignal;
 }
 
-export interface MemoryForgetRequestOptions {
-  readonly memoryId: string;
-  readonly memoryScopeId: string;
-  readonly expectedRevision: number;
-  readonly text: string;
-  readonly signal?: AbortSignal;
-}
-
-export interface MemoryUnresolvedForgetRequest {
-  readonly memoryId: string;
-  readonly memoryScopeId: string;
-  readonly expectedRevision: number;
-  readonly text: string;
-}
-
 export interface MemoryForgetResult {
   readonly schemaVersion: 1;
   readonly memoryId: string;
@@ -57,32 +42,10 @@ export interface MemoryForgetResult {
   readonly outcome: MemoryForgetOutcome;
 }
 
-export interface MemoryForgetRequestRefusal {
-  readonly kind: "refused";
-  readonly reason: "unresolved_action_capacity";
-}
-
-/**
- * Exact authority exposed to the bundled Memory manager. It cannot discover
- * routes, invoke arbitrary plugin runtimes, or access Memory's private store.
- */
+/** Typed Memory local-operator contract; no private store or arbitrary runtime authority. */
 export interface MemoryManagerOperations {
   queryMemoryItems(
     options: MemoryManagerQueryOptions,
   ): Promise<MemoryManagerPage>;
   forgetMemoryItem(options: MemoryForgetOptions): Promise<MemoryForgetResult>;
-}
-
-/**
- * Exact non-authoritative facade visible to the bundled Memory view. A request
- * can only reach raw forget authority through host-owned confirmation.
- */
-export interface MemoryManagerViewOperations {
-  queryMemoryItems(
-    options: MemoryManagerQueryOptions,
-  ): Promise<MemoryManagerPage>;
-  listUnresolvedForgetRequests(): readonly MemoryUnresolvedForgetRequest[];
-  requestForgetMemoryItem(
-    options: MemoryForgetRequestOptions,
-  ): Promise<MemoryForgetResult | MemoryForgetRequestRefusal | undefined>;
 }

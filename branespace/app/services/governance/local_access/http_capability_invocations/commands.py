@@ -77,6 +77,8 @@ def invoke_capability_from_local_http(
     plugin_source_roots: Iterable[Path] = (),
     clock: Callable[[], datetime] = utc_now,
     runtime_loading_result: PluginRuntimeLoadingResult | None = None,
+    invoke: Callable[[PreparedCapabilityProviderInvocation], CapabilityProviderInvocationResult]
+    | None = None,
 ) -> LocalHttpCapabilityInvocationResult:
     unsupported_reason = generic_capability_invocation_unsupported_reason(capability_name)
     if unsupported_reason is not None:
@@ -196,6 +198,7 @@ def invoke_capability_from_local_http(
             idempotency_key=idempotency_key,
             clock=clock,
             reservation=reservation,
+            invoke=invoke,
         )
 
     return result_from_duplicate_or_conflict(
@@ -248,8 +251,10 @@ def invoke_reserved_provider(
     idempotency_key: str,
     clock: Callable[[], datetime],
     reservation: CommandIdempotencyReservationResult,
+    invoke: Callable[[PreparedCapabilityProviderInvocation], CapabilityProviderInvocationResult]
+    | None = None,
 ) -> LocalHttpCapabilityInvocationResult:
-    invocation_result = invoke_prepared_capability_provider(prepared)
+    invocation_result = (invoke or invoke_prepared_capability_provider)(prepared)
     traced = trace_capability_provider_invocation_result(invocation_result)
     final_record = finalize_idempotency(
         invocation_result=invocation_result,

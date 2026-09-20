@@ -34,7 +34,7 @@ describe("Agentic Engine bundled registration", () => {
     });
     expect(operations.inspectAgenticRunDefaults).not.toHaveBeenCalled();
     expect(operations.replaceAgenticRunDefaults).not.toHaveBeenCalled();
-    expect(createBundledSystemModules({ memoryManager: () => undefined })
+    expect(createBundledSystemModules({})
       .some((entry) => entry.descriptor.id === AGENTIC_SETTINGS_FRONTEND_MODULE_ID)).toBe(false);
   });
 
@@ -114,7 +114,7 @@ function defaultsOperations() {
   };
 }
 function agenticRegistration(current: () => AgenticRunDefaultsOperations | undefined) {
-  return createBundledSystemModules({ memoryManager: () => undefined, agenticRunDefaults: current })
+  return createBundledSystemModules({ agenticRunDefaults: current })
     .find((registration) => registration.descriptor.id === AGENTIC_SETTINGS_FRONTEND_MODULE_ID)!;
 }
 async function loadFacade(registration: ReturnType<typeof agenticRegistration>): Promise<AgenticRunDefaultsOperations> {

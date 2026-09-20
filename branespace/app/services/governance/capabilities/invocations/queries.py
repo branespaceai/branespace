@@ -325,6 +325,7 @@ def _invoke_untyped_prepared_capability_provider(
     bound_model_inference_invoker: Callable[[Any], Any] | None = None,
     pre_handler_check: Callable[[], str | None] | None = None,
     activity_sink: Callable[[str, Mapping[str, Any]], None] | None = None,
+    provider_exception_is_outcome_unknown: bool = False,
 ) -> CapabilityProviderInvocationResult:
     preparation = prepared.preparation
     unsupported_capability_name = prepared_unsupported_capability_name(prepared)
@@ -385,6 +386,7 @@ def _invoke_untyped_prepared_capability_provider(
         bound_model_inference_invoker=bound_model_inference_invoker,
         activity_sink=activity_sink,
         pre_handler_check=pre_handler_check,
+        provider_exception_is_outcome_unknown=provider_exception_is_outcome_unknown,
     )
 
 
@@ -765,6 +767,7 @@ def invoke_provider_handler(
     bound_connection_type_id: str | None = None,
     activity_sink: Callable[[str, Mapping[str, Any]], None] | None = None,
     pre_handler_check: Callable[[], str | None] | None = None,
+    provider_exception_is_outcome_unknown: bool = False,
 ) -> CapabilityProviderInvocationResult:
     unsupported_capability_name = first_unsupported_capability_name(
         request_envelope.capability_name,
@@ -791,6 +794,7 @@ def invoke_provider_handler(
         bound_connection_type_id=bound_connection_type_id,
         activity_sink=activity_sink,
         pre_handler_check=pre_handler_check,
+        provider_exception_is_outcome_unknown=provider_exception_is_outcome_unknown,
     )
 
 

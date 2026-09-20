@@ -69,6 +69,32 @@ describe("trusted plugin-view asset facade", () => {
     );
   });
 
+  test("v2 invokes only a current declared operation through the fixed endpoint", async () => {
+    const value = catalog();
+    Object.assign(value.view_types[0]!, {bridge_version: 2, placement: "system.module", operation_access: [{
+      operation_id: "move", provider_id: "ai.example.records.move", capability_name: "game.move",
+      contract_reference: {steward_plugin_id: "ai.example.records", contract_id: "game.move.v1", contract_digest: DIGEST_D},
+    }]});
+    const post = vi.fn().mockResolvedValue({outcome: "completed", result: {square: 4}});
+    const ops = createPluginViewOperations({get: vi.fn().mockResolvedValue(value), post} as unknown as TrustedRouteClient);
+    const view = (await ops.listPluginViewTypes()).viewTypes[0]!;
+    expect(await ops.invokePluginViewOperation!({view, operationId: "foreign", actionId: "host-id", payload: {}})).toEqual({outcome: "refused"});
+    expect(post).not.toHaveBeenCalled();
+    expect(await ops.invokePluginViewOperation!({view, operationId: "move", actionId: "host-id", payload: {square: 3}})).toEqual({outcome: "completed", result: {square: 4}});
+    expect(post).toHaveBeenCalledWith("/api/v1/plugin-view-operations/invoke", expect.objectContaining({body: expect.objectContaining({
+      declaring_plugin_id: view.declaringPluginId, operation_id: "move", action_id: "host-id", payload: {square: 3},
+    })}));
+    const maximal = { text: "x".repeat(1_048_576 - 11) };
+    post.mockImplementationOnce(async (_path, options) => {
+      const response = { outcome: "completed", result: maximal };
+      if (new TextEncoder().encode(JSON.stringify(response)).byteLength > options.maxResponseBytes) throw new Error("Transport response limit");
+      return response;
+    });
+    const maximalReply = await ops.invokePluginViewOperation!({ view, operationId: "move", actionId: "host-id", payload: {} });
+    expect(maximalReply.outcome).toBe("completed");
+    await expect(ops.invokePluginViewOperation!({view: {...view, operationAccess: []}, operationId: "move", actionId: "host-id", payload: {}})).rejects.toThrow();
+  });
+
   test("rejects asset response bytes that do not match the sealed length", async () => {
     const operations = createPluginViewOperations({
       get: vi.fn<TrustedRouteClient["get"]>().mockResolvedValue(catalog()),

@@ -50,11 +50,14 @@ import {
   type SystemSectionRequest,
 } from "../system/composition/SystemSurface";
 import { SystemModuleHost } from "../system/composition/SystemModuleHost";
+import { DeclaredModuleHost } from "../system/modules/DeclaredModuleHost";
+import type { DefaultConnectionCredentialOperations } from "../../contracts/connections/defaultConnectionCredential";
 import { hasLocalPluginReleaseDifference } from "../system/plugins/pluginReleasePresentation";
 import { OperationalStatus } from "../operational/OperationalStatus";
 import type { OperationalFailureOperations } from "../../bridge/operational/types";
 
 interface SurfaceHostProps {
+  defaultConnectionCredentials?: DefaultConnectionCredentialOperations;
   pluginSettings: PluginSettingsOperations | undefined;
   memoryRebuilds?: MemoryRebuildOperations;
   pluginLifecycle: PluginLifecycleOperations | undefined;
@@ -353,7 +356,7 @@ export function ProductSurfaceHost(props: SurfaceHostProps) {
       {props.recoveryRegion}
       <Show when={moduleNavigationUnavailable()}>
         <div class="status-message" role="alert">
-          Agentic Engine settings are unavailable. Check the module's status in System → Modules.
+          Agentic Engine settings are unavailable. Check the module's status in System → Settings → Modules.
           <button
             type="button"
             class="system-action"
@@ -502,6 +505,37 @@ export function ProductSurfaceHost(props: SurfaceHostProps) {
                       {option.label}
                     </button>
                   ))}
+                  <SystemModuleHost
+                    declaredModules={<DeclaredModuleHost
+                      inventory={moduleInventoryState().inventory}
+                      inventoryError={moduleInventoryState().error}
+                      inventoryLoading={moduleInventoryState().loading}
+                      safeMode={workspaceState().safeMode}
+                      settings={props.pluginSettings}
+                      credentials={props.defaultConnectionCredentials}
+                      pluginViews={props.pluginViews}
+                      domainRecords={props.domainRecords}
+                      onOpenConnections={() => openSystemSection("connections")}
+                      onRequestCloseMenu={closeSystemMenu}
+                      onRequestRestoreFocus={() => systemSummary?.focus()}
+                    />}
+                    moduleRequest={moduleRequest()}
+                    onModuleRequestUnavailable={() => {
+                      moduleSettingsOrigin = undefined;
+                      setModuleNavigationUnavailable(true);
+                    }}
+                    registrations={props.systemModules ?? []}
+                    inventory={moduleInventoryState().inventory}
+                    inventoryError={moduleInventoryState().error}
+                    inventoryLoading={moduleInventoryState().loading}
+                    safeMode={workspaceState().safeMode}
+                    onRequestCloseMenu={closeSystemMenu}
+                    onRequestRestoreFocus={() => {
+                      const origin = moduleSettingsOrigin;
+                      moduleSettingsOrigin = undefined;
+                      (origin?.isConnected ? origin : systemSummary)?.focus();
+                    }}
+                  />
                   <div class="system-menu__divider" role="separator" />
                   <button
                     type="button"
@@ -544,24 +578,7 @@ export function ProductSurfaceHost(props: SurfaceHostProps) {
                 </div>
               </details>
 
-              <SystemModuleHost
-                moduleRequest={moduleRequest()}
-                onModuleRequestUnavailable={() => {
-                  moduleSettingsOrigin = undefined;
-                  setModuleNavigationUnavailable(true);
-                }}
-                registrations={props.systemModules ?? []}
-                inventory={moduleInventoryState().inventory}
-                inventoryError={moduleInventoryState().error}
-                inventoryLoading={moduleInventoryState().loading}
-                safeMode={workspaceState().safeMode}
-                onRequestCloseMenu={closeSystemMenu}
-                onRequestRestoreFocus={() => {
-                  const origin = moduleSettingsOrigin;
-                  moduleSettingsOrigin = undefined;
-                  (origin?.isConnected ? origin : systemSummary)?.focus();
-                }}
-              />
+
 
               <details class="system-menu__submenu system-menu__about">
                 <summary>

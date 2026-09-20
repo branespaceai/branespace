@@ -1,12 +1,15 @@
 from __future__ import annotations
 
 import unittest
+from copy import deepcopy
 
+from branespace.kernel.domain.capabilities.contract_declarations import CapabilityContractReference
 from branespace.kernel.domain.extensions.plugin_views import (
     PluginViewRecordAccessDeclaration,
     PluginViewTypeDeclaration,
     ViewRecordOperation,
     ViewTypeValidationError,
+    parse_view_type_declarations,
     validate_view_type_declaration_digest,
     validate_view_type_declaration_identity,
     view_type_declaration_digest,
@@ -123,6 +126,60 @@ class PluginViewTypeTests(unittest.TestCase):
             ),
         )
         self.assertEqual(validate_view_type_declaration_digest(digest), digest)
+
+    def test_v2_requires_same_plugin_exact_provided_contract_and_preserves_v1_grammar(self):
+        reference = {
+            "steward_plugin_id": "example.plugin",
+            "contract_id": "game.move.v1",
+            "contract_digest": "sha256:" + "a" * 64,
+        }
+        value = view_type_declaration_manifest_value(view_declaration(style_path=None))
+        value.update(
+            bridge_version=2,
+            placement="system.module",
+            record_access=[],
+            operation_access=[
+                {
+                    "operation_id": "move",
+                    "provider_id": "example.plugin.move",
+                    "capability_name": "game.move",
+                    "contract_reference": reference,
+                }
+            ],
+        )
+
+        def parse(candidate, contracts=True):
+            return parse_view_type_declarations(
+                [candidate],
+                plugin_id="example.plugin",
+                domain_record_types=(),
+                domain_record_presentations=(),
+                runtime_artifacts=("web/workspace.js",),
+                provided_contracts={"game.move": (CapabilityContractReference(**reference),)}
+                if contracts
+                else {},
+            )
+
+        self.assertEqual(view_type_declaration_manifest_value(parse(value)[0]), value)
+        with self.assertRaises(ViewTypeValidationError):
+            parse(value, contracts=False)
+        for field, changed in (
+            ("provider_id", "foreign.plugin.move"),
+            ("operation_id", "move/foreign"),
+            ("contract_reference", reference | {"contract_digest": "sha256:" + "b" * 64}),
+        ):
+            candidate = deepcopy(value)
+            candidate["operation_access"][0][field] = changed
+            with self.subTest(field=field), self.assertRaises(ViewTypeValidationError):
+                parse(candidate)
+        for changed in (
+            {"bridge_version": 1},
+            {"bridge_version": 3},
+            {"placement": "unknown"},
+            {"operation_access": value["operation_access"] * 2},
+        ):
+            with self.subTest(changed=changed), self.assertRaises(ViewTypeValidationError):
+                parse(value | changed)
 
     def test_identity_and_declaration_validation_fail_closed(self) -> None:
         self.assertEqual(

@@ -404,6 +404,11 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 "/plugin-view-assets/read",
                 "post",
             ): 1,
+            (
+                "features/extensions/plugin_views/routes.py",
+                "/plugin-view-operations/invoke",
+                "post",
+            ): 1,
         }
         optional_allowed_routes = {
             (
@@ -589,7 +594,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             sum(
                 len(registered_http_route_path_methods(path)) for path in http_route_source_paths()
             ),
-            229,
+            230,
         )
         self.assertEqual(
             tuple(

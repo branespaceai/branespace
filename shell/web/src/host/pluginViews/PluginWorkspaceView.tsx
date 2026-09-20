@@ -2,6 +2,7 @@ import { For, Show, onCleanup } from "solid-js";
 
 import type { PluginViewTypeDescriptor } from "../../contracts/plugins/pluginViews";
 import { UiLoadingIndicator } from "../ui/UiPrimitives";
+import type { PendingMemoryForget } from "./pluginOperationHost";
 
 export type PluginWorkspaceViewState =
   | "consent"
@@ -17,6 +18,8 @@ export interface PluginWorkspaceViewInstance {
 }
 
 interface PluginWorkspaceViewPaneProps {
+  readonly pending?: readonly PendingMemoryForget[];
+  readonly onRetry?: (key: string) => void;
   readonly instance: PluginWorkspaceViewInstance;
   readonly active: boolean;
   readonly onAuthorize: () => void;
@@ -40,10 +43,19 @@ export function PluginWorkspaceViewPane(props: PluginWorkspaceViewPaneProps) {
         "workspace-plugin-pane--consent": props.instance.state === "consent",
       }}
       role="tabpanel"
+      aria-label={props.instance.view.title}
       aria-labelledby={`workspace-tab-${props.instance.id}`}
       hidden={!props.active}
       aria-busy={props.instance.state === "loading"}
     >
+      <Show when={props.instance.state === "mounted" && (props.pending?.length ?? 0) > 0}>
+        <aside class="workspace-plugin-pane__status" aria-label="Uncertain forget requests">
+          <p>An earlier forget request may have completed. Reconciliation uses its original identity.</p>
+          <For each={props.pending}>{(item) => <div><p>{item.text}</p>
+            <button type="button" class="ui-action" onClick={() => props.onRetry?.(item.key)}>Retry / reconcile</button>
+          </div>}</For>
+        </aside>
+      </Show>
       <Show when={props.instance.state === "consent"}>
         <PluginViewConsent
           instanceId={props.instance.id}
@@ -108,7 +120,7 @@ function PluginViewConsent(props: PluginViewConsentProps) {
           <p>{props.view.description}</p>
           <p class="plugin-view-consent__warning">
             Authorizing loads this exact installed release as executable code in
-            an isolated browser frame. It receives only the record operations
+            an isolated browser frame. It receives only the declared operations
             listed below. The frame reduces authority; it is not a confidentiality
             or availability boundary for code you do not trust.
           </p>
@@ -193,6 +205,15 @@ function PluginViewCoordinate(props: {
             </For>
           </ul>
         </section>
+        <Show when={props.view.bridgeVersion === 2}>
+          <section><h4>Declared plugin operations</h4><ul>
+            <For each={props.view.operationAccess}>{(operation) => <li>
+              <strong>{operation.operationId}</strong><code>{operation.capabilityName}</code>
+              <code>{operation.contractReference.contractId}</code>
+              <code>{operation.contractReference.contractDigest}</code>
+            </li>}</For>
+          </ul><p>Opening this view grants no effect permission. Operations remain subject to host confirmation and current capability policy.</p></section>
+        </Show>
       </Show>
     </div>
   );

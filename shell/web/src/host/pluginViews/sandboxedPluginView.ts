@@ -11,15 +11,19 @@ import type {
   PluginViewOperations,
   PluginViewRecordOperation,
   PluginViewTypeDescriptor,
+  PluginViewOperationResult,
 } from "../../contracts/plugins/pluginViews";
+import type { JsonValue } from "../../contracts/plugins/pluginSettings";
+import { MAX_PLUGIN_VIEW_OPERATION_REPLY_BYTES, MAX_PLUGIN_VIEW_OPERATION_RESULT_BYTES } from "../../contracts/plugins/pluginViews";
 import { samePluginViewCoordinate } from "../../bridge/plugins/pluginViewClient";
-import type { DomainRecordPresentationOutcome } from "../../modules/spatial/records/domainRecordPresentationHost";
+import type { DomainRecordPresentationOutcome } from "../recordPresentations/domainRecordPresentationHost";
 import {
   canonicalJsonV1Bytes,
   type CanonicalJsonValue,
 } from "../../presenter/canonicalJson";
 
 export const SANDBOX_VIEW_PROTOCOL = "branespace.sandbox_view.bridge.v1";
+export const SANDBOX_VIEW_PROTOCOL_V2 = "branespace.sandbox_view.bridge.v2";
 export const SANDBOX_VIEW_HOST_PROTOCOL = "branespace.sandbox_view.host.v1";
 export const SANDBOX_VIEW_HOST_PATH = "/plugin-view-host.html";
 
@@ -37,6 +41,7 @@ const PRESENTATION_REQUEST_DEADLINE_MS = 30 * 60_000;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const ROUTE_ID = /^[a-z0-9](?:[a-z0-9._-]{0,254})$/;
 const METHODS = new Set<SandboxViewMethod>([
+  "plugin.operation",
   "domain_records.query",
   "domain_records.read",
   "domain_records.present_create",
@@ -45,6 +50,7 @@ const METHODS = new Set<SandboxViewMethod>([
 ]);
 
 type SandboxViewMethod =
+  | "plugin.operation"
   | "domain_records.query"
   | "domain_records.read"
   | "domain_records.present_create"
@@ -80,7 +86,10 @@ export interface SandboxedPluginPresentationGateway {
 export interface SandboxedPluginViewOptions {
   readonly view: PluginViewTypeDescriptor;
   readonly pluginViews: PluginViewOperations;
-  readonly domainRecords: DomainRecordOperations;
+  readonly domainRecords?: DomainRecordOperations;
+  readonly operations?: {
+    invoke(operationId: string, payload: Readonly<Record<string, JsonValue>>, signal: AbortSignal): Promise<PluginViewOperationResult>;
+  };
   readonly presentations: SandboxedPluginPresentationGateway;
   readonly onTerminated?: (message: string) => void;
   /** Test seam retained inside the trusted host; never exposed to a plugin. */
@@ -91,9 +100,16 @@ export interface SandboxedPluginViewOptions {
   ) => void;
 }
 
-interface ParsedRequest {
+type ParsedRequest = RecordRequest | OperationRequest;
+interface OperationRequest {
   readonly requestId: string;
-  readonly method: SandboxViewMethod;
+  readonly method: "plugin.operation";
+  readonly operationId: string;
+  readonly payload: Readonly<Record<string, JsonValue>>;
+}
+interface RecordRequest {
+  readonly requestId: string;
+  readonly method: Exclude<SandboxViewMethod, "plugin.operation">;
   readonly recordTypeId: string;
   readonly limit?: number;
   readonly cursor?: string;
@@ -129,6 +145,10 @@ export class SandboxedPluginViewController implements Disposable {
   #mountReject: ((reason?: unknown) => void) | undefined;
 
   constructor(readonly options: SandboxedPluginViewOptions) {}
+
+  private get protocol(): string {
+    return this.options.view.bridgeVersion === 2 ? SANDBOX_VIEW_PROTOCOL_V2 : SANDBOX_VIEW_PROTOCOL;
+  }
 
   async mount(container: HTMLElement): Promise<void> {
     if (this.#disposed || this.#iframe !== undefined) {
@@ -300,6 +320,7 @@ export class SandboxedPluginViewController implements Disposable {
       mount_nonce: this.#mountNonce,
       view_type_id: this.options.view.viewTypeId,
       script_bytes_base64: scriptBytesBase64,
+      ...(this.options.view.bridgeVersion === 2 ? { application_protocol: this.protocol } : {}),
       ...(this.#styleBytesBase64 === undefined
         ? {}
         : { style_bytes_base64: this.#styleBytesBase64 }),
@@ -312,7 +333,7 @@ export class SandboxedPluginViewController implements Disposable {
       return;
     }
     if (!this.#ready) {
-      if (!isReadyMessage(value, this.#mountNonce)) {
+      if (!isReadyMessage(value, this.#mountNonce, this.protocol)) {
         this.fail("The installed plugin view handshake was invalid.");
         return;
       }
@@ -326,14 +347,14 @@ export class SandboxedPluginViewController implements Disposable {
       this.#mountReject = undefined;
       return;
     }
-    const safelyAddressed = safeRequestAddress(value, this.#mountNonce);
+    const safelyAddressed = safeRequestAddress(value, this.#mountNonce, this.protocol);
     if (safelyAddressed === undefined) {
       this.fail("The installed plugin view request could not be safely identified.");
       return;
     }
     let request: ParsedRequest;
     try {
-      request = parseRequest(value, this.#mountNonce);
+      request = parseRequest(value, this.#mountNonce, this.protocol);
     } catch {
       this.postError(safelyAddressed, "invalid_request", "The view request is invalid.");
       return;
@@ -360,6 +381,7 @@ export class SandboxedPluginViewController implements Disposable {
   private async executeRequest(request: ParsedRequest): Promise<void> {
     const controller = new AbortController();
     let timedOut = false;
+    let operationRequested = false;
     const abort = () => controller.abort();
     this.#abort.signal.addEventListener("abort", abort, { once: true });
     const timer = window.setTimeout(() => {
@@ -368,6 +390,22 @@ export class SandboxedPluginViewController implements Disposable {
     }, requestDeadlineMilliseconds(request.method));
     try {
       const types = await this.revalidateCurrent(controller.signal);
+      if (request.method === "plugin.operation") {
+        operationRequested = this.options.operations !== undefined;
+        const result = await this.options.operations?.invoke(request.operationId, request.payload, controller.signal)
+          ?? { outcome: "refused" as const };
+        if (this.#disposed) return;
+        await this.revalidateCurrent(controller.signal);
+        const message = {
+          protocol: this.protocol, kind: "response", mount_nonce: this.#mountNonce,
+          request_id: request.requestId, method: request.method,
+          ...(timedOut ? { outcome: "outcome_unknown" } : result),
+        };
+        if ((result.outcome === "completed" && !messageWithinBound(result.result, MAX_PLUGIN_VIEW_OPERATION_RESULT_BYTES)) ||
+            !messageWithinBound(message, MAX_PLUGIN_VIEW_OPERATION_REPLY_BYTES)) throw new TypeError();
+        this.#port?.postMessage(message);
+        return;
+      }
       const access = this.options.view.recordAccess.find(
         (candidate) => candidate.recordTypeId === request.recordTypeId,
       );
@@ -389,7 +427,7 @@ export class SandboxedPluginViewController implements Disposable {
           this.postError(request.requestId, "invalid_request", "The query cursor was not issued to this view.");
           return;
         }
-        const page = await this.options.domainRecords.queryDomainRecords({
+        const page = await this.options.domainRecords!.queryDomainRecords({
           ...reference(recordType),
           limit: request.limit ?? 50,
           ...(cursor === undefined ? {} : { cursor }),
@@ -400,7 +438,7 @@ export class SandboxedPluginViewController implements Disposable {
         return;
       }
       if (request.method === "domain_records.read") {
-        const record = await this.options.domainRecords.readDomainRecord({
+        const record = await this.options.domainRecords!.readDomainRecord({
           ...reference(recordType),
           recordId: request.recordId ?? "",
           signal: controller.signal,
@@ -432,7 +470,13 @@ export class SandboxedPluginViewController implements Disposable {
       this.postPresentationResponse(request, outcome);
     } catch (error) {
       if (this.#disposed) return;
-      if (timedOut) {
+      if (operationRequested) {
+        this.#port?.postMessage({
+          protocol: this.protocol, kind: "response", mount_nonce: this.#mountNonce,
+          request_id: request.requestId, method: request.method, outcome: "outcome_unknown",
+        });
+        if (error instanceof NotCurrentError) queueMicrotask(() => this.fail("The installed plugin view is no longer current."));
+      } else if (timedOut) {
         this.postError(request.requestId, "deadline_exceeded", "The view request deadline elapsed.");
       } else if (error instanceof NotCurrentError) {
         this.postError(request.requestId, "not_current", "The installed view is no longer current.");
@@ -465,13 +509,15 @@ export class SandboxedPluginViewController implements Disposable {
     ) {
       throw new NotCurrentError();
     }
+    if (currentView.recordAccess.length === 0) return new Map();
+    if (!this.options.domainRecords) throw new NotCurrentError();
     const domainCatalog = await this.options.domainRecords.listDomainRecordTypes({ signal });
     return closeRecordTypes(currentView, domainCatalog);
   }
 
   private postResponse(request: ParsedRequest, result: unknown): void {
     this.#port?.postMessage({
-      protocol: SANDBOX_VIEW_PROTOCOL,
+      protocol: this.protocol,
       kind: "response",
       mount_nonce: this.#mountNonce,
       request_id: request.requestId,
@@ -486,7 +532,7 @@ export class SandboxedPluginViewController implements Disposable {
     outcome: DomainRecordPresentationOutcome,
   ): void {
     this.#port?.postMessage({
-      protocol: SANDBOX_VIEW_PROTOCOL,
+      protocol: this.protocol,
       kind: "response",
       mount_nonce: this.#mountNonce,
       request_id: request.requestId,
@@ -501,7 +547,7 @@ export class SandboxedPluginViewController implements Disposable {
     message: string,
   ): void {
     this.#port?.postMessage({
-      protocol: SANDBOX_VIEW_PROTOCOL,
+      protocol: this.protocol,
       kind: "error",
       mount_nonce: this.#mountNonce,
       request_id: requestId,
@@ -621,9 +667,17 @@ function readBridgeResult(record: DomainRecord): unknown {
   };
 }
 
-function parseRequest(value: unknown, mountNonce: string): ParsedRequest {
+function parseRequest(value: unknown, mountNonce: string, protocol = SANDBOX_VIEW_PROTOCOL): ParsedRequest {
   const record = requireObject(value);
   const method = requireEnum(record.method, METHODS);
+  if (method === "plugin.operation") {
+    requireExactKeys(record, ["protocol", "kind", "mount_nonce", "request_id", "method", "operation_id", "payload"]);
+    if (protocol !== SANDBOX_VIEW_PROTOCOL_V2 || record.protocol !== protocol || record.kind !== "request" || record.mount_nonce !== mountNonce) throw new TypeError();
+    const payload = requireObject(record.payload);
+    if (canonicalJsonV1Bytes(payload as CanonicalJsonValue).byteLength > 65_536) throw new TypeError();
+    return { method, requestId: requireText(record.request_id, 1, MAX_REQUEST_ID_LENGTH),
+      operationId: requireMatchingText(record.operation_id, ROUTE_ID), payload: payload as Record<string, JsonValue> };
+  }
   const common = ["protocol", "kind", "mount_nonce", "request_id", "method", "record_type_id"];
   const optional: string[] = [];
   if (method === "domain_records.query") {
@@ -634,7 +688,7 @@ function parseRequest(value: unknown, mountNonce: string): ParsedRequest {
   }
   requireExactKeys(record, common, optional);
   if (
-    record.protocol !== SANDBOX_VIEW_PROTOCOL ||
+    record.protocol !== protocol ||
     record.kind !== "request" ||
     record.mount_nonce !== mountNonce
   ) throw new TypeError();
@@ -661,11 +715,11 @@ function parseRequest(value: unknown, mountNonce: string): ParsedRequest {
   };
 }
 
-function safeRequestAddress(value: unknown, mountNonce: string): string | undefined {
+function safeRequestAddress(value: unknown, mountNonce: string, protocol = SANDBOX_VIEW_PROTOCOL): string | undefined {
   try {
     const record = requireObject(value);
     if (
-      record.protocol !== SANDBOX_VIEW_PROTOCOL ||
+      record.protocol !== protocol ||
       record.kind !== "request" ||
       record.mount_nonce !== mountNonce
     ) return undefined;
@@ -675,11 +729,11 @@ function safeRequestAddress(value: unknown, mountNonce: string): string | undefi
   }
 }
 
-function isReadyMessage(value: unknown, mountNonce: string): boolean {
+function isReadyMessage(value: unknown, mountNonce: string, protocol = SANDBOX_VIEW_PROTOCOL): boolean {
   try {
     const record = requireObject(value);
     requireExactKeys(record, ["protocol", "kind", "mount_nonce"]);
-    return record.protocol === SANDBOX_VIEW_PROTOCOL &&
+    return record.protocol === protocol &&
       record.kind === "ready" &&
       record.mount_nonce === mountNonce;
   } catch {
@@ -687,11 +741,11 @@ function isReadyMessage(value: unknown, mountNonce: string): boolean {
   }
 }
 
-function messageWithinBound(value: unknown): boolean {
+function messageWithinBound(value: unknown, maximumBytes = MAX_MESSAGE_BYTES): boolean {
   try {
     requireStrictJson(value);
     return canonicalJsonV1Bytes(value as CanonicalJsonValue).byteLength <=
-      MAX_MESSAGE_BYTES;
+      maximumBytes;
   } catch {
     return false;
   }

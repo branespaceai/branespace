@@ -29,6 +29,10 @@ local assets and same-manifest domain-record read or host-presentation scopes;
 the declaration itself executes nothing and grants no browser or mutation
 authority.
 
+ADR-153's 2026-09-19 amendment adds optional module placement and v2 exact
+same-plugin operation references to `view_types`. They are inert consumer
+requirements and never grants, routes, handlers or secret authority.
+
 Amended by ADR-154 on 2026-08-31 to admit the closed inert
 `domain_record_authority` manifest family. It binds one settings-selected mode
 across the complete same-manifest domain-record set to either unchanged

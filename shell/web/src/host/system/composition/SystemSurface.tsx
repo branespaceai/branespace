@@ -70,7 +70,7 @@ import {
 } from "../plugins/SystemPluginsPanel";
 import { SystemProfilesPanel } from "../profiles/catalog/SystemProfilesPanel";
 import { SystemSkillsPanel } from "../skills/SystemSkillsPanel";
-import { UiRefreshIcon as RefreshIcon, UiTooltip } from "../../ui/UiPrimitives";
+import { UiCloseIcon as CloseIcon, UiRefreshIcon as RefreshIcon, UiTooltip } from "../../ui/UiPrimitives";
 import {
   pluginRuntimeInventoryMatchesCandidate,
 } from "../plugins/pluginRuntimeReconciliation";
@@ -922,6 +922,7 @@ export function SystemSurface(props: SystemSurfaceProps) {
 
       <SystemPanel id="settings" active={section() === "settings"}>
         <SystemPluginSettingsPanel
+          pluginNames={new Map((inventory()?.entries ?? []).map((entry) => [entry.pluginId, entry.name]))}
           authorityAvailable={props.pluginSettings !== undefined}
           catalog={settingsCatalog()}
           catalogError={settingsCatalogError()}
@@ -970,14 +971,6 @@ export function SystemSurface(props: SystemSurfaceProps) {
         />
       </SystemPanel>
     </section>
-  );
-}
-
-function CloseIcon() {
-  return (
-    <svg viewBox="0 0 20 20" aria-hidden="true">
-      <path d="m5 5 10 10M15 5 5 15" />
-    </svg>
   );
 }
 

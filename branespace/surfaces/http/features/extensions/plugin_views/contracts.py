@@ -39,6 +39,16 @@ class PluginViewAssetProjection:
 
 
 class PluginViewEndpoint(Protocol):
+    def invoke_operation(
+        self,
+        *,
+        coordinate: Mapping[str, Any],
+        operation_id: str,
+        payload: Mapping[str, Any],
+        authority_scope: str,
+        action_id: str,
+    ) -> Mapping[str, Any]: ...
+
     def list_view_types(self) -> PluginViewTypeCatalogProjection: ...
 
     def read_asset(

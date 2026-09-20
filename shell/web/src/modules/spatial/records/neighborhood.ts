@@ -9,7 +9,7 @@ import {
   type SpatialSemanticNeighborhoodFreshness,
   type SpatialSemanticRecordNeighborhood
 } from "../../../contracts/relevance/spatial";
-import { DomainRecordPresentationHost } from "./domainRecordPresentationHost";
+import { DomainRecordPresentationHost } from "../../../host/recordPresentations/domainRecordPresentationHost";
 import { semanticProviderLabel } from "../presentation/dom";
 import type {
   DomainRecordRelevanceUiState,

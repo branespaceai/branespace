@@ -91,6 +91,7 @@ describe("trusted Web Shell session expiry", () => {
       "inspectRemoteClientSelection",
       "inspectRemoteSource",
       "installPlugin",
+      "invokePluginViewOperation",
       "invokeSystemProviderProbe",
       "listBrowserBindings",
       "listCompositionPresets",

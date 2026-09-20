@@ -123,8 +123,9 @@
                 "view_type_id",
                 "script_bytes_base64",
               ],
-              ["style_bytes_base64"],
+              ["style_bytes_base64", "application_protocol"],
             ) ||
+            (value.application_protocol !== undefined && value.application_protocol !== "branespace.sandbox_view.bridge.v2") ||
             value.protocol !== HOST_PROTOCOL ||
             value.kind !== "install" ||
             value.challenge !== challenge ||
@@ -135,6 +136,7 @@
           }
           installed = true;
           var applicationPort = event.ports[0];
+          var applicationProtocol = value.application_protocol || APPLICATION_PROTOCOL;
           var trustedMessageEvent = window.MessageEvent;
           var trustedDispatch = window.dispatchEvent.bind(window);
           var closeApplicationPort = applicationPort.close.bind(applicationPort);
@@ -166,7 +168,7 @@
             trustedDispatch(
               new trustedMessageEvent("message", {
                 data: {
-                  protocol: APPLICATION_PROTOCOL,
+                  protocol: applicationProtocol,
                   kind: "initialize",
                   mount_nonce: event.data.mount_nonce,
                   view_type_id: event.data.view_type_id,

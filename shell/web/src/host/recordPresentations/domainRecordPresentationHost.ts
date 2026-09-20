@@ -1,5 +1,6 @@
-import type { Disposable } from "../../../composition/contracts";
-import { ApiClientError } from "../../../bridge/transport/apiClient";
+import "./domain-records.css";
+import type { Disposable } from "../../composition/contracts";
+import { ApiClientError } from "../../bridge/transport/apiClient";
 import type {
   DomainRecord,
   DomainRecordDocument,
@@ -8,8 +9,8 @@ import type {
   DomainRecordType,
   DomainRecordTypeCatalog,
   DomainRecordTypeReference,
-} from "../../../contracts/records/domainRecords";
-import { setUiTooltip } from "../../../host/ui/tooltipOverlay";
+} from "../../contracts/records/domainRecords";
+import { setUiTooltip } from "../ui/tooltipOverlay";
 import {
   documentFromForm,
   renderField,

@@ -221,7 +221,7 @@ export function ShellCompositionWorkspace(
     safeMode,
     onRecordsChanged: () => spatialCandidateCorpus.invalidate(),
   });
-  const pluginViewCatalog = installedViews.catalog;
+  const pluginViewCatalog = () => installedViews.catalog().filter((view) => view.placement !== "system.module");
   const pluginViewCatalogLoading = installedViews.catalogLoading;
   const pluginViewCatalogError = installedViews.catalogError;
   const pluginViewInstances = installedViews.instances;
@@ -315,7 +315,7 @@ export function ShellCompositionWorkspace(
     openPluginViewConsent,
     refreshCatalog: installedViews.refreshCatalog,
     installedAvailable: () =>
-      props.pluginViews !== undefined && props.domainRecords !== undefined,
+      props.pluginViews !== undefined,
   });
   const WorkspaceViewMenu = viewMenu.View;
   const WorkspaceTabs = createWorkspaceTabs({
@@ -913,6 +913,8 @@ export function ShellCompositionWorkspace(
                       instance={instance()}
                       active={activePluginViewId() === viewId}
                       onAuthorize={() => void installedViews.authorize(viewId)}
+                      pending={installedViews.pending(instance().view)}
+                      onRetry={(key) => void installedViews.retry(viewId, key)}
                       onClose={() => closePluginView(viewId)}
                       onMountTarget={(target) => {
                         installedViews.setMountTarget(viewId, target);

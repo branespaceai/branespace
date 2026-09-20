@@ -253,8 +253,6 @@ function ProductShell(props: ProductShellProps) {
   onCleanup(() => runDefaults.dispose());
   const systemModules = createBundledSystemModules({
     agenticRunDefaults: () => props.commands ? runDefaults.operations : undefined,
-    memoryManager: () => props.commands,
-    defaultConnectionCredentials: () => props.commands,
   });
   return (
     <div class="shell-root shell-root--product">
@@ -266,6 +264,7 @@ function ProductShell(props: ProductShellProps) {
           recoveryRegion={props.recoveryRegion}
           reconcileManagedRuntime={props.reconcileManagedRuntime}
           pluginSettings={props.commands}
+          defaultConnectionCredentials={props.commands}
           memoryRebuilds={props.commands}
           pluginRegistries={props.commands}
           connections={props.commands}

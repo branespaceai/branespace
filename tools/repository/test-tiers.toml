@@ -1,11 +1,11 @@
 schema_version = 2
-test_count = 10009
-test_id_sha256 = "b3f52ac87103dd689fac29ac8de1c318039dada6a452b329b234e32a27b8629e"
+test_count = 10021
+test_id_sha256 = "f300e9138e0fb1bc91bff73572503ea0f3fa5e847fdcf90aac249fd619a679b3"
 live_test_id = "tests.integration.models.providers.test_ollama_embedding_provider_runtime.OllamaEmbeddingLiveSmokeTests.test_qwen3_embedding_0_6b"
 
 [lanes.unit]
-test_count = 2216
-test_id_sha256 = "0ca442051ee8dd50bd45fabe1a52e79888a483f4fa85a3a70d2d79a10e32ec30"
+test_count = 2219
+test_id_sha256 = "b60e54f7aa4fa8fc9a390d23ee31ccde4e2cd974bfb5ffb035779c2223684947"
 
 [lanes.contract]
 test_count = 922
@@ -13,23 +13,23 @@ test_id_sha256 = "2f5cbfd39f2dc2fd12d8841a85d5808374359021be50b156de0984e82545f5
 
 [lanes.architecture]
 test_count = 495
-test_id_sha256 = "14da15e07c83027e7e0abd77e5194fb0a9218e9b41e861e401cd2dc20c53a077"
+test_id_sha256 = "7d7584e9d46e3b7fae32edc0a8edc481291323f504456f55dc41888895470f4d"
 
 [lanes.fast]
-test_count = 3633
-test_id_sha256 = "906a4158f3836a98adaf4de1e570c5eb4631326d7f2691597fa80a3a3741532c"
+test_count = 3636
+test_id_sha256 = "f2a1185c572e702d9cd0a56bdf315006f65e16242a5915e90e4c9d7fd8f80b09"
 
 [lanes.integration]
-test_count = 5613
-test_id_sha256 = "c6682f21f722c95aa02e6e4213ad9c83bc8ff21a5864b9861719a412f6f87d3d"
+test_count = 5622
+test_id_sha256 = "057239bd276533825fafdf9a547c171ffea0a94ba1c4f57a9383a7ba5af8cef3"
 
 [lanes.system]
 test_count = 762
 test_id_sha256 = "6b581a4c0e9dbf721d5623656eb1b4edb1d34df604390b74d1512b3e5f9f2f2c"
 
 [lanes.extended]
-test_count = 6375
-test_id_sha256 = "2fe74a26d212aece731ffed45e4b1bc18cc84ecc1ca811b435b1d5dad6158581"
+test_count = 6384
+test_id_sha256 = "ce3afc3024cc8a22f309fb7af22d7a901e94c95673fb96f4f4afed6bbde1eed6"
 
 [lanes.live]
 test_count = 1
@@ -549,6 +549,7 @@ test_id_sha256 = "d0468b1101958087ae2f22cd50f6961c29ac6e386996b7f41e136daad8c24a
 "tests.integration.extensions.mcp_gateway.transport.test_transport" = "integration"
 "tests.integration.extensions.plugin_views.test_http_plugin_views" = "integration"
 "tests.integration.extensions.plugin_views.test_plugin_view_catalog" = "integration"
+"tests.integration.extensions.plugin_views.test_plugin_view_operations" = "integration"
 "tests.integration.extensions.registry.test_http_plugin_registry_sources" = "integration"
 "tests.integration.extensions.registry_sources.test_cli_plugin_registries" = "integration"
 "tests.integration.extensions.registry_sources.test_plugin_registry_source_server_composition" = "integration"

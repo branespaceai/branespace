@@ -145,6 +145,14 @@ otherwise it merely builds on the prior decision.
 
 ## Current Decision Spine
 
+ADR-153's owner-approved 2026-09-19 amendment places provider managers in their
+own verified plugin artifacts and derives module settings/credentials from
+activated declarations. Its additive v2 bridge admits finitely declared,
+same-plugin operations through existing capability policy, exact contracts and
+runtime sidecars (ADR-117/118); v1 remains unchanged. ADR-149's private Memory
+custody and uncertain-effect rules remain in force. ADR-064 declarations remain
+inert, and ADR-074 credentials remain host-owned.
+
 ADR-007's 2026-09-19 layout amendment permits one directory level for related
 plugins inside an explicitly supplied source catalog. Flat catalogs, inert
 discovery, manifest containment, duplicate-ID conflicts, and lifecycle authority
@@ -557,15 +565,13 @@ provider-private corpus: a bounded, local, model-free item inventory and an
 idempotent exact-revision logical forget. Forget creates a private content-free
 tombstone that excludes the item from recall and revectorization; it is not
 physical deletion, portable Memory, future semantic suppression, or forensic
-erasure. The bundled Shell may expose the typed operations under System Modules
-without admitting arbitrary installed-plugin frontend code or a generic plugin
-dispatcher. Its 2026-08-29 in-place amendment recognizes Memory and Brave
-Search as the two concrete consumers of a compile-time bundled-manager
-convention. Each manager remains bound to exact backend dependencies and a
-narrow host-authored facade; plugin installation cannot contribute frontend
-bytes, transport authority, or an opaque dispatch payload.
-Its 2026-09-13 amendment adds ADR-159's Agentic Engine request-default manager as a third compiled consumer,
-with the exact active Agentic Engine dependency and only typed inspect/compare-and-replace operations.
+erasure. ADR-153's 2026-09-19 amendment replaces the former compiled Memory
+and Brave managers: activated declarations drive generic settings and credential
+forms, while custom managers belong to their plugin's verified sandboxed view.
+Memory retains typed private custody, host confirmation and provider-private
+idempotency; declarations never grant generic transport or effect authority.
+ADR-159's host-owned Agentic Engine request defaults remain a compiled manager
+with an exact active backend dependency and typed inspect/compare-and-replace operations.
 
 ADR-150 admits the inert `domain_record_types` manifest family and one closed
 host-owned create/query/full-replace/logical-tombstone state machine over exact

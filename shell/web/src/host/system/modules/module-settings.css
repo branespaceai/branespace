@@ -1,4 +1,4 @@
-.brave-search-manager {
+.module-credential {
   display: grid;
   gap: 14px;
   min-width: 0;
@@ -6,24 +6,24 @@
   font-size: 0.78rem;
 }
 
-.brave-search-manager__intro {
+.module-credential__intro {
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
   gap: 16px;
 }
 
-.brave-search-manager__intro p,
-.brave-search-manager__form p {
+.module-credential__intro p,
+.module-credential__form p {
   margin: 0;
 }
 
-.brave-search-manager__intro > div > p:last-child,
-.brave-search-manager__form p {
+.module-credential__intro > div > p:last-child,
+.module-credential__form p {
   color: var(--shell-muted);
 }
 
-.brave-search-manager__eyebrow {
+.module-credential__eyebrow {
   margin-bottom: 3px !important;
   color: var(--shell-accent);
   font-size: 0.65rem;
@@ -32,7 +32,7 @@
   text-transform: uppercase;
 }
 
-.brave-search-manager__status {
+.module-credential__status {
   display: flex;
   min-height: 42px;
   align-items: center;
@@ -43,15 +43,15 @@
   background: var(--shell-panel-subtle);
 }
 
-.brave-search-manager__status-value {
+.module-credential__status-value {
   font-weight: 750;
 }
 
-.brave-search-manager__status-value--configured {
+.module-credential__status-value--configured {
   color: var(--shell-pass);
 }
 
-.brave-search-manager__form {
+.module-credential__form {
   display: grid;
   gap: 7px;
   padding: 13px;
@@ -60,12 +60,12 @@
   background: var(--shell-panel);
 }
 
-.brave-search-manager__form label {
+.module-credential__form label {
   font-size: 0.76rem;
   font-weight: 750;
 }
 
-.brave-search-manager__form input {
+.module-credential__form input {
   min-width: 0;
   min-height: 40px;
   padding: 0 11px;
@@ -76,23 +76,29 @@
   font-family: var(--shell-font-mono);
 }
 
-.brave-search-manager__form input:focus-visible {
+.module-credential__form input:focus-visible {
   outline: 3px solid color-mix(in srgb, var(--shell-focus), transparent 60%);
   outline-offset: 2px;
 }
 
-.brave-search-manager__actions {
+.module-credential__actions {
   display: flex;
   justify-content: flex-end;
   margin-top: 3px;
 }
 
 @media (max-width: 620px) {
-  .brave-search-manager__intro {
+  .module-credential__intro {
     display: grid;
   }
 
-  .brave-search-manager__intro > button {
+  .module-credential__intro > button {
     justify-self: start;
   }
 }
+
+.module-settings { display: grid; gap: 20px; }
+.module-settings textarea { width: 100%; min-height: 180px; }
+.module-settings .workspace-plugin-pane { position: relative; min-height: 400px; }
+.module-settings .workspace-plugin-pane__mount { min-height: 400px; }
+.module-settings .sandbox-plugin-view-frame { width: 100%; height: 60vh; min-height: 400px; border: 0; }
