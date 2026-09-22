@@ -425,7 +425,7 @@ export function SystemProfileSecondaryPanels(
         <Show when={props.toolbarActionMount()}>
           {mount => <Portal mount={mount()}>
             <ProfileHelpTip ariaLabel="About capability contract profiles"
-              label="Each capability groups its declared contract variants and versions. Expand a row to compare their identities. Policy defaults are available on the applicable capability; plugin settings remain in Modules." />
+              label="Open a capability’s details to compare its declared contract variants and versions. Policy defaults are available on the applicable capability; plugin settings remain in Modules." />
           </Portal>}
         </Show>
         <ContractProfilesPanel profiles={props.profiles} loading={props.loading} error={props.error}

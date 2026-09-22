@@ -36,7 +36,7 @@
     --br-shadow-float: 0 16px 48px rgb(43 31 37 / 13%), 0 2px 8px rgb(43 31 37 / 5%), inset 0 1px 0 white;
     --br-radius-base: 0.42rem;
     --br-radius-panel-base: 0.86rem;
-    --br-glass-blur: 20px;
+    --br-glass-blur: 3px;
     --br-letter-spacing: -.015em;
   }
 }

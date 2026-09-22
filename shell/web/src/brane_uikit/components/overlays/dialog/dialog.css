@@ -2,6 +2,14 @@
 @layer br.controls {
   .br-overlay { position: fixed; inset: 0; z-index: var(--br-overlay-z); background: var(--br-scrim); animation: br-overlay-out var(--br-duration-normal) ease forwards; }
   .br-overlay[data-expanded] { animation: br-overlay-in var(--br-duration-normal) ease; }
+  @supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+    .br-uikit[data-glass="true"] .br-overlay {
+      /* Keep the skin's scrim hue, with less dimming so the blurred scene shows through. */
+      background: color-mix(in srgb, var(--br-scrim) 50%, transparent);
+      -webkit-backdrop-filter: blur(var(--br-glass-blur));
+      backdrop-filter: blur(var(--br-glass-blur));
+    }
+  }
   .br-dialog-positioner { position: fixed; inset: 0; z-index: var(--br-overlay-z); display: grid; place-items: center; padding: 1.25rem; pointer-events: none; }
   .br-dialog { position: relative; pointer-events: auto; width: min(29rem, 100%); max-height: calc(100dvh - 2.5rem); overflow-y: auto; overscroll-behavior: contain; padding: 2rem; background: var(--br-popup); color: var(--br-text); border: 1px solid var(--br-border-strong); border-radius: calc(var(--br-radius-panel) + .3rem); box-shadow: var(--br-shadow-float); animation: br-dialog-out var(--br-duration-normal) var(--br-ease) forwards; }
   .br-dialog[data-expanded] { animation: br-dialog-in var(--br-duration-slow) var(--br-ease); }
@@ -37,4 +45,16 @@
   @keyframes br-overlay-out { from { opacity: 1; } to { opacity: 0; } }
   @keyframes br-dialog-in { from { opacity: 0; transform: translateY(8px) scale(.97); } to { opacity: 1; transform: none; } }
   @keyframes br-dialog-out { from { opacity: 1; } to { opacity: 0; transform: translateY(5px) scale(.985); } }
+}
+@layer br.preferences {
+  @media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
+    .br-uikit .br-overlay {
+      background: var(--br-scrim);
+      -webkit-backdrop-filter: none;
+      backdrop-filter: none;
+    }
+  }
+  @media (forced-colors: active) {
+    .br-uikit .br-overlay { -webkit-backdrop-filter: none; backdrop-filter: none; }
+  }
 }

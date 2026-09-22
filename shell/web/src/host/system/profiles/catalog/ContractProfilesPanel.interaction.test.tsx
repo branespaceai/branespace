@@ -56,42 +56,48 @@ function button(label: string, root: ParentNode = document) {
 }
 async function settled() { for (let index = 0; index < 15; index++) await Promise.resolve(); }
 
-test("groups variants by capability and exposes each contract and semantic profile identity on expansion", async () => {
+test("lists capabilities without expandable rows and opens their contracts in a dialog", async () => {
   const host = mount([modelV1, modelV2, sequential, posix, windows]);
-  const agents = button("Expand Agent Run contracts", host);
-  const computers = button("Expand Computer Execute contracts", host);
-  expect(agents.getAttribute("aria-expanded")).toBe("false");
-  expect(computers.getAttribute("aria-expanded")).toBe("false");
+  const agents = button("View Agent Run contracts", host);
+  expect(host.querySelectorAll('table[aria-label="Capability contracts"] > tbody > tr')).toHaveLength(2);
+  expect(host.querySelector(".br-collapsible__trigger")).toBeNull();
   expect(agents.closest("tr")?.textContent).toContain("3");
-  expect(computers.closest("tr")?.textContent).toContain("2");
-  agents.click(); await settled();
-  expect(button("Collapse Agent Run contracts", host).getAttribute("aria-expanded")).toBe("true");
+  expect(button("View Computer Execute contracts", host).closest("tr")?.textContent).toContain("2");
+  expect(host.textContent).not.toContain(modelV1.contractId);
+  agents.focus(); agents.click(); await settled();
+  const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
+  expect(dialog.textContent).toContain("Agent Run contracts");
+  expect(dialog.getAttribute("aria-modal")).toBe("true");
   for (const item of [modelV1, modelV2, sequential]) {
-    const row = button(`View details for ${item.contractId}`, host).closest("tr")!;
+    const row = button(`View details for ${item.contractId}`, dialog).closest("tr")!;
     expect(row.textContent).toContain(item.contractId);
     expect(row.textContent).toContain(item.profileId);
   }
-  expect(button(`View details for ${modelV1.contractId}`, host).closest("tr")?.querySelector(".profile-inventory__name")?.textContent).toBe("Model Only · v1");
-  expect(button(`View details for ${modelV2.contractId}`, host).closest("tr")?.querySelector(".profile-inventory__name")?.textContent).toBe("Model Only · v2");
-  expect(button(`View details for ${sequential.contractId}`, host).closest("tr")?.querySelector(".profile-inventory__name")?.textContent).toBe("Sequential · v1");
-  expect(button("Expand Computer Execute contracts", host).getAttribute("aria-expanded")).toBe("false");
-  button("Collapse Agent Run contracts", host).click();
-  expect(button("Expand Agent Run contracts", host).getAttribute("aria-expanded")).toBe("false");
+  expect(dialog.textContent).not.toContain(posix.contractId);
+  expect(button(`View details for ${modelV1.contractId}`, dialog).closest("tr")?.querySelector(".profile-inventory__name")?.textContent).toBe("Model Only · v1");
+  expect(button(`View details for ${modelV2.contractId}`, dialog).closest("tr")?.querySelector(".profile-inventory__name")?.textContent).toBe("Model Only · v2");
+  expect(button(`View details for ${sequential.contractId}`, dialog).closest("tr")?.querySelector(".profile-inventory__name")?.textContent).toBe("Sequential · v1");
+  button("Close Agent Run contracts", dialog).click(); await settled();
+  expect(document.querySelector('[role="dialog"]')).toBeNull();
+  await vi.waitFor(() => expect(document.activeElement).toBe(agents));
 });
 
-test("identically humanized capability names remain separate groups", async () => {
+test("identically humanized capabilities open only their own declared contracts", async () => {
   const dotted = profile("records.read", "records.read.document.v1", "dotted.records.v1");
   const underscored = profile("records_read", "records_read.document.v2", "underscored.records.v2");
   const host = mount([dotted, underscored]);
-  const expand = buttons("Expand Records Read contracts", host);
-  expect(expand).toHaveLength(2);
-  expand[0]!.click(); await settled();
-  expect(buttons("Collapse Records Read contracts", host)).toHaveLength(1);
-  expect(buttons("Expand Records Read contracts", host)).toHaveLength(1);
-  button("Expand Records Read contracts", host).click(); await settled();
-  expect(buttons("Collapse Records Read contracts", host)).toHaveLength(2);
-  expect(button(`View details for ${dotted.contractId}`, host).closest("tr")?.textContent).toContain(dotted.profileId);
-  expect(button(`View details for ${underscored.contractId}`, host).closest("tr")?.textContent).toContain(underscored.profileId);
+  const actions = buttons("View Records Read contracts", host);
+  expect(actions).toHaveLength(2);
+  for (const action of actions) {
+    const identity = action.closest("tr")!.querySelector("code")!.textContent;
+    action.click(); await settled();
+    const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
+    const selected = identity === dotted.capabilityName ? dotted : underscored;
+    const other = selected === dotted ? underscored : dotted;
+    expect(dialog.textContent).toContain(selected.profileId);
+    expect(dialog.textContent).not.toContain(other.profileId);
+    button("Close Records Read contracts", dialog).click(); await settled();
+  }
 });
 
 test.each([
@@ -100,49 +106,43 @@ test.each([
   ["request schema", "request.sequence-shape.v1"],
   ["response schema", "response.sequence-shape.v1"],
   ["steward", "example.sequential"],
-])("search matches %s and reveals the matching variant without another click", async (_, query) => {
+])("search matches %s and opens the capability's complete contract list", async (_, query) => {
   const host = mount([modelV1, sequential, posix], { query }); await settled();
-  expect(button("Collapse Agent Run contracts", host).getAttribute("aria-expanded")).toBe("true");
-  expect(button(`View details for ${sequential.contractId}`, host).closest("tr")?.textContent).toContain(sequential.profileId);
-  expect(buttons(`View details for ${modelV1.contractId}`, host)).toHaveLength(0);
-  expect(buttons("Expand Computer Execute contracts", host)).toHaveLength(0);
+  expect(buttons("View Computer Execute contracts", host)).toHaveLength(0);
+  expect(document.querySelector('[role="dialog"]')).toBeNull();
+  button("View Agent Run contracts", host).click(); await settled();
+  const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
+  expect(button(`View details for ${sequential.contractId}`, dialog).closest("tr")?.textContent).toContain(sequential.profileId);
+  expect(button(`View details for ${modelV1.contractId}`, dialog)).toBeDefined();
 });
 
-test("changing search reveals exact version matches and restores grouped browsing when cleared", async () => {
+test("changing and clearing search filters capability rows without expanding them", async () => {
   const [query, setQuery] = createSignal("");
   const host = document.createElement("div"); document.body.append(host);
-  dispose = render(() => <ContractProfilesPanel profiles={catalog([modelV1, modelV2])} query={query()} />, host);
-  expect(button("Expand Agent Run contracts", host).getAttribute("aria-expanded")).toBe("false");
+  dispose = render(() => <ContractProfilesPanel profiles={catalog([modelV1, modelV2, posix])} query={query()} />, host);
   setQuery("model-only.v2"); await settled();
-  expect(button(`View details for ${modelV2.contractId}`, host).closest("tr")?.textContent).toContain(modelV2.profileId);
-  expect(buttons(`View details for ${modelV1.contractId}`, host)).toHaveLength(0);
+  expect(button("View Agent Run contracts", host).closest("tr")?.textContent).toContain("2");
+  expect(buttons("View Computer Execute contracts", host)).toHaveLength(0);
+  setQuery("no matching contract"); await settled();
+  expect(host.textContent).toContain("No capability contracts match your search.");
   setQuery(""); await settled();
-  const expand = buttons("Expand Agent Run contracts", host)[0]; expand?.click(); await settled();
-  expect(button(`View details for ${modelV1.contractId}`, host)).toBeDefined();
-  expect(button(`View details for ${modelV2.contractId}`, host)).toBeDefined();
+  expect(button("View Agent Run contracts", host)).toBeDefined();
+  expect(button("View Computer Execute contracts", host)).toBeDefined();
+  expect(document.querySelector('[role="dialog"]')).toBeNull();
 });
 
-test("a matching search group can be explicitly collapsed and reopened", async () => {
-  const host = mount([modelV1, modelV2], { query: "model-only.v2" }); await settled();
-  const collapse = button("Collapse Agent Run contracts", host);
-  expect(collapse.getAttribute("aria-expanded")).toBe("true");
-  collapse.click(); await settled();
-  const expand = button("Expand Agent Run contracts", host);
-  expect(expand.getAttribute("aria-expanded")).toBe("false");
-  expand.click(); await settled();
-  expect(button("Collapse Agent Run contracts", host).getAttribute("aria-expanded")).toBe("true");
-  expect(button(`View details for ${modelV2.contractId}`, host).closest("tr")?.textContent).toContain(modelV2.profileId);
-  expect(buttons(`View details for ${modelV1.contractId}`, host)).toHaveLength(0);
-});
-
-test("contract details show exact schemas, digest and identities using the key/value presentation", async () => {
-  const host = mount([modelV2]); button("Expand Agent Run contracts", host).click(); await settled();
-  button(`View details for ${modelV2.contractId}`, host).click(); await settled();
-  const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
-  expect(dialog).not.toBeNull();
+test("contract schema details close back to the capability dialog", async () => {
+  const host = mount([modelV2]); button("View Agent Run contracts", host).click(); await settled();
+  const parent = document.querySelector<HTMLElement>('[role="dialog"]')!;
+  const action = button(`View details for ${modelV2.contractId}`, parent);
+  action.focus(); action.click(); await settled();
+  const dialog = button("Close capability contract details").closest<HTMLElement>('[role="dialog"]')!;
   for (const value of [modelV2.profileId, modelV2.contractId, modelV2.capabilityName, modelV2.stewardPluginId,
     modelV2.requestSchemaId, modelV2.responseSchemaId, modelV2.contractDigest, modelV2.mediaType]) expect(dialog.textContent).toContain(value);
   expect(dialog.querySelector("table")).not.toBeNull();
+  button("Close capability contract details", dialog).click(); await settled();
+  expect(parent.isConnected).toBe(true);
+  await vi.waitFor(() => expect(document.activeElement).toBe(action));
 });
 
 test("policy defaults are scoped to the exact computer capability and loaded only when opened", async () => {
@@ -153,8 +153,9 @@ test("policy defaults are scoped to the exact computer capability and loaded onl
   expect(policyButtons).toHaveLength(1);
   expect(buttons("Policy defaults for Agent Run", host)).toHaveLength(1);
   expect(ops.inspectPolicy).not.toHaveBeenCalled();
-  button("Expand Agent Run contracts", host).click(); await settled();
+  button("View Agent Run contracts", host).click(); await settled();
   expect(ops.inspectPolicy).not.toHaveBeenCalled();
+  button("Close Agent Run contracts").click(); await settled();
   policyButtons[0]!.click(); await settled();
   const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
   expect(dialog?.textContent).toContain("Computer Execute policy defaults");

@@ -1,4 +1,4 @@
-import { Button, Collapsible, Icon } from "@brane-uikit";
+import { Button } from "@brane-uikit";
 import { For, Show, createMemo, createSignal } from "solid-js";
 import {
   AGENT_RUN_AUTHORITY_PROFILE,
@@ -36,6 +36,7 @@ interface ContractProfilesPanelProps {
 }
 
 export function ContractProfilesPanel(props: ContractProfilesPanelProps) {
+  const [capability, setCapability] = createSignal<string>();
   const [details, setDetails] = createSignal<ContractProfile>();
   const [policyResource, setPolicyResource] = createSignal<typeof POLICY_RESOURCES[number]>();
   const [policySaving, setPolicySaving] = createSignal(false);
@@ -53,15 +54,14 @@ export function ContractProfilesPanel(props: ContractProfilesPanelProps) {
         left.profileId.localeCompare(right.profileId) || left.stewardPluginId.localeCompare(right.stewardPluginId)),
     }));
   });
-  const visible = createMemo(() => groups().map(group => ({
-    ...group,
-    profiles: group.profiles.filter(profile => [
+  const selectedCapability = createMemo(() => groups().find(group => group.capabilityName === capability()));
+  const visible = createMemo(() => groups().filter(group => group.profiles.some(profile => [
       profile.capabilityName, humanizeCapability(profile.capabilityName), profile.contractId,
       contractVariant(profile), profile.profileId, profile.stewardPluginId,
       providerDisplayName(profile.stewardPluginId, profile.stewardPluginId), profile.mediaType,
       profile.requestSchemaId, profile.responseSchemaId,
-    ].join(" ").toLowerCase().includes(query())),
-  })).filter(group => group.profiles.length > 0));
+    ].join(" ").toLowerCase().includes(query())
+  )));
   const visibleProfileCount = () => visible().reduce((total, group) => total + group.profiles.length, 0);
   const policyOperations = () => {
     const resource = policyResource(); const operations = props.runControlOperations;
@@ -87,13 +87,25 @@ export function ContractProfilesPanel(props: ContractProfilesPanelProps) {
             <th scope="col">Capability</th><th scope="col">Profiles</th>
             <th scope="col" class="profile-inventory__actions-heading">Actions</th>
           </tr></thead>
-          <For each={visible()}>{group => <ContractGroupRows group={group} searching={!!query()}
-            onDetails={setDetails} onPolicy={() => setPolicyResource(POLICY_RESOURCES.find(resource => resource.capabilityName === group.capabilityName))} />}</For>
+          <tbody><For each={visible()}>{group => <tr>
+            <th scope="row"><span class="profile-inventory__name">{humanizeCapability(group.capabilityName)}</span><code>{group.capabilityName}</code></th>
+            <td>{group.profiles.length}</td>
+            <td><div class="profile-inventory__row-actions">
+              <ProfileIconAction icon="eye" label={`View ${humanizeCapability(group.capabilityName)} contracts`}
+                onClick={() => setCapability(group.capabilityName)} />
+              <Show when={POLICY_RESOURCES.some(resource => resource.capabilityName === group.capabilityName)}>
+                <Button variant="secondary" size="small" aria-label={`Policy defaults for ${humanizeCapability(group.capabilityName)}`}
+                  onClick={() => setPolicyResource(POLICY_RESOURCES.find(resource => resource.capabilityName === group.capabilityName))}>Policy defaults</Button>
+              </Show>
+            </div></td>
+          </tr>}</For></tbody>
         </table>
       </div>
     </Show>
     <p class="profile-inventory__count">Capabilities: {visible().length}{query() ? ` of ${groups().length}` : ""}
       {" · "}Contract profiles: {visibleProfileCount()}{query() ? ` of ${props.profiles?.profiles.length ?? 0}` : ""}</p>
+    <Show when={selectedCapability()}>{group => <CapabilityContractsDialog group={group()}
+      onClose={() => setCapability(undefined)} onDetails={setDetails} />}</Show>
     <Show when={details()}>{profile => <ContractDetails profile={profile()} onClose={() => setDetails(undefined)} />}</Show>
     <Show when={policyResource()} keyed>{resource =>
       <SystemAgendaDialog title={`${humanizeCapability(resource.capabilityName)} policy defaults`} size="small"
@@ -112,42 +124,29 @@ export function ContractProfilesPanel(props: ContractProfilesPanelProps) {
   </section>;
 }
 
-function ContractGroupRows(props: {
-  group: ContractGroup; searching: boolean; onDetails: (profile: ContractProfile) => void; onPolicy: () => void;
+function CapabilityContractsDialog(props: {
+  group: ContractGroup; onClose: () => void; onDetails: (profile: ContractProfile) => void;
 }) {
-  const [expanded, setExpanded] = createSignal(props.searching);
-  const open = expanded;
   const title = () => humanizeCapability(props.group.capabilityName);
-  return <Collapsible as="tbody" open={open()} onOpenChange={setExpanded} class="contract-profiles__group">
-    <tr>
-      <th scope="row">
-        <Collapsible.Trigger class="br-button br-collapsible__trigger contract-profiles__trigger" data-variant="quiet" data-size="small"
-          aria-label={`${open() ? "Collapse" : "Expand"} ${title()} contracts`}>
-          <Icon name="chevron" /><span>{title()}<code>{props.group.capabilityName}</code></span>
-        </Collapsible.Trigger>
-      </th>
-      <td>{props.group.profiles.length} {props.group.profiles.length === 1 ? "profile" : "profiles"}</td>
-      <td><Show when={POLICY_RESOURCES.some(resource => resource.capabilityName === props.group.capabilityName)}>
-        <div class="profile-inventory__row-actions"><Button variant="secondary" size="small"
-          aria-label={`Policy defaults for ${title()}`} onClick={props.onPolicy}>Policy defaults</Button></div>
-      </Show></td>
-    </tr>
-    <Collapsible.Content as="tr" class="contract-profiles__expanded">
-      <td colSpan={3}>
-        <table class="contract-profiles__variants" aria-label={`${title()} contract profiles`}>
-          <thead><tr><th scope="col">Variant / contract</th><th scope="col">Semantic profile</th><th scope="col">Steward</th>
-            <th scope="col" class="profile-inventory__actions-heading">Actions</th></tr></thead>
-          <tbody><For each={props.group.profiles}>{profile => <tr>
-            <th scope="row"><span class="profile-inventory__name">{contractVariant(profile)}</span><code>{profile.contractId}</code></th>
-            <td><code>{profile.profileId}</code></td>
-            <td>{providerDisplayName(profile.stewardPluginId, profile.stewardPluginId)}</td>
-            <td><div class="profile-inventory__row-actions"><ProfileIconAction icon="eye" label={`View details for ${profile.contractId}`}
-              onClick={() => props.onDetails(profile)} /></div></td>
-          </tr>}</For></tbody>
-        </table>
-      </td>
-    </Collapsible.Content>
-  </Collapsible>;
+  return <SystemAgendaDialog title={`${title()} contracts`}
+    description={`Declared variants and semantic profiles for ${props.group.capabilityName}.`}
+    closeLabel={`Close ${title()} contracts`} onClose={props.onClose}>
+    <div class="contract-profiles__details system-inventory__scroll profile-inventory__scroll" tabIndex={0}
+      aria-label={`${title()} contracts table`}>
+      <table class="contract-profiles__variants" aria-label={`${title()} contract profiles`}>
+        <thead><tr><th scope="col">Variant / contract</th><th scope="col">Semantic profile</th><th scope="col">Steward</th>
+          <th scope="col" class="profile-inventory__actions-heading">Actions</th></tr></thead>
+        <tbody><For each={props.group.profiles}>{profile => <tr>
+          <th scope="row"><span class="profile-inventory__name">{contractVariant(profile)}</span><code>{profile.contractId}</code></th>
+          <td><code>{profile.profileId}</code></td>
+          <td>{providerDisplayName(profile.stewardPluginId, profile.stewardPluginId)}</td>
+          <td><div class="profile-inventory__row-actions"><ProfileIconAction icon="eye" label={`View details for ${profile.contractId}`}
+            onClick={() => props.onDetails(profile)} /></div></td>
+        </tr>}</For></tbody>
+      </table>
+    </div>
+    <p class="profile-inventory__count">Contract profiles: {props.group.profiles.length}</p>
+  </SystemAgendaDialog>;
 }
 
 /** Use declared identities, so new contract variants need no shell-specific catalogue. */
