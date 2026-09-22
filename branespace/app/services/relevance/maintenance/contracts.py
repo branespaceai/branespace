@@ -19,7 +19,9 @@ from branespace.app.services.models.embedding.bound_invocations import (
     _PresealedModelEmbeddingChild,
 )
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
+from branespace.kernel.domain.extensions.plugin_settings import validate_plugin_settings_plugin_id
 from branespace.kernel.domain.models.model_embedding import MODEL_EMBED_DOCUMENT_PURPOSE
+from branespace.kernel.domain.models.model_embedding_authority import ModelEmbeddingAuthorityScope
 from branespace.kernel.domain.relevance.host_projection_jobs import (
     RelevanceHostProjectionRankingDescriptor,
 )
@@ -68,6 +70,26 @@ class RelevanceHostProjectionRouteDrifted(RelevanceHostProjectionMaintenanceUnav
 
 class RelevanceHostProjectionPermissionUnavailable(RelevanceHostProjectionMaintenanceUnavailable):
     """Raised when persisted maintenance authority cannot be read exactly."""
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class RelevanceEmbeddingPermission:
+    """Content-free model prerequisite derived from the exact selected binding."""
+
+    caller_plugin_id: str
+    authority_scope: ModelEmbeddingAuthorityScope
+    binding_digest: str
+
+    def __post_init__(self) -> None:
+        validate_plugin_settings_plugin_id(self.caller_plugin_id)
+        if type(self.authority_scope) is not ModelEmbeddingAuthorityScope or not _is_digest(self.binding_digest):
+            raise ValueError("relevance embedding permission is invalid")
+
+
+class RelevanceEmbeddingPermissionNeeded(RelevanceHostProjectionMaintenanceUnavailable):
+    def __init__(self, permission: RelevanceEmbeddingPermission) -> None:
+        super().__init__("The selected embedding model needs separate authorization.")
+        self.permission = permission
 
 
 class RelevanceHostProjectionMaintenanceState(StrEnum):

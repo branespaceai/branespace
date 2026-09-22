@@ -49,7 +49,8 @@ export class SpatialChrome {
     private readonly container: HTMLElement,
     private readonly signal: AbortSignal,
     private readonly retry: () => void,
-    private readonly requestLayout: () => void
+    private readonly requestLayout: () => void,
+    private readonly composer?: HTMLElement
   ) { }
 
   mount(): void {
@@ -63,6 +64,7 @@ export class SpatialChrome {
     this.zoomOut.hidden = true;
     this.zoomIn.hidden = true;
     this.relevancePermissions.hidden = true;
+    this.relevancePermissions.dataset.variant = "primary";
     this.toolbar.append(
       this.heading,
       this.mode,
@@ -71,8 +73,7 @@ export class SpatialChrome {
       this.rotateLeft,
       this.rotateRight,
       this.zoomOut,
-      this.zoomIn,
-      this.relevancePermissions
+      this.zoomIn
     );
     this.field.setAttribute("aria-label", "Semantic cards");
     this.readerSemanticLayer.setAttribute("aria-label", "Semantic neighborhood");
@@ -119,6 +120,15 @@ export class SpatialChrome {
     messageProblem: ReturnType<NonNullable<AgenticSpatialSurfaceV3["getSemanticNeighborhoodProblem"]>>,
     canRetry: boolean
   ): void {
+    // Use the declared composer anchor so notices participate in its layout,
+    // including the centered reader and the narrower spatial reader column.
+    const docked = !fullSpatial && !!this.composer?.parentElement;
+    this.status.classList.toggle("spatial-status--composer", docked);
+    if (docked) {
+      if (this.status.nextElementSibling !== this.composer) this.composer!.before(this.status);
+    } else if (this.status.parentElement !== this.root) {
+      this.toolbar.after(this.status);
+    }
     const projectionsAvailable = projection.itemProjectionAvailable && projection.neighborhoodProjectionAvailable;
     // Wait for real, current results once per conversation. Later refreshes must
     // not repeatedly move the reader and composer between layouts.
@@ -155,8 +165,9 @@ export class SpatialChrome {
       recordProblem === "indexing_needs_attention";
     const permissionNeeded = messageProblem === "permission_needed" ||
       recordProblem === "permission_needed";
-    this.relevancePermissions.hidden = emptyConversation || updating || !permissionNeeded;
-    this.toolbar.hidden = !this.#hasPresentedSemanticParticles && this.relevancePermissions.hidden;
+    this.relevancePermissions.hidden = emptyConversation || updating || !(permissionNeeded || indexingNeedsAttention);
+    this.relevancePermissions.dataset.permissionCategory = permissionNeeded ? "query" : "maintenance";
+    this.toolbar.hidden = !this.#hasPresentedSemanticParticles;
     const failure = !projectionsAvailable || messageProblem === "unavailable" ||
       recordProblem === "unavailable";
     const unavailableSources = [
@@ -166,7 +177,7 @@ export class SpatialChrome {
     const message = emptyConversation || updating
       ? ""
       : indexingNeedsAttention
-        ? "Related items are unavailable. Check operational status for recovery options."
+        ? "Semantic indexing needs attention. Review indexing permissions, or check operational status for recovery options."
         : failure
           ? unavailableSources.length > 0
             ? `${unavailableSources.join(" and ")} could not be checked.`
@@ -179,23 +190,29 @@ export class SpatialChrome {
     if ((this.status.querySelector(".agentic-notice__message")?.textContent ?? "") !== message) {
       this.status.replaceChildren();
       if (message !== "") {
+        const notice = feedbackNotice(message, failure && !indexingNeedsAttention ? "error" : "warning");
+        const content = element("div", "spatial-status__content");
+        const messageElement = notice.querySelector<HTMLElement>(".agentic-notice__message")!;
         if (indexingNeedsAttention) {
-          const limitation = element("p", "spatial-recovery-limitation agentic-notice__message");
-          limitation.textContent = message;
-          limitation.setAttribute("role", "status");
-          this.status.append(limitation);
-        } else {
-          this.status.append(feedbackNotice(message, failure ? "error" : "warning"));
+          messageElement.classList.add("spatial-recovery-limitation");
+          messageElement.setAttribute("role", "status");
         }
+        content.append(messageElement, element("div", "spatial-status__actions"));
+        notice.append(content);
+        this.status.append(notice);
         if (failure && !indexingNeedsAttention &&
           canRetry) {
           const retry = button("Try again", "spatial-control spatial-retrieval-retry");
           retry.addEventListener("click", () => {
             this.retry();
           }, { signal: this.signal });
-          this.status.append(retry);
+          this.status.querySelector(".spatial-status__actions")!.append(retry);
         }
       }
+    }
+    const actions = this.status.querySelector(".spatial-status__actions");
+    if (!this.relevancePermissions.hidden && actions && this.relevancePermissions.parentElement !== actions) {
+      actions.append(this.relevancePermissions);
     }
     this.status.hidden = message === "";
     this.requestLayout();

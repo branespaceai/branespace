@@ -9,11 +9,13 @@ from unittest.mock import MagicMock, patch
 from branespace.app.services.extensions.domain_records.catalog import ActivatedDomainRecordType
 from branespace.app.services.relevance.maintenance.contracts import (
     PreparedRelevanceHostProjectionRecovery,
+    RelevanceEmbeddingPermissionNeeded,
     RelevanceHostProjectionMaintenanceUnavailable,
 )
 from branespace.app.services.relevance.maintenance.planning import (
     RelevanceHostProjectionPlanner,
 )
+from branespace.app.services.relevance.runtime.embedding_authority import require_embedding_grant
 from branespace.app.services.relevance.runtime.production import (
     _ProductionRelevanceResolver,
     create_production_relevance_composition,
@@ -24,11 +26,20 @@ from branespace.app.services.relevance.sources.coordinates import (
     RELEVANCE_HOST_LOCAL_SOURCE_COORDINATE_SCHEMA_ID,
     RelevanceHostLocalSourceCoordinate,
 )
+from branespace.data_layer.sqlite.governance.permissions.scoped_store import (
+    ScopedPermissionGrantReadError,
+)
 from branespace.kernel.domain.extensions.domain_records import (
     DomainRecordDisplayDeclaration,
     DomainRecordTypeDeclaration,
     domain_record_declaration_digest,
 )
+from branespace.kernel.domain.governance.scoped_permissions import (
+    ScopedPermissionGrantRecord,
+    ScopedPermissionGrantStatus,
+)
+from branespace.kernel.domain.models.model_embedding import MODEL_EMBED_REQUIRED_RISK_CLASS
+from branespace.kernel.domain.models.model_embedding_authority import ModelEmbeddingAuthorityScope
 from branespace.kernel.domain.relevance.host_projection_jobs import (
     RelevanceHostProjectionFacetDeclaration,
     RelevanceHostProjectionFacetSet,
@@ -45,6 +56,64 @@ def _digest(character: str) -> str:
 
 
 class ProductionRelevanceCompositionTests(unittest.TestCase):
+    def test_only_missing_or_revoked_model_grants_allow_a_new_authorization(self) -> None:
+        scope = ModelEmbeddingAuthorityScope.from_parts(
+            provider_id="example.embedding",
+            provider_plugin_id="example.models",
+            provider_class="local_runtime",
+            model_id="local-model",
+            vector_space_digest=_digest("b"),
+            data_egress_class="local_process",
+            connection_type_id=None,
+        )
+        record = ScopedPermissionGrantRecord(
+            caller_plugin_id="example.relevance",
+            capability_name="model.embed",
+            risk_class=MODEL_EMBED_REQUIRED_RISK_CLASS,
+            authority_scope_schema_id=scope.schema_id,
+            authority_scope=scope.payload,
+            authority_scope_digest=scope.digest,
+            granted_by="test",
+            granted_at="2026-09-22T00:00:00Z",
+        )
+        request = dict(
+            app_home=Path("/unused"),
+            caller_plugin_id=record.caller_plugin_id,
+            authority_scope=scope,
+            binding_digest=_digest("c"),
+        )
+        with patch(
+            "branespace.app.services.relevance.runtime.embedding_authority."
+            "read_scoped_permission_grant_snapshot"
+        ) as snapshot:
+            for missing in (
+                None,
+                replace(
+                    record,
+                    status=ScopedPermissionGrantStatus.REVOKED,
+                    revoked_at="2026-09-22T00:01:00Z",
+                ),
+            ):
+                snapshot.return_value = (missing,)
+                with (
+                    self.subTest(missing=missing is None),
+                    self.assertRaises(RelevanceEmbeddingPermissionNeeded),
+                ):
+                    require_embedding_grant(**request)
+            snapshot.return_value = (record,)
+            require_embedding_grant(**request)
+            for invalid in (
+                (),
+                (object(),),
+                (replace(record, caller_plugin_id="different.caller"),),
+            ):
+                snapshot.return_value = invalid
+                with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                    require_embedding_grant(**request)
+            snapshot.side_effect = ScopedPermissionGrantReadError("private registry detail")
+            with self.assertRaises(ScopedPermissionGrantReadError):
+                require_embedding_grant(**request)
+
     def test_factory_shares_one_exact_resolver_across_query_and_maintenance(
         self,
     ) -> None:

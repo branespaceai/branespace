@@ -283,6 +283,10 @@ class RelevanceMaintenanceAuthorizationGrantRequest(
         return _require_exact_boolean_true(value, field_name="authorize_exact_scope")
 
 
+class RelevanceEmbeddingAuthorizationGrantRequest(RelevanceMaintenanceAuthorizationGrantRequest):
+    embedding_binding_digest: Sha256Digest
+
+
 class RelevanceMaintenanceAuthorizationRevokeRequest(
     _RelevanceMaintenanceAuthorizationMutationRequest
 ):
@@ -292,6 +296,15 @@ class RelevanceMaintenanceAuthorizationRevokeRequest(
     @classmethod
     def require_exact_boolean_true(cls, value: object) -> object:
         return _require_exact_boolean_true(value, field_name="revoke_exact_scope")
+
+
+class RelevanceEmbeddingPermissionResponse(_ClosedHttpModel):
+    caller_plugin_id: CanonicalIdentifier
+    provider_id: CanonicalIdentifier
+    model_id: Annotated[str, StringConstraints(min_length=1, max_length=255)]
+    data_egress_class: ModelDataEgressClass
+    authority_scope_digest: Sha256Digest
+    binding_digest: Sha256Digest
 
 
 class RelevanceMaintenanceAuthorizationRouteResponse(_ClosedHttpModel):
@@ -307,9 +320,15 @@ class RelevanceMaintenanceAuthorizationRouteResponse(_ClosedHttpModel):
     embedding_data_egress_class: ModelDataEgressClass | None
     embedding_target_digest: Sha256Digest | None
     embedding_binding_digest: Sha256Digest | None
+    embedding_permission: RelevanceEmbeddingPermissionResponse | None = None
 
     @model_validator(mode="after")
     def require_closed_maintenance_state(self) -> Self:
+        if (self.embedding_permission is not None) != (
+            self.state == "unavailable"
+            and self.reason_code == "relevance.maintenance.embedding_permission_needed"
+        ):
+            raise ValueError("embedding permission prerequisite is inconsistent.")
         facts = (
             self.authority_id,
             self.authority_mode_id,
@@ -370,6 +389,7 @@ class RelevanceMaintenanceAuthorizationListResponse(_ClosedHttpModel):
                         "embedding_data_egress_class": (route.embedding_data_egress_class),
                         "embedding_target_digest": route.embedding_target_digest,
                         "embedding_binding_digest": route.embedding_binding_digest,
+                        "embedding_permission": route.embedding_permission,
                     }
                     for route in projection.routes
                 ]

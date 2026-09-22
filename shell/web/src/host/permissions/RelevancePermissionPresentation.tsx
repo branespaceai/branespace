@@ -22,10 +22,10 @@ export function PermissionIconAction(props: {
   }</UiTooltip>;
 }
 
-export function PermissionState(props: { state: RelevanceAuthorizationRoute["state"] }) {
+export function PermissionState(props: { state: RelevanceAuthorizationRoute["state"]; embeddingNeeded?: boolean }) {
   return <Badge class="br-badge relevance-permission-state" data-state={props.state}
-    data-tone={props.state === "authorized" ? "success" : props.state === "permission_needed" ? "warning" : undefined}>
-    {permissionStateLabel(props.state)}
+    data-tone={props.state === "authorized" ? "success" : props.state === "permission_needed" || props.embeddingNeeded ? "warning" : undefined}>
+    {props.embeddingNeeded ? "Model permission needed" : permissionStateLabel(props.state)}
   </Badge>;
 }
 
@@ -61,7 +61,7 @@ export function PermissionSharing(props: { selection: PermissionRoute }) {
       </Show>
     }</Show>
     <Show when={props.selection.kind === "maintenance" ? props.selection.route : undefined}>{route =>
-      <Show when={route().destinationId} fallback="—">
+      <Show when={route().destinationId} fallback={route().embeddingPermission ? `Embeddings: ${egressLabel(route().embeddingPermission?.dataEgressClass)}` : "—"}>
         <span>Index: {egressLabel(route().dataEgressClass)}</span>
         <span>Embeddings: {egressLabel(route().embeddingDataEgressClass)}</span>
       </Show>

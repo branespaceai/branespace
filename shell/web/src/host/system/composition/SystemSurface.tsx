@@ -83,6 +83,7 @@ export interface SystemSectionRequest {
   readonly profileDetails?: FunctionToolProfileDetailsRequest;
   readonly pluginId?: string;
   readonly profileCategory?: "contracts";
+  readonly permissionCategory?: "query" | "maintenance";
 }
 
 export interface SystemInventoryState {
@@ -705,6 +706,8 @@ export function SystemSurface(props: SystemSurfaceProps) {
           authorityAvailable={props.relevanceAuthorizations !== undefined}
           operations={props.relevanceAuthorizations}
           focus={props.relevanceAuthorizationFocus}
+          categoryRequest={props.sectionRequest?.section === "permissions" && props.sectionRequest.permissionCategory
+            ? { id: props.sectionRequest.id, category: props.sectionRequest.permissionCategory } : undefined}
           moduleName={moduleName}
           onAuthorizationChanged={props.onRelevanceAuthorizationChanged}
           onOpenDataAuthority={() => setSection("data-authority")}

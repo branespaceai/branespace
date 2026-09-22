@@ -202,11 +202,11 @@ export function ProductSurfaceHost(props: SurfaceHostProps) {
     closeSystemMenu();
   }
 
-  function openSystemSection(section: SystemSection): void {
+  function openSystemSection(section: SystemSection, permissionCategory?: "query" | "maintenance"): void {
     finishProfileDetails("cancelled");
     profileDetailsOrigin = undefined;
     systemSectionRequestId += 1;
-    setSystemSectionRequest({ id: systemSectionRequestId, section });
+    setSystemSectionRequest({ id: systemSectionRequestId, section, permissionCategory });
     setSystemOpen(true);
     closeSystemMenu();
   }
@@ -446,8 +446,8 @@ export function ProductSurfaceHost(props: SurfaceHostProps) {
             onArchiveDialogClose={() =>
               window.setTimeout(() => systemSummary?.focus(), 0)
             }
-            onOpenRelevancePermissions={() =>
-              openSystemSection("permissions")
+            onOpenRelevancePermissions={(category = "query") =>
+              openSystemSection("permissions", category)
             }
             onOpenFunctionToolProfileDetails={openFunctionToolProfileDetails}
             onOpenRunControls={openRunControls}

@@ -104,7 +104,7 @@ class SpatialFallbackController implements Disposable {
     this.chrome = new SpatialChrome(container, this.#abort.signal, () => {
       surface.refreshSemanticNeighborhood?.();
       this.#records.invalidateDomainRecordProjection();
-    }, () => this.scheduleLayout());
+    }, () => this.scheduleLayout(), surface.composerRoot);
     this.#records = new SpatialRecordNeighborhood(
       options,
       (change) => this.recordProjectionChanged(change)
@@ -174,7 +174,9 @@ class SpatialFallbackController implements Disposable {
     const signal = this.#abort.signal;
     this.chrome.relevancePermissions.addEventListener(
       "click",
-      () => this.options.onOpenRelevancePermissions?.(),
+      () => this.options.onOpenRelevancePermissions?.(
+        this.chrome.relevancePermissions.dataset.permissionCategory === "maintenance" ? "maintenance" : "query",
+      ),
       { signal }
     );
     this.surface.readerRoot.addEventListener("scroll", () => {
@@ -217,6 +219,7 @@ class SpatialFallbackController implements Disposable {
     this.#itemById.clear();
     this.#satelliteById.clear();
     this.#cards.dispose();
+    this.chrome.status.remove();
     this.chrome.root.remove();
   }
 

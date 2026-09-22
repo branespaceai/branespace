@@ -749,6 +749,7 @@ test_id_sha256 = "d0468b1101958087ae2f22cd50f6961c29ac6e386996b7f41e136daad8c24a
 "tests.integration.relevance.context.test_message_source" = "integration"
 "tests.integration.relevance.context.test_message_workflow" = "integration"
 "tests.integration.relevance.federation.test_authorization_ceremony" = "integration"
+"tests.integration.relevance.federation.test_embedding_authorization_http" = "integration"
 "tests.integration.relevance.federation.test_http" = "integration"
 "tests.integration.relevance.federation.test_integrity" = "integration"
 "tests.integration.relevance.federation.test_query_operations_sqlite" = "integration"

@@ -102,7 +102,7 @@ interface ShellCompositionWorkspaceProps {
   preferredInferencePresetId?: string;
   onActivate?: () => void;
   onArchiveDialogClose?: () => void;
-  onOpenRelevancePermissions?: () => void;
+  onOpenRelevancePermissions?: (category: "query" | "maintenance") => void;
   onOpenFunctionToolProfileDetails?: OpenFunctionToolProfileDetails;
   onOpenRunControls?: () => void;
   runControls?: RunRequestControlsSource;

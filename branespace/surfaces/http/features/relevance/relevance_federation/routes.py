@@ -35,6 +35,7 @@ from .schemas import (
     RelevanceAuthorizationInspectRequest,
     RelevanceAuthorizationListResponse,
     RelevanceAuthorizationRevokeRequest,
+    RelevanceEmbeddingAuthorizationGrantRequest,
     RelevanceFederationQueryRequest,
     RelevanceFederationResponse,
     RelevanceMaintenanceAuthorizationGrantRequest,
@@ -90,6 +91,31 @@ async def grant_relevance_maintenance_authorization(
         lambda endpoint: endpoint.grant_maintenance_authorization(
             source_plugin_id=body.source_plugin_id,
             authority_scope_digest=body.authority_scope_digest,
+            authorize_exact_scope=body.authorize_exact_scope,
+            caller_coordinate=caller_coordinate,
+        ),
+    )
+    return _maintenance_authorization_response(projection)
+
+
+@router.post(
+    "/embedding-authorizations/grant",
+    response_model=RelevanceMaintenanceAuthorizationListResponse,
+)
+async def grant_relevance_embedding_authorization(
+    request: Request,
+    services: Annotated[HttpServices, Depends(get_http_services)],
+    authorization: Annotated[list[str] | None, Header(alias="Authorization")] = None,
+) -> JSONResponse:
+    caller_coordinate = require_authority(services, authorization)
+    body = await _parse_authorization_request(request, RelevanceEmbeddingAuthorizationGrantRequest)
+    projection = await run_in_threadpool(
+        _call_authorization,
+        services,
+        lambda endpoint: endpoint.grant_embedding_authorization(
+            source_plugin_id=body.source_plugin_id,
+            authority_scope_digest=body.authority_scope_digest,
+            embedding_binding_digest=body.embedding_binding_digest,
             authorize_exact_scope=body.authorize_exact_scope,
             caller_coordinate=caller_coordinate,
         ),
@@ -285,6 +311,7 @@ async def _parse_authorization_request(
     | RelevanceAuthorizationRevokeRequest
     | RelevanceMaintenanceAuthorizationGrantRequest
     | RelevanceMaintenanceAuthorizationRevokeRequest
+    | RelevanceEmbeddingAuthorizationGrantRequest
 ):
     payload = await parse_bounded_json_body(
         request,
@@ -305,6 +332,7 @@ async def _parse_authorization_request(
         RelevanceAuthorizationRevokeRequest,
         RelevanceMaintenanceAuthorizationGrantRequest,
         RelevanceMaintenanceAuthorizationRevokeRequest,
+        RelevanceEmbeddingAuthorizationGrantRequest,
     }:
         raise_http_error(503, "Relevance authorization request is unavailable.")
     return parsed

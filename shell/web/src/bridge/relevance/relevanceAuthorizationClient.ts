@@ -58,6 +58,7 @@ const MAINTENANCE_ROUTE_KEYS = Object.freeze([
   "embedding_data_egress_class",
   "embedding_target_digest",
   "embedding_binding_digest",
+  "embedding_permission",
 ] as const);
 const ROUTE_KEYS = Object.freeze([
   "source_plugin_id",
@@ -87,6 +88,7 @@ type MaintenanceGrantOptions = Parameters<
 type MaintenanceRevokeOptions = Parameters<
   RelevanceAuthorizationOperations["revokeRelevanceMaintenanceAuthorization"]
 >[0];
+type EmbeddingGrantOptions = Parameters<RelevanceAuthorizationOperations["grantRelevanceEmbeddingAuthorization"]>[0];
 
 export function createRelevanceAuthorizationOperations(
   client: TrustedRouteClient,
@@ -126,6 +128,10 @@ export function createRelevanceAuthorizationOperations(
 
     async grantRelevanceMaintenanceAuthorization(options: MaintenanceGrantOptions) {
       return mutateMaintenance(client, options, "grant");
+    },
+
+    async grantRelevanceEmbeddingAuthorization(options: EmbeddingGrantOptions) {
+      return mutateMaintenance(client, options, "grant_embedding");
     },
 
     async revokeRelevanceMaintenanceAuthorization(options: MaintenanceRevokeOptions) {
@@ -188,19 +194,23 @@ export function parseRelevanceMaintenanceAuthorizationInspection(
 
 async function mutateMaintenance(
   client: TrustedRouteClient,
-  options: MaintenanceGrantOptions | MaintenanceRevokeOptions,
-  action: "grant" | "revoke",
+  options: MaintenanceGrantOptions | MaintenanceRevokeOptions | EmbeddingGrantOptions,
+  action: "grant" | "revoke" | "grant_embedding",
 ): Promise<RelevanceMaintenanceAuthorizationInspection> {
   let sourcePluginId: string;
   let authorityScopeDigest: string;
+  let embeddingBindingDigest: string | undefined;
   try {
     sourcePluginId = requireIdentifier(
       options.sourcePluginId,
       "Relevance source module",
     );
     authorityScopeDigest = requireDigest(options.authorityScopeDigest);
+    if (action === "grant_embedding") {
+      embeddingBindingDigest = requireDigest("embeddingBindingDigest" in options ? options.embeddingBindingDigest : undefined);
+    }
     if (
-      (action === "grant" &&
+      (action !== "revoke" &&
         (!("authorizeExactScope" in options) ||
           options.authorizeExactScope !== true)) ||
       (action === "revoke" &&
@@ -214,12 +224,14 @@ async function mutateMaintenance(
   let response: unknown;
   try {
     response = await client.post(
-      `/api/v1/relevance-federations/maintenance-authorizations/${action}`,
+      action === "grant_embedding" ? "/api/v1/relevance-federations/embedding-authorizations/grant"
+        : `/api/v1/relevance-federations/maintenance-authorizations/${action}`,
       {
         body: {
           source_plugin_id: sourcePluginId,
           authority_scope_digest: authorityScopeDigest,
-          ...(action === "grant"
+          ...(embeddingBindingDigest ? { embedding_binding_digest: embeddingBindingDigest } : {}),
+          ...(action !== "revoke"
             ? { authorize_exact_scope: true }
             : { revoke_exact_scope: true }),
         },
@@ -236,7 +248,12 @@ async function mutateMaintenance(
       (candidate) => candidate.sourcePluginId === sourcePluginId,
     );
     const expectedState = action === "grant" ? "authorized" : "permission_needed";
-    if (
+    if (action === "grant_embedding") {
+      if (!route || route.embeddingBindingDigest !== embeddingBindingDigest ||
+        (route.state !== "permission_needed" && route.state !== "authorized")) {
+        throw new TypeError("Embedding authorization result is inconsistent.");
+      }
+    } else if (
       route?.authorityScopeDigest !== authorityScopeDigest ||
       route.state !== expectedState
     ) {
@@ -457,6 +474,11 @@ function parseMaintenanceRoute(value: unknown): RelevanceMaintenanceAuthorizatio
   );
   const embeddingTargetDigest = optionalDigest(record.embedding_target_digest);
   const embeddingBindingDigest = optionalDigest(record.embedding_binding_digest);
+  const embeddingPermission = record.embedding_permission === undefined ? undefined : parseEmbeddingPermission(record.embedding_permission);
+  if ((embeddingPermission !== undefined) !==
+    (state === "unavailable" && reasonCode === "relevance.maintenance.embedding_permission_needed")) {
+    throw new TypeError("Embedding permission prerequisite is inconsistent.");
+  }
   const facts = [
     authorityId,
     authorityModeId,
@@ -494,6 +516,20 @@ function parseMaintenanceRoute(value: unknown): RelevanceMaintenanceAuthorizatio
       : { embeddingDataEgressClass }),
     ...(embeddingTargetDigest === undefined ? {} : { embeddingTargetDigest }),
     ...(embeddingBindingDigest === undefined ? {} : { embeddingBindingDigest }),
+    ...(embeddingPermission === undefined ? {} : { embeddingPermission }),
+  });
+}
+
+function parseEmbeddingPermission(value: unknown) {
+  const record = exactRecord(value, ["caller_plugin_id", "provider_id", "model_id", "data_egress_class", "authority_scope_digest", "binding_digest"],
+    "Embedding permission prerequisite is invalid.");
+  return Object.freeze({
+    callerPluginId: requireIdentifier(record.caller_plugin_id, "Embedding caller"),
+    providerId: requireIdentifier(record.provider_id, "Embedding provider"),
+    modelId: boundedString(record.model_id, 1, 255, "Embedding model"),
+    dataEgressClass: requireIdentifier(record.data_egress_class, "Embedding data sharing"),
+    authorityScopeDigest: requireDigest(record.authority_scope_digest),
+    bindingDigest: requireDigest(record.binding_digest),
   });
 }
 

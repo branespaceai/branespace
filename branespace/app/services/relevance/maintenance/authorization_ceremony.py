@@ -26,6 +26,10 @@ from branespace.kernel.domain.governance.scoped_permissions import (
     ScopedPermissionGrant,
     ScopedPermissionValidationError,
 )
+from branespace.kernel.domain.models.model_embedding import (
+    MODEL_EMBED_CAPABILITY_NAME,
+    MODEL_EMBED_REQUIRED_RISK_CLASS,
+)
 from branespace.kernel.domain.relevance.host_projection_jobs import (
     RELEVANCE_HOST_PROJECTION_MAINTENANCE_AUTHORITY_SCOPE_SCHEMA_ID,
 )
@@ -50,7 +54,11 @@ from ..query.authorization import (
 from .authorization import (
     active_relevance_host_projection_maintenance_grant,
 )
-from .contracts import RelevanceHostProjectionMaintenanceUnavailable
+from .contracts import (
+    RelevanceEmbeddingPermission,
+    RelevanceEmbeddingPermissionNeeded,
+    RelevanceHostProjectionMaintenanceUnavailable,
+)
 from .planning import RelevanceHostProjectionPlanner
 
 
@@ -75,6 +83,7 @@ class RelevanceMaintenanceAuthorizationRouteInspection:
         default=None,
         repr=False,
     )
+    embedding_permission: RelevanceEmbeddingPermission | None = field(default=None, repr=False)
 
     def __post_init__(self) -> None:
         if (
@@ -84,6 +93,10 @@ class RelevanceMaintenanceAuthorizationRouteInspection:
         ):
             raise ValueError("relevance maintenance authorization route is invalid")
         if self.state is RelevanceMaintenanceAuthorizationState.UNAVAILABLE:
+            if (self.embedding_permission is not None) != (
+                self.reason_code == "relevance.maintenance.embedding_permission_needed"
+            ):
+                raise ValueError("embedding permission prerequisite is inconsistent")
             if self.reason_code is None or any(
                 value is not None
                 for value in (
@@ -95,6 +108,8 @@ class RelevanceMaintenanceAuthorizationRouteInspection:
             ):
                 raise ValueError("unavailable maintenance authorization is invalid")
             return
+        if self.embedding_permission is not None:
+            raise ValueError("ready maintenance route cannot have a missing model grant")
         scope = self.authority_scope
         if (
             self.reason_code is not None
@@ -218,6 +233,15 @@ class RelevanceMaintenanceAuthorizationCeremony:
                         matching_active_grant=grant,
                     )
                 )
+            except RelevanceEmbeddingPermissionNeeded as exc:
+                routes.append(
+                    RelevanceMaintenanceAuthorizationRouteInspection(
+                        source_plugin_id=source.source_plugin_id,
+                        state=RelevanceMaintenanceAuthorizationState.UNAVAILABLE,
+                        reason_code="relevance.maintenance.embedding_permission_needed",
+                        embedding_permission=exc.permission,
+                    )
+                )
             except RelevanceHostProjectionMaintenanceUnavailable:
                 routes.append(
                     RelevanceMaintenanceAuthorizationRouteInspection(
@@ -229,6 +253,50 @@ class RelevanceMaintenanceAuthorizationCeremony:
         return RelevanceMaintenanceAuthorizationInspection(
             routes=tuple(sorted(routes, key=lambda route: route.source_plugin_id))
         )
+
+    def grant_embedding(
+        self,
+        *,
+        source_plugin_id: str,
+        authority_scope_digest: str,
+        embedding_binding_digest: str,
+        authorize_exact_scope: bool,
+    ) -> RelevanceMaintenanceAuthorizationInspection:
+        if authorize_exact_scope is not True:
+            raise RelevanceAuthorizationCeremonyRejected("Exact model access was not authorized.")
+        route = next(
+            (route for route in self.inspect().routes if route.source_plugin_id == source_plugin_id),
+            None,
+        )
+        if route is None:
+            raise RelevanceAuthorizationCeremonyNotFound("Relevance source was not found.")
+        permission = route.embedding_permission
+        if (
+            permission is None
+            or permission.authority_scope.digest != authority_scope_digest
+            or permission.binding_digest != embedding_binding_digest
+        ):
+            raise RelevanceAuthorizationCeremonyConflict("Selected embedding permission changed.")
+        scope = permission.authority_scope
+        self._mutate(
+            lambda service: service.grant(
+                caller_plugin_id=permission.caller_plugin_id,
+                capability_name=MODEL_EMBED_CAPABILITY_NAME,
+                risk_class=MODEL_EMBED_REQUIRED_RISK_CLASS,
+                authority_scope_schema_id=scope.schema_id,
+                authority_scope=scope.payload,
+                authority_scope_digest=scope.digest,
+                actor_id=RELEVANCE_AUTHORIZATION_ACTOR_ID,
+            ),
+            failure="Embedding model permission could not be granted.",
+        )
+        after = self.inspect()
+        current = next((r for r in after.routes if r.source_plugin_id == source_plugin_id), None)
+        if current is None or current.embedding_binding_digest != embedding_binding_digest:
+            raise RelevanceAuthorizationCeremonyUnavailable(
+                "Embedding authorization could not be verified; refresh permissions."
+            )
+        return after
 
     def grant(
         self,

@@ -109,6 +109,7 @@ const commands: TrustedCommandOperations = {
   revokeRelevanceAuthorization: vi.fn(),
   inspectRelevanceMaintenanceAuthorizations: vi.fn(),
   grantRelevanceMaintenanceAuthorization: vi.fn(),
+  grantRelevanceEmbeddingAuthorization: vi.fn(),
   revokeRelevanceMaintenanceAuthorization: vi.fn(),
   listPluginSettings: vi.fn(),
       replacePluginSettings: vi.fn(),

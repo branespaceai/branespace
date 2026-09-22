@@ -14,6 +14,28 @@ const SOURCE_PLUGIN_ID = "ai.example.records";
 const SCOPE_DIGEST = `sha256:${"a".repeat(64)}`;
 
 describe("trusted relevance-authorization bridge", () => {
+  test("preserves the exact missing embedding prerequisite and uses its separate confirmed command", async () => {
+    const permission = { caller_plugin_id: "example.vector", provider_id: "example.embedding", model_id: "example-model",
+      data_egress_class: "local_process", authority_scope_digest: SCOPE_DIGEST, binding_digest: `sha256:${"c".repeat(64)}` };
+    const input = { routes: [{ source_plugin_id: SOURCE_PLUGIN_ID, state: "unavailable",
+      reason_code: "relevance.maintenance.embedding_permission_needed", embedding_permission: permission }] };
+    expect(parseRelevanceMaintenanceAuthorizationInspection(input).routes[0]?.embeddingPermission).toMatchObject({
+      callerPluginId: "example.vector", modelId: "example-model", bindingDigest: permission.binding_digest,
+    });
+    const response = maintenanceInspection("permission_needed");
+    response.routes[0]!.embedding_binding_digest = permission.binding_digest;
+    const post = vi.fn().mockResolvedValue(response);
+    const api = createRelevanceAuthorizationOperations({ post } as unknown as TrustedRouteClient);
+    await api.grantRelevanceEmbeddingAuthorization({ sourcePluginId: SOURCE_PLUGIN_ID, authorityScopeDigest: SCOPE_DIGEST,
+      embeddingBindingDigest: permission.binding_digest, authorizeExactScope: true });
+    expect(post).toHaveBeenCalledExactlyOnceWith("/api/v1/relevance-federations/embedding-authorizations/grant", {
+      body: { source_plugin_id: SOURCE_PLUGIN_ID, authority_scope_digest: SCOPE_DIGEST,
+        embedding_binding_digest: permission.binding_digest, authorize_exact_scope: true }, signal: undefined, maxResponseBytes: 524_288,
+    });
+    expect(() => parseRelevanceMaintenanceAuthorizationInspection({ routes: [{ ...input.routes[0], embedding_permission: undefined }] })).toThrow();
+    expect(() => parseRelevanceMaintenanceAuthorizationInspection({ routes: [{ ...input.routes[0], reason_code: "relevance.maintenance.route_unavailable" }] })).toThrow();
+  });
+
   test("reads one bounded, closed route list for the exact focus", async () => {
     const get = vi
       .fn<TrustedRouteClient["get"]>()

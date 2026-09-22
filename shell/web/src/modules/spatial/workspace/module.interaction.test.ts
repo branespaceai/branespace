@@ -305,7 +305,7 @@ describe("Spatial semantic surface interaction", () => {
   test("keeps the first particle field hidden until real results arrive, with no false warning", async () => {
     const { container, setFreshness } = await mountNeighborhoodSurface(null);
     const loading = container.querySelector<HTMLElement>(".spatial-semantic-loading")!;
-    const status = container.querySelector<HTMLElement>(".spatial-status")!;
+    const status = document.body.querySelector<HTMLElement>(".spatial-status")!;
     setFreshness("refreshing");
     expect(loading.hidden).toBe(true);
     expect(container.querySelector<HTMLElement>(".spatial-field")?.hidden).toBe(true);
@@ -318,7 +318,7 @@ describe("Spatial semantic surface interaction", () => {
   test("shows confirmed failures with the conversation notice and clears them during retry", async () => {
     const { container, setProblem, setFreshness, refreshSemanticNeighborhood } =
       await mountNeighborhoodSurface(null);
-    const status = container.querySelector<HTMLElement>(".spatial-status")!;
+    const status = document.body.querySelector<HTMLElement>(".spatial-status")!;
     const loading = container.querySelector<HTMLElement>(".spatial-semantic-loading")!;
     setProblem("unavailable");
     expect(status.hidden).toBe(false);
@@ -340,15 +340,16 @@ describe("Spatial semantic surface interaction", () => {
   });
 
   test("explains a frozen index without offering an ineffective retry", async () => {
-    const { container, setProblem, refreshSemanticNeighborhood } =
+    const { setProblem, refreshSemanticNeighborhood } =
       await mountNeighborhoodSurface(null);
-    const status = container.querySelector<HTMLElement>(".spatial-status")!;
+    const status = document.body.querySelector<HTMLElement>(".spatial-status")!;
     setProblem("indexing_needs_attention");
     expect(status.hidden).toBe(false);
-    expect(status.textContent).toContain("Related items are unavailable.");
+    expect(status.textContent).toContain("Semantic indexing needs attention.");
     expect(status.querySelector(".spatial-recovery-limitation[role=status]")?.textContent)
-      .toContain("Check operational status for recovery options.");
-    expect(status.querySelector(".agentic-notice--warning")).toBeNull();
+      .toContain("check operational status for recovery options.");
+    expect(status.querySelector(".agentic-notice--warning .spatial-relevance-permissions")?.getAttribute("data-permission-category"))
+      .toBe("maintenance");
     expect(status.querySelector(".spatial-retrieval-retry")).toBeNull();
     expect(refreshSemanticNeighborhood).not.toHaveBeenCalled();
     setProblem(undefined);
@@ -360,7 +361,7 @@ describe("Spatial semantic surface interaction", () => {
       await mountNeighborhoodSurface(null);
     surface.getSemanticFocus = () => undefined;
     setProblem("unavailable");
-    expect(container.querySelector<HTMLElement>(".spatial-status")?.hidden).toBe(true);
+    expect(document.body.querySelector<HTMLElement>(".spatial-status")?.hidden).toBe(true);
     setFreshness("refreshing");
     expect(container.querySelector<HTMLElement>(".spatial-semantic-loading")?.hidden).toBe(true);
     expect(container.querySelector("[aria-busy=true]")).toBeNull();
@@ -369,13 +370,28 @@ describe("Spatial semantic surface interaction", () => {
   });
 
   test("keeps permission recovery available before the first particles are fetched", async () => {
-    const { container, setProblem } = await mountNeighborhoodSurface(null);
+    const { container, composerRoot, setProblem, setFreshness, disposeSpatial } = await mountNeighborhoodSurface(null);
     setProblem("permission_needed");
-    expect(container.querySelector<HTMLElement>(".spatial-status")?.hidden).toBe(false);
-    expect(container.querySelector<HTMLElement>(".spatial-toolbar")?.hidden).toBe(false);
-    expect(container.querySelector<HTMLElement>(".spatial-relevance-permissions")?.hidden).toBe(false);
+    expect(document.body.querySelector<HTMLElement>(".spatial-status")?.hidden).toBe(false);
+    expect(container.querySelector<HTMLElement>(".spatial-toolbar")?.hidden).toBe(true);
+    const status = document.body.querySelector<HTMLElement>(".spatial-status")!;
+    const action = status.querySelector<HTMLButtonElement>(".spatial-relevance-permissions")!;
+    expect(status.nextElementSibling).toBe(composerRoot);
+    expect(status.classList.contains("spatial-status--composer")).toBe(true);
+    expect(action.hidden).toBe(false);
+    expect(action.closest(".agentic-notice--warning")).not.toBeNull();
+    expect(action.dataset.variant).toBe("primary");
+    expect(container.querySelector(".spatial-relevance-permissions")).toBeNull();
     expect(container.querySelector<HTMLElement>(".spatial-control--primary")?.hidden).toBe(true);
     expect(container.querySelector<HTMLElement>(".spatial-enhancement")?.dataset.readerReady).toBe("false");
+    setProblem("permission_needed");
+    expect(status.querySelector(".spatial-relevance-permissions")).toBe(action);
+    setFreshness("refreshing");
+    expect(status.hidden).toBe(true);
+    setProblem(undefined);
+    expect(action.hidden).toBe(true);
+    await disposeSpatial();
+    expect(status.isConnected).toBe(false);
   });
 
   test("opens spatial presentation only after a turn and current real particles, then retains its layout", async () => {
@@ -429,7 +445,7 @@ describe("Spatial semantic surface interaction", () => {
     vi.stubGlobal("WebGLRenderingContext", undefined);
     vi.stubGlobal("navigator", {});
 
-    const { container } = await mountNeighborhoodSurface(
+    await mountNeighborhoodSurface(
       emptyNeighborhood(),
       "brane-current",
       undefined,
@@ -440,7 +456,7 @@ describe("Spatial semantic surface interaction", () => {
       true,
     );
 
-    const status = container.querySelector<HTMLElement>(".spatial-status");
+    const status = document.body.querySelector<HTMLElement>(".spatial-status");
     expect(status?.hidden).toBe(false);
     expect(status?.dataset.semanticState).toBe("unavailable");
     expect(status?.textContent).toContain(
@@ -454,7 +470,7 @@ describe("Spatial semantic surface interaction", () => {
     vi.stubGlobal("cancelAnimationFrame", vi.fn());
     vi.stubGlobal("navigator", {});
 
-    const { container } = await mountNeighborhoodSurface(
+    await mountNeighborhoodSurface(
       emptyNeighborhood(),
       "brane-current",
       undefined,
@@ -465,7 +481,7 @@ describe("Spatial semantic surface interaction", () => {
     );
 
     await flushMicrotasks();
-    const status = container.querySelector<HTMLElement>(".spatial-status");
+    const status = document.body.querySelector<HTMLElement>(".spatial-status");
     expect(status?.hidden).toBe(false);
     expect(status?.dataset.semanticState).toBe("unavailable");
     expect(status?.dataset.rendererState).toBe("accelerated");

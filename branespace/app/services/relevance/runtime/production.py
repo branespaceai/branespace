@@ -52,26 +52,16 @@ from branespace.data_layer.sqlite.database.manager import (
 from branespace.data_layer.sqlite.extensions.domain_records.store import (
     SQLiteDomainRecordProjectionStore,
 )
-from branespace.data_layer.sqlite.governance.permissions.scoped_store import (
-    ScopedPermissionGrantReadError,
-    read_scoped_permission_grant_snapshot,
-)
 from branespace.kernel.domain.extensions.plugin_settings import (
     PluginSettingsModelSelector,
     PluginSettingsSchemaArtifact,
     ValidatedPluginSettingsDocument,
     validate_plugin_settings_document,
 )
-from branespace.kernel.domain.governance.scoped_permissions import (
-    ScopedPermissionGrant,
-    ScopedPermissionGrantRecord,
-    ScopedPermissionGrantStatus,
-)
 from branespace.kernel.domain.models.model_embedding import (
     MODEL_EMBED_CAPABILITY_NAME,
     MODEL_EMBED_DOCUMENT_PURPOSE,
     MODEL_EMBED_QUERY_PURPOSE,
-    MODEL_EMBED_REQUIRED_RISK_CLASS,
 )
 from branespace.kernel.domain.models.model_embedding_authority import (
     ModelEmbeddingAuthorityScope,
@@ -126,6 +116,7 @@ from ..sources.canonical import canonical_source_changes, is_message_source
 from ..sources.coordinates import RelevanceHostLocalSourceCoordinate
 from ..sources.routes import ActivatedRelevanceSource, SealedRelevanceRoute
 from .context import RelevanceQueryLocalExecutionBinding
+from .embedding_authority import require_embedding_grant
 
 
 @dataclass(frozen=True, slots=True, repr=False)
@@ -506,7 +497,9 @@ class _ProductionRelevanceResolver:
             data_egress_class=binding.data_egress_class,
             connection_type_id=binding.connection_type_id,
         )
-        self._require_active_embedding_grant(
+        require_embedding_grant(
+            app_home=self._app_home,
+            binding_digest=binding.digest,
             caller_plugin_id=facts.activated_provider.plugin_id,
             authority_scope=authority_scope,
         )
@@ -593,7 +586,9 @@ class _ProductionRelevanceResolver:
             or authority_scope != child.authority_scope
         ):
             raise ValueError
-        self._require_active_embedding_grant(
+        require_embedding_grant(
+            app_home=self._app_home,
+            binding_digest=binding.digest,
             caller_plugin_id=facts.activated_provider.plugin_id,
             authority_scope=authority_scope,
         )
@@ -881,38 +876,6 @@ class _ProductionRelevanceResolver:
         ):
             raise ValueError
         return binding
-
-    def _require_active_embedding_grant(
-        self,
-        *,
-        caller_plugin_id: str,
-        authority_scope: ModelEmbeddingAuthorityScope,
-    ) -> None:
-        grant = ScopedPermissionGrant(
-            caller_plugin_id=caller_plugin_id,
-            capability_name=MODEL_EMBED_CAPABILITY_NAME,
-            risk_class=MODEL_EMBED_REQUIRED_RISK_CLASS,
-            authority_scope_schema_id=authority_scope.schema_id,
-            authority_scope_digest=authority_scope.digest,
-        )
-        try:
-            records = read_scoped_permission_grant_snapshot(
-                database_path(self._app_home),
-                grants=(grant,),
-            )
-        except ScopedPermissionGrantReadError:
-            raise ValueError from None
-        if len(records) != 1:
-            raise ValueError
-        record = records[0]
-        if (
-            type(record) is not ScopedPermissionGrantRecord
-            or record.status is not ScopedPermissionGrantStatus.ACTIVE
-            or record.to_grant() != grant
-            or record.authority_scope != authority_scope.payload
-            or record.authority_scope_digest != authority_scope.digest
-        ):
-            raise ValueError
 
     def _invoke_planner(
         self,

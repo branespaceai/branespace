@@ -80,6 +80,26 @@
   pointer-events: auto;
 }
 
+.spatial-status.spatial-status--composer {
+  position: relative;
+  inset: auto;
+  z-index: 12;
+  flex: none;
+  width: min(880px, calc(100% - 2rem));
+  max-width: none;
+  max-height: 30%;
+  margin: .75rem auto;
+  overflow-y: auto;
+}
+
+.spatial-status__content { display: grid; gap: .75rem; min-width: 0; }
+.spatial-status__actions { display: flex; flex-wrap: wrap; gap: .5rem; }
+.spatial-status__actions:empty { display: none; }
+
+@media (max-width: 760px) {
+  .spatial-status.spatial-status--composer { width: calc(100% - 1rem); margin-block: .5rem; }
+}
+
 .spatial-status[hidden],
 .spatial-enhancement[hidden],
 .spatial-toolbar[hidden],

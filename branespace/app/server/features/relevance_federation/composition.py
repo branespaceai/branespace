@@ -240,6 +240,25 @@ class AppRelevanceFederationEndpoint:
             )
         )
 
+    def grant_embedding_authorization(
+        self,
+        *,
+        source_plugin_id: str,
+        authority_scope_digest: str,
+        embedding_binding_digest: str,
+        authorize_exact_scope: bool,
+        caller_coordinate: str,
+    ) -> RelevanceMaintenanceAuthorizationListProjection:
+        del caller_coordinate
+        return self._maintenance_authorization_call(
+            lambda ceremony: ceremony.grant_embedding(
+                source_plugin_id=source_plugin_id,
+                authority_scope_digest=authority_scope_digest,
+                embedding_binding_digest=embedding_binding_digest,
+                authorize_exact_scope=authorize_exact_scope,
+            )
+        )
+
     def revoke_maintenance_authorization(
         self,
         *,
@@ -291,6 +310,14 @@ class AppRelevanceFederationEndpoint:
                     embedding_data_egress_class=(route.embedding_data_egress_class),
                     embedding_target_digest=route.embedding_target_digest,
                     embedding_binding_digest=route.embedding_binding_digest,
+                    embedding_permission=None if route.embedding_permission is None else {
+                        "caller_plugin_id": route.embedding_permission.caller_plugin_id,
+                        "provider_id": route.embedding_permission.authority_scope.payload["provider"]["provider_id"],
+                        "model_id": route.embedding_permission.authority_scope.payload["model"]["model_id"],
+                        "data_egress_class": route.embedding_permission.authority_scope.payload["data_egress"]["class"],
+                        "authority_scope_digest": route.embedding_permission.authority_scope.digest,
+                        "binding_digest": route.embedding_permission.binding_digest,
+                    },
                 )
                 for route in inspection.routes
             )

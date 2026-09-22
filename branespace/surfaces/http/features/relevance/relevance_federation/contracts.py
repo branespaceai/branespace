@@ -86,6 +86,7 @@ class RelevanceMaintenanceAuthorizationRouteProjection:
     embedding_data_egress_class: str | None
     embedding_target_digest: str | None
     embedding_binding_digest: str | None
+    embedding_permission: Mapping[str, str] | None = field(default=None, repr=False)
 
 
 @dataclass(frozen=True, slots=True)
@@ -154,6 +155,16 @@ class RelevanceFederationEndpoint(Protocol):
         source_plugin_id: str,
         authority_scope_digest: str,
         revoke_exact_scope: bool,
+        caller_coordinate: str,
+    ) -> RelevanceMaintenanceAuthorizationListProjection: ...
+
+    def grant_embedding_authorization(
+        self,
+        *,
+        source_plugin_id: str,
+        authority_scope_digest: str,
+        embedding_binding_digest: str,
+        authorize_exact_scope: bool,
         caller_coordinate: str,
     ) -> RelevanceMaintenanceAuthorizationListProjection: ...
 

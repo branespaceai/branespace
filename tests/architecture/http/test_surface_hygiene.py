@@ -316,6 +316,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             ): 1,
             ("features/onboarding/routes.py", "/apply", "post"): 1,
             ("features/onboarding/routes.py", "/prepare-provider", "post"): 1,
+            ("features/governance/agent_run_policy/routes.py", "", "put"): 1,
             ("features/governance/secrets/routes.py", "/connections/default-credential", "put"): 1,
             ("features/governance/secrets/routes.py", "/connections/onboard", "post"): 1,
             ("features/governance/secrets/routes.py", "/secrets/delete", "post"): 1,
@@ -451,6 +452,11 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         )
         allowed_routes.update(
             {
+                (
+                    "features/relevance/relevance_federation/routes.py",
+                    "/embedding-authorizations/grant",
+                    "post",
+                ): 1,
                 (
                     "features/relevance/relevance_federation/routes.py",
                     "/maintenance-authorizations/grant",
@@ -602,7 +608,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             sum(
                 len(registered_http_route_path_methods(path)) for path in http_route_source_paths()
             ),
-            236,
+            239,
         )
         self.assertEqual(
             tuple(

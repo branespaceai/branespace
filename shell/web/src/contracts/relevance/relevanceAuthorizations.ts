@@ -54,6 +54,16 @@ export interface RelevanceMaintenanceAuthorizationRoute {
   readonly embeddingDataEgressClass?: string;
   readonly embeddingTargetDigest?: string;
   readonly embeddingBindingDigest?: string;
+  readonly embeddingPermission?: RelevanceEmbeddingPermission;
+}
+
+export interface RelevanceEmbeddingPermission {
+  readonly callerPluginId: string;
+  readonly providerId: string;
+  readonly modelId: string;
+  readonly dataEgressClass: string;
+  readonly authorityScopeDigest: string;
+  readonly bindingDigest: string;
 }
 
 export interface RelevanceMaintenanceAuthorizationInspection {
@@ -111,6 +121,14 @@ export interface RelevanceAuthorizationOperations {
   grantRelevanceMaintenanceAuthorization(options: {
     readonly sourcePluginId: string;
     readonly authorityScopeDigest: string;
+    readonly authorizeExactScope: true;
+    readonly signal?: AbortSignal;
+  }): Promise<RelevanceMaintenanceAuthorizationInspection>;
+
+  grantRelevanceEmbeddingAuthorization(options: {
+    readonly sourcePluginId: string;
+    readonly authorityScopeDigest: string;
+    readonly embeddingBindingDigest: string;
     readonly authorizeExactScope: true;
     readonly signal?: AbortSignal;
   }): Promise<RelevanceMaintenanceAuthorizationInspection>;

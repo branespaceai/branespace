@@ -25,9 +25,10 @@ const MUTATION_DEADLINE_MS = 12_000;
 
 interface PendingRouteAction {
   readonly kind: "query" | "maintenance";
-  readonly action: "grant" | "revoke";
+  readonly action: "grant" | "revoke" | "grant_embedding";
   readonly sourcePluginId: string;
   readonly authorityScopeDigest: string;
+  readonly embeddingBindingDigest?: string;
 }
 
 interface SystemRelevancePermissionsPanelProps {
@@ -35,6 +36,7 @@ interface SystemRelevancePermissionsPanelProps {
   readonly authorityAvailable: boolean;
   readonly operations: RelevanceAuthorizationOperations | undefined;
   readonly focus: RelevanceAuthorizationFocus | undefined;
+  readonly categoryRequest?: { readonly id: number; readonly category: PermissionKind };
   readonly moduleName?: (pluginId: string) => string | undefined;
   readonly onAuthorizationChanged?: () => void;
   readonly onOpenDataAuthority?: () => void;
@@ -91,6 +93,17 @@ export function SystemRelevancePermissionsPanel(
     && pendingAction()?.sourcePluginId === selectedRoute()?.route.sourcePluginId ? pendingAction() : undefined;
   function closeDetails() { if (!busy()) { setSelected(undefined); setPendingAction(undefined); } }
   function changeSection(value: string) { if (!busy()) { setSection(value as PermissionKind); setSearch(""); } }
+
+  let previousCategoryRequest: number | undefined;
+  createEffect(() => {
+    const request = props.categoryRequest;
+    if (!props.active || busy() || !request || request.id === previousCategoryRequest) return;
+    previousCategoryRequest = request.id;
+    setSection(request.category);
+    setSearch("");
+    setSelected(undefined);
+    setPendingAction(undefined);
+  });
 
   createEffect(() => {
     if (selected() && !selectedRoute()) {
@@ -305,9 +318,9 @@ export function SystemRelevancePermissionsPanel(
 
   function reviewMaintenanceAction(
     route: RelevanceMaintenanceAuthorizationRoute,
-    action: "grant" | "revoke",
+    action: "grant" | "revoke" | "grant_embedding",
   ): void {
-    const digest = route.authorityScopeDigest;
+    const digest = action === "grant_embedding" ? route.embeddingPermission?.authorityScopeDigest : route.authorityScopeDigest;
     if (
       digest === undefined ||
       locked("maintenance") ||
@@ -321,6 +334,7 @@ export function SystemRelevancePermissionsPanel(
       action,
       sourcePluginId: route.sourcePluginId,
       authorityScopeDigest: digest,
+      embeddingBindingDigest: action === "grant_embedding" ? route.embeddingPermission?.bindingDigest : undefined,
     });
     setError(undefined);
     setStatus(undefined);
@@ -337,6 +351,7 @@ export function SystemRelevancePermissionsPanel(
       focus === undefined ||
       pending === undefined ||
       pending.kind !== "query" ||
+      pending.action === "grant_embedding" ||
       locked("query") ||
       pending.sourcePluginId !== route.sourcePluginId ||
       pending.authorityScopeDigest !== route.authorityScopeDigest ||
@@ -420,7 +435,8 @@ export function SystemRelevancePermissionsPanel(
       pending.kind !== "maintenance" ||
       locked("maintenance") ||
       pending.sourcePluginId !== route.sourcePluginId ||
-      pending.authorityScopeDigest !== route.authorityScopeDigest ||
+      pending.authorityScopeDigest !== (pending.action === "grant_embedding" ? route.embeddingPermission?.authorityScopeDigest : route.authorityScopeDigest) ||
+      (pending.action === "grant_embedding" && (!pending.embeddingBindingDigest || pending.embeddingBindingDigest !== route.embeddingPermission?.bindingDigest)) ||
       (pending.action === "grant" && route.state !== "permission_needed") ||
       (pending.action === "revoke" && route.state !== "authorized")
     ) {
@@ -439,8 +455,15 @@ export function SystemRelevancePermissionsPanel(
     setError(undefined);
     setStatus(undefined);
     try {
-      const inspection =
-        pending.action === "grant"
+      const inspection = pending.action === "grant_embedding"
+        ? await operations.grantRelevanceEmbeddingAuthorization({
+            sourcePluginId: pending.sourcePluginId,
+            authorityScopeDigest: pending.authorityScopeDigest,
+            embeddingBindingDigest: pending.embeddingBindingDigest!,
+            authorizeExactScope: true,
+            signal: controller.signal,
+          })
+        : pending.action === "grant"
           ? await operations.grantRelevanceMaintenanceAuthorization({
               sourcePluginId: pending.sourcePluginId,
               authorityScopeDigest: pending.authorityScopeDigest,
@@ -457,7 +480,9 @@ export function SystemRelevancePermissionsPanel(
       setMaintenanceRoutes(inspection.routes);
       setPendingAction(undefined);
       setStatus(
-        pending.action === "grant"
+        pending.action === "grant_embedding"
+          ? "Embedding model access is authorized. Review and authorize semantic indexing separately."
+          : pending.action === "grant"
           ? "Host-managed semantic indexing is authorized for this exact scope."
           : "Host-managed semantic indexing authority was revoked and release is fenced.",
       );
@@ -525,7 +550,7 @@ export function SystemRelevancePermissionsPanel(
                 <tbody><For each={visibleRoutes()}>{selection => <tr data-source-plugin-id={selection.route.sourcePluginId} data-state={selection.route.state}>
                   <td>{moduleLabel(selection.route.sourcePluginId)}</td>
                   <td><PermissionSharing selection={selection} /></td>
-                  <td><PermissionState state={selection.route.state} /></td>
+                  <td><PermissionState state={selection.route.state} embeddingNeeded={selection.kind === "maintenance" && !!selection.route.embeddingPermission} /></td>
                   <td><div class="relevance-permissions__row-actions"><PermissionIconAction label="Review permission" tooltip={`Review ${moduleLabel(selection.route.sourcePluginId)} ${permissionKindLabel(kind).toLowerCase()} permission`}
                     icon="edit" primary disabled={!canManage() || busy()} onClick={() => { setSelected({ kind, sourcePluginId: selection.route.sourcePluginId }); setPendingAction(undefined); }} /></div></td>
                 </tr>}</For></tbody>
@@ -543,23 +568,33 @@ export function SystemRelevancePermissionsPanel(
       headerActions={<PermissionIconAction label="Refresh permission details" icon="reset" tooltip="Reload permissions before reviewing this exact scope"
         busy={loading()} disabled={!canManage() || loading() || busy()} onClick={() => void refresh()} />}
       footer={<Show when={(dialogOwnsFeedback() && (error() || status())) || selectedPending()
+        || (selection().kind === "maintenance" && (selection().route as RelevanceMaintenanceAuthorizationRoute).embeddingPermission)
         || selection().route.state === "permission_needed" || selection().route.state === "authorized"
         || (selection().route.state === "unavailable" && (props.onOpenDataAuthority || props.onOpenPlugins))}>
         <div class="relevance-permission-footer">
         <Show when={dialogOwnsFeedback() && error()}>{message => <UiAlert severity="error" title="Permission change needs attention">{message()}</UiAlert>}</Show>
         <Show when={dialogOwnsFeedback() && status()}>{message => <UiAlert severity="success" role="status">{message()}</UiAlert>}</Show>
-        <Show when={selectedPending()}>{pending => <UiAlert severity="warning" title={pending().action === "grant" ? "Confirm this exact permission" : "Confirm revocation"}>
-          {pending().kind === "query"
+        <Show when={selectedPending()}>{pending => <UiAlert severity="warning" title={pending().action !== "revoke" ? "Confirm this exact permission" : "Confirm revocation"}>
+          {pending().action === "grant_embedding"
+            ? "Allow the displayed relevance module to use this exact embedding model. This permission persists until revoked; it does not authorize source indexing or conversation searches."
+            : pending().kind === "query"
             ? `Only this source and the scope shown above will be ${pending().action === "grant" ? "authorized" : "revoked"}.`
             : pending().action === "grant" ? "Only this source, provider, embedding target, recipient, and exact scope will be authorized."
             : "Further acquisition, embedding, publication, and query release for this exact scope will be fenced."}
         </UiAlert>}</Show>
         <div class="relevance-permission-actions">
-          <Show when={selection().route.state === "unavailable"}>
+          <Show when={selection().route.state === "unavailable" && !(selection().kind === "maintenance" && (selection().route as RelevanceMaintenanceAuthorizationRoute).embeddingPermission)}>
             <Show when={props.onOpenDataAuthority}><Button variant="secondary" disabled={busy()} onClick={() => { closeDetails(); props.onOpenDataAuthority?.(); }}>Data locations</Button></Show>
             <Show when={props.onOpenPlugins}><Button variant="secondary" disabled={busy()} onClick={() => { closeDetails(); props.onOpenPlugins?.(); }}>Plugins Manager</Button></Show>
           </Show>
           <Show when={selectedPending()} fallback={<>
+            <Show when={selection().kind === "maintenance" ? (selection().route as RelevanceMaintenanceAuthorizationRoute).embeddingPermission : undefined}>
+              <Button variant="primary" disabled={locked("maintenance")} onClick={() => reviewMaintenanceAction(selection().route as RelevanceMaintenanceAuthorizationRoute, "grant_embedding")}>Authorize embedding model</Button>
+            </Show>
+            <Show when={selection().kind === "query" && selection().route.state === "authorized"
+              && maintenanceRoutes().some(route => route.sourcePluginId === selection().route.sourcePluginId && route.state !== "authorized")}>
+              <Button variant="primary" disabled={busy()} onClick={() => { closeDetails(); changeSection("maintenance"); }}>Review semantic indexing</Button>
+            </Show>
             <Show when={selection().route.state === "permission_needed" || selection().route.state === "authorized"}>
               <Button variant={selection().route.state === "authorized" ? "quiet" : "primary"} class={selection().route.state === "authorized" ? "relevance-permission-action--danger" : undefined}
                 disabled={locked(selection().kind) || !selection().route.authorityScopeDigest}
@@ -571,10 +606,10 @@ export function SystemRelevancePermissionsPanel(
             </Show>
           </>}>{pending => <>
             <Button variant="secondary" disabled={busy()} onClick={() => setPendingAction(undefined)}>Cancel</Button>
-            <UiAsyncButton variant={pending().action === "grant" ? "primary" : "quiet"}
+            <UiAsyncButton variant={pending().action !== "revoke" ? "primary" : "quiet"}
               class={`system-action${pending().action === "revoke" ? " relevance-permission-action--danger" : ""}`} disabled={locked(selection().kind)}
               onClick={() => { const item = selection(); return item.kind === "query" ? confirmRouteAction(item.route) : confirmMaintenanceAction(item.route); }}>
-              {pending().kind === "query" ? pending().action === "grant" ? "Confirm authorization" : "Confirm revocation"
+              {pending().action === "grant_embedding" ? "Confirm model access" : pending().kind === "query" ? pending().action === "grant" ? "Confirm authorization" : "Confirm revocation"
                 : pending().action === "grant" ? "Confirm indexing authority" : "Confirm indexing revocation"}
             </UiAsyncButton>
           </>}</Show>

@@ -58,6 +58,14 @@ class HostProjectionGenerationCurrentnessTests(unittest.TestCase):
         self.connection.close()
         self.temporary_directory.cleanup()
 
+    def test_missing_index_needs_attention_without_starting_work_from_a_query(self) -> None:
+        route = metadata(1).target_generation.maintenance_route_digest
+        with self.assertRaises(_LaneUnavailable) as unavailable:
+            self._resolve_projection(route)
+        self.assertIs(unavailable.exception.state, RelevanceLanePreparationState.INDEXING_NEEDS_ATTENTION)
+        self.assertIsNone(self.store.get_build_for_route(route))
+        self.assertIsNone(self.store.get_promoted_for_route(route))
+
     def test_same_provider_a_b_a_selects_only_newest_promoted_route(self) -> None:
         first_a = self._promote(metadata(1, privacy_character="3", runtime_character="2"))
         route_a = first_a.maintenance_route_digest
@@ -78,7 +86,7 @@ class HostProjectionGenerationCurrentnessTests(unittest.TestCase):
             self._resolve_projection(route_a)
         self.assertIs(
             unavailable.exception.state,
-            RelevanceLanePreparationState.RANKING_UNAVAILABLE,
+            RelevanceLanePreparationState.INDEXING_NEEDS_ATTENTION,
         )
 
         third_a = self._promote(metadata(3, privacy_character="3", runtime_character="2"))

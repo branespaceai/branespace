@@ -210,6 +210,7 @@ describe("Shell application surface composition", () => {
     (captured.workspaceProps?.onOpenRelevancePermissions as () => void)();
     expect(document.querySelector(".system-modal")).not.toBeNull();
     expect((captured.systemProps?.sectionRequest as {section: string}).section).toBe("permissions");
+    expect(captured.systemProps?.sectionRequest).toMatchObject({ permissionCategory: "query" });
     button(document.body, "Close settings").click();
     openSystemMenu(product);
     openSubmenu("Settings");

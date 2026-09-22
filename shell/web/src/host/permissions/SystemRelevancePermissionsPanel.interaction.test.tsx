@@ -27,6 +27,51 @@ describe("System relevance permissions panel", () => {
     vi.unstubAllGlobals();
   });
 
+  test("an explicit category request overrides the retained tab and search", async () => {
+    const [request, setRequest] = createSignal<{ id: number; category: "query" | "maintenance" }>();
+    const api = operations({ inspectRelevanceAuthorizations: vi.fn().mockResolvedValue(inspection("authorized", "query_content")) });
+    const host = mount(api, undefined, true, { get categoryRequest() { return request(); } });
+    await waitFor(() => host.textContent?.includes("Authorized"));
+    button(host, "Semantic indexing").click();
+    const search = host.querySelector<HTMLInputElement>('input[aria-label="Search permissions"]')!;
+    search.value = "old filter";
+    search.dispatchEvent(new InputEvent("input", { bubbles: true }));
+    setRequest({ id: 1, category: "query" });
+    expect(button(host, "Conversation relevance").getAttribute("aria-selected")).toBe("true");
+    expect(search.value).toBe("");
+    button(host, "Semantic indexing").click();
+    expect(button(host, "Semantic indexing").getAttribute("aria-selected")).toBe("true");
+    setRequest({ id: 2, category: "query" });
+    expect(button(host, "Conversation relevance").getAttribute("aria-selected")).toBe("true");
+    expect(api.grantRelevanceAuthorization).not.toHaveBeenCalled();
+  });
+
+  test("reviews and confirms missing embedding access separately from indexing", async () => {
+    const embeddingPermission = { callerPluginId: "example.vector", providerId: "example.embedding", modelId: "example-model",
+      dataEgressClass: "local_process", authorityScopeDigest: `sha256:${"b".repeat(64)}`, bindingDigest: `sha256:${"c".repeat(64)}` };
+    const inspect = vi.fn().mockResolvedValueOnce({ routes: [{ sourcePluginId: SOURCE_PLUGIN_ID, state: "unavailable",
+      reasonCode: "relevance.maintenance.embedding_permission_needed", embeddingPermission }] }).mockResolvedValue(maintenanceInspection("permission_needed"));
+    const api = operations({ inspectRelevanceMaintenanceAuthorizations: inspect,
+      grantRelevanceEmbeddingAuthorization: vi.fn().mockResolvedValue(maintenanceInspection("permission_needed")) });
+    const host = mount(api, undefined, false);
+    await waitFor(() => host.textContent?.includes("Model permission needed"));
+    buttonByLabel(host, "Review permission").click();
+    expect(host.textContent).toContain("example-model");
+    expect(host.textContent).toContain("This device");
+    expect(host.textContent).not.toContain("Authorize host-managed indexing");
+    button(host, "Authorize embedding model").click();
+    expect(api.grantRelevanceEmbeddingAuthorization).not.toHaveBeenCalled();
+    expect(host.textContent).toContain("does not authorize source indexing");
+    button(host, "Confirm model access").click();
+    await waitFor(() => vi.mocked(api.grantRelevanceEmbeddingAuthorization).mock.calls.length === 1);
+    expect(api.grantRelevanceEmbeddingAuthorization).toHaveBeenCalledWith({ sourcePluginId: SOURCE_PLUGIN_ID,
+      authorityScopeDigest: embeddingPermission.authorityScopeDigest, embeddingBindingDigest: embeddingPermission.bindingDigest,
+      authorizeExactScope: true, signal: expect.any(AbortSignal) });
+    await waitFor(() => host.textContent?.includes("Authorize host-managed indexing"));
+    expect(api.grantRelevanceMaintenanceAuthorization).not.toHaveBeenCalled();
+    expect(api.grantRelevanceAuthorization).not.toHaveBeenCalled();
+  });
+
   test("discloses the exact route and requires an individual confirmation", async () => {
     const inspectRelevanceAuthorizations = vi
       .fn<RelevanceAuthorizationOperations["inspectRelevanceAuthorizations"]>()
@@ -394,6 +439,7 @@ function operations(
       .fn()
       .mockResolvedValue({ routes: [] }),
     grantRelevanceMaintenanceAuthorization: vi.fn(),
+    grantRelevanceEmbeddingAuthorization: vi.fn(),
     revokeRelevanceMaintenanceAuthorization: vi.fn(),
     ...overrides,
   };

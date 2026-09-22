@@ -20,7 +20,13 @@ export function RelevancePermissionDetails(props: {
     <UiKeyValueTable label="Permission details" compact>
       <tr><th scope="row">Module</th><td>{props.moduleName}</td></tr>
       <tr><th scope="row">Permission</th><td>{permissionKindLabel(props.selection.kind)}</td></tr>
-      <tr><th scope="row">Status</th><td><PermissionState state={route().state} /></td></tr>
+      <tr><th scope="row">Status</th><td><PermissionState state={route().state} embeddingNeeded={!!maintenance()?.embeddingPermission} /></td></tr>
+      <Show when={maintenance()?.embeddingPermission}>{permission => <>
+        <Fact label="Relevance module" value={permission().callerPluginId} code />
+        <Fact label="Embedding provider" value={permission().providerId} code />
+        <Fact label="Embedding model" value={permission().modelId} code />
+        <Fact label="Embedding data sharing" value={egressLabel(permission().dataEgressClass)} />
+      </>}</Show>
       <Show when={route().authorityId}><Fact label="Source authority" value={route().authorityId} code /></Show>
       <Fact label="Data location" value={route().authorityModeId} code />
       <Fact label={props.selection.kind === "query" ? "Ranking destination" : "Index destination"} value={route().destinationId} code />
@@ -50,7 +56,13 @@ export function RelevancePermissionDetails(props: {
         <p>Index storage and embedding requests have separate destinations. The data-sharing values above describe each one.</p>
       </div>
     </Show>
-    <Show when={route().state === "unavailable"}>
+    <Show when={maintenance()?.embeddingPermission}>
+      <UiAlert severity="warning" title="Embedding model permission needed">
+        The relevance module needs access to the embedding model shown above before semantic indexing can be authorized.
+        <p>Text sent for embedding goes to this provider. Authorizing model access is separate from allowing this source to be indexed.</p>
+      </UiAlert>
+    </Show>
+    <Show when={route().state === "unavailable" && !maintenance()?.embeddingPermission}>
       <UiAlert severity="warning" title="Permission route unavailable">
         This source is not ready to accept permission changes. Check its plugin and data-location setup, then refresh permissions.
         <Show when={route().reasonCode}><p class="relevance-permission-reason">Reported reason: <code>{route().reasonCode}</code></p></Show>
@@ -75,6 +87,8 @@ export function RelevancePermissionDetails(props: {
             </Show>
             <Fact label="Data egress" value={route().dataEgressClass} code />
             <Show when={maintenance()}>{item => <>
+              <Fact label="Model permission scope" value={item().embeddingPermission?.authorityScopeDigest} code />
+              <Fact label="Selected model binding" value={item().embeddingPermission?.bindingDigest} code />
               <Fact label="Embedding egress" value={item().embeddingDataEgressClass} code />
               <Fact label="Embedding target" value={item().embeddingTargetDigest} code />
               <Fact label="Embedding binding" value={item().embeddingBindingDigest} code />
