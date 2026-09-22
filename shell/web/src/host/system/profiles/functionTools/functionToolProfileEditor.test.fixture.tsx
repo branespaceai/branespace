@@ -1,3 +1,5 @@
+import { profileButton, profileOptions, profileValue, changeProfileControl } from "../configuration/profileTestControls";
+export { profileOptions, profileValue } from "../configuration/profileTestControls";
 import { createSignal } from "solid-js";
 import { render } from "solid-js/web";
 import { expect, vi } from "vitest";
@@ -189,48 +191,32 @@ export function fixture(preset?: FunctionToolProfile, oauth = false) {
 }
 
 export function select(host: HTMLElement, label: string) {
-  return host.querySelector(
-    `select[aria-label="${label}"]`,
-  ) as HTMLSelectElement;
+  return host.querySelector<HTMLInputElement | HTMLButtonElement>(`[aria-label="${label}"]`)!;
 }
 
 export function input(host: HTMLElement, label: string) {
   return host.querySelector(`input[aria-label="${label}"]`) as HTMLInputElement;
 }
 
-export function button(host: HTMLElement, label: string) {
-  const value = [...host.querySelectorAll<HTMLButtonElement>("button")].find(
-    (item) =>
-      (item.getAttribute("aria-label") ?? item.textContent?.trim()) === label,
-  );
-  if (!value) throw new Error(`Button not found: ${label}`);
-  return value;
-}
+export const button = profileButton;
 
 export function finishButton(host: HTMLElement) {
-  button(host, "Review").click();
+  button(host, "Review").dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
   return button(host, "Finish");
 }
 
-export function change(element: HTMLSelectElement | HTMLInputElement, value: string) {
-  element.value = value;
-  element.dispatchEvent(
-    new Event(element.tagName === "INPUT" ? "input" : "change", {
-      bubbles: true,
-    }),
-  );
-}
+export const change = changeProfileControl;
 
 export async function chooseComposition(host: HTMLElement) {
   await vi.waitFor(() => expect(button(host, "Purpose").disabled).toBe(false));
   change(input(host, "Profile name"), DRAFT.displayName);
   change(select(host, "Function-tool input support"), TEXT_FUNCTION_TOOLS);
   await vi.waitFor(() =>
-    expect(select(host, "Agent provider").options.length).toBe(2),
+    expect(profileOptions(select(host, "Agent provider")).length).toBe(1),
   );
-  expect(select(host, "Agent provider").value).toBe("");
-  expect(select(host, "Function-tool model").value).toBe("");
-  expect(select(host, "Function-tool computer").value).toBe("");
+  expect(profileValue(select(host, "Agent provider"))).toBe("");
+  expect(profileValue(select(host, "Function-tool model"))).toBe("");
+  expect(profileValue(select(host, "Function-tool computer"))).toBe("");
   change(select(host, "Agent provider"), DRAFT.agentProviderId);
   change(
     select(host, "Function-tool model"),

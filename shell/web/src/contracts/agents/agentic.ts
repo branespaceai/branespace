@@ -1,7 +1,7 @@
 import type { SpatialSemanticNeighborhood } from "../relevance/spatial";
 import type { SequentialCompositionPresetList } from "../onboarding/onboarding";
 import type { FunctionToolConversationOperations } from "../functionTools/functionToolRuns";
-import type { AgenticRunDefaults } from "./agenticRunDefaults";
+import type { RunRequestControls } from "./runRequestControls";
 
 export interface AgenticProvider {
   readonly providerId: string;
@@ -652,7 +652,7 @@ export interface AgenticViewOperations {
     presetRevision: string;
     sequentialPresetId?: string;
     sequentialPresetRevision?: string;
-    runDefaults?: AgenticRunDefaults;
+    runControls?: RunRequestControls;
     modelId?: string;
     goalTextBlocks: readonly string[];
     attachments?: readonly ImportedLocalArtifact[];

@@ -1,3 +1,4 @@
+import { Button, SegmentedControl } from "@brane-uikit";
 import {
   For,
   Show,
@@ -10,7 +11,7 @@ import {
 import { type PluginCatalogDetail, PluginDetailsDialog } from "./PluginDetailsDialog";
 import {
   InfoIcon,
-  PluginIcon,
+  PluginCard,
   SystemError,
   lifecycleOperationLabel,
   pluginLifecycleActions,
@@ -23,7 +24,7 @@ import type {
   PluginInventory,
   PluginLifecycleProjection,
 } from "../../../contracts/plugins/pluginSystem";
-import { UiAlert, UiLoadingIndicator, UiPopoverMenu, UiTooltip } from "../../ui/UiPrimitives";
+import { UiAlert, UiLoadingIndicator, UiTooltip } from "../../ui/UiPrimitives";
 import {
   differingLocalSourceReleaseLabel,
   primaryPluginReleaseLabel,
@@ -340,14 +341,14 @@ export function SystemPluginsPanel(props: SystemPluginsPanelProps) {
         {(message) => <SystemError message={message()} />}
       </Show>
       <Show when={props.runtimeVerificationRetryAvailable}>
-        <button
+        <Button variant="quiet"
           class="system-action system-action--quiet"
           type="button"
           disabled={props.busyPluginId !== undefined}
           onClick={props.onRetryRuntimeVerification}
         >
           Retry runtime verification
-        </button>
+        </Button>
       </Show>
       <Show
         when={
@@ -408,42 +409,21 @@ export function SystemPluginsPanel(props: SystemPluginsPanelProps) {
         }
       >
         <div class="plugin-agenda-toolbar">
-          <div
-            class="plugin-filter-group"
-            role="tablist"
-            aria-label="Plugin catalog"
-          >
-            <button
-              class="plugin-filter"
-              type="button"
-              role="tab"
-              aria-selected={activeView() === "all"}
-              aria-controls="plugin-catalog-results"
-              onClick={() => selectView("all")}
-            >
-              All <span>{entries().length}</span>
-            </button>
-            <button
-              class="plugin-filter"
-              type="button"
-              role="tab"
-              aria-selected={activeView() === "installed"}
-              aria-controls="plugin-catalog-results"
-              onClick={() => selectView("installed")}
-            >
-              Installed <span>{installedCount()}</span>
-            </button>
-            <button
-              class="plugin-filter"
-              type="button"
-              role="tab"
-              aria-selected={activeView() === "available"}
-              aria-controls="plugin-catalog-results"
-              onClick={() => selectView("available")}
-            >
-              Available <span>{availableCount()}</span>
-            </button>
-          </div>
+          <SegmentedControl class="br-segmented plugin-filter-group" value={activeView()} orientation="horizontal"
+            aria-label="Plugin catalog" onChange={(value) => {
+              if (value === "all" || value === "installed" || value === "available") selectView(value);
+            }}>
+            <For each={["all", "installed", "available"] as const}>{(value) =>
+              <SegmentedControl.Item class="br-segmented__item" value={value}>
+                <SegmentedControl.ItemInput />
+                <SegmentedControl.ItemLabel class="br-segmented__label">
+                  {value === "all" ? "All" : value === "installed" ? "Installed" : "Available"}{" "}
+                  <span class="br-tab-count">{value === "all" ? entries().length : value === "installed" ? installedCount() : availableCount()}</span>
+                </SegmentedControl.ItemLabel>
+              </SegmentedControl.Item>
+            }</For>
+            <SegmentedControl.Indicator class="br-segmented__indicator" />
+          </SegmentedControl>
           <div class="system-search plugin-search" role="search">
             <label class="system-search__field">
               <span class="sr-only">
@@ -453,7 +433,7 @@ export function SystemPluginsPanel(props: SystemPluginsPanelProps) {
                 <circle cx="8.5" cy="8.5" r="5.5" />
                 <path d="m12.7 12.7 4 4" />
               </svg>
-              <input
+              <input class="br-input"
                 type="search"
                 placeholder={`Search ${activeView()} plugins`}
                 value={query()}
@@ -471,7 +451,7 @@ export function SystemPluginsPanel(props: SystemPluginsPanelProps) {
           </div>
           <UiTooltip label={pluginUpdateCheckTooltip(props, installedCount())}>
             {(descriptionId) => (
-              <button
+              <Button variant="quiet"
                 class="system-action system-action--quiet plugin-update-check__button"
                 type="button"
                 aria-describedby={descriptionId}
@@ -483,19 +463,19 @@ export function SystemPluginsPanel(props: SystemPluginsPanelProps) {
                 onClick={() => void checkForUpdates()}
               >
                 {updateCheckLoading() ? "Checking…" : "Check for updates"}
-              </button>
+              </Button>
             )}
           </UiTooltip>
           <UiTooltip label="Installed shows plugins with a Branespace lifecycle record. Available shows plugins not currently installed from Branespace's configured source inventory. Source presence is distinct from installation, activation, and process-local runtime load. Activation stages the exact release. Installed Branespace reconnects automatically after a changed enable, disable, activation, or replacement command; source development runs may ask you to restart the development server.">
             {(descriptionId) => (
-              <button
-                class="system-icon-action plugin-help"
+              <Button variant="quiet"
+                size="small" class="br-icon-button plugin-help"
                 type="button"
                 aria-label="About plugin lifecycle"
                 aria-describedby={descriptionId}
               >
                 <InfoIcon />
-              </button>
+              </Button>
             )}
           </UiTooltip>
         </div>
@@ -532,156 +512,40 @@ export function SystemPluginsPanel(props: SystemPluginsPanelProps) {
           <div
             id="plugin-catalog-results"
             class="plugin-grid"
-            role="tabpanel"
+            role="region"
             aria-label={`${activeView()} plugins`}
           >
-            <For each={visiblePlugins()}>
-              {(plugin) => {
-                const summaryId = `plugin-summary-${domId(plugin.pluginId)}`;
-                let detailsButton: HTMLButtonElement | undefined;
-                return (
-                <article class="plugin-card">
-                  <header class="plugin-card__header">
-                    <div class="plugin-card__identity">
-                      <PluginIcon pluginId={plugin.pluginId} />
-                      <div>
-                        <h4>
-                          <button
-                            class="plugin-card__open"
-                            type="button"
-                            aria-label={`Open details for ${plugin.name}`}
-                            aria-haspopup="dialog"
-                            aria-describedby={summaryId}
-                            ref={(element) => {
-                              detailsButton = element;
-                            }}
-                            onClick={(event) =>
-                              openPluginDetails(plugin, event.currentTarget)
-                            }
-                          >
-                            {plugin.name}
-                          </button>
-                        </h4>
-                        <code>{plugin.pluginId}</code>
-                      </div>
-                    </div>
-                    <div class="plugin-card__tools">
-                      <span class="plugin-card__releases">
-                        <span class="plugin-version">
-                          {primaryPluginReleaseLabel(plugin)}
-                        </span>
-                        <Show when={differingLocalSourceReleaseLabel(plugin)}>
-                          {(label) => (
-                            <span class="plugin-version plugin-version--difference">
-                              {label()}
-                            </span>
-                          )}
-                        </Show>
-                      </span>
-                      <UiPopoverMenu
-                        class="plugin-card-menu"
-                        panelClass="plugin-card-menu__panel"
-                        label={`Actions and details for ${plugin.name}`}
-                        tooltip="Plugin actions and details"
-                      >
-                        {(dismiss) => (
-                          <>
-                            <button
-                              role="menuitem"
-                              type="button"
-                              onClick={(event) => {
-                                dismiss();
-                                openPluginDetails(
-                                  plugin,
-                                  detailsButton ?? event.currentTarget,
-                                );
-                              }}
-                            >
-                              Open details
-                            </button>
-                            <Show
-                              when={pluginLifecycleActions(plugin).length > 0}
-                            >
-                              <div class="entity-card-menu__divider" />
-                              <p class="entity-card-menu__heading">
-                                Lifecycle Actions
-                              </p>
-                              <For each={pluginLifecycleActions(plugin)}>
-                                {(operation) => (
-                                  <button
-                                    role="menuitem"
-                                    type="button"
-                                    disabled={
-                                      !props.authorityAvailable ||
-                                      props.loading ||
-                                      props.busyPluginId !== undefined ||
-                                      !pluginLifecycleOperationAvailable(
-                                        plugin,
-                                        operation,
-                                      )
-                                    }
-                                    onClick={() => {
-                                      dismiss();
-                                      props.onAction(plugin, operation);
-                                    }}
-                                  >
-                                    {props.busyPluginId === plugin.pluginId
-                                      ? "Working…"
-                                      : operation === "activate" &&
-                                          props.activationConfirmation ===
-                                            plugin.pluginId
-                                        ? "Confirm activation"
-                                        : lifecycleOperationLabel(
-                                            operation,
-                                            plugin,
-                                          )}
-                                  </button>
-                                )}
-                              </For>
-                              <Show
-                                when={
-                                  plugin.preflightState !== "eligible" &&
-                                  pluginLifecycleActions(plugin).includes(
-                                    "activate",
-                                  )
-                                }
-                              >
-                                <p class="plugin-menu-note">
-                                  Resolve Core preflight blockers before
-                                  activation.
-                                </p>
-                              </Show>
-                            </Show>
-                          </>
-                        )}
-                      </UiPopoverMenu>
-                    </div>
-                  </header>
-                  <div class="plugin-card__summary-tooltip">
-                    <p id={summaryId} class="plugin-card__summary">
-                      {pluginSummary(plugin)}
-                    </p>
-                  </div>
-                  <Show
-                    when={
-                      props.activationConfirmation === plugin.pluginId &&
-                      selectedPluginId() !== plugin.pluginId
-                    }
-                  >
-                    <UiAlert severity="warning" role="status">
-                      Activation may stage artifacts and run plugin migrations.
-                      Open the plugin menu and select Confirm activation to
-                      proceed; disconnecting is not rollback.
-                    </UiAlert>
-                  </Show>
-                </article>
-                );
-              }}
-            </For>
+            <For each={visiblePlugins()}>{(plugin) =>
+              <PluginCard pluginId={plugin.pluginId} name={plugin.name} summary={pluginSummary(plugin)}
+                release={<>
+                  <span class="plugin-version">{primaryPluginReleaseLabel(plugin)}</span>
+                  <Show when={differingLocalSourceReleaseLabel(plugin)}>{(label) =>
+                    <span class="plugin-version plugin-version--difference">{label()}</span>
+                  }</Show>
+                </>}
+                onOpen={(origin) => openPluginDetails(plugin, origin)}
+                actions={pluginLifecycleActions(plugin).map((operation) => ({
+                  label: props.busyPluginId === plugin.pluginId ? "Working…"
+                    : operation === "activate" && props.activationConfirmation === plugin.pluginId
+                      ? "Confirm activation" : lifecycleOperationLabel(operation, plugin),
+                  disabled: !props.authorityAvailable || props.loading || props.busyPluginId !== undefined
+                    || !pluginLifecycleOperationAvailable(plugin, operation),
+                  onSelect: () => props.onAction(plugin, operation),
+                }))}
+                actionNote={plugin.preflightState !== "eligible" && pluginLifecycleActions(plugin).includes("activate")
+                  ? "Resolve Core preflight blockers before activation." : undefined}>
+                <Show when={props.activationConfirmation === plugin.pluginId && selectedPluginId() !== plugin.pluginId}>
+                  <UiAlert severity="warning" role="status">
+                    Activation may stage artifacts and run plugin migrations. Open the plugin menu and select
+                    Confirm activation to proceed; disconnecting is not rollback.
+                  </UiAlert>
+                </Show>
+              </PluginCard>
+            }</For>
           </div>
           <Show when={visiblePlugins().length < filteredPlugins().length}>
             <div class="plugin-load-more">
-              <button
+              <Button variant="quiet"
                 class="system-action system-action--quiet"
                 type="button"
                 onClick={() =>
@@ -694,7 +558,7 @@ export function SystemPluginsPanel(props: SystemPluginsPanelProps) {
                   filteredPlugins().length - visiblePlugins().length,
                 )}{" "}
                 more
-              </button>
+              </Button>
             </div>
           </Show>
         </Show>
@@ -727,10 +591,6 @@ export function SystemPluginsPanel(props: SystemPluginsPanelProps) {
       </Show>
     </>
   );
-}
-
-function domId(value: string): string {
-  return value.replace(/[^a-zA-Z0-9_-]/g, "-");
 }
 
 function installedInventoryIdentity(

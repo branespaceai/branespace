@@ -57,6 +57,10 @@ artifacts are unchanged. Core's `plugins` catalog contains only inert contract
 stewards and the source-only remote-tool catalog caller; test snapshots under
 `tests/fixtures` are not development source roots.
 
+The local macOS computer provider has a nested catalog at
+`$BRANESPACE_PLUGINS/agentic_computer_resource_local/plugins`. Supply that root
+explicitly as well: discovery does not recursively scan repository directories.
+
 Prepare Core and the Web Shell once:
 
 ```sh
@@ -99,7 +103,7 @@ branespace plugins enable PLUGIN_ID --home "$BRANESPACE_DEV_HOME"
 branespace plugins activate PLUGIN_ID --home "$BRANESPACE_DEV_HOME" --plugin-source-root "$BRANESPACE_CORE/plugins" --plugin-source-root "$BRANESPACE_PLUGINS"
 ```
 
-Restart with both explicit roots as below. Existing connection records remain
+Restart with all explicit roots as below. Existing connection records remain
 in the same home. Source-path replacement changes the installed release identity;
 complete any fresh selection or permission review requested by Core. Restarting
 alone cannot rebind a saved manifest path or grant authority.
@@ -148,6 +152,7 @@ branespace serve \
   --home "$BRANESPACE_DEV_HOME" \
   --plugin-source-root "$BRANESPACE_CORE/plugins" \
   --plugin-source-root "$BRANESPACE_PLUGINS" \
+  --plugin-source-root "$BRANESPACE_PLUGINS/agentic_computer_resource_local/plugins" \
   --host 127.0.0.1 \
   --port 8774 \
   --shell-url http://127.0.0.1:5173/
@@ -188,8 +193,10 @@ focused development testing rather than installed-runtime qualification.
 
 Open **System → Onboarding Wizard**, then:
 
-1. Select **Local development Registry**, choose **Check registry**, verify the
-   presented identity, then choose **Confirm and add registry**.
+1. Select **Local development Registry** and choose **Next: Inference**. Core
+   checks the selected endpoint. Review the presented identity, then choose
+   **Confirm registry & continue**. A source already saved and enabled can
+   continue directly. The local-only option skips registry contact.
 2. Select inference and embedding providers independently.
 3. For OpenAI, enter an API key unless an existing default connection is being
    reused unchanged. The Shell sends the value only in the bounded onboarding
@@ -222,17 +229,20 @@ From another terminal with the Core virtual environment active:
 branespace onboarding status \
   --home "$BRANESPACE_DEV_HOME" \
   --plugin-source-root "$BRANESPACE_CORE/plugins" \
-  --plugin-source-root "$BRANESPACE_PLUGINS"
+  --plugin-source-root "$BRANESPACE_PLUGINS" \
+  --plugin-source-root "$BRANESPACE_PLUGINS/agentic_computer_resource_local/plugins"
 
 branespace plugins preflight \
   --home "$BRANESPACE_DEV_HOME" \
   --plugin-source-root "$BRANESPACE_CORE/plugins" \
-  --plugin-source-root "$BRANESPACE_PLUGINS"
+  --plugin-source-root "$BRANESPACE_PLUGINS" \
+  --plugin-source-root "$BRANESPACE_PLUGINS/agentic_computer_resource_local/plugins"
 
 branespace doctor \
   --home "$BRANESPACE_DEV_HOME" \
   --plugin-source-root "$BRANESPACE_CORE/plugins" \
-  --plugin-source-root "$BRANESPACE_PLUGINS"
+  --plugin-source-root "$BRANESPACE_PLUGINS" \
+  --plugin-source-root "$BRANESPACE_PLUGINS/agentic_computer_resource_local/plugins"
 ```
 
 A completed first run has both defaults, zero blocked activation candidates,
@@ -263,6 +273,7 @@ delete the durable artifact.
 
 | Symptom | Meaning and next check |
 | --- | --- |
+| `Required local plugins are unavailable` lists the local computer resource | Include `$BRANESPACE_PLUGINS/agentic_computer_resource_local/plugins` in Core's explicit source roots, restart Core, then choose **Check again**. The parent repository directory alone does not discover this nested catalog. A registry connection cannot supply the missing local files. |
 | `Trusted command authority is required` or mutating controls are disabled | Choose **Reconnect**. A browser that has never paired, lost its storage, or was explicitly revoked needs a trusted pairing link. Pairing does not repeat onboarding. |
 | A required API-key message appears | Supply the selected cloud provider's key, or leave its connection settings unchanged when reusing an existing default. Do not put keys in argv, URLs, logs, or ordinary settings. |
 | `The local branespace node returned HTTP 422` after updating | Do not click repeatedly. Run `branespace onboarding status` and `branespace plugins preflight`, then inspect the Core terminal. A home affected by the earlier steward-activation defect may show `core.models` enabled and blocked; rerunning current onboarding safely disables that stale steward lifecycle intent and resumes from authoritative state. |

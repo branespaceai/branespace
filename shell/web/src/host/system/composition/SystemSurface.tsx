@@ -1,14 +1,17 @@
+import { SYSTEM_SECTIONS, SystemPanel, SystemPluginTabs, type SystemSection } from "./SystemTabs";
+export type { SystemSection } from "./SystemTabs";
+import type { NativeStatsOperations } from "../../../contracts/statistics/tokenUsage";
+import { Button, Tabs } from "@brane-uikit";
 import type { MemoryRebuildOperations } from "../../../contracts/memory/memoryRebuild";
 import {
   For,
   Show,
   createEffect,
-  createMemo,
   createSignal,
   onCleanup,
   onMount,
-  type JSX,
 } from "solid-js";
+import { Portal } from "solid-js/web";
 
 import { ApiClientError } from "../../../bridge/transport/apiClient";
 import {
@@ -29,10 +32,7 @@ import type {
   PluginLifecycleProjection,
 } from "../../../contracts/plugins/pluginSystem";
 import type {
-  JsonValue,
-  PluginSettingsList,
   PluginSettingsOperations,
-  PluginSettingsSnapshot,
 } from "../../../contracts/plugins/pluginSettings";
 import type {
   ManagedRuntimeReconciler,
@@ -48,8 +48,8 @@ import type { RemoteToolOperations } from "../../../contracts/connections/remote
 import type { FunctionToolProfileOperations } from "../../../contracts/functionTools/functionTools";
 import type { FunctionToolGrantOperations } from "../../../contracts/functionTools/functionToolGrants";
 import type { FunctionToolProfileDetailsRequest } from "../../../contracts/functionTools/profileNavigation";
-import type { AgenticRunDefaultsSource } from "../../../contracts/agents/agenticRunDefaults";
-import { parseSettingsDraft, formatSettings, systemErrorMessage } from "../settings/systemSettingsDraft";
+import type { RunControlsOperations, RunRequestControlsSource } from "../../../contracts/agents/runRequestControls";
+import { systemErrorMessage } from "../settings/systemSettingsDraft";
 import type { BrowserBindingOperations } from "../../../bridge/authority/browserBindingClient";
 import type { DomainRecordAuthorityOperations } from "../../../contracts/records/domainRecordAuthorities";
 import type {
@@ -62,7 +62,6 @@ import { SystemConnectionsPanel } from "../connections/SystemConnectionsPanel";
 import { SystemDomainRecordAuthoritiesPanel } from "../recordAuthorities/SystemDomainRecordAuthoritiesPanel";
 import { SystemHealthPanel } from "../status/SystemHealthPanel";
 import { SystemOverviewPanel } from "../status/SystemOverviewPanel";
-import { SystemPluginSettingsPanel } from "../settings/SystemPluginSettingsPanel";
 import { SystemRelevancePermissionsPanel } from "../../permissions/SystemRelevancePermissionsPanel";
 import {
   SystemPluginsPanel,
@@ -78,23 +77,12 @@ import {
 const MANAGED_RUNTIME_GENERATION_UNCHANGED_MESSAGE =
   "No replacement runtime appeared. Branespace did not retry the command and cannot safely continue on the current runtime. Restart Branespace before continuing.";
 
-export type SystemSection =
-  | "overview"
-  | "health"
-  | "registries"
-  | "plugins"
-  | "connections"
-  | "browsers"
-  | "data-authority"
-  | "permissions"
-  | "settings"
-  | "profiles";
-
 export interface SystemSectionRequest {
   readonly id: number;
   readonly section: SystemSection;
   readonly profileDetails?: FunctionToolProfileDetailsRequest;
   readonly pluginId?: string;
+  readonly profileCategory?: "contracts";
 }
 
 export interface SystemInventoryState {
@@ -103,33 +91,27 @@ export interface SystemInventoryState {
   readonly loading: boolean;
 }
 
-const SYSTEM_SECTIONS: readonly {
-  id: SystemSection;
-  label: string;
-}[] = [
-  { id: "overview", label: "Overview" },
-  { id: "health", label: "Health" },
-  { id: "registries", label: "Registries" },
-  { id: "plugins", label: "Plugins" },
-  { id: "connections", label: "Connections" },
-  { id: "browsers", label: "Browsers" },
-  { id: "data-authority", label: "Data Authority" },
-  { id: "permissions", label: "Permissions" },
-  { id: "profiles", label: "Profiles" },
-  { id: "settings", label: "Settings" },
-];
 const QUERY_DEADLINE_MS = 8_000;
 const MANAGED_RUNTIME_VERIFICATION_DEADLINE_MS = 5_000;
 
 interface SystemSurfaceProps {
+  nativeStats?: NativeStatsOperations;
+  visible?: boolean;
+  embedded?: boolean;
+  headerActionsMount?: HTMLElement;
   pluginLifecycle: PluginLifecycleOperations | undefined;
   reconcileManagedRuntime?: ManagedRuntimeReconciler;
   pluginSettings: PluginSettingsOperations | undefined;
   memoryRebuilds?: MemoryRebuildOperations;
   compositionPresets?: OnboardingOperations;
   agenticHost?: AgenticHostOperations;
-  agenticRunDefaults?: AgenticRunDefaultsSource;
-  onOpenAgenticSettings?: () => void;
+  runControls?: RunRequestControlsSource;
+  runControlOperations?: RunControlsOperations;
+  onOpenRunControls?: () => void;
+  onOpenOperationalStatus?: () => void;
+  onOpenModuleSettings?: (pluginId: string) => void;
+  operationalIssueCount?: number;
+  operationalStatusUnavailable?: boolean;
   pluginRegistries?: PluginRegistryOperations;
   connections?: ConnectionOperations;
   remoteTools?: RemoteToolOperations;
@@ -157,11 +139,7 @@ export function SystemSurface(props: SystemSurfaceProps) {
   const [profiles, setProfiles] = createSignal<ContractProfileCatalog>();
   const [profilesError, setProfilesError] = createSignal<string>();
   const [systemLoading, setSystemLoading] = createSignal(false);
-  const [settingsList, setSettingsList] = createSignal<PluginSettingsList>();
-  const [settingsError, setSettingsError] = createSignal<string>();
-  const [settingsLoading, setSettingsLoading] = createSignal(false);
-  const [saving, setSaving] = createSignal(false);
-  const [saveStatus, setSaveStatus] = createSignal<string>();
+  const [systemRefreshKey, setSystemRefreshKey] = createSignal(0);
   const [lifecycleBusyPluginId, setLifecycleBusyPluginId] =
     createSignal<string>();
   const [lifecycleError, setLifecycleError] = createSignal<string>();
@@ -174,51 +152,25 @@ export function SystemSurface(props: SystemSurfaceProps) {
     createSignal(false);
   const [activationConfirmation, setActivationConfirmation] =
     createSignal<string>();
-  const [selectedPluginId, setSelectedPluginId] = createSignal<string>();
-  const [pendingSettingsPlugin, setPendingSettingsPlugin] = createSignal<string>();
-  const [drafts, setDrafts] = createSignal<Record<string, string>>({});
+  const [pluginDetailsRequest, setPluginDetailsRequest] = createSignal<{ id: number; pluginId: string }>();
   let systemSequence = 0;
-  let settingsSequence = 0;
   let queryController: AbortController | undefined;
-  let settingsController: AbortController | undefined;
-  let saveController: AbortController | undefined;
   let lifecycleController: AbortController | undefined;
   let retryManagedRuntimeVerification: (() => Promise<void>) | undefined;
   let siblingHoldRecoveryPending = false;
   let lifecycleSequence = 0;
   let previousSectionRequest = 0;
+  let pluginDetailsRequestId = 0;
   let previousCoreConfigurationRevision =
     props.coreConfigurationRevision ?? 0;
   let previousPluginLifecycle = props.pluginLifecycle;
-
-  const settingsSnapshots = createMemo(
-    () =>
-      new Map(
-        (settingsList()?.snapshots ?? []).map((snapshot) => [
-          snapshot.pluginId,
-          snapshot,
-        ]),
-      ),
-  );
-  const activatedSchemas = createMemo(() => settingsCatalog()?.schemas ?? []);
-  const selectedSnapshot = createMemo(() => {
-    const pluginId = selectedPluginId();
-    return pluginId === undefined ? undefined : settingsSnapshots().get(pluginId);
-  });
-  const selectedDraft = createMemo(() => {
-    const pluginId = selectedPluginId();
-    return pluginId === undefined ? "" : (drafts()[pluginId] ?? "{}");
-  });
 
   onMount(() => {
     void refreshSystem();
   });
   onCleanup(() => {
     systemSequence += 1;
-    settingsSequence += 1;
     queryController?.abort();
-    settingsController?.abort();
-    saveController?.abort();
     lifecycleSequence += 1;
     lifecycleController?.abort();
   });
@@ -228,7 +180,8 @@ export function SystemSurface(props: SystemSurfaceProps) {
     if (request !== undefined && request.id !== previousSectionRequest) {
       previousSectionRequest = request.id;
       setSection(request.section);
-      if (request.section === "settings") setPendingSettingsPlugin(request.pluginId);
+      setPluginDetailsRequest(request.section === "plugins" && request.pluginId
+        ? { id: ++pluginDetailsRequestId, pluginId: request.pluginId } : undefined);
     }
   });
 
@@ -237,10 +190,6 @@ export function SystemSurface(props: SystemSurfaceProps) {
     if (revision === previousCoreConfigurationRevision) return;
     previousCoreConfigurationRevision = revision;
     void refreshSystem();
-    const operations = props.pluginSettings;
-    if (operations !== undefined) {
-      void refreshSettings(operations, false);
-    }
   });
 
   createEffect(() => {
@@ -271,42 +220,8 @@ export function SystemSurface(props: SystemSurfaceProps) {
     }
   });
 
-  createEffect(() => {
-    const operations = props.pluginSettings;
-    if (operations === undefined) {
-      settingsSequence += 1;
-      settingsController?.abort();
-      settingsController = undefined;
-      saveController?.abort();
-      saveController = undefined;
-      setSettingsList(undefined);
-      setSettingsLoading(false);
-      setSaving(false);
-      setSettingsError(undefined);
-      return;
-    }
-    void refreshSettings(operations, false);
-  });
-
-  createEffect(() => {
-    const schemas = activatedSchemas();
-    if (schemas.some((schema) => schema.pluginId === pendingSettingsPlugin())) {
-      setSelectedPluginId(pendingSettingsPlugin());
-      setPendingSettingsPlugin(undefined);
-    }
-    if (
-      schemas.length > 0 &&
-      !schemas.some((schema) => schema.pluginId === selectedPluginId())
-    ) {
-      setSelectedPluginId(schemas[0]?.pluginId);
-    }
-    if (schemas.length === 0) {
-      setSelectedPluginId(undefined);
-    }
-    initializeDrafts(schemas.map((schema) => schema.pluginId));
-  });
-
   async function refreshSystem(): Promise<PluginInventory | undefined> {
+    setSystemRefreshKey((value) => value + 1);
     if (managedRuntimeReconciliationPending()) return undefined;
     const sequence = systemSequence + 1;
     systemSequence = sequence;
@@ -382,145 +297,6 @@ export function SystemSurface(props: SystemSurfaceProps) {
       error: inventoryError(),
       loading: false,
     });
-  }
-
-  async function refreshSettings(
-    operations: PluginSettingsOperations,
-    preserveDrafts: boolean,
-  ) {
-    const sequence = settingsSequence + 1;
-    settingsSequence = sequence;
-    settingsController?.abort();
-    const controller = new AbortController();
-    settingsController = controller;
-    const timeout = window.setTimeout(
-      () => controller.abort(),
-      QUERY_DEADLINE_MS,
-    );
-    setSettingsLoading(true);
-    if (!preserveDrafts) {
-      setSettingsError(undefined);
-    }
-    try {
-      const current = await operations.listPluginSettings({
-        signal: controller.signal,
-      });
-      if (sequence !== settingsSequence) {
-        return;
-      }
-      setSettingsList(current);
-      initializeDrafts(
-        activatedSchemas().map((schema) => schema.pluginId),
-        current.snapshots,
-        preserveDrafts,
-      );
-    } catch (error) {
-      if (sequence === settingsSequence) {
-        setSettingsList(undefined);
-        setSettingsError(systemErrorMessage(error));
-      }
-    } finally {
-      window.clearTimeout(timeout);
-      if (settingsController === controller) {
-        settingsController = undefined;
-      }
-      if (sequence === settingsSequence) {
-        setSettingsLoading(false);
-      }
-    }
-  }
-
-  function initializeDrafts(
-    pluginIds: readonly string[],
-    snapshots: readonly PluginSettingsSnapshot[] =
-      settingsList()?.snapshots ?? [],
-    preserve = true,
-  ) {
-    const snapshotById = new Map(
-      snapshots.map((snapshot) => [snapshot.pluginId, snapshot]),
-    );
-    setDrafts((current) => {
-      const next = { ...current };
-      for (const pluginId of pluginIds) {
-        if (!preserve || next[pluginId] === undefined) {
-          next[pluginId] = formatSettings(
-            snapshotById.get(pluginId)?.settings ?? {},
-          );
-        }
-      }
-      return next;
-    });
-  }
-
-  async function saveSelectedSettings() {
-    const operations = props.pluginSettings;
-    const pluginId = selectedPluginId();
-    if (operations === undefined || pluginId === undefined || saving()) {
-      return;
-    }
-    setSaving(true);
-    setSaveStatus(undefined);
-    setSettingsError(undefined);
-    saveController?.abort();
-    const controller = new AbortController();
-    saveController = controller;
-    const timeout = window.setTimeout(
-      () => controller.abort(),
-      QUERY_DEADLINE_MS,
-    );
-    let document: Readonly<Record<string, JsonValue>>;
-    try {
-      document = parseSettingsDraft(selectedDraft());
-    } catch (error) {
-      setSettingsError(systemErrorMessage(error));
-      setSaving(false);
-      window.clearTimeout(timeout);
-      if (saveController === controller) {
-        saveController = undefined;
-      }
-      return;
-    }
-
-    try {
-      const replaced = await operations.replacePluginSettings({
-        pluginId,
-        expectedRevision: selectedSnapshot()?.revision ?? null,
-        settings: document,
-        signal: controller.signal,
-      });
-      const current = settingsList();
-      const snapshots = [
-        ...(current?.snapshots ?? []).filter(
-          (snapshot) => snapshot.pluginId !== replaced.pluginId,
-        ),
-        replaced,
-      ].sort((left, right) => left.pluginId.localeCompare(right.pluginId));
-      setSettingsList({
-        limit: current?.limit ?? 100,
-        returnedCount: snapshots.length,
-        snapshots,
-      });
-      setDrafts((draftState) => ({
-        ...draftState,
-        [pluginId]: formatSettings(replaced.settings),
-      }));
-      setSaveStatus("Settings saved from the current Core revision.");
-    } catch (error) {
-      if (error instanceof ApiClientError && error.status === 409) {
-        await refreshSettings(operations, true);
-        setSettingsError(
-          "Core has a newer settings revision. The current revision was refreshed and your draft was preserved; review it before saving again.",
-        );
-      } else {
-        setSettingsError(systemErrorMessage(error));
-      }
-    } finally {
-      window.clearTimeout(timeout);
-      if (saveController === controller) {
-        saveController = undefined;
-        setSaving(false);
-      }
-    }
   }
 
   async function runPluginLifecycle(
@@ -760,67 +536,79 @@ export function SystemSurface(props: SystemSurfaceProps) {
     }
   }
 
+  const refreshControl = () => (
+    <UiTooltip label="Refresh settings and plugin status from Branespace">
+      {(descriptionId) => (
+        <Button variant="quiet"
+          class="br-icon-button system-icon-action"
+          type="button"
+          aria-label="Refresh system settings"
+          aria-describedby={descriptionId}
+          disabled={systemLoading() || managedRuntimeReconciliationPending()}
+          onClick={() => void refreshSystem()}
+        >
+          <RefreshIcon />
+        </Button>
+      )}
+    </UiTooltip>
+  );
+
+  const moduleName = (pluginId: string) =>
+    inventory()?.entries.find(entry => entry.pluginId === pluginId)?.name;
+
   return (
-    <section class="system-surface" aria-labelledby="system-surface-title">
+    <Tabs as="section" class="br-tabs system-surface" value={section()}
+      onChange={(value) => setSection(value as SystemSection)}
+      aria-label={props.embedded ? "Settings sections" : undefined} aria-labelledby={props.embedded ? undefined : "system-surface-title"}>
+      <Show when={!props.embedded}>
       <header class="system-surface__hero">
         <div>
           <h2 id="system-surface-title">Branespace Settings</h2>
         </div>
         <div class="system-surface__hero-actions">
-          <UiTooltip label="Refresh Branespace state">
-            {(descriptionId) => (
-              <button
-                class="system-icon-action"
-                type="button"
-                aria-label="Refresh system settings"
-                aria-describedby={descriptionId}
-                disabled={systemLoading() || managedRuntimeReconciliationPending()}
-                onClick={() => void refreshSystem()}
-              >
-                <RefreshIcon />
-              </button>
-            )}
-          </UiTooltip>
+          {refreshControl()}
           <Show when={props.onClose !== undefined}>
             <UiTooltip label="Close settings">
               {(descriptionId) => (
-                <button
-                  class="system-icon-action"
+                <Button variant="quiet"
+                  class="br-icon-button system-icon-action"
                   type="button"
                   aria-label="Close system settings"
                   aria-describedby={descriptionId}
                   onClick={() => props.onClose?.()}
                 >
                   <CloseIcon />
-                </button>
+                </Button>
               )}
             </UiTooltip>
           </Show>
         </div>
       </header>
+      </Show>
+      <Show when={props.embedded && props.headerActionsMount} keyed>
+        {(mount) => <Portal mount={mount}>{refreshControl()}</Portal>}
+      </Show>
 
-      <div class="system-tabs" role="tablist" aria-label="System sections">
+      <Tabs.List class="br-tab-list system-tabs" aria-label="System sections">
         <For each={SYSTEM_SECTIONS}>
           {(item) => (
-            <button
+            <Tabs.Trigger value={item.id}
               id={`system-tab-${item.id}`}
-              class="system-tab"
-              classList={{ "system-tab--active": section() === item.id }}
-              type="button"
-              role="tab"
-              aria-selected={section() === item.id}
+              class="br-tab system-tab"
               aria-controls={`system-panel-${item.id}`}
-              tabIndex={section() === item.id ? 0 : -1}
-              onClick={() => setSection(item.id)}
             >
               {item.label}
-            </button>
+            </Tabs.Trigger>
           )}
         </For>
-      </div>
+        <Tabs.Indicator class="br-tab-indicator" />
+      </Tabs.List>
 
       <SystemPanel id="overview" active={section() === "overview"}>
         <SystemOverviewPanel
+          nativeStats={props.nativeStats}
+          refreshKey={systemRefreshKey()}
+          active={props.visible !== false && section() === "overview"}
           inventory={inventory()}
           inventoryError={inventoryError()}
           settingsCatalog={settingsCatalog()}
@@ -830,40 +618,51 @@ export function SystemSurface(props: SystemSurfaceProps) {
       </SystemPanel>
 
       <SystemPanel id="health" active={section() === "health"}>
-        <SystemHealthPanel />
+        <SystemHealthPanel active={props.visible !== false && section() === "health"}
+          refreshKey={systemRefreshKey()} onOpenOperationalStatus={props.onOpenOperationalStatus}
+          operationalIssueCount={props.operationalIssueCount}
+          operationalStatusUnavailable={props.operationalStatusUnavailable}
+          inventory={inventory()} inventoryLoading={systemLoading()}
+          onRefresh={() => void refreshSystem()}
+          onOpenPlugins={(pluginId) => {
+            setSection("plugins");
+            document.getElementById("system-tab-plugins")?.focus();
+            if (pluginId) setPluginDetailsRequest({ id: ++pluginDetailsRequestId, pluginId });
+          }} />
       </SystemPanel>
 
       <SystemPanel id="plugins" active={section() === "plugins"}>
-        <Show when={props.pluginLifecycle?.skills}>{(operations) =>
-          <SystemSkillsPanel operations={operations()} inventory={inventory()} onChanged={() => { void refreshSystem(); }} />
-        }</Show>
-        <SystemPluginsPanel
-          detailsRequest={section() === "plugins" && props.sectionRequest?.pluginId
-            ? { id: props.sectionRequest.id, pluginId: props.sectionRequest.pluginId } : undefined}
-          authorityAvailable={props.pluginLifecycle !== undefined}
-          registryOperations={props.pluginRegistries}
-          inventory={inventory()}
-          error={inventoryError()}
-          loading={systemLoading()}
-          busyPluginId={lifecycleBusyPluginId()}
-          lifecycleError={lifecycleError()}
-          lifecycleStatus={lifecycleStatus()}
-          runtimeVerificationRetryAvailable={managedRuntimeRetryAvailable()}
-          lifecycleFeedbackPluginId={lifecycleFeedbackPluginId()}
-          activationConfirmation={activationConfirmation()}
-          onAction={(plugin, operation) =>
-            void runPluginLifecycle(plugin, operation)
-          }
-          onRetryRuntimeVerification={() => {
-            void retryManagedRuntimeVerification?.();
-          }}
-          onDismissLifecycleFeedback={(pluginId) => {
-            if (lifecycleFeedbackPluginId() !== pluginId) return;
-            setLifecycleFeedbackPluginId(undefined);
-            setLifecycleError(undefined);
-            setLifecycleStatus(undefined);
-          }}
-        />
+        <SystemPluginTabs detailsRequestId={pluginDetailsRequest()?.id} skillsAvailable={props.pluginLifecycle?.skills !== undefined}
+          skills={<Show when={props.pluginLifecycle?.skills}>{(operations) =>
+            <SystemSkillsPanel operations={operations()} inventory={inventory()} onChanged={() => { void refreshSystem(); }} />
+          }</Show>}>
+          <SystemPluginsPanel
+            detailsRequest={section() === "plugins" ? pluginDetailsRequest() : undefined}
+            authorityAvailable={props.pluginLifecycle !== undefined}
+            registryOperations={props.pluginRegistries}
+            inventory={inventory()}
+            error={inventoryError()}
+            loading={systemLoading()}
+            busyPluginId={lifecycleBusyPluginId()}
+            lifecycleError={lifecycleError()}
+            lifecycleStatus={lifecycleStatus()}
+            runtimeVerificationRetryAvailable={managedRuntimeRetryAvailable()}
+            lifecycleFeedbackPluginId={lifecycleFeedbackPluginId()}
+            activationConfirmation={activationConfirmation()}
+            onAction={(plugin, operation) =>
+              void runPluginLifecycle(plugin, operation)
+            }
+            onRetryRuntimeVerification={() => {
+              void retryManagedRuntimeVerification?.();
+            }}
+            onDismissLifecycleFeedback={(pluginId) => {
+              if (lifecycleFeedbackPluginId() !== pluginId) return;
+              setLifecycleFeedbackPluginId(undefined);
+              setLifecycleError(undefined);
+              setLifecycleStatus(undefined);
+            }}
+          />
+        </SystemPluginTabs>
       </SystemPanel>
 
       <SystemPanel id="registries" active={section() === "registries"}>
@@ -894,15 +693,9 @@ export function SystemSurface(props: SystemSurfaceProps) {
           authorityAvailable={props.domainRecordAuthorities !== undefined}
           operations={props.domainRecordAuthorities}
           refreshRevision={props.coreConfigurationRevision ?? 0}
-          moduleName={(pluginId) =>
-            inventory()?.entries.find((entry) => entry.pluginId === pluginId)
-              ?.name
-          }
+          moduleName={moduleName}
           onOpenConnections={() => setSection("connections")}
-          onOpenModuleSettings={(pluginId) => {
-            setSelectedPluginId(pluginId);
-            setSection("settings");
-          }}
+          onOpenModuleSettings={(pluginId) => props.onOpenModuleSettings?.(pluginId)}
         />
       </SystemPanel>
 
@@ -912,49 +705,19 @@ export function SystemSurface(props: SystemSurfaceProps) {
           authorityAvailable={props.relevanceAuthorizations !== undefined}
           operations={props.relevanceAuthorizations}
           focus={props.relevanceAuthorizationFocus}
-          moduleName={(pluginId) =>
-            inventory()?.entries.find((entry) => entry.pluginId === pluginId)
-              ?.name
-          }
+          moduleName={moduleName}
           onAuthorizationChanged={props.onRelevanceAuthorizationChanged}
-        />
-      </SystemPanel>
-
-      <SystemPanel id="settings" active={section() === "settings"}>
-        <SystemPluginSettingsPanel
-          pluginNames={new Map((inventory()?.entries ?? []).map((entry) => [entry.pluginId, entry.name]))}
-          authorityAvailable={props.pluginSettings !== undefined}
-          catalog={settingsCatalog()}
-          catalogError={settingsCatalogError()}
-          catalogLoading={systemLoading()}
-          loading={settingsLoading()}
-          saving={saving()}
-          error={settingsError()}
-          status={saveStatus()}
-          selectedPluginId={selectedPluginId()}
-          selectedDraft={selectedDraft()}
-          selectedSnapshot={selectedSnapshot()}
-          onSelect={setSelectedPluginId}
-          onDraft={(value) => {
-            const pluginId = selectedPluginId();
-            if (pluginId !== undefined) {
-              setDrafts((current) => ({ ...current, [pluginId]: value }));
-            }
-          }}
-          onRefresh={() => {
-            const operations = props.pluginSettings;
-            if (operations !== undefined) {
-              void refreshSettings(operations, false);
-            }
-          }}
-          onSave={() => void saveSelectedSettings()}
+          onOpenDataAuthority={() => setSection("data-authority")}
+          onOpenPlugins={() => setSection("plugins")}
         />
       </SystemPanel>
 
       <SystemPanel id="profiles" active={section() === "profiles"}>
         <SystemProfilesPanel
-          agenticRunDefaults={props.agenticRunDefaults}
-          onOpenAgenticSettings={props.onOpenAgenticSettings}
+          runControls={props.runControls}
+          runControlOperations={props.runControlOperations}
+          capabilityContractsRequest={props.sectionRequest?.profileCategory === "contracts" ? props.sectionRequest.id : undefined}
+          onOpenRunControls={props.onOpenRunControls}
           profileDetailsRequest={section() === "profiles" && props.sectionRequest?.profileDetails
             ? { id: props.sectionRequest.id, target: props.sectionRequest.profileDetails } : undefined}
           onProfileDetailsClose={props.onClose}
@@ -970,24 +733,6 @@ export function SystemSurface(props: SystemSurfaceProps) {
           onRunProfilesChanged={props.onRunProfilesChanged}
         />
       </SystemPanel>
-    </section>
-  );
-}
-
-function SystemPanel(props: {
-  id: SystemSection;
-  active: boolean;
-  children: JSX.Element;
-}) {
-  return (
-    <div
-      id={`system-panel-${props.id}`}
-      class="system-panel"
-      role="tabpanel"
-      aria-labelledby={`system-tab-${props.id}`}
-      hidden={!props.active}
-    >
-      {props.children}
-    </div>
+    </Tabs>
   );
 }

@@ -1,5 +1,6 @@
 import { render } from "solid-js/web";
 import { afterEach, expect, test, vi } from "vitest";
+import { chooseProfileOption, profileControl } from "../profiles/configuration/profileTestControls";
 import {
   SystemMemoryCollectionsPanel,
   embeddingSelectorPath,
@@ -18,6 +19,7 @@ afterEach(() => {
   dispose?.();
   document.body.replaceChildren();
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
 });
 const JOB = "d2712d08-83bb-4c7e-92a4-b22d04b495c9";
 const DIGEST = `sha256:${"a".repeat(64)}`;
@@ -186,11 +188,9 @@ test("applying a saved embedding profile follows the SDK selector and preserves 
   await vi.waitFor(() =>
     expect(container.textContent).toContain("Approve and rebuild collection"),
   );
-  const select = container.querySelector<HTMLSelectElement>(
-    '[aria-label="Embedding profile for Memory"]',
-  )!;
-  select.value = "embedding-profile";
-  select.dispatchEvent(new Event("change", { bubbles: true }));
+  const select = profileControl(container, "Embedding profile for Memory");
+  expect(select.textContent).toContain("Keep current embedding model");
+  chooseProfileOption(select, "embedding-profile");
   button("Use embedding profile for Memory").click();
   await vi.waitFor(() =>
     expect(settings.replacePluginSettings).toHaveBeenCalledWith({

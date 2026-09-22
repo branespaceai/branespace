@@ -47,6 +47,10 @@ from branespace.kernel.domain.agents.sessions.session_turns import (
 )
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
 from branespace.kernel.domain.capabilities.contract_primitives import CANONICAL_JSON_PROTOCOL
+from branespace.kernel.domain.governance.agent_run_policy import (
+    AgentRunPolicySnapshot,
+    agent_run_policy_snapshot_from_value,
+)
 from branespace.kernel.domain.substrate.json_values import (
     JsonValueValidationError,
     freeze_json_like,
@@ -734,6 +738,7 @@ def sequential_agent_run_job_metadata(
     delegation_id: str,
     delegation_scope_digest: str,
     plan_commitment: str,
+    agent_run_policy: AgentRunPolicySnapshot | None = None,
 ) -> Mapping[str, Any]:
     if not isinstance(initiator, AgentRunInitiator):
         raise SequentialAgentSessionMetadataValidationError("initiator is not exact.")
@@ -772,12 +777,28 @@ def sequential_agent_run_job_metadata(
         "payload_persisted": False,
         "response_data_persisted": False,
     }
+    if agent_run_policy is not None:
+        if type(agent_run_policy) is not AgentRunPolicySnapshot:
+            raise SequentialAgentSessionMetadataValidationError("agent_run_policy is invalid.")
+        payload["agent_run_policy"] = agent_run_policy.value()
     return validate_sequential_agent_run_job_metadata(payload)
 
 
 def validate_sequential_agent_run_job_metadata(payload: Any) -> Mapping[str, Any]:
     exact = _json_object(payload, "sequential agent Job metadata")
-    _require_exact_fields(exact, _JOB_METADATA_FIELDS, "sequential agent Job metadata")
+    fields = _JOB_METADATA_FIELDS | ({"agent_run_policy"} if "agent_run_policy" in exact else set())
+    _require_exact_fields(exact, fields, "sequential agent Job metadata")
+    if "agent_run_policy" in exact:
+        try:
+            agent_run_policy_snapshot_from_value(exact["agent_run_policy"])
+        except ValueError as exc:
+            raise SequentialAgentSessionMetadataValidationError(
+                "agent_run_policy is invalid."
+            ) from exc
+        if exact["execution_profile"] not in AGENT_RUN_FUNCTION_TOOL_EXECUTION_PROFILES:
+            raise SequentialAgentSessionMetadataValidationError(
+                "agent_run_policy profile is invalid."
+            )
     _require_literal("schema_id", exact["schema_id"], SEQUENTIAL_AGENT_RUN_JOB_METADATA_SCHEMA_ID)
     _require_version(exact["schema_version"])
     for field_name in ("agent_provider_id", "agent_provider_plugin_id"):

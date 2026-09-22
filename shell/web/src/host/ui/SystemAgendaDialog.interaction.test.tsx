@@ -24,7 +24,7 @@ describe("System agenda dialog", () => {
     dialog.dispatchEvent(
       new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
     );
-    await waitFor(() => host.querySelector("dialog") === null);
+    await waitFor(() => document.querySelector('[role="dialog"]') === null);
     await waitFor(() => document.activeElement === trigger);
   });
 
@@ -33,18 +33,19 @@ describe("System agenda dialog", () => {
     trigger.click();
 
     let dialog = await openDialog(host);
+    await new Promise(resolve => setTimeout(resolve, 0));
     requiredButton(dialog, "Close details").click();
     dialog.dispatchEvent(
       new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
     );
-    dialog.dispatchEvent(new MouseEvent("click", { bubbles: true }));
-    expect(host.querySelector("dialog")).not.toBeNull();
+    document.querySelector(".br-overlay")!.dispatchEvent(new MouseEvent("pointerdown", { button: 0, bubbles: true }));
+    expect(document.querySelector('[role="dialog"]')).not.toBeNull();
 
     setCloseDisabled(false);
     await Promise.resolve();
-    dialog = requiredElement<HTMLDialogElement>(host, "dialog");
-    dialog.dispatchEvent(new MouseEvent("click", { bubbles: true }));
-    await waitFor(() => host.querySelector("dialog") === null);
+    dialog = requiredElement<HTMLDivElement>(document, '[role="dialog"]');
+    document.querySelector(".br-overlay")!.dispatchEvent(new MouseEvent("pointerdown", { button: 0, bubbles: true }));
+    await waitFor(() => document.querySelector('[role="dialog"]') === null);
   });
 });
 
@@ -87,9 +88,9 @@ function mountDialog(initiallyDisabled = false): {
   };
 }
 
-async function openDialog(host: ParentNode): Promise<HTMLDialogElement> {
-  await waitFor(() => host.querySelector("dialog[open]") !== null);
-  return requiredElement(host, "dialog[open]");
+async function openDialog(_host: ParentNode): Promise<HTMLDivElement> {
+  await waitFor(() => document.querySelector('[role="dialog"][data-expanded]') !== null);
+  return requiredElement(document, '[role="dialog"][data-expanded]');
 }
 
 function requiredButton(root: ParentNode, label: string): HTMLButtonElement {

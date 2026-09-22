@@ -67,7 +67,7 @@ Branespace is currently a local-first, same-user, trusted-host system:
   Function-tool conversations retain their initial review. Ordinary sequential
   conversations capture the selected stack at acceptance, then require a one-use
   signed Web review of the prepared Run, turn, operators and destination before
-  source dispatch. Send and saved defaults confer no operator-reveal authority;
+  source dispatch. Send and saved response selections confer no operator-reveal authority;
   selected construction suppresses provider activity and raw previews. Filters
   receive final text after model and Memory processing; generated artifacts keep
   their own publication rules.
@@ -207,6 +207,22 @@ Branespace is currently a local-first, same-user, trusted-host system:
   user's authority. Cancellation cannot guarantee that an already dispatched
   external effect has stopped, and uncertain effects must not be retried
   automatically.
+- Computer-delegation ceilings govern permitted computer actions and authority
+  expiry, independently of any engine's strategy or settings. Core checks the
+  current policy at preparation, delegation creation and future computer-action
+  admission. Tightening a ceiling can deny further actions under a retained
+  envelope; it does not edit that envelope, undo an admitted effect, or prevent
+  its settlement. Raising a ceiling never expands existing authority. Policy
+  replacement and durable authority admission use the same transaction fence.
+- The Agent Run model-round policy applies to the function-tool execution
+  profiles. Preparation seals its exact snapshot into the reviewed plan, and
+  Job creation captures it in canonical metadata. Each later model admission
+  checks both that captured limit and current policy before creating its Move.
+  Raising policy cannot expand a prepared run; tightening it does not undo an
+  admitted call or its settlement. Historical Jobs without this capture retain
+  their original 33-round meaning. The worker receives a read-only budget
+  projection for planning; plugin preferences confer no authority. Published
+  model request size and tool-exchange bounds remain independent.
 - A saved Agent Profile retains only an opaque host-derived
   `computer_selection_id` for its exact provider-plugin, provider, and
   provider-owned logical resource. That id is configuration, not authority.

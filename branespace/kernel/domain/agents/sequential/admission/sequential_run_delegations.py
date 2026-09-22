@@ -17,6 +17,7 @@ from branespace.kernel.domain.agents.sequential.contracts.sequential_requirement
 )
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
 from branespace.kernel.domain.capabilities.contract_primitives import CANONICAL_JSON_PROTOCOL
+from branespace.kernel.domain.governance.computer_delegation_policy import MAX_EXACT_INTEGER
 from branespace.kernel.domain.substrate.json_values import (
     JsonValueValidationError,
     freeze_json_like,
@@ -496,14 +497,16 @@ def validate_sequential_run_delegation_scope(payload: Any) -> Mapping[str, Any]:
         exact["computer_output_flow_id"],
         SEQUENTIAL_RUN_COMPUTER_OUTPUT_FLOW_ID,
     )
-    _require_integer("allowance_total", exact["allowance_total"], minimum=1, maximum=16)
+    _require_integer(
+        "allowance_total", exact["allowance_total"], minimum=1, maximum=MAX_EXACT_INTEGER
+    )
     _require_integer("concurrency", exact["concurrency"], minimum=1, maximum=1)
     issued = _require_timestamp("issued_at", exact["issued_at"])
     approved = _require_timestamp("approved_at", exact["approved_at"])
     consumed = _require_timestamp("consumed_at", exact["consumed_at"])
     expires = _require_timestamp("expires_at", exact["expires_at"])
     lifetime_seconds = (expires - consumed).total_seconds()
-    if not issued <= approved <= consumed < expires or not 1 <= lifetime_seconds <= 3_600:
+    if not issued <= approved <= consumed < expires or not 1 <= lifetime_seconds <= MAX_EXACT_INTEGER:
         raise SequentialRunDelegationValidationError(
             "delegation timestamps are not monotonically ordered."
         )

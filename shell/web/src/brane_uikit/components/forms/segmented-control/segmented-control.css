@@ -1,0 +1,11 @@
+@layer br.controls {
+  .br-segmented { position: relative; isolation: isolate; display: inline-flex; gap: .125rem; padding: .2rem; border: 1px solid var(--br-border); border-radius: var(--br-radius-control); background: var(--br-inset); }
+  .br-segmented__item { position: relative; display: flex; align-items: center; justify-content: center; min-width: 0; border-radius: var(--br-radius-control); color: var(--br-text-muted); }
+  .br-segmented__label { display: flex; align-items: center; justify-content: center; gap: .35rem; min-height: 1.875rem; padding: .25rem .65rem; border-radius: inherit; font-size: .75rem; white-space: nowrap; cursor: pointer; }
+  .br-segmented__item[data-checked] { color: var(--br-text); }
+  .br-segmented__item[data-focus-visible] { outline: var(--br-focus-width) solid var(--br-focus); outline-offset: 2px; }
+  .br-segmented__item:not([data-checked]):hover { background: var(--br-highlight); }
+  .br-segmented__item[data-disabled] { opacity: .4; }
+  .br-segmented__indicator { position: absolute; top: .2rem; left: .2rem; z-index: -1; border: 1px solid var(--br-border); border-radius: var(--br-radius-control); background: var(--br-raised); box-shadow: var(--br-shadow-control); transition: transform var(--br-duration-normal) var(--br-ease), width var(--br-duration-normal) var(--br-ease); }
+  @media (prefers-reduced-motion: reduce) { .br-segmented__indicator { transition: none; } }
+}

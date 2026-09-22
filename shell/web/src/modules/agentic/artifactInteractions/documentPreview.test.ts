@@ -85,10 +85,10 @@ describe("Agentic workspace interaction boundary", () => {
 
       queryButton(host, "Preview")?.click();
       await waitFor(() => getContent.mock.calls.length === 1);
-      const dialog = host.querySelector<HTMLDialogElement>(
+      const dialog = document.querySelector<HTMLDivElement>(
         ".agentic-artifact-dialog",
       );
-      await waitFor(() => dialog?.open === true);
+      await waitFor(() => dialog?.isConnected === true);
       expect(open).not.toHaveBeenCalled();
       expect(getContent).toHaveBeenCalledWith(
         expect.objectContaining({
@@ -140,6 +140,8 @@ describe("Agentic workspace interaction boundary", () => {
       expect(replace).not.toHaveBeenCalled();
       expect(close).not.toHaveBeenCalled();
 
+      queryButton(dialog!, "Close file preview")?.click();
+      await waitFor(() => !dialog?.isConnected);
       queryButton(host, "Print…")?.click();
       await waitFor(() => getContent.mock.calls.length === 2);
       expect(open).toHaveBeenCalledTimes(1);
@@ -257,9 +259,9 @@ describe("Agentic workspace interaction boundary", () => {
     });
 
     queryButton(host, "Preview")?.click();
-    const dialog = await waitForElement<HTMLDialogElement>(
+    const dialog = await waitForElement<HTMLDivElement>(
       host,
-      ".agentic-artifact-dialog[open]",
+      ".agentic-artifact-dialog[data-expanded]",
     );
     await waitFor(() =>
       dialog.textContent?.includes("does not contain a recognizable PDF"),
@@ -303,9 +305,9 @@ describe("Agentic workspace interaction boundary", () => {
       });
 
       queryButton(host, "Preview")?.click();
-      const dialog = await waitForElement<HTMLDialogElement>(
+      const dialog = await waitForElement<HTMLDivElement>(
         host,
-        ".agentic-artifact-dialog[open]",
+        ".agentic-artifact-dialog[data-expanded]",
       );
       await waitFor(() => queryButton(dialog, "Download")?.disabled === false);
       expect(dialog.textContent).toContain(

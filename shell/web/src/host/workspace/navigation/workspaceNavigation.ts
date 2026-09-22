@@ -20,7 +20,6 @@ interface WorkspaceNavigationOptions {
   readonly views: Pick<FrontendViewManager, "activeViewId" | "activateView">;
   readonly viewSnapshots: Accessor<ReadonlyMap<string, FrontendViewSnapshot>>;
   readonly pluginInstances: Accessor<ReadonlyMap<string, PluginWorkspaceViewInstance>>;
-  readonly viewIds: Accessor<readonly string[]>;
   readonly sessionSummaries: Accessor<ReadonlyMap<string, AgentSessionSummary>>;
   readonly archivedSessions: Accessor<readonly AgentSessionSummary[]>;
   readonly safeMode: Accessor<boolean>;
@@ -325,34 +324,14 @@ export function createWorkspaceNavigation(
     scheduleTabScrollStateUpdate();
   }
 
-  function handleTabKey(event: KeyboardEvent, viewId: string): void {
-    const ordered = options.viewIds();
-    const index = ordered.indexOf(viewId);
-    if (index < 0 || ordered.length === 0) {
-      return;
-    }
-    let target: string | undefined;
-    if (event.key === "ArrowRight") {
-      target = ordered[(index + 1) % ordered.length];
-    } else if (event.key === "ArrowLeft") {
-      target = ordered[(index - 1 + ordered.length) % ordered.length];
-    } else if (event.key === "Home") {
-      target = ordered[0];
-    } else if (event.key === "End") {
-      target = ordered.at(-1);
-    }
-    if (target !== undefined) {
-      event.preventDefault();
-      activateWorkspaceView(target, true);
-    }
-  }
-
   function registerTabList(element: HTMLDivElement): void {
     tabListResizeObserver?.disconnect();
     tabList = element;
     if (typeof ResizeObserver !== "undefined") {
       tabListResizeObserver = new ResizeObserver(scheduleTabScrollStateUpdate);
       tabListResizeObserver.observe(element);
+      // Menu reveal changes padding, so observe each tab's full width.
+      for (const tab of tabElements.values()) tabListResizeObserver.observe(tab, { box: "border-box" });
     }
     scheduleTabScrollStateUpdate();
   }
@@ -438,7 +417,6 @@ export function createWorkspaceNavigation(
     activateAndFocus,
     activateWorkspaceView,
     revealTab,
-    handleTabKey,
     registerTabList,
     scheduleTabScrollStateUpdate,
     updateTabScrollState,
@@ -450,9 +428,14 @@ export function createWorkspaceNavigation(
       workspaceRoot = element;
     },
     registerTab(viewId: string, element: HTMLButtonElement): void {
+      const previous = tabElements.get(viewId);
+      if (previous !== undefined) tabListResizeObserver?.unobserve(previous);
       tabElements.set(viewId, element);
+      tabListResizeObserver?.observe(element, { box: "border-box" });
     },
     removeTab(viewId: string): void {
+      const tab = tabElements.get(viewId);
+      if (tab !== undefined) tabListResizeObserver?.unobserve(tab);
       tabElements.delete(viewId);
     },
     viewClosed(viewId: string): void {

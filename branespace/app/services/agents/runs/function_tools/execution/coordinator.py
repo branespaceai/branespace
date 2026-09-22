@@ -403,6 +403,7 @@ def _callbacks(
         model_scope=model_scope,
         tool_scopes=admission.agent_use_scopes,
         expires_at=deadline,
+        maximum_model_rounds=prepared.model_policy.policy.maximum_model_rounds,
     )
     resources.callback(values.close)
     journal = FunctionToolInvocationJournal(
@@ -455,7 +456,12 @@ def _callbacks(
         vault=vault,
         artifact_inputs=prepared.artifact_inputs,
     )
-    model = FunctionToolModelMoves(connection=connection, bound=bound, deadline=deadline)
+    model = FunctionToolModelMoves(
+        connection=connection,
+        bound=bound,
+        deadline=deadline,
+        model_policy=prepared.model_policy,
+    )
     resources.callback(model.close)
     callbacks = FunctionToolWorkerCallbacks(
         model_moves=model,
@@ -584,6 +590,7 @@ def _semantic(prepared, claim, computer_plan, request, custody, session_id):
                 "computer_plan": computer_plan.payload,
                 "execution_profile": claim.binding.payload["execution_profile"],
                 "memory_mode": claim.binding.payload["memory_mode"],
+                "maximum_model_rounds": prepared.model_policy.policy.maximum_model_rounds,
                 "plugin_settings": prepared.profile.worker_settings.payload,
                 "image_generation_available": prepared.profile.image_generation is not None,
                 "web_search_available": prepared.profile.web_search is not None,

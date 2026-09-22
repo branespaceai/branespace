@@ -11,6 +11,7 @@ from branespace.kernel.domain.agents.sequential.admission.sequential_run_challen
     parse_sequential_run_challenge_packet,
     parse_sequential_run_prepare_result,
 )
+from branespace.kernel.domain.governance.computer_delegation_policy import MAX_EXACT_INTEGER
 from branespace.kernel.domain.tools.agent.authority.approvals import ToolOperationApproval
 from branespace.kernel.domain.tools.agent.authority.initial_consent import (
     is_function_tool_variant,
@@ -71,8 +72,8 @@ class FunctionToolTurnSubmitRequest(StrictSchema):
     goal: list[AgentSessionTextBlockRequest] = Field(min_length=1, max_length=32)
     attachments: list[AgentSessionAttachmentRequest] = Field(default_factory=list, max_length=8)
     attachment_egress_confirmed: bool = False
-    computer_allowance: int = Field(ge=1, le=16)
-    delegation_lifetime_seconds: int = Field(ge=1, le=3600)
+    computer_allowance: int = Field(ge=1, le=MAX_EXACT_INTEGER)
+    delegation_lifetime_seconds: int = Field(ge=1, le=MAX_EXACT_INTEGER)
     read_requests: list[FunctionToolReadRequests] = Field(default_factory=list, max_length=32)
     response_construction: FunctionToolConstructionSelection | None = None
 

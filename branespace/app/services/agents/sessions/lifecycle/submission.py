@@ -62,12 +62,16 @@ from branespace.data_layer.sqlite.database.manager import connect_database, data
 from branespace.data_layer.sqlite.governance.command_idempotency.store import (
     SQLiteCommandIdempotencyRegistry,
 )
+from branespace.data_layer.sqlite.governance.computer_delegation_policy import (
+    read_computer_delegation_policy,
+)
 from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.agents.presets.composition_presets import (
     AgentRunCompositionPresetStatus,
 )
 from branespace.kernel.domain.agents.sessions.session_run_limits import (
+    SequentialConversationRunLimits,
     accepted_turn_event_payload,
     captured_run_limits,
 )
@@ -99,6 +103,9 @@ from branespace.kernel.domain.governance.command_idempotency import (
 from branespace.kernel.domain.governance.commands import (
     LOCAL_CLI_COMMAND_ORIGIN,
     LOCAL_HTTP_COMMAND_ORIGIN,
+)
+from branespace.kernel.domain.governance.computer_delegation_policy import (
+    ComputerDelegationPolicyDenied,
 )
 from branespace.kernel.domain.substrate.branes import RelationTargetType
 from branespace.kernel.domain.substrate.message_content import (
@@ -244,7 +251,7 @@ def _submit_turn(
     sequential_preset_revision: str | None = None,
     run_defaults=None,
     web_presenter_session_id: str | None = None,
-    web_presenter_preacceptance: Callable[[], None] | None = None,
+    web_presenter_preacceptance: Callable[[SequentialConversationRunLimits], None] | None = None,
     model_id: str | None,
     text_blocks: Sequence[str],
     attachments: Sequence[AgentSessionTurnAttachment] = (),
@@ -467,6 +474,26 @@ def _submit_turn(
                     )
                 if reservation.state is not CommandIdempotencyReservationState.RESERVED:
                     raise AgentSessionUnavailable("durable turn idempotency is unavailable.")
+                if sequential_selected and not function_tools:
+                    # Resolve only after duplicate lookup: an exact retry retains
+                    # its accepted envelope even if current policy has changed.
+                    # The raw request digest above intentionally preserves omission.
+                    try:
+                        policy = read_computer_delegation_policy(connection).policy
+                        if run_limits is None:
+                            run_limits = SequentialConversationRunLimits(
+                                policy.maximum_computer_allowance,
+                                policy.maximum_delegation_lifetime_seconds,
+                            )
+                        policy.require_permits(**run_limits.payload())
+                    except ComputerDelegationPolicyDenied:
+                        raise AgentSessionConflict(
+                            "Requested computer authority exceeds the current delegation policy."
+                        ) from None
+                    except TypeError, ValueError:
+                        raise AgentSessionUnavailable(
+                            "Current computer-delegation policy is unavailable."
+                        ) from None
                 skill_text = "\n".join(text_blocks)
                 if explicit_skill_references(skill_text):
                     if not (function_tools or sequential_selected):
@@ -489,7 +516,7 @@ def _submit_turn(
                             "trusted Web Shell presenter preacceptance is unavailable."
                         )
                     try:
-                        web_presenter_preacceptance()
+                        web_presenter_preacceptance(run_limits)
                     except AgentSessionError:
                         raise
                     except Exception:

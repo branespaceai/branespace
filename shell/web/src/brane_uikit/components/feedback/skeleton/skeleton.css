@@ -1,0 +1,8 @@
+/* UIKit-owned. */
+@layer br.controls {
+  .br-skeleton { position: relative; border-radius: .3rem; overflow: hidden; }
+  .br-skeleton[data-visible] { background: var(--br-raised); }
+  .br-skeleton[data-visible] > * { visibility: hidden; }
+  .br-skeleton[data-visible]::after { content: ""; position: absolute; inset: 0; background: linear-gradient(90deg, transparent, var(--br-highlight), transparent); animation: br-shimmer 1.5s ease-in-out infinite; }
+  @keyframes br-shimmer { from { transform: translateX(-100%); } to { transform: translateX(100%); } }
+}

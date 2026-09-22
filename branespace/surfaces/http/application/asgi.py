@@ -16,9 +16,6 @@ from branespace.surfaces.http.application.services import (
 from branespace.surfaces.http.features.agents.agent_run_composition_presets.routes import (
     router as agent_run_composition_presets_router,
 )
-from branespace.surfaces.http.features.agents.agent_runs.defaults.routes import (
-    router as agent_run_defaults_router,
-)
 from branespace.surfaces.http.features.agents.agent_runs.function_tools.routes import (
     router as function_tool_inspection_router,
 )
@@ -39,6 +36,9 @@ from branespace.surfaces.http.features.agents.agent_sessions.function_tool_route
 )
 from branespace.surfaces.http.features.agents.agent_sessions.routes import (
     router as agent_sessions_router,
+)
+from branespace.surfaces.http.features.agents.response_construction_selection.routes import (
+    router as response_construction_selection_router,
 )
 from branespace.surfaces.http.features.agents.sequential_presets.function_tool_grant_routes import (
     router as function_tool_grants_router,
@@ -84,12 +84,18 @@ from branespace.surfaces.http.features.extensions.plugin_views.routes import (
     router as plugin_views_router,
 )
 from branespace.surfaces.http.features.feedback.routes import router as feedback_router
+from branespace.surfaces.http.features.governance.agent_run_policy.routes import (
+    router as agent_run_policy_router,
+)
 from branespace.surfaces.http.features.governance.capabilities.routes import (
     capabilities_router,
     capability_invocation_local_http_preflights_router,
     capability_invocation_preflights_router,
     capability_invocation_traces_router,
     capability_invocations_router,
+)
+from branespace.surfaces.http.features.governance.computer_delegation_policy.routes import (
+    router as computer_delegation_policy_router,
 )
 from branespace.surfaces.http.features.governance.connections.oauth_routes import (
     router as oauth_router,
@@ -132,6 +138,7 @@ from branespace.surfaces.http.features.models.account_catalog_routes import (
 from branespace.surfaces.http.features.models.routes import (
     router as model_provider_options_router,
 )
+from branespace.surfaces.http.features.models.usage_routes import router as model_token_usage_router
 from branespace.surfaces.http.features.onboarding.routes import router as onboarding_router
 from branespace.surfaces.http.features.operational.routes import router as operational_router
 from branespace.surfaces.http.features.relevance.relevance_federation.routes import (
@@ -179,7 +186,14 @@ def create_asgi_app(*, services: HttpServices) -> FastAPI:
                 raise
             return JSONResponse(
                 status_code=503,
-                content={"detail": _sensitive_surface_unavailable_detail(request.url.path)},
+                content={
+                    "detail": _sensitive_surface_unavailable_detail(
+                        request.url.path,
+                        policy_mutation_dispatched=getattr(
+                            request.state, "capability_policy_mutation_dispatched", False
+                        ),
+                    )
+                },
                 headers={"Cache-Control": "no-store"},
             )
         except Exception:
@@ -187,7 +201,14 @@ def create_asgi_app(*, services: HttpServices) -> FastAPI:
                 raise
             return JSONResponse(
                 status_code=503,
-                content={"detail": _sensitive_surface_unavailable_detail(request.url.path)},
+                content={
+                    "detail": _sensitive_surface_unavailable_detail(
+                        request.url.path,
+                        policy_mutation_dispatched=getattr(
+                            request.state, "capability_policy_mutation_dispatched", False
+                        ),
+                    )
+                },
                 headers={"Cache-Control": "no-store"},
             )
         if requires_no_store:
@@ -201,7 +222,9 @@ def create_asgi_app(*, services: HttpServices) -> FastAPI:
     app.include_router(agent_sessions_router)
     app.include_router(conversation_construction_router)
     app.include_router(function_tool_inspection_router)
-    app.include_router(agent_run_defaults_router)
+    app.include_router(agent_run_policy_router)
+    app.include_router(computer_delegation_policy_router)
+    app.include_router(response_construction_selection_router)
     app.include_router(function_tool_web_router)
     app.include_router(artifact_imports_router)
     app.include_router(branes_router)
@@ -230,6 +253,7 @@ def create_asgi_app(*, services: HttpServices) -> FastAPI:
     app.include_router(memory_revectorizations_router)
     app.include_router(model_embedding_target_presets_router)
     app.include_router(model_provider_options_router)
+    app.include_router(model_token_usage_router)
     app.include_router(model_provider_account_catalog_router)
     app.include_router(objects_router)
     app.include_router(onboarding_router)
@@ -270,7 +294,9 @@ def _requires_no_store(path: str) -> bool:
         "/api/v1/agent-run-composition-presets",
         "/api/v1/agent-run-sequential-composition-presets",
         "/api/v1/agent-run-sequential-function-tool-composition-presets",
-        "/api/v1/agent-run-defaults",
+        "/api/v1/agent-run-policy",
+        "/api/v1/computer-delegation-policy",
+        "/api/v1/response-construction-selection",
         "/api/v1/agent-run-sequential-function-tool-options",
         "/api/v1/artifact-imports",
         "/api/v1/computer-execution-challenges",
@@ -282,6 +308,7 @@ def _requires_no_store(path: str) -> bool:
         "/api/v1/domain-record-authorities",
         "/api/v1/domain-record-types",
         "/api/v1/model-provider-options",
+        "/api/v1/model-token-usage",
         "/api/v1/model-embedding-target-presets",
         "/api/v1/memory/items",
         "/api/v1/onboarding",
@@ -302,7 +329,24 @@ def _requires_no_store(path: str) -> bool:
     return any(path == prefix or path.startswith(f"{prefix}/") for prefix in protected_paths)
 
 
-def _sensitive_surface_unavailable_detail(path: str) -> str:
+def _sensitive_surface_unavailable_detail(
+    path: str, *, policy_mutation_dispatched: bool = False
+) -> str:
+    if policy_mutation_dispatched:
+        policy_paths = {
+            "/api/v1/agent-run-policy": "agent_run_policy_outcome_unknown",
+            "/api/v1/computer-delegation-policy": "computer_delegation_policy_outcome_unknown",
+        }
+        if path in policy_paths:
+            return policy_paths[path]
+    if path == "/api/v1/agent-run-policy":
+        return "agent_run_policy_unavailable"
+    if path == "/api/v1/computer-delegation-policy":
+        return "computer_delegation_policy_unavailable"
+    if path == "/api/v1/response-construction-selection":
+        return "response_construction_selection_unavailable"
+    if path == "/api/v1/model-token-usage" or path.startswith("/api/v1/model-token-usage/"):
+        return "Token usage is unavailable."
     if path == "/api/v1/operational-status" or path.startswith("/api/v1/operational-failures/"):
         return "Operational status is unavailable; inspect before another recovery request."
     if any(

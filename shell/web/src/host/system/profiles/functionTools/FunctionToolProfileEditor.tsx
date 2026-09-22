@@ -1,5 +1,6 @@
+import { ProfileFetchButton, ProfileModelCombobox, ProfileSelect } from "../configuration/ProfileControls";
+import { Button } from "@brane-uikit";
 import {
-  For,
   Show,
   createEffect,
   createMemo,
@@ -33,7 +34,6 @@ import type { FunctionToolProfileServices } from "./functionToolProfilesControll
 import {
   ProfileWizard,
   ProfileBasicsFields,
-  ProfileFieldLabel,
   ProfileReview,
   type ProfileRunType,
 } from "../configuration/ProfileWizard";
@@ -42,7 +42,7 @@ import {
   type ProfileMemoryManagement,
 } from "../configuration/ProfileMemoryFields";
 import { providerDisplayName } from "../catalog/SystemProfilePresentation";
-import { UiAlert, UiLoadingIndicator } from "../../../ui/UiPrimitives";
+import { UiAlert } from "../../../ui/UiPrimitives";
 
 export function FunctionToolProfileEditor(props: {
   readonly preset?: FunctionToolProfile;
@@ -490,12 +490,7 @@ export function FunctionToolProfileEditor(props: {
           <Show when={error()}>
             {(message) => <UiAlert severity="warning">{message()}</UiAlert>}
           </Show>
-          <Show when={busy()}>
-            <UiLoadingIndicator
-              label="Saving function-tool profile…"
-              variant="linear"
-            />
-          </Show>
+
           <Show when={!props.services?.profiles}>
             <UiAlert severity="warning">
               Profile management is unavailable. Reconnect to Core before
@@ -503,13 +498,13 @@ export function FunctionToolProfileEditor(props: {
             </UiAlert>
           </Show>
           <Show when={uncertain()}>
-            <button
+            <Button variant="secondary"
               type="button"
               class="system-action"
               onClick={props.onInspectSaved}
             >
               Inspect saved profiles
-            </button>
+            </Button>
           </Show>
         </>
       }
@@ -527,117 +522,27 @@ export function FunctionToolProfileEditor(props: {
         />
       </section>
       <section hidden={step() !== "model"}>
-        <fieldset
-          class="profile-editor-fields"
-          disabled={disabled() || catalogBusy()}
-        >
-          <label>
-            <ProfileFieldLabel
-              label="Input support"
-              help="Text conversation uses messages. Files optional also lets the agent receive files you choose, and works without attachments. Only compatible engines and models are listed."
-            />
-            <select
-              aria-label="Function-tool input support"
-              value={profile()}
-              onChange={(event) =>
-                setProfile(
-                  event.currentTarget.value as
-                    | FunctionToolExecutionProfile
-                    | "",
-                )
-              }
-            >
-              <option value="">Choose input support</option>
-              <option value={TEXT_FUNCTION_TOOLS}>Text conversation</option>
-              <option value={OPTIONAL_CONTEXT_FUNCTION_TOOLS}>
-                Files optional
-              </option>
-            </select>
-          </label>
+        <div class="profile-editor-fields">
+          <ProfileSelect label="Input support" ariaLabel="Function-tool input support" required value={profile()} disabled={disabled() || catalogBusy()}
+            options={[{ value: TEXT_FUNCTION_TOOLS, label: "Text conversation" }, { value: OPTIONAL_CONTEXT_FUNCTION_TOOLS, label: "Files optional" }]}
+            onChange={value => setProfile(value as FunctionToolExecutionProfile | "")} />
           <Show when={props.preset?.executionProfile === CONTEXTUAL_FUNCTION_TOOLS && profile() === OPTIONAL_CONTEXT_FUNCTION_TOOLS}>
             <p class="system-muted">Saving this profile upgrades file support so attachments are optional.</p>
           </Show>
-          <label>
-            <ProfileFieldLabel
-              label="Agent engine"
-              help="The engine that coordinates the model and tool requests. It is independent of your model provider."
-            />
-            <select
-              aria-label="Agent provider"
-              value={agentId()}
-              disabled={choicesLoading()}
-              onChange={(event) => setAgentId(event.currentTarget.value)}
-            >
-              <option value="">Choose an Agent engine</option>
-              <Show when={agentId() && !agent()}>
-                <option value={agentId()}>Unavailable · {agentId()}</option>
-              </Show>
-              <For each={choices()?.agentOptions}>
-                {(item) => (
-                  <option
-                    value={item.providerId}
-                    selected={agentId() === item.providerId}
-                  >
-                    {providerDisplayName(
-                      item.providerId,
-                      item.providerPluginId,
-                    )}
-                  </option>
-                )}
-              </For>
-            </select>
-          </label>
-          <label>
-            <ProfileFieldLabel
-              label="Inference model"
-              help="A model compatible with the selected input and tool workflow. A remote model receives the context needed to perform your request."
-            />
-            <select
-              aria-label="Function-tool model"
-              value={modelKey()}
-              disabled={choicesLoading() || !agent()}
-              onChange={(event) => setModelKey(event.currentTarget.value)}
-            >
-              <option value="">Choose a compatible model</option>
-              <Show when={modelKey() && !model()}>
-                <option value={modelKey()}>Unavailable saved model</option>
-              </Show>
-              <For
-                each={choices()?.modelOptions.filter(
-                  (item) => item.providerPluginId !== agent()?.providerPluginId,
-                )}
-              >
-                {(item) => (
-                  <option
-                    value={modelIdentity(item.providerId, item.modelId)}
-                    selected={
-                      modelKey() ===
-                      modelIdentity(item.providerId, item.modelId)
-                    }
-                  >
-                    {providerDisplayName(
-                      item.providerId,
-                      item.providerPluginId,
-                    )}{" "}
-                    · {item.modelId}
-                  </option>
-                )}
-              </For>
-            </select>
-          </label>
-        </fieldset>
-        <button
-          type="button"
-          class="system-action system-action--quiet"
-          disabled={
-            disabled() || catalogBusy() || !profile() || choicesLoading()
-          }
-          onClick={() => void loadChoices()}
-        >
-          {choicesLoading()
-            ? "Loading compatible choices…"
-            : "Refresh compatible choices"}
-        </button>
+          <ProfileSelect label="Agent engine" ariaLabel="Agent provider" required value={agentId()} disabled={disabled() || catalogBusy() || choicesLoading()}
+            options={[...(agentId() && !agent() ? [{ value: agentId(), label: `Unavailable · ${agentId()}`, disabled: true }] : []),
+              ...(choices()?.agentOptions ?? []).map(item => ({ value: item.providerId, label: providerDisplayName(item.providerId, item.providerPluginId) }))]}
+            onChange={setAgentId} />
+          <div class="profile-editor-fields__wide">
+            <ProfileModelCombobox label="Inference model" ariaLabel="Function-tool model" value={modelKey()} disabled={disabled() || catalogBusy() || choicesLoading() || !agent()}
+              options={[...(modelKey() && !model() ? [{ value: modelKey(), label: "Unavailable saved model", disabled: true }] : []),
+                ...(choices()?.modelOptions.filter(item => item.providerPluginId !== agent()?.providerPluginId) ?? []).map(item => ({ value: modelIdentity(item.providerId, item.modelId), label: `${providerDisplayName(item.providerId, item.providerPluginId)} (${item.modelId})` }))]}
+              onChange={setModelKey} />
+          </div>
+        </div>
+        <ProfileFetchButton label="Refresh compatible choices" busy={choicesLoading()} disabled={disabled() || catalogBusy() || !profile()}
+          onClick={() => void loadChoices()} />
+        <p class="profile-wizard__hint">Remote models receive the context needed for your request. Manage saved provider credentials in Connections.</p>
       </section>
       <section hidden={step() !== "memory"}>
         <ProfileMemoryFields
@@ -657,38 +562,10 @@ export function FunctionToolProfileEditor(props: {
         />
       </section>
       <section hidden={step() !== "computer"}>
-        <fieldset
-          class="profile-editor-fields"
-          disabled={disabled() || catalogBusy()}
-        >
-          <label>
-            <ProfileFieldLabel
-              label="Computer"
-              help="The computer resource used by this profile. Selecting it does not grant unrestricted command or file access."
-            />
-            <select
-              aria-label="Function-tool computer"
-              value={computerId()}
-              disabled={choicesLoading()}
-              onChange={(event) => setComputerId(event.currentTarget.value)}
-            >
-              <option value="">Choose a computer</option>
-              <Show when={computerId() && !computer()}>
-                <option value={computerId()}>Saved computer unavailable</option>
-              </Show>
-              <For each={choices()?.computerOptions}>
-                {(item) => (
-                  <option
-                    value={item.computerSelectionId}
-                    selected={computerId() === item.computerSelectionId}
-                  >
-                    {item.displayLabel}
-                  </option>
-                )}
-              </For>
-            </select>
-          </label>
-        </fieldset>
+        <ProfileSelect label="Computer resource" ariaLabel="Function-tool computer" required value={computerId()} disabled={disabled() || catalogBusy() || choicesLoading()}
+          options={[...(computerId() && !computer() ? [{ value: computerId(), label: "Saved computer unavailable", disabled: true }] : []),
+            ...(choices()?.computerOptions ?? []).map(item => ({ value: item.computerSelectionId, label: item.displayLabel }))]}
+          onChange={setComputerId} />
         <Show when={model()}>
           {(item) => (
             <p class="system-muted">

@@ -17,6 +17,10 @@ from branespace.kernel.domain.agents.sequential.contracts.sequential_requirement
     AGENT_RUN_FUNCTION_TOOL_EXECUTION_PROFILES,
 )
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
+from branespace.kernel.domain.governance.agent_run_policy import (
+    HISTORICAL_MAXIMUM_MODEL_ROUNDS,
+    AgentRunPolicy,
+)
 from branespace.kernel.domain.models.model_inference_tools import ModelAssistantOutput
 from branespace.kernel.domain.tools.agent.declarations.arguments import AgentToolArgumentsSchema
 from branespace.kernel.domain.tools.agent.declarations.definitions import (
@@ -44,6 +48,8 @@ from branespace.kernel.domain.tools.agent.values.primitives import (
     require_digest,
 )
 
+# Retained private callers omit this metadata; explicit values never use a fallback.
+
 
 def _build_function_tool_worker_context(
     *,
@@ -58,6 +64,7 @@ def _build_function_tool_worker_context(
     tool_binding_set_digest: str,
     image_generation_available: bool = False,
     web_search_available: bool = False,
+    maximum_model_rounds: Any = HISTORICAL_MAXIMUM_MODEL_ROUNDS,
 ):
     frozen_request = _freeze_request(request)
     return frozen_request, _AgentRunFunctionToolWorkerContext(
@@ -72,6 +79,7 @@ def _build_function_tool_worker_context(
         web_search_available=web_search_available,
         tool_definitions=tool_definitions,
         tool_binding_set_digest=tool_binding_set_digest,
+        maximum_model_rounds=maximum_model_rounds,
     )
 
 
@@ -97,6 +105,7 @@ class _AgentRunFunctionToolWorkerContext(_AgentRunSequentialWorkerContext):
         "_function_handles",
         "_transcript_handle",
         "_model_call_count",
+        "_maximum_model_rounds",
         "_last_proposal_ordinal",
         "_last_result_ordinal",
         "_tool_definition_digest",
@@ -114,8 +123,16 @@ class _AgentRunFunctionToolWorkerContext(_AgentRunSequentialWorkerContext):
         return 2
 
     def __init__(
-        self, *, tool_definitions: Any, tool_binding_set_digest: str, **values: Any
+        self,
+        *,
+        tool_definitions: Any,
+        tool_binding_set_digest: str,
+        maximum_model_rounds: Any,
+        **values: Any,
     ) -> None:
+        maximum_model_rounds = AgentRunPolicy(
+            maximum_model_rounds=maximum_model_rounds
+        ).maximum_model_rounds
         definitions = validate_tool_definitions(tool_definitions)
         require_digest(tool_binding_set_digest)
         super().__init__(**values)
@@ -130,6 +147,7 @@ class _AgentRunFunctionToolWorkerContext(_AgentRunSequentialWorkerContext):
         object.__setattr__(self, "_transcript_handle", ToolTranscriptHandle())
         object.__setattr__(self, "_pending_tool", None)
         object.__setattr__(self, "_model_call_count", 0)
+        object.__setattr__(self, "_maximum_model_rounds", maximum_model_rounds)
         object.__setattr__(self, "_last_proposal_ordinal", 0)
         object.__setattr__(self, "_last_result_ordinal", 0)
         object.__setattr__(self, "_tools_stopped", False)
@@ -138,6 +156,10 @@ class _AgentRunFunctionToolWorkerContext(_AgentRunSequentialWorkerContext):
             "_tool_definition_digest",
             tool_definition_set_digest(tool_binding_set_digest, definitions),
         )
+
+    @property
+    def maximum_model_rounds(self) -> int:
+        return self._maximum_model_rounds
 
     @property
     def tool_definitions(self) -> tuple[BoundToolDefinition, ...]:
@@ -181,7 +203,10 @@ class _AgentRunFunctionToolWorkerContext(_AgentRunSequentialWorkerContext):
 
     def _invoke_tool_model(self, operation_name, *, layout, generation, transcript):
         def operation():
-            if self._pending_tool is not None or self._model_call_count >= 33:
+            if (
+                self._pending_tool is not None
+                or self._model_call_count >= self._maximum_model_rounds
+            ):
                 raise _ContextProtocolViolation("function tool model ordering is invalid.")
             if (self._model_call_count == 0 and transcript is not None) or (
                 self._model_call_count > 0 and transcript is not self._transcript_handle

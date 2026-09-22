@@ -45,7 +45,7 @@ describe("Agentic workspace interaction boundary", () => {
     expect(queryButton(card!, "Download")).toBeDefined();
     queryButton(card!, "Preview")?.click();
     await waitFor(() => getContent.mock.calls.length === 1);
-    const dialog = host.querySelector<HTMLDialogElement>(
+    const dialog = document.querySelector<HTMLDivElement>(
       ".agentic-artifact-dialog",
     );
     await waitFor(
@@ -161,9 +161,9 @@ describe("Agentic workspace interaction boundary", () => {
       );
       opener?.focus();
       opener?.click();
-      const dialog = await waitForElement<HTMLDialogElement>(
+      const dialog = await waitForElement<HTMLDivElement>(
         host,
-        ".agentic-artifact-dialog[open]",
+        ".agentic-artifact-dialog[data-expanded]",
       );
       await waitFor(
         () =>
@@ -224,7 +224,7 @@ describe("Agentic workspace interaction boundary", () => {
 
       nextFile?.focus();
       nextFile?.click();
-      await waitFor(() => dialog.querySelector("h3")?.textContent === "README.TXT");
+      await waitFor(() => dialog.querySelector(".br-dialog-window__title")?.textContent === "README.TXT");
       await waitFor(
         () =>
           dialog.querySelector<HTMLElement>(
@@ -243,7 +243,7 @@ describe("Agentic workspace interaction boundary", () => {
 
       nextFile?.focus();
       nextFile?.click();
-      await waitFor(() => dialog.querySelector("h3")?.textContent === "manual.pdf");
+      await waitFor(() => dialog.querySelector(".br-dialog-window__title")?.textContent === "manual.pdf");
       await waitFor(
         () =>
           dialog.querySelector<HTMLElement>(".agentic-artifact-dialog__pdf")
@@ -270,8 +270,8 @@ describe("Agentic workspace interaction boundary", () => {
         expect.objectContaining({ pageNumber: 1 }),
       );
 
-      queryButton(dialog, "Close")?.click();
-      expect(document.activeElement).toBe(opener);
+      queryButton(dialog, "Close file preview")?.click();
+      await waitFor(() => document.activeElement === opener);
     } finally {
       restoreProperty(navigator, "clipboard", clipboardDescriptor);
     }
@@ -333,9 +333,9 @@ describe("Agentic workspace interaction boundary", () => {
       host.querySelector<HTMLButtonElement>(
         'button[aria-label="Preview file: notes.md"]',
       )?.click();
-      const dialog = await waitForElement<HTMLDialogElement>(
+      const dialog = await waitForElement<HTMLDivElement>(
         host,
-        ".agentic-artifact-dialog[open]",
+        ".agentic-artifact-dialog[data-expanded]",
       );
       const copy = await waitForElement<HTMLButtonElement>(
         dialog,
@@ -346,7 +346,7 @@ describe("Agentic workspace interaction boundary", () => {
       dialog
         .querySelector<HTMLButtonElement>('button[aria-label="Next file"]')
         ?.click();
-      await waitFor(() => dialog.querySelector("h3")?.textContent === "payload.bin");
+      await waitFor(() => dialog.querySelector(".br-dialog-window__title")?.textContent === "payload.bin");
       clipboard.resolve();
       await clipboard.promise;
       await new Promise((resolve) => window.setTimeout(resolve, 0));
@@ -390,7 +390,7 @@ describe("Agentic workspace interaction boundary", () => {
       "execCommand",
     );
     Reflect.deleteProperty(navigator, "clipboard");
-    let dialog: HTMLDialogElement | undefined;
+    let dialog: HTMLDivElement | undefined;
     const execCommand = vi.fn(() => {
       const field = dialog?.querySelector<HTMLTextAreaElement>("textarea");
       return field?.value === "legacy";
@@ -415,9 +415,9 @@ describe("Agentic workspace interaction boundary", () => {
       rendered.host.querySelector<HTMLButtonElement>(
         'button[aria-label="Preview file: legacy.txt"]',
       )?.click();
-      dialog = await waitForElement<HTMLDialogElement>(
-        rendered.host,
-        ".agentic-artifact-dialog[open]",
+      dialog = await waitForElement<HTMLDivElement>(
+        document.body,
+        ".agentic-artifact-dialog[data-expanded]",
       );
       const copy = await waitForElement<HTMLButtonElement>(
         dialog,
@@ -481,9 +481,9 @@ describe("Agentic workspace interaction boundary", () => {
       host.querySelector<HTMLButtonElement>(
         'button[aria-label="Preview file: long.log"]',
       )?.click();
-      const dialog = await waitForElement<HTMLDialogElement>(
+      const dialog = await waitForElement<HTMLDivElement>(
         host,
-        ".agentic-artifact-dialog[open]",
+        ".agentic-artifact-dialog[data-expanded]",
       );
       const copy = await waitForElement<HTMLButtonElement>(
         dialog,

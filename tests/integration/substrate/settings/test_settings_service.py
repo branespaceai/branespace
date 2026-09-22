@@ -14,6 +14,26 @@ from branespace.kernel.services.settings.service import SettingsService
 
 
 class SettingsServiceTests(unittest.TestCase):
+    def test_typed_policy_and_selection_cannot_bypass_canonical_revision_custody(self) -> None:
+        settings = FakeSettingsStore()
+        events = FakeEventAppender()
+        transactions = FakeTransactionManager()
+        service = SettingsService(settings=settings, events=events, transactions=transactions)
+        for scope_type, scope_id, key in (
+            ("capability_policy", "agent.run", "execution.v1"),
+            ("capability_policy", "computer.execute", "run_delegated.v1"),
+            ("app", "response_construction", "selection.v1"),
+        ):
+            coordinate = {"scope_type": scope_type, "scope_id": scope_id, "key": key}
+            with self.subTest(coordinate=coordinate):
+                with self.assertRaises(SettingsValidationError):
+                    service.set(**coordinate, value={}, actor_id="local.node.operator")
+                with self.assertRaises(SettingsValidationError):
+                    service.get(**coordinate)
+        self.assertEqual(transactions.calls, [])
+        self.assertEqual(settings.saved_values, {})
+        self.assertEqual(events.appended, [])
+
     def test_set_validates_persists_and_appends_event_in_one_transaction(self) -> None:
         settings = FakeSettingsStore()
         events = FakeEventAppender()

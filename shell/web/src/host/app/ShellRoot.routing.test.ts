@@ -131,6 +131,8 @@ describe("ShellRoot application routing", () => {
   it.each(["absent", "failed"] as const)("offers reconnection for %s authority without repeating setup", (state) => {
     const host = renderShell("/?session=fixture-session", { state });
     const recovery = host.querySelector("[data-shell-connect-browser]");
+    expect(recovery?.querySelector('[role="alert"]')).not.toBeNull();
+    expect(recovery?.textContent).toContain("Browser disconnected");
     expect(recovery?.textContent).toContain("saved work and setup");
     expect(recovery?.textContent).not.toContain("Restart");
     expect(recovery?.querySelector<HTMLAnchorElement>("a")?.href).toBe(window.location.href);
@@ -402,7 +404,7 @@ describe("ShellRoot application routing", () => {
 
     expect(
       host.querySelector<HTMLImageElement>(".shell-brand__logo")?.getAttribute("src"),
-    ).toBe("/brane-manifold-logo.png");
+    ).toContain("/branespace-mark.png");
     expect(host.querySelector(".shell-header")?.textContent).toContain(
       "branespace.ai",
     );

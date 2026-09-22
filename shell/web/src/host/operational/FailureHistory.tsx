@@ -1,3 +1,4 @@
+import { Button } from "@brane-uikit";
 import { For, Show, createSignal, onCleanup, onMount } from "solid-js";
 import type { OperationalFailureOperations, OperationalHistoryPage } from "../../bridge/operational/types";
 
@@ -34,7 +35,7 @@ export function FailureHistory(props: { id: string; operations: OperationalFailu
     <section class="operational-history" aria-label="Failure history" aria-busy={loading()}>
       <Show when={error()}>
         <p role="alert">History is unavailable. The failure remains unresolved.</p>
-        <button type="button" class="system-action" disabled={loading()} onClick={() => void load(after())}>Refresh history</button>
+        <Button variant="secondary" type="button" class="system-action" disabled={loading()} onClick={() => void load(after())}>Refresh history</Button>
       </Show>
       <Show when={loading()}><p role="status">Reading history…</p></Show>
       <ol>
@@ -47,10 +48,10 @@ export function FailureHistory(props: { id: string; operations: OperationalFailu
       </ol>
       <div class="operational-actions">
         <Show when={after() !== undefined}>
-          <button type="button" class="system-action" disabled={loading()} onClick={() => void load()}>Latest history</button>
+          <Button variant="secondary" type="button" class="system-action" disabled={loading()} onClick={() => void load()}>Latest history</Button>
         </Show>
         <Show when={page()?.nextCursor}>{(cursor) => (
-          <button type="button" class="system-action" disabled={loading()} onClick={() => void load(cursor())}>Older history</button>
+          <Button variant="secondary" type="button" class="system-action" disabled={loading()} onClick={() => void load(cursor())}>Older history</Button>
         )}</Show>
       </div>
     </section>

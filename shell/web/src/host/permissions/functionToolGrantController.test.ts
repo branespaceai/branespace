@@ -4,9 +4,9 @@ import { GRANT_PROFILE, GRANT_REVIEW } from "../../../test-support/functionToolG
 import { PRESET_ID, REVISION, UUID, wire } from "../../../test-support/functionTools";
 import { parseFunctionToolGrantReview } from "../../bridge/functionTools/authority/functionToolGrantResponses";
 import type {
-  AgenticRunDefaultsSnapshot,
-  AgenticRunDefaultsSource,
-} from "../../contracts/agents/agenticRunDefaults";
+  RunRequestControlsSnapshot,
+  RunRequestControlsSource,
+} from "../../contracts/agents/runRequestControls";
 import {
   FunctionToolCatalogReadinessError,
   FunctionToolGrantMutationError,
@@ -21,9 +21,9 @@ afterEach(() => {
   vi.useRealTimers();
   vi.restoreAllMocks();
 });
-const saved = (revision = 1, allowance = 4): AgenticRunDefaultsSnapshot => ({
-  revision,
-  defaults: {
+const saved = (revision = 1, allowance = 4): RunRequestControlsSnapshot => ({
+  revision, policyRevision: revision, selectionRevision: null,
+  controls: {
     computerAllowance: allowance,
     delegationLifetimeSeconds: 600,
     responseOperators: null,
@@ -42,15 +42,15 @@ async function flush() {
   for (let i = 0; i < 8; i += 1) await Promise.resolve();
 }
 function sourceFixture() {
-  let snapshot: AgenticRunDefaultsSnapshot | undefined = saved();
+  let snapshot: RunRequestControlsSnapshot | undefined = saved();
   const listeners = new Set<() => void>();
-  const publish = (next: AgenticRunDefaultsSnapshot | undefined) => {
+  const publish = (next: RunRequestControlsSnapshot | undefined) => {
     snapshot = next;
     for (const listener of listeners) listener();
   };
   const source = {
     getSnapshot: () => snapshot,
-    refresh: vi.fn<AgenticRunDefaultsSource["refresh"]>(async () => {
+    refresh: vi.fn<RunRequestControlsSource["refresh"]>(async () => {
       if (!snapshot) throw new Error("Defaults unavailable");
       return snapshot;
     }),
@@ -93,11 +93,11 @@ function fixture(defaults = sourceFixture(), omitSource = false) {
     dispose = cleanup;
     const [profile, setProfile] = createSignal(GRANT_PROFILE);
     const [current, setOperations] = createSignal<FunctionToolGrantOperations | undefined>(operations);
-    const [source, setSource] = createSignal<AgenticRunDefaultsSource | undefined>(omitSource ? undefined : defaults.source);
+    const [source, setSource] = createSignal<RunRequestControlsSource | undefined>(omitSource ? undefined : defaults.source);
     const controller = createFunctionToolGrantController({
       get profile() { return profile(); },
       get operations() { return current(); },
-      get runDefaults() { return source(); },
+      get runControls() { return source(); },
       onBusyChange: busy,
     });
     return { controller, setProfile, setOperations, setSource };
@@ -112,13 +112,25 @@ async function expire(controller: ReturnType<typeof createFunctionToolGrantContr
 }
 
 describe("Profile grant controller saved defaults and renewal", () => {
+  test("uses configured limits above the former hard ceilings for permission review", async () => {
+    const defaults = sourceFixture();
+    const limits = { computerAllowance: 42, delegationLifetimeSeconds: 7200 };
+    defaults.publish({ ...saved(), controls: { ...saved().controls, ...limits } });
+    const { controller, operations } = fixture(defaults);
+    operations.inspectFunctionToolGrants.mockResolvedValue(reviewed(limits));
+    await controller.inspect();
+    expect(controller.validPolicy()).toBe(true);
+    expect(controller.review()).toMatchObject(limits);
+    expect(operations.inspectFunctionToolGrants).toHaveBeenCalledWith(expect.objectContaining(limits));
+    expect(operations.authorizeFunctionToolGrants).not.toHaveBeenCalled();
+  });
   test("reads saved values before tool preparation without implicit fallback or background discovery", async () => {
     const { controller, defaults, operations } = fixture();
     expect(operations.refreshFunctionToolCatalogs).not.toHaveBeenCalled();
-    const pending = deferred<AgenticRunDefaultsSnapshot>();
+    const pending = deferred<RunRequestControlsSnapshot>();
     defaults.source.refresh.mockReturnValueOnce(pending.promise);
     const inspecting = controller.inspect();
-    expect(controller.checkingDefaults()).toBe(true);
+    expect(controller.checkingControls()).toBe(true);
     expect(operations.refreshFunctionToolCatalogs).not.toHaveBeenCalled();
     pending.resolve(saved());
     await inspecting;
@@ -155,8 +167,10 @@ describe("Profile grant controller saved defaults and renewal", () => {
 
   test.each([
     ["revision", saved(2)],
+    ["policy revision", { ...saved(), policyRevision: 2 }],
+    ["selection revision", { ...saved(), selectionRevision: 2 }],
     ["allowance", saved(1, 8)],
-    ["response filters", { ...saved(), defaults: { ...saved().defaults, responseOperators: [] } }],
+    ["response filters", { ...saved(), controls: { ...saved().controls, responseOperators: [] } }],
     ["unavailable", undefined],
   ] as const)("a published %s change invalidates the old review without starting work", async (_name, next) => {
     const { controller, defaults, operations } = fixture();
@@ -177,7 +191,7 @@ describe("Profile grant controller saved defaults and renewal", () => {
     expect(controller.revocable()).toBe(false);
     const fresh = renewed();
     operations.inspectFunctionToolGrants.mockResolvedValueOnce(fresh);
-    const pending = deferred<AgenticRunDefaultsSnapshot>();
+    const pending = deferred<RunRequestControlsSnapshot>();
     defaults.source.refresh.mockReturnValueOnce(pending.promise);
     const authorizing = controller.authorize();
     await controller.authorize();
@@ -198,7 +212,7 @@ describe("Profile grant controller saved defaults and renewal", () => {
   test("a still-fresh authorization refreshes defaults, catalog and review before posting the fresh snapshot", async () => {
     const { controller, defaults, operations } = fixture();
     await controller.inspect();
-    const pending = deferred<AgenticRunDefaultsSnapshot>();
+    const pending = deferred<RunRequestControlsSnapshot>();
     defaults.source.refresh.mockReturnValueOnce(pending.promise);
     const fresh = renewed();
     operations.inspectFunctionToolGrants.mockResolvedValueOnce(fresh);
@@ -217,7 +231,7 @@ describe("Profile grant controller saved defaults and renewal", () => {
     vi.useFakeTimers();
     const { controller, defaults, operations } = fixture();
     await controller.inspect();
-    const pending = deferred<AgenticRunDefaultsSnapshot>();
+    const pending = deferred<RunRequestControlsSnapshot>();
     defaults.source.refresh.mockReturnValueOnce(pending.promise);
     const fresh = renewed();
     operations.inspectFunctionToolGrants.mockResolvedValueOnce(fresh);
@@ -253,7 +267,7 @@ describe("Profile grant controller saved defaults and renewal", () => {
       defaults.publish(next);
       return next;
     });
-    const fresh = renewed({ computerAllowance: next.defaults.computerAllowance });
+    const fresh = renewed({ computerAllowance: next.controls.computerAllowance });
     operations.inspectFunctionToolGrants.mockResolvedValue(fresh);
     await controller.authorize();
     expect(operations.authorizeFunctionToolGrants).not.toHaveBeenCalled();
@@ -398,6 +412,23 @@ describe("Profile grant controller saved defaults and renewal", () => {
     await controller.inspect();
     expect(controller.writable()).toBe(true);
     expect(operations.authorizeFunctionToolGrants).toHaveBeenCalledOnce();
+  });
+
+  test("a policy change and changeback cannot restore a pending consent review", async () => {
+    const { controller, defaults, operations } = fixture();
+    const pending = deferred<FunctionToolGrantReview>();
+    operations.inspectFunctionToolGrants.mockReturnValueOnce(pending.promise);
+    const inspecting = controller.inspect();
+    await flush();
+    defaults.publish(saved(2, 8));
+    defaults.publish(saved(3, 4));
+    pending.resolve(reviewed());
+    await inspecting;
+    expect(controller.allowance()).toBe(4);
+    expect(controller.review()).toBeUndefined();
+    expect(controller.writable()).toBe(false);
+    await controller.authorize();
+    expect(operations.authorizeFunctionToolGrants).not.toHaveBeenCalled();
   });
 
   test("unknown catalog result never reaches a grant GET or POST and has no timer retry", async () => {

@@ -1,0 +1,68 @@
+/* UIKit-owned. */
+@layer br.controls {
+  .br-tabs { min-width: 0; }
+  .br-tab-list {
+    display: flex;
+    position: relative;
+    gap: .25rem;
+    /* Keep the first icon aligned with the panel content after adding tab padding. */
+    padding-inline: max(.5rem, calc(var(--br-card-padding) - .5rem));
+    border-bottom: 1px solid var(--br-border);
+  }
+  .br-tab {
+    position: relative;
+    isolation: isolate;
+    flex: none;
+    min-height: 2.75rem;
+    padding: .5rem;
+    display: inline-flex;
+    gap: .45rem;
+    align-items: center;
+    border: 0;
+    border-radius: var(--br-radius-control);
+    background: none;
+    color: var(--br-text-muted);
+    font-size: .75rem;
+    white-space: nowrap;
+    transition: color var(--br-duration-fast) var(--br-ease);
+  }
+  .br-tab::before {
+    content: "";
+    position: absolute;
+    inset: .3rem 0;
+    z-index: -1;
+    pointer-events: none;
+    border-radius: inherit;
+    background: var(--br-highlight);
+    opacity: 0;
+    transition: opacity var(--br-duration-fast) var(--br-ease);
+  }
+  .br-tab .br-icon { width: .9rem; height: .9rem; }
+  .br-tab:hover:not([data-disabled]), .br-tab:is([data-selected], [aria-selected="true"]) { color: var(--br-text); }
+  .br-tab:hover:not([data-disabled]):not([data-selected]):not([aria-selected="true"])::before { opacity: .45; }
+  .br-tab:is([data-selected], [aria-selected="true"])::before { opacity: 1; }
+  .br-tab[data-disabled] { opacity: .45; }
+  .br-tab:focus-visible { outline-offset: -2px; }
+  .br-tab-indicator {
+    position: absolute;
+    /* Kobalte supplies translateX + width. Anchor at the list origin, not
+       the padded flex static position, or the padding is counted twice. */
+    inset-inline-start: 0;
+    bottom: -1px;
+    height: 2px;
+    background: var(--br-accent);
+    border-radius: 2px;
+    pointer-events: none;
+    transition: transform var(--br-duration-normal) var(--br-ease), width var(--br-duration-normal) var(--br-ease);
+  }
+  .br-tab-count { color: var(--br-text-muted); background: var(--br-highlight); padding: .05rem .3rem; border-radius: .35rem; font-size: .65rem; }
+  .br-tab-panel { padding: var(--br-card-padding); animation: br-panel-in var(--br-duration-normal) var(--br-ease); }
+  @keyframes br-panel-in { from { opacity: 0; transform: translateY(3px); } to { opacity: 1; transform: none; } }
+}@layer br.layout {
+  @media (max-width: 740px) {
+    .br-tab { font-size: .7rem; }
+  }
+  @media (max-width: 360px) {
+    .br-tab .br-icon, .br-tab-count { display: none; }
+  }
+}

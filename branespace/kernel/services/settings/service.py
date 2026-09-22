@@ -2,8 +2,15 @@ from __future__ import annotations
 
 from typing import Any
 
+from branespace.kernel.domain.agents.construction.response_construction_selection import (
+    is_response_construction_selection_coordinate,
+)
 from branespace.kernel.domain.extensions.plugin_settings import (
     is_plugin_settings_document_coordinate,
+)
+from branespace.kernel.domain.governance.agent_run_policy import is_agent_run_policy_coordinate
+from branespace.kernel.domain.governance.computer_delegation_policy import (
+    is_computer_delegation_policy_coordinate,
 )
 from branespace.kernel.domain.substrate.settings import (
     SETTING_EVENT_SOURCE,
@@ -46,6 +53,9 @@ class SettingsService:
             scope_type=normalized_scope_type,
             key=normalized_key,
         )
+        _reject_typed_host_setting_coordinate(
+            scope_type=normalized_scope_type, scope_id=normalized_scope_id, key=normalized_key
+        )
         validate_setting_value(normalized_key, value)
 
         with self._transactions.transaction():
@@ -83,6 +93,9 @@ class SettingsService:
             scope_type=normalized_scope_type,
             key=normalized_key,
         )
+        _reject_typed_host_setting_coordinate(
+            scope_type=normalized_scope_type, scope_id=normalized_scope_id, key=normalized_key
+        )
         return self._settings.get(
             scope_type=normalized_scope_type,
             scope_id=normalized_scope_id,
@@ -94,4 +107,18 @@ def _reject_plugin_settings_document_coordinate(*, scope_type: str, key: str) ->
     if is_plugin_settings_document_coordinate(scope_type=scope_type, key=key):
         raise SettingsValidationError(
             "plugin settings documents require the typed plugin settings service."
+        )
+
+
+def _reject_typed_host_setting_coordinate(*, scope_type: str, scope_id: str, key: str) -> None:
+    coordinate = {"scope_type": scope_type, "scope_id": scope_id, "key": key}
+    if is_agent_run_policy_coordinate(**coordinate):
+        raise SettingsValidationError("Agent run policy requires its typed policy service.")
+    if is_computer_delegation_policy_coordinate(**coordinate):
+        raise SettingsValidationError(
+            "computer delegation policy requires its typed policy service."
+        )
+    if is_response_construction_selection_coordinate(**coordinate):
+        raise SettingsValidationError(
+            "response construction selection requires its typed selection service."
         )

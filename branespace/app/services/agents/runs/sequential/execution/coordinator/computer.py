@@ -43,9 +43,16 @@ from branespace.data_layer.sqlite.agents.delegations.store import (
 from branespace.data_layer.sqlite.computer_executions.sequential_operations import (
     SQLiteSequentialRunComputerExecutionStore,
 )
+from branespace.data_layer.sqlite.governance.computer_delegation_policy import (
+    read_computer_delegation_policy,
+)
 from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
 from branespace.data_layer.sqlite.substrate.relations.store import SQLiteRelationStore
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
+from branespace.kernel.domain.governance.computer_delegation_policy import (
+    ComputerDelegationPolicy,
+)
+from branespace.kernel.ports.substrate.transactions import TransactionScope
 from branespace.kernel.services.branes.service import BraneRegistryService
 
 from .preparation import (
@@ -136,6 +143,11 @@ def _compose_sequential_computer_callback(
             approval_presenter_factory is not None and approval_presenter is None
         ),
     )
+
+    def read_policy(scope: TransactionScope) -> ComputerDelegationPolicy:
+        transactions.require_active_for_connection(scope, connection=connection)
+        return read_computer_delegation_policy(connection).policy
+
     callback = SequentialAgentComputerCallback(
         identity=identity,
         currentness=prepared.currentness,
@@ -144,6 +156,7 @@ def _compose_sequential_computer_callback(
             delegations=delegations,
             approvals=approvals,
             operations=operations,
+            read_policy=read_policy,
             ledger=SequentialComputerFactLedgerAdapter(
                 transactions=transactions,
                 events=events,

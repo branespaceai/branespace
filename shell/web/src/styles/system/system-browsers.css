@@ -1,99 +1,36 @@
-.browser-bindings-manager {
-  display: grid;
-  gap: 14px;
-  min-width: 0;
+@layer br.layout {
+.browser-bindings-manager { display: grid; gap: 14px; min-width: 0; }
+.browser-bindings-manager .system-agenda__toolbar-actions { gap: 12px; }
+.browser-binding-inventory__table { min-width: 650px; }
+.browser-binding-inventory__name,
+.browser-binding-inventory__identity { display: block; }
+.browser-binding-inventory__name { color: var(--br-text); font-size: .75rem; }
+.browser-binding-inventory__identity { margin-top: 3px; color: var(--br-text-muted); font-family: var(--br-font-mono); font-size: .65rem; }
+.browser-binding-inventory__actions-heading { text-align: right; }
+.browser-binding-inventory__row-actions { display: flex; justify-content: flex-end; gap: 6px; }
+.browser-binding-icon-action.br-icon-button {
+  --br-icon-button-size: 32px;
+  position: relative;
+  width: var(--br-icon-button-size);
+  height: var(--br-icon-button-size);
+  min-width: var(--br-icon-button-size);
+  min-height: var(--br-icon-button-size);
+  flex: 0 0 var(--br-icon-button-size);
+  padding: 0;
+  aspect-ratio: 1;
+  border-radius: 50%;
 }
-
-.browser-bindings-manager__pairing {
-  display: grid;
-  grid-template-columns: minmax(210px, 1fr) auto;
-  align-items: end;
-  gap: 8px 10px;
-  padding: 13px;
-  border: 1px solid var(--system-border);
-  border-radius: 10px;
-  background: color-mix(in srgb, var(--system-panel-strong) 48%, transparent);
-}
-
-.browser-bindings-manager__pairing label {
-  display: grid;
-  gap: 5px;
-  color: var(--system-muted);
-  font-size: 0.62rem;
-  font-weight: 700;
-}
-
-.browser-bindings-manager__pairing select {
-  width: 100%;
-  max-width: none;
-}
-
-.browser-bindings-manager__pairing p {
-  grid-column: 1 / -1;
-  margin: 0;
-  color: var(--system-muted);
-  font-size: 0.6rem;
-  line-height: 1.45;
-}
-
-.browser-binding-inventory__table {
-  min-width: 760px;
-}
-
-.browser-binding-inventory__identity {
-  display: block;
-  font-family: ui-monospace, "SFMono-Regular", Consolas, monospace;
-  font-size: 0.58rem;
-}
-
-.browser-binding-inventory__current,
-.browser-binding-inventory__state {
-  display: inline-block;
-  margin-top: 4px;
-  padding: 3px 6px;
-  border: 1px solid var(--system-border);
-  border-radius: 999px;
-  color: var(--system-muted);
-  background: var(--system-panel-strong);
-  font-size: 0.54rem;
-  font-weight: 700;
-  text-transform: capitalize;
-  white-space: nowrap;
-}
-
-.browser-binding-inventory__state[data-status="active"] {
-  border-color: color-mix(in srgb, var(--shell-pass) 32%, var(--system-border));
-  color: var(--shell-pass);
-  background: var(--shell-pass-bg);
-}
-
-.browser-binding-inventory__state[data-status="revoked"] {
-  border-color: color-mix(in srgb, var(--shell-fail) 32%, var(--system-border));
-  color: var(--shell-fail);
-  background: var(--shell-fail-bg);
-}
-
-.browser-binding-inventory__actions-heading {
-  text-align: right;
-}
-
-.browser-binding-inventory__row-actions {
-  display: flex;
-  justify-content: flex-end;
-}
-
-.browser-binding-inventory__row-actions .system-action {
-  min-height: 27px;
-  padding: 4px 7px;
-  font-size: 0.56rem;
-}
-
+.browser-binding-icon-action .ui-async-button__spinner { inset-inline-end: calc(50% - .5em); }
+.browser-binding-icon-action[data-danger], .browser-binding-action--danger { color: var(--br-danger); }
+.browser-bindings-manager__count { justify-self: end; margin: 0; color: var(--br-text-muted); font-size: .7rem; }
+.browser-bindings-manager__count strong { color: var(--br-text-secondary); font-weight: 500; }
+.browser-binding-details__identifier { font-family: var(--br-font-mono); overflow-wrap: anywhere; }
+.browser-binding-dialog__body { display: grid; gap: 16px; }
+.browser-binding-dialog__body p { margin: 0; }
+.browser-binding-dialog__body .br-select { width: 100%; }
+.browser-binding-dialog__hint { color: var(--br-text-muted); }
+.browser-binding-dialog__actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
 @media (max-width: 620px) {
-  .browser-bindings-manager__pairing {
-    grid-template-columns: minmax(0, 1fr);
-  }
-
-  .browser-bindings-manager__pairing p {
-    grid-column: auto;
-  }
+  .browser-bindings-manager .system-agenda__toolbar-actions { justify-content: flex-start; }
+}
 }

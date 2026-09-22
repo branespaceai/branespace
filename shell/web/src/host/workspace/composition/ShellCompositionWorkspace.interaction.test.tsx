@@ -27,13 +27,15 @@ import {
   emptyDomainRecordOperations,
   installedViewDescriptor,
   openSessionOptions,
+  activateMenuItem,
+  openViewMenu,
   queryButton,
   renderWorkspace,
   secondaryAgentSession,
   sessionWorkspace,
   setupWorkspaceFixtures,
   spatialAgentSession,
-  viewMenuSummary,
+  viewMenuTrigger,
   waitFor,
   waitForElement,
 } from "./workspaceFixtures";
@@ -51,7 +53,7 @@ describe("Shell contribution workspace", () => {
       ".workspace-empty .ui-loading-indicator",
     );
 
-    expect(host.querySelector(".workspace-empty")?.getAttribute("aria-busy")).toBe(
+    expect(document.body.querySelector(".workspace-empty")?.getAttribute("aria-busy")).toBe(
       "true",
     );
     expect(loading.getAttribute("role")).toBe("status");
@@ -61,8 +63,8 @@ describe("Shell contribution workspace", () => {
     expect(loading.textContent).toContain("Restoring workspaces…");
 
     catalog.resolve({ sessions: [spatialAgentSession().summary] });
-    await waitFor(() => host.querySelectorAll(".agentic-workspace").length === 1);
-    expect(host.querySelector(".workspace-empty")).toBeNull();
+    await waitFor(() => document.body.querySelectorAll(".agentic-workspace").length === 1);
+    expect(document.body.querySelector(".workspace-empty")).toBeNull();
   });
 
   test("shows shared progress while a workspace module loads", () => {
@@ -100,7 +102,7 @@ describe("Shell contribution workspace", () => {
       host.remove();
     });
 
-    const pane = host.querySelector(".workspace-pane");
+    const pane = document.body.querySelector(".workspace-pane");
     const loading = pane?.querySelector<HTMLElement>(".ui-loading-indicator");
     expect(pane?.getAttribute("aria-busy")).toBe("true");
     expect(loading?.getAttribute("role")).toBe("status");
@@ -136,21 +138,21 @@ describe("Shell contribution workspace", () => {
       host.remove();
     });
 
-    await waitFor(() => host.querySelectorAll(".agentic-workspace").length === 1);
-    const picker = host.querySelector<HTMLDetailsElement>(".workspace-view-menu");
+    await waitFor(() => document.body.querySelectorAll(".agentic-workspace").length === 1);
+    const picker = viewMenuTrigger(host);
     expect(picker).not.toBeNull();
-    expect(picker?.open).toBe(false);
-    viewMenuSummary(host)?.click();
+    expect(picker?.getAttribute("aria-expanded")).toBe("false");
+    const viewChoices = openViewMenu(host);
     await waitFor(() => pluginViews.listPluginViewTypes.mock.calls.length === 1);
     await waitFor(() =>
-      Array.from(host.querySelectorAll<HTMLButtonElement>('[role="menuitem"]'))
+      Array.from(viewChoices.querySelectorAll<HTMLElement>('[role="menuitem"]'))
         .some((button) => button.querySelector("strong")?.textContent === view.title),
     );
     const exactChoice = Array.from(
-      host.querySelectorAll<HTMLButtonElement>('[role="menuitem"]'),
+      viewChoices.querySelectorAll<HTMLElement>('[role="menuitem"]'),
     ).find((button) => button.querySelector("strong")?.textContent === view.title);
     expect(exactChoice).not.toBeUndefined();
-    exactChoice?.click();
+    chooseViewType(host, view.title);
 
     const consent = await waitForElement<HTMLElement>(host, ".plugin-view-consent");
     expect(consent.textContent).toContain(view.declaringPluginId);
@@ -159,34 +161,29 @@ describe("Shell contribution workspace", () => {
     expect(consent.textContent).toContain(view.assets[0]?.contentDigest);
     expect(consent.textContent).toContain(view.recordAccess[0]?.recordTypeId);
     expect(pluginViews.readPluginViewAsset).not.toHaveBeenCalled();
-    expect(host.querySelectorAll("[role='tab']")).toHaveLength(2);
-    expect(host.querySelector(".workspace-plugin-pane")?.hasAttribute("hidden")).toBe(
+    expect(document.body.querySelectorAll("[role='tab']")).toHaveLength(2);
+    expect(document.body.querySelector(".workspace-plugin-pane")?.hasAttribute("hidden")).toBe(
       false,
     );
     expect(
-      host
+      document.body
         .querySelector(".agentic-workspace")
         ?.closest(".workspace-pane")
         ?.hasAttribute("hidden"),
     ).toBe(true);
 
-    const options = host.querySelector<HTMLButtonElement>(
+    const options = document.body.querySelector<HTMLButtonElement>(
       'button[aria-label^="View options for "]',
     );
     expect(options).not.toBeNull();
-    options?.click();
-    const optionsLabel = options?.getAttribute("aria-label");
-    const panel = Array.from(
-      document.body.querySelectorAll<HTMLElement>(
-        ".workspace-tab-menu__items[role='menu']",
-      ),
-    ).find((candidate) => candidate.getAttribute("aria-label") === optionsLabel);
+    options?.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true }));
+    const panel = document.getElementById(options?.getAttribute("aria-controls") ?? "");
     const close = Array.from(
-      panel?.querySelectorAll<HTMLButtonElement>("button") ?? [],
+      panel?.querySelectorAll<HTMLElement>('[role="menuitem"]') ?? [],
     ).find((button) => button.textContent?.trim() === "Close view");
     expect(close).not.toBeUndefined();
-    close?.click();
-    await waitFor(() => host.querySelectorAll("[role='tab']").length === 1);
+    activateMenuItem(close);
+    await waitFor(() => document.body.querySelectorAll("[role='tab']").length === 1);
     expect(sessionWorkspace.archiveAgentSession).not.toHaveBeenCalled();
     expect(pluginViews.readPluginViewAsset).not.toHaveBeenCalled();
   });
@@ -194,25 +191,23 @@ describe("Shell contribution workspace", () => {
   test("mounts lazy independent Agentic views with keyboard tabs and close handoff", async () => {
     const { host } = renderWorkspace(agenticHost());
 
-    await waitFor(() => host.querySelectorAll(".agentic-workspace").length === 1);
-    expect(host.textContent).toContain("Module: loaded");
-    expect(host.textContent).toContain("Spatial: unloaded");
-    expect(host.querySelectorAll(".spatial-enhancement")).toHaveLength(0);
+    await waitFor(() => document.body.querySelectorAll(".agentic-workspace").length === 1);
+    expect(document.body.textContent).toContain("Module: loaded");
+    expect(document.body.textContent).toContain("Spatial: unloaded");
+    expect(document.body.querySelectorAll(".spatial-enhancement")).toHaveLength(0);
 
-    queryButton(host, "Enable spatial")?.click();
-    await waitFor(() => host.querySelectorAll(".spatial-enhancement").length === 1);
-    expect(host.textContent).toContain("Spatial: loaded");
+    queryButton(document.body, "Enable spatial")?.click();
+    await waitFor(() => document.body.querySelectorAll(".spatial-enhancement").length === 1);
+    expect(document.body.textContent).toContain("Spatial: loaded");
     await waitFor(() =>
-      host.querySelector(".spatial-enhancement [data-renderer-state]")
+      document.body.querySelector(".spatial-enhancement [data-renderer-state]")
         ?.getAttribute("data-renderer-state") === "reader-only",
     );
-    expect(host.querySelector(".workspace-view-menu")?.hasAttribute("open")).toBe(
-      false,
-    );
+    expect(viewMenuTrigger(host)?.getAttribute("aria-expanded")).toBe("false");
     chooseViewType(host, "Conversation");
 
-    await waitFor(() => host.querySelectorAll(".agentic-workspace").length === 2);
-    await waitFor(() => host.querySelectorAll(".spatial-enhancement").length === 2);
+    await waitFor(() => document.body.querySelectorAll(".agentic-workspace").length === 2);
+    await waitFor(() => document.body.querySelectorAll(".spatial-enhancement").length === 2);
     expect(bindAgenticView).toHaveBeenCalledTimes(2);
     const attributions = bindAgenticView.mock.calls.map(([value]) => value);
     expect(new Set(attributions.map((value) => value.viewId)).size).toBe(2);
@@ -221,20 +216,28 @@ describe("Shell contribution workspace", () => {
     );
 
     const tabs = Array.from(
-      host.querySelectorAll<HTMLButtonElement>("[role='tab']"),
+      document.body.querySelectorAll<HTMLButtonElement>("[role='tab']"),
     );
     expect(tabs).toHaveLength(2);
     expect(tabs[1]?.getAttribute("aria-selected")).toBe("true");
+    tabs[1]?.focus();
     tabs[1]?.dispatchEvent(
       new KeyboardEvent("keydown", { key: "ArrowLeft", bubbles: true }),
     );
     expect(tabs[0]?.getAttribute("aria-selected")).toBe("true");
 
     const firstSessionMenu = openSessionOptions(host);
-    expect(firstSessionMenu.panel.querySelector(".workspace-tab-info")?.textContent)
-      .toContain("1 durable turn");
+    const info = Array.from(firstSessionMenu.panel.querySelectorAll<HTMLElement>('[role="menuitem"]'))
+      .find(item => item.textContent === "Info");
+    info?.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true, cancelable: true }));
+    expect(document.querySelector(".workspace-tab-info")?.textContent).toContain("1 durable turn");
+    document.querySelector(".workspace-tab-info")?.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
+    );
+    await waitFor(() => !document.body.contains(firstSessionMenu.panel));
+    const closeMenu = openSessionOptions(host);
     const closeButtons = Array.from(
-      firstSessionMenu.panel.querySelectorAll<HTMLButtonElement>("button"),
+      closeMenu.panel.querySelectorAll<HTMLElement>('[role="menuitem"]'),
     ).filter(
       (button) => button.textContent?.trim() === "Close",
     );
@@ -243,14 +246,14 @@ describe("Shell contribution workspace", () => {
     );
     closeButtons[0]?.focus();
     expect(document.activeElement).toBe(closeButtons[0]);
-    closeButtons[0]?.click();
-    await waitFor(() => host.querySelectorAll("[role='tab']").length === 1);
+    activateMenuItem(closeButtons[0]);
+    await waitFor(() => document.body.querySelectorAll("[role='tab']").length === 1);
     expect(sessionWorkspace.archiveAgentSession).not.toHaveBeenCalled();
     expect(sessionWorkspace.restoreAgentSession).not.toHaveBeenCalled();
     expect(window.confirm).not.toHaveBeenCalled();
-    expect(host.querySelectorAll(".agentic-workspace")).toHaveLength(1);
-    expect(host.querySelectorAll("[role='tab']")).toHaveLength(1);
-    expect(host.querySelector("[role='tab']")?.getAttribute("aria-selected")).toBe(
+    expect(document.body.querySelectorAll(".agentic-workspace")).toHaveLength(1);
+    expect(document.body.querySelectorAll("[role='tab']")).toHaveLength(1);
+    expect(document.body.querySelector("[role='tab']")?.getAttribute("aria-selected")).toBe(
       "true",
     );
     expect(new URL(window.location.href).searchParams.get("session")).toBe(
@@ -263,7 +266,7 @@ describe("Shell contribution workspace", () => {
           "View closed. The durable session remains available.",
         ),
     );
-    expect(document.activeElement).toBe(host.querySelector("[role='tab']"));
+    expect(document.activeElement).toBe(document.body.querySelector("[role='tab']"));
     const closedToast = document.body.querySelector(".workspace-toast");
     expect(closedToast?.getAttribute("role")).toBe("status");
     const dismissToast = document.body.querySelector<HTMLButtonElement>(
@@ -273,10 +276,10 @@ describe("Shell contribution workspace", () => {
     dismissToast?.click();
     expect(document.body.querySelector(".workspace-toast")).toBeNull();
 
-    queryButton(host, "Disable spatial")?.click();
-    await waitFor(() => host.querySelectorAll(".spatial-enhancement").length === 0);
-    expect(host.querySelectorAll(".agentic-workspace")).toHaveLength(1);
-    expect(host.textContent).toContain("Spatial: unloaded");
+    queryButton(document.body, "Disable spatial")?.click();
+    await waitFor(() => document.body.querySelectorAll(".spatial-enhancement").length === 0);
+    expect(document.body.querySelectorAll(".agentic-workspace")).toHaveLength(1);
+    expect(document.body.textContent).toContain("Spatial: unloaded");
   });
 
   test("marks only the tab whose durable conversation is still working", async () => {
@@ -331,11 +334,11 @@ describe("Shell contribution workspace", () => {
     );
     bindAgenticView.mockImplementation(() => operations);
 
-    const { host } = renderWorkspace(agenticHost());
+    const { host: _host } = renderWorkspace(agenticHost());
 
-    await waitFor(() => host.querySelectorAll("[role='tab']").length === 2);
+    await waitFor(() => document.body.querySelectorAll("[role='tab']").length === 2);
     const tabs = Array.from(
-      host.querySelectorAll<HTMLButtonElement>("[role='tab']"),
+      document.body.querySelectorAll<HTMLButtonElement>("[role='tab']"),
     );
     const runningTab = tabs.find((tab) =>
       tab.textContent?.includes(runningSession.summary.title),
@@ -371,26 +374,26 @@ describe("Shell contribution workspace", () => {
   });
 
   test("closes feature views in safe mode and creates a fresh view on exit", async () => {
-    const { host } = renderWorkspace(agenticHost());
-    await waitFor(() => host.querySelectorAll(".agentic-workspace").length === 1);
-    queryButton(host, "Enable spatial")?.click();
-    await waitFor(() => host.querySelectorAll(".spatial-enhancement").length === 1);
+    const { host: _host } = renderWorkspace(agenticHost());
+    await waitFor(() => document.body.querySelectorAll(".agentic-workspace").length === 1);
+    queryButton(document.body, "Enable spatial")?.click();
+    await waitFor(() => document.body.querySelectorAll(".spatial-enhancement").length === 1);
 
-    queryButton(host, "Enter safe mode")?.click();
+    queryButton(document.body, "Enter safe mode")?.click();
     await waitFor(() =>
       document.body
         .querySelector(".workspace-toast")
         ?.textContent?.includes("Safe mode is active"),
     );
-    expect(host.querySelectorAll(".agentic-workspace")).toHaveLength(0);
-    expect(host.querySelectorAll(".spatial-enhancement")).toHaveLength(0);
-    expect(host.textContent).toContain("Feature modules paused");
+    expect(document.body.querySelectorAll(".agentic-workspace")).toHaveLength(0);
+    expect(document.body.querySelectorAll(".spatial-enhancement")).toHaveLength(0);
+    expect(document.body.textContent).toContain("Feature modules paused");
 
-    queryButton(host, "Leave safe mode")?.click();
-    await waitFor(() => host.querySelectorAll(".agentic-workspace").length === 1);
+    queryButton(document.body, "Leave safe mode")?.click();
+    await waitFor(() => document.body.querySelectorAll(".agentic-workspace").length === 1);
     expect(bindAgenticView).toHaveBeenCalledTimes(2);
-    expect(host.textContent).toContain("Module: loaded");
-    expect(host.textContent).toContain("Spatial: unloaded");
+    expect(document.body.textContent).toContain("Module: loaded");
+    expect(document.body.textContent).toContain("Spatial: unloaded");
   });
 
   test("accepts product System-menu utility commands without duplicating workspace controls", async () => {
@@ -427,51 +430,51 @@ describe("Shell contribution workspace", () => {
       host.remove();
     });
 
-    await waitFor(() => host.querySelectorAll(".agentic-workspace").length === 1);
+    await waitFor(() => document.body.querySelectorAll(".agentic-workspace").length === 1);
     await waitFor(() => states.at(-1)?.activeSessionId !== undefined);
     expect(states.at(-1)?.activeSessionId).toBe(
       spatialAgentSession().summary.sessionId,
     );
-    expect(queryButton(host, "Enable spatial")).toBeUndefined();
-    expect(queryButton(host, "Enter safe mode")).toBeUndefined();
+    expect(queryButton(document.body, "Enable spatial")).toBeUndefined();
+    expect(queryButton(document.body, "Enter safe mode")).toBeUndefined();
 
     setRequest({ id: 1, command: "open-archive" });
     await waitFor(() =>
-      host.querySelector<HTMLDialogElement>(".workspace-archive-dialog")?.open,
+      document.body.querySelector<HTMLDivElement>(".workspace-archive-dialog")?.hasAttribute("data-expanded") ?? false,
     );
     expect(states.at(-1)).toMatchObject({
       archiveDialogOpen: true,
       archivedSessionCount: 0,
     });
-    host
+    document.body
       .querySelector<HTMLButtonElement>(
         "button[aria-label='Close archived conversations']",
       )
       ?.click();
 
     setRequest({ id: 2, command: "toggle-spatial" });
-    await waitFor(() => host.querySelectorAll(".spatial-enhancement").length === 1);
+    await waitFor(() => document.body.querySelectorAll(".spatial-enhancement").length === 1);
     expect(states.at(-1)).toMatchObject({ spatialEnabled: true, safeMode: false });
 
     setRequest({ id: 3, command: "toggle-safe-mode" });
-    await waitFor(() => host.textContent?.includes("Feature modules paused"));
+    await waitFor(() => document.body.textContent?.includes("Feature modules paused"));
     expect(states.at(-1)).toMatchObject({ spatialEnabled: false, safeMode: true });
   });
 
   test("keeps the DOM reader available when 3D acceleration is unavailable", async () => {
-    const { host } = renderWorkspace(agenticHost());
-    await waitFor(() => host.querySelectorAll(".agentic-workspace").length === 1);
-    queryButton(host, "Enable spatial")?.click();
-    await waitFor(() => host.querySelectorAll(".spatial-card").length === 2);
+    const { host: _host } = renderWorkspace(agenticHost());
+    await waitFor(() => document.body.querySelectorAll(".agentic-workspace").length === 1);
+    queryButton(document.body, "Enable spatial")?.click();
+    await waitFor(() => document.body.querySelectorAll(".spatial-card").length === 2);
     expect(
-      Array.from(host.querySelectorAll<HTMLButtonElement>(".spatial-card")).every(
+      Array.from(document.body.querySelectorAll<HTMLButtonElement>(".spatial-card")).every(
         (card) => card.hidden,
       ),
     ).toBe(true);
 
-    const reader = host.querySelector<HTMLElement>(".agentic-reader");
-    const composer = host.querySelector<HTMLElement>(".agentic-composer");
-    const unavailable = queryButton(host, "Spatial unavailable");
+    const reader = document.body.querySelector<HTMLElement>(".agentic-reader");
+    const composer = document.body.querySelector<HTMLElement>(".agentic-composer");
+    const unavailable = queryButton(document.body, "Spatial unavailable");
     expect(unavailable?.disabled).toBe(true);
     expect(unavailable?.getAttribute("aria-label")).toBe(
       "Semantic 3D spatial perspective",
@@ -486,12 +489,12 @@ describe("Shell contribution workspace", () => {
     expect(composer?.hidden).toBe(false);
     expect(composer?.inert).not.toBe(true);
     expect(
-      Array.from(host.querySelectorAll<HTMLButtonElement>(".spatial-card")).every(
+      Array.from(document.body.querySelectorAll<HTMLButtonElement>(".spatial-card")).every(
         (card) => card.hidden,
       ),
     ).toBe(true);
-    queryButton(host, "Disable spatial")?.click();
-    await waitFor(() => host.querySelectorAll(".spatial-enhancement").length === 0);
+    queryButton(document.body, "Disable spatial")?.click();
+    await waitFor(() => document.body.querySelectorAll(".spatial-enhancement").length === 0);
     expect(reader?.hidden).toBe(false);
     expect(reader?.inert).not.toBe(true);
     expect(composer?.hidden).toBe(false);
@@ -556,14 +559,14 @@ describe("Shell contribution workspace", () => {
     );
     const { host } = renderWorkspace(agenticHost());
 
-    await waitFor(() => host.querySelectorAll("[role='tab']").length === 2);
+    await waitFor(() => document.body.querySelectorAll("[role='tab']").length === 2);
     await waitFor(() =>
       getApproval.mock.calls.some(
         ([request]) => request.sessionId === runningSession.summary.sessionId,
       ),
     );
     const tabs = Array.from(
-      host.querySelectorAll<HTMLButtonElement>("[role='tab']"),
+      document.body.querySelectorAll<HTMLButtonElement>("[role='tab']"),
     );
     const runningTab = tabs.find((tab) =>
       tab.textContent?.includes(runningSession.summary.title),
@@ -577,7 +580,7 @@ describe("Shell contribution workspace", () => {
     foregroundTab.focus();
     foregroundTab.click();
     await waitFor(() => foregroundTab.getAttribute("aria-selected") === "true");
-    const tabList = host.querySelector<HTMLElement>(".workspace-tab-list");
+    const tabList = document.body.querySelector<HTMLElement>(".workspace-tab-list");
     if (tabList === null) throw new Error("Missing workspace tab scrollport.");
     tabList.getBoundingClientRect = () =>
       ({ left: 0, right: 500 }) as DOMRect;
@@ -633,25 +636,25 @@ describe("Shell contribution workspace", () => {
   });
 
   test("repeated spatial load and disposal does not recreate the Agentic view", async () => {
-    const { host } = renderWorkspace(agenticHost());
-    await waitFor(() => host.querySelectorAll(".agentic-workspace").length === 1);
+    const { host: _host } = renderWorkspace(agenticHost());
+    await waitFor(() => document.body.querySelectorAll(".agentic-workspace").length === 1);
 
     for (let cycle = 0; cycle < 5; cycle += 1) {
-      queryButton(host, "Enable spatial")?.click();
-      await waitFor(() => host.querySelectorAll(".spatial-enhancement").length === 1);
-      const unavailable = queryButton(host, "Spatial unavailable");
+      queryButton(document.body, "Enable spatial")?.click();
+      await waitFor(() => document.body.querySelectorAll(".spatial-enhancement").length === 1);
+      const unavailable = queryButton(document.body, "Spatial unavailable");
       expect(unavailable?.disabled).toBe(true);
       unavailable?.click();
-      expect(host.querySelector<HTMLElement>(".agentic-reader")?.hidden).toBe(
+      expect(document.body.querySelector<HTMLElement>(".agentic-reader")?.hidden).toBe(
         false,
       );
-      queryButton(host, "Disable spatial")?.click();
-      await waitFor(() => host.querySelectorAll(".spatial-enhancement").length === 0);
-      expect(host.querySelectorAll(".agentic-workspace")).toHaveLength(1);
-      expect(host.querySelector<HTMLElement>(".agentic-reader")?.hidden).toBe(false);
+      queryButton(document.body, "Disable spatial")?.click();
+      await waitFor(() => document.body.querySelectorAll(".spatial-enhancement").length === 0);
+      expect(document.body.querySelectorAll(".agentic-workspace")).toHaveLength(1);
+      expect(document.body.querySelector<HTMLElement>(".agentic-reader")?.hidden).toBe(false);
     }
 
     expect(bindAgenticView).toHaveBeenCalledTimes(1);
-    expect(host.querySelectorAll(".spatial-card")).toHaveLength(0);
+    expect(document.body.querySelectorAll(".spatial-card")).toHaveLength(0);
   });
 });

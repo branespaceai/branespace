@@ -1,4 +1,5 @@
-import { createUniqueId, For, onMount, Show } from "solid-js";
+import { Accordion, Button, DialogWindow, Icon } from "@brane-uikit";
+import { For, Show } from "solid-js";
 
 import type { PluginLifecycleOperation } from "../../../contracts/plugins/pluginLifecycle";
 import type {
@@ -6,11 +7,10 @@ import type {
   PluginRegistrySource,
 } from "../../../contracts/plugins/pluginRegistry";
 import type { PluginLifecycleProjection } from "../../../contracts/plugins/pluginSystem";
-import { UiAlert, UiLoadingIndicator, UiTooltip } from "../../ui/UiPrimitives";
+import { UiAlert, UiKeyValueTable, UiLoadingIndicator } from "../../ui/UiPrimitives";
 import {
-  InfoIcon,
-  lifecycleOperationLabel,
   PluginIcon,
+  lifecycleOperationLabel,
   pluginLifecycleActions,
   pluginLifecycleOperationAvailable,
   pluginSummary,
@@ -41,79 +41,46 @@ interface PluginDetailsDialogProps {
 }
 
 export function PluginDetailsDialog(props: PluginDetailsDialogProps) {
-  const titleId = `plugin-detail-title-${createUniqueId()}`;
-  const descriptionId = `plugin-detail-description-${createUniqueId()}`;
   const actions = () => pluginLifecycleActions(props.plugin);
-  let dialog: HTMLDialogElement | undefined;
-  let closeButton: HTMLButtonElement | undefined;
-
-  const requestClose = () => {
-    if (dialog?.open && typeof dialog.close === "function") {
-      dialog.close();
-      return;
-    }
-    props.onClose();
-  };
-
-  onMount(() => {
-    if (dialog !== undefined && !dialog.open) {
-      if (typeof dialog.showModal === "function") dialog.showModal();
-      else dialog.setAttribute("open", "");
-    }
-    queueMicrotask(() => closeButton?.focus());
-  });
-
+  const requestClose = () => props.onClose();
   return (
-    <dialog
-      class="plugin-detail-dialog"
-      aria-labelledby={titleId}
-      aria-describedby={descriptionId}
-      ref={(element) => {
-        dialog = element;
-      }}
-      onCancel={(event) => {
-        event.preventDefault();
-        event.stopPropagation();
-        requestClose();
-      }}
-      onClose={() => props.onClose()}
-      onClick={(event) => {
-        if (event.target === event.currentTarget) requestClose();
-      }}
-      on:keydown={(event) => {
-        if (event.key !== "Escape") return;
-        event.preventDefault();
-        event.stopPropagation();
-        requestClose();
-      }}
-    >
-      <div class="plugin-detail-dialog__shell">
-        <header class="plugin-detail-dialog__header">
-          <PluginIcon pluginId={props.plugin.pluginId} />
-          <div class="plugin-detail-dialog__identity">
-            <div class="plugin-detail-dialog__title-row">
-              <h3 id={titleId}>{props.plugin.name}</h3>
-              <span class="plugin-detail-dialog__version">
-                v{props.plugin.version}
-              </span>
-            </div>
-            <code>{props.plugin.pluginId}</code>
+    <DialogWindow class="plugin-detail-dialog" size="large" title={props.plugin.name}
+      description={`v${props.plugin.version} · ${props.plugin.pluginId}`}
+      closeLabel="Close plugin details" onClose={requestClose}
+      footer={<div class="plugin-detail-dialog__footer">
+          <span>Lifecycle actions are validated and applied by Core.</span>
+          <div>
+            <For each={actions()}>
+              {(operation) => (
+                <Button variant={operation === "install" ? "primary" : "quiet"}
+                  class={`system-action${operation === "disable" ? " system-action--quiet" : ""}`}
+                  type="button"
+                  disabled={
+                    !props.authorityAvailable ||
+                    props.loading ||
+                    props.busyPluginId !== undefined ||
+                    !pluginLifecycleOperationAvailable(props.plugin, operation)
+                  }
+                  onClick={() => props.onAction(props.plugin, operation)}
+                >
+                  {props.busyPluginId === props.plugin.pluginId
+                    ? "Working…"
+                    : operation === "activate" &&
+                        props.activationConfirmation === props.plugin.pluginId
+                      ? "Confirm activation"
+                      : lifecycleOperationLabel(operation, props.plugin)}
+                </Button>
+              )}
+            </For>
+            <Button variant="quiet"
+              class="system-action system-action--quiet"
+              type="button"
+              onClick={requestClose}
+            >
+              Close
+            </Button>
           </div>
-          <button
-            class="system-icon-action plugin-detail-dialog__close"
-            type="button"
-            aria-label="Close plugin details"
-            ref={(element) => {
-              closeButton = element;
-            }}
-            onClick={requestClose}
-          >
-            <svg viewBox="0 0 20 20" aria-hidden="true">
-              <path d="m5 5 10 10M15 5 5 15" />
-            </svg>
-          </button>
-        </header>
-
+        </div>}>
         <div class="plugin-detail-dialog__feedback">
           <Show when={props.lifecycleError}>
             {(message) => <SystemError message={message()} />}
@@ -135,180 +102,109 @@ export function PluginDetailsDialog(props: PluginDetailsDialogProps) {
           </Show>
         </div>
 
-        <div class="plugin-detail-dialog__body">
-          <div class="plugin-detail-dialog__content">
-            <section aria-labelledby={`${titleId}-about`}>
-              <h4 id={`${titleId}-about`}>About</h4>
-              <p id={descriptionId} class="plugin-detail-dialog__description">
-                {props.catalogDetail?.item.summary ?? pluginSummary(props.plugin)}
-              </p>
-              <Show when={props.catalogLoading}>
-                <UiLoadingIndicator
-                  class="plugin-detail-dialog__loading"
-                  label="Loading publisher information from Core…"
-                />
-              </Show>
-              <Show when={props.catalogError}>
-                {(message) => <UiAlert severity="warning">{message()}</UiAlert>}
-              </Show>
-              <Show
-                when={
-                  !props.catalogLoading &&
-                  props.catalogError === undefined &&
-                  props.catalogDetail === undefined
-                }
-              >
-                <p class="plugin-detail-dialog__empty">
-                  No extended publisher content is available for this release.
-                </p>
-              </Show>
-            </section>
-
-            <Show when={props.catalogDetail} keyed>
-              {(detail) => (
-                <section
-                  class="plugin-detail-dialog__registry"
-                  aria-labelledby={`${titleId}-registry`}
-                >
-                  <div class="plugin-detail-dialog__section-heading">
-                    <h4 id={`${titleId}-registry`}>Registry metadata</h4>
-                    <span>Publisher supplied</span>
-                  </div>
-                  <dl class="plugin-detail-dialog__facts">
-                    <div>
-                      <dt>Publisher</dt>
-                      <dd>{detail.item.publisherName}</dd>
-                    </div>
-                    <div><dt>Publisher claim</dt><dd>{detail.item.publisherVerification}</dd></div>
-                    <div><dt>Registry</dt><dd>{detail.source.displayName}</dd></div>
-                    <div>
-                      <dt>Release</dt>
-                      <dd>{detail.item.currentVersion} · {detail.item.releaseChannel}</dd>
-                    </div>
-                    <div><dt>Trust claim</dt><dd>{detail.item.trustMode}</dd></div>
-                    <div><dt>Verification claim</dt><dd>{detail.item.verification}</dd></div>
-                  </dl>
-                  <Show when={detail.item.categories.length > 0}>
-                    <ul class="plugin-detail-dialog__chips" aria-label="Categories">
-                      <For each={detail.item.categories}>
-                        {(category) => <li>{category}</li>}
-                      </For>
-                    </ul>
-                  </Show>
-                </section>
-              )}
-            </Show>
-
-            <section
-              class="plugin-detail-dialog__rich-content"
-              aria-labelledby={`${titleId}-publisher-content`}
-            >
-              <div class="plugin-detail-dialog__section-heading">
-                <h4 id={`${titleId}-publisher-content`}>Publisher content</h4>
-                <UiTooltip label="Long descriptions, media galleries, links, dependencies, and version history must arrive through a validated Core projection. The Shell never injects registry HTML into its trusted document.">
-                  {(tooltipId) => (
-                    <button
-                      class="system-icon-action plugin-detail-dialog__help"
-                      type="button"
-                      aria-label="About rich plugin content"
-                      aria-describedby={tooltipId}
-                    >
-                      <InfoIcon />
-                    </button>
-                  )}
-                </UiTooltip>
-              </div>
-              <p>
-                Rich publisher media and links are not available from this Core
-                projection yet. Lifecycle information remains authoritative.
-              </p>
-            </section>
-          </div>
-
-          <aside class="plugin-detail-dialog__sidebar" aria-label="Core plugin status">
-            <section>
-              <h4>Core lifecycle</h4>
-              <dl class="plugin-detail-dialog__facts">
-                <div><dt>Source</dt><dd>{booleanLabel(props.plugin.sourceDiscovered)}</dd></div>
-                <div><dt>Installed</dt><dd>{booleanLabel(props.plugin.installed)}</dd></div>
-                <div><dt>Enabled</dt><dd>{booleanLabel(props.plugin.enabled)}</dd></div>
-                <div><dt>Activated</dt><dd>{booleanLabel(props.plugin.activated)}</dd></div>
-                <div><dt>Runtime</dt><dd>{props.plugin.runtimeLoaded ? "Loaded" : "Not loaded"}</dd></div>
-                <div><dt>Preflight</dt><dd>{props.plugin.preflightState ?? "not applicable"}</dd></div>
-              </dl>
-            </section>
-
-            <Show when={props.plugin.preflightBlockers.length > 0}>
-              <section>
-                <h4>Preflight blockers</h4>
-                <ul class="plugin-blockers">
-                  <For each={props.plugin.preflightBlockers}>
-                    {(blocker) => (
-                      <li>
-                        <strong>{blocker.code}</strong>
-                        <span>{blocker.detail}</span>
-                      </li>
-                    )}
-                  </For>
-                </ul>
-              </section>
-            </Show>
-
-            <details class="plugin-detail-dialog__technical">
-              <summary>Technical details</summary>
-              <dl class="plugin-detail-dialog__facts">
-                <div><dt>Source release</dt><dd>{props.plugin.sourceVersion ?? "Unavailable"}</dd></div>
-                <div><dt>Installed release</dt><dd>{props.plugin.lifecycleVersion ?? "Not installed"}</dd></div>
-                <div><dt>Lifecycle state</dt><dd>{props.plugin.lifecycleState ?? "None"}</dd></div>
-                <div><dt>Runtime result</dt><dd>{props.plugin.runtimeState ?? "Not loaded"}</dd></div>
-              </dl>
-              <Show when={props.plugin.runtimeDetail}>
-                {(detail) => <p>{detail()}</p>}
-              </Show>
-              <Show when={props.plugin.sourceManifestDigest}>
-                {(digest) => <code>{digest()}</code>}
-              </Show>
-            </details>
-          </aside>
-        </div>
-
-        <footer class="plugin-detail-dialog__footer">
-          <span>Lifecycle actions are validated and applied by Core.</span>
-          <div>
-            <For each={actions()}>
-              {(operation) => (
-                <button
-                  class={`system-action${operation === "disable" ? " system-action--quiet" : ""}`}
-                  type="button"
-                  disabled={
-                    !props.authorityAvailable ||
-                    props.loading ||
-                    props.busyPluginId !== undefined ||
-                    !pluginLifecycleOperationAvailable(props.plugin, operation)
-                  }
-                  onClick={() => props.onAction(props.plugin, operation)}
-                >
-                  {props.busyPluginId === props.plugin.pluginId
-                    ? "Working…"
-                    : operation === "activate" &&
-                        props.activationConfirmation === props.plugin.pluginId
-                      ? "Confirm activation"
-                      : lifecycleOperationLabel(operation, props.plugin)}
-                </button>
-              )}
-            </For>
-            <button
-              class="system-action system-action--quiet"
-              type="button"
-              onClick={requestClose}
-            >
-              Close
-            </button>
-          </div>
-        </footer>
-      </div>
-    </dialog>
+        <PluginDetailContent name={props.plugin.name} pluginId={props.plugin.pluginId}
+          plugin={props.plugin} catalogDetail={props.catalogDetail}
+          catalogLoading={props.catalogLoading} catalogError={props.catalogError} />
+    </DialogWindow>
   );
+}
+
+export function RegistryPluginDetailsDialog(props: { detail: PluginCatalogDetail; onClose: () => void }) {
+  return <DialogWindow class="plugin-detail-dialog" size="large" title={props.detail.item.displayName}
+    description={`v${props.detail.item.currentVersion} · ${props.detail.item.pluginId}`}
+    closeLabel="Close plugin details" onClose={props.onClose}
+    footer={<div class="plugin-detail-dialog__footer">
+      <span>{props.detail.source.acquisitionUnavailableReason}</span>
+      <Button variant="secondary" onClick={props.onClose}>Close</Button>
+    </div>}>
+    <PluginDetailContent name={props.detail.item.displayName} pluginId={props.detail.item.pluginId}
+      catalogDetail={props.detail} />
+  </DialogWindow>;
+}
+
+function PluginDetailContent(props: {
+  name: string;
+  pluginId: string;
+  plugin?: PluginLifecycleProjection;
+  catalogDetail?: PluginCatalogDetail;
+  catalogLoading?: boolean;
+  catalogError?: string;
+}) {
+  return <div class="plugin-detail-dialog__body">
+    <div class="plugin-detail-dialog__artwork" role="img" aria-label={`No preview image for ${props.name}`}>
+      <PluginIcon pluginId={props.pluginId} /><span>No preview image</span>
+    </div>
+    <section aria-label="About">
+      <h4>About</h4>
+      <p class="plugin-detail-dialog__description">
+        {props.catalogDetail?.item.summary ?? (props.plugin ? pluginSummary(props.plugin) : "")}
+      </p>
+      <Show when={props.catalogLoading}><UiLoadingIndicator class="plugin-detail-dialog__loading" label="Loading publisher information from Core…" /></Show>
+      <Show when={props.catalogError}>{(message) => <UiAlert severity="warning">{message()}</UiAlert>}</Show>
+    </section>
+    <Show when={props.plugin}>{(plugin) => <>
+      <section aria-label="Core plugin status">
+        <h4>Core lifecycle</h4>
+        <UiKeyValueTable label="Core plugin status" compact>
+          <tr><th scope="row">Source</th><td>{booleanLabel(plugin().sourceDiscovered)}</td></tr>
+          <tr><th scope="row">Installed</th><td>{booleanLabel(plugin().installed)}</td></tr>
+          <tr><th scope="row">Enabled</th><td>{booleanLabel(plugin().enabled)}</td></tr>
+          <tr><th scope="row">Activated</th><td>{booleanLabel(plugin().activated)}</td></tr>
+          <tr><th scope="row">Runtime</th><td>{plugin().runtimeLoaded ? "Loaded" : "Not loaded"}</td></tr>
+          <tr><th scope="row">Preflight</th><td>{plugin().preflightState ?? "not applicable"}</td></tr>
+        </UiKeyValueTable>
+      </section>
+      <Show when={plugin().preflightBlockers.length > 0}>
+        <UiAlert severity="warning" title="Preflight blockers">
+          <UiKeyValueTable label="Preflight blockers" compact>
+            <For each={plugin().preflightBlockers}>{(blocker) =>
+              <tr><th scope="row">{blocker.code}</th><td>{blocker.detail}</td></tr>
+            }</For>
+          </UiKeyValueTable>
+        </UiAlert>
+      </Show>
+    </>}</Show>
+    <Accordion class="br-accordion" multiple collapsible defaultValue={["registry"]}>
+      <Show when={props.catalogDetail}>{(detail) =>
+        <Accordion.Item class="br-accordion__item" value="registry">
+          <Accordion.Header class="br-accordion__heading">
+            <Accordion.Trigger class="br-accordion__trigger">Registry metadata<Icon name="plus" /></Accordion.Trigger>
+          </Accordion.Header>
+          <Accordion.Content class="br-accordion__content">
+            <UiKeyValueTable label="Registry metadata" compact>
+              <tr><th scope="row">Publisher</th><td>{detail().item.publisherName}</td></tr>
+              <tr><th scope="row">Publisher claim</th><td>{detail().item.publisherVerification}</td></tr>
+              <tr><th scope="row">Registry</th><td>{detail().source.displayName}</td></tr>
+              <tr><th scope="row">Release</th><td>{detail().item.currentVersion} · {detail().item.releaseChannel}</td></tr>
+              <tr><th scope="row">Trust claim</th><td>{detail().item.trustMode}</td></tr>
+              <tr><th scope="row">Verification claim</th><td>{detail().item.verification}</td></tr>
+              <Show when={detail().item.categories.length > 0}>
+                <tr><th scope="row">Categories</th><td>{detail().item.categories.join(" · ")}</td></tr>
+              </Show>
+            </UiKeyValueTable>
+          </Accordion.Content>
+        </Accordion.Item>
+      }</Show>
+      <Show when={props.plugin}>{(plugin) =>
+        <Accordion.Item class="br-accordion__item" value="technical">
+          <Accordion.Header class="br-accordion__heading">
+            <Accordion.Trigger class="br-accordion__trigger">Technical details<Icon name="plus" /></Accordion.Trigger>
+          </Accordion.Header>
+          <Accordion.Content class="br-accordion__content">
+            <UiKeyValueTable label="Technical details" compact>
+              <tr><th scope="row">Plugin ID</th><td><code>{plugin().pluginId}</code></td></tr>
+              <tr><th scope="row">Source release</th><td>{plugin().sourceVersion ?? "Unavailable"}</td></tr>
+              <tr><th scope="row">Installed release</th><td>{plugin().lifecycleVersion ?? "Not installed"}</td></tr>
+              <tr><th scope="row">Lifecycle state</th><td>{plugin().lifecycleState ?? "None"}</td></tr>
+              <tr><th scope="row">Runtime result</th><td>{plugin().runtimeState ?? "Not loaded"}</td></tr>
+              <Show when={plugin().runtimeDetail}>{(detail) => <tr><th scope="row">Runtime detail</th><td>{detail()}</td></tr>}</Show>
+              <Show when={plugin().sourceManifestDigest}>{(digest) => <tr><th scope="row">Manifest digest</th><td><code>{digest()}</code></td></tr>}</Show>
+            </UiKeyValueTable>
+          </Accordion.Content>
+        </Accordion.Item>
+      }</Show>
+    </Accordion>
+  </div>;
 }
 
 function booleanLabel(value: boolean | null): string {

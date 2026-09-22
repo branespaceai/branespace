@@ -28,7 +28,7 @@ export function onboardingOperations(
     prepareProvider: overrides.prepareProvider ?? unexpected,
     applyOnboarding: overrides.applyOnboarding ?? unexpected,
     onboardConnection: overrides.onboardConnection ?? vi.fn(),
-    listCompositionPresets: vi.fn().mockResolvedValue({
+    listCompositionPresets: overrides.listCompositionPresets ?? vi.fn().mockResolvedValue({
       defaultPresetId: null,
       presets: [],
     }),
@@ -48,7 +48,7 @@ export function onboardingOperations(
     deleteSequentialCompositionPreset: unexpected,
     clearDefaultSequentialCompositionPreset: unexpected,
     listSequentialCompositionOptions: unexpected,
-    listEmbeddingTargetPresets: vi.fn().mockResolvedValue({
+    listEmbeddingTargetPresets: overrides.listEmbeddingTargetPresets ?? vi.fn().mockResolvedValue({
       defaultPresetId: null,
       presets: [],
     }),
@@ -182,7 +182,7 @@ export function onboardingSnapshot(
         connectionTypeId: "ai.branespace.provider.ollama.connection.runtime",
         requiredSecretNames: [],
         suggestedModelIds: [],
-        suggestedEmbeddingModelIds: [],
+        suggestedEmbeddingModelIds: ["pplx-embed-context-v1-4B"],
         suggestedBaseUrl: "http://127.0.0.1:11434",
         connectionConfigured:
           options.ollamaDefaultConnectionAvailable !== false,
@@ -206,7 +206,7 @@ export function labeledControl(
   );
   const control = wrapper?.querySelector<HTMLInputElement | HTMLSelectElement>(
     "input, select",
-  );
+  ) ?? (wrapper?.htmlFor ? document.getElementById(wrapper.htmlFor) as HTMLInputElement | null : null);
   if (control === null || control === undefined) {
     throw new Error(`Missing control: ${label}`);
   }
@@ -340,11 +340,7 @@ export function pluginProjection(path: string): unknown {
 }
 
 export function setLabeledInput(root: ParentNode, label: string, value: string): void {
-  const wrapper = Array.from(root.querySelectorAll("label")).find((candidate) =>
-    candidate.textContent?.includes(label),
-  );
-  const input = wrapper?.querySelector("input");
-  if (input === null || input === undefined) throw new Error(`Missing input: ${label}`);
+  const input = labeledControl(root, label);
   input.value = value;
   input.dispatchEvent(new Event("input", { bubbles: true }));
 }
@@ -403,4 +399,20 @@ export async function waitFor(assertion: () => boolean | undefined): Promise<voi
     await new Promise((resolve) => window.setTimeout(resolve, 0));
   }
   throw new Error("Timed out waiting for onboarding interaction state.");
+}
+
+export function selectInferenceOnly(root: ParentNode, value: string): void {
+  const choices = Array.from(root.querySelectorAll<HTMLInputElement>('input[name="inference-providers"]'));
+  for (const choice of choices) if (choice.checked && choice.value !== value) choice.click();
+  const target = choices.find((choice) => choice.value === value);
+  if (!target) throw new Error(`Missing inference checkbox: ${value}`);
+  if (!target.checked) target.click();
+}
+
+export function selectEmbeddingOnly(root: ParentNode, value: string): void {
+  const choices = Array.from(root.querySelectorAll<HTMLInputElement>('input[name="embedding-providers"]'));
+  for (const choice of choices) if (choice.checked && choice.value !== value) choice.click();
+  const target = choices.find((choice) => choice.value === value);
+  if (!target) throw new Error(`Missing embedding checkbox: ${value}`);
+  if (!target.checked) target.click();
 }

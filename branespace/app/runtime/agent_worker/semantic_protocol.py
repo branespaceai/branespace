@@ -36,6 +36,11 @@ from branespace.kernel.domain.capabilities.contract_encoding import canonical_js
 from branespace.kernel.domain.computer.resources.resource_descriptors import (
     parse_computer_resource_descriptor,
 )
+from branespace.kernel.domain.governance.agent_run_policy import (
+    HISTORICAL_MAXIMUM_MODEL_ROUNDS,
+    AgentRunPolicy,
+)
+from branespace.kernel.domain.governance.computer_delegation_policy import MAX_EXACT_INTEGER
 from branespace.kernel.domain.substrate.json_values import (
     JsonValueValidationError,
     freeze_json_like,
@@ -132,7 +137,12 @@ _PROVIDER_CONTEXT_V2_FIELDS = _PROVIDER_CONTEXT_V1_FIELDS | frozenset(
     ("image_generation_available", "web_search_available")
 )
 _FUNCTION_TOOL_CONTEXT_FIELDS = _PROVIDER_CONTEXT_V2_FIELDS | frozenset(
-    {"tool_definitions", "tool_binding_set_digest", "tool_definition_set_digest"}
+    {
+        "tool_definitions",
+        "tool_binding_set_digest",
+        "tool_definition_set_digest",
+        "maximum_model_rounds",
+    }
 )
 _WORKER_SETTINGS_FIELDS = frozenset(
     (
@@ -713,6 +723,9 @@ def _validate_provider_context(value: Any) -> Mapping[str, Any]:
     fields = _PROVIDER_CONTEXT_V2_FIELDS if tool_profile else _PROVIDER_CONTEXT_V1_FIELDS
     if function_tools:
         fields = _FUNCTION_TOOL_CONTEXT_FIELDS
+        if "maximum_model_rounds" not in value:
+            # Retained private callers predate captured Agent policy metadata.
+            value = {**value, "maximum_model_rounds": HISTORICAL_MAXIMUM_MODEL_ROUNDS}
     context = _object(
         value,
         fields,
@@ -738,6 +751,7 @@ def _validate_provider_context(value: Any) -> Mapping[str, Any]:
         raise ValueError("sequential agent worker native-tool availability is invalid.")
     _require_sha256("binding_digest", context["binding_digest"])
     if function_tools:
+        AgentRunPolicy(maximum_model_rounds=context["maximum_model_rounds"])
         definitions = validate_tool_definitions(context["tool_definitions"])
         if (
             tool_definition_set_digest(context["tool_binding_set_digest"], definitions)
@@ -796,7 +810,7 @@ def _validate_computer_plan(value: Any) -> None:
     for predicate in predicates:
         _object(predicate, None, "computer predicate")
     allowance = _require_positive_integer("allowance_total", plan["allowance_total"])
-    if allowance > 16:
+    if allowance > MAX_EXACT_INTEGER:
         raise ValueError("sequential agent worker computer allowance is invalid.")
     _require_text("delegation_expires_at", plan["delegation_expires_at"])
 

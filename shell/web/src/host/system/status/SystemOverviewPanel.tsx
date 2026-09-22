@@ -1,13 +1,19 @@
-import { For, Show } from "solid-js";
+import type { NativeStatsOperations } from "../../../contracts/statistics/tokenUsage";
+import { SystemTokenUsageCard } from "./SystemTokenUsageCard";
+import { Card, PieChart, Tooltip, formatChartValue, type PieDatum } from "@brane-uikit";
+import { Show, createMemo } from "solid-js";
 
 import type {
   ActivatedSettingsCatalog,
   ContractProfileCatalog,
   PluginInventory,
 } from "../../../contracts/plugins/pluginSystem";
-import { UiLoadingIndicator, UiTooltip } from "../../ui/UiPrimitives";
+import { UiLoadingIndicator } from "../../ui/UiPrimitives";
 
 interface SystemOverviewPanelProps {
+  nativeStats?: NativeStatsOperations;
+  refreshKey?: number;
+  active?: boolean;
   inventory: PluginInventory | undefined;
   inventoryError: string | undefined;
   settingsCatalog: ActivatedSettingsCatalog | undefined;
@@ -22,12 +28,8 @@ export function SystemOverviewPanel(props: SystemOverviewPanelProps) {
   const runtimeLoaded = () => countInventory(props.inventory, "runtimeLoaded");
   const schemaCount = () => props.settingsCatalog?.settingsSchemaCount;
   const profileCount = () => props.profiles?.profiles.length;
-  const lifecycleStages = () => [
-    { label: "Discovered", value: discovered(), tone: "cyan" },
-    { label: "Installed", value: installed(), tone: "blue" },
-    { label: "Activated", value: activated(), tone: "violet" },
-    { label: "Runtime", value: runtimeLoaded(), tone: "green" },
-  ] as const;
+  const pluginStates = createMemo(() => pluginStateData(props.inventory));
+  const capabilityPublishers = createMemo(() => capabilityPublisherData(props.profiles, props.inventory));
   const runtimeRestartRequired = () =>
     props.inventory?.runtimeStarted === true &&
     props.inventory.entries.some(
@@ -43,77 +45,32 @@ export function SystemOverviewPanel(props: SystemOverviewPanelProps) {
       <Show when={props.loading}>
         <UiLoadingIndicator
           class="system-empty"
-          label="Refreshing Core system projections…"
-          variant="linear"
+          label="Refreshing overview…"
         />
       </Show>
       <div class="system-overview-layout">
-        <div class="system-metrics" aria-label="Core snapshot metrics">
-          <Metric label="Discovered" value={discovered()} detail="Plugin manifests currently discovered from the configured local source roots." />
-          <Metric label="Installed" value={installed()} detail="Discovered plugins with a durable installed lifecycle record." />
-          <Metric label="Activated" value={activated()} detail="Installed plugins admitted for activation by the current Core state." />
-          <Metric label="Runtime loaded" value={runtimeLoaded()} detail="Activated plugin runtimes loaded into this Core process." />
-          <Metric label="Settings schemas" value={schemaCount()} detail="Activated plugins that publish a user-configurable settings schema." />
-          <Metric label="Contract profiles" value={profileCount()} detail="Capability contract profiles declared by the current plugin catalog; these are not user run profiles." />
-        </div>
-
-        <section class="system-chart" aria-labelledby="plugin-lifecycle-chart-title">
-          <header>
-            <div>
-              <p class="system-chart__eyebrow">Current snapshot</p>
-              <h3 id="plugin-lifecycle-chart-title">Plugin lifecycle</h3>
-            </div>
-            <span>{runtimePercent(runtimeLoaded(), discovered())}% running</span>
-          </header>
-          <div class="system-funnel" role="img" aria-label="Current plugin lifecycle counts">
-            <For each={lifecycleStages()}>
-              {(stage) => (
-                <UiTooltip
-                  label={`${stage.label}: ${displayValue(stage.value)} in the current Core projection.`}
-                >
-                  {(descriptionId) => (
-                    <div
-                      class="system-funnel__row"
-                      data-tone={stage.tone}
-                      tabIndex={0}
-                      aria-describedby={descriptionId}
-                    >
-                      <span>{stage.label}</span>
-                      <div class="system-funnel__track" aria-hidden="true">
-                        <i style={{ width: `${ratio(stage.value, discovered())}%` }} />
-                      </div>
-                      <strong>{displayValue(stage.value)}</strong>
-                    </div>
-                  )}
-                </UiTooltip>
-              )}
-            </For>
+        <Card title="Plugins" icon="layers" class="system-overview-card">
+          <div class="system-overview-stats system-overview-stats--plugins" aria-label="Plugin totals">
+            <Metric label="Discovered" value={discovered()} detail="Plugins currently found in your configured sources. Previously installed plugins can remain listed even when their source is no longer present." />
+            <Metric label="Installed" value={installed()} detail="Plugins installed in this Branespace workspace, including activated and running plugins." />
+            <Metric label="Activated" value={activated()} detail="Installed plugins activated for use. Some plugins provide definitions without a runtime." />
+            <Metric label="Running" value={runtimeLoaded()} detail="Plugin runtimes loaded in the current Branespace process." />
           </div>
-        </section>
+          <Show when={props.inventory} fallback={<ChartUnavailable loading={props.loading} label="Plugin data" />}>
+            <PieChart label="Known plugins by state" data={pluginStates()} totalLabel="known plugins" />
+          </Show>
+        </Card>
 
-        <section class="system-chart" aria-labelledby="composition-chart-title">
-          <header>
-            <div>
-              <p class="system-chart__eyebrow">Configuration surface</p>
-              <h3 id="composition-chart-title">Published contracts</h3>
-            </div>
-            <span>live catalog</span>
-          </header>
-          <div class="system-composition-chart">
-            <CompositionDatum
-              label="Settings schemas"
-              value={schemaCount()}
-              maximum={Math.max(schemaCount() ?? 0, profileCount() ?? 0, 1)}
-              detail="Schemas exposed by active plugins for provider and plugin configuration."
-            />
-            <CompositionDatum
-              label="Capability profiles"
-              value={profileCount()}
-              maximum={Math.max(schemaCount() ?? 0, profileCount() ?? 0, 1)}
-              detail="Semantic capability profiles declared by plugins, distinct from saved user compositions."
-            />
+        <Card title="Published capabilities" icon="orbit" class="system-overview-card">
+          <div class="system-overview-stats" aria-label="Capability totals">
+            <Metric label="Settings schemas" value={schemaCount()} detail="Settings forms published by activated plugins." />
+            <Metric label="Capability profiles" value={profileCount()} detail="Capability definitions published by plugins. These describe the operations plugins support, rather than your saved run profiles." />
           </div>
-        </section>
+          <Show when={props.profiles} fallback={<ChartUnavailable loading={props.loading} label="Capability data" />}>
+            <PieChart label="Capability profiles by plugin" data={capabilityPublishers()} totalLabel="profiles" />
+          </Show>
+        </Card>
+        <SystemTokenUsageCard operations={props.nativeStats} refreshKey={props.refreshKey} active={props.active} />
       </div>
       <Show when={props.inventoryError}>
         {(message) => <OverviewError message={message()} />}
@@ -136,10 +93,6 @@ export function SystemOverviewPanel(props: SystemOverviewPanelProps) {
           current runtimes; refreshing the browser does not restart them.
         </div>
       </Show>
-      <div class="system-note">
-        Browser state is a disposable projection. Reloading Core state reads
-        lifecycle and settings state back from the current process.
-      </div>
     </>
   );
 }
@@ -150,55 +103,62 @@ function Metric(props: {
   detail: string;
 }) {
   return (
-    <UiTooltip label={props.detail}>
-      {(descriptionId) => (
-        <div
-          class="system-metric"
-          tabIndex={0}
-          aria-describedby={descriptionId}
-        >
+    <Tooltip openDelay={140} closeDelay={80} placement="top" gutter={8} flip slide>
+      <Tooltip.Trigger type="button" class="system-overview-stat"
+        aria-label={`${props.label}: ${displayValue(props.value)}`}>
+        <span class="br-caption">{props.label}</span>
+        <strong>{displayValue(props.value)}</strong>
+      </Tooltip.Trigger>
+      <Tooltip.Portal>
+        <Tooltip.Content class="br-tooltip br-chart-tooltip" data-kb-top-layer="">
+          <span class="br-chart-tooltip__label">{props.label}</span>
           <strong>{displayValue(props.value)}</strong>
-          <span>{props.label}</span>
-          <i aria-hidden="true" />
-        </div>
-      )}
-    </UiTooltip>
+          <span class="br-chart-tooltip__detail">{props.detail}</span>
+        </Tooltip.Content>
+      </Tooltip.Portal>
+    </Tooltip>
   );
 }
 
-function CompositionDatum(props: {
-  label: string;
-  value: number | undefined;
-  maximum: number;
-  detail: string;
-}) {
-  return (
-    <UiTooltip label={props.detail}>
-      {(descriptionId) => (
-        <div
-          class="system-composition-datum"
-          tabIndex={0}
-          aria-describedby={descriptionId}
-        >
-          <div>
-            <span>{props.label}</span>
-            <strong>{displayValue(props.value)}</strong>
-          </div>
-          <svg viewBox="0 0 120 22" role="img" aria-label={`${props.label}: ${displayValue(props.value)}`}>
-            <rect x="1" y="7" width="118" height="8" rx="4" class="system-chart__track" />
-            <rect
-              x="1"
-              y="7"
-              width={Math.max(0, Math.min(118, ((props.value ?? 0) / props.maximum) * 118))}
-              height="8"
-              rx="4"
-              class="system-chart__value"
-            />
-          </svg>
-        </div>
-      )}
-    </UiTooltip>
-  );
+function ChartUnavailable(props: { loading: boolean; label: string }) {
+  return <p class="br-chart-empty" role="status">
+    {props.loading ? `Loading ${props.label.toLowerCase()}…` : `${props.label} is unavailable.`}
+  </p>;
+}
+
+function pluginStateData(inventory: PluginInventory | undefined): PieDatum[] {
+  const states: PieDatum[] = [
+    { id: "running", label: "Running", value: 0, tone: 1 },
+    { id: "activated", label: "Activated without runtime", value: 0, tone: 2 },
+    { id: "installed", label: "Installed, inactive", value: 0, tone: 3 },
+    { id: "not-installed", label: "Not installed", value: 0, tone: 4 },
+    { id: "unknown", label: "Status unavailable", value: 0, tone: 4 },
+  ];
+  // Classify each known plugin once; cumulative lifecycle totals overlap.
+  for (const entry of inventory?.entries ?? []) {
+    const index = entry.runtimeLoaded ? 0 : entry.activated ? 1 :
+      entry.installed === true ? 2 : entry.installed === false ? 3 : 4;
+    states[index]!.value += 1;
+  }
+  return states.filter((state) => state.id !== "unknown" || state.value > 0);
+}
+
+function capabilityPublisherData(
+  catalog: ContractProfileCatalog | undefined,
+  inventory: PluginInventory | undefined,
+): PieDatum[] {
+  const names = new Map(inventory?.entries.map((entry) => [entry.pluginId, entry.name]));
+  const counts = new Map<string, number>();
+  for (const profile of catalog?.profiles ?? []) {
+    counts.set(profile.stewardPluginId, (counts.get(profile.stewardPluginId) ?? 0) + 1);
+  }
+  const publishers = [...counts].map(([id, value]) => ({ id, value, label: names.get(id) ?? id }))
+    .sort((left, right) => right.value - left.value || left.id.localeCompare(right.id));
+  if (publishers.length <= 4) return publishers;
+  return [...publishers.slice(0, 3), {
+    id: "other-plugins", label: "Other plugins",
+    value: publishers.slice(3).reduce((total, publisher) => total + publisher.value, 0),
+  }];
 }
 
 function countInventory(
@@ -208,23 +168,8 @@ function countInventory(
   return inventory?.entries.filter((entry) => entry[field] === true).length;
 }
 
-function displayValue(value: number | undefined): number | string {
-  return value ?? "—";
-}
-
-function ratio(value: number | undefined, maximum: number | undefined): number {
-  if (value === undefined || maximum === undefined || maximum <= 0) return 0;
-  return Math.max(3, Math.min(100, (value / maximum) * 100));
-}
-
-function runtimePercent(
-  runtimeLoaded: number | undefined,
-  discovered: number | undefined,
-): number {
-  if (runtimeLoaded === undefined || discovered === undefined || discovered <= 0) {
-    return 0;
-  }
-  return Math.round((runtimeLoaded / discovered) * 100);
+function displayValue(value: number | undefined): string {
+  return value === undefined ? "—" : formatChartValue(value);
 }
 
 function OverviewError(props: { message: string }) {

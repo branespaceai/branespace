@@ -1,4 +1,5 @@
-import { createSignal } from "solid-js";
+import { DialogWindow } from "@brane-uikit";
+import { createSignal, onCleanup } from "solid-js";
 import { render } from "solid-js/web";
 import {
   describe,
@@ -7,13 +8,14 @@ import {
   vi,
 } from "vitest";
 import { GRANT_PROFILE } from "../../../../test-support/functionToolGrants";
-import type { AgenticRunDefaultsSource } from "../../../contracts/agents/agenticRunDefaults";
+import type { RunRequestControlsSource } from "../../../contracts/agents/runRequestControls";
 import type { FunctionToolGrantOperations } from "../../../contracts/functionTools/functionToolGrants";
 import type { FunctionToolProfileOperations } from "../../../contracts/functionTools/functionTools";
 import type { PluginLifecycleOperations } from "../../../contracts/plugins/pluginLifecycle";
 import type { PluginSettingsOperations } from "../../../contracts/plugins/pluginSettings";
 import type { SystemSectionRequest } from "./SystemSurface";
 import { SystemSurface } from "./SystemSurface";
+import { SystemPluginTabs } from "./SystemTabs";
 import {
   PLUGIN_ID,
   activeDisposers,
@@ -26,7 +28,7 @@ import {
   jsonResponse,
   lifecycleOperations,
   onboardingOperations,
-  profileCategorySelect,
+  profileCategoryTabs,
   readProjection,
   renderSystem,
   selectProfileCategory,
@@ -39,6 +41,183 @@ import {
 
 describe("SystemSurface Core projection boundary", () => {
   setupSystemSurfaceFixtures();
+
+  test("keeps Refresh in the dialog header across closing and reopening", async () => {
+    const [open, setOpen] = createSignal(true);
+    const [headerMount, setHeaderMount] = createSignal<HTMLElement>();
+    const host = document.createElement("div");
+    document.body.append(host);
+    activeDisposers.push(render(() => (
+      <DialogWindow title="Branespace Settings" open={open()} keepContentMounted
+        onClose={() => setOpen(false)} closeLabel="Close system settings"
+        headerActions={<div ref={(element) => {
+          setHeaderMount(element);
+          onCleanup(() => setHeaderMount(undefined));
+        }} />}>
+        <SystemSurface embedded headerActionsMount={headerMount()}
+          pluginLifecycle={undefined} pluginSettings={undefined} />
+      </DialogWindow>
+    ), host));
+
+    await waitFor(() => !buttonByLabel(document.body, "Refresh system settings").disabled);
+    const surface = document.body.querySelector(".system-surface");
+    for (let opening = 0; opening < 2; opening += 1) {
+      const header = document.body.querySelector<HTMLElement>(".br-dialog-window__header")!;
+      const refresh = buttonByLabel(header, "Refresh system settings");
+      const close = buttonByLabel(header, "Close system settings");
+      expect([...header.querySelectorAll("button")]).toEqual([refresh, close]);
+      expect(describedTooltip(refresh)?.textContent).toBe("Refresh settings and plugin status from Branespace");
+      expect(surface?.querySelector('[aria-label="Refresh system settings"]')).toBeNull();
+      expect(document.body.querySelectorAll('[aria-label="Refresh system settings"]')).toHaveLength(1);
+      for (const tab of surface!.querySelectorAll<HTMLElement>(".system-tabs [role=tab]")) {
+        const panel = document.getElementById(tab.getAttribute("aria-controls")!);
+        expect(panel?.getAttribute("aria-labelledby")).toBe(tab.id);
+      }
+      const readsBeforeRefresh = fetchMock.mock.calls.length;
+      refresh.click();
+      expect(refresh.disabled).toBe(true);
+      await waitFor(() => !refresh.disabled && fetchMock.mock.calls.length > readsBeforeRefresh);
+      close.click();
+      expect(document.body.querySelector(".br-dialog-window__header")).toBeNull();
+      expect(document.body.querySelector(".system-surface")).toBe(surface);
+      setOpen(true);
+      await waitFor(() => document.body.querySelector(".br-dialog-window__header") !== null);
+    }
+  });
+
+  test("uses keyboard tab navigation without a duplicate plugin settings tab", async () => {
+    const { host } = renderSystem(undefined);
+    await waitFor(() => document.body.textContent?.includes("Example plugin"));
+    const overview = buttonByLabel(host, "Overview");
+    const health = buttonByLabel(host, "Health");
+    const profiles = buttonByLabel(host, "Profiles");
+    const press = (tab: HTMLElement, key: string) => tab.dispatchEvent(
+      new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }),
+    );
+
+    overview.focus();
+    press(overview, "ArrowRight");
+    await waitFor(() => document.activeElement === health);
+    expect(health.getAttribute("aria-selected")).toBe("true");
+    expect(health.getAttribute("aria-controls")).toBe("system-panel-health");
+    expect(document.getElementById("system-panel-health")?.getAttribute("aria-labelledby")).toBe(health.id);
+    expect(document.getElementById("system-panel-overview")?.hidden).toBe(true);
+    expect(document.getElementById("system-panel-health")?.hidden).toBe(false);
+    expect(host.querySelectorAll('.system-tabs [tabindex="0"]')).toHaveLength(1);
+
+    press(health, "End");
+    await waitFor(() => document.activeElement === profiles);
+    expect(document.getElementById("system-panel-profiles")?.hidden).toBe(false);
+    press(profiles, "Home");
+    await waitFor(() => document.activeElement === overview);
+    expect(document.getElementById("system-panel-profiles")?.hidden).toBe(true);
+    expect(document.getElementById("system-tab-settings")).toBeNull();
+    expect(document.getElementById("system-panel-settings")).toBeNull();
+  });
+
+  test("separates plugins and skills, preserves drafts, and reveals requested plugin details", async () => {
+    const host = document.createElement("div");
+    document.body.append(host);
+    const [request, setRequest] = createSignal<number>();
+    activeDisposers.push(render(() => <SystemPluginTabs skillsAvailable detailsRequestId={request()}
+      skills={<textarea aria-label="Skill draft" />}><input aria-label="Plugin search" /></SystemPluginTabs>, host));
+    const plugins = buttonByLabel(host, "Plugins");
+    const skills = buttonByLabel(host, "Skills");
+    const pluginPanel = host.querySelector("input")!.closest<HTMLElement>('[role="tabpanel"]')!;
+    const skillPanel = host.querySelector("textarea")!.closest<HTMLElement>('[role="tabpanel"]')!;
+    expect(pluginPanel.hidden).toBe(false);
+    expect(skillPanel.hidden).toBe(true);
+    const search = host.querySelector("input")!;
+    search.value = "Ollama";
+    plugins.focus();
+    plugins.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true, cancelable: true }));
+    await waitFor(() => skills.getAttribute("aria-selected") === "true");
+    expect(pluginPanel.hidden).toBe(true);
+    expect(skillPanel.hidden).toBe(false);
+    const draft = host.querySelector("textarea")!;
+    draft.value = "Unsaved skill instructions";
+    setRequest(1);
+    expect(plugins.getAttribute("aria-selected")).toBe("true");
+    expect(pluginPanel.hidden).toBe(false);
+    expect(host.querySelector("input")).toBe(search);
+    expect(search.value).toBe("Ollama");
+    skills.click();
+    expect(host.querySelector("textarea")).toBe(draft);
+    expect(draft.value).toBe("Unsaved skill instructions");
+  });
+
+  test("refreshes Health from the dialog header and routes its warning actions", async () => {
+    let failed = true;
+    fetchMock.mockImplementation(async (input) => jsonResponse(String(input) === "/api/v1/status"
+      ? { healthy: !failed, checks: [{ name: "activation preflight", state: failed ? "fail" : "pass", detail: "private" }] }
+      : readProjection(String(input))));
+    const onOpenOperationalStatus = vi.fn();
+    const host = document.createElement("div");
+    document.body.append(host);
+    activeDisposers.push(render(() => <SystemSurface pluginLifecycle={undefined} pluginSettings={undefined}
+      operationalIssueCount={2} onOpenOperationalStatus={onOpenOperationalStatus} />, host));
+    await waitFor(() => !buttonByLabel(host, "Refresh system settings").disabled);
+    clickButton(host, "Health");
+    await waitFor(() => host.textContent?.includes("1 check failed."));
+    clickButton(host, "Operational status (2 issues)");
+    expect(onOpenOperationalStatus).toHaveBeenCalledOnce();
+    clickButton(host, "Open Plugins Manager");
+    const pluginsTab = host.querySelector<HTMLElement>("#system-tab-plugins");
+    expect(pluginsTab?.getAttribute("aria-selected")).toBe("true");
+    expect(document.activeElement).toBe(pluginsTab);
+    clickButton(host, "Health");
+    await waitFor(() => host.textContent?.includes("1 check failed."));
+    failed = false;
+    buttonByLabel(host, "Refresh system settings").click();
+    await waitFor(() => host.querySelector(".system-health__summary")?.textContent?.includes("Healthy"));
+    expect(host.querySelector(".system-health__notice")).toBeNull();
+    expect(fetchMock.mock.calls.filter(([input]) => String(input) === "/api/v1/status")).toHaveLength(3);
+  });
+
+  test("opens the identified plugin repeatedly and refreshes its diagnostics with node health", async () => {
+    let failed = true;
+    fetchMock.mockImplementation(async (input) => {
+      const path = String(input);
+      if (path === "/api/v1/status") return jsonResponse({ healthy: !failed,
+        checks: [{ name: "activation preflight", state: failed ? "fail" : "pass", detail: "private" }] });
+      const projection = readProjection(path, { restartPending: true }) as Record<string, unknown>;
+      if (path === "/api/v1/plugins/preflight" && failed) {
+        projection.eligible_count = 0;
+        projection.blocked_count = 1;
+        const entry = (projection.entries as Record<string, unknown>[])[0]!;
+        entry.preflight_state = "blocked";
+        entry.blockers = [{ code: "required_capability_unavailable", detail: "Missing example dependency" }];
+      }
+      return jsonResponse(projection);
+    });
+    const [sectionRequest, setSectionRequest] = createSignal<SystemSectionRequest>({ id: 1, section: "health" });
+    const host = document.createElement("div");
+    document.body.append(host);
+    activeDisposers.push(render(() => <SystemSurface sectionRequest={sectionRequest()}
+      pluginLifecycle={undefined} pluginSettings={undefined} />, host));
+    await waitFor(() => host.querySelector(".system-health__plugins")?.textContent?.includes("Example plugin"));
+    for (let visit = 0; visit < 2; visit += 1) {
+      clickButton(host, "Open Example plugin in Plugins Manager");
+      await waitFor(() => document.querySelector(".plugin-detail-dialog") !== null);
+      const dialog = document.querySelector<HTMLElement>(".plugin-detail-dialog")!;
+      expect(document.getElementById(dialog.getAttribute("aria-labelledby")!)?.textContent).toBe("Example plugin");
+      expect(dialog.textContent).toContain(PLUGIN_ID);
+      expect(dialog.textContent).toContain("Missing example dependency");
+      clickButton(document.body, "Close plugin details");
+      await waitFor(() => document.querySelector(".plugin-detail-dialog") === null);
+      setSectionRequest({ id: visit + 2, section: "health" });
+      await waitFor(() => host.querySelector(".system-health__plugins") !== null
+        && !buttonByLabel(host, "Refresh node health").disabled);
+    }
+    const previousPreflights = fetchMock.mock.calls.filter(([input]) => String(input) === "/api/v1/plugins/preflight").length;
+    failed = false;
+    clickButton(host, "Refresh node health");
+    await waitFor(() => host.querySelector(".system-health__summary")?.textContent?.includes("Healthy")
+      && !buttonByLabel(host, "Refresh node health").disabled);
+    expect(host.querySelector(".system-health__plugins")).toBeNull();
+    expect(fetchMock.mock.calls.filter(([input]) => String(input) === "/api/v1/plugins/preflight"))
+      .toHaveLength(previousPreflights + 1);
+  });
 
   test("routes a composer request through Profiles to exact Details without checking permissions", async () => {
     const profiles = {
@@ -55,32 +234,32 @@ describe("SystemSurface Core projection boundary", () => {
     } satisfies FunctionToolGrantOperations;
     const [request, setRequest] = createSignal<SystemSectionRequest>();
     const onClose = vi.fn(() => setRequest(undefined));
-    const savedDefaults = { revision: 1, defaults: {
+    const savedDefaults = { revision: 1, policyRevision: 1, selectionRevision: 1, controls: {
       computerAllowance: 3, delegationLifetimeSeconds: 420, responseOperators: null,
     } };
-    const runDefaults = {
+    const runControls = {
       getSnapshot: () => savedDefaults,
       refresh: vi.fn().mockResolvedValue(savedDefaults),
       subscribe: () => ({ dispose() {} }),
-    } satisfies AgenticRunDefaultsSource;
+    } satisfies RunRequestControlsSource;
     const host = document.createElement("div");
     document.body.append(host);
     activeDisposers.push(render(() => <SystemSurface pluginLifecycle={undefined}
       pluginSettings={undefined} functionToolProfiles={profiles} functionToolGrants={grants}
-      agenticRunDefaults={runDefaults}
+      runControls={runControls}
       sectionRequest={request()} onClose={onClose} />, host));
     setRequest({ id: 1, section: "profiles", profileDetails: {
       presetId: GRANT_PROFILE.presetId, expectedRevision: GRANT_PROFILE.revision,
       computerAllowance: 3, delegationLifetimeSeconds: 420,
     } });
     await waitFor(() => document.body.querySelector(".profile-details") !== null);
-    expect(host.querySelector("#system-tab-profiles")?.getAttribute("aria-selected")).toBe("true");
-    expect(document.body.textContent).toContain("Saved Run limits: 3 computer actions · 7 minutes.");
+    expect(document.body.querySelector("#system-tab-profiles")?.getAttribute("aria-selected")).toBe("true");
+    expect(document.body.textContent).toContain("Computer authority limits: 3 computer actions · delegation expires after 7 minutes.");
     expect(profiles.inspectFunctionToolProfile).toHaveBeenCalledExactlyOnceWith({
       presetId: GRANT_PROFILE.presetId, signal: expect.any(AbortSignal),
     });
     for (const operation of Object.values(grants)) expect(operation).not.toHaveBeenCalled();
-    expect(runDefaults.refresh).not.toHaveBeenCalled();
+    expect(runControls.refresh).not.toHaveBeenCalled();
     clickButton(document.body, "Back to conversation");
     expect(onClose).toHaveBeenCalledOnce();
     expect(document.body.querySelector(".profile-details")).toBeNull();
@@ -89,8 +268,8 @@ describe("SystemSurface Core projection boundary", () => {
   test("renders backend lifecycle phases separately and profiles as inspection only", async () => {
     const { host } = renderSystem(undefined);
 
-    await waitFor(() => host.textContent?.includes("Example plugin"));
-    const header = host.querySelector<HTMLElement>(".system-surface__hero");
+    await waitFor(() => document.body.textContent?.includes("Example plugin"));
+    const header = document.body.querySelector<HTMLElement>(".system-surface__hero");
     expect(
       header?.querySelector("#system-surface-title")?.textContent,
     ).toBe("Branespace Settings");
@@ -100,7 +279,7 @@ describe("SystemSurface Core projection boundary", () => {
     );
     expect(
       Array.from(
-        host.querySelectorAll<HTMLElement>(
+        document.body.querySelectorAll<HTMLElement>(
           '.system-tabs [role="tab"]',
         ),
         (tab) => tab.textContent,
@@ -115,62 +294,49 @@ describe("SystemSurface Core projection boundary", () => {
       "Data Authority",
       "Permissions",
       "Profiles",
-      "Settings",
     ]);
     expect(
-      host.querySelector("#system-panel-overview .system-health"),
+      document.body.querySelector("#system-panel-overview .system-health"),
     ).toBeNull();
-    expect(host.querySelectorAll(".system-chart")).toHaveLength(2);
-    expect(host.textContent).toContain("Plugin lifecycle");
-    expect(host.textContent).toContain("Published contracts");
-    const overviewTooltipTriggers = host.querySelectorAll<HTMLElement>(
-      ".system-metric, .system-funnel__row, .system-composition-datum",
+    expect(document.body.querySelectorAll(".system-overview-card.br-card")).toHaveLength(3);
+    expect(document.body.querySelector(".system-token-usage")?.textContent).toContain("Token usage");
+    expect(document.body.querySelectorAll(".system-overview-card .br-pie")).toHaveLength(2);
+    expect(document.body.textContent).toContain("Published capabilities");
+    expect(document.body.textContent).not.toContain("Browser state is a disposable projection");
+    const overviewTooltipTriggers = document.body.querySelectorAll<HTMLElement>(
+      ".system-overview-stat",
     );
-    expect(overviewTooltipTriggers).toHaveLength(12);
-    for (const trigger of overviewTooltipTriggers) {
-      const descriptionId = trigger.getAttribute("aria-describedby");
-      const tooltip = descriptionId
-        ? document.getElementById(descriptionId)
-        : null;
-      expect(tooltip?.getAttribute("role")).toBe("tooltip");
-      expect(host.contains(tooltip)).toBe(false);
-      expect(tooltip?.closest(".system-surface, .system-panel, .system-chart"))
-        .toBeNull();
-    }
-
+    expect(overviewTooltipTriggers).toHaveLength(6);
     overviewTooltipTriggers[0]?.focus();
-    await new Promise((resolve) => window.setTimeout(resolve, 0));
+    await waitFor(() => overviewTooltipTriggers[0]?.hasAttribute("aria-describedby"));
     const visibleTooltipId = overviewTooltipTriggers[0]?.getAttribute(
       "aria-describedby",
     );
-    expect(document.getElementById(visibleTooltipId ?? "")?.getAttribute(
-      "aria-hidden",
-    )).toBe("false");
+    const tooltip = document.getElementById(visibleTooltipId ?? "");
+    expect(tooltip?.getAttribute("role")).toBe("tooltip");
+    expect(tooltip?.closest(".system-surface, .system-panel, .br-card")).toBeNull();
+    expect(tooltip?.textContent).toContain("Plugins currently found in your configured sources");
     document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
-    expect(document.getElementById(visibleTooltipId ?? "")?.getAttribute(
-      "aria-hidden",
-    )).toBe("true");
+    await waitFor(() => document.getElementById(visibleTooltipId ?? "") === null);
 
     clickButton(host, "Health");
-    const healthPanel = host.querySelector<HTMLElement>("#system-panel-health");
+    const healthPanel = document.body.querySelector<HTMLElement>("#system-panel-health");
     expect(healthPanel?.hidden).toBe(false);
-    expect(
-      Array.from(
-        healthPanel?.querySelectorAll(".system-health__table thead th") ?? [],
-        (heading) => heading.textContent,
-      ),
-    ).toEqual(["Check", "Status"]);
-    expect(healthPanel?.querySelector("tbody th")?.textContent).toBe("database");
+    await waitFor(() => healthPanel?.querySelector("tbody th") !== null);
+    expect(healthPanel?.querySelector(".ui-key-value-table")).not.toBeNull();
+    expect(healthPanel?.querySelector("thead")).toBeNull();
+    expect(healthPanel?.textContent).not.toContain("Live Core projection");
+    expect(healthPanel?.querySelector("tbody th")?.textContent).toBe("Database");
     expect(healthPanel?.querySelector("tbody td")?.textContent).toBe("Pass");
     clickButton(host, "Plugins");
 
-    const card = host.querySelector<HTMLElement>(".plugin-card");
+    const card = document.body.querySelector<HTMLElement>(".plugin-card");
     expect(card?.textContent).toContain("Example plugin");
     expect(card?.textContent).toContain(
       "Available from a configured plugin source; not installed.",
     );
     expect(card?.querySelector(".plugin-phases")).toBeNull();
-    const lifecycleHelp = buttonByLabel(host, "About plugin lifecycle");
+    const lifecycleHelp = buttonByLabel(document.body, "About plugin lifecycle");
     lifecycleHelp.focus();
     await waitFor(() =>
       describedTooltip(lifecycleHelp)?.textContent?.includes(
@@ -183,7 +349,9 @@ describe("SystemSurface Core projection boundary", () => {
     expect(describedTooltip(lifecycleHelp)?.textContent).toContain(
       "source development runs may ask you to restart the development server",
     );
-    buttonByLabel(host, "Actions and details for Example plugin").click();
+    buttonByLabel(document.body, "Actions and details for Example plugin").dispatchEvent(
+      new PointerEvent("pointerdown", { button: 0, pointerType: "mouse", bubbles: true }),
+    );
     await Promise.resolve();
     const pluginMenu = document.querySelector<HTMLElement>(
       '.plugin-card-menu__panel[role="menu"]',
@@ -192,11 +360,14 @@ describe("SystemSurface Core projection boundary", () => {
     expect(card?.contains(pluginMenu)).toBe(false);
     expect(pluginMenu?.textContent).toContain("Open details");
     expect(pluginMenu?.textContent).not.toContain("SourceYes");
-    const install = buttonByLabel(pluginMenu!, "Install");
-    expect(install.disabled).toBe(true);
-    clickButton(pluginMenu!, "Open details");
+    const install = pluginMenu!.querySelector<HTMLElement>('[role="menuitem"][aria-disabled="true"]')!;
+    expect(install.textContent).toBe("Install");
+    expect(install.getAttribute("aria-disabled")).toBe("true");
+    const openDetails = [...pluginMenu!.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(item => item.textContent === "Open details")!;
+    openDetails.focus();
+    openDetails.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
     await Promise.resolve();
-    const details = host.querySelector<HTMLDialogElement>(
+    const details = document.body.querySelector<HTMLDivElement>(
       ".plugin-detail-dialog",
     );
     expect(details?.textContent).toContain("SourceYes");
@@ -206,21 +377,22 @@ describe("SystemSurface Core projection boundary", () => {
     expect(details?.textContent).toContain("RuntimeNot loaded");
     buttonByLabel(details!, "Close plugin details").click();
     await Promise.resolve();
-    expect(host.textContent).toContain("Command authority is unavailable");
+    expect(document.body.textContent).toContain("Command authority is unavailable");
 
     clickButton(host, "Profiles");
-    const category = profileCategorySelect(host);
-    expect(category.value).toBe("run");
-    expect(Array.from(category.options, (option) => option.textContent)).toEqual([
-      "Run profiles · 0",
-      "Embedding profiles · 0",
-      "Memory collections · 0",
-      "Capability contracts · 1",
+    const category = profileCategoryTabs(host);
+    expect(category.querySelector('[aria-selected="true"]')?.textContent).toBe("Run profiles");
+    expect(Array.from(category.querySelectorAll('[role="tab"]'), option => option.textContent)).toEqual([
+      "Run profiles",
+      "Embedding profiles",
+      "Memory collections",
+      "Capability contracts",
     ]);
     selectProfileCategory(host, "contracts");
-    clickButton(host, "Details");
-    expect(host.textContent).toContain("model-only.v1");
-    expect(host.textContent).toContain("Capability contracts");
+    clickButton(host, "Expand Agent Run contracts");
+    clickButton(host, "View details for agent.run.model-only.v1");
+    expect(document.body.textContent).toContain("model-only.v1");
+    expect(document.body.textContent).toContain("Capability contracts");
 
     expect(fetchMock.mock.calls.map(([input]) => String(input))).toEqual([
       "/api/v1/plugins",
@@ -228,8 +400,8 @@ describe("SystemSurface Core projection boundary", () => {
       "/api/v1/plugins/runtime",
       "/api/v1/activated-plugin-contracts",
       "/api/v1/plugin-contracts",
-      "/api/v1/status",
       "/api/v1/plugins/runtime",
+      "/api/v1/status",
     ]);
     for (const [, init] of fetchMock.mock.calls) {
       expect(init).toMatchObject({ cache: "no-store", credentials: "omit" });
@@ -239,17 +411,17 @@ describe("SystemSurface Core projection boundary", () => {
   test("keeps profile management compact and exposes persistent guidance through accessible help", async () => {
     const { host } = renderSystem(undefined);
 
-    await waitFor(() => host.textContent?.includes("Example plugin"));
+    await waitFor(() => document.body.textContent?.includes("Example plugin"));
     clickButton(host, "Profiles");
 
-    expect(host.querySelector(".profiles-agenda__heading")).toBeNull();
-    expect(host.querySelector(".profile-inventory__header")).toBeNull();
-    expect(host.querySelector(".profile-boundary-note")).toBeNull();
-    expect(host.querySelector(".profile-panel-toolbar h4")).toBeNull();
+    expect(document.body.querySelector(".profiles-agenda__heading")).toBeNull();
+    expect(document.body.querySelector(".profile-inventory__header")).toBeNull();
+    expect(document.body.querySelector(".profile-boundary-note")).toBeNull();
+    expect(document.body.querySelector(".profile-panel-toolbar h4")).toBeNull();
 
-    const createProfile = buttonByLabel(host, "Create profile");
-    const agendaToolbar = host.querySelector(".profile-agenda-toolbar");
-    const runPanel = host.querySelector('[aria-label="Run profiles"]');
+    const createProfile = buttonByLabel(document.body, "Create profile");
+    const agendaToolbar = document.body.querySelector(".profile-agenda-toolbar");
+    const runPanel = document.body.querySelector('[aria-label="Run profiles"]');
     expect(runPanel?.classList.contains("profile-agenda-panel")).toBe(false);
     expect(agendaToolbar?.contains(createProfile)).toBe(true);
     expect(runPanel?.contains(createProfile)).toBe(false);
@@ -261,27 +433,27 @@ describe("SystemSurface Core projection boundary", () => {
     createProfile.dispatchEvent(new FocusEvent("focusin", { bubbles: true }));
     await waitFor(() => createTooltip?.textContent?.includes("Basic Inference or Agent"));
     expect(
-      host.querySelector('button[aria-label="About run profiles"]'),
+      document.body.querySelector('button[aria-label="About run profiles"]'),
     ).toBeNull();
     expect(createTooltip?.textContent).toContain(
       "Add MCP connections and tools to any Agent profile",
     );
 
     selectProfileCategory(host, "embedding");
-    const embeddingPanel = host.querySelector(
+    const embeddingPanel = document.body.querySelector(
       '[aria-label="Embedding target presets"]',
     );
     expect(embeddingPanel?.querySelector(".system-chart__eyebrow")).toBeNull();
     expect(embeddingPanel?.querySelector(".profile-inventory__header")).toBeNull();
     expect(embeddingPanel?.querySelector(".profile-boundary-note")).toBeNull();
-    const createEmbedding = buttonByLabel(host, "Create embedding target");
+    const createEmbedding = buttonByLabel(document.body, "Create embedding target");
     expect(agendaToolbar?.contains(createEmbedding)).toBe(true);
     expect(embeddingPanel?.contains(createEmbedding)).toBe(false);
     expect(
       embeddingPanel?.querySelector(".profile-panel-toolbar"),
     ).toBeNull();
 
-    const help = host.querySelector<HTMLButtonElement>(
+    const help = document.body.querySelector<HTMLButtonElement>(
       'button[aria-label="About embedding profiles"]',
     );
     const descriptionId = help?.getAttribute("aria-describedby");
@@ -300,10 +472,10 @@ describe("SystemSurface Core projection boundary", () => {
     expect(tooltip?.textContent).toContain("never mutates existing corpora");
 
     selectProfileCategory(host, "contracts");
-    const contractsPanel = host.querySelector(
+    const contractsPanel = document.body.querySelector(
       '[aria-label="Capability contract profiles"]',
     );
-    const contractsHelp = host.querySelector<HTMLButtonElement>(
+    const contractsHelp = document.body.querySelector<HTMLButtonElement>(
       'button[aria-label="About capability contract profiles"]',
     );
     expect(contractsHelp).not.toBeNull();
@@ -312,115 +484,34 @@ describe("SystemSurface Core projection boundary", () => {
     expect(
       contractsPanel?.querySelector(".profile-panel-toolbar"),
     ).toBeNull();
-    expect(host.textContent).not.toContain("Create embedding target");
-  });
-
-  test("keeps plugin settings compact while preserving revision and safety guidance", async () => {
-    const { host } = renderSystem(undefined);
-
-    await waitFor(() => host.textContent?.includes("Example plugin"));
-    clickButton(host, "Settings");
-
-    const panel = host.querySelector<HTMLElement>("#system-panel-settings");
-    const toolbar = panel?.querySelector<HTMLElement>(
-      '.plugin-settings-toolbar[aria-label="Plugin settings controls"]',
-    );
-    const navigation = panel?.querySelector<HTMLElement>(
-      'nav[aria-label="Plugins with settings"]',
-    );
-    expect(panel).not.toBeNull();
-    expect(panel?.querySelector(".system-section-heading")).toBeNull();
-    expect(panel?.querySelector(".system-note")).toBeNull();
-    expect(toolbar).not.toBeNull();
-    expect(navigation).not.toBeNull();
-    expect(navigation?.textContent).not.toContain(PLUGIN_ID);
-
-    const help = panel?.querySelector<HTMLButtonElement>(
-      'button[aria-label="About plugin settings"]',
-    );
-    const helpTooltip = describedTooltip(help);
-    help?.focus();
-    await waitFor(() => helpTooltip?.textContent?.includes("Secrets are references"));
-    expect(helpTooltip?.textContent).toContain("Secrets are references");
-    expect(helpTooltip?.textContent).toContain("never paste raw credentials");
-    expect(helpTooltip?.textContent).toContain("never retried automatically");
-    expect(
-      panel?.querySelector('button[aria-label="Refresh plugin settings"]'),
-    ).not.toBeNull();
-
-    const plugin = navigation?.querySelector<HTMLButtonElement>(
-      'button[aria-current="true"]',
-    );
-    expect(plugin?.getAttribute("aria-label")).toBe("Example plugin settings");
-    expect(plugin?.hasAttribute("aria-describedby")).toBe(false);
-    expect(describedTooltip(plugin)).toBeNull();
-    expect(
-      panel?.querySelector(".settings-document__plugin-id")?.textContent,
-    ).toBe(PLUGIN_ID);
-
-    const editor = panel?.querySelector<HTMLTextAreaElement>(
-      'textarea[aria-label="Complete settings document for Example plugin"]',
-    );
-    expect(editor).not.toBeNull();
-    expect(panel?.textContent).not.toContain("Complete settings document");
-    expect(panel?.querySelector(".system-chart__eyebrow")).toBeNull();
-
-    const fields = panel?.querySelector<HTMLButtonElement>(
-      'button[aria-label="Accepted settings fields"]',
-    );
-    expect(fields?.textContent).toContain("1 field");
-    fields?.focus();
-    await waitFor(() => describedTooltip(fields)?.textContent?.includes("mode"));
-    expect(describedTooltip(fields)?.textContent).toContain("mode");
-
-    const revision = panel?.querySelector<HTMLElement>(".settings-revision");
-    expect(revision?.getAttribute("aria-label")).toBe(
-      "Core revision new document",
-    );
-    revision?.focus();
-    await waitFor(() =>
-      describedTooltip(revision)?.textContent?.includes("compare-and-swap"),
-    );
-    expect(describedTooltip(revision)?.textContent).toContain(
-      "compare-and-swap",
-    );
-
-    const save = buttonByLabel(panel!, "Save current revision");
-    save.dispatchEvent(new FocusEvent("focusin", { bubbles: true }));
-    await waitFor(() =>
-      describedTooltip(save)?.textContent?.includes("never retried automatically"),
-    );
-    expect(describedTooltip(save)?.textContent).toContain(
-      "never retried automatically",
-    );
-    expect(panel?.querySelector(".settings-document__actions")).toBeNull();
+    expect(document.body.textContent).not.toContain("Create embedding target");
   });
 
   test("distinguishes a Core state reload from a required process restart", async () => {
     fetchMock.mockImplementation(async (input) =>
       jsonResponse(readProjection(String(input), { restartPending: true })),
     );
-    const { host } = renderSystem(undefined);
+    const { host: _host } = renderSystem(undefined);
 
-    await waitFor(() => host.textContent?.includes("Branespace restart required"));
+    await waitFor(() => document.body.textContent?.includes("Branespace restart required"));
 
     expect(
-      host.querySelector<HTMLButtonElement>(
+      document.body.querySelector<HTMLButtonElement>(
         'button[aria-label="Refresh system settings"]',
       )?.disabled,
     ).toBe(false);
-    expect(host.textContent).toContain("restart branespace serve when running from source");
-    expect(host.textContent).toContain(
+    expect(document.body.textContent).toContain("restart branespace serve when running from source");
+    expect(document.body.textContent).toContain(
       "refreshing the browser does not restart them",
     );
   });
 
-  test("keeps refreshed system projections visibly busy without showing false-empty settings", async () => {
+  test("keeps refreshed system projections visibly busy", async () => {
     const { host } = renderSystem(undefined);
 
-    await waitFor(() => host.textContent?.includes("Example plugin"));
+    await waitFor(() => document.body.textContent?.includes("Example plugin"));
     await waitFor(
-      () => !buttonByLabel(host, "Refresh system settings").disabled,
+      () => !buttonByLabel(document.body, "Refresh system settings").disabled,
     );
     let releaseRefresh: (() => void) | undefined;
     const refreshGate = new Promise<void>((resolve) => {
@@ -434,40 +525,22 @@ describe("SystemSurface Core projection boundary", () => {
     clickButton(host, "Refresh system settings");
 
     await waitFor(() => fetchMock.mock.calls.length >= 10);
-    const overview = host.querySelector<HTMLElement>(
+    const overview = document.body.querySelector<HTMLElement>(
       '#system-panel-overview:not([hidden])',
     );
     const overviewStatus = overview?.querySelector<HTMLElement>(
       '.ui-loading-indicator[role="status"]',
     );
     expect(overviewStatus?.textContent).toBe(
-      "Refreshing Core system projections…",
+      "Refreshing overview…",
     );
     expect(
-      overviewStatus?.classList.contains("ui-loading-indicator--linear"),
+      overviewStatus?.classList.contains("ui-loading-indicator--circular"),
     ).toBe(true);
 
-    clickButton(host, "Settings");
-    const settings = host.querySelector<HTMLElement>(
-      '#system-panel-settings:not([hidden])',
-    );
-    const settingsStatus = settings?.querySelector<HTMLElement>(
-      '.ui-loading-indicator[role="status"]',
-    );
-    expect(settingsStatus?.textContent).toBe(
-      "Refreshing activated settings schemas from Core…",
-    );
-    expect(settings?.textContent).not.toContain(
-      "No activated plugin currently declares a settings schema.",
-    );
-
+    expect(document.getElementById("system-panel-settings")).toBeNull();
     releaseRefresh?.();
-    await waitFor(
-      () =>
-        !settings?.textContent?.includes(
-          "Refreshing activated settings schemas from Core…",
-        ),
-    );
+    await waitFor(() => !buttonByLabel(document.body, "Refresh system settings").disabled);
   });
 
   test("keeps provider-catalog failures visible in profile workflows", async () => {
@@ -481,32 +554,33 @@ describe("SystemSurface Core projection boundary", () => {
     const { host } = renderSystem(undefined, undefined, operations);
 
     clickButton(host, "Profiles");
-    await waitFor(() => !buttonByLabel(host, "Refresh profiles").disabled);
+    await waitFor(() => !buttonByLabel(document.body, "Refresh profiles").disabled);
     fetchMock.mockImplementation(async (input) => {
       if (String(input) === "/api/v1/plugins/runtime") {
         throw new Error(providerMessage);
       }
       return jsonResponse(readProjection(String(input)));
     });
-    buttonByLabel(host, "Refresh profiles").click();
-    await waitFor(() => host.textContent?.includes(providerMessage));
+    buttonByLabel(document.body, "Refresh profiles").click();
+    await waitFor(() => document.body.textContent?.includes(providerMessage));
 
     clickButton(host, "Create profile");
     const runEditor = await waitForElement<HTMLElement>(host, '[role="dialog"]');
     const runAlert = await waitForElement<HTMLElement>(runEditor, '[role="alert"]');
     expect(runAlert.textContent).toBe(providerMessage);
     expect(
-      Array.from(host.querySelectorAll('[role="alert"]')).filter(
+      Array.from(document.body.querySelectorAll('[role="alert"]')).filter(
         (candidate) => candidate.textContent === providerMessage,
       ),
     ).toEqual([runAlert]);
     clickButton(runEditor, "Cancel");
+    clickButton(document.body, "Close setup");
 
     selectProfileCategory(host, "embedding");
-    const embeddingCreate = buttonByLabel(host, "Create embedding target");
+    const embeddingCreate = buttonByLabel(document.body, "Create embedding target");
     expect(embeddingCreate.disabled).toBe(true);
     const embeddingAlert = Array.from(
-      host.querySelectorAll<HTMLElement>('[role="alert"]'),
+      document.body.querySelectorAll<HTMLElement>('[role="alert"]'),
     ).find((candidate) => candidate.textContent === providerMessage);
     expect(embeddingAlert).not.toBeUndefined();
     expect(embeddingAlert?.textContent).toBe(providerMessage);
@@ -537,14 +611,14 @@ describe("SystemSurface Core projection boundary", () => {
     setRequest({ id: 1, section: "plugins" });
     await waitFor(
       () =>
-        host
+        document.body
           .querySelector("#system-tab-plugins")
           ?.getAttribute("aria-selected") === "true",
     );
     setRequest({ id: 2, section: "profiles" });
     await waitFor(
       () =>
-        host
+        document.body
           .querySelector("#system-tab-profiles")
           ?.getAttribute("aria-selected") === "true",
     );
@@ -565,34 +639,33 @@ describe("SystemSurface Core projection boundary", () => {
     );
 
     clickButton(host, "Data Authority");
-    await waitFor(() => host.textContent?.includes("Manage location"));
+    await waitFor(() => document.body.querySelector('[aria-label="Manage location"]') !== null);
     await waitFor(
       () =>
-        host.querySelector(".domain-authority-inventory__module")
+        document.body.querySelector(".domain-authority-inventory__module")
           ?.textContent === "Example plugin",
     );
     expect(
-      host.querySelector(".domain-authority-inventory__module")?.textContent,
+      document.body.querySelector(".domain-authority-inventory__module")?.textContent,
     ).toBe("Example plugin");
-    expect(
-      host.querySelector(".domain-authority-inventory__secondary")?.textContent,
-    ).toContain(PLUGIN_ID);
+    expect(document.body.querySelector(".domain-authority-inventory__table")?.textContent).not.toContain(PLUGIN_ID);
     clickButton(host, "Manage location");
     expect(
-      host.querySelector(".system-agenda-dialog__header h4")?.textContent,
+      document.body.querySelector(".br-dialog-window__title")?.textContent,
     ).toBe("Example plugin data location");
-    await waitFor(() => host.textContent?.includes("Open connections"));
+    document.body.querySelector<HTMLButtonElement>('[data-kind="external_provider"] .br-accordion__trigger')!.click();
+    await waitFor(() => document.body.textContent?.includes("Open connections"));
     clickButton(host, "Open connections");
 
     expect(
-      host
+      document.body
         .querySelector("#system-tab-connections")
         ?.getAttribute("aria-selected"),
     ).toBe("true");
     expect(
-      host.querySelector<HTMLElement>("#system-panel-connections")?.hidden,
+      document.body.querySelector<HTMLElement>("#system-panel-connections")?.hidden,
     ).toBe(false);
-    expect(host.querySelector(".system-agenda-dialog-layer")).toBeNull();
+    expect(document.body.querySelector(".system-agenda-dialog-layer")).toBeNull();
   });
 
   test("opens the declaring module settings from its exact blocker", async () => {
@@ -607,29 +680,23 @@ describe("SystemSurface Core projection boundary", () => {
         authorities: [blockedAuthority("settings_required")],
       }),
     });
-    const { host } = renderSystem(
-      pluginSettings,
-      undefined,
-      undefined,
-      undefined,
-      domainRecordAuthorities,
-    );
+    const onOpenModuleSettings = vi.fn();
+    const host = document.createElement("div");
+    document.body.append(host);
+    activeDisposers.push(render(() => <SystemSurface pluginLifecycle={undefined}
+      pluginSettings={pluginSettings} domainRecordAuthorities={domainRecordAuthorities}
+      onOpenModuleSettings={onOpenModuleSettings} />, host));
 
     clickButton(host, "Data Authority");
-    await waitFor(() => host.textContent?.includes("Manage location"));
+    await waitFor(() => document.body.querySelector('[aria-label="Manage location"]') !== null);
     clickButton(host, "Manage location");
-    await waitFor(() => host.textContent?.includes("Open module settings"));
-    clickButton(host, "Open module settings");
+    document.body.querySelector<HTMLButtonElement>('[data-kind="external_provider"] .br-accordion__trigger')!.click();
+    await waitFor(() => document.body.textContent?.includes("Open module settings"));
+    clickButton(document.body, "Open module settings");
 
-    expect(
-      host.querySelector("#system-tab-settings")?.getAttribute("aria-selected"),
-    ).toBe("true");
-    expect(
-      host
-        .querySelector(`[aria-label="Example plugin settings"]`)
-        ?.getAttribute("aria-current"),
-    ).toBe("true");
-    expect(host.querySelector(".system-agenda-dialog-layer")).toBeNull();
+    expect(onOpenModuleSettings).toHaveBeenCalledExactlyOnceWith(PLUGIN_ID);
+    expect(document.body.querySelector("#system-tab-settings")).toBeNull();
+    expect(document.body.querySelector(".system-agenda-dialog-layer")).toBeNull();
   });
 
   test("refreshes Core projections after onboarding expands the runtime", async () => {
@@ -651,7 +718,7 @@ describe("SystemSurface Core projection boundary", () => {
       host.remove();
     });
 
-    await waitFor(() => host.textContent?.includes("Example plugin"));
+    await waitFor(() => document.body.textContent?.includes("Example plugin"));
     const initialFetchCount = fetchMock.mock.calls.length;
     setRevision(1);
     await waitFor(() => fetchMock.mock.calls.length === initialFetchCount + 5);
@@ -677,7 +744,7 @@ describe("SystemSurface Core projection boundary", () => {
       host.remove();
     });
 
-    await waitFor(() => host.textContent?.includes("Example plugin"));
+    await waitFor(() => document.body.textContent?.includes("Example plugin"));
     const initialFetchCount = fetchMock.mock.calls.length;
     setAvailableOperations(undefined);
     await Promise.resolve();
@@ -688,6 +755,6 @@ describe("SystemSurface Core projection boundary", () => {
     setAvailableOperations(operations);
 
     await waitFor(() => fetchMock.mock.calls.length === initialFetchCount + 5);
-    await waitFor(() => host.textContent?.includes("Installed v1.0.0"));
+    await waitFor(() => document.body.textContent?.includes("Installed v1.0.0"));
   });
 });

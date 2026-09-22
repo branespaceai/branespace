@@ -60,6 +60,14 @@ afterEach(() => {
 });
 
 describe("conversation-bound function-tool bridge", () => {
+  test("submits configured limits above the former hard ceilings without clamping", async () => {
+    const f = await fixture();
+    try {
+      await f.ops.submit({ ...submitOptions(), computerAllowance: 42, delegationLifetimeSeconds: 7200 });
+      const request = f.requests.find((item) => item.url.pathname.endsWith("/function-tool-turns"));
+      expect(request?.body).toMatchObject({ computer_allowance: 42, delegation_lifetime_seconds: 7200 });
+    } finally { f.session.invalidate(); }
+  });
   test("known tool change is a proven rejection before submission and after retained receipt recovery", async () => {
     const f = await fixture();
     try {

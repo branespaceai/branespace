@@ -1,3 +1,4 @@
+import { renderModuleMenu, activateMenuItem } from "./moduleMenu.test.fixture";
 import { createSignal } from "solid-js";
 import { render } from "solid-js/web";
 import { afterEach, describe, expect, test, vi } from "vitest";
@@ -23,25 +24,25 @@ describe("System bundled module host", () => {
   test("opens the exact requested compiled entry once and requires a new request after close", async () => {
     const current = moduleNavigationFixture();
     await waitFor(() => document.body.textContent?.includes("Private Example manager") === true);
-    expect(current.host.querySelector<HTMLDetailsElement>(".system-menu__modules")?.open).toBe(false);
+    expect(current.host.querySelector('[role="menu"]')).not.toBeNull();
     expect(current.loaderInvoked).toHaveBeenCalledOnce();
     expect(current.requestCloseMenu).toHaveBeenCalledOnce();
     expect(current.unavailable).not.toHaveBeenCalled();
-    expect(document.querySelector("#system-module-dialog-title")?.textContent).toBe("Example manager");
+    expect(document.querySelector(".system-module-dialog .br-dialog-window__title")?.textContent).toBe("Example manager");
 
     document.querySelector<HTMLButtonElement>('button[aria-label="Close module manager"]')!.click();
     await waitFor(() => current.runtimeDisposed.mock.calls.length === 1);
     current.setRequest({ ...current.request });
     current.setInventory(readyInventory());
     await new Promise((resolve) => window.setTimeout(resolve, 0));
-    expect(document.querySelector<HTMLDialogElement>(".system-module-dialog")?.open).toBe(false);
+    expect(document.querySelector<HTMLDivElement>(".system-module-dialog")?.hasAttribute("data-expanded") ?? false).toBe(false);
     expect(current.loaderInvoked).toHaveBeenCalledOnce();
     expect(current.requestCloseMenu).toHaveBeenCalledOnce();
 
     current.setRequest({ ...current.request, id: 2 });
     await waitFor(() => current.loaderInvoked.mock.calls.length === 2);
     await waitFor(() => document.body.textContent?.includes("Private Example manager") === true);
-    expect(document.querySelector<HTMLDialogElement>(".system-module-dialog")?.open).toBe(true);
+    expect(document.querySelector<HTMLDivElement>(".system-module-dialog")?.hasAttribute("data-expanded") ?? false).toBe(true);
     expect(current.requestCloseMenu).toHaveBeenCalledTimes(2);
     expect(current.unavailable).not.toHaveBeenCalled();
   });
@@ -74,7 +75,7 @@ describe("System bundled module host", () => {
     expect(current.loaderInvoked).not.toHaveBeenCalled();
     expect(current.runtimeDisposed).not.toHaveBeenCalled();
     expect(current.requestCloseMenu).not.toHaveBeenCalled();
-    expect(document.querySelector<HTMLDialogElement>(".system-module-dialog")?.open).toBe(false);
+    expect(document.querySelector<HTMLDivElement>(".system-module-dialog")?.hasAttribute("data-expanded") ?? false).toBe(false);
     current.setRequest({ ...current.request });
     await new Promise((resolve) => window.setTimeout(resolve, 0));
     expect(current.unavailable).toHaveBeenCalledOnce();
@@ -93,7 +94,7 @@ describe("System bundled module host", () => {
     activeDisposers.push(
       render(
         () => (
-          <SystemModuleHost
+          <SystemModuleHost renderMenu={renderModuleMenu}
             registrations={[registration(runtimeDisposed)]}
             inventory={inventory()}
             inventoryError={undefined}
@@ -107,36 +108,20 @@ describe("System bundled module host", () => {
       ),
     );
 
-    const modules = host.querySelector<HTMLDetailsElement>(
-      ".system-menu__modules",
-    );
-    const moduleOptions = modules?.querySelector<HTMLElement>(
-      ":scope > .system-menu__submenu-options",
-    );
-    expect(
-      modules?.querySelector(":scope > summary")?.getAttribute("role"),
-    ).toBeNull();
-    expect(moduleOptions?.getAttribute("role")).toBe("group");
-    expect(moduleOptions?.getAttribute("aria-label")).toBe("Module managers");
-    expect(
-      modules?.querySelector(
-        '[role="menu"], [role="menuitem"], [role="menuitemradio"]',
-      ),
-    ).toBeNull();
-    expect(button(host, "Example manager").getAttribute("role")).toBeNull();
+    expect(document.body.querySelector('[role="menu"]')).not.toBeNull();
+    expect(menuItem(host, "Example manager").getAttribute("role")).toBe("menuitem");
 
-    summary(host, "Modules").click();
-    button(host, "Example manager").click();
+    activateMenuItem(menuItem(host, "Example manager"));
     await waitFor(
       () =>
         document.body
           .querySelector(".system-module-dialog__mount")
           ?.textContent?.includes("Private Example manager") === true,
     );
-    const dialog = document.body.querySelector<HTMLDialogElement>(
+    const dialog = document.body.querySelector<HTMLDivElement>(
       ".system-module-dialog",
     );
-    expect(dialog?.open).toBe(true);
+    expect(dialog?.isConnected ?? false).toBe(true);
     expect(dialog?.getAttribute("aria-modal")).toBe("true");
     expect(requestCloseMenu).toHaveBeenCalledOnce();
 
@@ -144,12 +129,12 @@ describe("System bundled module host", () => {
       readyInventory({ activated: false, runtimeLoaded: false, runtimeState: null }),
     );
     await waitFor(() => runtimeDisposed.mock.calls.length === 1);
-    expect(dialog?.open).toBe(false);
+    expect(dialog?.isConnected ?? false).toBe(false);
     expect(
-      document.body.querySelector(".system-module-dialog__mount")?.textContent,
+      document.body.querySelector(".system-module-dialog__mount")?.textContent ?? "",
     ).toBe("");
-    expect(findButton(host, "Example manager")).toBeUndefined();
-    expect(host.textContent).toContain("No installed module managers");
+    expect(findMenuItem(host, "Example manager")).toBeUndefined();
+    expect(document.body.textContent).toContain("No installed module managers");
     await waitFor(() => restoreFocus.mock.calls.length === 1);
     expect(document.activeElement).toBe(systemTrigger);
   });
@@ -164,7 +149,7 @@ describe("System bundled module host", () => {
     activeDisposers.push(
       render(
         () => (
-          <SystemModuleHost
+          <SystemModuleHost renderMenu={renderModuleMenu}
             registrations={[
               registration(runtimeDisposed, () => true, loaderInvoked),
             ]}
@@ -180,8 +165,7 @@ describe("System bundled module host", () => {
       ),
     );
 
-    summary(host, "Modules").click();
-    button(host, "Example manager").click();
+    activateMenuItem(menuItem(host, "Example manager"));
     await waitFor(
       () =>
         document.body
@@ -190,7 +174,7 @@ describe("System bundled module host", () => {
     );
     expect(loaderInvoked).toHaveBeenCalledTimes(1);
 
-    button(host, "Example manager").click();
+    activateMenuItem(menuItem(host, "Example manager"));
     await waitFor(() => runtimeDisposed.mock.calls.length === 1);
     setInventory(
       readyInventory({
@@ -202,12 +186,12 @@ describe("System bundled module host", () => {
     );
     disposal.resolve();
 
-    await waitFor(() => findButton(host, "Example manager") === undefined);
+    await waitFor(() => findMenuItem(host, "Example manager") === undefined);
     await new Promise((resolve) => window.setTimeout(resolve, 0));
     expect(loaderInvoked).toHaveBeenCalledTimes(1);
     expect(
-      document.body.querySelector<HTMLDialogElement>(".system-module-dialog")
-        ?.open,
+      document.body.querySelector<HTMLDivElement>(".system-module-dialog")
+        ?.isConnected ?? false,
     ).toBe(false);
   });
 
@@ -220,7 +204,7 @@ describe("System bundled module host", () => {
     activeDisposers.push(
       render(
         () => (
-          <SystemModuleHost
+          <SystemModuleHost renderMenu={renderModuleMenu}
             registrations={[
               registration(runtimeDisposed, () => true, loaderInvoked),
             ]}
@@ -236,7 +220,6 @@ describe("System bundled module host", () => {
       ),
     );
 
-    summary(host, "Modules").click();
     vi.spyOn(crypto, "randomUUID").mockImplementationOnce(() => {
       queueMicrotask(() => {
         setInventory(
@@ -248,18 +231,18 @@ describe("System bundled module host", () => {
       });
       return "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
     });
-    button(host, "Example manager").click();
+    activateMenuItem(menuItem(host, "Example manager"));
 
-    await waitFor(() => findButton(host, "Example manager") === undefined);
+    await waitFor(() => findMenuItem(host, "Example manager") === undefined);
     await new Promise((resolve) => window.setTimeout(resolve, 0));
     expect(loaderInvoked).not.toHaveBeenCalled();
     expect(runtimeDisposed).not.toHaveBeenCalled();
     expect(
-      document.body.querySelector<HTMLDialogElement>(".system-module-dialog")
-        ?.open,
+      document.body.querySelector<HTMLDivElement>(".system-module-dialog")
+        ?.isConnected ?? false,
     ).toBe(false);
     expect(
-      document.body.querySelector(".system-module-dialog__mount")?.textContent,
+      document.body.querySelector(".system-module-dialog__mount")?.textContent ?? "",
     ).toBe("");
   });
 
@@ -273,7 +256,7 @@ describe("System bundled module host", () => {
     activeDisposers.push(
       render(
         () => (
-          <SystemModuleHost
+          <SystemModuleHost renderMenu={renderModuleMenu}
             registrations={[registration(runtimeDisposed)]}
             inventory={inventory()}
             inventoryError={inventoryError()}
@@ -287,14 +270,13 @@ describe("System bundled module host", () => {
       ),
     );
 
-    summary(host, "Modules").click();
-    expect(host.textContent).toContain("availability cannot be verified");
-    expect(findButton(host, "Example manager")).toBeUndefined();
+    expect(document.body.textContent).toContain("availability cannot be verified");
+    expect(findMenuItem(host, "Example manager")).toBeUndefined();
 
     setInventoryError(undefined);
     setInventory(readyInventory());
-    await waitFor(() => findButton(host, "Example manager") !== undefined);
-    button(host, "Example manager").click();
+    await waitFor(() => findMenuItem(host, "Example manager") !== undefined);
+    activateMenuItem(menuItem(host, "Example manager"));
     await waitFor(
       () =>
         document.body
@@ -304,10 +286,10 @@ describe("System bundled module host", () => {
     setSafeMode(true);
     await waitFor(() => runtimeDisposed.mock.calls.length === 1);
     expect(
-      document.body.querySelector<HTMLDialogElement>(".system-module-dialog")
-        ?.open,
+      document.body.querySelector<HTMLDivElement>(".system-module-dialog")
+        ?.isConnected ?? false,
     ).toBe(false);
-    expect(host.textContent).toContain("Unavailable while the Web Shell is in safe mode");
+    expect(menuItem(host, "Example manager").title).toContain("Unavailable while the Web Shell is in safe mode");
   });
 
   test("immediately disposes and clears an open private view when trusted authority invalidates", async () => {
@@ -320,7 +302,7 @@ describe("System bundled module host", () => {
     activeDisposers.push(
       render(
         () => (
-          <SystemModuleHost
+          <SystemModuleHost renderMenu={renderModuleMenu}
             registrations={[
               registration(runtimeDisposed, authorityAvailable),
             ]}
@@ -336,8 +318,7 @@ describe("System bundled module host", () => {
       ),
     );
 
-    summary(host, "Modules").click();
-    button(host, "Example manager").click();
+    activateMenuItem(menuItem(host, "Example manager"));
     await waitFor(
       () =>
         document.body
@@ -349,14 +330,14 @@ describe("System bundled module host", () => {
 
     await waitFor(() => runtimeDisposed.mock.calls.length === 1);
     expect(
-      document.body.querySelector<HTMLDialogElement>(".system-module-dialog")
-        ?.open,
+      document.body.querySelector<HTMLDivElement>(".system-module-dialog")
+        ?.isConnected ?? false,
     ).toBe(false);
     expect(
-      document.body.querySelector(".system-module-dialog__mount")?.textContent,
+      document.body.querySelector(".system-module-dialog__mount")?.textContent ?? "",
     ).toBe("");
-    expect(button(host, "Example manager").disabled).toBe(true);
-    expect(host.textContent).toContain("Trusted Shell authority is unavailable");
+    expect(menuItem(host, "Example manager").getAttribute("aria-disabled")).toBe("true");
+    expect(menuItem(host, "Example manager").title).toContain("Trusted Shell authority is unavailable");
     await waitFor(() => document.activeElement === systemTrigger);
   });
 
@@ -381,12 +362,12 @@ function moduleNavigationFixture(options: {
   const host = document.createElement("div");
   document.body.append(host);
   activeDisposers.push(render(() => (
-    <SystemModuleHost registrations={registrations} inventory={inventory()}
+    <SystemModuleHost renderMenu={renderModuleMenu} registrations={registrations} inventory={inventory()}
       inventoryError={undefined} inventoryLoading={loading()} safeMode={options.safeMode ?? false}
       moduleRequest={moduleRequest()} onModuleRequestUnavailable={unavailable}
       onRequestCloseMenu={requestCloseMenu} onRequestRestoreFocus={() => undefined} />
   ), host));
-  return { host, request, setRequest, setInventory, setLoading, runtimeDisposed, loaderInvoked, requestCloseMenu, unavailable };
+  return { host: document.body, request, setRequest, setInventory, setLoading, runtimeDisposed, loaderInvoked, requestCloseMenu, unavailable };
 }
 
 function registration(
@@ -488,26 +469,13 @@ function readyInventory(
   };
 }
 
-function summary(root: Element, label: string): HTMLElement {
-  const match = Array.from(root.querySelectorAll("summary")).find(
-    (candidate) => candidate.textContent?.includes(label),
-  );
-  if (!(match instanceof HTMLElement)) {
-    throw new Error(`Summary ${label} was not found.`);
-  }
-  return match;
+function findMenuItem(root: Element, label: string): HTMLElement | undefined {
+  return Array.from(root.querySelectorAll<HTMLElement>('[role="menuitem"]')).find(item => item.textContent?.trim() === label);
 }
-
-function findButton(root: Element, label: string): HTMLButtonElement | undefined {
-  return Array.from(root.querySelectorAll("button")).find(
-    (candidate) => candidate.textContent?.trim() === label,
-  );
-}
-
-function button(root: Element, label: string): HTMLButtonElement {
-  const match = findButton(root, label);
-  if (match === undefined) throw new Error(`Button ${label} was not found.`);
-  return match;
+function menuItem(root: Element, label: string): HTMLElement {
+  const item = findMenuItem(root, label);
+  if (!item) throw new Error(`Menu item ${label} was not found.`);
+  return item;
 }
 
 async function waitFor(predicate: () => boolean, timeoutMs = 1_000) {

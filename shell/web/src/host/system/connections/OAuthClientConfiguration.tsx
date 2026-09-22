@@ -1,6 +1,8 @@
-import { For, Show, createEffect, createSignal } from "solid-js";
+import { Show, createEffect, createSignal } from "solid-js";
 import { UiAsyncButton } from "../../ui/UiPrimitives";
 import type { OAuthClientSetupInput, OAuthClientSetupView } from "../../../contracts/connections/oauthConnections";
+
+import { ConnectionSelect, ConnectionTextField } from "./ConnectionControls";
 
 export function OAuthClientConfiguration(props: {
   client: OAuthClientSetupView;
@@ -28,45 +30,30 @@ export function OAuthClientConfiguration(props: {
     <Show when={props.client.state === "issuer_selection"} fallback={<>
       <h5>Client identity</h5>
       <p>Service: {configuration().issuer}. Choose how this service identifies Branespace. Account sign-in follows this step.</p>
-      <label>Client setup method
-        <select aria-label="Client setup method" disabled={props.locked} value={method()}
-          onChange={event => setMethod(event.currentTarget.value as ReturnType<typeof method>)}>
-          <For each={configuration().methods}>{item => <option value={item}>{names[item]}</option>}</For>
-        </select>
-      </label>
+      <ConnectionSelect label="Client setup method" value={method()} disabled={props.locked}
+        onChange={value => setMethod(value as ReturnType<typeof method>)}
+        options={configuration().methods.map(item => ({ value: item, label: names[item] }))} />
       <Show when={method() === "metadata_document"}>
-        <label>Public client metadata URL
-          <input type="url" aria-label="Public client metadata URL" value={metadataUri()} disabled={props.locked}
-            onInput={event => setMetadataUri(event.currentTarget.value)} />
-        </label>
+        <ConnectionTextField label="Public client metadata URL" type="url" required
+          value={metadataUri()} disabled={props.locked} onChange={setMetadataUri} />
         <p>The provider reads this public application description. Sign-in returns to Branespace on this computer.</p>
       </Show>
       <Show when={method() === "manual"}>
-        <label>Public client ID
-          <input aria-label="Public client ID" value={clientId()} disabled={props.locked}
-            onInput={event => setClientId(event.currentTarget.value)} />
-        </label>
-        <p>Use the client ID supplied by this service for a native application with PKCE. This field is not a client secret.</p>
+        <ConnectionTextField label="Public client ID" required value={clientId()} disabled={props.locked} onChange={setClientId}
+          help="Use the client ID supplied by this service for a native application with PKCE. This field is not a client secret." />
       </Show>
-      <label>Requested permissions (scopes)
-        <input aria-label="Requested OAuth scopes" value={scopes()} disabled={props.locked}
-          onInput={event => setScopes(event.currentTarget.value)} />
-      </label>
-      <p>Space-separated scope names supplied by the service. Leave empty if the provider chooses permissions during sign-in.</p>
-      <UiAsyncButton class="system-action" type="button" disabled={props.locked || (method() === "manual" && !clientId().trim()) || (method() === "metadata_document" && !metadataUri().trim())}
+      <ConnectionTextField label="Requested OAuth scopes" value={scopes()} disabled={props.locked} onChange={setScopes}
+        help="Space-separated scope names supplied by the service. Leave empty if the provider chooses permissions during sign-in." />
+      <UiAsyncButton variant="primary" class="system-action" type="button" disabled={props.locked || (method() === "manual" && !clientId().trim()) || (method() === "metadata_document" && !metadataUri().trim())}
         onClick={() => props.onContinue({ method: method(), client_id: method() === "manual" ? clientId().trim() : null,
           metadata_uri: metadataUri().trim(), scopes: scopes().trim() ? scopes().trim().split(/\s+/) : [] })}>Review client setup</UiAsyncButton>
     </>}>
       <h5>Choose the sign-in service</h5>
       <p>This MCP server supports multiple authorization servers. Choose the one that manages your account.</p>
-      <label>Authorization server
-        <select aria-label="Authorization server" value={issuer()} disabled={props.locked} onChange={event => setIssuer(event.currentTarget.value)}>
-          <option value="">Choose a service</option>
-          <For each={configuration().issuers}>{item => <option value={item}>{item}</option>}</For>
-        </select>
-      </label>
-      <UiAsyncButton class="system-action" type="button" disabled={props.locked || !issuer()} onClick={() => props.onContinue({issuer: issuer()})}>Use this sign-in service</UiAsyncButton>
+      <ConnectionSelect label="Authorization server" value={issuer()} disabled={props.locked} onChange={setIssuer}
+        placeholder="Choose a service" options={configuration().issuers.map(item => ({ value: item, label: item }))} />
+      <UiAsyncButton variant="primary" class="system-action" type="button" disabled={props.locked || !issuer()} onClick={() => props.onContinue({issuer: issuer()})}>Use this sign-in service</UiAsyncButton>
     </Show>
-    <UiAsyncButton class="system-action system-action--quiet" type="button" disabled={props.locked} onClick={() => props.onContinue({ cancel: true })}>Cancel setup</UiAsyncButton>
+    <UiAsyncButton variant="quiet" class="system-action system-action--quiet" type="button" disabled={props.locked} onClick={() => props.onContinue({ cancel: true })}>Cancel setup</UiAsyncButton>
   </div>}</Show>;
 }

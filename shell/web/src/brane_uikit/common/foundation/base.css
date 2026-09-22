@@ -1,0 +1,22 @@
+/* UIKit-owned. */
+@layer br.base {
+  :where(.br-uikit, .br-uikit *), :where(.br-uikit, .br-uikit *)::before, :where(.br-uikit, .br-uikit *)::after { box-sizing: border-box; }
+  :where(.br-uikit:not(html), html.br-uikit > body) { color: var(--br-text); font-family: var(--br-font-ui); font-size: .875rem; letter-spacing: var(--br-letter-spacing); line-height: 1.5; -webkit-font-smoothing: antialiased; }
+  :where(.br-uikit) button, :where(.br-uikit) input, :where(.br-uikit) textarea { font: inherit; color: inherit; letter-spacing: inherit; }
+  :where(.br-uikit) button, :where(.br-uikit) a { -webkit-tap-highlight-color: transparent; }
+  :where(.br-uikit) button { cursor: pointer; }
+  :where(.br-uikit) button:disabled, :where(.br-uikit) [data-disabled] { cursor: not-allowed; }
+  :where(.br-uikit) a { color: inherit; text-decoration: none; }
+  :where(.br-uikit) h1, :where(.br-uikit) h2, :where(.br-uikit) h3, :where(.br-uikit) p { margin: 0; }
+  :where(.br-uikit) h2, :where(.br-uikit) h3 { font-weight: 550; }
+  :where(.br-uikit) strong { font-weight: 550; }
+  :where(.br-uikit) svg { display: block; flex: none; }
+  :where(.br-uikit) code { font-family: var(--br-font-mono); font-size: .72rem; letter-spacing: -.025em; }
+  :where(.br-uikit) :focus-visible { outline: var(--br-focus-width) solid var(--br-focus); outline-offset: 4px; }
+  :where(.br-uikit) ::selection { background: var(--br-accent); color: var(--br-on-accent); }
+  .br-sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; }
+  .br-caption { display: block; color: var(--br-text-muted); font-size: .75rem; line-height: 1.5; }
+  .br-lead { font-size: .875rem; color: var(--br-text-secondary); }
+  .br-label { display: block; color: var(--br-text-secondary); font-size: .75rem; font-weight: 500; }
+  .br-live-dot { display: inline-block; width: .32rem; height: .32rem; border-radius: 50%; background: currentColor; flex: none; }
+}

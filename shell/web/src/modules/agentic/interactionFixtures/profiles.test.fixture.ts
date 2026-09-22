@@ -1,4 +1,4 @@
-import type { AgenticRunDefaults, AgenticRunDefaultsSnapshot, AgenticRunDefaultsSource } from "../../../contracts/agents/agenticRunDefaults";
+import type { RunRequestControls, RunRequestControlsSnapshot, RunRequestControlsSource } from "../../../contracts/agents/runRequestControls";
 import { vi } from "vitest";
 import type { ModelOnlyCompositionPresetCatalog, ModelOnlyCompositionPreset, ModelOnlyRunAuthority, AgentSessionExecutionProfile, ModelOptionCatalog } from "../../../contracts/agents/agentic";
 import type { SequentialCompositionPresetList, SequentialCompositionPresetV5, SequentialCompositionPresetV4 } from "../../../contracts/onboarding/onboarding";
@@ -20,20 +20,20 @@ export const SEQUENTIAL_PRESET_REVISION = `rev_${"e".repeat(32)}`;
 export const QWEN_SEQUENTIAL_PRESET_ID = `preset_${"6".repeat(32)}`;
 export const QWEN_SEQUENTIAL_PRESET_REVISION = `rev_${"6".repeat(32)}`;
 
-export function runDefaultsFixture(initial?: AgenticRunDefaults) {
-  let snapshot: AgenticRunDefaultsSnapshot | undefined = initial ? { revision: 1, defaults: initial } : undefined;
+export function runControlsFixture(initial?: RunRequestControls) {
+  let snapshot: RunRequestControlsSnapshot | undefined = initial ? { revision: 1, controls: initial, policyRevision: 1, selectionRevision: 1 } : undefined;
   const listeners = new Set<() => void>();
-  const refresh = vi.fn<AgenticRunDefaultsSource["refresh"]>(async () => {
+  const refresh = vi.fn<RunRequestControlsSource["refresh"]>(async () => {
     if (!snapshot) throw new Error("Fixture settings unavailable");
     return snapshot;
   });
-  const source: AgenticRunDefaultsSource = {
+  const source: RunRequestControlsSource = {
     getSnapshot: () => snapshot,
     refresh,
     subscribe(listener) { listeners.add(listener); return { dispose() { listeners.delete(listener); } }; },
   };
-  return { source, refresh, publish(defaults: AgenticRunDefaults | undefined) {
-    snapshot = defaults ? { revision: (snapshot?.revision ?? 0) + 1, defaults } : undefined;
+  return { source, refresh, publish(controls: RunRequestControls | undefined) {
+    snapshot = controls ? { revision: (snapshot?.revision ?? 0) + 1, controls, policyRevision: (snapshot?.revision ?? 0) + 1, selectionRevision: (snapshot?.revision ?? 0) + 1 } : undefined;
     for (const listener of listeners) listener();
     return snapshot;
   } };

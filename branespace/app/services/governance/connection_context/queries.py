@@ -161,6 +161,7 @@ class ProviderInvocationContext:
         "_bound_model_inference_invoker",
         "_operation_binding_context",
         "_require_default_connection_by_type",
+        "_native_stats_recorder",
     )
 
     def __init__(
@@ -177,6 +178,7 @@ class ProviderInvocationContext:
         bound_connection_type_id: str | None = None,
         activity_sink: Callable[[str, Mapping[str, Any]], None] | None = None,
         operation_authority_guard: Callable[[], bool] | None = None,
+        native_stats_sink: Callable[[Mapping[str, Any]], None] | None = None,
     ) -> None:
         resolved_app_home = app_home
         resolved_source_roots = tuple(Path(root) for root in plugin_source_roots)
@@ -220,6 +222,19 @@ class ProviderInvocationContext:
                 unavailable_message="provider activity unavailable",
             )
         )
+        self._native_stats_recorder = (
+            None
+            if native_stats_sink is None
+            else operation_scope.register(
+                native_stats_sink,
+                unavailable_message="native statistics reporting unavailable",
+            )
+        )
+
+    def record_native_stats(self, metrics: Mapping[str, Any]) -> None:
+        reporter = self._native_stats_recorder
+        if reporter is not None:
+            reporter(metrics)
 
     @property
     def operation_binding_context(self) -> Any | None:
@@ -252,6 +267,7 @@ class ProviderInvocationContext:
         self._require_default_connection_by_type.invalidate()
         self._bound_model_inference_invoker = None
         self._activity_emitter = None
+        self._native_stats_recorder = None
 
     def _invalidate_bound_invoker(self) -> None:
         """Compatibility alias for invocation hosts predating shared scope revocation."""

@@ -1,0 +1,71 @@
+import { Tabs } from "@brane-uikit";
+import type { JSX } from "solid-js";
+import { createEffect, createSignal, on } from "solid-js";
+
+export type SystemSection =
+  | "overview"
+  | "health"
+  | "registries"
+  | "plugins"
+  | "connections"
+  | "browsers"
+  | "data-authority"
+  | "permissions"
+  | "profiles";
+
+export const SYSTEM_SECTIONS: readonly {
+  id: SystemSection;
+  label: string;
+}[] = [
+  { id: "overview", label: "Overview" },
+  { id: "health", label: "Health" },
+  { id: "registries", label: "Registries" },
+  { id: "plugins", label: "Plugins" },
+  { id: "connections", label: "Connections" },
+  { id: "browsers", label: "Browsers" },
+  { id: "data-authority", label: "Data Authority" },
+  { id: "permissions", label: "Permissions" },
+  { id: "profiles", label: "Profiles" },
+];
+
+export function SystemPanel(props: {
+  id: SystemSection;
+  active: boolean;
+  children: JSX.Element;
+}) {
+  return (
+    <Tabs.Content value={props.id} forceMount
+      id={`system-panel-${props.id}`}
+      class="br-tab-panel system-panel"
+      aria-labelledby={`system-tab-${props.id}`}
+      hidden={!props.active}
+    >
+      {props.children}
+    </Tabs.Content>
+  );
+}
+
+export function SystemPluginTabs(props: {
+  children: JSX.Element;
+  skills: JSX.Element;
+  skillsAvailable: boolean;
+  detailsRequestId?: number;
+}) {
+  const [active, setActive] = createSignal("plugins");
+  createEffect(on(() => props.detailsRequestId, (id) => {
+    if (id !== undefined) setActive("plugins");
+  }));
+  return <Tabs class="br-tabs plugin-sections" value={active()} onChange={setActive}>
+    <Tabs.List class="br-tab-list" aria-label="Plugins and skills">
+      <Tabs.Trigger class="br-tab" value="plugins">Plugins</Tabs.Trigger>
+      <Tabs.Trigger class="br-tab" value="skills" disabled={!props.skillsAvailable}>Skills</Tabs.Trigger>
+      <Tabs.Indicator class="br-tab-indicator" />
+    </Tabs.List>
+    <Tabs.Content class="br-tab-panel plugin-sections__panel" value="plugins" forceMount hidden={active() !== "plugins"}>
+      {props.children}
+    </Tabs.Content>
+    <Tabs.Content class="br-tab-panel plugin-sections__panel" value="skills" forceMount hidden={active() !== "skills"}>
+      {props.skills}
+    </Tabs.Content>
+  </Tabs>;
+}

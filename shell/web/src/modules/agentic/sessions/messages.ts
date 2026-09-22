@@ -1,3 +1,4 @@
+import { createBraneMarkElement } from "@brane-uikit";
 import type { AgentSessionLiveActivity, AgentSessionLiveActivityItem, AgentSessionOutputArtifact, AgentSessionTurn, ProviderFailureCode, ImportedLocalArtifact } from "../../../contracts/agents/agentic";
 import { setUiTooltip } from "../../../host/ui/tooltipOverlay";
 import { feedbackNotice } from "../../../host/ui/feedbackNotice";
@@ -11,7 +12,7 @@ import { spatialMessageSummary } from "../semantic/items";
 
 const PROVIDER_FAILURE_MESSAGES: Readonly<Record<ProviderFailureCode, string>> = {
   authentication_failed:
-    "The model provider rejected this request's credential. Review System → Settings → Provider Settings.",
+    "The model provider rejected this request's credential. Review the provider in System → Modules.",
   access_denied:
     "The model provider denied access for this request.",
   request_rejected:
@@ -50,7 +51,7 @@ export function renderSessionMessage(
   const isUser = role === "user";
   const card = element(
     "article",
-    `agentic-session-message agentic-session-message--${role}`,
+    `br-chat-message agentic-session-message agentic-session-message--${role}`,
   );
   const blocks = isUser ? turn.submittedTextBlocks : turn.outputTextBlocks;
   const turnActive =
@@ -88,9 +89,10 @@ export function renderSessionMessage(
       fallback,
     );
   }
+  card.dataset.role = role;
   card.tabIndex = -1;
   card.setAttribute("aria-label", isUser ? "You" : "Assistant");
-  const content = element("div", "agentic-session-message__content");
+  const content = element("div", "br-chat-message__bubble agentic-session-message__content");
   let turnState: HTMLElement | undefined;
   if (!isUser) {
     turnState = element(
@@ -175,12 +177,19 @@ export function renderSessionMessage(
       feedbackNotice(turn.outputArtifactsError, "error", "historical"),
     );
   }
-  card.append(content);
+  const body = element("div", "br-chat-message__body");
+  if (!isUser) {
+    const mark = element("span", "br-chat-message__mark");
+    mark.setAttribute("aria-hidden", "true");
+    mark.append(createBraneMarkElement());
+    card.append(mark);
+  }
+  body.append(content);
   const footer = element("footer", "agentic-session-message__footer");
   const time = document.createElement("time");
   time.dateTime = isUser ? turn.createdAt : turn.updatedAt;
   time.textContent = formatMessageTime(time.dateTime);
-  const actions = element("div", "agentic-session-message__actions");
+  const actions = element("div", "br-chat-message__actions agentic-session-message__actions");
   if (!isUser && blocks.length > 0) {
     actions.append(
       messageActionButton(
@@ -202,7 +211,8 @@ export function renderSessionMessage(
     );
   }
   footer.append(time, actions);
-  card.append(footer);
+  body.append(footer);
+  card.append(body);
   return card;
 }
 
@@ -377,7 +387,7 @@ function artifactPreviewVisual(
   const visual = document.createElement("button");
   visual.type = "button";
   visual.className =
-    `${className} agentic-artifact-preview agentic-artifact-preview--${previewKind === "image" ? "image" : "file"}`;
+    `br-button ${className} agentic-artifact-preview agentic-artifact-preview--${previewKind === "image" ? "image" : "file"}`;
   visual.dataset.artifactPreviewAction = "open";
   visual.dataset.artifactPreviewKind = previewKind;
   visual.dataset.turnId = turnId;
@@ -415,7 +425,7 @@ function outputArtifactActionButton(
 ): HTMLButtonElement {
   const button = document.createElement("button");
   button.type = "button";
-  button.className = "agentic-output-artifact__action";
+  button.className = "br-button agentic-output-artifact__action";
   button.textContent = label;
   button.dataset.outputArtifactAction = action;
   button.dataset.turnId = artifact.turnId;
@@ -441,7 +451,7 @@ function artifactContextActionButton(
   const button = document.createElement("button");
   button.type = "button";
   button.className =
-    "agentic-output-artifact__action agentic-artifact-context-action";
+    "br-button agentic-output-artifact__action agentic-artifact-context-action";
   button.dataset.artifactContextAction = included ? "exclude" : "include";
   button.dataset.turnId = turnId;
   button.dataset.artifactVersionId = artifact.versionId;
@@ -508,7 +518,7 @@ function messageActionButton(
 ): HTMLButtonElement {
   const button = document.createElement("button");
   button.type = "button";
-  button.className = "agentic-message-action";
+  button.className = "br-button agentic-message-action";
   button.dataset.messageAction = action;
   button.dataset.turnId = turnId;
   button.dataset.messageRole = role;

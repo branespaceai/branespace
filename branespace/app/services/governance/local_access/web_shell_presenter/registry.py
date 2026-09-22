@@ -61,6 +61,7 @@ class WebShellPresenterProofRejectedError(RuntimeError):
 class _PresenterSessionRecord:
     binding: WebShellPresenterSessionBinding
     key: bytearray
+    expires_at: datetime
     used_tool_nonces: set[str] = field(default_factory=set)
 
     def wipe(self) -> None:
@@ -370,29 +371,29 @@ class InMemoryWebShellPresenterRegistry:
         *,
         binding_id: str,
         page_instance_id: str,
-        maximum_active_presenters: int,
     ) -> WebShellBindingPresenterSession:
         """Issue one page-local presenter with immutable durable-binding provenance."""
 
         exact_binding_id = _uuid("binding_id", binding_id)
         exact_page_id = _uuid("page_instance_id", page_instance_id)
-        if type(maximum_active_presenters) is not int or not 1 <= maximum_active_presenters <= 1024:
-            raise WebShellPresenterValidationError("active presenter limit is invalid.")
         with self._lock:
-            if not self._binding_is_active(exact_binding_id):
+            if self._closed or not self._binding_is_active(exact_binding_id):
                 raise _unavailable()
             now = self._utc_snapshot()
-            active = [
-                record
-                for session_id in tuple(self._sessions)
-                if (record := self._active_record(session_id, now=now)) is not None
-                and record.binding.browser_binding_id == exact_binding_id
-            ]
-            superseded = [
-                record for record in active if record.binding.page_instance_id == exact_page_id
-            ]
-            if len(active) - len(superseded) >= maximum_active_presenters:
-                raise _unavailable()
+            # Closed or crashed pages cannot reliably release credentials.
+            # Bound retention by expiry and coordinator issuance rate, never by
+            # an admission count that abandoned pages can exhaust. Validate the
+            # issuing binding once; other live pages are checked on their use.
+            superseded = []
+            for session_id, record in tuple(self._sessions.items()):
+                if now >= record.expires_at:
+                    self._sessions.pop(session_id)
+                    record.wipe()
+                elif (
+                    record.binding.browser_binding_id == exact_binding_id
+                    and record.binding.page_instance_id == exact_page_id
+                ):
+                    superseded.append(record)
             session_id, session_key, issued_at, expires_at = self._allocate_session_material(now)
             binding = WebShellPresenterSessionBinding(
                 presenter_session_id=session_id,
@@ -408,6 +409,7 @@ class InMemoryWebShellPresenterRegistry:
             self._sessions[session_id] = _PresenterSessionRecord(
                 binding=binding,
                 key=bytearray(session_key),
+                expires_at=_timestamp("expires_at", expires_at),
             )
             for record in superseded:
                 retired = self._sessions.pop(record.binding.presenter_session_id, None)
@@ -745,7 +747,7 @@ class InMemoryWebShellPresenterRegistry:
         record = self._sessions.get(presenter_session_id)
         if record is None:
             return None
-        if now >= _timestamp("expires_at", record.binding.expires_at):
+        if now >= record.expires_at:
             self._sessions.pop(presenter_session_id, None)
             record.wipe()
             return None
@@ -788,6 +790,7 @@ class InMemoryWebShellPresenterRegistry:
         self._sessions[session_id] = _PresenterSessionRecord(
             binding=binding,
             key=bytearray(session_key),
+            expires_at=_timestamp("expires_at", expires_at),
         )
         return session
 

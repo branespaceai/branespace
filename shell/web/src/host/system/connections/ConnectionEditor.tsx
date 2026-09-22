@@ -1,4 +1,5 @@
-import { For, Show, createMemo, createSignal, onCleanup } from "solid-js";
+import { TextField } from "@brane-uikit";
+import { For, Show, createEffect, createMemo, createSignal, onCleanup } from "solid-js";
 import {
   ConnectionMutationError,
   type ConnectionOperations,
@@ -14,14 +15,15 @@ import {
   type RemoteToolOperations,
 } from "../../../contracts/connections/remoteTools";
 import {
-  ConnectionSettingsFields,
-  connectionDefaults,
-  connectionFields,
-  connectionSettingsIssue,
-} from "./ConnectionSettingsFields";
-import { ProfileFieldLabel, ProfileWizard } from "../profiles/configuration/ProfileWizard";
-import { SystemAgendaDialog } from "../../ui/SystemAgendaDialog";
-import { UiAlert } from "../../ui/UiPrimitives";
+  SchemaFields,
+  schemaDefaults,
+  schemaFields,
+  schemaValuesIssue,
+} from "../../ui/SchemaFields";
+import { UiAlert, UiAsyncButton, UiKeyValueTable } from "../../ui/UiPrimitives";
+import { ConnectionWizard, type ConnectionWizardStep } from "./ConnectionWizard";
+
+import { ConnectionCheckbox, ConnectionDisclosure, ConnectionSelect, ConnectionTextField } from "./ConnectionControls";
 
 export function ConnectionEditor(props: {
   record?: ConnectionRecord;
@@ -59,6 +61,8 @@ export function ConnectionEditor(props: {
   const [pendingSource, setPendingSource] = createSignal<RemoteSourceCreate>();
   const [sourceRetry, setSourceRetry] = createSignal(false);
   const [jsonError, setJsonError] = createSignal<string>();
+  const [jsonDraft, setJsonDraft] = createSignal("");
+  createEffect(() => setJsonDraft(JSON.stringify(settings(), null, 2)));
   let live = true;
   let controller: AbortController | undefined;
   const type = createMemo(() =>
@@ -83,7 +87,7 @@ export function ConnectionEditor(props: {
     endpointFields()[0]?.[0] ||
     "";
   const endpointFields = () =>
-    connectionFields(type()?.settingsSchema ?? {}).filter(
+    schemaFields(type()?.settingsSchema ?? {}).filter(
       ([, definition]) => definition.type === "string",
     );
   const locked = () =>
@@ -94,7 +98,7 @@ export function ConnectionEditor(props: {
     if (!name().trim() || name().trim().length > (mcp() ? 128 : 255))
       return "Enter a connection name.";
     if (jsonError()) return jsonError();
-    const issue = connectionSettingsIssue(
+    const issue = schemaValuesIssue(
       type()?.settingsSchema ?? {},
       settings(),
     );
@@ -134,27 +138,30 @@ export function ConnectionEditor(props: {
         return `${requirement.displayName} is required.`;
     }
   };
-  const steps = () => [
-    {
+  const steps = (): ConnectionWizardStep[] => [
+    ...(original ? [] : [{
       id: "type",
-      title: "Service",
-      description: "Choose a connection supplied by an active plugin.",
+      label: "Service",
+      title: "Choose a service",
+      description: "Connect an account, model provider or MCP server supplied by an active plugin.",
       issue: typeIssue(),
-    },
+    }]),
     {
       id: "details",
-      title: "Connection details",
+      label: "Connection details",
+      title: "Configure your connection",
       description: mcp()
         ? "Name your MCP server and choose how to authenticate."
         : "Give this connection a name and configure the service.",
-      issue: detailsIssue(),
+      issue: locked() ? undefined : detailsIssue(),
     },
     {
       id: "review",
-      title: "Review",
+      label: "Review",
+      title: "Review your connection",
       description: mcp()
-        ? "Save this connection, then continue to sign-in and tool setup."
-        : "Check the connection before saving it.",
+        ? "Review the connection, then save it to continue to sign-in and tool setup."
+        : "Review the connection before saving your changes.",
     },
   ];
   function choose(value: string) {
@@ -163,7 +170,7 @@ export function ConnectionEditor(props: {
       (item) => item.connectionTypeId === value,
     );
     setName(declaration?.displayName ?? "");
-    setSettings(connectionDefaults(declaration?.settingsSchema ?? {}));
+    setSettings(schemaDefaults(declaration?.settingsSchema ?? {}));
     setValues({});
     setRefs({});
     setAuthentication("");
@@ -270,312 +277,189 @@ export function ConnectionEditor(props: {
     setValues({});
   });
   return (
-    <SystemAgendaDialog
-      wizard
-      title={original ? "Edit connection" : "Add connection"}
-      description="A guided setup for accounts, services and MCP servers."
-      closeLabel="Close connection editor"
-      closeDisabled={busy()}
+    <ConnectionWizard
+      steps={steps()}
+      step={step()}
+      onStep={setStep}
+      editing={!!original}
+      busy={busy()}
+      canFinish={
+        !typeIssue() &&
+        !detailsIssue() &&
+        !unknownConnection() &&
+        !sourceRetry()
+      }
+      onFinish={() => void save()}
       onClose={props.onClose}
-    >
-      <ProfileWizard
-        subject="Connection"
-        class="connection-editor"
-        steps={steps()}
-        step={step()}
-        onStep={setStep}
-        editing={!!original}
-        busy={busy()}
-        canFinish={
-          !typeIssue() &&
-          !detailsIssue() &&
-          !unknownConnection() &&
-          !sourceRetry()
-        }
-        onFinish={() => void save()}
-        onCancel={props.onClose}
-        saveNotice={
-          savedConnection()
-            ? "Connection saved. MCP setup still needs attention."
-            : undefined
-        }
-        notices={
-          <>
-            <Show when={error()}>
-              {(message) => <UiAlert severity="error">{message()}</UiAlert>}
-            </Show>
-            <Show when={sourceRetry()}>
-              <button
-                type="button"
-                class="system-action"
-                disabled={busy()}
-                onClick={() => void save(true)}
-              >
-                Retry MCP setup
-              </button>
-            </Show>
-          </>
-        }
-      >
-        <section hidden={step() !== "type"} class="connection-editor__fields">
-          <label>
-            <ProfileFieldLabel
-              label="Service"
-              help="Connection types come from active plugins. MCP connects remote tools; provider connections supply models and other services."
-            />
-            <select
-              aria-label="Connection service"
-              value={typeId()}
-              disabled={!!original || locked()}
-              onChange={(event) => choose(event.currentTarget.value)}
-            >
-              <option value="">Choose a service</option>
-              <For each={props.declarations}>
-                {(item) => (
-                  <option value={item.connectionTypeId}>
-                    {item.displayName}
-                  </option>
-                )}
-              </For>
-            </select>
-          </label>
-          <Show when={original}>
-            <p>
-              The service type of a saved connection is fixed. Add a connection
-              to use a different service or authentication type.
-            </p>
-          </Show>
-          <Show when={mcp()}>
-            <p>
-              MCP servers make their tools available to your Agent
-              profiles. Saving a server does not run any tools.
-            </p>
-          </Show>
-        </section>
-        <section
-          hidden={step() !== "details"}
-          class="connection-editor__fields"
-        >
-          <label>
-            <ProfileFieldLabel
-              label="Connection name"
-              help="A name you recognize in Settings and profile selectors, such as Cloudflare or Work account."
-            />
-            <input
-              aria-label="Connection name"
-              maxLength={mcp() ? 128 : 255}
-              value={name()}
-              disabled={locked()}
-              onInput={(event) => setName(event.currentTarget.value)}
-            />
-          </label>
-          <ConnectionSettingsFields
-            schema={type()?.settingsSchema ?? {}}
-            settings={settings()}
-            disabled={locked()}
-            onChange={setSettings}
-          />
-          <Show when={mcp()}>
-            <Show
-              when={!sourceTemplate()}
-              fallback={
-                <p>
-                  Authentication: <strong>{authenticationLabel(auth())}</strong>
-                </p>
-              }
-            >
-              <label>
-                <ProfileFieldLabel
-                  label="Authentication"
-                  help="Choose the method supported by this server and connection plugin. OAuth opens the provider's sign-in page; an API token is a manually supplied credential."
-                />
-                <select
-                  aria-label="MCP authentication"
-                  value={authentication()}
-                  disabled={locked()}
-                  onChange={(event) =>
-                    setAuthentication(
-                      event.currentTarget.value as RemoteAuthenticationClass,
-                    )
-                  }
-                >
-                  <option value="">Choose authentication</option>
-                  <option value="oauth_bearer">
-                    OAuth · sign in with your account
-                  </option>
-                  <option value="static_bearer">API token (Bearer)</option>
-                  <option value="none">No authentication</option>
-                </select>
-              </label>
-              <Show when={endpointFields().length > 1}>
-                <label>
-                  Server URL setting
-                  <select
-                    aria-label="Server URL setting"
-                    value={field()}
-                    disabled={locked()}
-                    onChange={(event) =>
-                      setEndpointField(event.currentTarget.value)
-                    }
-                  >
-                    <For each={endpointFields()}>
-                      {([name]) => <option value={name}>{name}</option>}
-                    </For>
-                  </select>
-                </label>
+      notices={
+        <>
+          <Show when={error() || sourceRetry()}>
+            <UiAlert severity={busy() ? "info" : "error"} class="connection-wizard__notice"
+              title={savedConnection() ? busy() ? "Completing tool setup" : "Connection saved; tool setup needs attention" : "Connection needs attention"}>
+              <p>{error() ?? "Your connection is saved. Waiting for tool setup to finish."}</p>
+              <Show when={sourceRetry()}>
+                <UiAsyncButton variant="secondary" type="button" disabled={busy()} onClick={() => save(true)}>
+                  Retry MCP setup
+                </UiAsyncButton>
               </Show>
-            </Show>
-            <Show when={auth() === "oauth_bearer"}>
-              <UiAlert title="OAuth sign-in">
-                After saving, review this server’s sign-in settings. Branespace
-                can register a public OAuth client when the service supports it,
-                then opens the provider’s sign-in page for your account authorization.
-              </UiAlert>
+            </UiAlert>
+          </Show>
+        </>
+      }
+    >
+      <section hidden={step() !== "type"} class="connection-editor__fields">
+        <ConnectionSelect label="Service" ariaLabel="Connection service" required
+          value={typeId()} disabled={!!original || locked()} onChange={choose}
+          placeholder="Choose a service" options={props.declarations.map(item => ({ value: item.connectionTypeId, label: item.displayName }))} />
+      </section>
+      <section
+        hidden={step() !== "details"}
+        class="connection-editor__fields"
+      >
+        <Show when={original}>
+          <UiKeyValueTable label="Connection service" compact>
+            <tr><th scope="row">Service</th><td>{type()?.displayName}</td></tr>
+          </UiKeyValueTable>
+        </Show>
+        <ConnectionTextField label="Connection name" required maxLength={mcp() ? 128 : 255}
+          value={name()} disabled={locked()} onChange={setName}
+          help="A name you recognize in Settings and profile selectors, such as Cloudflare or Work account." />
+        <SchemaFields
+          schema={type()?.settingsSchema ?? {}}
+          values={settings()}
+          disabled={locked()}
+          onChange={setSettings}
+        />
+        <Show when={mcp()}>
+          <Show
+            when={!sourceTemplate()}
+            fallback={
+              <p>
+                Authentication: <strong>{authenticationLabel(auth())}</strong>
+              </p>
+            }
+          >
+            <ConnectionSelect label="Authentication" ariaLabel="MCP authentication" required
+              value={authentication()} disabled={locked()} placeholder="Choose authentication"
+              onChange={value => setAuthentication(value as RemoteAuthenticationClass)}
+              options={[
+                { value: "oauth_bearer", label: "OAuth · sign in with your account" },
+                { value: "static_bearer", label: "API token (Bearer)" },
+                { value: "none", label: "No authentication" },
+              ]} />
+            <Show when={endpointFields().length > 1}>
+              <ConnectionSelect label="Server URL setting" required value={field()} disabled={locked()} onChange={setEndpointField}
+                options={endpointFields().map(([name]) => ({ value: name, label: name }))} />
             </Show>
           </Show>
-          <For each={type()?.secretRequirements ?? []}>
-            {(requirement) => (
-              <div class="connection-editor__fields">
-                <Show
-                  when={!original}
-                  fallback={
-                    <p>
-                      {requirement.displayName}:{" "}
-                      {refs()[requirement.name]
-                        ? "Saved in the local vault"
-                        : "Not configured"}
-                    </p>
-                  }
-                >
-                  <label>
-                    <ProfileFieldLabel
-                      label={requirement.displayName}
-                      help="Stored in your device's credential vault. This value is cleared from the form as soon as it is submitted."
-                    />
-                    <input
-                      type="password"
-                      aria-label={requirement.displayName}
-                      autocomplete="new-password"
-                      value={values()[requirement.name] ?? ""}
-                      disabled={locked()}
-                      onInput={(event) =>
-                        setValues((current) => ({
-                          ...current,
-                          [requirement.name]: event.currentTarget.value,
-                        }))
-                      }
-                    />
-                  </label>
-                </Show>
-                <details>
-                  <summary>
-                    {original
-                      ? "Change saved credential reference"
-                      : "Use an existing vault reference"}
-                  </summary>
-                  <label>
-                    Vault reference
-                    <input
-                      aria-label={`${requirement.displayName} vault reference`}
-                      value={refs()[requirement.name] ?? ""}
-                      disabled={locked()}
-                      onInput={(event) =>
-                        setRefs((current) => ({
-                          ...current,
-                          [requirement.name]: event.currentTarget.value,
-                        }))
-                      }
-                    />
-                  </label>
-                </details>
-              </div>
-            )}
-          </For>
-          <details>
-            <summary>Advanced settings document</summary>
-            <p>
-              Non-secret settings declared by this plugin. Do not paste
-              credentials here.
-            </p>
-            <label>
-              Settings (JSON)
-              <textarea
-                aria-label="Connection settings JSON"
-                rows={7}
-                value={JSON.stringify(settings(), null, 2)}
-                disabled={locked()}
-                onChange={(event) => {
-                  try {
-                    const parsed = JSON.parse(event.currentTarget.value);
-                    if (
-                      !parsed ||
-                      Array.isArray(parsed) ||
-                      typeof parsed !== "object" ||
-                      new TextEncoder().encode(event.currentTarget.value)
-                        .length > 65536
-                    )
-                      throw new Error();
-                    setSettings(parsed);
-                    setJsonError(undefined);
-                  } catch {
-                    setJsonError("Enter a JSON object of up to 64 KiB.");
-                  }
-                }}
-              />
-            </label>
-          </details>
-          <Show when={!original && !mcp()}>
-            <label class="connection-editor__default">
-              <input
-                type="checkbox"
-                checked={isDefault()}
-                disabled={locked()}
-                onChange={(event) => setIsDefault(event.currentTarget.checked)}
-              />
-              Use as the default for this service
-            </label>
+          <Show when={auth() === "oauth_bearer"}>
+            <UiAlert title="OAuth sign-in">
+              After saving, review this server’s sign-in settings. Branespace
+              can register a public OAuth client when the service supports it,
+              then opens the provider’s sign-in page for your account authorization.
+            </UiAlert>
           </Show>
-        </section>
-        <section hidden={step() !== "review"} class="connection-editor__fields">
-          <dl class="profile-wizard__review">
-            <div>
-              <dt>Name</dt>
-              <dd>{name()}</dd>
+        </Show>
+        <For each={type()?.secretRequirements ?? []}>
+          {(requirement) => (
+            <div class="connection-editor__fields">
+              <Show
+                when={!original}
+                fallback={
+                  <p>
+                    {requirement.displayName}:{" "}
+                    {refs()[requirement.name]
+                      ? "Saved in the local vault"
+                      : "Not configured"}
+                  </p>
+                }
+              >
+                <ConnectionTextField label={requirement.displayName} type="password"
+                  required={requirement.required && !refs()[requirement.name]} value={values()[requirement.name] ?? ""} disabled={locked()}
+                  help="Stored in your device's credential vault. This value is cleared from the form as soon as it is submitted."
+                  error={refs()[requirement.name] && values()[requirement.name] ? "Use a new credential or a saved reference, not both." : undefined}
+                  onChange={value => setValues(current => ({ ...current, [requirement.name]: value }))} />
+              </Show>
+              <ConnectionDisclosure title={original ? "Change saved credential reference" : "Use an existing vault reference"}>
+                <ConnectionTextField label={`${requirement.displayName} vault reference`} value={refs()[requirement.name] ?? ""}
+                  disabled={locked()} onChange={value => setRefs(current => ({ ...current, [requirement.name]: value }))} />
+              </ConnectionDisclosure>
             </div>
-            <div>
-              <dt>Service</dt>
-              <dd>{type()?.displayName}</dd>
-            </div>
-            <Show when={mcp()}>
-              <div>
-                <dt>Server</dt>
-                <dd>{String(settings()[field()] ?? "")}</dd>
-              </div>
-              <div>
-                <dt>Authentication</dt>
-                <dd>{authenticationLabel(auth())}</dd>
-              </div>
-            </Show>
-            <div>
-              <dt>Credentials</dt>
-              <dd>
-                {auth() === "oauth_bearer"
-                  ? "Sign in after saving"
-                  : (type()?.secretRequirements.length ?? 0)
-                    ? "Stored in the local vault"
-                    : "Not required"}
-              </dd>
-            </div>
-          </dl>
+          )}
+        </For>
+        <ConnectionDisclosure title="Advanced settings document">
+          <p>
+            Non-secret settings declared by this plugin. Do not paste
+            credentials here.
+          </p>
+          <TextField class="br-field" value={jsonDraft()} onChange={setJsonDraft} disabled={locked()}
+            validationState={jsonError() ? "invalid" : "valid"}>
+            <TextField.Label class="br-label">Settings (JSON)</TextField.Label>
+            <TextField.TextArea class="br-input"
+              aria-label="Connection settings JSON"
+              rows={7}
+              onBlur={(event) => {
+                try {
+                  const parsed = JSON.parse(event.currentTarget.value);
+                  if (
+                    !parsed ||
+                    Array.isArray(parsed) ||
+                    typeof parsed !== "object" ||
+                    new TextEncoder().encode(event.currentTarget.value)
+                      .length > 65536
+                  )
+                    throw new Error();
+                  setSettings(parsed);
+                  setJsonError(undefined);
+                } catch {
+                  setJsonError("Enter a JSON object of up to 64 KiB.");
+                }
+              }}
+            />
+            <TextField.ErrorMessage class="br-error">{jsonError()}</TextField.ErrorMessage>
+          </TextField>
+        </ConnectionDisclosure>
+        <Show when={!original && !mcp()}>
+          <ConnectionCheckbox label="Use as the default connection for this service" checked={isDefault()}
+            disabled={locked()} onChange={setIsDefault} />
+        </Show>
+      </section>
+      <section hidden={step() !== "review"} class="connection-editor__fields">
+        <UiKeyValueTable label="Connection review" compact>
+          <tr>
+            <th scope="row">Name</th>
+            <td>{name()}</td>
+          </tr>
+          <tr>
+            <th scope="row">Service</th>
+            <td>{type()?.displayName}</td>
+          </tr>
           <Show when={mcp()}>
-            <p>
-              Next, open Setup to sign in and review access to this server's
-              tool catalog. Tool use is configured separately in Profiles.
-            </p>
+            <tr>
+              <th scope="row">Server</th>
+              <td>{String(settings()[field()] ?? "")}</td>
+            </tr>
+            <tr>
+              <th scope="row">Authentication</th>
+              <td>{authenticationLabel(auth())}</td>
+            </tr>
           </Show>
-        </section>
-      </ProfileWizard>
-    </SystemAgendaDialog>
+          <Show when={!original && !mcp()}>
+            <tr><th scope="row">Default connection</th><td>{isDefault() ? "Yes" : "No"}</td></tr>
+          </Show>
+          <tr>
+            <th scope="row">Credentials</th>
+            <td>
+              {auth() === "oauth_bearer"
+                ? "Sign in after saving"
+                : (type()?.secretRequirements.length ?? 0)
+                  ? "Stored in the local vault"
+                  : "Not required"}
+            </td>
+          </tr>
+        </UiKeyValueTable>
+      </section>
+    </ConnectionWizard>
   );
 }
 

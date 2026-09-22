@@ -60,6 +60,7 @@ from branespace.kernel.domain.computer.resources.computer_resources import (
     ComputerExecutionContractValidationError,
     ComputerExecutionResponse,
 )
+from branespace.kernel.domain.governance.computer_delegation_policy import MAX_EXACT_INTEGER
 
 __all__ = (
     "SEQUENTIAL_RUN_COMPUTER_EVENT_SOURCE",
@@ -297,7 +298,7 @@ def validate_sequential_run_computer_execution_intent_payload(value: Any) -> Map
     ):
         uuid(field_name, payload[field_name])
     integer("move_sequence", payload["move_sequence"], minimum=1)
-    integer("allowance_ordinal", payload["allowance_ordinal"], minimum=1, maximum=16)
+    integer("allowance_ordinal", payload["allowance_ordinal"], minimum=1, maximum=MAX_EXACT_INTEGER)
     literal("actor_id", payload["actor_id"], SEQUENTIAL_RUN_ACTOR_ID)
     if (
         payload["command_origin"] not in {"local.cli", "local.http"}
@@ -492,7 +493,7 @@ def validate_sequential_run_computer_execution_terminal_payload(value: Any) -> M
     ):
         uuid(field_name, payload[field_name])
     integer("move_sequence", payload["move_sequence"], minimum=1)
-    integer("allowance_ordinal", payload["allowance_ordinal"], minimum=1, maximum=16)
+    integer("allowance_ordinal", payload["allowance_ordinal"], minimum=1, maximum=MAX_EXACT_INTEGER)
     for field_name in (
         "delegation_scope_digest",
         "physical_resource_lock_id",

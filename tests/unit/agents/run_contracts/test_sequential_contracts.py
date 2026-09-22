@@ -360,6 +360,18 @@ class SequentialContractTests(unittest.TestCase):
         self.assertEqual(result["approved_predicates"][0]["predicate_ordinal"], 1)
         self.assertEqual(result["safe_resource_descriptor"]["platform_family"], "macos")
 
+        for allowance in (42, 2**53 - 1):
+            plan = _computer_plan() | {"allowance_total": allowance}
+            self.assertEqual(
+                validate_agent_run_sequential_computer_plan_payload(plan)["allowance_total"],
+                allowance,
+            )
+        for allowance in (True, 1.0, 0, 2**53):
+            with self.assertRaises(AgentRunSequentialContractValidationError):
+                validate_agent_run_sequential_computer_plan_payload(
+                    _computer_plan() | {"allowance_total": allowance}
+                )
+
         invalid = _computer_plan()
         invalid["approved_predicates"].append(dict(invalid["approved_predicates"][0]))
         invalid["approved_predicates"][1]["predicate_ordinal"] = 2

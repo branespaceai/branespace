@@ -43,6 +43,9 @@ from branespace.app.services.extensions.runtime.mounted.mounted_currentness impo
     _MountedRuntimeNamespaceChanged,
     _require_mounted_runtime_current,
 )
+from branespace.app.services.governance.computer_delegation_policy import (
+    inspect_computer_delegation_policy,
+)
 from branespace.bootstrap.home.paths import resolve_home
 from branespace.data_layer.sqlite.computer_executions.sequential_operations import (
     SQLiteSequentialRunComputerExecutionStore,
@@ -93,6 +96,9 @@ from branespace.kernel.domain.computer.resources.execution_bindings import (
 from branespace.kernel.domain.extensions.runtime import Move, MoveState
 from branespace.kernel.domain.extensions.runtime_artifacts import (
     RuntimeArtifactValidationError,
+)
+from branespace.kernel.domain.governance.computer_delegation_policy import (
+    ComputerDelegationPolicyDenied,
 )
 from branespace.kernel.ports.agents.sequential_computer_executions import (
     ComputerExecutionPhysicalResourceReservation,
@@ -275,6 +281,17 @@ class SequentialFixtureComputerCurrentnessProof:
         ):
             return SEQUENTIAL_EXECUTION_CURRENTNESS_DENIED
         with self._lock:
+            try:
+                inspect_computer_delegation_policy(home=self._app_home).policy.require_permits(
+                    computer_allowance=self._run_policy.payload["computer_allowance"],
+                    delegation_lifetime_seconds=(
+                        self._run_policy.payload["delegation_lifetime_seconds"]
+                    ),
+                )
+            except ComputerDelegationPolicyDenied:
+                return SEQUENTIAL_EXECUTION_CURRENTNESS_DENIED
+            except Exception:
+                return SEQUENTIAL_EXECUTION_CURRENTNESS_UNAVAILABLE
             return self._inspect_mounted_resource(enforce_shared_quarantine=True)
 
     def prepare_computer_operation(

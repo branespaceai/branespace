@@ -16,7 +16,7 @@ describe("OnboardingWizard transient secret custody", () => {
     document.body.replaceChildren();
   });
 
-  test("clears a secret when the wizard closes and never redisplays it", async () => {
+  test("keeps secret drafts when closing is cancelled, then clears them on confirmed close", async () => {
     const host = document.createElement("div");
     document.body.append(host);
     const [openRequest, setOpenRequest] = createSignal<number>();
@@ -32,20 +32,28 @@ describe("OnboardingWizard transient secret custody", () => {
       host,
     );
 
-    await openInferenceStep(host);
-    setInput(password(host), SECRET);
-    expect(password(host).value).toBe(SECRET);
-    textButton(host, "Close").click();
+    await openInferenceStep(document.body);
+    setInput(password(document.body), SECRET);
+    expect(password(document.body).value).toBe(SECRET);
+    textButton(document.body, "Close").click();
+    expect(password(document.body).value).toBe(SECRET);
+    textButton(document.body, "Continue setup").click();
+    expect(password(document.body).value).toBe(SECRET);
+    expect(Boolean(dialog())).toBe(true);
+    textButton(document.body, "Close").click();
+    textButton(document.body, "Close setup").click();
+    expect(Boolean(dialog())).toBe(false);
+    expect(document.body.querySelector('input[type="password"]')).toBeNull();
     setOpenRequest(1);
-    await waitFor(() => dialog(host).open);
-    await openInferenceStep(host);
+    await waitFor(() => Boolean(dialog()));
+    await openInferenceStep(document.body);
 
-    expect(password(host).value).toBe("");
-    expect(host.textContent).not.toContain(SECRET);
+    expect(password(document.body).value).toBe("");
+    expect(document.body.textContent).not.toContain(SECRET);
     dispose();
   });
 
-  test("clears secret signals whenever either provider selection resets", async () => {
+  test("keeps selected provider drafts independent and clears secrets on deselection", async () => {
     const host = document.createElement("div");
     document.body.append(host);
     const dispose = render(
@@ -59,18 +67,18 @@ describe("OnboardingWizard transient secret custody", () => {
       host,
     );
 
-    await openInferenceStep(host);
-    setInput(password(host), SECRET);
-    textButton(host, "Next: Embeddings").click();
-    radio(host, "embedding-provider", "openai").click();
-    expect(password(host).value).toBe("");
+    await openInferenceStep(document.body);
+    setInput(password(document.body), SECRET);
+    textButton(document.body, "Next: Embeddings").click();
+    document.body.querySelector<HTMLInputElement>('input[name="embedding-providers"][value="openai"]')!.click();
+    expect(password(document.body).value).toBe(SECRET);
 
-    textButton(host, "Back").click();
-    setInput(password(host), SECRET);
-    radio(host, "provider", "ollama").click();
-    radio(host, "provider", "openai").click();
-    expect(password(host).value).toBe("");
-    expect(host.textContent).not.toContain(SECRET);
+    textButton(document.body, "Back").click();
+    setInput(password(document.body), SECRET);
+    document.body.querySelector<HTMLInputElement>('input[name="inference-providers"][value="openai"]')!.click();
+    document.body.querySelector<HTMLInputElement>('input[name="inference-providers"][value="openai"]')!.click();
+    expect(password(document.body).value).toBe("");
+    expect(document.body.textContent).not.toContain(SECRET);
     dispose();
   });
 
@@ -95,28 +103,38 @@ describe("OnboardingWizard transient secret custody", () => {
       host,
     );
 
-    await openInferenceStep(host);
-    setInput(password(host), SECRET);
-    const prepare = host.querySelector<HTMLButtonElement>(
-      "button.onboarding__discovery",
+    await openInferenceStep(document.body);
+    setInput(password(document.body), SECRET);
+    const prepare = document.body.querySelector<HTMLButtonElement>(
+      'button[aria-label="Fetch inference models from OpenAI"]',
     );
     if (prepare === null) throw new Error("missing provider preparation button");
     prepare.click();
     await waitFor(() => prepareProvider.mock.calls.length === 1);
 
-    expect(password(host).value).toBe("");
+    expect(password(document.body).value).toBe("");
     expect(prepareProvider.mock.calls[0]?.[0].secretValues).toEqual({
       api_key: SECRET,
     });
     rejectPreparation?.(new Error(`Provider reflected ${SECRET}.`));
     await waitFor(() =>
-      host.textContent?.includes(
+      document.body.textContent?.includes(
         "Onboarding operation failed without disclosing provider details.",
       ),
     );
-    expect(password(host).value).toBe("");
+    expect(password(document.body).value).toBe("");
+    expect(password(document.body).getAttribute("aria-invalid")).toBe("false");
     expect(prepareProvider).toHaveBeenCalledTimes(1);
-    expect(host.textContent).not.toContain(SECRET);
+    expect(document.body.textContent).not.toContain(SECRET);
+    expect(document.body.querySelector(".br-dialog-window__footer")?.textContent)
+      .toContain("Onboarding operation failed without disclosing provider details.");
+    const currentPrepareButton = () => document.body.querySelector<HTMLButtonElement>(
+      'button[aria-label="Fetch inference models from OpenAI"]',
+    )!;
+    await waitFor(() => !currentPrepareButton().disabled);
+    currentPrepareButton().click();
+    expect(password(document.body).getAttribute("aria-invalid")).toBe("true");
+    expect(prepareProvider).toHaveBeenCalledTimes(1);
     dispose();
   });
 
@@ -141,30 +159,30 @@ describe("OnboardingWizard transient secret custody", () => {
       host,
     );
 
-    await openInferenceStep(host);
-    setInput(password(host), SECRET);
-    textButton(host, "Next: Embeddings").click();
-    textButton(host, "Next: Review").click();
-    textButton(host, "Finish setup").click();
+    await openInferenceStep(document.body);
+    setInput(password(document.body), SECRET);
+    textButton(document.body, "Next: Embeddings").click();
+    textButton(document.body, "Next: Review").click();
+    textButton(document.body, "Finish setup").click();
     await waitFor(() => applyOnboarding.mock.calls.length === 1);
 
-    expect(password(host).value).toBe("");
+    expect(password(document.body).value).toBe("");
     expect(applyOnboarding.mock.calls[0]?.[0].inference.secretValues).toEqual({
       api_key: SECRET,
     });
     rejectApply?.(new Error("Onboarding outcome is unknown."));
-    await waitFor(() => host.textContent?.includes("outcome is unknown"));
+    await waitFor(() => document.body.textContent?.includes("outcome is unknown"));
     expect(applyOnboarding).toHaveBeenCalledTimes(1);
-    expect(password(host).value).toBe("");
-    expect(host.textContent).not.toContain(SECRET);
+    expect(password(document.body).value).toBe("");
+    expect(document.body.textContent).not.toContain(SECRET);
     dispose();
   });
 });
 
 async function openInferenceStep(root: ParentNode): Promise<void> {
   await waitFor(() => root.textContent?.includes("Choose a plugin source"));
-  const current = root.querySelector('[aria-current="step"]');
-  if (current?.textContent?.includes("Plugin source")) {
+  const registry = root.querySelector<HTMLElement>('[aria-labelledby="onboarding-step-registry"]');
+  if (registry && !registry.hidden) {
     textButton(root, "Next: Inference").click();
   }
   await waitFor(() => root.textContent?.includes("Inference API key"));
@@ -352,23 +370,15 @@ function password(root: ParentNode): HTMLInputElement {
   return found;
 }
 
-function dialog(root: ParentNode): HTMLDialogElement {
-  const found = root.querySelector<HTMLDialogElement>("dialog.onboarding");
-  if (found === null) throw new Error("missing onboarding dialog");
-  return found;
-}
-
-function radio(root: ParentNode, name: string, value: string): HTMLInputElement {
-  const found = root.querySelector<HTMLInputElement>(
-    `input[type="radio"][name="${name}"][value="${value}"]`,
-  );
-  if (found === null) throw new Error(`missing radio: ${name}/${value}`);
+function dialog(): HTMLDivElement | null {
+  const found = document.querySelector<HTMLDivElement>('[role="dialog"].onboarding');
   return found;
 }
 
 function textButton(root: ParentNode, label: string): HTMLButtonElement {
   const found = Array.from(root.querySelectorAll<HTMLButtonElement>("button")).find(
-    (candidate) => candidate.textContent?.replace(/\s+/gu, " ").trim() === label,
+    (candidate) => candidate.textContent?.replace(/\s+/gu, " ").trim() === label
+      || candidate.getAttribute("aria-label") === label,
   );
   if (found === undefined) throw new Error(`missing button: ${label}`);
   return found;

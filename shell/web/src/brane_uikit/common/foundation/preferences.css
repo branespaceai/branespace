@@ -1,0 +1,35 @@
+/* UIKit-owned. */
+@layer br.preferences {
+  /* Author control layouts must respect native hidden state. */
+  .br-uikit [hidden]:not([hidden="until-found"]) { display: none; }
+  .br-uikit[data-density="comfortable"] { --br-control-height: 2.75rem; --br-card-padding: 1.5rem; --br-row-gap: 1.1rem; }
+  .br-uikit[data-motion="reduced"] *, .br-uikit[data-motion="reduced"] *::before, .br-uikit[data-motion="reduced"] *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
+  .br-uikit[data-motion="reduced"] { scroll-behavior: auto; }
+  @media (prefers-reduced-motion: reduce) {
+    :where(.br-uikit, .br-uikit *), :where(.br-uikit, .br-uikit *)::before, :where(.br-uikit, .br-uikit *)::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
+    .br-uikit { scroll-behavior: auto; }
+  }
+  @media (pointer: coarse) {
+    .br-uikit { --br-control-height: 2.75rem; }
+    .br-switch-row { min-height: 2.75rem; }
+    .br-checkbox, .br-radio { min-height: 2.25rem; }
+    .br-page { min-height: 2.5rem; width: 2rem; }
+    .br-combobox__input, .br-input, .br-number__input, .br-composer__input { font-size: 1rem; }
+    .br-slider__thumb { width: 1.1rem; height: 1.1rem; top: -.425rem; }
+    .br-composer__footer .br-send { min-height: 2.75rem; height: 2.75rem; width: 2.75rem; }
+  }
+  @media (prefers-contrast: more) {
+    .br-uikit { --br-border: var(--br-text-muted); --br-control-border: var(--br-text-muted); }
+  }
+  @media (forced-colors: active) {
+    :where(.br-uikit, .br-uikit *), :where(.br-uikit, .br-uikit *)::before, :where(.br-uikit, .br-uikit *)::after { box-shadow: none !important; text-shadow: none !important; backdrop-filter: none !important; }
+    .br-card, .br-popup, .br-dialog, .br-toast, .br-tooltip { background: Canvas; color: CanvasText; border-color: CanvasText; }
+    .br-button, .br-icon-button, .br-select, .br-input, .br-combobox, .br-number__control { border: 1px solid ButtonText; background: ButtonFace; color: ButtonText; }
+    .br-switch, .br-checkbox__control, .br-radio__control { border-color: ButtonText; }
+    .br-switch[data-checked], .br-checkbox__control[data-checked], .br-radio__indicator, .br-progress__fill, .br-tab-indicator { forced-color-adjust: none; background: Highlight; color: HighlightText; }
+    .br-switch__thumb, .br-slider__thumb { forced-color-adjust: none; background: ButtonText; border-color: Canvas; }
+    .br-tab[data-selected], .br-tab[aria-selected="true"], .br-page[aria-current="page"] { outline: 2px solid Highlight; }
+    .br-overlay { background: Canvas; opacity: .8; }
+    :where(.br-uikit) :focus-visible { outline-color: Highlight; }
+  }
+}

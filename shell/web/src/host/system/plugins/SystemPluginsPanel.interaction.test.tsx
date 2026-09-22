@@ -1,6 +1,6 @@
 import { createSignal } from "solid-js";
 import { render } from "solid-js/web";
-import { afterEach, describe, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
 import type {
   PluginInventory,
@@ -15,7 +15,9 @@ import { SystemPluginsPanel } from "./SystemPluginsPanel";
 const disposers: Array<() => void> = [];
 
 describe("SystemPluginsPanel dense inventory projection", () => {
+  beforeEach(() => vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} }));
   afterEach(() => {
+    vi.unstubAllGlobals();
     for (const dispose of disposers.splice(0)) dispose();
     document.body.replaceChildren();
   });
@@ -34,10 +36,10 @@ describe("SystemPluginsPanel dense inventory projection", () => {
       detailsRequest={{ id: 1, pluginId: "ai.branespace.example.1" }}
     />, host));
     setCurrent(inventory([plugin(0, { installed: true }), plugin(1, { installed: true, enabled: true, activated: true, runtimeLoaded: true })]));
-    await vi.waitFor(() => expect(host.querySelector("dialog[open]")?.textContent).toContain("Plugin 1"));
+    await vi.waitFor(() => expect(document.body.querySelector("[role=\"dialog\"][data-expanded]")?.textContent).toContain("Plugin 1"));
     expect(onAction).not.toHaveBeenCalled();
-    expect(host.querySelector("dialog[open]")?.textContent).toContain("Disable");
-    expect(host.querySelector("dialog[open]")?.textContent).not.toContain("Plugin 0");
+    expect(document.body.querySelector("[role=\"dialog\"][data-expanded]")?.textContent).toContain("Disable");
+    expect(document.body.querySelector("[role=\"dialog\"][data-expanded]")?.textContent).not.toContain("Plugin 0");
   });
 
   test("renders the shared loading indicator for a pending Core inventory", () => {
@@ -65,10 +67,10 @@ describe("SystemPluginsPanel dense inventory projection", () => {
     );
     disposers.push(dispose);
 
-    const indicator = host.querySelector<HTMLElement>(".ui-loading-indicator");
+    const indicator = document.body.querySelector<HTMLElement>(".ui-loading-indicator");
     expect(indicator?.getAttribute("role")).toBe("status");
     expect(indicator?.textContent).toBe("Reading Core plugin projections…");
-    expect(host.textContent).not.toContain("No plugin projections are available");
+    expect(document.body.textContent).not.toContain("No plugin projections are available");
   });
 
   test("offers an explicit retry while runtime verification keeps the Shell locked", () => {
@@ -97,7 +99,7 @@ describe("SystemPluginsPanel dense inventory projection", () => {
     );
     disposers.push(dispose);
 
-    button(host, "Retry runtime verification").click();
+    button(document.body, "Retry runtime verification").click();
     expect(retry).toHaveBeenCalledOnce();
   });
 
@@ -113,27 +115,27 @@ describe("SystemPluginsPanel dense inventory projection", () => {
       ),
     );
 
-    expect(host.querySelectorAll(".plugin-card")).toHaveLength(48);
-    expect(host.textContent).toContain("Show 12 more");
+    expect(document.body.querySelectorAll(".plugin-card")).toHaveLength(48);
+    expect(document.body.textContent).toContain("Show 12 more");
 
-    const search = host.querySelector<HTMLInputElement>('input[type="search"]');
+    const search = document.body.querySelector<HTMLInputElement>('input[type="search"]');
     expect(search?.getAttribute("placeholder")).toBe(
       "Search installed plugins",
     );
     setInput(search, "Plugin 59");
     await Promise.resolve();
 
-    expect(host.querySelectorAll(".plugin-card")).toHaveLength(1);
-    expect(host.textContent).toContain("Plugin 59");
-    expect(host.textContent).toContain("1 of 60");
+    expect(document.body.querySelectorAll(".plugin-card")).toHaveLength(1);
+    expect(document.body.textContent).toContain("Plugin 59");
+    expect(document.body.textContent).toContain("1 of 60");
 
     setInput(search, "");
     await Promise.resolve();
-    expect(host.querySelectorAll(".plugin-card")).toHaveLength(48);
+    expect(document.body.querySelectorAll(".plugin-card")).toHaveLength(48);
 
-    button(host, "Show 12 more").click();
+    button(document.body, "Show 12 more").click();
     await Promise.resolve();
-    expect(host.querySelectorAll(".plugin-card")).toHaveLength(60);
+    expect(document.body.querySelectorAll(".plugin-card")).toHaveLength(60);
   });
 
   test("filters installed and available plugins before applying search", async () => {
@@ -150,37 +152,37 @@ describe("SystemPluginsPanel dense inventory projection", () => {
       ]),
     );
 
-    expect(selectedTab(host)?.textContent).toContain("Installed");
-    expect(host.querySelectorAll(".plugin-card")).toHaveLength(2);
-    expect(host.textContent).toContain("Plugin 0");
-    expect(host.textContent).not.toContain("Plugin 2");
-    expect(host.querySelector(".plugin-phases")).toBeNull();
-    expect(host.querySelector(".system-section-heading")).toBeNull();
+    expect(selectedFilter(host)?.labels?.[0]?.textContent).toContain("Installed");
+    expect(document.body.querySelectorAll(".plugin-card")).toHaveLength(2);
+    expect(document.body.textContent).toContain("Plugin 0");
+    expect(document.body.textContent).not.toContain("Plugin 2");
+    expect(document.body.querySelector(".plugin-phases")).toBeNull();
+    expect(document.body.querySelector(".system-section-heading")).toBeNull();
 
-    button(host, "Available 2").click();
+    filterInput(host, "available").click();
     await Promise.resolve();
 
-    expect(selectedTab(host)?.textContent).toContain("Available");
-    expect(host.querySelectorAll(".plugin-card")).toHaveLength(2);
-    expect(host.textContent).toContain("Plugin 2");
-    expect(host.textContent).not.toContain("Plugin 0");
-    expect(host.textContent).not.toContain("Plugin 4");
+    expect(selectedFilter(host)?.labels?.[0]?.textContent).toContain("Available");
+    expect(document.body.querySelectorAll(".plugin-card")).toHaveLength(2);
+    expect(document.body.textContent).toContain("Plugin 2");
+    expect(document.body.textContent).not.toContain("Plugin 0");
+    expect(document.body.textContent).not.toContain("Plugin 4");
 
-    const search = host.querySelector<HTMLInputElement>('input[type="search"]');
+    const search = document.body.querySelector<HTMLInputElement>('input[type="search"]');
     expect(search?.getAttribute("placeholder")).toBe(
       "Search available plugins",
     );
     setInput(search, "Plugin 3");
     await Promise.resolve();
-    expect(host.querySelectorAll(".plugin-card")).toHaveLength(1);
-    expect(host.textContent).toContain("1 of 2");
+    expect(document.body.querySelectorAll(".plugin-card")).toHaveLength(1);
+    expect(document.body.textContent).toContain("1 of 2");
 
     setInput(search, "");
     await Promise.resolve();
-    button(host, "All 5").click();
+    filterInput(host, "all").click();
     await Promise.resolve();
-    expect(host.querySelectorAll(".plugin-card")).toHaveLength(5);
-    expect(host.textContent).toContain("Plugin 4");
+    expect(document.body.querySelectorAll(".plugin-card")).toHaveLength(5);
+    expect(document.body.textContent).toContain("Plugin 4");
   });
 
   test("shows exact local and installed releases without inferring update direction", async () => {
@@ -206,19 +208,19 @@ describe("SystemPluginsPanel dense inventory projection", () => {
       onAction,
     );
 
-    const card = host.querySelector<HTMLElement>(".plugin-card");
+    const card = document.body.querySelector<HTMLElement>(".plugin-card");
     expect(card?.textContent).toContain("Installed v1.0.0");
     expect(card?.textContent).toContain("Local source v0.9.0");
     expect(card?.textContent).toContain(
       "Local source release 0.9.0 differs from installed release 1.0.0",
     );
 
-    buttonByAriaLabel(host, "Actions and details for Plugin 0").click();
+    openMenu(host, "Plugin 0");
     await Promise.resolve();
     const menu = document.querySelector<HTMLElement>('[role="menu"]');
     expect(menu?.textContent).toContain("Replace release");
     expect(menu?.textContent).not.toContain("Update");
-    button(menu!, "Replace release").click();
+    selectMenuItem(menu!, "Replace release");
     expect(onAction).toHaveBeenCalledWith(
       expect.objectContaining({
         pluginId: "ai.branespace.example.0",
@@ -270,15 +272,15 @@ describe("SystemPluginsPanel dense inventory projection", () => {
     expect(listPluginRegistries).not.toHaveBeenCalled();
     expect(listPluginRegistryCatalog).not.toHaveBeenCalled();
 
-    button(host, "Check for updates").click();
+    button(document.body, "Check for updates").click();
     await vi.waitFor(() => {
       expect(listPluginRegistryCatalog).toHaveBeenCalledTimes(1);
     });
     expect(
-      host.querySelector<HTMLElement>(".plugin-update-check__loading")
+      document.body.querySelector<HTMLElement>(".plugin-update-check__loading")
         ?.textContent,
     ).toBe("Checking enabled registries for installed plugin releases…");
-    expect(button(host, "Checking…").disabled).toBe(true);
+    expect(button(document.body, "Checking…").disabled).toBe(true);
 
     pendingCatalog.resolve({
       ...catalogPage(
@@ -299,19 +301,19 @@ describe("SystemPluginsPanel dense inventory projection", () => {
     });
 
     await vi.waitFor(() => {
-      expect(host.textContent).toContain("Higher numeric version advertised");
+      expect(document.body.textContent).toContain("Higher numeric version advertised");
     });
-    expect(host.textContent).toContain("Installed v1.0.0 → advertised v1.1.0");
-    expect(host.textContent).toContain(
+    expect(document.body.textContent).toContain("Installed v1.0.0 → advertised v1.1.0");
+    expect(document.body.textContent).toContain(
       "Local registry · ai.branespace.registry.local",
     );
-    expect(host.textContent).toContain(
+    expect(document.body.textContent).toContain(
       "cannot yet prove candidate compatibility or installability",
     );
-    expect(host.textContent).toContain("Remote acquisition is unavailable.");
-    expect(button(host, "Review local release")).not.toBeNull();
+    expect(document.body.textContent).toContain("Remote acquisition is unavailable.");
+    expect(button(document.body, "Review local release")).not.toBeNull();
     expect(
-      Array.from(host.querySelectorAll("button")).some((item) =>
+      Array.from(document.body.querySelectorAll("button")).some((item) =>
         /install update|update now/i.test(item.textContent ?? ""),
       ),
     ).toBe(false);
@@ -376,18 +378,18 @@ describe("SystemPluginsPanel dense inventory projection", () => {
       operations,
     );
 
-    button(host, "Check for updates").click();
-    await vi.waitFor(() => expect(host.textContent).toContain("Registry conflict"));
+    button(document.body, "Check for updates").click();
+    await vi.waitFor(() => expect(document.body.textContent).toContain("Registry conflict"));
 
-    expect(host.textContent).toContain("advertised v1.1.0");
-    expect(host.textContent).toContain("advertised v2.0.0");
-    expect(host.textContent).toContain("Local registry");
-    expect(host.textContent).toContain("Second registry");
+    expect(document.body.textContent).toContain("advertised v1.1.0");
+    expect(document.body.textContent).toContain("advertised v2.0.0");
+    expect(document.body.textContent).toContain("Local registry");
+    expect(document.body.textContent).toContain("Second registry");
   });
 
   test("opens accessible plugin details from the card and keeps lifecycle actions in the menu", async () => {
-    const dialog = document.createElement("dialog");
-    dialog.setAttribute("open", "");
+    const dialog = document.createElement("div");
+    dialog.setAttribute("role", "dialog");
     document.body.append(dialog);
     const onAction = vi.fn();
     renderPanel(
@@ -405,7 +407,7 @@ describe("SystemPluginsPanel dense inventory projection", () => {
     openDetails.click();
     await Promise.resolve();
 
-    const details = dialog.querySelector<HTMLDialogElement>(
+    const details = document.querySelector<HTMLDivElement>(
       ".plugin-detail-dialog",
     );
     expect(details).not.toBeNull();
@@ -416,14 +418,21 @@ describe("SystemPluginsPanel dense inventory projection", () => {
     expect(details?.textContent).toContain("InstalledYes");
     expect(details?.textContent).toContain("RuntimeNot loaded");
     expect(details?.textContent).toContain("Lifecycle actions are validated");
+    const technical = button(details!, "Technical details");
+    expect(technical.getAttribute("aria-expanded")).toBe("false");
+    technical.click();
+    expect(technical.getAttribute("aria-expanded")).toBe("true");
+    expect(details?.querySelector('table[aria-label="Technical details"]')?.textContent).toContain("ai.branespace.example.0");
+    technical.click();
+    expect(technical.getAttribute("aria-expanded")).toBe("false");
 
     buttonByAriaLabel(details!, "Close plugin details").click();
     await Promise.resolve();
     await Promise.resolve();
-    expect(dialog.querySelector(".plugin-detail-dialog")).toBeNull();
-    expect(document.activeElement).toBe(openDetails);
+    expect(document.querySelector(".plugin-detail-dialog")).toBeNull();
+    await vi.waitFor(() => expect(document.activeElement).toBe(openDetails));
 
-    buttonByAriaLabel(dialog, "Actions and details for Plugin 0").click();
+    openMenu(dialog, "Plugin 0");
     await Promise.resolve();
 
     const menu = dialog.querySelector<HTMLElement>('[role="menu"]');
@@ -431,11 +440,11 @@ describe("SystemPluginsPanel dense inventory projection", () => {
     expect(card?.contains(menu ?? null)).toBe(false);
     expect(menu?.textContent).toContain("Open details");
     expect(menu?.textContent).not.toContain("SourceYes");
-    expect(menu?.textContent).toContain("Lifecycle Actions");
+    expect(menu?.querySelector('[role="group"][aria-label="Lifecycle actions"]')).not.toBeNull();
 
-    button(menu!, "Open details").click();
+    selectMenuItem(menu!, "Open details");
     await Promise.resolve();
-    const detailsFromMenu = dialog.querySelector<HTMLDialogElement>(
+    const detailsFromMenu = document.querySelector<HTMLDivElement>(
       ".plugin-detail-dialog",
     );
     expect(detailsFromMenu).not.toBeNull();
@@ -451,25 +460,25 @@ describe("SystemPluginsPanel dense inventory projection", () => {
     await Promise.resolve();
     expect(escapeEvent.defaultPrevented).toBe(true);
     expect(parentEscape).not.toHaveBeenCalled();
-    expect(dialog.open).toBe(true);
-    expect(dialog.querySelector(".plugin-detail-dialog")).toBeNull();
-    expect(document.activeElement).toBe(openDetails);
+    expect(dialog.isConnected).toBe(true);
+    expect(document.querySelector(".plugin-detail-dialog")).toBeNull();
+    await vi.waitFor(() => expect(document.activeElement).toBe(openDetails));
 
-    buttonByAriaLabel(dialog, "Actions and details for Plugin 0").click();
+    openMenu(dialog, "Plugin 0");
     await Promise.resolve();
     const reopenedMenu = dialog.querySelector<HTMLElement>('[role="menu"]');
-    button(reopenedMenu!, "Enable").click();
+    selectMenuItem(reopenedMenu!, "Enable");
     await Promise.resolve();
     expect(onAction).toHaveBeenCalledTimes(1);
     expect(onAction).toHaveBeenCalledWith(
       expect.objectContaining({ pluginId: "ai.branespace.example.0" }),
       "enable",
     );
-    expect(dialog.querySelector('[role="menu"]')).toBeNull();
+    await vi.waitFor(() => expect(dialog.querySelector('[role="menu"]')).toBeNull());
 
     openDetails.click();
     await Promise.resolve();
-    const actionDetails = dialog.querySelector<HTMLDialogElement>(
+    const actionDetails = document.querySelector<HTMLDivElement>(
       ".plugin-detail-dialog",
     );
     button(actionDetails!, "Enable").click();
@@ -484,14 +493,13 @@ describe("SystemPluginsPanel dense inventory projection", () => {
 
     openDetails.click();
     await Promise.resolve();
-    const backdropDetails = dialog.querySelector<HTMLDialogElement>(
-      ".plugin-detail-dialog",
-    );
-    backdropDetails?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    expect(document.querySelector(".plugin-detail-dialog")).not.toBeNull();
+    await new Promise(resolve => setTimeout(resolve, 0));
+    document.querySelector(".br-overlay")!.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, button: 0 }));
     await Promise.resolve();
     await Promise.resolve();
-    expect(dialog.open).toBe(true);
-    expect(dialog.querySelector(".plugin-detail-dialog")).toBeNull();
+    expect(dialog.isConnected).toBe(true);
+    expect(document.querySelector(".plugin-detail-dialog")).toBeNull();
   });
 
   test("keeps lifecycle action feedback inside the open plugin details dialog", async () => {
@@ -538,7 +546,7 @@ describe("SystemPluginsPanel dense inventory projection", () => {
 
     buttonByAriaLabel(host, "Open details for Plugin 0").click();
     await Promise.resolve();
-    const details = host.querySelector<HTMLDialogElement>(
+    const details = document.body.querySelector<HTMLDivElement>(
       ".plugin-detail-dialog",
     );
     expect(details).not.toBeNull();
@@ -548,7 +556,7 @@ describe("SystemPluginsPanel dense inventory projection", () => {
     await Promise.resolve();
     const errorMessage = "Core rejected this exact plugin release.";
     const matchingErrors = Array.from(
-      host.querySelectorAll<HTMLElement>('[role="alert"]'),
+      document.body.querySelectorAll<HTMLElement>('[role="alert"]'),
     ).filter((alert) => alert.textContent?.trim() === errorMessage);
     expect(matchingErrors).toHaveLength(1);
     expect(details?.contains(matchingErrors[0]!)).toBe(true);
@@ -557,7 +565,7 @@ describe("SystemPluginsPanel dense inventory projection", () => {
     setLifecycleStatus("Plugin enabled.");
     await Promise.resolve();
     const matchingStatuses = Array.from(
-      host.querySelectorAll<HTMLElement>('[role="status"]'),
+      document.body.querySelectorAll<HTMLElement>('[role="status"]'),
     ).filter((status) => status.textContent?.trim() === "Plugin enabled.");
     expect(matchingStatuses).toHaveLength(1);
     expect(details?.contains(matchingStatuses[0]!)).toBe(true);
@@ -566,11 +574,11 @@ describe("SystemPluginsPanel dense inventory projection", () => {
     await Promise.resolve();
     await Promise.resolve();
     expect(dismissLifecycleFeedback).toHaveBeenCalledTimes(2);
-    expect(host.textContent).not.toContain("Plugin enabled.");
+    expect(document.body.textContent).not.toContain("Plugin enabled.");
 
     buttonByAriaLabel(host, "Open details for Plugin 1").click();
     await Promise.resolve();
-    const otherDetails = host.querySelector<HTMLDialogElement>(
+    const otherDetails = document.body.querySelector<HTMLDivElement>(
       ".plugin-detail-dialog",
     );
     expect(otherDetails).not.toBeNull();
@@ -578,7 +586,7 @@ describe("SystemPluginsPanel dense inventory projection", () => {
     setLifecycleError("Plugin 0 failed while Plugin 1 was open.");
     await Promise.resolve();
     const otherPluginError = Array.from(
-      host.querySelectorAll<HTMLElement>('[role="alert"]'),
+      document.body.querySelectorAll<HTMLElement>('[role="alert"]'),
     ).find(
       (alert) => alert.textContent?.trim() ===
         "Plugin 0 failed while Plugin 1 was open.",
@@ -588,7 +596,7 @@ describe("SystemPluginsPanel dense inventory projection", () => {
 
     button(otherDetails!, "Close").click();
     await Promise.resolve();
-    expect(host.textContent).toContain(
+    expect(document.body.textContent).toContain(
       "Plugin 0 failed while Plugin 1 was open.",
     );
   });
@@ -641,10 +649,10 @@ describe("SystemPluginsPanel dense inventory projection", () => {
 
     buttonByAriaLabel(host, "Open details for Plugin 0").click();
     await vi.waitFor(() => {
-      expect(host.textContent).toContain("A longer publisher description");
+      expect(document.body.textContent).toContain("A longer publisher description");
     });
 
-    const details = host.querySelector(".plugin-detail-dialog");
+    const details = document.body.querySelector(".plugin-detail-dialog");
     expect(details?.textContent).toContain("<strong>literal markup</strong>");
     expect(details?.querySelector("strong")?.textContent).not.toBe(
       "literal markup",
@@ -701,23 +709,23 @@ describe("SystemPluginsPanel dense inventory projection", () => {
     buttonByAriaLabel(host, "Open details for Plugin 0").click();
     await vi.waitFor(() => expect(listPluginRegistryCatalog).toHaveBeenCalledTimes(1));
     expect(
-      host.querySelector<HTMLElement>(
+      document.body.querySelector<HTMLElement>(
         ".plugin-detail-dialog__loading.ui-loading-indicator",
       )?.textContent,
     ).toBe("Loading publisher information from Core…");
-    buttonByAriaLabel(host, "Close plugin details").click();
+    buttonByAriaLabel(document.body, "Close plugin details").click();
     await Promise.resolve();
     buttonByAriaLabel(host, "Open details for Plugin 1").click();
     await vi.waitFor(() => expect(listPluginRegistryCatalog).toHaveBeenCalledTimes(2));
 
     secondCatalog.resolve(catalogPage(source, "ai.branespace.example.1", "Second publisher detail."));
-    await vi.waitFor(() => expect(host.textContent).toContain("Second publisher detail."));
+    await vi.waitFor(() => expect(document.body.textContent).toContain("Second publisher detail."));
     firstCatalog.resolve(catalogPage(source, "ai.branespace.example.0", "Stale first detail."));
     await Promise.resolve();
     await Promise.resolve();
 
-    expect(host.textContent).toContain("Second publisher detail.");
-    expect(host.textContent).not.toContain("Stale first detail.");
+    expect(document.body.textContent).toContain("Second publisher detail.");
+    expect(document.body.textContent).not.toContain("Stale first detail.");
   });
 });
 
@@ -925,6 +933,21 @@ function buttonByAriaLabel(root: ParentNode, label: string): HTMLButtonElement {
   return found;
 }
 
-function selectedTab(root: ParentNode): HTMLButtonElement | null {
-  return root.querySelector<HTMLButtonElement>('[role="tab"][aria-selected="true"]');
+function selectedFilter(root: ParentNode): HTMLInputElement | null {
+  return root.querySelector<HTMLInputElement>('.br-segmented input:checked');
+}
+function filterInput(root: ParentNode, value: string): HTMLInputElement {
+  return root.querySelector<HTMLInputElement>(`.br-segmented input[value="${value}"]`)!;
+}
+function openMenu(root: ParentNode, name: string): void {
+  buttonByAriaLabel(root, `Actions and details for ${name}`).dispatchEvent(
+    new PointerEvent("pointerdown", { button: 0, pointerType: "mouse", bubbles: true }),
+  );
+}
+
+function selectMenuItem(root: ParentNode, label: string): void {
+  const item = [...root.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((item) => item.textContent?.trim() === label);
+  if (!item) throw new Error(`Menu item not found: ${label}`);
+  item.focus();
+  item.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
 }

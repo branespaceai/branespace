@@ -74,9 +74,12 @@ from branespace.kernel.domain.agents.sequential.contracts.sequential_requirement
 )
 from branespace.kernel.domain.agents.sequential.contracts.sequential_session_metadata import (
     SequentialAgentRunBinding,
+    sequential_agent_run_authority_scope,
+    sequential_agent_run_job_metadata,
 )
 from branespace.kernel.domain.extensions.plugins import PluginManifest
 from branespace.kernel.domain.extensions.runtime import JobState, MoveState, RunState
+from branespace.kernel.domain.governance.agent_run_policy import AgentRunPolicySnapshot
 from branespace.kernel.domain.governance.permissions import RiskClass
 from branespace.kernel.domain.substrate.json_values import to_json_compatible
 from branespace.kernel.domain.tools.agent.authority.approvals import ToolOperationApproval
@@ -128,7 +131,14 @@ class _OuterSession:
 
 
 class FunctionToolModelMoveTests(unittest.TestCase):
-    def setUp(self, *, profile=FUNCTION_TOOLS_PROFILE, artifacts=(), session_initializer=None):
+    def setUp(
+        self,
+        *,
+        profile=FUNCTION_TOOLS_PROFILE,
+        artifacts=(),
+        session_initializer=None,
+        model_policy: AgentRunPolicySnapshot | None = None,
+    ):
         # Staged code reads only a disposable fixture control file. Changing a
         # response does not mutate registered source/artifact identity.
         temporary = tempfile.TemporaryDirectory()
@@ -301,9 +311,23 @@ def register(context):
             self.claim = session_initializer(home=self.home, binding=self.binding)
             self.job, self.run = self.claim.job, self.claim.run
         else:
+            initiator = AgentRunInitiator.for_local_operator(command_origin="local.cli")
+            plan_commitment = "hmac-sha256:" + "1" * 64
+            authority = sequential_agent_run_authority_scope(
+                initiator=initiator, binding=self.binding, plan_commitment=plan_commitment
+            )
             job = self.runtime.create_job(
                 job_type="agent.run.v1",
-                payload={"schema_version": 1},
+                payload=sequential_agent_run_job_metadata(
+                    invocation_id=str(uuid4()),
+                    initiator=initiator,
+                    binding=self.binding,
+                    authority_scope=authority,
+                    delegation_id=str(uuid4()),
+                    delegation_scope_digest="sha256:" + "2" * 64,
+                    plan_commitment=plan_commitment,
+                    agent_run_policy=model_policy,
+                ),
                 actor_id="local.node.operator",
             )
             self.job = self.runtime.transition_job(
@@ -370,6 +394,11 @@ def register(context):
             model_scope=self.scope,
             tool_scopes=self.admission.agent_use_scopes,
             expires_at=self.deadline,
+            **(
+                {"maximum_model_rounds": model_policy.policy.maximum_model_rounds}
+                if model_policy is not None
+                else {}
+            ),
         )
         self.identity = SequentialAgentModelCallbackIdentity(
             invocation_id=self.claim.job.payload["invocation_id"] if self.claim else str(uuid4()),
@@ -403,6 +432,7 @@ def register(context):
             bound=self.bound,
             deadline=self.deadline,
             utc_now=lambda: self.now,
+            model_policy=model_policy,
         )
         self.addCleanup(self.moves.close)
 

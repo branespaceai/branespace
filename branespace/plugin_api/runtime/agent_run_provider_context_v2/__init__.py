@@ -65,6 +65,11 @@ class AgentRunProviderContextV2(Protocol):
     def activity_available(self) -> bool: ...
 
     @property
+    def maximum_model_rounds(self) -> int:
+        """Captured host policy ceiling for model callbacks in this Run."""
+        ...
+
+    @property
     def tool_definitions(self) -> tuple[BoundToolDefinition, ...]: ...
 
     @property

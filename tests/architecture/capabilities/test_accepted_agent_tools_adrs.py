@@ -138,21 +138,6 @@ class AcceptedAgentToolsAdrTests(unittest.TestCase):
         ):
             self.assertIn(phrase, text)
 
-    def test_saved_defaults_remain_non_authorizing_request_templates(self):
-        adr = next(ADR_DIRECTORY.rglob("ADR-159-*.md")).read_text()
-        text = " ".join(companion(159).split())
-        spine = (ADR_DIRECTORY / "README.md").read_text()
-        self.assertIn("saved-defaults amendment", spine)
-        self.assertIn("Editing defaults does not alter an accepted turn", adr)
-        for phrase in (
-            "`scope_type=app`, `scope_id=agentic_engine`, `key=run_defaults.v1`",
-            "canonical value and current projection must agree",
-            "Missing or corrupt evidence is unavailable, never absence",
-            "The Shell never retries a write automatically",
-            "Defaults do not expand operator authority or the function-tool construction identities admitted below",
-        ):
-            self.assertIn(phrase, text)
-
     def test_saved_connection_projection_is_historical_metadata_not_a_catalog_handle(self):
         text = " ".join(companion(159).split())
         for phrase in (

@@ -1,5 +1,7 @@
 # branespace.ai
 
+<img src="shell/web/public/branespace-logo.png" alt="branespace.ai logo" width="480" />
+
 **Your personal AI operating space for agentic, multimodal human-machine collaboration.**
 
 > **Modular Intelligence. Unified Experience.**
@@ -165,6 +167,7 @@ branespace onboarding apply \
   --home "$BRANESPACE_DEMO_HOME" \
   --plugin-source-root plugins \
   --plugin-source-root /absolute/path/to/branespace_plugins \
+  --plugin-source-root /absolute/path/to/branespace_plugins/agentic_computer_resource_local/plugins \
   --inference-provider ollama \
   --inference-model qwen3:8b \
   --embedding-provider ollama \
@@ -391,6 +394,8 @@ Memory content, raw computer output, or live handoff tokens in reports.
   CLI commands, and recovery behavior.
 - [Skills as plugins](docs/development/skills.md) — import, authoring,
   invocation, resource limits, and Run revision provenance.
+- [Native statistics](docs/development/native-statistics.md) — optional provider
+  reporting, daily token usage, and database-independent Core boundaries.
 - [Release operations](docs/release/README.md) — installation, verification,
   recovery, and versioned operator contracts.
 - [Web Shell development](shell/web/README.md) — the separate local frontend

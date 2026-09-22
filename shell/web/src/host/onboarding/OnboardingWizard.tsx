@@ -4,30 +4,32 @@ import {
   createSignal,
   onCleanup,
   onMount,
+  untrack,
 } from "solid-js";
 
 import type {
   AgenticHostOperations,
-  EmbeddingModelOption,
-  ModelOption,
 } from "../../contracts/agents/agentic";
 import type {
   OnboardingApplyResult,
+  OnboardingRoleInput,
   OnboardingOperations,
-  OnboardingProviderStatus,
   OnboardingSnapshot,
 } from "../../contracts/onboarding/onboarding";
 import type { PluginRegistryOperations } from "../../contracts/plugins/pluginRegistry";
+import type { RegistryContinueAction } from "../system/plugins/registryManagerController";
 import { OnboardingStatusNotice } from "./OnboardingStatus";
 import {
   OnboardingWizardView,
-  isSelectableModel,
   type DiscoveryRole,
-  type EmbeddingSelectionOption,
   type OnboardingActivity,
   type OnboardingStepIndex,
   type OnboardingWizardViewModel,
 } from "./OnboardingWizardView";
+
+import { createProviderSelection, type ProviderSelection } from "./providerSelection";
+import { applyProviderSetup, ProviderPreparationNeedsRestart } from "./applyProviderSetup";
+import { discoveryRoleForStep, modelDiscoveryActivity, validateApiKey, message, messageWithoutSecrets } from "./onboardingHelpers";
 
 interface OnboardingWizardProps {
   operations: OnboardingOperations | undefined;
@@ -39,52 +41,30 @@ interface OnboardingWizardProps {
 
 export function OnboardingWizard(props: OnboardingWizardProps) {
   const [snapshot, setSnapshot] = createSignal<OnboardingSnapshot>();
-  const [providerKey, setProviderKey] = createSignal("openai");
-  const [embeddingProviderKey, setEmbeddingProviderKey] = createSignal("ollama");
-  const [apiKey, setApiKey] = createSignal("");
-  const [embeddingApiKey, setEmbeddingApiKey] = createSignal("");
-  const [organizationId, setOrganizationId] = createSignal("");
-  const [embeddingOrganizationId, setEmbeddingOrganizationId] = createSignal("");
-  const [baseUrl, setBaseUrl] = createSignal("");
-  const [embeddingBaseUrl, setEmbeddingBaseUrl] = createSignal("");
-  const [modelId, setModelId] = createSignal("");
-  const [embeddingModelId, setEmbeddingModelId] = createSignal("");
-  const [modelOptions, setModelOptions] = createSignal<readonly ModelOption[]>([]);
-  const [embeddingModelOptions, setEmbeddingModelOptions] = createSignal<
-    readonly EmbeddingSelectionOption[]
-  >([]);
+  const inference = createProviderSelection(snapshot, "inference");
+  const embedding = createProviderSelection(snapshot, "embedding", inference);
   const [busy, setBusy] = createSignal(false);
   const [registryReady, setRegistryReady] = createSignal(false);
   const [localSourcesOnly, setLocalSourcesOnly] = createSignal(false);
   const [expanded, setExpanded] = createSignal(false);
+  const [closeRequested, setCloseRequested] = createSignal(false);
   const [activeStep, setActiveStep] = createSignal<OnboardingStepIndex>(0);
-  const [furthestStep, setFurthestStep] = createSignal<OnboardingStepIndex>(0);
+  const [registryAction, setRegistryAction] = createSignal<RegistryContinueAction>();
   const [error, setError] = createSignal<string>();
   const [progress, setProgress] = createSignal<string>();
   const [activity, setActivity] = createSignal<OnboardingActivity>();
   let controller: AbortController | undefined;
   let discoveryController: AbortController | undefined;
-  const automaticDiscoveryKeys: Partial<Record<DiscoveryRole, string>> = {};
-  let dialog: HTMLDialogElement | undefined;
+  const automaticDiscoveryKeys: Record<string, string | undefined> = {};
 
-  const selectedProvider = createMemo(() =>
-    snapshot()?.providers.find((provider) => provider.providerKey === providerKey()),
-  );
-  const selectedEmbeddingProvider = createMemo(() =>
-    snapshot()?.providers.find(
-      (provider) => provider.providerKey === embeddingProviderKey(),
-    ),
-  );
   const registryStepReady = createMemo(
     () => registryReady() || localSourcesOnly(),
   );
   const missingSource = createMemo(() => {
     const candidates = [
       ...(snapshot()?.foundations ?? []),
-      ...(selectedProvider() === undefined ? [] : [selectedProvider()!]),
-      ...(selectedEmbeddingProvider() === undefined
-        ? []
-        : [selectedEmbeddingProvider()!]),
+      ...inference.providers(),
+      ...embedding.providers(),
     ];
     return candidates.filter(
       (plugin, index) =>
@@ -103,39 +83,12 @@ export function OnboardingWizard(props: OnboardingWizardProps) {
 
   createEffect(() => {
     if (props.openRequest !== undefined) {
-      clearSecretDrafts();
+      untrack(clearSecretDrafts);
+      setCloseRequested(false);
       setActiveStep(0);
-      setFurthestStep(0);
       setError(undefined);
       setProgress(undefined);
       setExpanded(true);
-    }
-  });
-
-  createEffect(() => {
-    const current = dialog;
-    if (current === undefined) return;
-    if (expanded()) {
-      if (!current.open) {
-        if (typeof current.showModal === "function") {
-          current.showModal();
-        } else {
-          current.setAttribute("open", "");
-        }
-      }
-      window.setTimeout(() => {
-        current
-          .querySelector<HTMLElement>('[aria-current="step"]')
-          ?.focus();
-      }, 0);
-      return;
-    }
-    if (current.open) {
-      if (typeof current.close === "function") {
-        current.close();
-      } else {
-        current.removeAttribute("open");
-      }
     }
   });
 
@@ -150,8 +103,10 @@ export function OnboardingWizard(props: OnboardingWizardProps) {
     ) {
       return;
     }
-    const provider =
-      role === "inference" ? selectedProvider() : selectedEmbeddingProvider();
+    const selection = role === "inference" ? inference : embedding;
+    const provider = selection.providers().find((item) =>
+      selection.draft(item.providerKey).expanded && item.defaultConnectionAvailable && item.runtimeLoaded &&
+      !automaticDiscoveryKeys[`${role}:${item.providerKey}`]);
     const providerId =
       role === "inference"
         ? provider?.modelProviderId
@@ -170,9 +125,10 @@ export function OnboardingWizard(props: OnboardingWizardProps) {
       providerId,
       provider.defaultConnectionAvailable,
     ].join(":");
-    if (automaticDiscoveryKeys[role] === key) return;
-    automaticDiscoveryKeys[role] = key;
-    void discoverAvailableModels([role]);
+    const discoveryKey = `${role}:${provider.providerKey}`;
+    if (automaticDiscoveryKeys[discoveryKey] === key) return;
+    automaticDiscoveryKeys[discoveryKey] = key;
+    void discoverAvailableModels([role], provider.providerKey);
   });
 
   async function refresh(
@@ -220,80 +176,11 @@ export function OnboardingWizard(props: OnboardingWizardProps) {
   }
 
   function hydrateSelections(next: OnboardingSnapshot): void {
-    const inferenceDefault = next.defaultInference;
-    if (
-      inferenceDefault?.providerKey !== null &&
-      inferenceDefault?.providerKey !== undefined &&
-      next.providers.some(
-        (provider) =>
-          provider.providerKey === inferenceDefault.providerKey &&
-          provider.modelProviderId === inferenceDefault.providerId &&
-          provider.pluginId === inferenceDefault.providerPluginId,
-      )
-    ) {
-      setProviderKey(inferenceDefault.providerKey);
-      setModelId(inferenceDefault.modelId);
-    } else if (!modelId()) {
-      setModelId(
-        next.providers.find((provider) => provider.providerKey === providerKey())
-          ?.suggestedModelIds[0] ?? "",
-      );
-    }
-    const embeddingDefault = next.defaultEmbedding;
-    if (
-      embeddingDefault?.providerKey !== null &&
-      embeddingDefault?.providerKey !== undefined &&
-      next.providers.some(
-        (provider) =>
-          provider.providerKey === embeddingDefault.providerKey &&
-          provider.embeddingProviderId === embeddingDefault.providerId &&
-          provider.pluginId === embeddingDefault.providerPluginId,
-      )
-    ) {
-      setEmbeddingProviderKey(embeddingDefault.providerKey);
-      setEmbeddingModelId(embeddingDefault.modelId);
-    } else if (!embeddingModelId()) {
-      setEmbeddingModelId(
-        next.providers.find(
-          (provider) => provider.providerKey === embeddingProviderKey(),
-        )?.suggestedEmbeddingModelIds[0] ?? "",
-      );
-    }
-    setBaseUrl(
-      initialBaseUrl(
-        next.providers.find((provider) => provider.providerKey === providerKey()),
-      ),
-    );
-    setEmbeddingBaseUrl(
-      initialBaseUrl(
-        next.providers.find(
-          (provider) => provider.providerKey === embeddingProviderKey(),
-        ),
-      ),
-    );
+    inference.hydrate(next);
+    embedding.hydrate(next);
   }
 
-  function chooseProvider(key: string) {
-    clearSecretDrafts();
-    setProviderKey(key);
-    setModelOptions([]);
-    const provider = snapshot()?.providers.find((item) => item.providerKey === key);
-    setModelId(provider?.suggestedModelIds[0] ?? "");
-    setOrganizationId("");
-    setBaseUrl(initialBaseUrl(provider));
-  }
-
-  function chooseEmbeddingProvider(key: string) {
-    clearSecretDrafts();
-    setEmbeddingProviderKey(key);
-    setEmbeddingModelOptions([]);
-    const provider = snapshot()?.providers.find((item) => item.providerKey === key);
-    setEmbeddingModelId(provider?.suggestedEmbeddingModelIds[0] ?? "");
-    setEmbeddingOrganizationId("");
-    setEmbeddingBaseUrl(initialBaseUrl(provider));
-  }
-
-  async function discoverAvailableModels(roles: readonly DiscoveryRole[]) {
+  async function discoverAvailableModels(roles: readonly DiscoveryRole[], selectedKey: string) {
     const host = props.agenticHost;
     if (host === undefined || busy()) return;
     discoveryController?.abort();
@@ -303,8 +190,8 @@ export function OnboardingWizard(props: OnboardingWizardProps) {
     setProgress(undefined);
     const discoveryActivity = modelDiscoveryActivity(
       roles,
-      selectedProvider(),
-      selectedEmbeddingProvider(),
+      inference.provider(selectedKey),
+      embedding.provider(selectedKey),
     );
     setActivity(discoveryActivity);
     const failures: string[] = [];
@@ -314,7 +201,7 @@ export function OnboardingWizard(props: OnboardingWizardProps) {
         viewId: "provider-model-selection",
       });
       if (roles.includes("inference")) {
-        const provider = selectedProvider();
+        const provider = inference.provider(selectedKey);
         if (provider?.modelProviderId !== null && provider !== undefined) {
           try {
             await loadInferenceModels(
@@ -328,7 +215,7 @@ export function OnboardingWizard(props: OnboardingWizardProps) {
         }
       }
       if (roles.includes("embedding")) {
-        const provider = selectedEmbeddingProvider();
+        const provider = embedding.provider(selectedKey);
         if (provider?.embeddingProviderId !== null && provider !== undefined) {
           try {
             const catalog = await view.listEmbeddingModelOptions(
@@ -342,13 +229,13 @@ export function OnboardingWizard(props: OnboardingWizardProps) {
                   : catalog.reason ?? "Embedding model discovery is unavailable.",
               );
             }
+            if (embedding.selected(provider.providerKey)) {
+              embedding.applyOptions(provider.providerKey, catalog.options);
+            }
             if (provider.kind === "local" && catalog.options.length === 0) {
               throw new Error(
-                `${provider.label} reported no installed models with embedding capability.`,
+                `${provider.label} reported no installed models with embedding capability. Install an embedding model, then fetch models again.`,
               );
-            }
-            if (selectedEmbeddingProvider()?.providerKey === provider.providerKey) {
-              applyEmbeddingOptions(catalog.options);
             }
           } catch (caught) {
             failures.push(message(caught));
@@ -376,8 +263,8 @@ export function OnboardingWizard(props: OnboardingWizardProps) {
           { signal },
         );
         if (catalog.state === "ready") {
-          if (selectedProvider()?.providerKey === provider.providerKey) {
-            applyInferenceOptions(
+          if (inference.selected(provider.providerKey)) {
+            inference.applyOptions(provider.providerKey,
               catalog.models.map((option) => ({
                 modelId: option.modelId,
                 availability: option.classification,
@@ -398,8 +285,8 @@ export function OnboardingWizard(props: OnboardingWizardProps) {
       if (fallback.state !== "ready") {
         throw new Error(accountFailure);
       }
-      if (selectedProvider()?.providerKey === provider.providerKey) {
-        applyInferenceOptions(
+      if (inference.selected(provider.providerKey)) {
+        inference.applyOptions(provider.providerKey,
           fallback.options.map((option) => ({
             modelId: option.modelId,
             availability:
@@ -424,54 +311,35 @@ export function OnboardingWizard(props: OnboardingWizardProps) {
         `${provider.label} reported no installed models with inference capability.`,
       );
     }
-    if (selectedProvider()?.providerKey === provider.providerKey) {
-      applyInferenceOptions(catalog.options);
+    if (inference.selected(provider.providerKey)) {
+      inference.applyOptions(provider.providerKey, catalog.options);
     }
   }
 
-  function applyInferenceOptions(options: readonly ModelOption[]): void {
-    const current = modelId().trim();
-    const exact = options.some((option) => option.modelId === current);
-    const next =
-      current && !exact
-        ? [{ modelId: current, availability: "saved_unavailable" }, ...options]
-        : [...options];
-    setModelOptions(next);
-    if (!current) setModelId(next.find(isSelectableModel)?.modelId ?? "");
-  }
-
-  function applyEmbeddingOptions(options: readonly EmbeddingModelOption[]): void {
-    const current = embeddingModelId().trim();
-    const exact = options.some((option) => option.modelId === current);
-    const next: EmbeddingSelectionOption[] =
-      exact || !current
-        ? [...options]
-        : [
-            {
-              modelId: current,
-              availability: "saved_unavailable",
-              vectorSpaceDigest: null,
-              dimensions: null,
-            },
-            ...options,
-          ];
-    setEmbeddingModelOptions(next);
-    if (!current) {
-      setEmbeddingModelId(next.find(isSelectableModel)?.modelId ?? "");
-    }
-  }
-
-  async function configureAndDiscover(role: DiscoveryRole): Promise<void> {
-    const provider =
-      role === "inference" ? selectedProvider() : selectedEmbeddingProvider();
+  async function configureAndDiscover(role: DiscoveryRole, selectedKey: string): Promise<void> {
+    const selection = role === "inference" ? inference : embedding;
+    const provider = selection.provider(selectedKey);
     const operations = props.operations;
     if (provider === undefined || operations === undefined || busy()) return;
+    const artifactDrift = snapshot()?.readinessBlockers.some((blocker) =>
+      blocker.pluginId === provider.pluginId && blocker.code === "activation_runtime_artifact_drift");
+    if (artifactDrift) {
+      setProgress(undefined);
+      setError(`${provider.label} plugin needs repair before models can be fetched. Install and activate a new version of the plugin, or restore its original files. Your API key has not been submitted.`);
+      return;
+    }
     const draft = connectionDraft(role, provider);
+    const owner = connectionOwner(role, provider.providerKey);
+    const connectionIssue = owner.validate(provider.providerKey, true);
+    if (connectionIssue) {
+      setError(owner === selection ? undefined : `Review the Inference step before continuing. ${connectionIssue}`);
+      return;
+    }
     if (requiresProviderPreparation(provider, draft)) {
       // Keep the exact request value in this stack frame only. The reactive
       // password field is cleared before validation can return or any command
       // can settle ambiguously.
-      clearSecretDrafts();
+      owner.clearSecret(provider.providerKey);
       const validation = validateApiKey(
         role === "inference" ? "Inference" : "Embedding",
         provider,
@@ -488,6 +356,7 @@ export function OnboardingWizard(props: OnboardingWizardProps) {
       const preparationActivity: OnboardingActivity = {
         kind: "preparing_provider",
         label: `Preparing ${provider.label} for ${role}…`,
+        role, providerKey: provider.providerKey,
       };
       setActivity(preparationActivity);
       let shouldDiscover = false;
@@ -498,7 +367,7 @@ export function OnboardingWizard(props: OnboardingWizardProps) {
           secretValues: draft.apiKey ? { api_key: draft.apiKey } : {},
         });
         clearConnectionDraft(role, provider);
-        automaticDiscoveryKeys[role] = undefined;
+        automaticDiscoveryKeys[`${role}:${provider.providerKey}`] = "explicit";
         await refresh({ preserveExpanded: true, preserveSelections: true });
         shouldDiscover = !result.restartRequired;
         if (result.restartRequired) {
@@ -514,10 +383,10 @@ export function OnboardingWizard(props: OnboardingWizardProps) {
         if (activity() === preparationActivity) setActivity(undefined);
         setBusy(false);
       }
-      if (shouldDiscover) await discoverAvailableModels([role]);
+      if (shouldDiscover) await discoverAvailableModels([role], selectedKey);
       return;
     }
-    await discoverAvailableModels([role]);
+    await discoverAvailableModels([role], selectedKey);
   }
 
   function requiresProviderPreparation(
@@ -555,16 +424,9 @@ export function OnboardingWizard(props: OnboardingWizardProps) {
     apiKey: string;
     hasChanges: boolean;
   } {
-    const sharesInferenceConnection =
-      role === "embedding" &&
-      selectedProvider()?.connectionTypeId === provider.connectionTypeId;
-    const useInferenceFields = role === "inference" || sharesInferenceConnection;
-    const key = useInferenceFields ? apiKey() : embeddingApiKey();
-    const settings = providerSettings(
-      provider.providerKey,
-      useInferenceFields ? organizationId() : embeddingOrganizationId(),
-      useInferenceFields ? baseUrl() : embeddingBaseUrl(),
-    );
+    const owner = connectionOwner(role, provider.providerKey);
+    const key = owner.draft(provider.providerKey).apiKey;
+    const settings = owner.settings(provider.providerKey);
     return {
       settings,
       apiKey: key,
@@ -572,34 +434,17 @@ export function OnboardingWizard(props: OnboardingWizardProps) {
     };
   }
 
-  function clearConnectionDraft(
-    role: DiscoveryRole,
-    provider: OnboardingSnapshot["providers"][number],
-  ): void {
-    const sharesInferenceConnection =
-      role === "embedding" &&
-      selectedProvider()?.connectionTypeId === provider.connectionTypeId;
-    if (role === "inference" || sharesInferenceConnection) {
-      setApiKey("");
-      setOrganizationId("");
-      setBaseUrl("");
-      return;
-    }
-    setEmbeddingApiKey("");
-    setEmbeddingOrganizationId("");
-    setEmbeddingBaseUrl("");
+  function connectionOwner(role: DiscoveryRole, key: string): ProviderSelection {
+    return role === "inference" || embedding.sharesConnection(key) ? inference : embedding;
+  }
+
+  function clearConnectionDraft(role: DiscoveryRole, provider: OnboardingSnapshot["providers"][number]): void {
+    connectionOwner(role, provider.providerKey).clearConnection(provider.providerKey);
   }
 
   function clearSecretDrafts(): void {
-    setApiKey("");
-    setEmbeddingApiKey("");
-  }
-
-  function discoveryButtonLabel(
-    _role: DiscoveryRole,
-    _provider: OnboardingSnapshot["providers"][number],
-  ): string {
-    return "Fetch models from the selected provider";
+    inference.clearSecrets();
+    embedding.clearSecrets();
   }
 
   function stepIssue(step: OnboardingStepIndex): string | undefined {
@@ -616,66 +461,12 @@ export function OnboardingWizard(props: OnboardingWizardProps) {
         .map((plugin) => plugin.pluginId)
         .join(", ")}.`;
     }
-    if (step === 1) return inferenceStepIssue();
-    if (step === 2) return embeddingStepIssue();
-    return inferenceStepIssue() ?? embeddingStepIssue();
-  }
-
-  function inferenceStepIssue(): string | undefined {
-    const provider = selectedProvider();
-    if (provider === undefined || provider.modelProviderId === null) {
-      return "Choose a shipped inference provider.";
+    if (step === 1) return inference.issue();
+    if (step === 2) {
+      const inferenceIssue = inference.issue();
+      return inferenceIssue ? `Review the Inference step before continuing. ${inferenceIssue}` : embedding.issue();
     }
-    if (!modelId().trim()) {
-      return "Choose an exact inference model before continuing.";
-    }
-    const option = modelOptions().find(
-      (candidate) => candidate.modelId === modelId().trim(),
-    );
-    if (option !== undefined && !isSelectableModel(option)) {
-      return "Choose an inference model confirmed compatible with this provider.";
-    }
-    return validateApiKey(
-      "Inference",
-      provider,
-      providerSettings(provider.providerKey, organizationId(), baseUrl()),
-      apiKey(),
-    );
-  }
-
-  function embeddingStepIssue(): string | undefined {
-    const provider = selectedEmbeddingProvider();
-    if (provider === undefined || provider.embeddingProviderId === null) {
-      return "Choose a shipped embedding provider.";
-    }
-    if (!embeddingModelId().trim()) {
-      return "Choose an exact embedding model before continuing.";
-    }
-    const option = embeddingModelOptions().find(
-      (candidate) => candidate.modelId === embeddingModelId().trim(),
-    );
-    if (option !== undefined && !isSelectableModel(option)) {
-      return "Choose an available embedding model from this provider.";
-    }
-    const sharesConnection =
-      provider.connectionTypeId === selectedProvider()?.connectionTypeId;
-    if (sharesConnection) return undefined;
-    return validateApiKey(
-      "Embedding",
-      provider,
-      providerSettings(
-        provider.providerKey,
-        embeddingOrganizationId(),
-        embeddingBaseUrl(),
-      ),
-      embeddingApiKey(),
-    );
-  }
-
-  function goToStep(step: OnboardingStepIndex): void {
-    if (busy() || step > furthestStep()) return;
-    setError(undefined);
-    setActiveStep(step);
+    return inference.issue() ?? embedding.issue();
   }
 
   function goBack(): void {
@@ -684,29 +475,42 @@ export function OnboardingWizard(props: OnboardingWizardProps) {
     setActiveStep(previous);
   }
 
-  function goNext(): void {
+  async function goNext(): Promise<void> {
+    if (busy() || registryAction()?.busy) return;
     const current = activeStep();
+    if (current === 0 && !registryStepReady()) {
+      setError(undefined);
+      if (!(await registryAction()?.advance())) return;
+    }
+    const selection = current === 1 ? inference : current === 2 ? embedding : undefined;
+    if (selection) for (const provider of selection.providers()) selection.validate(provider.providerKey);
     const issue = stepIssue(current);
     if (issue !== undefined) {
-      setError(issue);
+      setError(selection && selection.providers().length && selection.issue() === issue ? undefined : issue);
       return;
     }
     const next = Math.min(3, current + 1) as OnboardingStepIndex;
     setError(undefined);
     setActiveStep(next);
-    if (next > furthestStep()) setFurthestStep(next);
   }
 
   function closeWizard(): void {
+    if (busy() || registryAction()?.busy) return;
+    setCloseRequested(true);
+  }
+
+  function confirmCloseWizard(): void {
+    if (busy() || registryAction()?.busy) return;
     clearSecretDrafts();
+    setCloseRequested(false);
     setExpanded(false);
   }
 
   async function finish() {
     const operations = props.operations;
     const current = snapshot();
-    const provider = selectedProvider();
-    const embeddingProvider = selectedEmbeddingProvider();
+    const provider = inference.provider(inference.defaultKey());
+    const embeddingProvider = embedding.provider(embedding.defaultKey());
     if (
       operations === undefined ||
       current === undefined ||
@@ -717,78 +521,18 @@ export function OnboardingWizard(props: OnboardingWizardProps) {
       return;
     }
     setProgress(undefined);
-    if (!modelId().trim()) {
-      setError("Choose an exact inference model ID before compiling the presets.");
-      return;
-    }
-    if (!embeddingModelId().trim()) {
-      setError("Choose an exact embedding model ID before compiling the presets.");
-      return;
-    }
-    const selectedInferenceOption = modelOptions().find(
-      (option) => option.modelId === modelId().trim(),
-    );
-    if (
-      selectedInferenceOption !== undefined &&
-      !isSelectableModel(selectedInferenceOption)
-    ) {
-      setError("Choose an inference model confirmed compatible with this provider.");
-      return;
-    }
-    const selectedEmbeddingOption = embeddingModelOptions().find(
-      (option) => option.modelId === embeddingModelId().trim(),
-    );
-    if (
-      selectedEmbeddingOption !== undefined &&
-      !isSelectableModel(selectedEmbeddingOption)
-    ) {
-      setError("Choose an available embedding model from this provider.");
-      return;
-    }
-    if (provider.modelProviderId === null || embeddingProvider.embeddingProviderId === null) {
-      setError("Both selections require shipped inference and embedding runtimes.");
-      return;
-    }
-    const inferenceSettings = providerSettings(
-      provider.providerKey,
-      organizationId(),
-      baseUrl(),
-    );
-    const sharesConnection =
-      embeddingProvider.connectionTypeId === provider.connectionTypeId;
-    const embeddingSettings = sharesConnection
-      ? {}
-      : providerSettings(
-          embeddingProvider.providerKey,
-          embeddingOrganizationId(),
-          embeddingBaseUrl(),
-        );
-    const inferenceSecret = apiKey();
-    const embeddingSecret = embeddingApiKey();
-    // No awaited operation may leave a secret value attached to the view.
+    const validation = stepIssue(3);
+    if (validation) { setError(validation); return; }
+    const roleInputs = (selection: ProviderSelection) => selection.providers().map((item): OnboardingRoleInput => ({
+      providerKey: item.providerKey,
+      modelId: selection.draft(item.providerKey).modelId.trim(),
+      settings: selection.sharesConnection(item.providerKey) ? {} : selection.settings(item.providerKey),
+      secretValues: !selection.sharesConnection(item.providerKey) && selection.draft(item.providerKey).apiKey
+        ? { api_key: selection.draft(item.providerKey).apiKey } : {},
+    }));
+    const inferenceInputs = roleInputs(inference);
+    const embeddingInputs = roleInputs(embedding);
     clearSecretDrafts();
-    const inferenceApiKeyError = validateApiKey(
-      "Inference",
-      provider,
-      inferenceSettings,
-      inferenceSecret,
-    );
-    if (inferenceApiKeyError !== undefined) {
-      setError(inferenceApiKeyError);
-      return;
-    }
-    const embeddingApiKeyError = sharesConnection
-      ? undefined
-      : validateApiKey(
-          "Embedding",
-          embeddingProvider,
-          embeddingSettings,
-          embeddingSecret,
-        );
-    if (embeddingApiKeyError !== undefined) {
-      setError(embeddingApiKeyError);
-      return;
-    }
     setBusy(true);
     setError(undefined);
     const applyActivity: OnboardingActivity = {
@@ -798,41 +542,34 @@ export function OnboardingWizard(props: OnboardingWizardProps) {
     setActivity(applyActivity);
     controller?.abort();
     controller = new AbortController();
+    let defaultsApplied = false;
     try {
-      const result = await operations.applyOnboarding({
-        inference: {
-          providerKey: provider.providerKey,
-          modelId: modelId().trim(),
-          settings: inferenceSettings,
-          secretValues: inferenceSecret ? { api_key: inferenceSecret } : {},
+      const result = await applyProviderSetup({
+        operations, snapshot: current, inference: inferenceInputs, embedding: embeddingInputs,
+        inferenceDefault: inference.defaultKey(), embeddingDefault: embedding.defaultKey(),
+        signal: controller.signal, prepared: (key) => {
+          inference.clearConnection(key);
+          embedding.clearConnection(key);
         },
-        embedding: {
-          providerKey: embeddingProvider.providerKey,
-          modelId: embeddingModelId().trim(),
-          settings: embeddingSettings,
-          secretValues:
-            sharesConnection || !embeddingSecret
-              ? {}
-              : { api_key: embeddingSecret },
-        },
-        signal: controller.signal,
+        defaultsApplied: () => { defaultsApplied = true; },
       });
       setProgress(
         result.restartRequired
           ? "Setup is saved, but Core could not safely expand this runtime generation. Restart branespace serve as a recovery step."
-          : "Inference and embedding defaults are compiled and ready.",
+          : "Selected providers and model profiles are ready.",
       );
       await refresh();
       props.onConfigured?.(result);
     } catch (caught) {
-      const failure = messageWithoutSecrets(caught, [
-        inferenceSecret,
-        embeddingSecret,
+      const failure = caught instanceof ProviderPreparationNeedsRestart ? caught.message : messageWithoutSecrets(caught, [
+        ...[...inferenceInputs, ...embeddingInputs].map((row) => row.secretValues.api_key ?? ""),
       ]);
       setProgress(undefined);
       await refresh({ preserveExpanded: true, preserveSelections: true });
       setExpanded(true);
-      setError(failure);
+      setError(defaultsApplied
+        ? `Initial defaults were saved, but an additional provider profile could not be saved. ${failure} Review the selected providers before trying again.`
+        : failure);
     } finally {
       if (activity() === applyActivity) setActivity(undefined);
       setBusy(false);
@@ -845,50 +582,31 @@ export function OnboardingWizard(props: OnboardingWizardProps) {
     registryOperations: props.registryOperations,
     expanded,
     activeStep,
-    furthestStep,
-    busy,
+    registryAction,
+    setRegistryAction,
+    refreshSources: async () => {
+      setBusy(true);
+      try { await refresh({ preserveExpanded: true, preserveSelections: true }); }
+      finally { setBusy(false); }
+    },
+    busy: () => busy() || registryAction()?.busy === true,
     registryStepReady,
     missingSource,
     error,
     progress,
     activity,
-    inference: {
-      providerKey,
-      provider: selectedProvider,
-      apiKey,
-      organizationId,
-      baseUrl,
-      modelId,
-      modelOptions,
-      chooseProvider,
-      setApiKey,
-      setOrganizationId,
-      setBaseUrl,
-      setModelId,
-    },
-    embedding: {
-      providerKey: embeddingProviderKey,
-      provider: selectedEmbeddingProvider,
-      apiKey: embeddingApiKey,
-      organizationId: embeddingOrganizationId,
-      baseUrl: embeddingBaseUrl,
-      modelId: embeddingModelId,
-      modelOptions: embeddingModelOptions,
-      chooseProvider: chooseEmbeddingProvider,
-      setApiKey: setEmbeddingApiKey,
-      setOrganizationId: setEmbeddingOrganizationId,
-      setBaseUrl: setEmbeddingBaseUrl,
-      setModelId: setEmbeddingModelId,
-    },
+    inference,
+    embedding,
     setRegistryReady,
     setLocalSourcesOnly,
     close: closeWizard,
-    goToStep,
+    closeRequested,
+    cancelClose: () => setCloseRequested(false),
+    confirmClose: confirmCloseWizard,
     goBack,
     goNext,
     stepIssue,
     discoveryButtonDisabled,
-    discoveryButtonLabel,
     configureAndDiscover,
     finish,
   } satisfies OnboardingWizardViewModel;
@@ -902,96 +620,8 @@ export function OnboardingWizard(props: OnboardingWizardProps) {
       />
       <OnboardingWizardView
         model={viewModel}
-        dialogRef={(element) => {
-          dialog = element;
-        }}
+
       />
     </>
   );
-}
-
-function providerSettings(
-  providerKey: string,
-  organizationId: string,
-  baseUrl: string,
-): Readonly<Record<string, string>> {
-  const settings: Record<string, string> = {};
-  if (providerKey === "openai" && organizationId.trim()) {
-    settings.organization_id = organizationId.trim();
-  }
-  if (providerKey === "ollama" && baseUrl.trim()) {
-    settings.base_url = baseUrl.trim();
-  }
-  return settings;
-}
-
-function discoveryRoleForStep(
-  step: OnboardingStepIndex,
-): DiscoveryRole | undefined {
-  if (step === 1) return "inference";
-  if (step === 2) return "embedding";
-  return undefined;
-}
-
-function modelDiscoveryActivity(
-  roles: readonly DiscoveryRole[],
-  inferenceProvider: OnboardingProviderStatus | undefined,
-  embeddingProvider: OnboardingProviderStatus | undefined,
-): OnboardingActivity {
-  if (roles.length !== 1) {
-    return {
-      kind: "discovering_models",
-      label: "Fetching available models from the selected providers…",
-    };
-  }
-  const role = roles[0]!;
-  const provider =
-    role === "inference" ? inferenceProvider : embeddingProvider;
-  return {
-    kind: "discovering_models",
-    label: `Fetching ${role} models${provider === undefined ? "" : ` from ${provider.label}`}…`,
-  };
-}
-
-function initialBaseUrl(
-  provider: OnboardingProviderStatus | undefined,
-): string {
-  if (provider === undefined || provider.defaultConnectionAvailable) return "";
-  return provider.suggestedBaseUrl ?? "";
-}
-
-function validateApiKey(
-  role: "Inference" | "Embedding",
-  provider: OnboardingSnapshot["providers"][number],
-  settings: Readonly<Record<string, string>>,
-  value: string,
-): string | undefined {
-  if (!provider.requiredSecretNames.includes("api_key")) return undefined;
-  if (value && value !== value.trim()) {
-    return `${role} API key must not begin or end with whitespace.`;
-  }
-  if (value) return undefined;
-  if (provider.defaultConnectionAvailable && Object.keys(settings).length === 0) {
-    return undefined;
-  }
-  return `${role} API key is required for ${provider.label}.`;
-}
-
-function message(caught: unknown): string {
-  return caught instanceof Error
-    ? caught.message
-    : "Onboarding could not continue.";
-}
-
-function messageWithoutSecrets(
-  caught: unknown,
-  secrets: readonly string[],
-): string {
-  if (secrets.some((secret) => secret.length > 0)) {
-    if (message(caught) === "Onboarding outcome is unknown.") {
-      return "Onboarding outcome is unknown.";
-    }
-    return "Onboarding operation failed without disclosing provider details.";
-  }
-  return message(caught);
 }

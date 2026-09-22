@@ -1,3 +1,4 @@
+import { Button } from "@brane-uikit";
 import { For, Show, createEffect, createSignal, on, onCleanup } from "solid-js";
 import type {
   FunctionToolLeafDependents as DependencyPage,
@@ -87,7 +88,7 @@ export function FunctionToolLeafDependents(props: {
 
   return (
     <div class="function-tool-dependents" aria-busy={loading()}>
-      <button
+      <Button variant="quiet"
         type="button"
         class="system-action system-action--quiet"
         aria-label={`Show profiles sharing permission for ${props.tool.publicName}`}
@@ -99,7 +100,7 @@ export function FunctionToolLeafDependents(props: {
           : page()
             ? "Refresh shared permission list"
             : "Show shared permission"}
-      </button>
+      </Button>
       <Show when={error()}>
         {(message) => <UiAlert severity="warning">{message()}</UiAlert>}
       </Show>
@@ -139,13 +140,13 @@ export function FunctionToolLeafDependents(props: {
             </p>
             <Show when={result().nextAfterPresetId}>
               {(after) => (
-                <button
+                <Button variant="quiet"
                   type="button"
                   class="system-action system-action--quiet"
                   onClick={() => void inspect(after())}
                 >
                   Next dependency page
-                </button>
+                </Button>
               )}
             </Show>
           </section>

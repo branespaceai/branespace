@@ -1,3 +1,4 @@
+import { Button, Tabs, TextField } from "@brane-uikit";
 import {
   For,
   Show,
@@ -20,7 +21,9 @@ import type {
 import { ConnectionEditor, authenticationLabel } from "./ConnectionEditor";
 import { RemoteToolSetup } from "./RemoteToolSetup";
 import { SystemAgendaDialog } from "../../ui/SystemAgendaDialog";
-import { UiAlert, UiLoadingIndicator, UiRefreshIcon } from "../../ui/UiPrimitives";
+import { UiAlert, UiAsyncButton, UiKeyValueTable } from "../../ui/UiPrimitives";
+
+import { ConnectionCheckbox, ConnectionDisclosure, ConnectionIconAction, ConnectionSelect, ConnectionStatus } from "./ConnectionControls";
 
 interface SystemConnectionsPanelProps {
   authorityAvailable: boolean;
@@ -275,11 +278,7 @@ export function SystemConnectionsPanel(props: SystemConnectionsPanelProps) {
     <section class="connections-manager system-agenda" aria-label="Connections">
       <div class="system-agenda__toolbar">
         <div class="system-agenda__toolbar-primary">
-          <div class="system-agenda__summary">
-            <span>Connections</span>
-            <strong>{visible().length}</strong>
-          </div>
-          <button
+          <Button variant="primary"
             class="system-action"
             type="button"
             disabled={
@@ -294,38 +293,18 @@ export function SystemConnectionsPanel(props: SystemConnectionsPanelProps) {
             }}
           >
             Add connection
-          </button>
+          </Button>
         </div>
-        <button
-          class="system-agenda__icon-action"
-          aria-label="Refresh connections"
-          type="button"
-          disabled={!canManage() || busy() || loading() || setupBusy()}
-          onClick={() => void refresh()}
-        >
-          <UiRefreshIcon />
-        </button>
-      </div>
-      <p class="system-agenda__help">
-        Manage accounts, model providers and MCP servers in one place. Select a
-        connection to configure it or set up its tools.
-      </p>
-      <div class="connections-manager__filters">
-        <input
-          type="search"
-          aria-label="Search connections"
-          placeholder="Search connections…"
-          value={query()}
-          onInput={(event) => setQuery(event.currentTarget.value)}
-        />
-        <label>
-          <input
-            type="checkbox"
-            checked={showDeleted()}
-            onChange={(event) => setShowDeleted(event.currentTarget.checked)}
-          />
-          Show deleted
-        </label>
+        <div class="connections-manager__filters">
+          <TextField class="br-field connections-manager__search" value={query()} onChange={setQuery}>
+            <TextField.Input class="br-input" type="search" aria-label="Search connections" placeholder="Search connections…" />
+          </TextField>
+          <ConnectionCheckbox label="Show deleted" checked={showDeleted()} onChange={setShowDeleted} />
+          <ConnectionIconAction label="About connections" icon="info"
+            tooltip="Manage saved accounts, model providers and MCP servers. Edit a connection to change its settings, or open its details to choose a default and configure sign-in and tools." />
+          <ConnectionIconAction label="Refresh connections" tooltip="Reload saved connections and available tool sources" icon="reset"
+            busy={loading()} disabled={!canManage() || busy() || loading() || setupBusy()} onClick={() => void refresh()} />
+        </div>
       </div>
       <Show when={!canManage()}>
         <UiAlert>
@@ -349,9 +328,6 @@ export function SystemConnectionsPanel(props: SystemConnectionsPanelProps) {
             {message()}
           </p>
         )}
-      </Show>
-      <Show when={loading()}>
-        <UiLoadingIndicator label="Reading connections…" variant="linear" />
       </Show>
       <Show when={projection() && !visible().length}>
         <div class="system-agenda__empty">
@@ -399,65 +375,23 @@ export function SystemConnectionsPanel(props: SystemConnectionsPanelProps) {
                         "Plugin unavailable"}
                     </td>
                     <td>
-                      <span
-                        class="connection-inventory__state"
-                        data-status={record.status}
-                      >
-                        {record.status === "active" ? "Saved" : record.status}
-                      </span>
+                      <ConnectionStatus status={record.status} />
                     </td>
                     <td>{isDefault(record) ? "Default" : "—"}</td>
                     <td>
                       <div class="connection-inventory__row-actions">
-                        <button
-                          class="system-action system-action--quiet"
-                          type="button"
-                          aria-label={`Details for ${record.displayName}`}
-                          onClick={() => inspect(record)}
-                        >
-                          Details
-                        </button>
-                        <Show
-                          when={isMcp(record) && record.status === "active"}
-                        >
-                          <button
-                            class="system-action"
-                            type="button"
-                            aria-label={`Set up ${record.displayName}`}
-                            disabled={locked() || !!sourceError()}
-                            onClick={() => inspect(record, "setup")}
-                          >
-                            Setup
-                          </button>
+                        <ConnectionIconAction label={`Details for ${record.displayName}`} tooltip="Connection details" icon="info" onClick={() => inspect(record)} />
+                        <Show when={isMcp(record) && record.status === "active"}>
+                          <ConnectionIconAction label={`Set up ${record.displayName}`} tooltip="Set up sign-in and tools" icon="sliders"
+                            disabled={locked() || !!sourceError()} onClick={() => inspect(record, "setup")} />
                         </Show>
-                        <button
-                          class="system-action system-action--quiet"
-                          type="button"
-                          aria-label={`Edit ${record.displayName}`}
-                          disabled={
-                            locked() ||
-                            record.status !== "active" ||
-                            !declarationFor(record) ||
-                            (isMcp(record) &&
-                              (!!sourceError() ||
-                                customSources(record).length > 1))
-                          }
-                          onClick={() => edit(record)}
-                        >
-                          Edit
-                        </button>
-                        <button
-                          class="system-action system-action--quiet"
-                          type="button"
-                          aria-label={`Delete ${record.displayName}`}
+                        <ConnectionIconAction label={`Edit ${record.displayName}`} tooltip="Edit connection" icon="edit" primary
+                          disabled={locked() || record.status !== "active" || !declarationFor(record) ||
+                            (isMcp(record) && (!!sourceError() || customSources(record).length > 1))}
+                          onClick={() => edit(record)} />
+                        <ConnectionIconAction label={`Delete ${record.displayName}`} tooltip="Delete connection" icon="trash" danger
                           disabled={locked() || record.status === "deleted"}
-                          onClick={() => {
-                            setError(undefined);
-                            setTransition({ action: "delete", record });
-                          }}
-                        >
-                          Delete
-                        </button>
+                          onClick={() => { setError(undefined); setTransition({ action: "delete", record }); }} />
                       </div>
                     </td>
                   </tr>
@@ -466,6 +400,9 @@ export function SystemConnectionsPanel(props: SystemConnectionsPanelProps) {
             </tbody>
           </table>
         </div>
+      </Show>
+      <Show when={projection()}>
+        <p class="connections-manager__count">Connections: <strong>{visible().length}</strong></p>
       </Show>
       <Show when={editor() !== undefined && props.operations}>
         <ConnectionEditor
@@ -509,62 +446,26 @@ export function SystemConnectionsPanel(props: SystemConnectionsPanelProps) {
         {(record) => (
           <SystemAgendaDialog
             title={record.displayName}
-            description="Manage this connection and follow the setup steps to make its tools available."
+            description=""
+            titleInfo="Review saved connection settings, choose a default, or configure sign-in and tool access for an MCP server."
             closeLabel="Close connection details"
             closeDisabled={setupBusy()}
             onClose={() => setDetailsId(undefined)}
           >
-            <Show when={isMcp(record)}>
-              <div
-                class="connections-manager__tabs"
-                role="tablist"
-                aria-label="Connection sections"
-              >
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={detailsPage() === "overview"}
-                  disabled={setupBusy()}
-                  onClick={() => setDetailsPage("overview")}
-                >
-                  Overview
-                </button>
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={detailsPage() === "setup"}
-                  disabled={setupBusy()}
-                  onClick={() => setDetailsPage("setup")}
-                >
-                  Sign-in and tools
-                </button>
-              </div>
-            </Show>
-            <Show
-              when={detailsPage() === "overview"}
-              fallback={
-                <>
+            <Tabs class="br-tabs connection-details-tabs" value={detailsPage()}
+              onChange={value => { if (!setupBusy()) setDetailsPage(value as "overview" | "setup"); }}>
+              <Show when={isMcp(record)}>
+                <Tabs.List class="br-tab-list" aria-label="Connection sections">
+                  <Tabs.Trigger class="br-tab" value="overview" disabled={setupBusy()}>Overview</Tabs.Trigger>
+                  <Tabs.Trigger class="br-tab" value="setup" disabled={setupBusy()}>Sign-in and tools</Tabs.Trigger>
+                  <Tabs.Indicator class="br-tab-indicator" />
+                </Tabs.List>
+              </Show>
+              <Tabs.Content class="connection-details-panel" value="setup">
                   <Show when={setupSources(record).length > 1}>
-                    <label>
-                      MCP tool source
-                      <select
-                        aria-label="MCP tool source"
-                        value={sourceId()}
-                        disabled={setupBusy()}
-                        onChange={(event) =>
-                          setSourceId(event.currentTarget.value)
-                        }
-                      >
-                        <option value="">Choose a tool source</option>
-                        <For each={setupSources(record)}>
-                          {(item) => (
-                            <option value={item.sourceId}>
-                              {item.publicName}
-                            </option>
-                          )}
-                        </For>
-                      </select>
-                    </label>
+                    <ConnectionSelect label="MCP tool source" value={sourceId()} disabled={setupBusy()}
+                      placeholder="Choose a tool source" onChange={setSourceId}
+                      options={setupSources(record).map(item => ({ value: item.sourceId, label: item.publicName }))} />
                   </Show>
                   <Show
                     when={selectedSource()}
@@ -590,52 +491,22 @@ export function SystemConnectionsPanel(props: SystemConnectionsPanelProps) {
                       />
                     )}
                   </Show>
-                </>
-              }
-            >
+              </Tabs.Content>
+              <Tabs.Content class="connection-details-panel" value="overview"
+                role={isMcp(record) ? "tabpanel" : "region"} aria-label={isMcp(record) ? undefined : "Connection details"}>
               <div class="connection-details">
-                <dl class="connection-details__summary">
-                  <div>
-                    <dt>Service</dt>
-                    <dd>
-                      {declarationFor(record)?.displayName ??
-                        record.connectionTypeId}
-                    </dd>
-                  </div>
-                  <div>
-                    <dt>Status</dt>
-                    <dd>
-                      {record.status === "active" ? "Saved" : record.status}
-                    </dd>
-                  </div>
-                  <Show when={selectedSource()}>
-                    {(source) => (
-                      <>
-                        <div>
-                          <dt>Server</dt>
-                          <dd>
-                            {String(
-                              record.settings[source().endpointSettingField] ??
-                                "",
-                            )}
-                          </dd>
-                        </div>
-                        <div>
-                          <dt>Authentication</dt>
-                          <dd>
-                            {authenticationLabel(source().authenticationClass)}
-                          </dd>
-                        </div>
-                      </>
-                    )}
-                  </Show>
-                  <div>
-                    <dt>Last updated</dt>
-                    <dd>{record.updatedAt}</dd>
-                  </div>
-                </dl>
+                <UiKeyValueTable label="Connection details" compact>
+                  <tr><th scope="row">Service</th><td>{declarationFor(record)?.displayName ?? record.connectionTypeId}</td></tr>
+                  <tr><th scope="row">Status</th><td><ConnectionStatus status={record.status} /></td></tr>
+                  <tr><th scope="row">Default connection</th><td>{isDefault(record) ? "Yes" : "No"}</td></tr>
+                  <Show when={selectedSource()}>{source => <>
+                    <tr><th scope="row">Server</th><td>{String(record.settings[source().endpointSettingField] ?? "")}</td></tr>
+                    <tr><th scope="row">Authentication</th><td>{authenticationLabel(source().authenticationClass)}</td></tr>
+                  </>}</Show>
+                  <tr><th scope="row">Last updated</th><td><time dateTime={record.updatedAt}>{new Date(record.updatedAt).toLocaleString()}</time></td></tr>
+                </UiKeyValueTable>
                 <div class="remote-tools__actions">
-                  <button
+                  <Button variant="primary"
                     class="system-action"
                     type="button"
                     disabled={
@@ -648,9 +519,9 @@ export function SystemConnectionsPanel(props: SystemConnectionsPanelProps) {
                     onClick={() => edit(record)}
                   >
                     Edit connection
-                  </button>
+                  </Button>
                   <Show when={!isMcp(record)}>
-                    <button
+                    <Button variant="quiet"
                       class="system-action system-action--quiet"
                       type="button"
                       disabled={
@@ -661,9 +532,9 @@ export function SystemConnectionsPanel(props: SystemConnectionsPanelProps) {
                       onClick={() => void act("default", record)}
                     >
                       Set default
-                    </button>
+                    </Button>
                   </Show>
-                  <button
+                  <Button variant="quiet"
                     class="system-action system-action--quiet"
                     type="button"
                     disabled={locked() || record.status !== "active"}
@@ -673,35 +544,25 @@ export function SystemConnectionsPanel(props: SystemConnectionsPanelProps) {
                     }}
                   >
                     Disable connection
-                  </button>
+                  </Button>
                 </div>
-                <details class="connection-details__technical">
-                  <summary>Technical details</summary>
-                  <dl>
-                    <div>
-                      <dt>Connection ID</dt>
-                      <dd>{record.connectionId}</dd>
-                    </div>
-                    <div>
-                      <dt>Owning plugin</dt>
-                      <dd>{record.declaringPluginId}</dd>
-                    </div>
-                    <div>
-                      <dt>Non-secret settings</dt>
-                      <dd>
-                        <pre>{JSON.stringify(record.settings, null, 2)}</pre>
-                      </dd>
-                    </div>
-                  </dl>
-                </details>
+                <ConnectionDisclosure title="Technical details">
+                  <UiKeyValueTable label="Connection technical details" compact>
+                    <tr><th scope="row">Connection ID</th><td><code>{record.connectionId}</code></td></tr>
+                    <tr><th scope="row">Owning plugin</th><td><code>{record.declaringPluginId}</code></td></tr>
+                    <tr><th scope="row">Non-secret settings</th><td><pre class="remote-tools__review-text">{JSON.stringify(record.settings, null, 2)}</pre></td></tr>
+                  </UiKeyValueTable>
+                </ConnectionDisclosure>
               </div>
-            </Show>
+              </Tabs.Content>
+            </Tabs>
           </SystemAgendaDialog>
         )}
       </Show>
       <Show when={transition()}>
         {(current) => (
           <SystemAgendaDialog
+            size="small"
             title={`${current().action === "delete" ? "Delete" : "Disable"} ${current().record.displayName}?`}
             description={
               current().action === "delete"
@@ -716,26 +577,24 @@ export function SystemConnectionsPanel(props: SystemConnectionsPanelProps) {
               {(message) => <UiAlert severity="error">{message()}</UiAlert>}
             </Show>
             <div class="remote-tools__actions">
-              <button
+              <Button variant="quiet"
                 class="system-action system-action--quiet"
                 type="button"
                 disabled={busy()}
                 onClick={() => setTransition(undefined)}
               >
                 Cancel
-              </button>
-              <button
-                class="system-action"
+              </Button>
+              <UiAsyncButton variant="quiet"
+                class="system-action connection-action--danger"
                 type="button"
                 disabled={locked()}
-                onClick={() => void act(current().action, current().record)}
+                onClick={() => act(current().action, current().record)}
               >
-                {busy()
-                  ? "Saving…"
-                  : current().action === "delete"
+                {current().action === "delete"
                     ? "Delete connection"
                     : "Disable connection"}
-              </button>
+              </UiAsyncButton>
             </div>
           </SystemAgendaDialog>
         )}

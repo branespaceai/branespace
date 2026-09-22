@@ -98,6 +98,7 @@ from branespace.kernel.domain.governance.command_idempotency import (
     validate_idempotency_key,
 )
 from branespace.kernel.domain.governance.commands import LOCAL_HTTP_COMMAND_ORIGIN
+from branespace.kernel.domain.governance.computer_delegation_policy import MAX_EXACT_INTEGER
 from branespace.kernel.domain.tools.agent.values.json_values import bounded_json_value
 from branespace.kernel.domain.tools.agent.values.primitives import require_correlation_id
 
@@ -244,8 +245,8 @@ class FunctionToolWebTurn:
                 any(
                     type(value) is not int or not 1 <= value <= maximum
                     for value, maximum in (
-                        (computer_allowance, 16),
-                        (delegation_lifetime_seconds, 3600),
+                        (computer_allowance, MAX_EXACT_INTEGER),
+                        (delegation_lifetime_seconds, MAX_EXACT_INTEGER),
                     )
                 )
                 or type(text_blocks) not in (tuple, list)

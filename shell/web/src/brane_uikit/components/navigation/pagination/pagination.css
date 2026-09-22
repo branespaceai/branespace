@@ -1,0 +1,7 @@
+/* UIKit-owned. */
+@layer br.controls {
+  .br-pagination > ul { display: flex; align-items: center; gap: .2rem; margin: 0; padding: 0; list-style: none; }
+  .br-page { min-height: 1.8rem; width: 1.8rem; padding: 0; font-size: .7rem; box-shadow: none; border-color: transparent; background: transparent; color: var(--br-text-muted); border-radius: .5rem; }
+  .br-page[aria-current="page"] { background: var(--br-raised); border-color: var(--br-border); color: var(--br-text); }
+  .br-page:disabled { opacity: .3; }
+}

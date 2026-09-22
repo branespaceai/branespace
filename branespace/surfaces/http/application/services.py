@@ -7,9 +7,6 @@ from typing import Protocol
 from branespace.surfaces.http.features.agents.agent_run_composition_presets.contracts import (
     AgentRunCompositionPresetEndpoint,
 )
-from branespace.surfaces.http.features.agents.agent_runs.defaults.contracts import (
-    AgentRunDefaultsEndpoint,
-)
 from branespace.surfaces.http.features.agents.agent_runs.function_tools.contracts import (
     FunctionToolInspectionEndpoint,
 )
@@ -24,6 +21,9 @@ from branespace.surfaces.http.features.agents.agent_runs.sequential.contracts im
 from branespace.surfaces.http.features.agents.agent_sessions.contracts import AgentSessionEndpoint
 from branespace.surfaces.http.features.agents.agent_sessions.function_tool_contracts import (
     FunctionToolWebEndpoint,
+)
+from branespace.surfaces.http.features.agents.response_construction_selection.contracts import (
+    ResponseConstructionSelectionEndpoint,
 )
 from branespace.surfaces.http.features.agents.sequential_presets.contracts import (
     SequentialAgentRunCompositionPresetEndpoint,
@@ -61,11 +61,17 @@ from branespace.surfaces.http.features.extensions.plugin_runtime.contracts impor
 )
 from branespace.surfaces.http.features.extensions.plugin_views.contracts import PluginViewEndpoint
 from branespace.surfaces.http.features.feedback.contracts import FeedbackEndpoint
+from branespace.surfaces.http.features.governance.agent_run_policy.contracts import (
+    AgentRunPolicyEndpoint,
+)
 from branespace.surfaces.http.features.governance.capabilities.contracts import (
     CapabilityCatalogReader,
     CapabilityInvocationCommand,
     CapabilityInvocationPreflightReader,
     CapabilityInvocationTraceReader,
+)
+from branespace.surfaces.http.features.governance.computer_delegation_policy.contracts import (
+    ComputerDelegationPolicyEndpoint,
 )
 from branespace.surfaces.http.features.governance.connections.contracts import (
     ConnectionCommand,
@@ -100,6 +106,7 @@ from branespace.surfaces.http.features.model_embedding_target_presets.contracts 
 from branespace.surfaces.http.features.models.contracts import (
     ModelProviderAccountCatalogReader,
     ModelProviderOptionsReader,
+    ModelTokenUsageReader,
 )
 from branespace.surfaces.http.features.onboarding.contracts import (
     OnboardingCommand,
@@ -149,7 +156,9 @@ class HttpServices:
     local_http_command_authority_verifier: LocalHttpCommandAuthorityVerifier | None = None
     activated_plugin_contract_reader: ActivatedPluginContractReader | None = None
     agent_run_command: AgentRunCommand | None = None
-    agent_run_defaults_endpoint: AgentRunDefaultsEndpoint | None = None
+    agent_run_policy_endpoint: AgentRunPolicyEndpoint | None = None
+    computer_delegation_policy_endpoint: ComputerDelegationPolicyEndpoint | None = None
+    response_construction_selection_endpoint: ResponseConstructionSelectionEndpoint | None = None
     agent_run_model_authority_endpoint: AgentRunModelAuthorityEndpoint | None = None
     agent_run_composition_preset_endpoint: AgentRunCompositionPresetEndpoint | None = None
     agent_session_endpoint: AgentSessionEndpoint | None = None
@@ -175,6 +184,7 @@ class HttpServices:
     memory_revectorization_endpoint: MemoryRevectorizationEndpoint | None = None
     model_embedding_target_preset_endpoint: ModelEmbeddingTargetPresetEndpoint | None = None
     model_provider_options_reader: ModelProviderOptionsReader | None = None
+    model_token_usage_reader: ModelTokenUsageReader | None = None
     model_provider_account_catalog_reader: ModelProviderAccountCatalogReader | None = None
     object_store_reader: ObjectStoreReader | None = None
     onboarding_reader: OnboardingReader | None = None

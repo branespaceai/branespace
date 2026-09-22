@@ -27,14 +27,25 @@ function response() {
 }
 
 describe("Vite browser-binding proxy boundary", () => {
-  test("the real Vite proxy supplies validated Host and preserves Origin", async () => {
+  test("the real Vite proxy preserves authority responses and distinguishes a Core outage", async () => {
     // A second Vite server can replace the live server's dependency cache.
     // Isolate generated files as well as listeners, including failed setup.
     const cacheDir = await mkdtemp(join(tmpdir(), "branespace-proxy-test-"));
     let received = 0;
+    let authorityUnavailable = false;
+    const authorityError = {
+      schema: "shell.browser_binding.error.v2", version: 2,
+      code: "coordinator_unavailable", message: "Browser-binding authority is unavailable.", retryable: false,
+    };
     const backend = createHttpServer((incoming, outgoing) => {
       received += 1;
       outgoing.setHeader("Content-Type", "application/json");
+      outgoing.setHeader("Cache-Control", "no-store");
+      if (authorityUnavailable) {
+        outgoing.statusCode = 503;
+        outgoing.end(JSON.stringify(authorityError));
+        return;
+      }
       outgoing.end(JSON.stringify({
         host: incoming.headers["branespace-shell-host"],
         origin: incoming.headers.origin,
@@ -67,7 +78,7 @@ describe("Vite browser-binding proxy boundary", () => {
         listener.listen(0, "127.0.0.1", resolve);
       });
       const port = (frontend.address() as { port: number }).port;
-      const send = (host: string) => new Promise<{ status: number; body: string }>((resolve, reject) => {
+      const send = (host: string) => new Promise<{ status: number; body: string; headers: IncomingMessage["headers"] }>((resolve, reject) => {
         const call = httpRequest({
           hostname: "127.0.0.1",
           port,
@@ -82,7 +93,7 @@ describe("Vite browser-binding proxy boundary", () => {
           let body = "";
           reply.setEncoding("utf8");
           reply.on("data", (chunk) => { body += chunk; });
-          reply.on("end", () => resolve({ status: reply.statusCode!, body }));
+          reply.on("end", () => resolve({ status: reply.statusCode!, body, headers: reply.headers }));
         });
         call.on("error", reject);
         call.end();
@@ -95,6 +106,24 @@ describe("Vite browser-binding proxy boundary", () => {
       });
       expect((await send(`127.0.0.1:${port + 1}`)).status).toBe(403);
       expect(received).toBe(1);
+
+      authorityUnavailable = true;
+      const denied = await send(`127.0.0.1:${port}`);
+      expect(denied.status).toBe(503);
+      expect(JSON.parse(denied.body)).toEqual(authorityError);
+      expect(denied.headers["content-type"]).toBe("application/json");
+      expect(denied.headers["cache-control"]).toBe("no-store");
+
+      await new Promise<void>((resolve) => backend.close(() => resolve()));
+      const unavailable = await send(`127.0.0.1:${port}`);
+      expect(unavailable.status).toBe(502);
+      expect(unavailable.body).toBe("Core is unavailable.");
+      expect(unavailable.headers["content-type"]).toBe("text/plain; charset=utf-8");
+      expect(unavailable.headers["cache-control"]).toBe("no-store");
+
+      authorityUnavailable = false;
+      await new Promise<void>((resolve) => backend.listen(backendPort, "127.0.0.1", resolve));
+      expect((await send(`127.0.0.1:${port}`)).status).toBe(200);
     } finally {
       const closed = await Promise.allSettled([
         new Promise<void>((resolve) => frontend ? frontend.close(() => resolve()) : resolve()),

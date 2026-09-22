@@ -1,0 +1,10 @@
+/* UIKit-owned. */
+@layer br.controls {
+  .br-native-range { accent-color: var(--br-accent); min-height: var(--br-control-height); width: 100%; }
+  .br-slider { position: relative; display: flex; flex-direction: column; gap: .5rem; padding-bottom: .2rem; }
+  .br-slider__track { position: relative; width: 100%; height: .25rem; background: var(--br-inset); border-radius: 1rem; touch-action: pan-y; margin-block: .4rem; }
+  .br-slider__track::before { content: ""; position: absolute; inset: -.7rem 0; }
+  .br-slider__fill { position: absolute; height: 100%; border-radius: inherit; background: var(--br-accent); }
+  .br-slider__thumb { display: block; width: .8rem; height: .8rem; top: -.275rem; border-radius: 50%; background: var(--br-primary); border: 2px solid var(--br-surface); box-shadow: 0 0 0 1px var(--br-border-strong), 0 2px 5px rgb(0 0 0 / 15%); cursor: ew-resize; }
+  .br-slider__thumb:focus-within { outline: var(--br-focus-width) solid var(--br-focus); outline-offset: 4px; }
+}

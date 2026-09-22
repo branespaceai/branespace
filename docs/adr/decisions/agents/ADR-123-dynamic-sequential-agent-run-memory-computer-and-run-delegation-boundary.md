@@ -6,6 +6,31 @@ Date: 2026-07-26
 
 Accepted
 
+Amended by ADR-159's owner-approved 2026-09-22 model-round policy amendment only
+for its function-tool execution profiles: a prepared/current `agent.run` policy
+replaces their fixed 33-round ceiling, with initial and historical value 33.
+The exact captured snapshot belongs to canonical `Job.created` metadata. Plugin
+stopping preferences, accepted-turn schemas and published packages are unchanged.
+
+Amended in place on 2026-09-22 with owner approval, coordinated with ADR-147/159:
+remove the fixed 16-action and 3600-second upper ceilings from host-owned computer
+allowance and delegation lifetime. Current user-configured capability policy is
+the operational ceiling. Positive exact-integer and numeric/timestamp
+representability checks remain; initial policy values 16/1800, historical accepted
+v1 interpretation, exact captured authority and published plugin packages do not
+change. The distinct computer predicate-count bound remains unchanged.
+
+Amended in place on 2026-09-21 with owner approval, coordinated with ADR-147/159:
+computer allowance and delegation lifetime are capability-policy ceilings,
+independent of the selected Engine, not Engine defaults or execution duration.
+Current policy fences every new delegated-computer authority admission, including
+retained preparation. Sealed requests and historical grants are never rewritten;
+tightening blocks an excessive envelope and raising never enlarges it.
+
+Clarified on 2026-09-22: policy inspection projects the owner's field schema for
+generic Shell rendering. This read-only description changes neither the closed
+policy value nor backend validation, authority, admission or revision semantics.
+
 Amended by ADR-159's 2026-09-16 ordered-text composition amendment only for its
 two function-tool profiles: a plugin may select an optional composed model
 callback with original handle order and Recall provenance recorded in selection
@@ -318,6 +343,13 @@ positive-integer setting maps internally to `None`, which means no engine-local
 Move limit. Other conforming engines may own a different private continuation
 policy.
 
+ADR-159's function-tool profiles additionally enforce an abstract host model-round
+admission policy, independently of these plugin preferences. Its captured and
+current ceilings limit host-mediated model calls; they do not set a semantic
+Move limit, choose Engine continuation, or interpret a plugin setting. A plugin
+may plan within its read-only captured budget and report a preference mismatch
+through existing public activity, without changing authority or delegation.
+
 Core's generic plugin-settings custody may validate, persist, and transport the
 selected agent plugin's own non-secret settings document without knowing any
 key. No Core-owned schema, request, binding, authority, runtime requirement,
@@ -369,7 +401,9 @@ Core imposes no successful Move-count ceiling and carries no agent token,
 monetary-cost, inference-cost, or time budget. Generic sequence overflow,
 bounded IPC, one-active-Move enforcement, cancellation, authority revocation,
 critical computer allowance, and process custody remain platform safeguards,
-not engine strategy or inference accounting.
+not engine strategy or inference accounting. ADR-159's separate function-tool
+profiles retain their model-round admission policy and structural tool capacities;
+that bounded exception does not add those limits to this ADR's other profiles.
 
 A contract-valid empty Memory result or known computer response, including a
 nonzero exit or a valid launch/cancel/deadline/output-limit observation,
@@ -405,6 +439,48 @@ cannot finalize or return the effect-owning terminal command and restart never
 redispatches it. Disabled mode reports its observation lane as `disabled`.
 
 ### Finite trusted-host Run delegation
+
+The 2026-09-21 ownership amendment assigns the configurable maximum operation
+allowance and delegation lifetime to the stable `computer.execute` capability's
+`computer.execute.policy.run_delegated.v1` authority profile. These are policy
+ceilings for mediated computer authority; they are neither an Engine's iteration
+budget nor a maximum Engine runtime. Engine strategy, its defaults, and user
+configuration of those defaults remain plugin-declared settings. This policy
+requires no concrete Agentic Engine dependency. The 2026-09-22 amendment removes
+the former fixed 16-action and 3600-second upper bounds: only current configured
+policy provides these operational ceilings. Values must remain positive, exact
+integers within the shared numeric representation, and deadline arithmetic must
+remain representable. These validation requirements do not install a replacement
+operational limit. Computer predicate cardinality remains independently bounded.
+
+The policy owner defines its fields and validation bounds once and exposes their
+read-only schema with the current policy snapshot. The Shell renders that schema
+without owning a second list of field names, labels or bounds. These policy
+fields have a positive minimum and no artificial maximum in the schema. Schema
+metadata describes the policy; it cannot replace exact representation validation
+or grant authority.
+It is not plugin settings, an executable form, or a generic policy registry.
+
+The Shell presents the current policy envelope and explicitly requests it;
+other callers may explicitly request a narrower envelope. A request above a
+current ceiling is rejected, never silently clamped. The default policy ceiling
+in the absence of canonical configuration is 16 operations and 1800 seconds.
+Valid saved numeric values from the former ADR-159 app-wide request template
+are carried forward through new canonical Setting events, without changing old
+events. Migration preserves any already established destination policy and fails
+closed on inconsistent legacy custody; read-only inspection does not migrate.
+
+Policy replacement uses canonical-revision compare-and-swap. It serializes with
+delegation creation and computer-operation admission through the existing
+transactional authority fences. The sealed request is checked against current
+policy at preparation, authority consumption and every new computer admission;
+retained preparation and an earlier approval cannot bypass a tightened ceiling.
+If the sealed envelope exceeds current policy, no new computer admission occurs.
+The host neither edits that envelope nor extends its expiry or allowance after
+policy is raised. Already admitted effects retain their settlement owner and
+uncertain-outcome rules; cancellation, revocation and settlement remain possible.
+Policy editing grants no execution permission and introduces no effect replay.
+The exact companion fixes the closed policy values and event custody.
 
 Computer authority is computer-specific. Before Job creation, a one-use
 challenge must be approved over the exact Run and role plan through either the

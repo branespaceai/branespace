@@ -33,7 +33,8 @@ server.listen(PORT, HOST, () => {
 });
 
 async function handle(incoming, outgoing) {
-  if (!validHost(incoming.headers.host)) return sendText(outgoing, 421, "Misdirected request.");
+  const hostFields = incoming.rawHeaders.filter((_, index, values) => index % 2 === 0 && values[index].toLowerCase() === "host");
+  if (hostFields.length !== 1 || !validHost(incoming.headers.host)) return sendText(outgoing, 421, "Misdirected request.");
   const url = new URL(incoming.url || "/", `http://${HOST}:${PORT}`);
   if (url.pathname === "/api" || url.pathname.startsWith("/api/")) {
     proxyCore(incoming, outgoing, url);
@@ -78,7 +79,9 @@ async function staticCandidate(pathname) {
 }
 
 function proxyCore(incoming, outgoing, url) {
-  const headers = {};
+  // This claim is authored only after exact external Host validation. The
+  // allowlist below deliberately excludes any browser-supplied proxy claim.
+  const headers = { "branespace-shell-host": incoming.headers.host };
   for (const name of ["accept", "authorization", "content-length", "content-type", "idempotency-key", "origin", "user-agent"]) {
     const value = incoming.headers[name];
     if (value !== undefined) headers[name] = value;

@@ -75,6 +75,7 @@ from .dtos import (
     PreparedCapabilityProviderInvocation,
 )
 from .handler_selection import selected_provider_handler
+from .native_stats import invocation_native_stats
 from .results import (
     HANDLER_MISSING_AT_INVOCATION_REASON,
     _close_escaped_provider_return,
@@ -848,6 +849,7 @@ def _invoke_provider_handler_membrane(
             preparation=preparation,
         )
     activity_guard = _ProviderActivitySecretGuard(activity_sink)
+    statistics = invocation_native_stats(preparation.app_home, request_envelope)
 
     try:
         if handler_ref.accepts_context:
@@ -863,6 +865,7 @@ def _invoke_provider_handler_membrane(
                 bound_connection_type_id=bound_connection_type_id,
                 activity_sink=activity_guard.activity_sink,
                 operation_authority_guard=operation_authority_guard,
+                native_stats_sink=statistics.record,
             )
             try:
                 pre_handler_result = _pre_handler_revalidation_result(
@@ -875,6 +878,7 @@ def _invoke_provider_handler_membrane(
                 provider_return = handler_ref.handler(request_envelope, context)
             finally:
                 context._invalidate_operation_scope()
+                statistics.finish()
         else:
             pre_handler_result = _pre_handler_revalidation_result(
                 preparation=preparation,

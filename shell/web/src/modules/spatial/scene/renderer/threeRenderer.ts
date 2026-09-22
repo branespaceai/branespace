@@ -178,7 +178,7 @@ export async function mountThreeSpatialRenderer(
     invalidate();
   };
   refreshSpatialPalette();
-  const themeRoot = container.closest<HTMLElement>("[data-theme]") ?? container;
+  const themeRoot = container.closest<HTMLElement>("[data-skin]") ?? container;
   const SpatialMutationObserver = container.ownerDocument.defaultView
     ?.MutationObserver;
   const paletteObserver = SpatialMutationObserver === undefined
@@ -187,7 +187,7 @@ export async function mountThreeSpatialRenderer(
   if (paletteObserver !== undefined) {
     for (const target of new Set<HTMLElement>([themeRoot, container])) {
       paletteObserver.observe(target, {
-        attributeFilter: ["class", "data-theme", "style"],
+        attributeFilter: ["class", "data-skin", "data-density", "style"],
         attributes: true,
       });
     }
@@ -970,4 +970,3 @@ function normalizeProjection(
     relations,
   };
 }
-

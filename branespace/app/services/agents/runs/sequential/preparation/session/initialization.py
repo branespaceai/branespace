@@ -16,7 +16,6 @@ from branespace.data_layer.sqlite.agents.challenges import (
     SQLiteSequentialRunChallengeStore,
 )
 from branespace.data_layer.sqlite.agents.delegations.store import (
-    SQLiteSequentialInitializationRuntimeStore,
     SQLiteSequentialRunDelegationStore,
 )
 from branespace.data_layer.sqlite.database.manager import (
@@ -24,7 +23,9 @@ from branespace.data_layer.sqlite.database.manager import (
     database_path,
 )
 from branespace.data_layer.sqlite.extensions.runtime.store import SQLiteRuntimeStore
-from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
+from branespace.data_layer.sqlite.governance.computer_delegation_policy import (
+    read_computer_delegation_policy,
+)
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.agents.construction.sequential_response_construction_challenge_states import (
     SequentialRunResponseConstructionSupervisedChallenge,
@@ -41,33 +42,30 @@ from branespace.kernel.domain.agents.sequential.admission.sequential_run_delegat
     SEQUENTIAL_RUN_ACTOR_ID,
     SequentialRunDelegation,
     SequentialRunDelegationState,
-    new_active_sequential_run_delegation,
 )
 from branespace.kernel.domain.agents.sequential.computer.sequential_computer_executions import (
     SequentialRunComputerLimits,
     SequentialRunComputerPolicy,
 )
 from branespace.kernel.domain.agents.sequential.contracts.sequential_session_metadata import (
-    SEQUENTIAL_AGENT_RUN_JOB_TYPE,
     SequentialAgentRunAuthorityScope,
     SequentialAgentRunBinding,
-    sequential_agent_run_job_metadata,
 )
 from branespace.kernel.domain.agents.sequential.contracts.sequential_worker_contracts import (
     AgentRunSequentialWorkerSettings,
 )
 from branespace.kernel.domain.extensions.runtime import (
     Job,
-    JobState,
     MoveState,
     Run,
-    RunState,
+)
+from branespace.kernel.domain.governance.agent_run_policy import (
+    agent_run_policy_snapshot_from_value,
 )
 from branespace.kernel.ports.substrate.transactions import (
     TransactionOutcomeUnknownError,
     TransactionScope,
 )
-from branespace.kernel.services.extensions.runtime.service import RuntimeService
 
 from .challenge_initialization import (
     _consume_approved_challenge_and_initialize_sequential_agent_session,  # noqa: F401
@@ -87,6 +85,7 @@ from .contracts import (
     SequentialRunDelegationScopeSeed,
     _require_exact_consumed_session_correlation,
 )
+from .lifecycle import _create_zero_move_lifecycle_in_current_transaction
 from .readback import (
     _strict_session_initialization_readback,
 )
@@ -794,19 +793,6 @@ def _initialize_sequential_agent_session(
 
         with closing(connect_existing_database(database_path(app_home))) as connection:
             transactions = SQLiteUnitOfWork(connection)
-            runtime_store = SQLiteSequentialInitializationRuntimeStore(
-                connection,
-                job_id=job_id,
-                run_id=run_id,
-            )
-            events = SQLiteEventStore(connection)
-            runtime = RuntimeService(
-                runtime=runtime_store, events=events, transactions=transactions
-            )
-            delegation_store = SQLiteSequentialRunDelegationStore(
-                connection,
-                transactions=transactions,
-            )
             challenge_store = SQLiteSequentialRunChallengeStore(
                 connection,
                 transactions=transactions,
@@ -854,47 +840,34 @@ def _initialize_sequential_agent_session(
                         connection=connection,
                     )
                 elif invalidated_challenge is None:
-                    scope = effective_seed.materialize(
-                        delegation_id=delegation_id,
-                        job_id=job_id,
-                        run_id=run_id,
+                    transactions.require_active_for_connection(
+                        transaction_scope, connection=connection
                     )
-                    delegation = new_active_sequential_run_delegation(scope)
-                    job_payload = sequential_agent_run_job_metadata(
-                        invocation_id=scope.invocation_id,
+                    read_computer_delegation_policy(connection).policy.require_permits(
+                        computer_allowance=computer_policy.payload["computer_allowance"],
+                        delegation_lifetime_seconds=(
+                            computer_policy.payload["delegation_lifetime_seconds"]
+                        ),
+                    )
+                    job, run, delegation = _create_zero_move_lifecycle_in_current_transaction(
+                        connection=connection,
+                        transactions=transactions,
+                        scope=transaction_scope,
                         initiator=initiator,
                         binding=binding,
                         authority_scope=authority_scope,
+                        seed=effective_seed,
+                        job_id=job_id,
+                        run_id=run_id,
                         delegation_id=delegation_id,
-                        delegation_scope_digest=scope.digest,
-                        plan_commitment=scope.payload["plan_commitment"],
-                    )
-                    job = runtime.create_job_in_current_transaction(
-                        scope=transaction_scope,
-                        job_type=SEQUENTIAL_AGENT_RUN_JOB_TYPE,
-                        payload=job_payload,
-                        actor_id=initiator.actor_id,
-                    )
-                    job = runtime.transition_job_in_current_transaction(
-                        scope=transaction_scope,
-                        job_id=job.id,
-                        state=JobState.RUNNING,
-                        actor_id=initiator.actor_id,
-                    )
-                    run = runtime.create_run_in_current_transaction(
-                        scope=transaction_scope,
-                        job_id=job.id,
-                        actor_id=binding.payload["agent_provider_plugin_id"],
-                    )
-                    run = runtime.transition_run_in_current_transaction(
-                        scope=transaction_scope,
-                        run_id=run.id,
-                        state=RunState.RUNNING,
-                        actor_id=binding.payload["agent_provider_plugin_id"],
-                    )
-                    delegation = delegation_store.create(
-                        scope=transaction_scope,
-                        delegation=delegation,
+                        agent_run_policy=(
+                            agent_run_policy_snapshot_from_value(
+                                prepare_result.plan.payload["agent_run_policy"]
+                            )
+                            if prepare_result is not None
+                            and "agent_run_policy" in prepare_result.plan.payload
+                            else None
+                        ),
                     )
                     if approved_challenge is not None:
                         consumed_challenge = _consume_initial_challenge_in_transaction(

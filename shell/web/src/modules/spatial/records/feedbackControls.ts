@@ -14,6 +14,7 @@ export function feedbackControls(options: {
   const up = control("👍", "Useful in this conversation");
   const down = control("👎", "Less useful in this conversation");
   const strength = document.createElement("select");
+  strength.className = "br-input br-native-select";
   strength.setAttribute("aria-label", "Feedback strength");
   for (const [value, label] of [[1, "Slight"], [2, "Normal"], [3, "Strong"]] as const) {
     const option = document.createElement("option");
@@ -97,6 +98,8 @@ export function feedbackControls(options: {
 
 function control(text: string, label: string): HTMLButtonElement {
   const button = document.createElement("button");
+  button.className = "br-button";
+  button.dataset.variant = "quiet";
   button.type = "button";
   button.textContent = text;
   button.setAttribute("aria-label", label);

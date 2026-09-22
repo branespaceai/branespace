@@ -1,3 +1,5 @@
+import { ConnectionDisclosure } from "./ConnectionControls";
+import { UiKeyValueTable } from "../../ui/UiPrimitives";
 import { For, Show, createMemo } from "solid-js";
 import type { OAuthReview } from "../../../contracts/connections/oauthConnections";
 
@@ -6,13 +8,13 @@ export function OAuthApprovalContent(props: { review: OAuthReview }) {
   const summary = createMemo(() => summarize(props.review));
   return <Show when={summary()} fallback={<pre class="remote-tools__review-text">{props.review.display_text}</pre>}>{(view) => <>
     <p>{view().description}</p>
-    <dl class="connections-manager__summary">
-      <For each={view().fields}>{([label, value]) => <><dt>{label}</dt><dd>{value}</dd></>}</For>
-    </dl>
+    <UiKeyValueTable label="Sign-in review" compact>
+      <For each={view().fields}>{([label, value]) => <tr><th scope="row">{label}</th><td>{value}</td></tr>}</For>
+    </UiKeyValueTable>
     <Show when={view().replacement}><p>This replaces the previous sign-in. Existing tool access will need a fresh review.</p></Show>
-    <details><summary>Technical review and verification</summary>
+    <ConnectionDisclosure title="Technical review and verification">
       <pre class="remote-tools__review-text">{props.review.display_text}</pre>
-    </details>
+    </ConnectionDisclosure>
   </>}</Show>;
 }
 

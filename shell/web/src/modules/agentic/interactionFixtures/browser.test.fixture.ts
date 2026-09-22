@@ -66,8 +66,26 @@ export function restoreProperty(
 
 export function queryButton(root: ParentNode, label: string) {
   return Array.from(root.querySelectorAll("button")).find(
-    (button) => button.textContent?.trim() === label,
+    (button) => button.textContent?.trim() === label || button.getAttribute("aria-label") === label,
   );
+}
+
+export function profileMenuItems(root: ParentNode): HTMLElement[] {
+  const trigger = root.querySelector<HTMLButtonElement>(".agentic-profile-trigger");
+  if (!trigger || trigger.disabled) throw new Error("Profile menu is unavailable.");
+  if (trigger.getAttribute("aria-expanded") !== "true") {
+    trigger.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, button: 0 }));
+  }
+  const menu = document.getElementById(trigger.getAttribute("aria-controls") ?? "");
+  if (!menu) throw new Error("Profile menu did not open.");
+  return Array.from(menu.querySelectorAll<HTMLElement>('[role="menuitemradio"]'));
+}
+
+export function selectComposerProfile(root: ParentNode, value: string): void {
+  const item = profileMenuItems(root).find((item) => item.dataset.profileId === value);
+  if (!item) throw new Error(`Profile menu has no item for ${value}.`);
+  item.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, button: 0 }));
+  item.dispatchEvent(new MouseEvent("pointerup", { bubbles: true, button: 0 }));
 }
 
 export function queryArtifactContextButton(
@@ -91,6 +109,7 @@ export async function waitForElement<T extends Element>(
   root: ParentNode,
   selector: string,
 ): Promise<T> {
+  if (selector.includes("agentic-authority-dialog") || selector.includes("agentic-artifact-dialog")) root = document.body;
   await waitFor(() => root.querySelector(selector) !== null);
   const value = root.querySelector<T>(selector);
   if (value === null) throw new Error(`Missing ${selector}.`);

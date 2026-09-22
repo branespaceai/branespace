@@ -1,7 +1,7 @@
 import type { AgentRunAuthorityGrantKind, ModelOnlyCompositionPreset, ModelOnlyCompositionPresetCatalog } from "../../../contracts/agents/agentic";
 import type { SequentialCompositionPreset, SequentialCompositionPresetList } from "../../../contracts/onboarding/onboarding";
 import { FUNCTION_TOOL_FAMILY, type FunctionToolProfile } from "../../../contracts/functionTools/functionTools";
-import { clearNode, option, type WorkspaceElements } from "../workspace/view";
+import { clearNode, type WorkspaceElements } from "../workspace/view";
 import { appendTechnicalFact } from "../workspace/feedback";
 import { renderAuthorityDormant, renderProfileUnavailable } from "./presentation";
 
@@ -129,9 +129,7 @@ export function renderPresetCatalog(
   defaultPresetId: string | null,
   selectedPresetId: string | null,
 ): void {
-  clearNode(elements.profile);
-  elements.profile.append(option("", "Choose a saved run profile"));
-  for (const profile of profiles) {
+  const options = profiles.map((profile) => {
     const preset = profile.preset;
     const suffix = [
       preset.presetId === defaultPresetId ? "Default" : null,
@@ -144,15 +142,9 @@ export function renderPresetCatalog(
       .filter((value): value is string => value !== null)
       .join(" · ");
     const label = `${preset.displayName} · ${preset.modelId}`;
-    elements.profile.append(
-      option(preset.presetId, suffix ? `${label} · ${suffix}` : label),
-    );
-  }
-  elements.profile.value =
-    selectedPresetId !== null &&
-      profiles.some((profile) => profile.preset.presetId === selectedPresetId)
-      ? selectedPresetId
-      : "";
+    return { value: preset.presetId, label: suffix ? `${label} · ${suffix}` : label };
+  });
+  elements.profile.update(options, selectedPresetId ?? "");
 }
 
 export function renderSelectedProfile(
@@ -183,7 +175,7 @@ export function renderSelectedProfile(
   const exactModelId = modelId ?? preset.modelId;
   elements.profileMessage.textContent =
     profile.availability === "available"
-      ? "Profile ready."
+      ? ""
       : profile.availabilityReason ??
       "This saved autonomous profile is currently unavailable.";
   elements.profileName.textContent = preset.displayName;
@@ -239,4 +231,3 @@ export function authorityGrantKind(
   }
   return undefined;
 }
-

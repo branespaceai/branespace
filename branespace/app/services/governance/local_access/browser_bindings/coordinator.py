@@ -72,7 +72,6 @@ from .contracts import (
 
 BROWSER_BINDING_CHALLENGE_TTL_SECONDS = 30
 DEFAULT_ACTIVE_BINDING_LIMIT = 16
-DEFAULT_ACTIVE_PRESENTER_LIMIT = 16
 LIVE_CHALLENGES_PER_BINDING_OPERATION = 8
 MAX_LIVE_BROWSER_BINDING_CHALLENGES = 256
 CHALLENGE_ALLOCATIONS_PER_BINDING_WINDOW = 32
@@ -93,7 +92,6 @@ class BrowserBindingAuthorityCoordinator:
 
     __slots__ = (
         "_active_binding_limit",
-        "_active_presenter_limit",
         "_allocation_history",
         "_authority_scope",
         "_authority_token",
@@ -147,7 +145,6 @@ class BrowserBindingAuthorityCoordinator:
         authority_gate: BrowserBindingAuthorityGate,
         trusted_launch_issuer: TrustedShellLaunchIssuer | None = None,
         active_binding_limit: int = DEFAULT_ACTIVE_BINDING_LIMIT,
-        active_presenter_limit: int = DEFAULT_ACTIVE_PRESENTER_LIMIT,
         global_challenge_limit: int = MAX_LIVE_BROWSER_BINDING_CHALLENGES,
         monotonic_now: Callable[[], float] = time.monotonic,
         utc_now: Callable[[], datetime] | None = None,
@@ -174,8 +171,6 @@ class BrowserBindingAuthorityCoordinator:
         if (
             type(active_binding_limit) is not int
             or not 1 <= active_binding_limit <= 16
-            or type(active_presenter_limit) is not int
-            or not 1 <= active_presenter_limit <= 1024
             or type(global_challenge_limit) is not int
             or not 1 <= global_challenge_limit <= MAX_LIVE_BROWSER_BINDING_CHALLENGES
         ):
@@ -196,7 +191,6 @@ class BrowserBindingAuthorityCoordinator:
         self._gate = authority_gate
         self._trusted_launch_issuer = trusted_launch_issuer
         self._active_binding_limit = active_binding_limit
-        self._active_presenter_limit = active_presenter_limit
         self._global_challenge_limit = global_challenge_limit
         self._monotonic_now = monotonic_now
         self._utc_now = utc_now or (lambda: datetime.now(UTC))
@@ -427,10 +421,9 @@ class BrowserBindingAuthorityCoordinator:
                 presenter = self._presenter_registry.issue_binding_session(
                     binding_id=binding.binding_id,
                     page_instance_id=challenge.page_instance_id,
-                    maximum_active_presenters=self._active_presenter_limit,
                 )
             except WebShellPresenterUnavailableError:
-                raise BrowserBindingProtocolError("quota_exceeded") from None
+                raise BrowserBindingProtocolError("coordinator_unavailable") from None
             result = RenewalResult(
                 binding_id=binding.binding_id,
                 installation_id=self._installation_id,
@@ -987,7 +980,6 @@ __all__ = (
     "BROWSER_BINDING_CHALLENGE_TTL_SECONDS",
     "CHALLENGE_ALLOCATIONS_PER_BINDING_WINDOW",
     "DEFAULT_ACTIVE_BINDING_LIMIT",
-    "DEFAULT_ACTIVE_PRESENTER_LIMIT",
     "LIVE_CHALLENGES_PER_BINDING_OPERATION",
     "MAX_LIVE_BROWSER_BINDING_CHALLENGES",
     "REGISTRATION_ALLOCATIONS_PER_GRANT_WINDOW",

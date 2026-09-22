@@ -67,7 +67,7 @@ export class FunctionToolRunControls {
       [this.#close, "Return to conversation"],
     ] as const) {
       button.type = "button";
-      button.className = "agentic-secondary-action";
+      button.className = "br-button agentic-secondary-action";
       button.textContent = text;
       actions.append(button);
     }

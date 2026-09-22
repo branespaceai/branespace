@@ -1,3 +1,4 @@
+import { Button, DialogWindow, DropdownMenu } from "@brane-uikit";
 import {
   For,
   Show,
@@ -8,7 +9,6 @@ import {
   onMount,
   type JSX,
 } from "solid-js";
-import { Portal } from "solid-js/web";
 
 import { FrontendModuleCatalog } from "../../../composition/catalog";
 import type {
@@ -38,7 +38,8 @@ import type {
 import { UiAlert, UiLoadingIndicator } from "../../ui/UiPrimitives";
 
 interface SystemModuleHostProps {
-  readonly declaredModules?: JSX.Element;
+  /** Keep the runtime/dialog owner alive when the menu's portal unmounts. */
+  readonly renderMenu: (items: () => JSX.Element, empty: () => boolean) => JSX.Element;
   readonly registrations: readonly BundledSystemModuleRegistration[];
   readonly inventory: PluginInventory | undefined;
   readonly inventoryError: string | undefined;
@@ -104,8 +105,6 @@ export function SystemModuleHost(props: SystemModuleHostProps) {
   const [lifecycleError, setLifecycleError] = createSignal<string>();
   const [hostConfirmation, setHostConfirmation] =
     createSignal<ActiveHostConfirmation>();
-  let dialog: HTMLDialogElement | undefined;
-  let confirmationDialog: HTMLDialogElement | undefined;
   let viewMount: HTMLDivElement | undefined;
   let disposed = false;
   let confirmationSequence = 0;
@@ -198,32 +197,6 @@ export function SystemModuleHost(props: SystemModuleHostProps) {
       void viewSubscription.dispose();
       void moduleSubscription.dispose();
     });
-  });
-
-  createEffect(() => {
-    const current = openModule();
-    const currentDialog = dialog;
-    if (current === undefined || currentDialog === undefined) {
-      if (currentDialog?.open) closeDialog(currentDialog);
-      return;
-    }
-    if (!currentDialog.open) {
-      if (typeof currentDialog.showModal === "function") currentDialog.showModal();
-      else currentDialog.setAttribute("open", "");
-    }
-  });
-
-  createEffect(() => {
-    const current = hostConfirmation();
-    const currentDialog = confirmationDialog;
-    if (current === undefined || current.hidden || currentDialog === undefined) {
-      if (currentDialog?.open) closeDialog(currentDialog);
-      return;
-    }
-    if (!currentDialog.open) {
-      if (typeof currentDialog.showModal === "function") currentDialog.showModal();
-      else currentDialog.setAttribute("open", "");
-    }
   });
 
   createEffect(() => {
@@ -341,12 +314,10 @@ export function SystemModuleHost(props: SystemModuleHostProps) {
     if (current.executing) {
       current.controller?.abort();
       setHostConfirmation({ ...current, hidden: true });
-      if (confirmationDialog?.open) closeDialog(confirmationDialog);
       return;
     }
     current.removeAbortListener();
     setHostConfirmation(undefined);
-    if (confirmationDialog?.open) closeDialog(confirmationDialog);
     current.resolve(undefined);
     if (restoreFocus && !disposed) restoreConfirmationFocus(current.requester);
   }
@@ -377,14 +348,12 @@ export function SystemModuleHost(props: SystemModuleHostProps) {
       if (hostConfirmation()?.id !== current.id) return;
       current.removeAbortListener();
       setHostConfirmation(undefined);
-      if (confirmationDialog?.open) closeDialog(confirmationDialog);
       current.resolve(result);
       if (!disposed) restoreConfirmationFocus(current.requester);
     } catch (error) {
       if (hostConfirmation()?.id !== current.id) return;
       current.removeAbortListener();
       setHostConfirmation(undefined);
-      if (confirmationDialog?.open) closeDialog(confirmationDialog);
       current.reject(error);
       if (!disposed) restoreConfirmationFocus(current.requester);
     }
@@ -436,7 +405,6 @@ export function SystemModuleHost(props: SystemModuleHostProps) {
     if (current === undefined) return;
     dismissHostConfirmation(false);
     setOpenModule(undefined);
-    if (dialog?.open) closeDialog(dialog);
     viewMount?.replaceChildren();
     await views.closeView(current.viewId);
     await modules.disposeModule(current.descriptor.moduleId);
@@ -453,106 +421,26 @@ export function SystemModuleHost(props: SystemModuleHostProps) {
 
   return (
     <>
-      <details class="system-menu__submenu system-menu__modules">
-        <summary>
-          <span>Modules</span>
-          <span class="system-menu__current-theme">
-            {props.inventoryLoading
-              ? "Checking…"
-              : inventoryUnavailable()
-                ? "Unavailable"
-                : props.declaredModules ? "Manage" : `${visibleEntries().length}`}
-          </span>
-        </summary>
-        <div
-          class="system-menu__submenu-options"
-          role="group"
-          aria-label="Module managers"
-        >
-          <Show when={props.inventoryLoading}>
-            <p class="system-menu__module-status" role="status">
-              Checking installed modules…
-            </p>
-          </Show>
-          <Show when={!props.inventoryLoading && inventoryUnavailable()}>
-            <p class="system-menu__module-status" role="status">
-              Module availability cannot be verified. Core plugin inventory is unavailable.
-            </p>
-          </Show>
-          <Show
-            when={!inventoryUnavailable() && visibleEntries().length > 0}
-            fallback={
-              <Show when={!props.declaredModules && !props.inventoryLoading && !inventoryUnavailable()}>
-                <p class="system-menu__module-status">No installed module managers.</p>
-              </Show>
-            }
-          >
-            <For each={visibleEntries()}>
-              {(entry) => (
-                <div class="system-menu__module-entry">
-                  <button
-                    type="button"
-                    disabled={!entry.ready}
-                    aria-haspopup="dialog"
-                    aria-controls="system-module-dialog"
-                    onClick={() => openSystemModule(entry)}
-                  >
-                    {entry.descriptor.title}
-                  </button>
-                  <Show when={entry.reason}>
-                    {(reason) => <small>{reason()}</small>}
-                  </Show>
-                </div>
-              )}
-            </For>
-          </Show>
-          {props.declaredModules}
-        </div>
-      </details>
+      {props.renderMenu(() => <>
+        <Show when={props.inventoryLoading}>
+          <p class="system-menu__module-status" role="status">Checking installed modules…</p>
+        </Show>
+        <Show when={!props.inventoryLoading && inventoryUnavailable()}>
+          <p class="system-menu__module-status" role="status">Module availability cannot be verified. Core plugin inventory is unavailable.</p>
+        </Show>
+        <Show when={!inventoryUnavailable()}>
+          <For each={visibleEntries()}>{entry => <DropdownMenu.Item class="br-menu-item"
+            disabled={!entry.ready} aria-haspopup="dialog" aria-controls="system-module-dialog"
+            title={entry.reason} aria-description={entry.reason} onSelect={() => openSystemModule(entry)}>
+            {entry.descriptor.title}
+          </DropdownMenu.Item>}</For>
+        </Show>
+      </>, () => !props.inventoryLoading && !inventoryUnavailable() && visibleEntries().length === 0)}
 
-      <Portal mount={document.body}>
-        <dialog
-          id="system-module-dialog"
-          class="system-module-dialog"
-          aria-modal="true"
-          aria-labelledby="system-module-dialog-title"
-          ref={(element) => {
-            dialog = element;
-          }}
-          onCancel={(event) => {
-            event.preventDefault();
-            enqueueLifecycle(() => closeOpenModule(true));
-          }}
-          onClick={(event) => {
-            if (event.target === event.currentTarget) {
-              enqueueLifecycle(() => closeOpenModule(true));
-            }
-          }}
-          onKeyDown={(event) => {
-            if (event.key !== "Escape") return;
-            event.preventDefault();
-            enqueueLifecycle(() => closeOpenModule(true));
-          }}
-        >
-          <div class="system-module-dialog__surface">
-            <header class="system-module-dialog__header">
-              <div>
-                <p>Module</p>
-                <h2 id="system-module-dialog-title">
-                  {openModule()?.descriptor.title ?? "Module manager"}
-                </h2>
-              </div>
-              <button
-                class="system-module-dialog__close"
-                type="button"
-                aria-label="Close module manager"
-                autofocus
-                onClick={() => enqueueLifecycle(() => closeOpenModule(true))}
-              >
-                <span aria-hidden="true">×</span>
-              </button>
-            </header>
-            <div class="system-module-dialog__body">
+      <DialogWindow id="system-module-dialog" class="system-module-dialog" size="large"
+        open={openModule() !== undefined} title={openModule()?.descriptor.title ?? "Module manager"}
+        closeLabel="Close module manager" onClose={() => enqueueLifecycle(() => closeOpenModule(true))}
+        restoreFocus={false}>
               <Show
                 when={
                   openSnapshot()?.state === "created" ||
@@ -577,50 +465,19 @@ export function SystemModuleHost(props: SystemModuleHostProps) {
                   viewMount = element;
                 }}
               />
-            </div>
-          </div>
-        </dialog>
-        <dialog
-          id="system-module-confirmation-dialog"
-          class="system-module-confirmation-dialog"
-          role="alertdialog"
-          aria-modal="true"
-          aria-labelledby="system-module-confirmation-title"
-          aria-describedby="system-module-confirmation-explanation"
-          ref={(element) => {
-            confirmationDialog = element;
-          }}
-          onCancel={(event) => {
-            event.preventDefault();
-            if (hostConfirmation()?.executing !== true) {
-              dismissHostConfirmation(true);
-            }
-          }}
-          onClick={(event) => {
-            if (
-              event.target === event.currentTarget &&
-              hostConfirmation()?.executing !== true
-            ) {
-              dismissHostConfirmation(true);
-            }
-          }}
-        >
-          <Show when={hostConfirmation()?.hidden === false}>
-            <div class="system-module-confirmation-dialog__surface">
-              <p class="system-module-confirmation-dialog__eyebrow">
-                Confirmation required
-              </p>
-              <h2 id="system-module-confirmation-title">
-                {hostConfirmation()?.request.title ?? "Confirm this action"}
-              </h2>
+      </DialogWindow>
+      <DialogWindow id="system-module-confirmation-dialog" class="system-module-confirmation-dialog"
+        role="alertdialog" size="small" open={hostConfirmation()?.hidden === false}
+        title={hostConfirmation()?.request.title ?? "Confirm this action"}
+        description={hostConfirmation()?.request.explanation} closeLabel="Cancel confirmation"
+        closeDisabled={hostConfirmation()?.executing === true} onClose={() => dismissHostConfirmation(true)}
+        initialFocus={() => document.getElementById("system-module-confirmation-dialog")?.querySelector<HTMLButtonElement>("[autofocus]") ?? undefined}
+        restoreFocus={false}>
               <p class="system-module-confirmation-dialog__subject">
                 {hostConfirmation()?.request.subject}
               </p>
-              <p id="system-module-confirmation-explanation">
-                {hostConfirmation()?.request.explanation}
-              </p>
               <div class="system-module-confirmation-dialog__actions">
-                <button
+                <Button variant="secondary"
                   class="ui-action"
                   type="button"
                   autofocus
@@ -628,8 +485,8 @@ export function SystemModuleHost(props: SystemModuleHostProps) {
                   onClick={() => dismissHostConfirmation(true)}
                 >
                   Cancel
-                </button>
-                <button
+                </Button>
+                <Button variant="danger"
                   class="ui-action ui-action--danger"
                   type="button"
                   disabled={hostConfirmation()?.executing === true}
@@ -638,19 +495,11 @@ export function SystemModuleHost(props: SystemModuleHostProps) {
                   {hostConfirmation()?.executing === true
                     ? hostConfirmation()?.request.pendingLabel
                     : hostConfirmation()?.request.confirmLabel}
-                </button>
+                </Button>
               </div>
-            </div>
-          </Show>
-        </dialog>
-      </Portal>
+      </DialogWindow>
     </>
   );
-}
-
-function closeDialog(dialog: HTMLDialogElement): void {
-  if (typeof dialog.close === "function") dialog.close();
-  else dialog.removeAttribute("open");
 }
 
 function restoreConfirmationFocus(requester: HTMLElement | undefined): void {
@@ -663,7 +512,7 @@ function restoreConfirmationFocus(requester: HTMLElement | undefined): void {
     }
     document
       .querySelector<HTMLButtonElement>(
-        '.system-module-dialog[open] button[aria-label="Close module manager"]',
+        '.system-module-dialog[data-expanded] button[aria-label="Close module manager"]',
       )
       ?.focus();
   }, 0);

@@ -3,7 +3,7 @@ import type {
   FunctionToolRunSelection,
 } from "../../../contracts/functionTools/functionToolRuns";
 import type { FunctionToolProfile } from "../../../contracts/functionTools/functionTools";
-import type { AgenticRunDefaults } from "../../../contracts/agents/agenticRunDefaults";
+import type { RunRequestControls } from "../../../contracts/agents/runRequestControls";
 import type { OpenFunctionToolProfileDetails } from "../../../contracts/functionTools/profileNavigation";
 import { functionToolGrantReviewMatchesProfile } from "../../../presenter/functionToolGrantReview";
 import { FunctionToolCatalogReadinessError, FunctionToolProfileToolsChangedError } from "../../../contracts/functionTools/functionToolGrants";
@@ -11,12 +11,12 @@ import type { WorkspaceElements } from "../workspace/view";
 import { FunctionToolReadRequestControls } from "./functionToolReadRequests";
 
 export interface FunctionToolProfileControlOptions {
-  readonly getRunDefaults?: () => AgenticRunDefaults | undefined;
+  readonly getRunControls?: () => RunRequestControls | undefined;
   readonly onOpenProfileDetails?: OpenFunctionToolProfileDetails;
-  readonly onOpenSettings?: () => void;
+  readonly onOpenRunControls?: () => void;
 }
 
-/** Read-only readiness for the exact Profile and saved Run defaults. */
+/** Read-only readiness for the exact Profile and saved Run controls. */
 export class FunctionToolProfileControls {
   readonly root = document.createElement("section");
   readonly #status = document.createElement("p");
@@ -37,10 +37,10 @@ export class FunctionToolProfileControls {
   #readLane = 0;
   #missingUntil = 0;
   #missingSelection: string | undefined;
-  #readyDefaults: string | undefined;
+  #readyControls: string | undefined;
   #detailsSequence = 0;
   #missingCount = 0;
-  #failure: { message: string; unknown: boolean; toolsChanged?: boolean; defaults: string | undefined } | undefined;
+  #failure: { message: string; unknown: boolean; toolsChanged?: boolean; controls: string | undefined } | undefined;
 
   constructor(
     readonly operations: FunctionToolConversationOperations,
@@ -58,24 +58,24 @@ export class FunctionToolProfileControls {
     this.#status.setAttribute("role", "status");
     this.#status.textContent = "Tool permissions have not been checked.";
     this.#review.type = "button";
-    this.#review.className = "agentic-secondary-action agentic-function-profile__review";
+    this.#review.className = "br-button agentic-secondary-action agentic-function-profile__review";
     this.#review.textContent = "Review permissions";
     this.#review.hidden = true;
     this.#review.addEventListener("click", () => void this.openProfileDetails());
     this.#refresh.type = "button";
-    this.#refresh.className = "agentic-secondary-action";
+    this.#refresh.className = "br-button agentic-secondary-action";
     this.#refresh.textContent = "Try again";
     this.#refresh.hidden = true;
     this.#refresh.addEventListener("click", () => void this.refreshTools());
     const actions = document.createElement("div");
     actions.className = "agentic-function-profile__actions";
     actions.append(this.#review, this.#refresh);
-    if (options.onOpenSettings) {
+    if (options.onOpenRunControls) {
       this.#settings.type = "button";
-      this.#settings.className = "agentic-secondary-action";
-      this.#settings.textContent = "Run settings";
+      this.#settings.className = "br-button agentic-secondary-action";
+      this.#settings.textContent = "Run controls";
       this.#settings.hidden = true;
-      this.#settings.addEventListener("click", options.onOpenSettings);
+      this.#settings.addEventListener("click", options.onOpenRunControls);
       actions.append(this.#settings);
     }
     this.root.append(this.#status, actions, this.#reads.root);
@@ -85,7 +85,7 @@ export class FunctionToolProfileControls {
   get selection(): FunctionToolRunSelection | undefined {
     const selection = this.limitSelection;
     const readRequests = this.#reads.value;
-    const responseOperators = this.runDefaults?.responseOperators;
+    const responseOperators = this.runControls?.responseOperators;
     if (!selection || !readRequests || responseOperators === undefined) return undefined;
     return { ...selection, ...(readRequests.length ? { readRequests } : {}),
       ...(responseOperators === null ? {} : { responseOperators: [...responseOperators] }) };
@@ -98,7 +98,7 @@ export class FunctionToolProfileControls {
     const sequence = ++this.#detailsSequence;
     const revision = this.#revision;
     const profile = this.#profile;
-    const defaults = JSON.stringify(this.runDefaults);
+    const controls = JSON.stringify(this.runControls);
     // Read-argument fields may appear when an already pending permission GET
     // settles. They are not inputs to this profile/limits-only review request.
     const captured = JSON.stringify(selection);
@@ -108,38 +108,37 @@ export class FunctionToolProfileControls {
         ...(this.#failure?.toolsChanged ? { mode: "tools" as const } : {}) });
       if (outcome !== "closed" || sequence !== this.#detailsSequence || revision !== this.#revision ||
           this.#disposed || this.#preparing || this.#profile !== profile ||
-          JSON.stringify(this.runDefaults) !== defaults || JSON.stringify(this.limitSelection) !== captured) return;
+          JSON.stringify(this.runControls) !== controls || JSON.stringify(this.limitSelection) !== captured) return;
       await this.refresh(false);
     } catch { /* A cancelled or unavailable dialog must not trigger a new request. */ }
   }
 
-  private get runDefaults(): AgenticRunDefaults | undefined {
-    const defaults = this.options.getRunDefaults ? this.options.getRunDefaults()
-      : { computerAllowance: 16, delegationLifetimeSeconds: 1800, responseOperators: null };
-    if (!defaults || !Number.isInteger(defaults.computerAllowance) || defaults.computerAllowance < 1 || defaults.computerAllowance > 16 ||
-        !Number.isInteger(defaults.delegationLifetimeSeconds) || defaults.delegationLifetimeSeconds < 1 || defaults.delegationLifetimeSeconds > 3600 ||
-        (defaults.responseOperators !== null && (!Array.isArray(defaults.responseOperators) || defaults.responseOperators.length > 32 ||
-          defaults.responseOperators.some((id) => typeof id !== "string" || id.length < 1 || id.length > 255 || /[^A-Za-z0-9_.:-]/.test(id))))) return undefined;
-    return { computerAllowance: defaults.computerAllowance, delegationLifetimeSeconds: defaults.delegationLifetimeSeconds,
-      responseOperators: defaults.responseOperators === null ? null : [...defaults.responseOperators] };
+  private get runControls(): RunRequestControls | undefined {
+    const controls = this.options.getRunControls?.();
+    if (!controls || !Number.isSafeInteger(controls.computerAllowance) || controls.computerAllowance < 1 ||
+        !Number.isSafeInteger(controls.delegationLifetimeSeconds) || controls.delegationLifetimeSeconds < 1 ||
+        (controls.responseOperators !== null && (!Array.isArray(controls.responseOperators) || controls.responseOperators.length > 32 ||
+          controls.responseOperators.some((id) => typeof id !== "string" || id.length < 1 || id.length > 255 || /[^A-Za-z0-9_.:-]/.test(id))))) return undefined;
+    return { computerAllowance: controls.computerAllowance, delegationLifetimeSeconds: controls.delegationLifetimeSeconds,
+      responseOperators: controls.responseOperators === null ? null : [...controls.responseOperators] };
   }
 
   private get limitSelection(): FunctionToolRunSelection | undefined {
     const profile = this.#profile;
-    const defaults = this.runDefaults;
-    if (!profile || !defaults) return undefined;
+    const controls = this.runControls;
+    if (!profile || !controls) return undefined;
     return {
       presetId: profile.presetId,
       presetRevision: profile.revision,
-      computerAllowance: defaults.computerAllowance,
-      delegationLifetimeSeconds: defaults.delegationLifetimeSeconds,
+      computerAllowance: controls.computerAllowance,
+      delegationLifetimeSeconds: controls.delegationLifetimeSeconds,
     };
   }
   get ready(): boolean {
     // Expiry invalidates readiness locally. Only an explicit check renews it;
     // elapsed time must not restart permission or catalog requests.
     return this.selection !== undefined && performance.now() < this.#readyUntil &&
-      this.#readyDefaults === JSON.stringify(this.runDefaults);
+      this.#readyControls === JSON.stringify(this.runControls);
   }
 
   get canPrepareForRun(): boolean {
@@ -155,7 +154,7 @@ export class FunctionToolProfileControls {
   /** Only an actionable problem or per-Run input editor belongs in the composer. */
   get requiresAttention(): boolean {
     return !this.#disposed && this.#profile !== undefined &&
-      (!this.runDefaults || this.#profile.availability === "unavailable" || this.#failure !== undefined ||
+      (!this.runControls || this.#profile.availability === "unavailable" || this.#failure !== undefined ||
         this.hasCurrentMissingPermissions || !this.#reads.root.hidden);
   }
 
@@ -189,12 +188,12 @@ export class FunctionToolProfileControls {
     await this.refresh(false);
   }
 
-  runDefaultsChanged(): Promise<void> {
+  runControlsChanged(): Promise<void> {
     if (this.#disposed) return Promise.resolve();
     this.#revision += 1;
     this.#readyUntil = 0;
     if (this.#missingSelection !== JSON.stringify(this.limitSelection)) this.#missingSelection = undefined;
-    if (!this.#failure?.toolsChanged && this.#failure?.defaults !== JSON.stringify(this.runDefaults)) this.#failure = undefined;
+    if (!this.#failure?.toolsChanged && this.#failure?.controls !== JSON.stringify(this.runControls)) this.#failure = undefined;
     if (this.#preparing) this.#request?.abort();
     this.changed();
     return this.refresh(false);
@@ -231,7 +230,7 @@ export class FunctionToolProfileControls {
   private async refreshOnce(revealDetails: boolean): Promise<void> {
     this.#readyUntil = 0;
     const selection = this.limitSelection;
-    const defaults = JSON.stringify(this.runDefaults);
+    const controls = JSON.stringify(this.runControls);
     const revision = ++this.#revision;
     if (this.#disposed || this.#preparing || !this.#profile) return;
     this.#review.disabled = !selection;
@@ -260,7 +259,7 @@ export class FunctionToolProfileControls {
       if (
         revision !== this.#revision ||
         this.#disposed ||
-        JSON.stringify(this.runDefaults) !== defaults ||
+        JSON.stringify(this.runControls) !== controls ||
         JSON.stringify(this.limitSelection) !== JSON.stringify(selection)
       )
         return;
@@ -309,7 +308,7 @@ export class FunctionToolProfileControls {
     if (missing === 0 && expiry > performance.now()) {
       this.#missingSelection = undefined;
       this.#readyUntil = expiry;
-      this.#readyDefaults = JSON.stringify(this.runDefaults);
+      this.#readyControls = JSON.stringify(this.runControls);
       this.presentAttention();
       this.elements.egress.textContent =
         "Data use: conversation, tool definitions and results go to the saved model; each tool’s destination is reviewed before execution.";
@@ -323,7 +322,7 @@ export class FunctionToolProfileControls {
 
   private presentAttention(): void {
     if (!this.#profile || this.#disposed) return;
-    const settingsUnavailable = !this.runDefaults;
+    const settingsUnavailable = !this.runControls;
     const profileUnavailable = this.#profile.availability === "unavailable";
     const failure = !settingsUnavailable && !profileUnavailable ? this.#failure : undefined;
     const missing = !settingsUnavailable && !profileUnavailable && !failure && this.hasCurrentMissingPermissions;
@@ -331,18 +330,18 @@ export class FunctionToolProfileControls {
     const missingInputs = inputsOnly && this.#reads.value === undefined;
     this.elements.runDetails.hidden = !this.requiresAttention;
     this.elements.runDetails.classList.toggle("agentic-run-details--tool-ready", inputsOnly && !missingInputs);
-    this.#settings.hidden = !settingsUnavailable || !this.options.onOpenSettings;
+    this.#settings.hidden = !settingsUnavailable || !this.options.onOpenRunControls;
     this.#review.hidden = !this.options.onOpenProfileDetails || settingsUnavailable || !(profileUnavailable || missing || failure);
     this.#review.textContent = failure?.toolsChanged ? "Review profile tools" : "Review permissions";
     this.#refresh.hidden = !failure || (!!failure.toolsChanged && !failure.unknown);
     this.#refresh.textContent = failure?.unknown ? "Check saved state" : "Try again";
-    this.elements.runDetailsSummary.textContent = settingsUnavailable ? "Run settings unavailable"
+    this.elements.runDetailsSummary.textContent = settingsUnavailable ? "Run controls unavailable"
       : profileUnavailable ? "Profile unavailable"
       : failure?.toolsChanged ? "Tools changed"
       : failure ? "Tool access needs attention"
       : missing ? "Tool permissions need review"
       : missingInputs ? "Tool inputs needed" : inputsOnly ? "Tool inputs" : "";
-    this.#status.textContent = settingsUnavailable ? "Run settings are unavailable. Open Run settings to check them."
+    this.#status.textContent = settingsUnavailable ? "Run controls are unavailable. Open Run controls to check them."
       : profileUnavailable ? this.#profile.availabilityReason ?? "This profile is unavailable. Review its current settings."
       : failure ? failure.message
       : missing ? `${this.#missingCount} permission${this.#missingCount === 1 ? " needs" : "s need"} review.`
@@ -364,7 +363,7 @@ export class FunctionToolProfileControls {
     const profile = this.#profile;
     const selection = this.limitSelection;
     const captured = this.selection;
-    const defaults = JSON.stringify(this.runDefaults);
+    const controls = JSON.stringify(this.runControls);
     if (this.#disposed || this.#preparing || !profile || !selection || this.#failure?.toolsChanged && !this.#failure.unknown ||
         (forRun && (!captured || this.hasCurrentMissingPermissions)) || signal?.aborted) return;
     const pendingReview = forRun ? this.#refreshTask : undefined;
@@ -378,7 +377,7 @@ export class FunctionToolProfileControls {
     this.changed();
     const current = () => !this.#disposed && !request.signal.aborted && this.#revision === revision &&
       this.#profile === profile && JSON.stringify(this.limitSelection) === JSON.stringify(selection) &&
-      JSON.stringify(this.runDefaults) === defaults;
+      JSON.stringify(this.runControls) === controls;
     try {
       // A profile selection may still be reading permissions when Send is
       // clicked. Let that exact read settle instead of discarding its result
@@ -408,7 +407,7 @@ export class FunctionToolProfileControls {
       // Keep its original expiry; this is not a renewed permission observation.
       if (reviewedUntil > performance.now() && JSON.stringify(this.selection) === JSON.stringify(captured)) {
         this.#readyUntil = reviewedUntil;
-        this.#readyDefaults = defaults;
+        this.#readyControls = controls;
         this.presentAttention();
         return captured;
       }
@@ -471,14 +470,14 @@ export class FunctionToolProfileControls {
     this.#failure = {
       message: new FunctionToolProfileToolsChangedError().message + (unknown
         ? " The earlier tool refresh result is still unknown. Check its saved state before retrying." : ""),
-      unknown, toolsChanged: true, defaults: JSON.stringify(this.runDefaults),
+      unknown, toolsChanged: true, controls: JSON.stringify(this.runControls),
     };
     this.presentAttention();
     this.changed();
   }
 
   private showFailure(message: string, revealDetails: boolean, unknown = false): void {
-    this.#failure = { message, unknown, defaults: JSON.stringify(this.runDefaults) };
+    this.#failure = { message, unknown, controls: JSON.stringify(this.runControls) };
     this.presentAttention();
     if (revealDetails) this.elements.runDetails.open = true;
   }

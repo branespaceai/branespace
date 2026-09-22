@@ -1,3 +1,5 @@
+import { createNativeStatsOperations } from "../models/tokenUsageClient";
+import type { NativeStatsOperations } from "../../contracts/statistics/tokenUsage";
 import {
   ApiClientError,
   deleteJson,
@@ -29,8 +31,8 @@ import { createPluginLifecycleOperations } from "../plugins/pluginLifecycleClien
 import { createPluginRegistryOperations } from "../plugins/pluginRegistryClient";
 import { createOnboardingOperations } from "../onboarding/onboardingClient";
 import { createAgenticHostOperations } from "../agents/agenticClient";
-import { createAgenticRunDefaultsOperations } from "../agents/agenticRunDefaultsClient";
-import type { AgenticRunDefaultsOperations } from "../../contracts/agents/agenticRunDefaults";
+import { createRunControlsOperations } from "../agents/runControlsClient";
+import type { RunControlsOperations } from "../../contracts/agents/runRequestControls";
 import type { MemoryRebuildOperations } from "../../contracts/memory/memoryRebuild";
 import { createMemoryRebuildOperations } from "../memory/memoryRebuildClient";
 import { createMemoryManagerOperations } from "../memory/memoryManagerClient";
@@ -103,7 +105,7 @@ export interface TrustedCommandOperations
     PluginRegistryOperations,
     OnboardingOperations,
     AgenticHostOperations,
-    AgenticRunDefaultsOperations,
+    RunControlsOperations,
     DomainRecordOperations,
     SpatialSemanticRecordOperations,
     PluginViewOperations,
@@ -118,7 +120,9 @@ export interface TrustedCommandOperations
     RelevanceAuthorizationOperations,
     FeedbackOperations,
     OperationalFailureOperations,
-    Partial<BrowserBindingOperations> {}
+    Partial<BrowserBindingOperations> {
+  readonly nativeStats?: NativeStatsOperations;
+}
 
 export interface TrustedShellSession {
   readonly commands: TrustedCommandOperations;
@@ -488,6 +492,7 @@ export function createTrustedShellSession(
   const browserBindings =
     options.browserBindingOperations ?? unavailableBrowserBindingOperations();
   const commands: TrustedCommandOperations = Object.freeze({
+    nativeStats: createNativeStatsOperations(routeClient),
     ...createCapabilityInvocationOperations(routeClient),
     ...createPermissionPromptabilityOperations(routeClient),
     ...createPermissionRecoveryOperations(routeClient),
@@ -496,7 +501,7 @@ export function createTrustedShellSession(
     ...createPluginRegistryOperations(routeClient),
     ...createPluginSettingsOperations(routeClient),
     ...createOnboardingOperations(routeClient),
-    ...createAgenticRunDefaultsOperations(routeClient, () => {
+    ...createRunControlsOperations(routeClient, () => {
       const metadata = retainedPresenterMetadata;
       if (!isActive() || metadata === undefined) throw new Error("Presenter authority unavailable.");
       return metadata;

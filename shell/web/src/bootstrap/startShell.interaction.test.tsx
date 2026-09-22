@@ -18,6 +18,7 @@ import { startShell } from "./startShell";
 
 describe("Web Shell bootstrap progress", () => {
   afterEach(() => {
+    vi.useRealTimers();
     mocks.bootstrapShellSession.mockReset();
     document.body.replaceChildren();
   });
@@ -108,7 +109,85 @@ describe("Web Shell bootstrap progress", () => {
 
     expect(root.childElementCount).toBe(0);
   });
+
+  test("waits between stored-binding renewals and opens the workspace when Core returns", async () => {
+    vi.useFakeTimers();
+    const secondAttempt = deferred<{ readonly state: "temporarily_unavailable" }>();
+    mocks.bootstrapShellSession
+      .mockResolvedValueOnce({ state: "temporarily_unavailable" })
+      .mockReturnValueOnce(secondAttempt.promise)
+      .mockResolvedValueOnce({ state: "redeemed" });
+    const root = shellRoot();
+    const started = startShell({ state: "absent" });
+    await vi.advanceTimersByTimeAsync(0);
+    const status = root.querySelector('[role="status"]');
+    expect(status?.textContent).toBe("Waiting for Branespace… Reconnecting automatically.");
+    expect(status?.getAttribute("aria-live")).toBe("polite");
+    expect(root.querySelector("[data-shell-application]")).toBeNull();
+    await vi.advanceTimersByTimeAsync(4_999);
+    expect(mocks.bootstrapShellSession).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(mocks.bootstrapShellSession).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(mocks.bootstrapShellSession).toHaveBeenCalledTimes(2);
+    secondAttempt.resolve({ state: "temporarily_unavailable" });
+    await vi.advanceTimersByTimeAsync(4_999);
+    expect(mocks.bootstrapShellSession).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(1);
+    await started;
+    expect(mocks.bootstrapShellSession.mock.calls).toEqual([
+      [{ state: "absent" }], [{ state: "absent" }], [{ state: "absent" }],
+    ]);
+    expect(root.querySelector('[role="status"]')).toBeNull();
+    expect(root.querySelector("[data-shell-application]")?.textContent).toBe("redeemed");
+  });
+
+  test.each(["absent", "failed", "runtime_restart_required"])(
+    "stops automatic renewal after the definitive %s outcome", async (state) => {
+      vi.useFakeTimers();
+      mocks.bootstrapShellSession.mockResolvedValueOnce({ state: "temporarily_unavailable" }).mockResolvedValueOnce({ state });
+      const root = shellRoot();
+      const started = startShell({ state: "absent" });
+      await vi.advanceTimersByTimeAsync(5_000);
+      await started;
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(mocks.bootstrapShellSession).toHaveBeenCalledTimes(2);
+      expect(root.querySelector("[data-shell-application]")?.textContent).toBe(state);
+      expect(vi.getTimerCount()).toBe(0);
+    },
+  );
+
+  test("never replays a captured launch handoff after an initial failure", async () => {
+    vi.useFakeTimers();
+    const launch = { state: "captured" as const, consume: vi.fn(() => undefined) };
+    mocks.bootstrapShellSession.mockResolvedValueOnce({ state: "failed" });
+    shellRoot();
+    await startShell(launch);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(mocks.bootstrapShellSession).toHaveBeenCalledExactlyOnceWith(launch);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  test("updates the existing pre-import progress label while reconnecting", async () => {
+    vi.useFakeTimers();
+    mocks.bootstrapShellSession.mockResolvedValueOnce({ state: "temporarily_unavailable" }).mockResolvedValueOnce({ state: "absent" });
+    const root = shellRoot();
+    root.innerHTML = '<div data-shell-bootstrap-loading role="status" aria-live="polite"><span class="ui-loading-indicator__graphic"></span><span class="ui-loading-indicator__label">Opening your local Branespace…</span></div>';
+    const started = startShell({ state: "absent" });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(root.querySelector('[role="status"]')?.textContent).toBe("Waiting for Branespace… Reconnecting automatically.");
+    expect(root.querySelector(".ui-loading-indicator__graphic")).not.toBeNull();
+    await vi.advanceTimersByTimeAsync(5_000);
+    await started;
+  });
 });
+
+function shellRoot() {
+  const root = document.createElement("div");
+  root.id = "root";
+  document.body.append(root);
+  return root;
+}
 
 function deferred<T>() {
   let resolve!: (value: T | PromiseLike<T>) => void;

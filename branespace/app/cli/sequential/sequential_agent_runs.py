@@ -48,6 +48,7 @@ from branespace.kernel.domain.agents.sequential.contracts.sequential_contracts i
     serialize_agent_run_sequential_command_result,
 )
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
+from branespace.kernel.domain.governance.computer_delegation_policy import MAX_EXACT_INTEGER
 from branespace.kernel.domain.substrate.json_values import to_json_compatible
 
 CommandHandler = Callable[[argparse.Namespace], int]
@@ -216,12 +217,12 @@ def register_sequential_agent_run_parsers(
     sequential_invoke_parser.add_argument(
         "--computer-allowance",
         required=True,
-        help="Explicit finite computer operation allowance from 1 through 16.",
+        help="Explicit positive computer operation allowance, subject to current policy.",
     )
     sequential_invoke_parser.add_argument(
         "--delegation-lifetime-seconds",
         required=True,
-        help="Explicit finite delegation lifetime from 1 through 3600 seconds.",
+        help="Explicit positive delegation lifetime in seconds, subject to current policy.",
     )
     sequential_invoke_parser.add_argument(
         "--response-construction",
@@ -490,8 +491,8 @@ def _sequential_agent_run_prepare_request_binder_from_args(
     )
     if (
         not 1 <= len(computer_predicates) <= 16
-        or computer_allowance > 16
-        or delegation_lifetime_seconds > 3_600
+        or computer_allowance > MAX_EXACT_INTEGER
+        or delegation_lifetime_seconds > MAX_EXACT_INTEGER
     ):
         raise ValueError("sequential agent Run bounds are invalid.")
     _require_cli_memory_selection(args)

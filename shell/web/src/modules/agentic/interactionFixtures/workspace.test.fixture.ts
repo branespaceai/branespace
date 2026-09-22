@@ -1,11 +1,11 @@
 import { pdfPreviewMocks } from "./pdfPreviewMock.test.fixture";
 import type { AgenticViewOperations, ModelOnlyCompositionPresetCatalog, AgentSessionView, ImportedLocalArtifact, AgenticHostOperations, AgenticRuntimeOperations, AgentSessionSummary } from "../../../contracts/agents/agentic";
-import type { AgenticRunDefaultsSource } from "../../../contracts/agents/agenticRunDefaults";
+import type { RunRequestControlsSource } from "../../../contracts/agents/runRequestControls";
 import type { AgenticModuleBindings } from "../workspace/module";
 import type { SequentialCompositionPresetList } from "../../../contracts/onboarding/onboarding";
 import { emptySession, completedSubmission, completedArtifactImport, emptyHistory, completedSessionTurn, sessionWithTurn, SESSION_ID } from "./sessions.test.fixture";
 import { vi, afterEach } from "vitest";
-import { defaultCatalog, defaultSequentialCatalog, authority, historyRevokedAuthority, defaultModelOptions, AGENT_PROVIDER, MODEL_PROVIDER, MODEL_ID } from "./profiles.test.fixture";
+import { runControlsFixture, defaultCatalog, defaultSequentialCatalog, authority, historyRevokedAuthority, defaultModelOptions, AGENT_PROVIDER, MODEL_PROVIDER, MODEL_ID } from "./profiles.test.fixture";
 import { createAgenticModule } from "../workspace/module";
 import type { AgenticSpatialSurfaceV3 } from "../../../contracts/relevance/spatial";
 import { AGENTIC_WORKSPACE_CONTRIBUTION_ID, AGENTIC_FRONTEND_MODULE_ID } from "../workspace/descriptor";
@@ -15,9 +15,9 @@ import type { FrontendModuleContext, FrontendViewContext, Disposable } from "../
 export interface RenderOptions {
   readonly functionTools?: AgenticViewOperations["functionTools"];
   readonly responseConstruction?: AgenticViewOperations["responseConstruction"];
-  readonly runDefaults?: AgenticRunDefaultsSource;
+  readonly runControls?: RunRequestControlsSource;
   readonly onOpenFunctionToolProfileDetails?: AgenticModuleBindings["onOpenFunctionToolProfileDetails"];
-  readonly onOpenAgenticSettings?: AgenticModuleBindings["onOpenAgenticSettings"];
+  readonly onOpenRunControls?: AgenticModuleBindings["onOpenRunControls"];
   readonly awaitReady?: boolean;
   readonly catalog?: ModelOnlyCompositionPresetCatalog;
   readonly sequentialCatalog?: SequentialCompositionPresetList;
@@ -351,9 +351,11 @@ export function createWorkspaceFixture() {
     const module = createAgenticModule({
       runtime,
       commands,
-      runDefaults: options.runDefaults,
+      runControls: Object.hasOwn(options, "runControls") ? options.runControls : runControlsFixture({
+        computerAllowance: 16, delegationLifetimeSeconds: 1800, responseOperators: null,
+      }).source,
       onOpenFunctionToolProfileDetails: options.onOpenFunctionToolProfileDetails,
-      onOpenAgenticSettings: options.onOpenAgenticSettings,
+      onOpenRunControls: options.onOpenRunControls,
       onForkResponse: options.onForkResponse,
       subscribeAgentSessionSummary: options.subscribeAgentSessionSummary,
       subscribeCoreConfigurationInvalidation:

@@ -36,6 +36,7 @@ from branespace.kernel.domain.computer.resources.computer_resources import (
     COMPUTER_EXECUTE_MAX_ARGUMENT_UTF8_BYTES,
     COMPUTER_EXECUTE_MAX_PATH_UTF8_BYTES,
 )
+from branespace.kernel.domain.governance.computer_delegation_policy import MAX_EXACT_INTEGER
 from branespace.surfaces.http.features.agents.agent_runs.sequential.contracts import (
     ProfileAwareAgentRunInspectionKind,
     ProfileAwareAgentRunInspectionProjection,
@@ -122,7 +123,7 @@ class SequentialComputerOperationApprovalPlanResponse(StrictSchema):
     approval_requirement: Literal["per_operation"]
     expected_delegation_revision: PositiveSigned64
     operation_id: CanonicalUuid
-    prospective_allowance_ordinal: Annotated[int, Field(ge=1, le=16)]
+    prospective_allowance_ordinal: Annotated[int, Field(ge=1, le=MAX_EXACT_INTEGER)]
     operation_request_commitment: CanonicalHmac
     resource_reference: CanonicalUuid
     principal_class: Literal["current_user"]

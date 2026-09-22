@@ -26,18 +26,52 @@ import {
   flushMicrotasks,
   numberedAgentSession,
   openSessionOptions,
+  activateMenuItem,
   queryButton,
   renderWorkspace,
   sessionWorkspace,
   setupWorkspaceFixtures,
   spatialAgentSession,
-  viewMenuSummary,
+  viewMenuTrigger,
   waitFor,
   waitForElement,
 } from "./workspaceFixtures";
 
 describe("Shell contribution workspace", () => {
   setupWorkspaceFixtures();
+
+  test("keeps the active workspace when navigating an inactive tab's menu", async () => {
+    const { host } = renderWorkspace(agenticHost());
+    await waitFor(() => host.querySelectorAll(".agentic-workspace").length === 1);
+    chooseViewType(host, "Conversation");
+    await waitFor(() => host.querySelectorAll(".agentic-workspace").length === 2);
+    const tabs = Array.from(host.querySelectorAll<HTMLButtonElement>("[role='tab']"));
+    const activeTab = tabs[1]!;
+    const activePanel = document.getElementById(activeTab.getAttribute("aria-controls") ?? "");
+    expect(activeTab.getAttribute("aria-selected")).toBe("true");
+    expect(activePanel?.getAttribute("aria-labelledby")).toBe(activeTab.id);
+    expect(activePanel?.hasAttribute("hidden")).toBe(false);
+
+    const { trigger, panel } = openSessionOptions(host, 0);
+    const close = panel.querySelector<HTMLElement>("[role='menuitem']")!;
+    await waitFor(() => document.activeElement === close);
+    close.dispatchEvent(new KeyboardEvent("keydown", {
+      key: "ArrowDown", bubbles: true, cancelable: true,
+    }));
+    expect(document.activeElement?.textContent).toBe("Rename");
+    expect(activeTab.getAttribute("aria-selected")).toBe("true");
+    expect(activePanel?.hasAttribute("hidden")).toBe(false);
+
+    document.activeElement?.dispatchEvent(new KeyboardEvent("keydown", {
+      key: "Escape", bubbles: true, cancelable: true,
+    }));
+    await waitFor(() => !document.body.contains(panel));
+    await waitFor(() => document.activeElement === trigger);
+    expect(activeTab.getAttribute("aria-selected")).toBe("true");
+    expect(tabs[0]?.getAttribute("aria-selected")).toBe("false");
+    expect(bindAgenticView).toHaveBeenCalledTimes(2);
+    expect(sessionWorkspace.archiveAgentSession).not.toHaveBeenCalled();
+  });
 
   test("releases the actual workspace pane before an HMR-style remount", async () => {
     let controllerNumber = 0;
@@ -153,7 +187,6 @@ describe("Shell contribution workspace", () => {
   test("renames a tab, remeasures overflow, and keeps the browser title as a projection", async () => {
     const renamedTitle =
       "Renamed durable session with a substantially longer title";
-    vi.stubGlobal("prompt", vi.fn(() => renamedTitle));
     const { host } = renderWorkspace(agenticHost());
     await waitFor(() => host.querySelectorAll("[role='tab']").length === 1);
     const tabList = host.querySelector<HTMLDivElement>(".workspace-tab-list");
@@ -171,11 +204,16 @@ describe("Shell contribution workspace", () => {
       host.querySelector('button[aria-label="Scroll workspace tabs right"]'),
     ).toBeNull();
     const rename = Array.from(
-      openSessionOptions(host).panel.querySelectorAll<HTMLButtonElement>("button"),
+      openSessionOptions(host).panel.querySelectorAll<HTMLElement>('[role="menuitem"]'),
     ).find((button) => button.textContent?.trim() === "Rename");
 
     contentWidth = 640;
-    rename?.click();
+    activateMenuItem(rename);
+    const renameDialog = await waitForElement<HTMLElement>(document.body, '[role="dialog"]');
+    const name = renameDialog.querySelector<HTMLInputElement>("input")!;
+    name.value = renamedTitle;
+    name.dispatchEvent(new Event("input", { bubbles: true }));
+    queryButton(renameDialog, "Save name")?.click();
 
     await waitFor(
       () => vi.mocked(sessionWorkspace.renameAgentSession).mock.calls.length === 1,
@@ -306,10 +344,15 @@ describe("Shell contribution workspace", () => {
       await vi.advanceTimersByTimeAsync(0);
       await flushMicrotasks();
       const archive = Array.from(
-        openSessionOptions(host).panel.querySelectorAll<HTMLButtonElement>("button"),
+        openSessionOptions(host).panel.querySelectorAll<HTMLElement>('[role="menuitem"]'),
       ).find((button) => button.textContent?.trim() === "Archive");
 
-      archive?.click();
+      activateMenuItem(archive);
+      await vi.waitFor(() => expect(queryButton(document.body, "Archive conversation")).toBeDefined());
+      const archiveConfirm = queryButton(document.body, "Archive conversation");
+      expect(archiveConfirm).toBeDefined();
+      archiveConfirm?.click();
+      await flushMicrotasks();
       expect(document.body.querySelector(".workspace-toast")?.textContent).toContain(
         "Archiving the session…",
       );
@@ -347,7 +390,7 @@ describe("Shell contribution workspace", () => {
       host.remove();
     });
 
-    await waitFor(() => viewMenuSummary(tabsMount) !== undefined);
+    await waitFor(() => viewMenuTrigger(tabsMount) !== undefined);
     expect(host.textContent).toContain(
       "Reconnect this browser to open your saved work. Your workspace and setup remain on this computer.",
     );
@@ -479,10 +522,22 @@ describe("Shell contribution workspace", () => {
     ).toBe(true);
     const tabWrap = tabsMount.querySelector(".workspace-tab-wrap");
     expect(
-      tabWrap?.firstElementChild?.classList.contains("workspace-tab-menu"),
+      tabWrap?.lastElementChild?.classList.contains("workspace-tab-menu"),
     ).toBe(true);
+    const sessionMenu = tabWrap?.querySelector<HTMLButtonElement>(".workspace-tab-menu__trigger");
+    expect(sessionMenu?.getAttribute("aria-label")).toBe("Session options for Spatial durable session");
+    expect(sessionMenu?.hasAttribute("aria-describedby")).toBe(false);
+    expect(tabWrap?.querySelector(".ui-tooltip-anchor")).toBeNull();
+    const sessionTab = tabWrap?.querySelector<HTMLButtonElement>("[role='tab']")!;
+    sessionTab.focus();
+    const nextControl = new KeyboardEvent("keydown", { key: "Tab", bubbles: true, cancelable: true });
+    sessionTab.dispatchEvent(nextControl);
+    // jsdom does not perform native Tab navigation. Kobalte must leave it alone
+    // instead of focusing the last control and skipping the trailing menu.
+    expect(nextControl.defaultPrevented).toBe(false);
+    expect(document.activeElement).toBe(sessionTab);
     expect(tabWrap?.querySelector(".workspace-tab__icon")).toBeNull();
-    expect(toolbarTabs?.textContent).toContain("+ View");
+    expect(viewMenuTrigger(tabsMount)?.textContent?.trim()).toBe("View");
     expect(host.textContent).toContain("Spatial: loaded");
 
     const field = host.querySelector<HTMLElement>(".spatial-field");
@@ -517,7 +572,16 @@ describe("Shell contribution workspace", () => {
     expect(field?.firstElementChild).toBe(canvas);
   });
 
-  test("keeps many product tabs locally scrollable through active-session archive", async () => {
+  test("keeps product tabs locally scrollable after menu reveal and active-session archive", async () => {
+    const resizeObservers: TestResizeObserver[] = [];
+    class TestResizeObserver {
+      readonly targets = new Map<Element, ResizeObserverOptions | undefined>();
+      constructor(readonly callback: ResizeObserverCallback) { resizeObservers.push(this); }
+      observe(target: Element, options?: ResizeObserverOptions) { this.targets.set(target, options); }
+      unobserve(target: Element) { this.targets.delete(target); }
+      disconnect() { this.targets.clear(); }
+    }
+    vi.stubGlobal("ResizeObserver", TestResizeObserver);
     const sessions = Array.from({ length: 8 }, (_, index) =>
       numberedAgentSession(index + 1),
     );
@@ -555,9 +619,10 @@ describe("Shell contribution workspace", () => {
     );
     if (tabList === null) throw new Error("Missing workspace tab scrollport.");
     let scrollLeft = 0;
+    let scrollWidth = 320;
     Object.defineProperties(tabList, {
       clientWidth: { configurable: true, value: 320 },
-      scrollWidth: { configurable: true, value: 1_200 },
+      scrollWidth: { configurable: true, get: () => scrollWidth },
       scrollLeft: {
         configurable: true,
         get: () => scrollLeft,
@@ -575,6 +640,14 @@ describe("Shell contribution workspace", () => {
       value: scrollBy,
     });
     window.dispatchEvent(new Event("resize"));
+    await flushMicrotasks();
+    expect(tabsMount.querySelector(".workspace-tab-scroll")).toBeNull();
+
+    // Revealing a menu changes the tab's width without resizing the scrollport.
+    const tabResizeObserver = resizeObservers.find(observer => observer.targets.has(tabList));
+    expect(tabResizeObserver?.targets.get(tabList.querySelector("[role='tab']")!)?.box).toBe("border-box");
+    scrollWidth = 1_200;
+    tabResizeObserver?.callback([], tabResizeObserver);
 
     const backward = await waitForElement<HTMLButtonElement>(
       tabsMount,
@@ -613,6 +686,9 @@ describe("Shell contribution workspace", () => {
       value: unboundedReveal,
     });
     scrollBy.mockClear();
+    tabs[0]?.focus();
+    tabs[0]?.click();
+    scrollBy.mockClear();
     tabs[0]?.dispatchEvent(
       new KeyboardEvent("keydown", { key: "End", bubbles: true }),
     );
@@ -648,9 +724,9 @@ describe("Shell contribution workspace", () => {
         cancelable: true,
       }),
     );
-    expect(document.body.contains(panel)).toBe(false);
+    await waitFor(() => !document.body.contains(panel));
     expect(trigger.getAttribute("aria-expanded")).toBe("false");
-    expect(document.activeElement).toBe(trigger);
+    await waitFor(() => document.activeElement === trigger);
 
     const fallbackTab = tabs.at(-2);
     if (fallbackTab === undefined) {
@@ -661,9 +737,11 @@ describe("Shell contribution workspace", () => {
     scrollBy.mockClear();
     const archivePanel = openSessionOptions(tabsMount, 7).panel;
     const archive = Array.from(
-      archivePanel.querySelectorAll<HTMLButtonElement>("button"),
+      archivePanel.querySelectorAll<HTMLElement>('[role="menuitem"]'),
     ).find((button) => button.textContent?.trim() === "Archive");
-    archive?.click();
+    activateMenuItem(archive);
+    const confirmation = await waitForElement<HTMLElement>(document.body, '.workspace-session-action-dialog[role="alertdialog"]');
+    queryButton(confirmation, "Archive conversation")?.click();
 
     await waitFor(
       () => tabsMount.querySelectorAll("[role='tab']").length === 7,

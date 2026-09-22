@@ -157,6 +157,7 @@ export class SessionActivityProjection {
     elements: WorkspaceElements,
     view: AgentSessionView,
   ): void {
+    elements.root.dataset.emptyConversation = String(view.turns.length === 0);
     this.options.functionToolRun?.reconcile(view);
     this.options.functionToolReceipts?.reconcile(view);
     this.syncActivityDisclosureState(view);

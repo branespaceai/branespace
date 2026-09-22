@@ -1,3 +1,4 @@
+import { Button } from "@brane-uikit";
 import { For, Show, createSignal, createUniqueId } from "solid-js";
 import type { OperationalAction, OperationalFailure, OperationalFailureOperations } from "../../bridge/operational/types";
 import { FailureHistory, formatObservationTime } from "./FailureHistory";
@@ -36,33 +37,33 @@ export function FailureRow(props: {
       <Show when={props.message}>{(message) => <p role="status">{message()}</p>}</Show>
       <div class="operational-actions">
         <Show when={props.failure.pendingRecovery !== null}>
-          <button type="button" class="system-action"
+          <Button variant="secondary" type="button" class="system-action"
             disabled={props.unavailable || props.requesting}
             onClick={() => props.onCheckRecovery()}
-          >Check recovery outcome</button>
+          >Check recovery outcome</Button>
         </Show>
         <For each={props.failure.actions}>{(action) => (
           <span class="operational-action">
-            <button
+            <Button variant="secondary"
               type="button"
               class="system-action"
               disabled={!action.available || props.unavailable ||
                 (action.kind === "command" && (props.busy || props.failure.status === "recovering"))}
               onClick={() => props.onAction(action)}
-            >{action.label}</button>
+            >{action.label}</Button>
             <Show when={!action.available && action.unavailableReason}>
               {(reason) => <small>{reason()}</small>}
             </Show>
           </span>
         )}</For>
-        <button
+        <Button variant="quiet"
           type="button"
           class="system-action system-action--quiet"
           aria-expanded={historyOpen()}
           aria-controls={historyId}
           disabled={props.operations === undefined}
           onClick={() => setHistoryOpen((value) => !value)}
-        >{historyOpen() ? "Hide history" : "View history"}</button>
+        >{historyOpen() ? "Hide history" : "View history"}</Button>
       </div>
       <Show when={historyOpen() && props.operations}>{(operations) => (
         <div id={historyId}><FailureHistory id={props.failure.id} operations={operations()} /></div>

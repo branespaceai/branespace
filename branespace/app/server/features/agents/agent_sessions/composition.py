@@ -40,7 +40,10 @@ from branespace.app.services.governance.local_access.web_shell_presenter import 
     WebShellPresenterProofRejectedError,
     WebShellPresenterValidationError,
 )
-from branespace.kernel.domain.agents.sessions.session_run_limits import captured_run_limits
+from branespace.kernel.domain.agents.sessions.session_run_limits import (
+    SequentialConversationRunLimits,
+    captured_run_limits,
+)
 from branespace.kernel.domain.agents.sessions.session_turns import (
     AgentSessionTurnAttachment,
     AgentSessionTurnValidationError,
@@ -409,7 +412,7 @@ class AppAgentSessionEndpoint:
         except AgentSessionTurnValidationError as exc:
             raise AgentSessionEndpointRejected(str(exc)) from None
         sealed_web_presenter_session_id: str | None = None
-        web_presenter_preacceptance: Callable[[], None] | None = None
+        web_presenter_preacceptance: Callable[[SequentialConversationRunLimits], None] | None = None
         if sequential_preset_id is not None:
             if web_presenter_session_id is None or shell_origin is None:
                 raise AgentSessionEndpointRejected(
@@ -423,20 +426,20 @@ class AppAgentSessionEndpoint:
             selected_web_presenter_session_id = web_presenter_session_id
             selected_shell_origin = shell_origin
 
-            def require_web_presenter_preacceptance() -> None:
+            def require_web_presenter_preacceptance(
+                captured_limits: SequentialConversationRunLimits,
+            ) -> None:
                 control = self._sequential_control
                 if control is None:
                     raise AgentSessionUnavailable(_WEB_PRESENTER_SUBMISSION_UNAVAILABLE)
                 try:
-                    verified_web_presenter_session_id = control.resolve_presenter_session_for_turn_submission(
-                        web_presenter_session_id=selected_web_presenter_session_id,
-                        shell_origin=selected_shell_origin,
-                        authority_scope=authority_scope,
-                        **(
-                            {"delegation_lifetime_seconds": run_limits.delegation_lifetime_seconds}
-                            if run_limits is not None
-                            else {}
-                        ),
+                    verified_web_presenter_session_id = (
+                        control.resolve_presenter_session_for_turn_submission(
+                            web_presenter_session_id=selected_web_presenter_session_id,
+                            shell_origin=selected_shell_origin,
+                            authority_scope=authority_scope,
+                            delegation_lifetime_seconds=captured_limits.delegation_lifetime_seconds,
+                        )
                     )
                 except Exception:
                     raise AgentSessionUnavailable(_WEB_PRESENTER_SUBMISSION_UNAVAILABLE) from None

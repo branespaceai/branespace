@@ -1,6 +1,6 @@
 import { afterEach, expect, test, vi } from "vitest";
 import { FunctionToolCatalogReadinessError, FunctionToolProfileToolsChangedError, type FunctionToolGrantReview } from "../../../contracts/functionTools/functionToolGrants";
-import type { AgenticRunDefaults } from "../../../contracts/agents/agenticRunDefaults";
+import type { RunRequestControls } from "../../../contracts/agents/runRequestControls";
 import {
   CONVERSATION_TOOL_PROFILE,
   functionToolOperations,
@@ -11,6 +11,14 @@ import { buildWorkspace } from "../workspace/view";
 
 function visibleActions(controls: FunctionToolProfileControls): readonly string[] {
   return [...controls.root.querySelectorAll("button")].filter((button) => !button.hidden).map((button) => button.textContent!);
+}
+
+function createProfileControls(...args: ConstructorParameters<typeof FunctionToolProfileControls>): FunctionToolProfileControls {
+  const [operations, elements, changed, options] = args;
+  return new FunctionToolProfileControls(operations, elements, changed, {
+    getRunControls: () => ({ computerAllowance: 16, delegationLifetimeSeconds: 1800, responseOperators: null }),
+    ...options,
+  });
 }
 
 const mounted: FunctionToolProfileControls[] = [];
@@ -26,7 +34,7 @@ test("known tool change reveals exact tools edit without refresh or losing unrel
   operations.inspectFunctionToolGrants.mockRejectedValueOnce(new FunctionToolProfileToolsChangedError());
   const elements = buildWorkspace("changed-tools");
   const open = vi.fn(async () => "cancelled" as const);
-  const controls = new FunctionToolProfileControls(operations, elements, vi.fn(), { onOpenProfileDetails: open });
+  const controls = createProfileControls(operations, elements, vi.fn(), { onOpenProfileDetails: open });
   mounted.push(controls);
   await controls.select(CONVERSATION_TOOL_PROFILE);
   expect(elements.runDetailsSummary.textContent).toBe("Tools changed");
@@ -57,7 +65,7 @@ test("idle expiry makes no requests or warning changes while explicit refresh ca
   vi.useFakeTimers();
   const operations = functionToolOperations();
   const elements = buildWorkspace("quiet-permissions");
-  const controls = new FunctionToolProfileControls(
+  const controls = createProfileControls(
     operations,
     elements,
     vi.fn(),
@@ -90,7 +98,7 @@ test.each([1, 5])("a slow review with %s seconds remaining expires quietly and S
   let finish!: (review: FunctionToolGrantReview) => void;
   operations.inspectFunctionToolGrants.mockReturnValueOnce(new Promise((resolve) => { finish = resolve; }));
   const elements = buildWorkspace("short-review");
-  const controls = new FunctionToolProfileControls(operations, elements, vi.fn());
+  const controls = createProfileControls(operations, elements, vi.fn());
   mounted.push(controls);
   const selecting = controls.select(CONVERSATION_TOOL_PROFILE);
   clock = (60 - remaining) * 1000;
@@ -120,7 +128,7 @@ test.each([1, 5])("a slow review with %s seconds remaining expires quietly and S
 test("successful explicit review removes the previous warning and all permission controls", async () => {
   const operations = functionToolOperations();
   const elements = buildWorkspace("quiet-success");
-  const controls = new FunctionToolProfileControls(operations, elements, vi.fn(), { onOpenProfileDetails: vi.fn() });
+  const controls = createProfileControls(operations, elements, vi.fn(), { onOpenProfileDetails: vi.fn() });
   mounted.push(controls);
   await controls.select(CONVERSATION_TOOL_PROFILE);
   operations.inspectFunctionToolGrants.mockRejectedValueOnce(new Error("Fixture read unavailable"));
@@ -142,10 +150,10 @@ test("explicit failure and unavailable settings expose only their relevant recov
   operations.inspectFunctionToolGrants.mockRejectedValueOnce(new Error("unavailable"));
   const elements = buildWorkspace("permission-recovery");
   document.body.append(elements.root);
-  let defaults: AgenticRunDefaults | undefined = { computerAllowance: 8, delegationLifetimeSeconds: 600, responseOperators: null };
+  let defaults: RunRequestControls | undefined = { computerAllowance: 8, delegationLifetimeSeconds: 600, responseOperators: null };
   const openDetails = vi.fn().mockResolvedValue("cancelled"), openSettings = vi.fn();
-  const controls = new FunctionToolProfileControls(operations, elements, vi.fn(), {
-    getRunDefaults: () => defaults, onOpenProfileDetails: openDetails, onOpenSettings: openSettings,
+  const controls = createProfileControls(operations, elements, vi.fn(), {
+    getRunControls: () => defaults, onOpenProfileDetails: openDetails, onOpenRunControls: openSettings,
   });
   mounted.push(controls);
   await controls.select(CONVERSATION_TOOL_PROFILE);
@@ -164,15 +172,15 @@ test("explicit failure and unavailable settings expose only their relevant recov
   expect(openDetails).toHaveBeenCalledExactlyOnceWith({ presetId: CONVERSATION_TOOL_PROFILE.presetId,
     expectedRevision: CONVERSATION_TOOL_PROFILE.revision, computerAllowance: 8, delegationLifetimeSeconds: 600 });
   defaults = undefined;
-  await controls.runDefaultsChanged();
-  expect(visibleActions(controls)).toEqual(["Run settings"]);
-  expect(elements.runDetailsSummary.textContent).toBe("Run settings unavailable");
-  buttons.find((button) => button.textContent === "Run settings")!.click();
+  await controls.runControlsChanged();
+  expect(visibleActions(controls)).toEqual(["Run controls"]);
+  expect(elements.runDetailsSummary.textContent).toBe("Run controls unavailable");
+  buttons.find((button) => button.textContent === "Run controls")!.click();
   expect(openSettings).toHaveBeenCalledOnce();
   defaults = { computerAllowance: 8, delegationLifetimeSeconds: 600, responseOperators: null };
   operations.inspectFunctionToolGrants.mockResolvedValue({ ...ACTIVE_GRANT_REVIEW,
     computerAllowance: 8, delegationLifetimeSeconds: 600 });
-  await controls.runDefaultsChanged();
+  await controls.runControlsChanged();
   expect(controls.ready).toBe(true);
   expect(elements.runDetails.hidden).toBe(true);
   await controls.select(undefined);
@@ -185,7 +193,7 @@ test.each(["unavailable", "stale active"])("passive %s permissions stay neutral 
   if (state === "unavailable") operations.inspectFunctionToolGrants.mockRejectedValueOnce(new Error("Fixture stale catalog"));
   else operations.inspectFunctionToolGrants.mockResolvedValueOnce({ ...ACTIVE_GRANT_REVIEW, expiresInSeconds: 0 });
   const elements = buildWorkspace("deferred-permissions");
-  const controls = new FunctionToolProfileControls(operations, elements, vi.fn());
+  const controls = createProfileControls(operations, elements, vi.fn());
   mounted.push(controls);
   await controls.select(CONVERSATION_TOOL_PROFILE);
   expect(controls.ready).toBe(false);
@@ -208,7 +216,7 @@ test("a passive failure preserves required read inputs and edits update the defe
   operations.inspectFunctionToolGrants.mockResolvedValue({ ...ACTIVE_GRANT_REVIEW,
     requirements: ACTIVE_GRANT_REVIEW.requirements.map((item) => item.toolBindingId === null ? item : { ...item, operationApprovalClass: "run_delegated" }) });
   const elements = buildWorkspace("deferred-inputs");
-  const controls = new FunctionToolProfileControls(operations, elements, vi.fn());
+  const controls = createProfileControls(operations, elements, vi.fn());
   mounted.push(controls);
   await controls.select(CONVERSATION_TOOL_PROFILE);
   const input = controls.root.querySelector("textarea")!;
@@ -233,12 +241,12 @@ test.each(["profile", "same defaults"])("fresh missing grants remain actionable 
   const operations = functionToolOperations();
   operations.inspectFunctionToolGrants.mockResolvedValueOnce(GRANT_REVIEW);
   const elements = buildWorkspace("known-missing");
-  const controls = new FunctionToolProfileControls(operations, elements, vi.fn(), { onOpenProfileDetails: vi.fn() });
+  const controls = createProfileControls(operations, elements, vi.fn(), { onOpenProfileDetails: vi.fn() });
   mounted.push(controls);
   await controls.select(CONVERSATION_TOOL_PROFILE);
   let fail!: (error: Error) => void;
   operations.inspectFunctionToolGrants.mockReturnValueOnce(new Promise((_, reject) => { fail = reject; }));
-  const refreshing = change === "profile" ? controls.select(CONVERSATION_TOOL_PROFILE) : controls.runDefaultsChanged();
+  const refreshing = change === "profile" ? controls.select(CONVERSATION_TOOL_PROFILE) : controls.runControlsChanged();
   expect(controls.canPrepareForRun).toBe(false);
   expect(controls.requiresAttention).toBe(true);
   expect(elements.runDetails.hidden).toBe(false);
@@ -256,8 +264,8 @@ test.each(["profile", "same defaults"])("fresh missing grants remain actionable 
 test.each(["unavailable", "outcome_unknown"] as const)("an explicit %s failure survives failed and expired passive checks", async (state) => {
   const operations = functionToolOperations();
   const elements = buildWorkspace("explicit-failure");
-  const controls = new FunctionToolProfileControls(operations, elements, vi.fn(), {
-    onOpenProfileDetails: vi.fn(), onOpenSettings: vi.fn(),
+  const controls = createProfileControls(operations, elements, vi.fn(), {
+    onOpenProfileDetails: vi.fn(), onOpenRunControls: vi.fn(),
   });
   mounted.push(controls);
   await controls.select(CONVERSATION_TOOL_PROFILE);
@@ -296,7 +304,7 @@ test.each([
   const operations = functionToolOperations();
   const elements = buildWorkspace("review-failure-recovery");
   let close!: (outcome: "closed" | "cancelled") => void;
-  const controls = new FunctionToolProfileControls(operations, elements, vi.fn(), {
+  const controls = createProfileControls(operations, elements, vi.fn(), {
     onOpenProfileDetails: () => new Promise((resolve) => { close = resolve; }),
   });
   mounted.push(controls);
@@ -329,8 +337,8 @@ test.each([
 test("an unavailable profile stays visible with only its direct review action", async () => {
   const operations = functionToolOperations();
   const elements = buildWorkspace("unavailable-profile");
-  const controls = new FunctionToolProfileControls(operations, elements, vi.fn(), {
-    onOpenProfileDetails: vi.fn(), onOpenSettings: vi.fn(),
+  const controls = createProfileControls(operations, elements, vi.fn(), {
+    onOpenProfileDetails: vi.fn(), onOpenRunControls: vi.fn(),
   });
   mounted.push(controls);
   await controls.select({ ...CONVERSATION_TOOL_PROFILE, availability: "unavailable", availabilityReason: "The saved model is unavailable." });
@@ -346,8 +354,8 @@ test("Send discovering required read arguments exposes only their editor and lea
   const operations = functionToolOperations();
   operations.inspectFunctionToolGrants.mockRejectedValueOnce(new Error("Fixture passive read unavailable"));
   const elements = buildWorkspace("preflight-inputs");
-  const controls = new FunctionToolProfileControls(operations, elements, vi.fn(), {
-    onOpenProfileDetails: vi.fn(), onOpenSettings: vi.fn(),
+  const controls = createProfileControls(operations, elements, vi.fn(), {
+    onOpenProfileDetails: vi.fn(), onOpenRunControls: vi.fn(),
   });
   mounted.push(controls);
   await controls.select({ ...CONVERSATION_TOOL_PROFILE, functionToolBindings: CONVERSATION_TOOL_PROFILE.functionToolBindings.map((tool) => ({ ...tool, sourceClass: "typed_capability", effectClass: "read_only" })) });
@@ -379,9 +387,9 @@ test("closing profile details refreshes only the originating unchanged view once
   let close!: (outcome: "closed" | "cancelled") => void;
   const open = vi.fn(() => new Promise<"closed" | "cancelled">((resolve) => { close = resolve; }));
   const elements = buildWorkspace("details-owner");
-  const controls = new FunctionToolProfileControls(operations, elements, vi.fn(), { onOpenProfileDetails: open });
+  const controls = createProfileControls(operations, elements, vi.fn(), { onOpenProfileDetails: open });
   const otherChanged = vi.fn();
-  const other = new FunctionToolProfileControls(operations, buildWorkspace("other-view"), otherChanged);
+  const other = createProfileControls(operations, buildWorkspace("other-view"), otherChanged);
   mounted.push(controls, other);
   await controls.select(CONVERSATION_TOOL_PROFILE);
   await other.select(CONVERSATION_TOOL_PROFILE);
@@ -402,7 +410,7 @@ test("a pending permission read settling inside profile details does not suppres
   operations.inspectFunctionToolGrants.mockResolvedValueOnce(GRANT_REVIEW);
   let finish!: (review: FunctionToolGrantReview) => void;
   let close!: (outcome: "closed" | "cancelled") => void;
-  const controls = new FunctionToolProfileControls(operations, buildWorkspace("pending-read-details"), vi.fn(), {
+  const controls = createProfileControls(operations, buildWorkspace("pending-read-details"), vi.fn(), {
     onOpenProfileDetails: () => new Promise((resolve) => { close = resolve; }),
   });
   mounted.push(controls);
@@ -428,10 +436,10 @@ test.each(["cancelled", "rejected", "profile", "defaults", "disposed"])("%s prof
   const operations = functionToolOperations();
   operations.inspectFunctionToolGrants.mockResolvedValueOnce(GRANT_REVIEW);
   let close!: (outcome: "closed" | "cancelled") => void, reject!: (reason: Error) => void;
-  let defaults: AgenticRunDefaults = { computerAllowance: 16, delegationLifetimeSeconds: 1800, responseOperators: null };
+  let defaults: RunRequestControls = { computerAllowance: 16, delegationLifetimeSeconds: 1800, responseOperators: null };
   const open = vi.fn(() => new Promise<"closed" | "cancelled">((resolve, fail) => { close = resolve; reject = fail; }));
-  const controls = new FunctionToolProfileControls(operations, buildWorkspace("stale-details"), vi.fn(), {
-    getRunDefaults: () => defaults, onOpenProfileDetails: open,
+  const controls = createProfileControls(operations, buildWorkspace("stale-details"), vi.fn(), {
+    getRunControls: () => defaults, onOpenProfileDetails: open,
   });
   mounted.push(controls);
   await controls.select(CONVERSATION_TOOL_PROFILE);
@@ -439,7 +447,7 @@ test.each(["cancelled", "rejected", "profile", "defaults", "disposed"])("%s prof
   if (state === "profile") await controls.select(undefined);
   if (state === "defaults") {
     defaults = { ...defaults, responseOperators: ["fixture.changed"] };
-    await controls.runDefaultsChanged();
+    await controls.runControlsChanged();
   }
   if (state === "disposed") controls.dispose();
   const reads = operations.inspectFunctionToolGrants.mock.calls.length;
@@ -454,7 +462,7 @@ test("a superseded dialog completion does not refresh before the current dialog 
   const operations = functionToolOperations();
   operations.inspectFunctionToolGrants.mockResolvedValueOnce(GRANT_REVIEW);
   const closes: ((outcome: "closed" | "cancelled") => void)[] = [];
-  const controls = new FunctionToolProfileControls(operations, buildWorkspace("superseded-details"), vi.fn(), {
+  const controls = createProfileControls(operations, buildWorkspace("superseded-details"), vi.fn(), {
     onOpenProfileDetails: () => new Promise((resolve) => { closes.push(resolve); }),
   });
   mounted.push(controls);
@@ -473,7 +481,7 @@ test.each(["read", "preflight"])("a newer %s fences an older details completion 
   const operations = functionToolOperations();
   operations.inspectFunctionToolGrants.mockResolvedValueOnce(GRANT_REVIEW);
   let close!: (outcome: "closed" | "cancelled") => void;
-  const controls = new FunctionToolProfileControls(operations, buildWorkspace("details-epoch"), vi.fn(), {
+  const controls = createProfileControls(operations, buildWorkspace("details-epoch"), vi.fn(), {
     onOpenProfileDetails: () => new Promise((resolve) => { close = resolve; }),
   });
   mounted.push(controls);
@@ -505,7 +513,7 @@ test("Send refreshes an expired catalog without a duplicate grant review or fabr
   const operations = functionToolOperations();
   operations.inspectFunctionToolGrants.mockRejectedValueOnce(new Error("Expired catalog"));
   const elements = buildWorkspace("preflight");
-  const controls = new FunctionToolProfileControls(operations, elements, vi.fn());
+  const controls = createProfileControls(operations, elements, vi.fn());
   mounted.push(controls);
   await controls.select(CONVERSATION_TOOL_PROFILE);
   expect(controls.ready).toBe(false);
@@ -532,7 +540,7 @@ test("Send reuses current active permissions without renewing their original exp
   let clock = 0;
   vi.spyOn(performance, "now").mockImplementation(() => clock);
   const operations = functionToolOperations();
-  const controls = new FunctionToolProfileControls(operations, buildWorkspace("reuse-permissions"), vi.fn());
+  const controls = createProfileControls(operations, buildWorkspace("reuse-permissions"), vi.fn());
   mounted.push(controls);
   await controls.select(CONVERSATION_TOOL_PROFILE);
   clock = 30_000;
@@ -550,7 +558,7 @@ test("expiry during catalog readiness leaves admission to Core without renewing 
   let clock = 0;
   vi.spyOn(performance, "now").mockImplementation(() => clock);
   const operations = functionToolOperations();
-  const controls = new FunctionToolProfileControls(operations, buildWorkspace("expiry-during-catalog"), vi.fn());
+  const controls = createProfileControls(operations, buildWorkspace("expiry-during-catalog"), vi.fn());
   mounted.push(controls);
   await controls.select(CONVERSATION_TOOL_PROFILE);
   operations.refreshFunctionToolCatalogs.mockImplementationOnce(async () => { clock = 60_000; });
@@ -563,7 +571,7 @@ test("expiry during catalog readiness leaves admission to Core without renewing 
 
 test("explicit permission refresh always reads current grants even with a recent active result", async () => {
   const operations = functionToolOperations();
-  const controls = new FunctionToolProfileControls(operations, buildWorkspace("force-permission-read"), vi.fn());
+  const controls = createProfileControls(operations, buildWorkspace("force-permission-read"), vi.fn());
   mounted.push(controls);
   await controls.select(CONVERSATION_TOOL_PROFILE);
   operations.inspectFunctionToolGrants.mockResolvedValueOnce(GRANT_REVIEW);
@@ -575,7 +583,7 @@ test("explicit permission refresh always reads current grants even with a recent
 
 test.each(["profile", "cancel"])("a %s change during Send preflight cannot produce a ready selection", async (change) => {
   const operations = functionToolOperations();
-  const controls = new FunctionToolProfileControls(operations, buildWorkspace("cancel-preflight"), vi.fn());
+  const controls = createProfileControls(operations, buildWorkspace("cancel-preflight"), vi.fn());
   mounted.push(controls);
   await controls.select(CONVERSATION_TOOL_PROFILE);
   let finish!: () => void;
@@ -594,7 +602,7 @@ test.each(["profile", "cancel"])("a %s change during Send preflight cannot produ
 test("a replacement profile gets one read after cancelling a preflight that ignores abort", async () => {
   const operations = functionToolOperations();
   const elements = buildWorkspace("replacement-preflight");
-  const controls = new FunctionToolProfileControls(operations, elements, vi.fn());
+  const controls = createProfileControls(operations, elements, vi.fn());
   mounted.push(controls);
   await controls.select(CONVERSATION_TOOL_PROFILE);
   let finish!: () => void;
@@ -620,7 +628,7 @@ test("Send shares the pending profile read instead of queueing a duplicate prepa
   let oldRead!: (review: FunctionToolGrantReview) => void;
   operations.inspectFunctionToolGrants.mockReturnValueOnce(new Promise((resolve) => { oldRead = resolve; }));
   const elements = buildWorkspace("overlap-preflight");
-  const controls = new FunctionToolProfileControls(operations, elements, vi.fn());
+  const controls = createProfileControls(operations, elements, vi.fn());
   mounted.push(controls);
   const selecting = controls.select(CONVERSATION_TOOL_PROFILE);
   const preparing = controls.prepareForRun();
@@ -642,7 +650,7 @@ test.each(["cancel", "profile", "missing"])("%s while Send awaits a profile read
   const operations = functionToolOperations();
   let finish!: (review: FunctionToolGrantReview) => void;
   operations.inspectFunctionToolGrants.mockReturnValueOnce(new Promise((resolve) => { finish = resolve; }));
-  const controls = new FunctionToolProfileControls(operations, buildWorkspace("pending-selection"), vi.fn());
+  const controls = createProfileControls(operations, buildWorkspace("pending-selection"), vi.fn());
   mounted.push(controls);
   const selecting = controls.select(CONVERSATION_TOOL_PROFILE);
   const abort = new AbortController();
@@ -660,7 +668,7 @@ test("Send consumes a queued permission recheck without invalidating its pending
   const operations = functionToolOperations();
   let finish!: (review: FunctionToolGrantReview) => void;
   operations.inspectFunctionToolGrants.mockReturnValueOnce(new Promise((resolve) => { finish = resolve; }));
-  const controls = new FunctionToolProfileControls(operations, buildWorkspace("queued-review-send"), vi.fn());
+  const controls = createProfileControls(operations, buildWorkspace("queued-review-send"), vi.fn());
   mounted.push(controls);
   const selecting = controls.select(CONVERSATION_TOOL_PROFILE);
   const refreshing = controls.refresh(false);
@@ -677,7 +685,7 @@ test("Send for a queued replacement profile cannot adopt the older profile's pen
   const operations = functionToolOperations();
   let finish!: (review: FunctionToolGrantReview) => void;
   operations.inspectFunctionToolGrants.mockReturnValueOnce(new Promise((resolve) => { finish = resolve; }));
-  const controls = new FunctionToolProfileControls(operations, buildWorkspace("queued-replacement-send"), vi.fn());
+  const controls = createProfileControls(operations, buildWorkspace("queued-replacement-send"), vi.fn());
   mounted.push(controls);
   const first = controls.select(CONVERSATION_TOOL_PROFILE);
   const replacement = { ...CONVERSATION_TOOL_PROFILE, presetId: `preset_${"f".repeat(32)}` };
@@ -699,7 +707,7 @@ test("keeps a slow shared permission read pending without the old fifteen-second
   let finish!: (review: FunctionToolGrantReview) => void;
   operations.inspectFunctionToolGrants.mockReturnValueOnce(new Promise((resolve) => { finish = resolve; }));
   const elements = buildWorkspace("slow-permissions");
-  const controls = new FunctionToolProfileControls(operations, elements, vi.fn());
+  const controls = createProfileControls(operations, elements, vi.fn());
   mounted.push(controls);
   const selecting = controls.select(CONVERSATION_TOOL_PROFILE);
   await vi.advanceTimersByTimeAsync(25_000);
@@ -728,19 +736,19 @@ test("coalesces saved-default changes and waits for the previous read to settle"
   });
   const elements = buildWorkspace("limits");
   document.body.append(elements.root);
-  let defaults: AgenticRunDefaults = { computerAllowance: 16, delegationLifetimeSeconds: 1800, responseOperators: null };
-  const controls = new FunctionToolProfileControls(
+  let defaults: RunRequestControls = { computerAllowance: 16, delegationLifetimeSeconds: 1800, responseOperators: null };
+  const controls = createProfileControls(
     operations,
     elements,
     vi.fn(),
-    { getRunDefaults: () => defaults },
+    { getRunControls: () => defaults },
   );
   mounted.push(controls);
   const selecting = controls.select(CONVERSATION_TOOL_PROFILE);
   defaults = { ...defaults, computerAllowance: 8 };
-  void controls.runDefaultsChanged();
+  void controls.runControlsChanged();
   defaults = { ...defaults, delegationLifetimeSeconds: 600, responseOperators: ["fixture.filter", "fixture.filter"] };
-  void controls.runDefaultsChanged();
+  void controls.runControlsChanged();
   expect(operations.inspectFunctionToolGrants).toHaveBeenCalledTimes(1);
   expect(
     operations.inspectFunctionToolGrants.mock.calls[0]![0].signal?.aborted,
@@ -760,19 +768,48 @@ test("coalesces saved-default changes and waits for the previous read to settle"
   expect(operations.refreshFunctionToolCatalogs).not.toHaveBeenCalled();
 });
 
+test("prepares with configured computer limits above the former hard ceilings", async () => {
+  const operations = functionToolOperations();
+  const limits = { computerAllowance: 42, delegationLifetimeSeconds: 7200 };
+  operations.inspectFunctionToolGrants.mockResolvedValue({ ...ACTIVE_GRANT_REVIEW, ...limits });
+  const controls = createProfileControls(operations, buildWorkspace("configured-limits"), vi.fn(), {
+    getRunControls: () => ({ ...limits, responseOperators: null }),
+  });
+  mounted.push(controls);
+  await controls.select(CONVERSATION_TOOL_PROFILE);
+  expect(controls.ready).toBe(true);
+  await expect(controls.prepareForRun()).resolves.toMatchObject(limits);
+  expect(operations.inspectFunctionToolGrants).toHaveBeenCalledWith(expect.objectContaining(limits));
+});
+
+test("a missing run controls source cannot invent computer authority limits", async () => {
+  const operations = functionToolOperations();
+  const controls = new FunctionToolProfileControls(operations, buildWorkspace("missing-controls"), vi.fn());
+  mounted.push(controls);
+  await controls.select(CONVERSATION_TOOL_PROFILE);
+  expect(controls.selection).toBeUndefined();
+  expect(controls.ready).toBe(false);
+  expect(controls.canPrepareForRun).toBe(false);
+  expect(controls.requiresAttention).toBe(true);
+  expect(controls.root.textContent).toContain("Run controls are unavailable");
+  await expect(controls.prepareForRun()).resolves.toBeUndefined();
+  expect(operations.inspectFunctionToolGrants).not.toHaveBeenCalled();
+  expect(operations.refreshFunctionToolCatalogs).not.toHaveBeenCalled();
+});
+
 test.each([undefined, { computerAllowance: 0, delegationLifetimeSeconds: 1800, responseOperators: null },
   { computerAllowance: 16, delegationLifetimeSeconds: 1800, responseOperators: ["fixture.filter\n"] },
   { computerAllowance: 16, delegationLifetimeSeconds: 1800, responseOperators: ["bad filter"] }])(
   "provided unavailable or invalid saved defaults never silently fall back", async (defaults) => {
     const operations = functionToolOperations();
     const elements = buildWorkspace("unavailable-defaults");
-    const controls = new FunctionToolProfileControls(operations, elements, vi.fn(), { getRunDefaults: () => defaults });
+    const controls = createProfileControls(operations, elements, vi.fn(), { getRunControls: () => defaults });
     mounted.push(controls);
     await controls.select(CONVERSATION_TOOL_PROFILE);
     expect(controls.selection).toBeUndefined();
     expect(controls.ready).toBe(false);
     expect(controls.canPrepareForRun).toBe(false);
-    expect(controls.root.textContent).toContain("Run settings are unavailable");
+    expect(controls.root.textContent).toContain("Run controls are unavailable");
     expect(operations.inspectFunctionToolGrants).not.toHaveBeenCalled();
     await expect(controls.prepareForRun()).resolves.toBeUndefined();
     expect(operations.refreshFunctionToolCatalogs).not.toHaveBeenCalled();
@@ -780,13 +817,13 @@ test.each([undefined, { computerAllowance: 0, delegationLifetimeSeconds: 1800, r
 
 test("saved defaults recover from unavailable state and preserve explicit empty filters", async () => {
   const operations = functionToolOperations();
-  let defaults: AgenticRunDefaults | undefined;
+  let defaults: RunRequestControls | undefined;
   const elements = buildWorkspace("recovered-defaults");
-  const controls = new FunctionToolProfileControls(operations, elements, vi.fn(), { getRunDefaults: () => defaults });
+  const controls = createProfileControls(operations, elements, vi.fn(), { getRunControls: () => defaults });
   mounted.push(controls);
   await controls.select(CONVERSATION_TOOL_PROFILE);
   defaults = { computerAllowance: 16, delegationLifetimeSeconds: 1800, responseOperators: [] };
-  await controls.runDefaultsChanged();
+  await controls.runControlsChanged();
   expect(controls.ready).toBe(true);
   expect(controls.selection?.responseOperators).toEqual([]);
   await expect(controls.prepareForRun()).resolves.toMatchObject({ responseOperators: [], computerAllowance: 16 });
@@ -800,14 +837,14 @@ test("a defaults A to B to A change fences the old read even when the values mat
   operations.inspectFunctionToolGrants
     .mockReturnValueOnce(new Promise((resolve) => { first = resolve; }))
     .mockReturnValueOnce(new Promise((resolve) => { second = resolve; }));
-  let defaults: AgenticRunDefaults = { computerAllowance: 16, delegationLifetimeSeconds: 1800, responseOperators: null };
-  const controls = new FunctionToolProfileControls(operations, buildWorkspace("aba-defaults"), vi.fn(), { getRunDefaults: () => defaults });
+  let defaults: RunRequestControls = { computerAllowance: 16, delegationLifetimeSeconds: 1800, responseOperators: null };
+  const controls = createProfileControls(operations, buildWorkspace("aba-defaults"), vi.fn(), { getRunControls: () => defaults });
   mounted.push(controls);
   const selecting = controls.select(CONVERSATION_TOOL_PROFILE);
   defaults = { ...defaults, responseOperators: ["fixture.filter"] };
-  void controls.runDefaultsChanged();
+  void controls.runControlsChanged();
   defaults = { ...defaults, responseOperators: null };
-  void controls.runDefaultsChanged();
+  void controls.runControlsChanged();
   first(ACTIVE_GRANT_REVIEW);
   await vi.waitFor(() => expect(operations.inspectFunctionToolGrants).toHaveBeenCalledTimes(2));
   expect(controls.ready).toBe(false);
@@ -819,16 +856,16 @@ test("a defaults A to B to A change fences the old read even when the values mat
 
 test("defaults changing during an abort-ignoring preflight cancel its selection and queue one read", async () => {
   const operations = functionToolOperations();
-  let defaults: AgenticRunDefaults = { computerAllowance: 16, delegationLifetimeSeconds: 1800, responseOperators: null };
+  let defaults: RunRequestControls = { computerAllowance: 16, delegationLifetimeSeconds: 1800, responseOperators: null };
   const elements = buildWorkspace("cancel-defaults-preflight");
-  const controls = new FunctionToolProfileControls(operations, elements, vi.fn(), { getRunDefaults: () => defaults });
+  const controls = createProfileControls(operations, elements, vi.fn(), { getRunControls: () => defaults });
   mounted.push(controls);
   await controls.select(CONVERSATION_TOOL_PROFILE);
   let finish!: () => void;
   operations.refreshFunctionToolCatalogs.mockReturnValueOnce(new Promise<void>((resolve) => { finish = resolve; }));
   const preparing = controls.prepareForRun();
   defaults = { ...defaults, responseOperators: ["fixture.filter"] };
-  await controls.runDefaultsChanged();
+  await controls.runControlsChanged();
   await expect(preparing).resolves.toBeUndefined();
   await vi.waitFor(() => expect(controls.ready).toBe(true));
   expect(operations.refreshFunctionToolCatalogs.mock.calls[0]![0].signal?.aborted).toBe(true);
@@ -844,7 +881,7 @@ test("readiness and an in-flight selection cannot adopt a mutated filter array",
   const operations = functionToolOperations();
   const filters = ["fixture.first"];
   const defaults = { computerAllowance: 16, delegationLifetimeSeconds: 1800, responseOperators: filters };
-  const controls = new FunctionToolProfileControls(operations, buildWorkspace("mutable-defaults"), vi.fn(), { getRunDefaults: () => defaults });
+  const controls = createProfileControls(operations, buildWorkspace("mutable-defaults"), vi.fn(), { getRunControls: () => defaults });
   mounted.push(controls);
   await controls.select(CONVERSATION_TOOL_PROFILE);
   const selected = controls.selection;
@@ -866,7 +903,7 @@ test("requires explicit finite read arguments, retains edits on refresh, and bou
     requirements: ACTIVE_GRANT_REVIEW.requirements.map((item) => item.toolBindingId === null ? item : { ...item, operationApprovalClass: "run_delegated" }),
   });
   const elements = buildWorkspace("finite-reads");
-  const controls = new FunctionToolProfileControls(operations, elements, vi.fn());
+  const controls = createProfileControls(operations, elements, vi.fn());
   mounted.push(controls);
   await controls.select(CONVERSATION_TOOL_PROFILE);
   expect(controls.ready).toBe(false);

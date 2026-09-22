@@ -11,6 +11,9 @@ credential, explicit pairing, bearer-free renewal, binding-specific revocation, 
 
 Normative companion: docs/adr/companions/2026-09-05-local-shell-browser-binding-v2-contract.md
 
+Owner-directed in-place amendment, 2026-09-21: replace the initial concurrent-presenter admission cap
+with expiry- and issuance-rate-bounded retention so ordinary browser use cannot exhaust page access.
+
 Amends: ADR-040, ADR-042, ADR-126
 
 Builds on ADR-074, ADR-122, ADR-123, ADR-134, ADR-147, and ADR-153.
@@ -71,23 +74,18 @@ daemon launch at machine login remains later packaging work.
 
 ### One Durable Credential Per Browser Profile
 
-Each paired browser profile owns an independent canonical opaque `binding_id`
-and a non-extractable ECDSA P-256 private `CryptoKey` in the Shell origin's
-IndexedDB. Core durably stores only the matching canonical 91-byte SPKI public
-key and event-backed binding lifecycle. Several bindings may share the same
-installation, origin, and `local.node.operator`; none of those tuples is unique.
+Each paired browser profile owns an independent canonical opaque `binding_id` and a non-extractable
+ECDSA P-256 private `CryptoKey` in the Shell origin's IndexedDB. Core durably stores only the matching
+canonical 91-byte SPKI public key and event-backed binding lifecycle. Several bindings may share the
+same installation, origin, and `local.node.operator`; none of those tuples is unique.
 
-The private key is neither exported nor routinely rotated. A binding remains
-active until explicit revocation, browser key loss, installation identity
-replacement, deliberate origin rebind, or explicit future credential
-migration. A transactionally enforced active-binding quota is tunable; sixteen
-is the initial implementation default, not a permanent architecture constant.
+The private key is neither exported nor routinely rotated. A binding remains active until explicit revocation,
+browser key loss, installation identity replacement, deliberate origin rebind, or explicit future credential migration.
+A transactionally enforced active-binding quota is tunable; sixteen is the initial default, not an architecture constant.
 
-This binding is installation-scoped browser authority, not a Connection,
-secret-vault entry, account, human identity, plugin principal, permission grant,
-or durable bearer. It gives every paired browser access to the same Core-owned
-home while leaving tab state, layout, drafts, scroll positions, iframe
-instances, and other ADR-134/ADR-153 composition disposable.
+This binding is installation-scoped browser authority, not a Connection, secret-vault entry, account,
+human identity, plugin principal, permission grant, or durable bearer. Every paired browser accesses
+the same Core-owned home; tab state, layout, drafts, scroll, iframes, and ADR-134/ADR-153 composition remain disposable.
 
 ### Qualified Cryptographic Contract
 
@@ -140,9 +138,8 @@ the registration response was lost.
 ### Bearer-Free Renewal And Page Presenters
 
 Renewal challenge issuance and proof completion require no old ADR-040 bearer.
-They require exact proxy-validated Host and Origin plus proof by one active
-binding. On success Core returns, atomically as one no-store authority
-generation:
+They require exact proxy-validated Host and Origin plus proof by one active binding.
+On success Core returns, atomically as one no-store authority generation:
 
 - the current process-local shared ADR-040 bearer; and
 - one fresh memory-only presenter session and presenter key carrying immutable
@@ -160,10 +157,13 @@ restore therefore does not mutate the binding merely to change a path-derived
 scope. A portable import that receives a new installation identity cannot
 reactivate an old binding.
 
-Each page has an independent random page-instance id and a single-flight
-renewal controller. Up to a bounded number of live presenters may descend from
-one binding; sixteen is the initial tunable default. Renewing one page retires
-only its superseded presenter, not another tab's presenter.
+In-place amendment, 2026-09-21: the initial sixteen-presenter admission cap is removed because
+abandoned pages must not exhaust browser access. Presenters are disposable page authority, not
+conversations or a lifetime usage allowance. Every document receives a fresh random page-instance id
+and owns one single-flight renewal controller. Eight-hour absolute credential expiry and rate-limited
+proof-based issuance bound retained authority; expired records are removed eagerly on issuance.
+Renewing one document retires only its superseded presenter. There is no presenter-count admission cap
+or eviction of another live page. Durable browser-profile binding quotas remain separate.
 
 ### Additional Pairing And Binding-Specific Revocation
 
@@ -202,6 +202,8 @@ Composition independently has `LOADING | OPEN | LOCKED | SUSPENDED`. Transient
 expiry, restart, or connectivity loss enters renewal/reconnection, retains open
 views, locks command bridges, and never invokes destructive view retirement.
 Successful renewal resumes the same stable browser-operation facades.
+Opening a bookmark with a retained binding retries transient renewal failures until Core is available;
+it does not repeat pairing, replay application effects, or imply machine-login autostart.
 
 Definitive key loss, revocation, origin mismatch, protocol integrity failure,
 or coordinator failure destroys ephemeral authority, suspends protected
@@ -289,10 +291,9 @@ compromise remain outside the local-personal threat boundary.
 
 ## Consequences
 
-An installed Branespace home can keep one stable Shell origin, recover page
-authority after browser or Core restart without an old bearer, keep open views
-during transient loss, and pair or revoke browser profiles independently while
-all meaningful data remains Core-owned.
+An installed Branespace home can keep one stable Shell origin, recover page authority after browser
+or Core restart without an old bearer, retain views during transient loss, and pair or revoke browser
+profiles independently while all meaningful data remains Core-owned.
 
 The cost is a per-home supervisor/control boundary, one durable public-key projection and event lifecycle,
 strict challenge/coordinator machinery, browser IndexedDB/WebCrypto custody, a richer Shell authority state

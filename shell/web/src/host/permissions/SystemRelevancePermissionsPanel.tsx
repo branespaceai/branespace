@@ -1,7 +1,10 @@
+import { Button, DialogWindow, Tabs, TextField } from "@brane-uikit";
 import {
   For,
   Show,
   createEffect,
+  createMemo,
+  untrack,
   createSignal,
   onCleanup,
 } from "solid-js";
@@ -13,7 +16,9 @@ import {
   type RelevanceAuthorizationOperations,
   type RelevanceAuthorizationRoute,
 } from "../../contracts/relevance/relevanceAuthorizations";
-import { UiAlert, UiLoadingIndicator, UiTooltip } from "../ui/UiPrimitives";
+import { UiAlert, UiAsyncButton } from "../ui/UiPrimitives";
+import { RelevancePermissionDetails } from "./RelevancePermissionDetails";
+import { PermissionIconAction, PermissionSharing, PermissionState, permissionKindLabel, type PermissionKind, type PermissionRoute, type PermissionSelection } from "./RelevancePermissionPresentation";
 
 const QUERY_DEADLINE_MS = 8_000;
 const MUTATION_DEADLINE_MS = 12_000;
@@ -32,6 +37,8 @@ interface SystemRelevancePermissionsPanelProps {
   readonly focus: RelevanceAuthorizationFocus | undefined;
   readonly moduleName?: (pluginId: string) => string | undefined;
   readonly onAuthorizationChanged?: () => void;
+  readonly onOpenDataAuthority?: () => void;
+  readonly onOpenPlugins?: () => void;
 }
 
 export function SystemRelevancePermissionsPanel(
@@ -52,6 +59,46 @@ export function SystemRelevancePermissionsPanel(
   const [queryError, setQueryError] = createSignal<string>();
   const [maintenanceError, setMaintenanceError] = createSignal<string>();
   const [status, setStatus] = createSignal<string>();
+  const [section, setSection] = createSignal<PermissionKind>(props.focus ? "query" : "maintenance");
+  const [search, setSearch] = createSignal("");
+  const [selected, setSelected] = createSignal<PermissionSelection>();
+  const [feedbackOwner, setFeedbackOwner] = createSignal<PermissionSelection>();
+  const [needsRefresh, setNeedsRefresh] = createSignal(false);
+  const canManage = () => props.active && props.authorityAvailable && props.operations !== undefined;
+  const loading = () => queryLoading() || maintenanceLoading();
+  const busy = () => busySourcePluginId() !== undefined;
+  const locked = (kind: PermissionKind) => !canManage() || busy() || needsRefresh()
+    || (kind === "query" ? queryLoading() || !!queryError() || !props.focus : maintenanceLoading() || !!maintenanceError());
+  const moduleLabel = (id: string) => props.moduleName?.(id)?.trim() || id;
+  const currentRoutes = createMemo<readonly PermissionRoute[]>(() => section() === "query"
+    ? routes().map(route => ({ kind: "query", route }))
+    : maintenanceRoutes().map(route => ({ kind: "maintenance", route })));
+  const visibleRoutes = createMemo(() => currentRoutes().filter(({ route }) =>
+    `${moduleLabel(route.sourcePluginId)} ${route.sourcePluginId} ${route.destinationId ?? ""}`.toLowerCase().includes(search().trim().toLowerCase())));
+  const selectedRoute = createMemo<PermissionRoute | undefined>(() => {
+    const selection = selected();
+    if (!selection) return;
+    if (selection.kind === "query") {
+      const route = routes().find(item => item.sourcePluginId === selection.sourcePluginId);
+      return route ? { kind: "query", route } : undefined;
+    }
+    const route = maintenanceRoutes().find(item => item.sourcePluginId === selection.sourcePluginId);
+    return route ? { kind: "maintenance", route } : undefined;
+  });
+  const dialogOwnsFeedback = () => selectedRoute()?.kind === feedbackOwner()?.kind
+    && selectedRoute()?.route.sourcePluginId === feedbackOwner()?.sourcePluginId && feedbackOwner() !== undefined;
+  const selectedPending = () => pendingAction()?.kind === selectedRoute()?.kind
+    && pendingAction()?.sourcePluginId === selectedRoute()?.route.sourcePluginId ? pendingAction() : undefined;
+  function closeDetails() { if (!busy()) { setSelected(undefined); setPendingAction(undefined); } }
+  function changeSection(value: string) { if (!busy()) { setSection(value as PermissionKind); setSearch(""); } }
+
+  createEffect(() => {
+    if (selected() && !selectedRoute()) {
+      setSelected(undefined);
+      setPendingAction(undefined);
+    }
+  });
+
   let querySequence = 0;
   let maintenanceSequence = 0;
   let mutationSequence = 0;
@@ -80,11 +127,27 @@ export function SystemRelevancePermissionsPanel(
       setQueryLoading(false);
       setBusySourcePluginId(undefined);
       setPendingAction(undefined);
+      setSelected(undefined);
+      setFeedbackOwner(undefined);
+      setNeedsRefresh(false);
       setError(undefined);
       setQueryError(undefined);
       setStatus(undefined);
     }
 
+    if (!props.authorityAvailable || operations === undefined) {
+      querySequence += 1;
+      maintenanceSequence += 1;
+      mutationSequence += 1;
+      queryController?.abort(); maintenanceController?.abort(); mutationController?.abort();
+      queryController = undefined; maintenanceController = undefined; mutationController = undefined;
+      setRoutes([]); setMaintenanceRoutes([]);
+      setQueryLoading(false); setMaintenanceLoading(false); setBusySourcePluginId(undefined);
+      setPendingAction(undefined); setSelected(undefined); setFeedbackOwner(undefined);
+      setError(undefined); setStatus(undefined); setQueryError(undefined); setMaintenanceError(undefined);
+      setNeedsRefresh(false);
+      return;
+    }
     if (!active) {
       querySequence += 1;
       maintenanceSequence += 1;
@@ -94,10 +157,10 @@ export function SystemRelevancePermissionsPanel(
       maintenanceController = undefined;
       setQueryLoading(false);
       setMaintenanceLoading(false);
+      setSelected(undefined); setPendingAction(undefined);
       return;
     }
-    if (operations === undefined) return;
-    void refresh(operations, focus);
+    untrack(() => void refresh(operations, focus));
   });
 
   onCleanup(() => {
@@ -114,7 +177,7 @@ export function SystemRelevancePermissionsPanel(
     focus = props.focus,
     preserveMutationFeedback = false,
   ): Promise<boolean> {
-    if (operations === undefined) return false;
+    if (operations === undefined || !canManage()) return false;
     setPendingAction(undefined);
     if (!preserveMutationFeedback) {
       setError(undefined);
@@ -126,6 +189,7 @@ export function SystemRelevancePermissionsPanel(
         : refreshQuery(operations, focus, preserveMutationFeedback),
       refreshMaintenance(operations, preserveMutationFeedback),
     ]);
+    if (queryCurrent && maintenanceCurrent) setNeedsRefresh(false);
     return queryCurrent && maintenanceCurrent;
   }
 
@@ -162,7 +226,7 @@ export function SystemRelevancePermissionsPanel(
         );
       } else {
         setQueryError(
-          "Core could not inspect relevance permissions for this conversation. No permission change is available until the current routes can be read.",
+          "Branespace could not load permissions for this conversation. Refresh permissions to try again. Indexing permissions can still be managed separately.",
         );
       }
       return false;
@@ -205,7 +269,7 @@ export function SystemRelevancePermissionsPanel(
         );
       } else {
         setMaintenanceError(
-          "Core could not inspect host-managed indexing authority. No indexing permission change is available until the exact routes can be read.",
+          "Branespace could not load indexing permissions. Refresh permissions to try again. Conversation permissions can still be managed separately.",
         );
       }
       return false;
@@ -223,7 +287,7 @@ export function SystemRelevancePermissionsPanel(
     const digest = route.authorityScopeDigest;
     if (
       digest === undefined ||
-      busySourcePluginId() !== undefined ||
+      locked("query") ||
       (action === "grant" && route.state !== "permission_needed") ||
       (action === "revoke" && route.state !== "authorized")
     ) {
@@ -246,7 +310,7 @@ export function SystemRelevancePermissionsPanel(
     const digest = route.authorityScopeDigest;
     if (
       digest === undefined ||
-      busySourcePluginId() !== undefined ||
+      locked("maintenance") ||
       (action === "grant" && route.state !== "permission_needed") ||
       (action === "revoke" && route.state !== "authorized")
     ) {
@@ -273,7 +337,7 @@ export function SystemRelevancePermissionsPanel(
       focus === undefined ||
       pending === undefined ||
       pending.kind !== "query" ||
-      busySourcePluginId() !== undefined ||
+      locked("query") ||
       pending.sourcePluginId !== route.sourcePluginId ||
       pending.authorityScopeDigest !== route.authorityScopeDigest ||
       (pending.action === "grant" && route.state !== "permission_needed") ||
@@ -291,6 +355,7 @@ export function SystemRelevancePermissionsPanel(
       MUTATION_DEADLINE_MS,
     );
     setBusySourcePluginId(route.sourcePluginId);
+    setFeedbackOwner({ kind: pending.kind, sourcePluginId: pending.sourcePluginId });
     setError(undefined);
     setStatus(undefined);
     try {
@@ -336,6 +401,7 @@ export function SystemRelevancePermissionsPanel(
             );
       setPendingAction(undefined);
       setError(mutationError.message);
+      setNeedsRefresh(mutationError.outcome !== "refused");
     } finally {
       window.clearTimeout(timeout);
       if (mutationController === controller) mutationController = undefined;
@@ -352,7 +418,7 @@ export function SystemRelevancePermissionsPanel(
       operations === undefined ||
       pending === undefined ||
       pending.kind !== "maintenance" ||
-      busySourcePluginId() !== undefined ||
+      locked("maintenance") ||
       pending.sourcePluginId !== route.sourcePluginId ||
       pending.authorityScopeDigest !== route.authorityScopeDigest ||
       (pending.action === "grant" && route.state !== "permission_needed") ||
@@ -369,6 +435,7 @@ export function SystemRelevancePermissionsPanel(
       MUTATION_DEADLINE_MS,
     );
     setBusySourcePluginId(route.sourcePluginId);
+    setFeedbackOwner({ kind: pending.kind, sourcePluginId: pending.sourcePluginId });
     setError(undefined);
     setStatus(undefined);
     try {
@@ -411,6 +478,7 @@ export function SystemRelevancePermissionsPanel(
             );
       setPendingAction(undefined);
       setError(mutationError.message);
+      setNeedsRefresh(mutationError.outcome !== "refused");
     } finally {
       window.clearTimeout(timeout);
       if (mutationController === controller) mutationController = undefined;
@@ -418,504 +486,101 @@ export function SystemRelevancePermissionsPanel(
     }
   }
 
-  return (
-    <section
-      class="relevance-permissions system-agenda"
-      aria-labelledby="relevance-permissions-title"
-      aria-busy={
-        queryLoading() ||
-        maintenanceLoading() ||
-        busySourcePluginId() !== undefined
-      }
-    >
+  return <section class="relevance-permissions system-agenda" aria-label="Relevance permissions">
+    <Tabs class="br-tabs relevance-permissions__tabs" value={section()} onChange={changeSection}>
+      <Tabs.List class="br-tab-list" aria-label="Permission categories">
+        <Tabs.Trigger class="br-tab" value="query" disabled={busy()}>Conversation relevance</Tabs.Trigger>
+        <Tabs.Trigger class="br-tab" value="maintenance" disabled={busy()}>Semantic indexing</Tabs.Trigger>
+        <Tabs.Indicator class="br-tab-indicator" />
+      </Tabs.List>
       <div class="system-agenda__toolbar">
-        <div class="system-agenda__toolbar-primary">
-          <div
-            class="system-agenda__summary"
-            aria-label={`${routes().length} relevance permission routes`}
-          >
-            <span id="relevance-permissions-title">Conversation relevance</span>
-            <strong>{routes().length}</strong>
-          </div>
-        </div>
+        <TextField class="br-field relevance-permissions__search" value={search()} onChange={setSearch}>
+          <TextField.Input class="br-input" type="search" aria-label="Search permissions" placeholder="Find a module or destination…" />
+        </TextField>
         <div class="system-agenda__toolbar-actions">
-          <UiTooltip label="Reload exact relevance routes from Core">
-            {(descriptionId) => (
-              <button
-                class="system-agenda__icon-action"
-                type="button"
-                aria-label="Refresh relevance permissions"
-                aria-describedby={descriptionId}
-                disabled={
-                  props.operations === undefined ||
-                  queryLoading() ||
-                  maintenanceLoading() ||
-                  busySourcePluginId() !== undefined
-                }
-                onClick={() => void refresh()}
-              >
-                <RefreshIcon />
-              </button>
-            )}
-          </UiTooltip>
+          <PermissionIconAction label="About these permissions" icon="info" tooltip={section() === "query"
+            ? "Each source ranks records for the active conversation. Review its exact destination and the data it receives before authorizing that route. Permissions are granted individually."
+            : "Semantic indexing reads the selected source corpus and sends declared material to its embedding provider. It has a separate permission from conversation ranking and model access."} />
+          <PermissionIconAction label="Refresh relevance permissions" icon="reset" tooltip="Reload conversation and indexing permissions"
+            busy={loading()} disabled={!canManage() || loading() || busy()} onClick={() => void refresh()} />
         </div>
       </div>
-
-      <p class="system-agenda__help">
-        Each source ranks records for only the active conversation. Review its
-        exact destination and data egress before authorizing that route. There
-        is no blanket authorization.
-      </p>
-
-      <Show when={!props.authorityAvailable || props.operations === undefined}>
-        <UiAlert severity="warning" title="Trusted command authority unavailable">
-          Open Branespace from a fresh trusted launch URL before changing
-          relevance permissions.
-        </UiAlert>
-      </Show>
-      <Show when={props.focus === undefined}>
-        <UiAlert severity="info" title="No active conversation">
-          Open a conversation to inspect the exact routes that can rank its
-          content.
-        </UiAlert>
-      </Show>
-      <Show when={error()}>
-        {(message) => (
-          <UiAlert severity="error" title="Relevance permission unavailable">
-            {message()}
-          </UiAlert>
-        )}
-      </Show>
-      <Show when={queryError()}>
-        {(message) => (
-          <UiAlert severity="error" title="Conversation relevance unavailable">
-            {message()}
-          </UiAlert>
-        )}
-      </Show>
-      <Show when={maintenanceError()}>
-        {(message) => (
-          <UiAlert severity="error" title="Host-managed indexing unavailable">
-            {message()}
-          </UiAlert>
-        )}
-      </Show>
-      <Show when={status()}>
-        {(message) => (
-          <UiAlert severity="success" role="status">
-            {message()}
-          </UiAlert>
-        )}
-      </Show>
-      <Show when={queryLoading() || maintenanceLoading()}>
-        <UiLoadingIndicator
-          class="relevance-permissions__loading"
-          label="Reading current relevance routes…"
-          variant="linear"
-        />
-      </Show>
-
-      <Show when={props.focus}>
-        {(focus) => (
-          <p class="relevance-permissions__focus">
-            Current conversation <code>{focus().sessionId}</code>
-            <Show when={focus().turnId}>
-              {(turnId) => <> · turn <code>{turnId()}</code></>}
-            </Show>
-          </p>
-        )}
-      </Show>
-
-      <Show
-        when={!queryLoading() && routes().length > 0}
-        fallback={
-          <Show
-            when={
-              !queryLoading() &&
-              queryError() === undefined &&
-              props.operations !== undefined &&
-              props.focus !== undefined
-            }
-          >
-            <p class="relevance-permissions__empty">
-              No activated source exposes a relevance route for this
-              conversation.
-            </p>
-          </Show>
-        }
-      >
-        <div class="relevance-permissions__routes">
-          <For each={routes()}>
-            {(route) => (
-              <RelevanceRouteCard
-                route={route}
-                moduleName={props.moduleName?.(route.sourcePluginId)}
-                busy={busySourcePluginId() !== undefined}
-                pending={
-                  pendingAction()?.kind === "query" &&
-                  pendingAction()?.sourcePluginId === route.sourcePluginId
-                    ? pendingAction()
-                    : undefined
-                }
-                onReview={(action) => reviewRouteAction(route, action)}
-                onCancel={() => setPendingAction(undefined)}
-                onConfirm={() => void confirmRouteAction(route)}
-              />
-            )}
-          </For>
-        </div>
-      </Show>
-
-      <div class="system-agenda__subheading">
-        <div>
-          <h3>Host-managed semantic indexing</h3>
-          <p>
-            This separate permission lets Core read the selected source corpus
-            and send its declared semantic material to the exact embedding
-            recipient shown below. Model access alone does not authorize indexing.
-          </p>
-        </div>
-        <strong>{maintenanceRoutes().length}</strong>
-      </div>
-      <Show
-        when={!maintenanceLoading() && maintenanceRoutes().length > 0}
-        fallback={
-          <Show
-            when={
-              !maintenanceLoading() &&
-              maintenanceError() === undefined &&
-              props.operations !== undefined
-            }
-          >
-            <p class="relevance-permissions__empty">
-              No current Core-local source can request semantic indexing authority.
-            </p>
-          </Show>
-        }
-      >
-        <div class="relevance-permissions__routes">
-          <For each={maintenanceRoutes()}>
-            {(route) => (
-              <MaintenanceRouteCard
-                route={route}
-                moduleName={props.moduleName?.(route.sourcePluginId)}
-                busy={busySourcePluginId() !== undefined}
-                pending={
-                  pendingAction()?.kind === "maintenance" &&
-                  pendingAction()?.sourcePluginId === route.sourcePluginId
-                    ? pendingAction()
-                    : undefined
-                }
-                onReview={(action) => reviewMaintenanceAction(route, action)}
-                onCancel={() => setPendingAction(undefined)}
-                onConfirm={() => void confirmMaintenanceAction(route)}
-              />
-            )}
-          </For>
-        </div>
-      </Show>
-    </section>
-  );
-}
-
-function RelevanceRouteCard(props: {
-  readonly route: RelevanceAuthorizationRoute;
-  readonly moduleName?: string;
-  readonly busy: boolean;
-  readonly pending?: PendingRouteAction;
-  readonly onReview: (action: "grant" | "revoke") => void;
-  readonly onCancel: () => void;
-  readonly onConfirm: () => void;
-}) {
-  const route = () => props.route;
-  return (
-    <article
-      class="relevance-permission-route"
-      data-source-plugin-id={route().sourcePluginId}
-      data-state={route().state}
-    >
-      <header class="relevance-permission-route__header">
-        <div>
-          <h4>{props.moduleName ?? route().sourcePluginId}</h4>
-          <Show when={props.moduleName}>
-            <code>{route().sourcePluginId}</code>
-          </Show>
-        </div>
-        <span class="relevance-permission-route__state" data-state={route().state}>
-          {routeStateLabel(route().state)}
-        </span>
-      </header>
-
-      <Show when={route().authorityId !== undefined}>
-        <dl class="relevance-permission-route__facts">
-          <Fact label="Authority" value={route().authorityId} />
-          <Fact label="Mode" value={route().authorityModeId} />
-          <Fact label="Route" value={route().routeKind} />
-          <Fact label="Disclosure" value={route().disclosureClass} />
-          <Fact label="Destination" value={route().destinationId} />
-          <Fact label="Data egress" value={route().dataEgressClass} />
-          <Fact label="Exact scope" value={route().authorityScopeDigest} />
-        </dl>
-      </Show>
-
-      <Show when={route().disclosureClass}>
-        {(disclosureClass) => (
-          <p
-            class="relevance-permission-route__disclosure"
-            data-disclosure-class={disclosureClass()}
-          >
-            <strong>{disclosureLabel(disclosureClass())}</strong>
-            <span>{disclosureDetail(disclosureClass())}</span>
-          </p>
-        )}
-      </Show>
-      <Show when={route().reasonCode}>
-        {(reasonCode) => (
-          <p class="relevance-permission-route__reason">
-            Core reports <code>{reasonCode()}</code>.
-          </p>
-        )}
-      </Show>
-
-      <Show
-        when={props.pending}
-        fallback={
-          <div class="relevance-permission-route__actions">
-            <Show when={route().state === "permission_needed"}>
-              <button
-                class="system-action"
-                type="button"
-                disabled={props.busy}
-                onClick={() => props.onReview("grant")}
-              >
-                Authorize exact route
-              </button>
-            </Show>
-            <Show when={route().state === "authorized"}>
-              <button
-                class="system-action system-action--quiet system-action--danger"
-                type="button"
-                disabled={props.busy}
-                onClick={() => props.onReview("revoke")}
-              >
-                Revoke exact route
-              </button>
-            </Show>
-          </div>
-        }
-      >
-        {(pending) => (
-          <div class="relevance-permission-route__confirmation">
-            <strong>
-              {pending().action === "grant"
-                ? "Confirm this exact route"
-                : "Confirm revocation"}
-            </strong>
-            <p>
-              {pending().action === "grant"
-                ? "Only this source and the scope shown above will be authorized."
-                : "Only this source and the scope shown above will be revoked."}
-            </p>
-            <div class="relevance-permission-route__actions">
-              <button
-                class={
-                  pending().action === "grant"
-                    ? "system-action"
-                    : "system-action system-action--danger"
-                }
-                type="button"
-                disabled={props.busy}
-                onClick={props.onConfirm}
-              >
-                {pending().action === "grant"
-                  ? "Confirm authorization"
-                  : "Confirm revocation"}
-              </button>
-              <button
-                class="system-action system-action--quiet"
-                type="button"
-                disabled={props.busy}
-                onClick={props.onCancel}
-              >
-                Cancel
-              </button>
+      <Show when={!canManage()}><UiAlert severity="warning" title="Browser access unavailable">Reconnect this browser to Branespace before changing permissions.</UiAlert></Show>
+      <Show when={!dialogOwnsFeedback() && error()}>{message => <UiAlert severity="error" title="Permission change needs attention">{message()}</UiAlert>}</Show>
+      <Show when={!dialogOwnsFeedback() && status()}>{message => <UiAlert severity="success" role="status">{message()}</UiAlert>}</Show>
+      <For each={["query", "maintenance"] as const}>{kind =>
+        <Tabs.Content class="relevance-permissions__panel" value={kind}>
+          <Show when={kind === "query" ? queryError() : maintenanceError()}>{message =>
+            <UiAlert severity="error" title={kind === "query" ? "Conversation relevance unavailable" : "Semantic indexing unavailable"}>{message()}</UiAlert>
+          }</Show>
+          <Show when={visibleRoutes().length > 0} fallback={<Show when={canManage() && !(kind === "query" ? queryLoading() || queryError() : maintenanceLoading() || maintenanceError())}>
+            <p class="system-empty">{search().trim() ? "No permission routes match your search."
+              : kind === "query" && !props.focus ? "No active conversation. Open a conversation to review the sources that can rank its content."
+              : kind === "query" ? "No activated source exposes a relevance route for this conversation."
+              : "No local source currently offers semantic indexing."}</p>
+          </Show>}>
+            <div class="system-inventory__scroll" tabIndex={0}>
+              <table class="system-inventory__table relevance-permissions__table" aria-label={`${permissionKindLabel(kind)} permissions`} aria-busy={kind === "query" ? queryLoading() : maintenanceLoading()}>
+                <thead><tr><th scope="col">Module</th><th scope="col">Data sharing</th><th scope="col">Status</th><th scope="col" class="relevance-permissions__actions-heading">Actions</th></tr></thead>
+                <tbody><For each={visibleRoutes()}>{selection => <tr data-source-plugin-id={selection.route.sourcePluginId} data-state={selection.route.state}>
+                  <td>{moduleLabel(selection.route.sourcePluginId)}</td>
+                  <td><PermissionSharing selection={selection} /></td>
+                  <td><PermissionState state={selection.route.state} /></td>
+                  <td><div class="relevance-permissions__row-actions"><PermissionIconAction label="Review permission" tooltip={`Review ${moduleLabel(selection.route.sourcePluginId)} ${permissionKindLabel(kind).toLowerCase()} permission`}
+                    icon="edit" primary disabled={!canManage() || busy()} onClick={() => { setSelected({ kind, sourcePluginId: selection.route.sourcePluginId }); setPendingAction(undefined); }} /></div></td>
+                </tr>}</For></tbody>
+              </table>
             </div>
-          </div>
-        )}
-      </Show>
-    </article>
-  );
-}
-
-function MaintenanceRouteCard(props: {
-  readonly route: RelevanceMaintenanceAuthorizationRoute;
-  readonly moduleName?: string;
-  readonly busy: boolean;
-  readonly pending?: PendingRouteAction;
-  readonly onReview: (action: "grant" | "revoke") => void;
-  readonly onCancel: () => void;
-  readonly onConfirm: () => void;
-}) {
-  const route = () => props.route;
-  return (
-    <article
-      class="relevance-permission-route"
-      data-maintenance-source-plugin-id={route().sourcePluginId}
-      data-state={route().state}
-    >
-      <header class="relevance-permission-route__header">
-        <div>
-          <h4>{props.moduleName ?? route().sourcePluginId}</h4>
-          <Show when={props.moduleName}>
-            <code>{route().sourcePluginId}</code>
           </Show>
-        </div>
-        <span class="relevance-permission-route__state" data-state={route().state}>
-          {routeStateLabel(route().state)}
-        </span>
-      </header>
-      <Show when={route().authorityId !== undefined}>
-        <dl class="relevance-permission-route__facts">
-          <Fact label="Source authority" value={route().authorityId} />
-          <Fact label="Authority mode" value={route().authorityModeId} />
-          <Fact label="Index destination" value={route().destinationId} />
-          <Fact label="Index egress" value={route().dataEgressClass} />
-          <Fact label="Embedding recipient" value={route().embeddingRecipientId} />
-          <Fact
-            label="Embedding egress"
-            value={route().embeddingDataEgressClass}
-          />
-          <Fact label="Embedding target" value={route().embeddingTargetDigest} />
-          <Fact label="Embedding binding" value={route().embeddingBindingDigest} />
-          <Fact label="Exact scope" value={route().authorityScopeDigest} />
-        </dl>
-      </Show>
-      <Show when={route().reasonCode}>
-        {(reasonCode) => (
-          <p class="relevance-permission-route__reason">
-            Core reports <code>{reasonCode()}</code>.
-          </p>
-        )}
-      </Show>
-      <Show
-        when={props.pending}
-        fallback={
-          <div class="relevance-permission-route__actions">
-            <Show when={route().state === "permission_needed"}>
-              <button
-                class="system-action"
-                type="button"
-                disabled={props.busy}
-                onClick={() => props.onReview("grant")}
-              >
-                Authorize host-managed indexing
-              </button>
+          <Show when={canManage() && !(kind === "query" ? queryError() || queryLoading() : maintenanceError() || maintenanceLoading())}>
+            <p class="relevance-permissions__count">Permission routes: <strong>{visibleRoutes().length}</strong><Show when={visibleRoutes().length !== currentRoutes().length}> of {currentRoutes().length}</Show></p>
+          </Show>
+        </Tabs.Content>
+      }</For>
+    </Tabs>
+    <Show when={selectedRoute()}>{selection => <DialogWindow title={`${moduleLabel(selection().route.sourcePluginId)} permission`}
+      size="medium" closeLabel="Close permission details" closeDisabled={busy()} onClose={closeDetails}
+      headerActions={<PermissionIconAction label="Refresh permission details" icon="reset" tooltip="Reload permissions before reviewing this exact scope"
+        busy={loading()} disabled={!canManage() || loading() || busy()} onClick={() => void refresh()} />}
+      footer={<Show when={(dialogOwnsFeedback() && (error() || status())) || selectedPending()
+        || selection().route.state === "permission_needed" || selection().route.state === "authorized"
+        || (selection().route.state === "unavailable" && (props.onOpenDataAuthority || props.onOpenPlugins))}>
+        <div class="relevance-permission-footer">
+        <Show when={dialogOwnsFeedback() && error()}>{message => <UiAlert severity="error" title="Permission change needs attention">{message()}</UiAlert>}</Show>
+        <Show when={dialogOwnsFeedback() && status()}>{message => <UiAlert severity="success" role="status">{message()}</UiAlert>}</Show>
+        <Show when={selectedPending()}>{pending => <UiAlert severity="warning" title={pending().action === "grant" ? "Confirm this exact permission" : "Confirm revocation"}>
+          {pending().kind === "query"
+            ? `Only this source and the scope shown above will be ${pending().action === "grant" ? "authorized" : "revoked"}.`
+            : pending().action === "grant" ? "Only this source, provider, embedding target, recipient, and exact scope will be authorized."
+            : "Further acquisition, embedding, publication, and query release for this exact scope will be fenced."}
+        </UiAlert>}</Show>
+        <div class="relevance-permission-actions">
+          <Show when={selection().route.state === "unavailable"}>
+            <Show when={props.onOpenDataAuthority}><Button variant="secondary" disabled={busy()} onClick={() => { closeDetails(); props.onOpenDataAuthority?.(); }}>Data locations</Button></Show>
+            <Show when={props.onOpenPlugins}><Button variant="secondary" disabled={busy()} onClick={() => { closeDetails(); props.onOpenPlugins?.(); }}>Plugins Manager</Button></Show>
+          </Show>
+          <Show when={selectedPending()} fallback={<>
+            <Show when={selection().route.state === "permission_needed" || selection().route.state === "authorized"}>
+              <Button variant={selection().route.state === "authorized" ? "quiet" : "primary"} class={selection().route.state === "authorized" ? "relevance-permission-action--danger" : undefined}
+                disabled={locked(selection().kind) || !selection().route.authorityScopeDigest}
+                onClick={() => { const item = selection(); const action = item.route.state === "authorized" ? "revoke" : "grant";
+                  if (item.kind === "query") reviewRouteAction(item.route, action); else reviewMaintenanceAction(item.route, action); }}>
+                {selection().kind === "query" ? selection().route.state === "authorized" ? "Revoke exact route" : "Authorize exact route"
+                  : selection().route.state === "authorized" ? "Revoke host-managed indexing" : "Authorize host-managed indexing"}
+              </Button>
             </Show>
-            <Show when={route().state === "authorized"}>
-              <button
-                class="system-action system-action--quiet system-action--danger"
-                type="button"
-                disabled={props.busy}
-                onClick={() => props.onReview("revoke")}
-              >
-                Revoke host-managed indexing
-              </button>
-            </Show>
-          </div>
-        }
-      >
-        {(pending) => (
-          <div class="relevance-permission-route__confirmation">
-            <strong>
-              {pending().action === "grant"
-                ? "Confirm host-managed indexing"
-                : "Confirm indexing revocation"}
-            </strong>
-            <p>
-              {pending().action === "grant"
-                ? "Only this source, provider, embedding target, recipient, and exact scope will be authorized."
-                : "Further acquisition, embedding, publication, and query release for this exact scope will be fenced."}
-            </p>
-            <div class="relevance-permission-route__actions">
-              <button
-                class={
-                  pending().action === "grant"
-                    ? "system-action"
-                    : "system-action system-action--danger"
-                }
-                type="button"
-                disabled={props.busy}
-                onClick={props.onConfirm}
-              >
-                {pending().action === "grant"
-                  ? "Confirm indexing authority"
-                  : "Confirm indexing revocation"}
-              </button>
-              <button
-                class="system-action system-action--quiet"
-                type="button"
-                disabled={props.busy}
-                onClick={props.onCancel}
-              >
-                Cancel
-              </button>
-            </div>
-          </div>
-        )}
-      </Show>
-    </article>
-  );
-}
-
-function Fact(props: { readonly label: string; readonly value?: string }) {
-  return (
-    <Show when={props.value}>
-      {(value) => (
-        <div>
-          <dt>{props.label}</dt>
-          <dd><code>{value()}</code></dd>
+          </>}>{pending => <>
+            <Button variant="secondary" disabled={busy()} onClick={() => setPendingAction(undefined)}>Cancel</Button>
+            <UiAsyncButton variant={pending().action === "grant" ? "primary" : "quiet"}
+              class={`system-action${pending().action === "revoke" ? " relevance-permission-action--danger" : ""}`} disabled={locked(selection().kind)}
+              onClick={() => { const item = selection(); return item.kind === "query" ? confirmRouteAction(item.route) : confirmMaintenanceAction(item.route); }}>
+              {pending().kind === "query" ? pending().action === "grant" ? "Confirm authorization" : "Confirm revocation"
+                : pending().action === "grant" ? "Confirm indexing authority" : "Confirm indexing revocation"}
+            </UiAsyncButton>
+          </>}</Show>
         </div>
-      )}
-    </Show>
-  );
-}
-
-function routeStateLabel(state: RelevanceAuthorizationRoute["state"]): string {
-  switch (state) {
-    case "authorized":
-      return "Authorized";
-    case "permission_needed":
-      return "Permission needed";
-    case "not_participating":
-      return "Not participating";
-    case "not_declared":
-      return "Not declared";
-    case "unavailable":
-      return "Unavailable";
-  }
-}
-
-function disclosureLabel(
-  disclosureClass: NonNullable<RelevanceAuthorizationRoute["disclosureClass"]>,
-): string {
-  return disclosureClass === "query_content"
-    ? "Conversation content leaves for ranking"
-    : "A derived query vector leaves for ranking";
-}
-
-function disclosureDetail(
-  disclosureClass: NonNullable<RelevanceAuthorizationRoute["disclosureClass"]>,
-): string {
-  return disclosureClass === "query_content"
-    ? "This relevance route sends selected conversation material to the destination shown above."
-    : "This relevance route sends a derived query vector, not raw conversation content, to the destination shown above.";
-}
-
-function RefreshIcon() {
-  return (
-    <svg viewBox="0 0 20 20" aria-hidden="true">
-      <path d="M15.4 6.1A6.2 6.2 0 1 0 16 12" />
-      <path d="M15.4 2.8v3.8h-3.8" />
-    </svg>
-  );
+      </div></Show>}>
+      <RelevancePermissionDetails selection={selection()} moduleName={moduleLabel(selection().route.sourcePluginId)} focus={props.focus} reviewing={selectedPending() !== undefined} />
+    </DialogWindow>}</Show>
+  </section>;
 }

@@ -230,7 +230,7 @@ class ProjectMetadataTests(unittest.TestCase):
         current_numbers = {number for number, _, _ in adr_records()}
         legacy = legacy_records()
         legacy_numbers = [number for number, _, _, _ in legacy]
-        expected_reserved_numbers = {f"{number:03}" for number in range(1, 168)}
+        expected_reserved_numbers = {f"{number:03}" for number in range(1, 169)}
         legacy_map = ADR_LEGACY_MAP.read_text(encoding="utf-8")
 
         self.assertEqual(current_numbers, CURRENT_ADR_NUMBERS)
@@ -240,7 +240,7 @@ class ProjectMetadataTests(unittest.TestCase):
         self.assertEqual(current_numbers | set(legacy_numbers), expected_reserved_numbers)
         self.assertIn(ADR_BASELINE_TAG, legacy_map)
         self.assertIn(ADR_BASELINE_COMMIT, legacy_map)
-        self.assertIn("The next eligible\nnumber is `168`", legacy_map)
+        self.assertIn("The next eligible\nnumber is `169`", legacy_map)
 
         for number, title, disposition, anchors in legacy:
             self.assertTrue(title.strip(), number)
@@ -792,11 +792,25 @@ class AcceptedBrowserShellBindingAdrTests(unittest.TestCase):
         security = self.normalized(PROJECT_ROOT / ".github" / "SECURITY.md")
 
         self.assertIn("ADR-153 -> ADR-154 -> ADR-162", register)
-        self.assertIn("The next eligible number is `168`", register)
-        self.assertIn("The next eligible number is `168`", legacy)
+        self.assertIn("The next eligible number is `169`", register)
+        self.assertIn("The next eligible number is `169`", legacy)
         self.assertIn("Later renewal needs no old bearer", security)
         self.assertIn("Ordinary open never mints authority", security)
         self.assertIn("does not authenticate an absent Core", security)
+
+    def test_bookmark_continuity_has_no_presenter_count_admission_cap(self) -> None:
+        decision = self.normalized()
+        companion = self.normalized(BROWSER_BINDING_COMPANION_FILE)
+        register = self.normalized(ADR_DIRECTORY / "README.md")
+
+        self.assertIn("In-place amendment, 2026-09-21", decision)
+        self.assertIn("There is no presenter-count admission cap", decision)
+        self.assertIn("Eight-hour absolute credential expiry", decision)
+        self.assertIn("There is no active-presenter count admission quota", companion)
+        self.assertIn("ordinary opening and renewal create no new binding", companion)
+        self.assertIn("never evicts another live page's presenter", companion)
+        self.assertIn("Initial recovery never replays a launch, registration, or application effect", companion)
+        self.assertIn("ADR-162's owner-directed 2026-09-21 in-place amendment", register)
 
 
 class AcceptedControlledRuntimeRolloverAdrTests(unittest.TestCase):
@@ -945,8 +959,8 @@ class AcceptedControlledRuntimeRolloverAdrTests(unittest.TestCase):
 
         self.assertIn("ADR-162 -> ADR-164", register)
         self.assertIn("ADR-008 -> ADR-016 -> ADR-164", register)
-        self.assertIn("The next eligible number is `168`", register)
-        self.assertIn("The next eligible number is `168`", legacy)
+        self.assertIn("The next eligible number is `169`", register)
+        self.assertIn("The next eligible number is `169`", legacy)
         for clause in (
             "only after an authenticated plugin lifecycle command has durably succeeded",
             "request is one-shot and occurs only after durable lifecycle success",

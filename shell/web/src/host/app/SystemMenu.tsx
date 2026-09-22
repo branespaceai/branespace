@@ -1,0 +1,123 @@
+import { Button, DropdownMenu, Icon } from "@brane-uikit";
+import { Show, createUniqueId, type JSX } from "solid-js";
+import { AppearanceChoices } from "../appearance/AppearanceChoices";
+import { SHELL_THEMES, type ShellAppearance } from "../appearance/appearance";
+import type { WorkspaceCommand, WorkspaceUtilityState } from "../workspace/composition/ShellCompositionWorkspace";
+import type { SystemSection } from "../system/composition/SystemSurface";
+import type { OperationalStatusControl } from "../operational/OperationalStatus";
+
+const SETTINGS_SECTIONS: readonly { section: SystemSection; label: string }[] = [
+  { section: "registries", label: "Registries" },
+  { section: "plugins", label: "Plugins Manager" },
+  { section: "connections", label: "Connections" },
+  { section: "browsers", label: "Paired Browsers" },
+  { section: "data-authority", label: "Data Authority" },
+  { section: "permissions", label: "Permissions" },
+  { section: "profiles", label: "Profiles" },
+];
+
+export function SystemMenu(props: {
+  open: boolean;
+  onOpenChange(open: boolean): void;
+  triggerRef(element: HTMLButtonElement): void;
+  settingsOpen: boolean;
+  workspace: WorkspaceUtilityState;
+  releaseDifferenceCount: number;
+  operationalStatus: OperationalStatusControl;
+  appearance: ShellAppearance;
+  onAppearanceChange(value: ShellAppearance): void;
+  onWorkspaceCommand(command: WorkspaceCommand): void;
+  onOpenSection(section: SystemSection): void;
+  onOpenOnboarding(): void;
+  onOpenAbout(): void;
+  onOpenOperationalStatus(): void;
+  onCloseAutoFocus(): void;
+  modules: () => JSX.Element;
+}) {
+  const issueCountId = `system-operational-issues-${createUniqueId()}`;
+  const statusTone = () => props.operationalStatus.unavailable ? "warning" :
+    props.operationalStatus.issueCount > 0 ? "danger" : "success";
+  const issueDescription = () => `${props.operationalStatus.unavailable ? "Last known: " : ""}${props.operationalStatus.issueCount} unresolved operational ${props.operationalStatus.issueCount === 1 ? "issue" : "issues"}${props.operationalStatus.unavailable ? "; current status unavailable" : ""}`;
+  return <DropdownMenu open={props.open} onOpenChange={props.onOpenChange}
+    placement="bottom-end" gutter={8} fitViewport>
+    <DropdownMenu.Trigger as={Button} ref={props.triggerRef}
+      class="product-toolbar__action system-menu__trigger"
+      classList={{ "product-toolbar__action--active": props.settingsOpen }} aria-label="Open System menu"
+      aria-describedby={props.operationalStatus.issueCount > 0 ? issueCountId : undefined}>
+      <span>System</span>
+      <Show when={props.operationalStatus.issueCount > 0}>
+        <span id={issueCountId} class="system-menu__issue-count" role="status"
+          aria-label={issueDescription()}>
+          {props.operationalStatus.issueCount}
+        </span>
+      </Show>
+      <Icon name="chevron" />
+    </DropdownMenu.Trigger>
+    <DropdownMenu.Portal>
+      <DropdownMenu.Content class="br-popup br-menu system-menu__content" aria-label="System options"
+        onCloseAutoFocus={props.onCloseAutoFocus}>
+        <SystemSubmenu label="Modules">{props.modules()}</SystemSubmenu>
+        <Show when={props.releaseDifferenceCount > 0}>
+          <DropdownMenu.Item class="br-menu-item" onSelect={() => props.onOpenSection("plugins")}>
+            Review local release differences ({props.releaseDifferenceCount})
+          </DropdownMenu.Item>
+        </Show>
+        <DropdownMenu.Separator class="br-menu-separator" />
+        <SystemSubmenu label="Settings">
+          <DropdownMenu.Item class="br-menu-item" onSelect={() => props.onOpenSection("overview")}>All settings</DropdownMenu.Item>
+          <DropdownMenu.Separator class="br-menu-separator" />
+          {SETTINGS_SECTIONS.map(option => <DropdownMenu.Item class="br-menu-item"
+            onSelect={() => props.onOpenSection(option.section)}>{option.label}</DropdownMenu.Item>)}
+          <DropdownMenu.Separator class="br-menu-separator" />
+          <DropdownMenu.Group>
+            <DropdownMenu.Item class="br-menu-item" disabled={props.workspace.busy} aria-haspopup="dialog"
+              onSelect={() => props.onWorkspaceCommand("open-archive")}>
+              Archived conversations ({props.workspace.archivedSessionCount})
+            </DropdownMenu.Item>
+            <DropdownMenu.Item class="br-menu-item" disabled={props.workspace.busy || props.workspace.safeMode}
+              onSelect={() => props.onWorkspaceCommand("toggle-spatial")}>
+              {props.workspace.spatialEnabled ? "Disable spatial" : "Enable spatial"}
+            </DropdownMenu.Item>
+            <DropdownMenu.Item class="br-menu-item" disabled={props.workspace.busy}
+              onSelect={() => props.onWorkspaceCommand("toggle-safe-mode")}>
+              {props.workspace.safeMode ? "Leave safe mode" : "Enter safe mode"}
+            </DropdownMenu.Item>
+          </DropdownMenu.Group>
+          <DropdownMenu.Separator class="br-menu-separator" />
+          <DropdownMenu.Item class="br-menu-item" onSelect={props.onOpenOnboarding}>Onboarding Wizard</DropdownMenu.Item>
+        </SystemSubmenu>
+        <SystemSubmenu label="Themes" detail={SHELL_THEMES.find(item => item.id === props.appearance.skin)?.label}>
+          <AppearanceChoices value={props.appearance} onChange={props.onAppearanceChange} />
+        </SystemSubmenu>
+        <DropdownMenu.Separator class="br-menu-separator" />
+        <DropdownMenu.Item class="br-menu-item" aria-haspopup="dialog"
+          aria-label={`Operational status: ${props.operationalStatus.label}`}
+          onSelect={props.onOpenOperationalStatus}>
+          <span>Operational status</span>
+          <svg class="br-icon system-menu__status-icon" data-tone={statusTone()}
+            viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"
+            stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="9" />
+            <path d={statusTone() === "success" ? "m8 12 3 3 5-6" : "M12 7v6m0 4v.01"} />
+          </svg>
+        </DropdownMenu.Item>
+        <DropdownMenu.Separator class="br-menu-separator" />
+        <DropdownMenu.Item class="br-menu-item" aria-haspopup="dialog"
+          onSelect={props.onOpenAbout}>About</DropdownMenu.Item>
+      </DropdownMenu.Content>
+    </DropdownMenu.Portal>
+  </DropdownMenu>;
+}
+
+function SystemSubmenu(props: { label: string; detail?: string; children: JSX.Element }) {
+  return <DropdownMenu.Sub gutter={6} fitViewport overlap>
+    <DropdownMenu.SubTrigger class="br-menu-item" textValue={props.label}>
+      <span>{props.label}</span><span class="system-menu__submenu-hint">{props.detail}<Icon name="right" /></span>
+    </DropdownMenu.SubTrigger>
+    <DropdownMenu.Portal>
+      <DropdownMenu.SubContent class="br-popup br-menu system-menu__content" aria-label={props.label}>
+        {props.children}
+      </DropdownMenu.SubContent>
+    </DropdownMenu.Portal>
+  </DropdownMenu.Sub>;
+}

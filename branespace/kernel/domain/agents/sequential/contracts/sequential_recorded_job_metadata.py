@@ -65,6 +65,9 @@ from branespace.kernel.domain.agents.sequential.contracts.sequential_session_met
 )
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
 from branespace.kernel.domain.capabilities.contract_primitives import CANONICAL_JSON_PROTOCOL
+from branespace.kernel.domain.governance.agent_run_policy import (
+    agent_run_policy_snapshot_from_value,
+)
 from branespace.kernel.domain.substrate.json_values import (
     JsonValueValidationError,
     freeze_json_like,
@@ -420,7 +423,19 @@ def validate_recorded_sequential_agent_run_job_metadata(payload: Any) -> Mapping
     """Parse retained recorded metadata without granting current eligibility."""
 
     exact = _json_object(payload, "recorded sequential agent Job metadata")
-    _require_exact_fields(exact, _JOB_METADATA_FIELDS, "recorded sequential agent Job metadata")
+    fields = _JOB_METADATA_FIELDS | ({"agent_run_policy"} if "agent_run_policy" in exact else set())
+    _require_exact_fields(exact, fields, "recorded sequential agent Job metadata")
+    if "agent_run_policy" in exact:
+        try:
+            agent_run_policy_snapshot_from_value(exact["agent_run_policy"])
+        except ValueError as exc:
+            raise SequentialAgentSessionMetadataValidationError(
+                "recorded agent_run_policy is invalid."
+            ) from exc
+        if exact["execution_profile"] not in _FUNCTION_TOOL_PROFILES:
+            raise SequentialAgentSessionMetadataValidationError(
+                "recorded agent_run_policy profile is invalid."
+            )
     _require_literal("schema_id", exact["schema_id"], SEQUENTIAL_AGENT_RUN_JOB_METADATA_SCHEMA_ID)
     _require_version(exact["schema_version"])
     _require_uuid("invocation_id", exact["invocation_id"])

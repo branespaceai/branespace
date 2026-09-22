@@ -1,3 +1,5 @@
+import { ConnectionDisclosure, ConnectionSelect } from "./ConnectionControls";
+import { Button } from "@brane-uikit";
 import { For, Show, createEffect, createMemo, createSignal, onCleanup, untrack } from "solid-js";
 import type { ConnectionRecord } from "../../../contracts/connections/connections";
 import type { OAuthAuthorizationStatus, OAuthConnectionOperations } from "../../../contracts/connections/oauthConnections";
@@ -7,7 +9,7 @@ import {
   type RemoteClientOptions, type RemoteClientSelection, type RemoteSource,
   type RemoteToolOperations,
 } from "../../../contracts/connections/remoteTools";
-import { UiAlert, UiAsyncButton, UiLoadingIndicator } from "../../ui/UiPrimitives";
+import { UiAlert, UiAsyncButton, UiLoadingIndicator, UiKeyValueTable } from "../../ui/UiPrimitives";
 
 interface RemoteToolSetupProps {
   readonly source: RemoteSource;
@@ -310,21 +312,17 @@ export function RemoteToolSetup(props: RemoteToolSetupProps) {
         <header><h3>{props.source.publicName}</h3></header>
       </Show>
       <Show when={props.source.connectionId === null && props.fixedConnectionId === undefined}>
-        <label>Connection
-          <select class="system-agenda__select" aria-label="MCP connection" value={connectionId()} disabled={busy() || oauthBusy()}
-            onChange={(event) => setConnectionId(event.currentTarget.value)}>
-            <option value="">Choose a connection</option>
-            <For each={candidates()}>{(item) => <option value={item.connectionId}>{item.displayName}</option>}</For>
-          </select>
-        </label>
+        <ConnectionSelect label="Connection" ariaLabel="MCP connection" value={connectionId()} disabled={busy() || oauthBusy()}
+          onChange={setConnectionId} placeholder="Choose a connection"
+          options={candidates().map(item => ({ value: item.connectionId, label: item.displayName }))} />
       </Show>
       <nav class="remote-tools__steps" aria-label="MCP setup steps"><ol>
         <For each={steps()}>{(item, index) => <li>
-          <button type="button" aria-current={step() === item.id ? "step" : undefined}
+          <Button variant="secondary" type="button" aria-current={step() === item.id ? "step" : undefined}
             disabled={busy() || oauthBusy() || item.id !== "signin" && !oauthReady() || item.id === "tools" && selection()?.state !== "selected"}
             onClick={() => navigate(item.id)}>
             <span aria-hidden="true">{index() + 1}</span>{item.title}
-          </button>
+          </Button>
         </li>}</For>
       </ol></nav>
       <Show when={target() !== undefined}>
@@ -335,37 +333,33 @@ export function RemoteToolSetup(props: RemoteToolSetupProps) {
               sourceId={props.source.sourceId} sourceRevision={props.source.revision}
               refreshRevision={props.refreshRevision} nowEpochMs={now()} onStatusChange={setOAuthStatus} onBusyChange={setOAuthBusy} />
             <Show when={oauthReady()}><div class="remote-tools__footer">
-              <button class="system-action" type="button" disabled={busy() || oauthBusy()} onClick={() => navigate("gateway")}>Next</button>
+              <Button variant="secondary" class="system-action" type="button" disabled={busy() || oauthBusy()} onClick={() => navigate("gateway")}>Next</Button>
             </div></Show>
           </section>
         </Show>
         <section class="remote-tools__step" hidden={step() !== "gateway"} aria-label="Connection method step">
           <header><h3>Choose a connection method</h3><p>A gateway connects Branespace to this MCP server. Confirm the available method to continue.</p></header>
           <Show when={loading()}><UiLoadingIndicator label="Reading connection methods…" variant="linear" /></Show>
-          <label>Gateway
-            <select class="system-agenda__select" aria-label="MCP gateway" value={optionId()} disabled={locked() || !freshOptions()}
-              onChange={(event) => setOptionId(event.currentTarget.value)}>
-              <option value="">Choose a gateway</option>
-              <For each={options()?.options ?? []}>{(item) => <option value={item.optionId}>{item.publicName}</option>}</For>
-            </select>
-          </label>
+          <ConnectionSelect label="Gateway" ariaLabel="MCP gateway" value={optionId()} disabled={locked() || !freshOptions()}
+            onChange={setOptionId} placeholder="Choose a gateway"
+            options={(options()?.options ?? []).map(item => ({ value: item.optionId, label: item.publicName }))} />
           <Show when={selection()?.state === "selected"}><p>Current method: {savedGatewayName()}</p></Show>
           <Show when={!freshOptions()}>
-            <UiAsyncButton class="system-action system-action--quiet" type="button" disabled={busy() || loading()} onClick={() => refresh()}>Reload connection methods</UiAsyncButton>
+            <UiAsyncButton variant="quiet" class="system-action system-action--quiet" type="button" disabled={busy() || loading()} onClick={() => refresh()}>Reload connection methods</UiAsyncButton>
           </Show>
           <Show when={options()?.options.length === 0}><UiAlert>No compatible gateway is available. Enable an MCP gateway plugin to continue.</UiAlert></Show>
-          <details class="remote-tools__advanced"><summary>Connection options</summary><div class="remote-tools__advanced-body">
-            <UiAsyncButton class="system-action system-action--quiet" type="button"
+          <ConnectionDisclosure title="Connection options"><div class="remote-tools__advanced-body">
+            <UiAsyncButton variant="quiet" class="system-action system-action--quiet" type="button"
               disabled={locked() || !freshOptions() || optionId() === "" || selection() === undefined}
               onClick={() => saveGateway()}>Confirm gateway choice</UiAsyncButton>
-            <UiAsyncButton class="system-action system-action--quiet" type="button" disabled={locked() || selection()?.state !== "selected"}
+            <UiAsyncButton variant="quiet" class="system-action system-action--quiet" type="button" disabled={locked() || selection()?.state !== "selected"}
               onClick={() => saveGateway(true)}>Clear gateway</UiAsyncButton>
-          </div></details>
+          </div></ConnectionDisclosure>
           <div class="remote-tools__footer">
             <Show when={props.source.authenticationClass === "oauth_bearer"}>
-              <button class="system-action system-action--quiet" type="button" disabled={busy() || oauthBusy()} onClick={() => navigate("signin")}>Previous</button>
+              <Button variant="quiet" class="system-action system-action--quiet" type="button" disabled={busy() || oauthBusy()} onClick={() => navigate("signin")}>Previous</Button>
             </Show>
-            <UiAsyncButton class="system-action" type="button" disabled={locked() || !freshOptions() || optionId() === "" || selection() === undefined}
+            <UiAsyncButton variant="primary" class="system-action" type="button" disabled={locked() || !freshOptions() || optionId() === "" || selection() === undefined}
               onClick={nextGateway}>Next</UiAsyncButton>
           </div>
         </section>
@@ -375,33 +369,33 @@ export function RemoteToolSetup(props: RemoteToolSetupProps) {
           </header>
           <Show when={loading()}><UiLoadingIndicator label="Checking tool access…" variant="linear" /></Show>
           <Show when={(!access() || !freshAccess()) && !catalogReady()}>
-            <UiAsyncButton class="system-action" type="button" disabled={locked() || selection()?.state !== "selected"}
+            <UiAsyncButton variant="primary" class="system-action" type="button" disabled={locked() || selection()?.state !== "selected"}
               onClick={() => review()}>Review catalog access</UiAsyncButton>
           </Show>
           <Show when={!catalogReady() && access()}>{(reviewed) =>
             <section class="remote-tool-review" aria-label="Catalog access review">
-              <dl>
-                <div><dt>Server</dt><dd>{reviewed().endpoint}</dd></div>
-                <div><dt>Access</dt><dd>{reviewed().grantStatus === "active" ? "Allowed" : "Needs your approval"}</dd></div>
-              </dl>
+              <UiKeyValueTable label="Catalog access details" compact>
+                <tr><th scope="row">Server</th><td>{reviewed().endpoint}</td></tr>
+                <tr><th scope="row">Access</th><td>{reviewed().grantStatus === "active" ? "Allowed" : "Needs your approval"}</td></tr>
+              </UiKeyValueTable>
               <Show when={reviewed().recipientReview}>{(recipient) => <section aria-label="Credential recipient review">
                 <p>This server receives the connection’s credential. Continue only if you trust it to keep that credential private. Response scans cannot guarantee confidentiality.</p>
-                <details><summary>Exact recipient and permission review</summary><pre class="remote-tools__review-text">{recipient().rendering}</pre></details>
+                <ConnectionDisclosure title="Exact recipient and permission review"><pre class="remote-tools__review-text">{recipient().rendering}</pre></ConnectionDisclosure>
               </section>}</Show>
-              <details><summary>Technical scope</summary><dl>
-                <div><dt>Risk</dt><dd>{reviewed().riskClass}</dd></div>
-                <div><dt>Capability</dt><dd>{reviewed().capabilityName}</dd></div>
-                <div><dt>Provider</dt><dd>{reviewed().providerId}</dd></div>
-                <div><dt>Network policy</dt><dd>{reviewed().networkPolicyClass}</dd></div>
-                <div><dt>Data egress</dt><dd>{reviewed().dataEgressClass}</dd></div>
-              </dl></details>
+              <ConnectionDisclosure title="Technical scope"><UiKeyValueTable label="Catalog access details" compact>
+                <tr><th scope="row">Risk</th><td>{reviewed().riskClass}</td></tr>
+                <tr><th scope="row">Capability</th><td>{reviewed().capabilityName}</td></tr>
+                <tr><th scope="row">Provider</th><td>{reviewed().providerId}</td></tr>
+                <tr><th scope="row">Network policy</th><td>{reviewed().networkPolicyClass}</td></tr>
+                <tr><th scope="row">Data egress</th><td>{reviewed().dataEgressClass}</td></tr>
+              </UiKeyValueTable></ConnectionDisclosure>
               <Show when={!freshAccess()}><p>This review expired. Review catalog access again to continue.</p></Show>
               <div class="remote-tools__actions">
                 <Show when={reviewed().grantStatus !== "active"} fallback={
-                  <UiAsyncButton class="system-action" type="button" disabled={locked() || !freshAccess() || unresolved()}
+                  <UiAsyncButton variant="primary" class="system-action" type="button" disabled={locked() || !freshAccess() || unresolved()}
                     onClick={() => catalogAction("discover")}>Discover tools</UiAsyncButton>
                 }>
-                  <UiAsyncButton class="system-action" type="button" disabled={locked() || !freshAccess()}
+                  <UiAsyncButton variant="primary" class="system-action" type="button" disabled={locked() || !freshAccess()}
                     onClick={() => catalogAction("authorize")}>{reviewed().recipientReview === undefined ? "Allow catalog access" : "Trust recipient and allow catalog access"}</UiAsyncButton>
                 </Show>
               </div>
@@ -410,18 +404,18 @@ export function RemoteToolSetup(props: RemoteToolSetupProps) {
           <Show when={operation() != null}>
             <p role="status">{catalogStatus(operation()!, now())}</p>
           </Show>
-          <details class="remote-tools__advanced"><summary>Tool access options</summary><div class="remote-tools__advanced-body">
-            <UiAsyncButton class="system-action system-action--quiet" type="button" disabled={locked() || selection()?.state !== "selected"}
+          <ConnectionDisclosure title="Tool access options"><div class="remote-tools__advanced-body">
+            <UiAsyncButton variant="quiet" class="system-action system-action--quiet" type="button" disabled={locked() || selection()?.state !== "selected"}
               onClick={() => review()}>Refresh catalog access</UiAsyncButton>
             <Show when={access()?.grantStatus === "active"}>
-              <UiAsyncButton class="system-action system-action--quiet" type="button" disabled={locked() || !freshAccess()}
+              <UiAsyncButton variant="quiet" class="system-action system-action--quiet" type="button" disabled={locked() || !freshAccess()}
                 onClick={() => catalogAction("revoke")}>Revoke catalog access</UiAsyncButton>
             </Show>
-          </div></details>
+          </div></ConnectionDisclosure>
           <div class="remote-tools__footer">
-            <button class="system-action system-action--quiet" type="button" disabled={busy() || oauthBusy()} onClick={() => navigate("gateway")}>Previous</button>
+            <Button variant="quiet" class="system-action system-action--quiet" type="button" disabled={busy() || oauthBusy()} onClick={() => navigate("gateway")}>Previous</Button>
             <Show when={catalogReady() && props.onDone !== undefined}>
-              <button class="system-action" type="button" disabled={busy()} onClick={() => props.onDone?.()}>{props.doneLabel ?? "Finish"}</button>
+              <Button variant="secondary" class="system-action" type="button" disabled={busy()} onClick={() => props.onDone?.()}>{props.doneLabel ?? "Finish"}</Button>
             </Show>
           </div>
         </section>
@@ -435,10 +429,10 @@ export function RemoteToolSetup(props: RemoteToolSetupProps) {
         <Show when={!sourceEnabled()}><UiAlert>This source is {props.source.state}.</UiAlert></Show>
         <Show when={connection() === undefined}><UiAlert>Saved connection unavailable. Choose an active connection to continue.</UiAlert></Show>
         <Show when={step() !== "signin"}>
-          <details class="remote-tools__advanced"><summary>Saved setup</summary><div class="remote-tools__advanced-body">
-            <UiAsyncButton class="system-action system-action--quiet" type="button" disabled={busy() || loading() || props.operations === undefined}
+          <ConnectionDisclosure title="Saved setup"><div class="remote-tools__advanced-body">
+            <UiAsyncButton variant="quiet" class="system-action system-action--quiet" type="button" disabled={busy() || loading() || props.operations === undefined}
               onClick={() => refresh()}>Refresh saved state</UiAsyncButton>
-          </div></details>
+          </div></ConnectionDisclosure>
         </Show>
       </Show>
     </section>

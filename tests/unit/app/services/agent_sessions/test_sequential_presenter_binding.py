@@ -133,7 +133,7 @@ class SequentialPresenterBindingTests(unittest.TestCase):
         )
         self.quarantine_snapshot.start()
         limits_patch = patch.object(
-            self.runner, "_run_limits", return_value=SequentialConversationRunLimits()
+            self.runner, "_run_limits", return_value=SequentialConversationRunLimits(16, 1800)
         )
         self.run_limits = limits_patch.start()
         self.addCleanup(limits_patch.stop)
@@ -148,6 +148,7 @@ class SequentialPresenterBindingTests(unittest.TestCase):
                 web_presenter_session_id=PRESENTER_SESSION_ID,
                 shell_origin=SHELL_ORIGIN,
                 authority_scope=AUTHORITY_SCOPE,
+                delegation_lifetime_seconds=1800,
             ),
             PRESENTER_SESSION_ID,
         )
@@ -165,6 +166,7 @@ class SequentialPresenterBindingTests(unittest.TestCase):
                 web_presenter_session_id=PRESENTER_SESSION_ID,
                 shell_origin=SHELL_ORIGIN,
                 authority_scope=AUTHORITY_SCOPE,
+                delegation_lifetime_seconds=1800,
             ),
             successor.presenter_session_id,
         )
@@ -220,6 +222,7 @@ class SequentialPresenterBindingTests(unittest.TestCase):
                 web_presenter_session_id=PRESENTER_SESSION_ID,
                 shell_origin="http://localhost:5173",
                 authority_scope=AUTHORITY_SCOPE,
+                delegation_lifetime_seconds=1800,
             )
         )
         self.assertIsNone(
@@ -227,6 +230,7 @@ class SequentialPresenterBindingTests(unittest.TestCase):
                 web_presenter_session_id=PRESENTER_SESSION_ID,
                 shell_origin=SHELL_ORIGIN,
                 authority_scope="app_home:/tmp/other",
+                delegation_lifetime_seconds=1800,
             )
         )
         self.clock.value = datetime(2026, 8, 28, 17, 25, 1, tzinfo=UTC)
@@ -235,6 +239,7 @@ class SequentialPresenterBindingTests(unittest.TestCase):
                 web_presenter_session_id=PRESENTER_SESSION_ID,
                 shell_origin=SHELL_ORIGIN,
                 authority_scope=AUTHORITY_SCOPE,
+                delegation_lifetime_seconds=1800,
             )
         )
 
@@ -699,7 +704,7 @@ class SequentialPresenterBindingTests(unittest.TestCase):
                         conversation_history=history,
                         workspace=workspace,
                     )
-                self.run_limits.return_value = SequentialConversationRunLimits()
+                self.run_limits.return_value = SequentialConversationRunLimits(16, 1800)
                 self.runner._computer_resources = _ChangedComputerResources()
                 with self.assertRaisesRegex(
                     RuntimeError,

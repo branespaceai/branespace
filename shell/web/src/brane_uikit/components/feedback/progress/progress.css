@@ -1,0 +1,5 @@
+/* UIKit-owned. */
+@layer br.controls {
+  .br-progress__track { width: 100%; height: .35rem; border-radius: 9rem; overflow: hidden; background: var(--br-inset); }
+  .br-progress__fill { width: var(--kb-progress-fill-width); height: 100%; background: var(--br-accent); border-radius: inherit; transition: width var(--br-duration-normal) linear; }
+}

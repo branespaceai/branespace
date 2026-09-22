@@ -1,3 +1,8 @@
+import type { NativeStatsOperations } from "../../contracts/statistics/tokenUsage";
+import { BraneMark, Button, DialogWindow } from "@brane-uikit";
+import { SystemMenu } from "./SystemMenu";
+import { AboutDialog } from "./AboutDialog";
+import { applyShellAppearance, savedShellAppearance, saveShellAppearance, resolvedSkin, type ShellAppearance } from "../appearance/appearance";
 import type { MemoryRebuildOperations } from "../../contracts/memory/memoryRebuild";
 import type { FeedbackOperations } from "../../contracts/feedback/feedback";
 import {
@@ -11,6 +16,8 @@ import {
 } from "solid-js";
 
 import type { AgenticHostOperations } from "../../contracts/agents/agentic";
+import { agenticRuntimeOperations } from "../../bridge/agents/agenticClient";
+import type { CapabilityModelOptionsOperations } from "../ui/CapabilityModelSelector";
 import type { BrowserBindingOperations } from "../../bridge/authority/browserBindingClient";
 import type { TrustedCommandOperations } from "../../bridge/authority/trustedShellSession";
 import type { DomainRecordOperations } from "../../contracts/records/domainRecords";
@@ -28,7 +35,8 @@ import type { RemoteToolOperations } from "../../contracts/connections/remoteToo
 import type { FunctionToolProfileOperations } from "../../contracts/functionTools/functionTools";
 import type { FunctionToolGrantOperations } from "../../contracts/functionTools/functionToolGrants";
 import type { OpenFunctionToolProfileDetails } from "../../contracts/functionTools/profileNavigation";
-import type { AgenticRunDefaultsSource } from "../../contracts/agents/agenticRunDefaults";
+import type { RunControlsOperations, RunRequestControlsSource } from "../../contracts/agents/runRequestControls";
+import { RunControlsDialog } from "../runControls/RunControlsDialog";
 import type { SystemModuleOpenRequest } from "../../composition/systemModules";
 import type { DomainRecordAuthorityOperations } from "../../contracts/records/domainRecordAuthorities";
 import type { RelevanceAuthorizationOperations } from "../../contracts/relevance/relevanceAuthorizations";
@@ -50,13 +58,14 @@ import {
   type SystemSectionRequest,
 } from "../system/composition/SystemSurface";
 import { SystemModuleHost } from "../system/composition/SystemModuleHost";
-import { DeclaredModuleHost } from "../system/modules/DeclaredModuleHost";
+import { DeclaredModuleHost, type DeclaredModuleOpenRequest } from "../system/modules/DeclaredModuleHost";
 import type { DefaultConnectionCredentialOperations } from "../../contracts/connections/defaultConnectionCredential";
 import { hasLocalPluginReleaseDifference } from "../system/plugins/pluginReleasePresentation";
 import { OperationalStatus } from "../operational/OperationalStatus";
 import type { OperationalFailureOperations } from "../../bridge/operational/types";
 
 interface SurfaceHostProps {
+  nativeStats?: NativeStatsOperations;
   defaultConnectionCredentials?: DefaultConnectionCredentialOperations;
   pluginSettings: PluginSettingsOperations | undefined;
   memoryRebuilds?: MemoryRebuildOperations;
@@ -81,41 +90,29 @@ interface SurfaceHostProps {
   workspaceCommands?: TrustedCommandOperations | undefined;
   workspaceAuthorityState?: "active" | "locked" | "suspended";
   systemModules?: readonly BundledSystemModuleRegistration[];
-  agenticRunDefaults?: AgenticRunDefaultsSource;
+  runControls?: RunRequestControlsSource;
+  runControlOperations?: RunControlsOperations;
 }
 
-type ShellTheme = "dark" | "light" | "system" | "windows98";
-
-const SHELL_THEME_STORAGE_KEY = "branespace.shell.theme.v1";
 const SHELL_POPUP_MENU_SELECTOR = [
-  ".system-menu",
-  ".workspace-tab-menu",
-  ".workspace-view-menu",
   ".plugin-info-popover",
   ".entity-card-menu",
 ].join(", ");
-const SHELL_THEMES: readonly { id: ShellTheme; label: string }[] = [
-  { id: "light", label: "Light" },
-  { id: "dark", label: "Dark" },
-  { id: "system", label: "System" },
-  { id: "windows98", label: "Windows 98 (Nostalgic)" },
-];
-const SYSTEM_SETTINGS_SECTIONS: readonly {
-  section: Exclude<SystemSection, "overview">;
-  label: string;
-}[] = [
-  { section: "registries", label: "Registries" },
-  { section: "plugins", label: "Plugins Manager" },
-  { section: "connections", label: "Connections" },
-  { section: "browsers", label: "Paired Browsers" },
-  { section: "data-authority", label: "Data Authority" },
-  { section: "permissions", label: "Permissions" },
-  { section: "settings", label: "Provider Settings" },
-  { section: "profiles", label: "Profiles" },
-];
 
 export function ProductSurfaceHost(props: SurfaceHostProps) {
+  const moduleModelOptions = createMemo<CapabilityModelOptionsOperations | undefined>(() => {
+    const view = props.agenticHost?.bindAgenticView({ moduleId: "ai.branespace.shell.system", viewId: "module-settings" });
+    return view ? {
+      listProviders: agenticRuntimeOperations.listProviders,
+      listModelOptions: (providerId, options) => view.listModelOptions(providerId, options),
+      listEmbeddingModelOptions: (providerId, options) => view.listEmbeddingModelOptions(providerId, options),
+    } : undefined;
+  });
   const [systemOpen, setSystemOpen] = createSignal(false);
+  const [systemHeaderActionsMount, setSystemHeaderActionsMount] = createSignal<HTMLElement>();
+  const [systemMenuOpen, setSystemMenuOpen] = createSignal(false);
+  const [aboutOpen, setAboutOpen] = createSignal(false);
+  const [runControlsOpen, setRunControlsOpen] = createSignal(false);
   const [workspaceTabsMount, setWorkspaceTabsMount] =
     createSignal<HTMLElement>();
   const [workspaceRequest, setWorkspaceRequest] =
@@ -130,7 +127,8 @@ export function ProductSurfaceHost(props: SurfaceHostProps) {
     });
   const [systemSectionRequest, setSystemSectionRequest] =
     createSignal<SystemSectionRequest>();
-  const [moduleRequest, setModuleRequest] = createSignal<SystemModuleOpenRequest>();
+  const [declaredModuleRequest, setDeclaredModuleRequest] = createSignal<DeclaredModuleOpenRequest>();
+  const [moduleRequest] = createSignal<SystemModuleOpenRequest>();
   const [moduleNavigationUnavailable, setModuleNavigationUnavailable] = createSignal(false);
   const [onboardingRequest, setOnboardingRequest] = createSignal<number>();
   const [coreConfigurationRevision, setCoreConfigurationRevision] = createSignal(0);
@@ -154,23 +152,19 @@ export function ProductSurfaceHost(props: SurfaceHostProps) {
     const sessionId = workspaceState().activeSessionId;
     return sessionId === undefined ? undefined : { sessionId };
   });
-  const [theme, setTheme] = createSignal<ShellTheme>(savedShellTheme());
+  const [appearance, setAppearance] = createSignal(savedShellAppearance());
   const [systemPrefersDark, setSystemPrefersDark] = createSignal(true);
-  const documentThemeBeforeMount =
-    document.documentElement.getAttribute("data-theme");
   let workspaceRequestId = 0;
   let systemSectionRequestId = 0;
   let onboardingRequestId = 0;
   let shellRoot: HTMLDivElement | undefined;
-  let systemDialog: HTMLDialogElement | undefined;
-  let systemMenu: HTMLDetailsElement | undefined;
   let systemSummary: HTMLElement | undefined;
+  let menuDialogRequested: "about" | "operational" | undefined;
   let profileDetailsOrigin: HTMLElement | undefined;
   let completeProfileDetails: ((outcome: "closed" | "cancelled") => void) | undefined;
   let disposed = false;
   let moduleSettingsOrigin: HTMLElement | undefined;
   let moduleRequestId = 0;
-  let themeMenu: HTMLDetailsElement | undefined;
   let removePopupMenuListeners: () => void = () => {};
   let removeSystemThemeListener: () => void = () => {};
 
@@ -198,47 +192,9 @@ export function ProductSurfaceHost(props: SurfaceHostProps) {
     finishProfileDetails("cancelled");
     removePopupMenuListeners();
     removeSystemThemeListener();
-    if (documentThemeBeforeMount === null) {
-      document.documentElement.removeAttribute("data-theme");
-    } else {
-      document.documentElement.setAttribute(
-        "data-theme",
-        documentThemeBeforeMount,
-      );
-    }
   });
 
-  createEffect(() => {
-    // Global and portaled overlays live outside `.product-shell`; mirroring the
-    // resolved presentation theme at the document boundary keeps the same
-    // semantic token contract without giving overlays their own palette.
-    document.documentElement.dataset.theme = resolvedTheme(
-      theme(),
-      systemPrefersDark(),
-    );
-  });
-
-  createEffect(() => {
-    const dialog = systemDialog;
-    if (dialog === undefined) return;
-    if (systemOpen()) {
-      if (!dialog.open) {
-        if (typeof dialog.showModal === "function") {
-          dialog.showModal();
-        } else {
-          dialog.setAttribute("open", "");
-        }
-      }
-      return;
-    }
-    if (dialog.open) {
-      if (typeof dialog.close === "function") {
-        dialog.close();
-      } else {
-        dialog.removeAttribute("open");
-      }
-    }
-  });
+  createEffect(() => applyShellAppearance(appearance(), systemPrefersDark()));
 
   function requestWorkspaceCommand(command: WorkspaceCommand): void {
     workspaceRequestId += 1;
@@ -288,17 +244,19 @@ export function ProductSurfaceHost(props: SurfaceHostProps) {
     complete?.(outcome);
   }
 
-  function openAgenticSettings(): void {
+  function openDeclaredModuleSettings(pluginId: string): void {
+    closeSystemSettings(false);
+    closeSystemMenu();
+    setModuleNavigationUnavailable(false);
+    setDeclaredModuleRequest({ id: ++moduleRequestId, pluginId });
+  }
+
+  function openRunControls(): void {
     moduleSettingsOrigin = systemOpen()
       ? profileDetailsOrigin ?? systemSummary
       : document.activeElement instanceof HTMLElement ? document.activeElement : undefined;
     closeSystemSettings(false);
-    setModuleNavigationUnavailable(false);
-    setModuleRequest({
-      id: ++moduleRequestId,
-      moduleId: "ai.branespace.shell.agentic-settings",
-      contributionId: "settings",
-    });
+    setRunControlsOpen(true);
   }
 
   function openOnboardingWizard(): void {
@@ -323,57 +281,60 @@ export function ProductSurfaceHost(props: SurfaceHostProps) {
     }, 0);
   }
 
-  function selectTheme(next: ShellTheme): void {
-    setTheme(next);
-    try {
-      window.localStorage.setItem(SHELL_THEME_STORAGE_KEY, next);
-    } catch {
-      // Theme persistence is a disposable browser preference.
+  function selectAppearance(next: ShellAppearance): void {
+    setAppearance(next);
+    saveShellAppearance(next);
+  }
+
+  function closeSystemMenu(): void { setSystemMenuOpen(false); }
+
+  function changeSystemMenuOpen(open: boolean): void {
+    if (open) {
+      for (const menu of shellRoot?.querySelectorAll<HTMLDetailsElement>(SHELL_POPUP_MENU_SELECTOR) ?? []) {
+        closePopupMenu(menu);
+      }
     }
-    closeSystemMenu();
-  }
-
-  function closeSystemMenu(): void {
-    if (systemMenu !== undefined) closePopupMenu(systemMenu);
-    else themeMenu?.removeAttribute("open");
-  }
-
-  function closeSystemMenuAndRestoreFocus(): void {
-    closeSystemMenu();
-    window.setTimeout(() => systemSummary?.focus(), 0);
+    setSystemMenuOpen(open);
   }
 
   return (
     <div
       class="product-shell"
       data-shell-surface-host=""
-      data-theme={resolvedTheme(theme(), systemPrefersDark())}
-      data-theme-preference={theme()}
+      data-skin={resolvedSkin(appearance().skin, systemPrefersDark())}
+      data-theme-preference={appearance().skin}
       ref={(element) => {
         shellRoot = element;
       }}
     >
+      <OperationalStatus
+        operations={props.operationalFailures}
+        onOpenPlugin={(pluginId, target) => {
+          if (target !== "plugin") {
+            openDeclaredModuleSettings(pluginId);
+            return;
+          }
+          openSystemSection("plugins");
+          setSystemSectionRequest({ id: ++systemSectionRequestId, section: "plugins", pluginId });
+        }}
+      >
+      {(operationalStatus) => <>
       {props.recoveryRegion}
       <Show when={moduleNavigationUnavailable()}>
         <div class="status-message" role="alert">
-          Agentic Engine settings are unavailable. Check the module's status in System → Settings → Modules.
-          <button
+          Module settings are unavailable. Check the module's status in System → Modules.
+          <Button variant="secondary"
             type="button"
             class="system-action"
             onClick={() => setModuleNavigationUnavailable(false)}
           >
             Dismiss
-          </button>
+          </Button>
         </div>
       </Show>
-      <header class="product-toolbar">
+      <header class="product-toolbar br-frosted">
         <div class="product-brand" aria-label="Branespace">
-          <img
-            class="product-brand__mark"
-            src="/brane-manifold-logo.png"
-            alt=""
-            aria-hidden="true"
-          />
+          <BraneMark class="product-brand__mark" />
           <span class="product-brand__copy">
             <strong>branespace</strong>
             <small>modular intelligence</small>
@@ -390,234 +351,80 @@ export function ProductSurfaceHost(props: SurfaceHostProps) {
         />
 
         <div class="product-toolbar__actions">
-          <OperationalStatus
-            operations={props.operationalFailures}
-            onOpenPlugin={(pluginId, target) => {
-              openSystemSection(target === "plugin" ? "plugins" : "settings");
-              setSystemSectionRequest({
-                id: ++systemSectionRequestId,
-                section: target === "plugin" ? "plugins" : "settings",
-                pluginId,
-              });
-            }}
-          />
-          <details
-            class="system-menu"
-            ref={(element) => {
-              systemMenu = element;
-            }}
-            onToggle={(event) => {
-              if (!event.currentTarget.open) {
-                for (const submenu of event.currentTarget.querySelectorAll(
-                  ".system-menu__submenu[open]",
-                )) {
-                  submenu.removeAttribute("open");
-                }
-              }
-            }}
-          >
-            <summary
-              class="product-toolbar__action system-menu__summary"
-              classList={{
-                "product-toolbar__action--active": systemOpen(),
+          <DeclaredModuleHost
+            moduleRequest={declaredModuleRequest()}
+            onModuleRequestUnavailable={() => setModuleNavigationUnavailable(true)}
+            inventory={moduleInventoryState().inventory}
+            inventoryError={moduleInventoryState().error}
+            inventoryLoading={moduleInventoryState().loading}
+            safeMode={workspaceState().safeMode}
+            settings={props.pluginSettings}
+            modelOptions={moduleModelOptions()}
+            credentials={props.defaultConnectionCredentials}
+            pluginViews={props.pluginViews}
+            domainRecords={props.domainRecords}
+            onOpenConnections={() => openSystemSection("connections")}
+            onRequestCloseMenu={closeSystemMenu}
+            onRequestRestoreFocus={() => systemSummary?.focus()}
+            renderMenu={(declaredItems, declaredEmpty) => <SystemModuleHost
+              moduleRequest={moduleRequest()}
+              onModuleRequestUnavailable={() => {
+                moduleSettingsOrigin = undefined;
+                setModuleNavigationUnavailable(true);
               }}
-              aria-label="Open System menu"
-              ref={(element) => {
-                systemSummary = element;
+              registrations={props.systemModules ?? []}
+              inventory={moduleInventoryState().inventory}
+              inventoryError={moduleInventoryState().error}
+              inventoryLoading={moduleInventoryState().loading}
+              safeMode={workspaceState().safeMode}
+              onRequestCloseMenu={closeSystemMenu}
+              onRequestRestoreFocus={() => {
+                const origin = moduleSettingsOrigin;
+                moduleSettingsOrigin = undefined;
+                (origin?.isConnected ? origin : systemSummary)?.focus();
               }}
-            >
-              <span>System</span>
-              <Show when={localReleaseDifferenceCount() > 0}>
-                <span
-                  class="system-menu__release-count"
-                  role="status"
-                  aria-label={`${localReleaseDifferenceCount()} local plugin release ${localReleaseDifferenceCount() === 1 ? "difference" : "differences"} ready for review`}
-                >
-                  {localReleaseDifferenceCount()}
-                </span>
-              </Show>
-              <span class="system-menu__chevron" aria-hidden="true">⌄</span>
-            </summary>
-            <div
-              class="system-menu__popover"
-              role="group"
-              aria-label="System options"
-            >
-              <p class="system-menu__label">Workspace</p>
-              <button
-                type="button"
-                aria-haspopup="dialog"
-                aria-expanded={workspaceState().archiveDialogOpen}
-                aria-controls="workspace-archive-dialog"
-                disabled={workspaceState().busy}
-                onClick={() => requestWorkspaceCommand("open-archive")}
-              >
-                Archived conversations ({workspaceState().archivedSessionCount})
-              </button>
-              <button
-                type="button"
-                disabled={workspaceState().busy || workspaceState().safeMode}
-                onClick={() => requestWorkspaceCommand("toggle-spatial")}
-              >
-                {workspaceState().spatialEnabled
-                  ? "Disable spatial"
-                  : "Enable spatial"}
-              </button>
-              <button
-                type="button"
-                disabled={workspaceState().busy}
-                onClick={() => requestWorkspaceCommand("toggle-safe-mode")}
-              >
-                {workspaceState().safeMode ? "Leave safe mode" : "Enter safe mode"}
-              </button>
-
-              <div class="system-menu__divider" role="separator" />
-              <button
-                type="button"
-                onClick={openOnboardingWizard}
-              >
-                Onboarding Wizard
-              </button>
-              <Show when={localReleaseDifferenceCount() > 0}>
-                <button
-                  class="system-menu__release-review"
-                  type="button"
-                  onClick={() => openSystemSection("plugins")}
-                >
-                  Review local release differences ({localReleaseDifferenceCount()})
-                </button>
-              </Show>
-
-              <details class="system-menu__submenu system-menu__settings">
-                <summary>
-                  <span>Settings</span>
-                </summary>
-                <div
-                  class="system-menu__submenu-options"
-                  role="group"
-                  aria-label="Settings sections"
-                >
-                  {SYSTEM_SETTINGS_SECTIONS.map((option) => (
-                    <button
-                      type="button"
-                      onClick={() => openSystemSection(option.section)}
-                    >
-                      {option.label}
-                    </button>
-                  ))}
-                  <SystemModuleHost
-                    declaredModules={<DeclaredModuleHost
-                      inventory={moduleInventoryState().inventory}
-                      inventoryError={moduleInventoryState().error}
-                      inventoryLoading={moduleInventoryState().loading}
-                      safeMode={workspaceState().safeMode}
-                      settings={props.pluginSettings}
-                      credentials={props.defaultConnectionCredentials}
-                      pluginViews={props.pluginViews}
-                      domainRecords={props.domainRecords}
-                      onOpenConnections={() => openSystemSection("connections")}
-                      onRequestCloseMenu={closeSystemMenu}
-                      onRequestRestoreFocus={() => systemSummary?.focus()}
-                    />}
-                    moduleRequest={moduleRequest()}
-                    onModuleRequestUnavailable={() => {
-                      moduleSettingsOrigin = undefined;
-                      setModuleNavigationUnavailable(true);
-                    }}
-                    registrations={props.systemModules ?? []}
-                    inventory={moduleInventoryState().inventory}
-                    inventoryError={moduleInventoryState().error}
-                    inventoryLoading={moduleInventoryState().loading}
-                    safeMode={workspaceState().safeMode}
-                    onRequestCloseMenu={closeSystemMenu}
-                    onRequestRestoreFocus={() => {
-                      const origin = moduleSettingsOrigin;
-                      moduleSettingsOrigin = undefined;
-                      (origin?.isConnected ? origin : systemSummary)?.focus();
-                    }}
-                  />
-                  <div class="system-menu__divider" role="separator" />
-                  <button
-                    type="button"
-                    onClick={() => openSystemSection("overview")}
-                  >
-                    All settings
-                  </button>
-                </div>
-              </details>
-
-              <details
-                class="system-menu__submenu"
-                ref={(element) => {
-                  themeMenu = element;
+              renderMenu={(bundledItems, bundledEmpty) => <SystemMenu
+                open={systemMenuOpen()} onOpenChange={changeSystemMenuOpen}
+                triggerRef={element => { systemSummary = element; }}
+                settingsOpen={systemOpen()} workspace={workspaceState()}
+                releaseDifferenceCount={localReleaseDifferenceCount()}
+                operationalStatus={operationalStatus}
+                appearance={appearance()} onAppearanceChange={selectAppearance}
+                onWorkspaceCommand={requestWorkspaceCommand} onOpenSection={openSystemSection}
+                onOpenOnboarding={openOnboardingWizard}
+                onOpenAbout={() => {
+                  menuDialogRequested = "about";
+                  closeSystemMenu();
                 }}
-              >
-                <summary>
-                  <span>Themes</span>
-                  <span class="system-menu__current-theme">
-                    {themeLabel(theme())}
-                  </span>
-                </summary>
-                <div
-                  class="system-menu__theme-options"
-                  role="group"
-                  aria-label="Theme choices"
-                >
-                  {SHELL_THEMES.map((option) => (
-                    <button
-                      type="button"
-                      aria-pressed={theme() === option.id}
-                      onClick={() => selectTheme(option.id)}
-                    >
-                      <span>{option.label}</span>
-                      <span aria-hidden="true">
-                        {theme() === option.id ? "✓" : ""}
-                      </span>
-                    </button>
-                  ))}
-                </div>
-              </details>
-
-
-
-              <details class="system-menu__submenu system-menu__about">
-                <summary>
-                  <span>About</span>
-                </summary>
-                <div
-                  class="system-menu__submenu-options"
-                  role="group"
-                  aria-label="About Branespace"
-                >
-                  <p class="system-menu__about-copy">
-                    Branespace is a local-first, plugin-native personal AI
-                    operating space for agentic, multimodal human-machine
-                    collaboration.
-                  </p>
-                  <a
-                    class="system-menu__link"
-                    href="https://github.com/branespaceai/branespace"
-                    rel="noopener noreferrer"
-                    target="_blank"
-                    onClick={closeSystemMenuAndRestoreFocus}
-                  >
-                    Source code
-                  </a>
-                  <a
-                    class="system-menu__link"
-                    href="https://github.com/branespaceai/branespace/blob/main/LICENSE"
-                    rel="noopener noreferrer"
-                    target="_blank"
-                    onClick={closeSystemMenuAndRestoreFocus}
-                  >
-                    License (AGPL-3.0-only)
-                  </a>
-                </div>
-              </details>
-            </div>
-          </details>
+                onOpenOperationalStatus={() => {
+                  menuDialogRequested = "operational";
+                  closeSystemMenu();
+                }}
+                onCloseAutoFocus={() => {
+                  const requested = menuDialogRequested;
+                  if (requested === undefined) return;
+                  menuDialogRequested = undefined;
+                  // Let Kobalte restore the trigger before the dialog takes focus.
+                  queueMicrotask(() => {
+                    if (disposed) return;
+                    if (requested === "about") setAboutOpen(true);
+                    else operationalStatus.open();
+                  });
+                }}
+                modules={() => <>{bundledItems()}{declaredItems()}
+                  <Show when={bundledEmpty() && declaredEmpty()}>
+                    <p class="system-menu__module-status">No installed module managers.</p>
+                  </Show>
+                </>}
+              />}
+            />}
+          />
         </div>
       </header>
+
+      <Show when={aboutOpen()}>
+        <AboutDialog onClose={() => setAboutOpen(false)} />
+      </Show>
 
       <div class="product-stage">
         <section
@@ -643,8 +450,8 @@ export function ProductSurfaceHost(props: SurfaceHostProps) {
               openSystemSection("permissions")
             }
             onOpenFunctionToolProfileDetails={openFunctionToolProfileDetails}
-            onOpenAgenticSettings={openAgenticSettings}
-            agenticRunDefaults={props.agenticRunDefaults}
+            onOpenRunControls={openRunControls}
+            runControls={props.runControls}
             onUtilityStateChange={setWorkspaceState}
             showViewMenu={false}
             spatialEnabledByDefault
@@ -667,38 +474,46 @@ export function ProductSurfaceHost(props: SurfaceHostProps) {
         />
       </div>
 
-      <dialog
-        class="system-modal"
-        aria-labelledby="system-surface-title"
-        aria-modal="true"
-        ref={(element) => {
-          systemDialog = element;
-        }}
-        onCancel={(event) => {
-          event.preventDefault();
-          closeSystemSettings();
-        }}
-        onClose={(event) => {
-          if (!event.currentTarget.open && systemOpen()) closeSystemSettings();
-        }}
-        onClick={(event) => {
-          if (event.target === event.currentTarget) closeSystemSettings();
-        }}
-        onKeyDown={(event) => {
-          if (event.key !== "Escape") return;
-          event.preventDefault();
-          closeSystemSettings();
-        }}
-      >
-        <SystemSurface
+      <Show when={runControlsOpen()}>
+        <RunControlsDialog operations={props.runControlOperations}
+          onClose={() => { setRunControlsOpen(false); moduleSettingsOrigin?.focus(); }}
+          onOpenCapabilityContracts={() => {
+            setRunControlsOpen(false);
+            openSystemSection("profiles");
+            setSystemSectionRequest({ id: ++systemSectionRequestId, section: "profiles", profileCategory: "contracts" });
+          }} />
+      </Show>
+      <DialogWindow class="system-modal" open={systemOpen()} title="Branespace Settings"
+        closeLabel="Close system settings" size="wide" fill keepContentMounted
+        onClose={closeSystemSettings} restoreFocus={false}
+        headerActions={<div ref={(element) => {
+          setSystemHeaderActionsMount(element);
+          onCleanup(() => setSystemHeaderActionsMount(undefined));
+        }} />}>
+        <SystemSurface embedded
+          visible={systemOpen()}
+          headerActionsMount={systemHeaderActionsMount()}
           agenticHost={props.agenticHost}
-          agenticRunDefaults={props.agenticRunDefaults}
-          onOpenAgenticSettings={openAgenticSettings}
+          runControls={props.runControls}
+          runControlOperations={props.runControlOperations}
+          onOpenRunControls={openRunControls}
+          onOpenModuleSettings={openDeclaredModuleSettings}
+          operationalIssueCount={operationalStatus.issueCount}
+          operationalStatusUnavailable={operationalStatus.unavailable}
+          onOpenOperationalStatus={() => {
+            closeSystemSettings(false);
+            queueMicrotask(() => {
+              if (disposed) return;
+              systemSummary?.focus();
+              operationalStatus.open();
+            });
+          }}
           compositionPresets={props.onboarding}
           coreConfigurationRevision={coreConfigurationRevision()}
           onClose={closeSystemSettings}
           pluginLifecycle={props.pluginLifecycle}
           reconcileManagedRuntime={props.reconcileManagedRuntime}
+          nativeStats={props.nativeStats}
           pluginSettings={props.pluginSettings}
           memoryRebuilds={props.memoryRebuilds}
           pluginRegistries={props.pluginRegistries}
@@ -717,7 +532,9 @@ export function ProductSurfaceHost(props: SurfaceHostProps) {
             setRelevanceAuthorizationRevision((revision) => revision + 1)
           }
         />
-      </dialog>
+      </DialogWindow>
+      </>}
+      </OperationalStatus>
     </div>
   );
 }
@@ -726,7 +543,7 @@ function installPopupMenuBehavior(root: HTMLElement): () => void {
   let latestMenu: HTMLDetailsElement | undefined;
   const closeOthers = (active?: HTMLDetailsElement): void => {
     for (const menu of root.querySelectorAll<HTMLDetailsElement>(
-      `${SHELL_POPUP_MENU_SELECTOR}[open]`,
+      `:is(${SHELL_POPUP_MENU_SELECTOR})[open]`,
     )) {
       if (menu !== active) closePopupMenu(menu);
     }
@@ -744,7 +561,7 @@ function installPopupMenuBehavior(root: HTMLElement): () => void {
     if (event.key !== "Escape") return;
     const openMenus = Array.from(
       root.querySelectorAll<HTMLDetailsElement>(
-        `${SHELL_POPUP_MENU_SELECTOR}[open]`,
+        `:is(${SHELL_POPUP_MENU_SELECTOR})[open]`,
       ),
     );
     if (openMenus.length === 0) return;
@@ -821,27 +638,4 @@ function popupMenuSummary(
 ): HTMLElement | undefined {
   const summary = menu?.querySelector(":scope > summary");
   return summary instanceof HTMLElement ? summary : undefined;
-}
-
-function savedShellTheme(): ShellTheme {
-  try {
-    const saved = window.localStorage.getItem(SHELL_THEME_STORAGE_KEY);
-    if (SHELL_THEMES.some((option) => option.id === saved)) {
-      return saved as ShellTheme;
-    }
-  } catch {
-    // Browser storage can be unavailable in hardened or ephemeral contexts.
-  }
-  return "dark";
-}
-
-function themeLabel(theme: ShellTheme): string {
-  return SHELL_THEMES.find((option) => option.id === theme)?.label ?? "Dark";
-}
-
-function resolvedTheme(
-  theme: ShellTheme,
-  systemPrefersDark: boolean,
-): Exclude<ShellTheme, "system"> {
-  return theme === "system" ? (systemPrefersDark ? "dark" : "light") : theme;
 }

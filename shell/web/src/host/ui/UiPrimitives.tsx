@@ -1,3 +1,4 @@
+import { Button, type ButtonProps } from "@brane-uikit";
 import {
   Show,
   createEffect,
@@ -14,6 +15,19 @@ import { bindUiTooltips, setUiTooltip } from "./tooltipOverlay";
 
 export type UiAlertSeverity = "error" | "info" | "success" | "warning";
 export type UiLoadingIndicatorVariant = "circular" | "linear";
+
+/** Compact facts, shared by setup review and settings; rows use native table semantics. */
+export function UiKeyValueTable(props: {
+  readonly label: string;
+  readonly class?: string;
+  readonly compact?: boolean;
+  readonly children: JSX.Element;
+}) {
+  return <table class={`ui-key-value-table ${props.class ?? ""}`}
+    data-compact={props.compact ? "" : undefined} aria-label={props.label}>
+    <tbody>{props.children}</tbody>
+  </table>;
+}
 
 export function UiCloseIcon() {
   return (
@@ -46,7 +60,8 @@ export function UiAlert(props: UiAlertProps) {
   const severity = () => props.severity ?? "info";
   return (
     <div
-      class={`ui-alert ui-alert--${severity()}${props.class ? ` ${props.class}` : ""}`}
+      data-tone={severity()}
+      class={`br-notice ui-alert ui-alert--${severity()}${props.class ? ` ${props.class}` : ""}`}
       role={props.role ?? (severity() === "error" ? "alert" : undefined)}
     >
       <span class="ui-alert__icon" aria-hidden="true">
@@ -62,7 +77,7 @@ export function UiAlert(props: UiAlertProps) {
         </Show>
       </div>
       <Show when={props.onDismiss !== undefined}>
-        <button
+        <Button variant="quiet"
           class="ui-alert__dismiss"
           type="button"
           aria-label="Dismiss notification"
@@ -71,7 +86,7 @@ export function UiAlert(props: UiAlertProps) {
           <svg viewBox="0 0 20 20" aria-hidden="true">
             <path d="m5 5 10 10M15 5 5 15" />
           </svg>
-        </button>
+        </Button>
       </Show>
     </div>
   );
@@ -102,10 +117,10 @@ export function UiLoadingIndicator(props: UiLoadingIndicatorProps) {
 
 // The caller still owns errors, recovery and permission checks. This button
 // only follows the clicked action's promise, including its final status read.
-export function UiAsyncButton(props: Omit<JSX.ButtonHTMLAttributes<HTMLButtonElement>, "onClick"> & {
+export function UiAsyncButton(props: Omit<ButtonProps, "onClick"> & {
   readonly onClick: () => Promise<unknown> | void;
 }) {
-  const [local, rest] = splitProps(props, ["onClick", "disabled", "class", "children"]);
+  const [local, rest] = splitProps(props, ["onClick", "disabled", "class", "children", "variant"]);
   const [pending, setPending] = createSignal(false);
   let disposed = false;
   onCleanup(() => { disposed = true; });
@@ -120,17 +135,18 @@ export function UiAsyncButton(props: Omit<JSX.ButtonHTMLAttributes<HTMLButtonEle
     }
   }
 
-  return <button type="button" {...rest} class={`ui-async-button ${local.class ?? ""}`}
+  return <Button variant={local.variant ?? "secondary"} type="button" {...rest} class={`ui-async-button ${local.class ?? ""}`}
     disabled={local.disabled || pending()} aria-busy={pending()} onClick={activate}>
     {local.children}
     <span class="ui-async-button__spinner" aria-hidden="true" hidden={!pending()} />
-  </button>;
+  </Button>;
 }
 
 interface UiTooltipProps {
   readonly label: string;
   readonly children: (descriptionId: string) => JSX.Element;
   readonly enterDelayMs?: number;
+  readonly material?: "glass";
 }
 
 interface UiPopoverMenuProps {
@@ -170,6 +186,7 @@ export function UiTooltip(props: UiTooltipProps) {
     const binding = bindUiTooltips(currentAnchor, {
       enterDelayMs: () => props.enterDelayMs ?? 320,
       tooltipId: descriptionId,
+      material: props.material,
     });
     onCleanup(() => binding.dispose());
   });
@@ -209,7 +226,6 @@ function tooltipDescriptionTarget(
 export function UiPopoverMenu(props: UiPopoverMenuProps) {
   const menuId = `ui-popover-menu-${createUniqueId()}`;
   const [open, setOpen] = createSignal(false);
-  const [theme, setTheme] = createSignal("dark");
   const [overlayMount, setOverlayMount] = createSignal<HTMLElement>(document.body);
   const [position, setPosition] = createSignal<PopoverPosition>({
     left: -10_000,
@@ -229,7 +245,7 @@ export function UiPopoverMenu(props: UiPopoverMenuProps) {
     if (!open() || anchor === undefined || panel === undefined) return;
     const anchorRect = anchor.getBoundingClientRect();
     const panelRect = panel.getBoundingClientRect();
-    const dialog = anchor.closest("dialog") as HTMLDialogElement | null;
+    const dialog = anchor.closest('[role="dialog"], [role="alertdialog"]') as HTMLElement | null;
     const dialogRect = dialog?.getBoundingClientRect();
     const hasDialogBounds =
       dialogRect !== undefined && dialogRect.width > 0 && dialogRect.height > 0;
@@ -310,10 +326,8 @@ export function UiPopoverMenu(props: UiPopoverMenuProps) {
 
   const reveal = () => {
     if (anchor === undefined) return;
-    const productShell = anchor.closest<HTMLElement>(".product-shell");
-    setTheme(productShell?.dataset.theme ?? "dark");
     setOverlayMount(
-      (anchor.closest("dialog") as HTMLDialogElement | null) ?? document.body,
+      (anchor.closest('[role="dialog"], [role="alertdialog"]') as HTMLElement | null) ?? document.body,
     );
     setOpen(true);
     document.dispatchEvent(
@@ -334,7 +348,7 @@ export function UiPopoverMenu(props: UiPopoverMenuProps) {
 
   createEffect(() => {
     if (!open()) return;
-    const dialog = anchor?.closest("dialog") as HTMLDialogElement | null;
+    const dialog = anchor?.closest('[role="dialog"], [role="alertdialog"]') as HTMLElement | null;
     const dismissOnOutsidePointer = (event: PointerEvent) => {
       const target = event.target;
       if (!(target instanceof Node)) return;
@@ -375,7 +389,7 @@ export function UiPopoverMenu(props: UiPopoverMenuProps) {
     <span class={`ui-popover-menu${props.class ? ` ${props.class}` : ""}`}>
       <UiTooltip label={props.tooltip ?? props.label}>
         {(descriptionId) => (
-          <button
+          <Button variant="quiet"
             class="entity-card-menu__trigger"
             type="button"
             aria-label={props.label}
@@ -388,23 +402,18 @@ export function UiPopoverMenu(props: UiPopoverMenuProps) {
             }}
             onClick={() => (open() ? dismiss() : reveal())}
           >
-            <span class="entity-card-menu__dots" aria-hidden="true">
-              <i />
-              <i />
-              <i />
-            </span>
-          </button>
+            <span class="entity-card-menu__dots" aria-hidden="true">⋮</span>
+          </Button>
         )}
       </UiTooltip>
       <Show when={open()}>
         <Portal mount={overlayMount()}>
           <div
             id={menuId}
-            class={`ui-popover-menu__panel entity-card-menu__panel${
+            class={`br-popup ui-popover-menu__panel entity-card-menu__panel${
               props.panelClass ? ` ${props.panelClass}` : ""
             }`}
             data-placement={position().placement}
-            data-theme={theme()}
             role="menu"
             aria-label={props.label}
             ref={(element) => {

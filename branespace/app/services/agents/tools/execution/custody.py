@@ -9,6 +9,10 @@ from typing import Any
 from uuid import uuid4
 
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
+from branespace.kernel.domain.governance.agent_run_policy import (
+    HISTORICAL_MAXIMUM_MODEL_ROUNDS,
+    AgentRunPolicy,
+)
 from branespace.kernel.domain.tools.agent.authority.scopes import (
     CONTEXTUAL_FUNCTION_TOOLS_PROFILE,
     CONTEXTUAL_MODEL_TOOLS_SCOPE_ID,
@@ -44,7 +48,6 @@ from branespace.kernel.domain.tools.agent.values.json_values import (
     tool_value_digest,
 )
 from branespace.kernel.domain.tools.agent.values.primitives import (
-    MAX_MODEL_ROUNDS,
     MAX_PROPOSALS,
     AgentToolContractValidationError,
     require_correlation_id,
@@ -146,7 +149,9 @@ class RunToolCustody:
         model_scope: ModelToolsAuthorityScope,
         tool_scopes: tuple[ToolUseAuthorityScope, ...],
         expires_at: str,
+        maximum_model_rounds: int = HISTORICAL_MAXIMUM_MODEL_ROUNDS,
     ) -> None:
+        self._maximum_model_rounds = AgentRunPolicy(maximum_model_rounds).maximum_model_rounds
         if (
             type(bindings) is not SavedToolBindingSet
             or type(model_scope) is not ModelToolsAuthorityScope
@@ -599,7 +604,7 @@ class RunToolCustody:
             or model_scope.payload != self._model_scope.payload
         ):
             raise ToolCustodyError("tool_model_scope_substituted")
-        if type(model_call_ordinal) is int and model_call_ordinal > MAX_MODEL_ROUNDS:
+        if type(model_call_ordinal) is int and model_call_ordinal > self._maximum_model_rounds:
             self.close()
             raise ToolCustodyError("tool_disclosure_budget_exhausted")
         if (

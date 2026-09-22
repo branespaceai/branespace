@@ -8,6 +8,7 @@ and transfer the prepared custody before creating a worker or dispatching effect
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
+from contextlib import closing
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from threading import get_ident
@@ -43,6 +44,8 @@ from branespace.app.services.agents.tools.authority.execution_facts import (
 from branespace.app.services.agents.tools.preparation.profile import (
     PreparedFunctionToolProfile,
 )
+from branespace.data_layer.sqlite.database.manager import connect_readonly_database, database_path
+from branespace.data_layer.sqlite.governance.agent_run_policy import read_agent_run_policy
 from branespace.kernel.domain.agents.runs.agent_run_contracts import (
     AgentRunInitiator,
     AgentRunRequest,
@@ -70,6 +73,13 @@ from branespace.kernel.domain.agents.sequential.contracts.sequential_worker_cont
     AgentRunSequentialComputerPlan,
 )
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
+from branespace.kernel.domain.governance.agent_run_policy import (
+    AgentRunPolicySnapshot,
+    agent_run_policy_snapshot_from_value,
+)
+from branespace.kernel.domain.governance.computer_delegation_policy import (
+    computer_delegation_deadline,
+)
 from branespace.kernel.domain.tools.agent.authority.initial_consent import (
     FUNCTION_TOOL_WARNING_ID,
     function_tool_initial_schemas,
@@ -107,10 +117,17 @@ class PreparedFunctionToolInitialConsent:
     construction: PreparedFunctionToolConstruction | None = field(default=None, repr=False)
     execution_facts: FunctionToolExecutionFacts | None = field(default=None, repr=False)
 
+    @property
+    def model_policy(self) -> AgentRunPolicySnapshot:
+        return agent_run_policy_snapshot_from_value(
+            self.prepare_result.plan.payload["agent_run_policy"]
+        )
+
     def require_current(self, *, now: datetime | None = None) -> None:
         try:
             issued = _instant(now)
             plan = self.prepare_result.plan.payload
+            agent_run_policy_snapshot_from_value(plan["agent_run_policy"])
             if self.construction is not None:
                 self.construction.require_current()
                 if self.construction.display != plan.get("response_construction"):
@@ -216,6 +233,8 @@ def _prepare_initial_consent(
         if (presenter is not None) != require_web_presenter:
             raise ValueError
         issued = _instant(now)
+        with closing(connect_readonly_database(database_path(profile.home))) as connection:
+            model_policy = read_agent_run_policy(connection)
         binding = profile.bind(computer=computer, memory=memory)
         value, policy = binding.payload, computer.policy.payload
         artifact_inputs = _contextual_artifact_inputs(artifact_inputs)
@@ -350,6 +369,7 @@ def _prepare_initial_consent(
                 ),
                 "request_schema_id": function_tool_request_schema_id(value["execution_profile"]),
                 "function_tool_warning_id": FUNCTION_TOOL_WARNING_ID,
+                "agent_run_policy": model_policy.value(),
                 **(
                     {"response_construction": construction.display}
                     if construction is not None
@@ -359,7 +379,9 @@ def _prepare_initial_consent(
                     {
                         "function_tool_delegations": delegations,
                         "function_tool_delegation_deadline": _timestamp(
-                            issued + timedelta(seconds=policy["delegation_lifetime_seconds"])
+                            computer_delegation_deadline(
+                                issued, policy["delegation_lifetime_seconds"]
+                            )
                         ),
                     }
                     if delegations
@@ -432,7 +454,7 @@ def _computer_plan(prepare_result: SequentialRunPrepareResult) -> AgentRunSequen
             "approved_predicates": plan["computer_predicates"],
             "allowance_total": plan["computer_allowance"],
             "delegation_expires_at": _timestamp(
-                issued + timedelta(seconds=plan["delegation_lifetime_seconds"])
+                computer_delegation_deadline(issued, plan["delegation_lifetime_seconds"])
             ),
             "principal_class": plan["principal_class"],
             "computer_output_flow_id": plan["computer_output_flow_id"],

@@ -7,8 +7,10 @@ import threading
 import unittest
 from collections.abc import Callable
 from dataclasses import replace
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from unittest.mock import Mock
+from uuid import uuid4
 
 from branespace.app.services.governance.local_access.web_shell_presenter import (
     InMemoryWebShellPresenterRegistry,
@@ -305,6 +307,62 @@ class WebShellPresenterRegistryIntegrationTests(unittest.TestCase):
                 durable_commit=lambda: "second binding",
             )
 
+    def test_page_issuance_reclaims_expired_credentials_without_rechecking_every_live_binding(
+        self,
+    ) -> None:
+        clock = UtcClock(datetime(2026, 8, 2, 10, 0, 0, tzinfo=UTC))
+        validator = Mock(return_value=True)
+        registry = InMemoryWebShellPresenterRegistry(
+            host_generation_id=HOST_GENERATION_ID,
+            shell_origin=SHELL_ORIGIN,
+            actor_id=ACTOR_ID,
+            authority_scope=AUTHORITY_SCOPE,
+            create_initial_handoff=False,
+            utc_now=clock,
+            binding_authority_validator=validator,
+        )
+        self.addCleanup(registry.close)
+        for _ in range(64):
+            registry.issue_binding_session(
+                binding_id=BROWSER_BINDING_ID,
+                page_instance_id=str(uuid4()),
+            )
+        self.assertEqual(validator.call_count, 64)
+        expired_records = list(registry._sessions.values())
+        clock.value += timedelta(hours=7, minutes=59)
+        survivor = registry.issue_binding_session(
+            binding_id=BROWSER_BINDING_ID,
+            page_instance_id=str(uuid4()),
+        )
+        clock.value += timedelta(minutes=1)
+        newest = registry.issue_binding_session(
+            binding_id=BROWSER_BINDING_ID,
+            page_instance_id=str(uuid4()),
+        )
+        self.assertEqual(validator.call_count, 66)
+        self.assertEqual(
+            set(registry._sessions),
+            {survivor.presenter_session_id, newest.presenter_session_id},
+        )
+        self.assertTrue(all(not record.key for record in expired_records))
+
+        # Expiry sweeping does not replace live, exact binding validation.
+        validator.return_value = False
+        self.assertIsNone(registry.resolve_session(
+            presenter_session_id=survivor.presenter_session_id,
+            shell_origin=SHELL_ORIGIN,
+            actor_id=ACTOR_ID,
+            authority_scope=AUTHORITY_SCOPE,
+            host_generation_id=HOST_GENERATION_ID,
+        ))
+        validator.return_value = True
+        registry.close()
+        with self.assertRaises(WebShellPresenterUnavailableError):
+            registry.issue_binding_session(
+                binding_id=BROWSER_BINDING_ID,
+                page_instance_id=str(uuid4()),
+            )
+
     def test_binding_presenter_provenance_is_universally_gated_and_page_scoped(self) -> None:
         active = {BROWSER_BINDING_ID}
         identifiers = iter(
@@ -338,12 +396,10 @@ class WebShellPresenterRegistryIntegrationTests(unittest.TestCase):
             first = registry.issue_binding_session(
                 binding_id=BROWSER_BINDING_ID,
                 page_instance_id=PAGE_INSTANCE_ID,
-                maximum_active_presenters=1,
             )
             replacement = registry.issue_binding_session(
                 binding_id=BROWSER_BINDING_ID,
                 page_instance_id=PAGE_INSTANCE_ID,
-                maximum_active_presenters=1,
             )
             clock.value = datetime(2026, 8, 2, 10, 0, 3, tzinfo=UTC)
             launch_target = replace(

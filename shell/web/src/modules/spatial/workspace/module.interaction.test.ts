@@ -18,6 +18,7 @@ import { createSpatialModule } from "./module";
 import {
   disposables,
   emptyNeighborhood,
+  focusOnlyNeighborhood,
   flushMicrotasks,
   inertPresentations,
   mediaQuery,
@@ -301,14 +302,13 @@ describe("Spatial semantic surface interaction", () => {
     expect(navigateToTarget).not.toHaveBeenCalled();
   });
 
-  test("shows initial skeletons until an empty query settles, with no false warning", async () => {
+  test("keeps the first particle field hidden until real results arrive, with no false warning", async () => {
     const { container, setFreshness } = await mountNeighborhoodSurface(null);
     const loading = container.querySelector<HTMLElement>(".spatial-semantic-loading")!;
     const status = container.querySelector<HTMLElement>(".spatial-status")!;
     setFreshness("refreshing");
-    expect(loading.hidden).toBe(false);
-    expect(loading.closest("[hidden]")).toBeNull();
-    expect(loading.querySelectorAll('[aria-hidden="true"]')).toHaveLength(4);
+    expect(loading.hidden).toBe(true);
+    expect(container.querySelector<HTMLElement>(".spatial-field")?.hidden).toBe(true);
     expect(status.hidden).toBe(true);
     setFreshness("unavailable");
     expect(loading.hidden).toBe(true);
@@ -332,7 +332,7 @@ describe("Spatial semantic surface interaction", () => {
     expect(refreshSemanticNeighborhood).toHaveBeenCalledTimes(1);
     setFreshness("refreshing");
     expect(status.hidden).toBe(true);
-    expect(loading.hidden).toBe(false);
+    expect(loading.hidden).toBe(true);
     setProblem(undefined);
     setFreshness("unavailable");
     expect(status.hidden).toBe(true);
@@ -364,6 +364,65 @@ describe("Spatial semantic surface interaction", () => {
     setFreshness("refreshing");
     expect(container.querySelector<HTMLElement>(".spatial-semantic-loading")?.hidden).toBe(true);
     expect(container.querySelector("[aria-busy=true]")).toBeNull();
+    expect(container.querySelector<HTMLElement>(".spatial-enhancement")?.hidden).toBe(true);
+    expect(container.querySelector<HTMLElement>(".spatial-enhancement")?.dataset.readerReady).toBe("false");
+  });
+
+  test("keeps permission recovery available before the first particles are fetched", async () => {
+    const { container, setProblem } = await mountNeighborhoodSurface(null);
+    setProblem("permission_needed");
+    expect(container.querySelector<HTMLElement>(".spatial-status")?.hidden).toBe(false);
+    expect(container.querySelector<HTMLElement>(".spatial-toolbar")?.hidden).toBe(false);
+    expect(container.querySelector<HTMLElement>(".spatial-relevance-permissions")?.hidden).toBe(false);
+    expect(container.querySelector<HTMLElement>(".spatial-control--primary")?.hidden).toBe(true);
+    expect(container.querySelector<HTMLElement>(".spatial-enhancement")?.dataset.readerReady).toBe("false");
+  });
+
+  test("opens spatial presentation only after a turn and current real particles, then retains its layout", async () => {
+    const { container, setFreshness, setNeighborhood, surface } = await mountNeighborhoodSurface(null);
+    let hasTurn = false;
+    surface.getSemanticFocus = () => hasTurn ? { sessionId: "session-current", sourceTitle: "New session" } : undefined;
+    const root = container.querySelector<HTMLElement>(".spatial-enhancement")!;
+    const field = container.querySelector<HTMLElement>(".spatial-field")!;
+    const mode = container.querySelector<HTMLButtonElement>(".spatial-control--primary")!;
+    setFreshness("refreshing");
+    expect(root.hidden).toBe(true);
+    expect(root.dataset.readerReady).toBe("false");
+
+    // Results alone cannot activate an empty conversation.
+    setNeighborhood(validNeighborhood());
+    setFreshness("current");
+    expect(root.hidden).toBe(true);
+    expect(root.dataset.readerReady).toBe("false");
+
+    setNeighborhood(focusOnlyNeighborhood());
+    hasTurn = true;
+    setFreshness("current");
+    expect(root.hidden).toBe(false);
+    expect(root.dataset.readerReady).toBe("false");
+    expect(field.hidden).toBe(true);
+    expect(mode.hidden).toBe(true);
+
+    setFreshness("refreshing");
+    setNeighborhood(validNeighborhood());
+    expect(root.dataset.readerReady).toBe("false");
+    setFreshness("current");
+    expect(root.dataset.readerReady).toBe("true");
+    expect(field.hidden).toBe(false);
+    expect(mode.hidden).toBe(false);
+    expect(root.classList.contains("spatial-enhancement--full")).toBe(false);
+
+    for (const freshness of ["refreshing", "degraded"] as const) {
+      setFreshness(freshness);
+      expect(root.dataset.readerReady).toBe("true");
+    }
+    setNeighborhood(emptyNeighborhood());
+    setFreshness("current");
+    expect(root.dataset.readerReady).toBe("true");
+    hasTurn = false;
+    setFreshness("unavailable");
+    expect(root.hidden).toBe(true);
+    expect(root.dataset.readerReady).toBe("false");
   });
 
   test("keeps an empty neighborhood-projection failure visible", async () => {

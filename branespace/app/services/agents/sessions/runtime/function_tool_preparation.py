@@ -41,6 +41,9 @@ from branespace.app.services.extensions.runtime import (
     MountedPluginRuntime,
     PluginRuntimeOperationScope,
 )
+from branespace.app.services.governance.computer_delegation_policy import (
+    inspect_computer_delegation_policy,
+)
 from branespace.kernel.domain.agents.sequential.admission.sequential_run_challenges import (
     SEQUENTIAL_RUN_CHALLENGE_LIFETIME_SECONDS,
     SequentialRunChallengeToken,
@@ -48,6 +51,7 @@ from branespace.kernel.domain.agents.sequential.admission.sequential_run_challen
 from branespace.kernel.domain.agents.sequential.contracts.sequential_session_metadata import (
     SequentialAgentRunBinding,
 )
+from branespace.kernel.domain.governance.computer_delegation_policy import MAX_EXACT_INTEGER
 
 _UNAVAILABLE = "function_tool_run_roles_unavailable"
 
@@ -108,6 +112,10 @@ class PreparedFunctionToolRunRoles:
 def _require_role_context(profile, computer, surface, expires):
     if datetime.now(UTC) >= expires:
         raise ValueError
+    inspect_computer_delegation_policy(home=profile.home).policy.require_permits(
+        computer_allowance=computer.policy.payload["computer_allowance"],
+        delegation_lifetime_seconds=computer.policy.payload["delegation_lifetime_seconds"],
+    )
     _surface_authority_scope(surface, app_home=profile.home)
     _resolve_presenter_session(
         surface,
@@ -166,8 +174,8 @@ def _prepare_roles(
                 type(value) is not int or not 1 <= value <= maximum
                 for value, maximum in (
                     (predicate_count, 16),
-                    (computer_allowance, 16),
-                    (delegation_lifetime_seconds, 3600),
+                    (computer_allowance, MAX_EXACT_INTEGER),
+                    (delegation_lifetime_seconds, MAX_EXACT_INTEGER),
                 )
             ):
                 raise ValueError

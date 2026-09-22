@@ -61,6 +61,7 @@ export function bindSkillMentions(goal: HTMLTextAreaElement, operations: Pick<Sk
     }
     matches.forEach((skill, index) => {
       const button = document.createElement("button");
+      button.className = "br-menu-item";
       button.type = "button"; button.id = `${list.id}-${index}`;
       button.setAttribute("role", "option");
       button.setAttribute("aria-selected", String(index === selected));

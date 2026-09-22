@@ -1,3 +1,4 @@
+import { Badge, Button } from "@brane-uikit";
 import { For, Show, createMemo, createSignal } from "solid-js";
 import { Portal } from "solid-js/web";
 
@@ -15,8 +16,9 @@ import {
   providerDisplayName,
   shortIdentity,
 } from "../catalog/SystemProfilePresentation";
+import { ProfileDisclosure, ProfileIconAction } from "../configuration/ProfileControls";
 import { SystemRunProfileEditor } from "./SystemRunProfileEditor";
-import { UiTooltip } from "../../../ui/UiPrimitives";
+import { UiAlert, UiAsyncButton, UiKeyValueTable, UiTooltip } from "../../../ui/UiPrimitives";
 import type {
   FunctionToolProfile,
   FunctionToolProfileOperations,
@@ -31,7 +33,7 @@ import type {
 } from "../functionTools/functionToolProfilesController";
 import { FunctionToolProfileEditor } from "../functionTools/FunctionToolProfileEditor";
 import type { ProfileMemoryManagement } from "../configuration/ProfileMemoryFields";
-import type { AgenticRunDefaultsSource } from "../../../../contracts/agents/agenticRunDefaults";
+import type { RunRequestControlsSource } from "../../../../contracts/agents/runRequestControls";
 
 export type RunFamily = "model-only" | "sequential";
 type RunProfileFamily = RunFamily | "function-tools";
@@ -59,13 +61,14 @@ type EditorState =
 
 interface SystemRunProfilesPanelProps extends SystemProfilesControllerProps {
   readonly runProfiles: readonly RunProfile[];
+  readonly query?: string;
   readonly functionTools?: FunctionToolProfileServices;
   readonly functionProfiles: FunctionToolProfilesController;
   readonly controller: SystemProfilesController;
   readonly toolbarActionMount: () => HTMLDivElement | undefined;
   readonly memoryManagement?: ProfileMemoryManagement;
-  readonly agenticRunDefaults?: AgenticRunDefaultsSource;
-  readonly onOpenAgenticSettings?: () => void;
+  readonly runControls?: RunRequestControlsSource;
+  readonly onOpenRunControls?: () => void;
 }
 
 export function SystemRunProfilesPanel(props: SystemRunProfilesPanelProps) {
@@ -78,7 +81,9 @@ export function SystemRunProfilesPanel(props: SystemRunProfilesPanelProps) {
   const [grantBusy, setGrantBusy] = createSignal(false);
   let dialogOrigin: HTMLElement | undefined;
 
-  const profiles = () => props.runProfiles;
+  const profiles = () => props.runProfiles.filter(profile =>
+    [profile.preset.displayName, profile.preset.modelId, familyLabel(profile.family), providerDisplayName(profile.preset.modelProviderId, profile.preset.modelProviderPluginId)]
+      .join(" ").toLowerCase().includes((props.query ?? "").trim().toLowerCase()));
 
   const actionDialogFamily = createMemo<RunProfileFamily | undefined>(() => {
     const state = editor();
@@ -346,7 +351,7 @@ export function SystemRunProfilesPanel(props: SystemRunProfilesPanelProps) {
               enterDelayMs={180}
             >
               {(descriptionId) => (
-                <button
+                <Button variant="primary"
                   class="system-action"
                   type="button"
                   aria-describedby={descriptionId}
@@ -359,7 +364,7 @@ export function SystemRunProfilesPanel(props: SystemRunProfilesPanelProps) {
                   onClick={(event) => openCreate("model-only", event)}
                 >
                   Create profile
-                </button>
+                </Button>
               )}
             </UiTooltip>
           </Portal>
@@ -376,10 +381,9 @@ export function SystemRunProfilesPanel(props: SystemRunProfilesPanelProps) {
           fallback={
             <Show when={!controller.presetsLoading()}>
               <div class="profile-inventory__empty">
-                <strong>No run profiles yet</strong>
+                <strong>{props.runProfiles.length ? "No matching profiles" : "No run profiles yet"}</strong>
                 <p>
-                  Create a Basic Inference or Agent profile. You can add MCP
-                  connections and tools to an Agent at any time.
+                  {props.runProfiles.length ? "Try a different name, provider or model." : "Create a Basic Inference or Agent profile. You can add Memory and tools later."}
                 </p>
               </div>
             </Show>
@@ -398,9 +402,8 @@ export function SystemRunProfilesPanel(props: SystemRunProfilesPanelProps) {
                 <tr>
                   <th scope="col">Profile</th>
                   <th scope="col">Provider and model</th>
-                  <th scope="col">Capabilities</th>
                   <th scope="col">Status</th>
-                  <th scope="col">Family default</th>
+                  <th scope="col">Default</th>
                   <th class="profile-inventory__actions-heading" scope="col">
                     Actions
                   </th>
@@ -440,6 +443,7 @@ export function SystemRunProfilesPanel(props: SystemRunProfilesPanelProps) {
           </div>
         </Show>
 
+        <p class="profile-inventory__count">Run profiles: {profiles().length}{props.query?.trim() ? ` of ${props.runProfiles.length}` : ""}{props.functionProfiles.nextAfter() ? "+" : ""}</p>
         <Show
           when={
             props.functionProfiles.error() &&
@@ -450,20 +454,20 @@ export function SystemRunProfilesPanel(props: SystemRunProfilesPanelProps) {
         </Show>
         <Show when={props.functionProfiles.notice()}>
           {(message) => (
-            <p role="status" class="system-callout">
+            <UiAlert severity="info" role="status">
               {message()}
-            </p>
+            </UiAlert>
           )}
         </Show>
         <Show when={props.functionProfiles.nextAfter()}>
-          <button
+          <Button variant="quiet"
             type="button"
             class="system-action system-action--quiet"
             disabled={props.functionProfiles.loading()}
             onClick={() => void props.functionProfiles.refresh(true)}
           >
             Load more Agent profiles
-          </button>
+          </Button>
         </Show>
 
         <Show when={editor()}>
@@ -548,8 +552,8 @@ export function SystemRunProfilesPanel(props: SystemRunProfilesPanelProps) {
                 profile={profile()}
                 functionTools={props.functionTools?.profiles}
                 grants={props.functionTools?.grants}
-                agenticRunDefaults={props.agenticRunDefaults}
-                onOpenAgenticSettings={props.onOpenAgenticSettings}
+                runControls={props.runControls}
+                onOpenRunControls={props.onOpenRunControls}
                 onGrantBusyChange={setGrantBusy}
                 onReviewTools={() => {
                   const current = profile();
@@ -558,7 +562,7 @@ export function SystemRunProfilesPanel(props: SystemRunProfilesPanelProps) {
                 }}
               />
               <div class="profile-subdialog__actions">
-                <button
+                <Button variant="secondary"
                   class="system-action"
                   type="button"
                   disabled={grantBusy()}
@@ -568,7 +572,7 @@ export function SystemRunProfilesPanel(props: SystemRunProfilesPanelProps) {
                   }}
                 >
                   Done
-                </button>
+                </Button>
               </div>
             </ProfileDialog>
           )}
@@ -582,6 +586,7 @@ export function SystemRunProfilesPanel(props: SystemRunProfilesPanelProps) {
               description="This removes the profile from active selection. Durable history is preserved."
               alertMessage={actionDialogError(profile().family)}
               closeLabel="Cancel profile deletion"
+              locked={controller.busyPresetId() !== undefined || props.functionProfiles.busy()}
               onClose={dismissDelete}
             >
               <div class="profile-delete-summary">
@@ -590,14 +595,14 @@ export function SystemRunProfilesPanel(props: SystemRunProfilesPanelProps) {
                 <span>{profile().preset.modelId}</span>
               </div>
               <Show when={profile().isDefault}>
-                <p class="system-callout system-callout--warning">
+                <UiAlert severity="warning">
                   This is the {familyDefaultLabel(profile().family)}. Deleting
                   it leaves that family without a default until you choose
                   another profile.
-                </p>
+                </UiAlert>
               </Show>
               <div class="profile-subdialog__actions">
-                <button
+                <Button variant="quiet"
                   class="system-action system-action--quiet"
                   type="button"
                   disabled={
@@ -607,18 +612,18 @@ export function SystemRunProfilesPanel(props: SystemRunProfilesPanelProps) {
                   onClick={dismissDelete}
                 >
                   Cancel
-                </button>
-                <button
-                  class="system-action system-action--danger"
+                </Button>
+                <UiAsyncButton variant="quiet"
+                  class="system-action profile-danger-action"
                   type="button"
                   disabled={
                     controller.busyPresetId() !== undefined ||
                     props.functionProfiles.busy()
                   }
-                  onClick={() => void confirmDelete()}
+                  onClick={confirmDelete}
                 >
                   Delete profile
-                </button>
+                </UiAsyncButton>
               </div>
             </ProfileDialog>
           )}
@@ -660,111 +665,31 @@ function RunProfileRow(props: {
 }) {
   const profile = () => props.profile;
   const status = () => profileStatus(profile());
-  return (
-    <tr data-profile-id={profile().preset.presetId}>
-      <td>
-        <strong class="profile-inventory__name">
-          {profile().preset.displayName}
-        </strong>
-        <span class="profile-family-chip" data-family={profile().family}>
-          {familyLabel(profile().family)}
-        </span>
-      </td>
-      <td>
-        <strong>
-          {providerDisplayName(
-            profile().preset.modelProviderId,
-            profile().preset.modelProviderPluginId,
-          )}
-        </strong>
-        <span class="profile-inventory__secondary">
-          {profile().preset.modelId}
-        </span>
-      </td>
-      <td>
-        <span class="profile-capability-summary">
-          Agent + model
-          <Show when={profile().family === "sequential"}>
-            {" + Memory + computer"}
-          </Show>
-          <Show when={profile().family === "function-tools"}>
-            {" + Memory + computer + selected tools"}
-          </Show>
-        </span>
-        <Show when={profileIsHistoricalReadOnly(profile())}>
-          <span class="profile-inventory__secondary">
-            This historical profile format is read-only.
-          </span>
-        </Show>
-      </td>
-      <td>
-        <span
-          class="profile-availability"
-          data-status={status().state}
-          title={status().message}
-        >
-          {status().label}
-        </span>
-      </td>
-      <td>
-        <Show
-          when={profile().isDefault}
-          fallback={
-            <span class="profile-family-default">
-              Not default
-            </span>
-          }
-        >
-          <span class="profile-family-default profile-family-default--active">
-            {familyDefaultLabel(profile().family)}
-          </span>
-        </Show>
-      </td>
-      <td>
-        <div class="profile-inventory__row-actions">
-          <button
-            type="button"
-            class="system-action system-action--quiet"
-            aria-label={`View details for ${profile().preset.displayName}`}
-            onClick={props.onDetails}
-          >
-            Details
-          </button>
-          <Show when={profileCanBeEdited(profile())}>
-            <button
-              type="button"
-              class="system-action system-action--quiet"
-              aria-label={`Edit ${profile().preset.displayName}`}
-              disabled={!props.mutable || props.busy}
-              onClick={props.onEdit}
-            >
-              Edit
-            </button>
-          </Show>
-          <Show when={profileCanChangeDefault(profile())}>
-            <button
-              type="button"
-              class="system-action system-action--quiet"
-              aria-label={`${profile().isDefault ? "Clear default for" : "Make default"} ${profile().preset.displayName}`}
-              disabled={!props.mutable || props.busy}
-              onClick={props.onDefault}
-            >
-              {profile().isDefault ? "Clear default" : "Make default"}
-            </button>
-          </Show>
-          <button
-            type="button"
-            class="system-action system-action--quiet system-action--danger"
-            aria-label={`Delete ${profile().preset.displayName}`}
-            disabled={!props.mutable || props.busy}
-            onClick={props.onDelete}
-          >
-            Delete
-          </button>
-        </div>
-      </td>
-    </tr>
-  );
+  return <tr data-profile-id={profile().preset.presetId}>
+    <th scope="row"><strong class="profile-inventory__name">{profile().preset.displayName}</strong>
+      <span class="profile-inventory__secondary">{familyLabel(profile().family)}</span>
+      <Show when={profileIsHistoricalReadOnly(profile())}><span class="profile-inventory__secondary">Historical · read-only</span></Show>
+    </th>
+    <td><span class="profile-provider-model">{providerDisplayName(profile().preset.modelProviderId, profile().preset.modelProviderPluginId)} <code>({profile().preset.modelId})</code></span></td>
+    <td><Badge class="br-badge profile-availability" data-status={status().state} data-tone={status().state === "active" ? "success" : status().state === "unavailable" ? "danger" : "warning"}>{status().label}</Badge></td>
+    <td><Show when={profile().isDefault} fallback={<span class="system-muted">—</span>}>
+      <UiTooltip label={familyDefaultLabel(profile().family)}>{id =>
+        <Badge class="br-badge profile-default-badge" aria-describedby={id} tabIndex={0}>Default</Badge>
+      }</UiTooltip>
+    </Show></td>
+    <td><div class="profile-inventory__row-actions">
+      <ProfileIconAction icon="eye" label={`View details for ${profile().preset.displayName}`} onClick={props.onDetails} />
+      <Show when={profileCanBeEdited(profile())}>
+        <ProfileIconAction icon="edit" primary label={`Edit ${profile().preset.displayName}`} disabled={!props.mutable || props.busy} onClick={props.onEdit} />
+      </Show>
+      <Show when={profileCanChangeDefault(profile())}>
+        <ProfileIconAction icon={profile().isDefault ? "reset" : "star"}
+          label={`${profile().isDefault ? "Clear default for" : "Make default"} ${profile().preset.displayName}`}
+          disabled={!props.mutable || props.busy} onClick={props.onDefault} />
+      </Show>
+      <ProfileIconAction icon="trash" danger label={`Delete ${profile().preset.displayName}`} disabled={!props.mutable || props.busy} onClick={props.onDelete} />
+    </div></td>
+  </tr>;
 }
 
 export function ProfileDetails(props: {
@@ -772,8 +697,8 @@ export function ProfileDetails(props: {
   readonly functionTools?: FunctionToolProfileOperations;
   readonly grants?: FunctionToolGrantOperations;
   readonly onGrantBusyChange?: (busy: boolean) => void;
-  readonly agenticRunDefaults?: AgenticRunDefaultsSource;
-  readonly onOpenAgenticSettings?: () => void;
+  readonly runControls?: RunRequestControlsSource;
+  readonly onOpenRunControls?: () => void;
   readonly onReviewTools?: () => void;
   readonly defaultKnown?: boolean;
 }) {
@@ -786,63 +711,43 @@ export function ProfileDetails(props: {
           <FunctionToolGrantPanel
             profile={profile()}
             operations={props.grants}
-            runDefaults={props.agenticRunDefaults}
-            onOpenRunSettings={props.onOpenAgenticSettings}
+            runControls={props.runControls}
+            onOpenRunControls={props.onOpenRunControls}
             onReviewTools={props.onReviewTools}
             onBusyChange={props.onGrantBusyChange}
           />
         )}
       </Show>
-      <dl class="profile-details__summary">
-        <div>
-          <dt>Family</dt>
-          <dd>{familyLabel(props.profile.family)}</dd>
-        </div>
-        <div>
-          <dt>Status</dt>
-          <dd>{status().label}</dd>
-        </div>
+      <UiKeyValueTable label="Profile details" compact>
+        <tr><th scope="row">Family</th><td>{familyLabel(props.profile.family)}</td></tr>
+        <tr><th scope="row">Status</th><td>{status().label}</td></tr>
         <Show when={props.defaultKnown !== false}>
-          <div>
-            <dt>Family default</dt>
-            <dd>{props.profile.isDefault ? "Yes" : "No"}</dd>
-          </div>
+          <tr><th scope="row">Family default</th><td>{props.profile.isDefault ? "Yes" : "No"}</td></tr>
         </Show>
-        <div>
-          <dt>Model</dt>
-          <dd>{preset().modelId}</dd>
-        </div>
+        <tr><th scope="row">Model</th><td>{preset().modelId}</td></tr>
         <Show when={props.profile.family !== "model-only"}>
-          <div>
-            <dt>Memory</dt>
-            <dd>
+          <tr><th scope="row">Memory</th><td>
               {props.profile.family !== "model-only" &&
               props.profile.preset.memoryMode === "bound"
                 ? `Collection · ${props.profile.preset.memoryScopeId}`
                 : "Off"}
-            </dd>
-          </div>
-          <Show when={props.profile.family !== "function-tools"}><div>
-            <dt>Computer</dt>
-            <dd>
+            </td></tr>
+          <Show when={props.profile.family !== "function-tools"}><tr><th scope="row">Computer</th><td>
               {props.profile.family !== "model-only"
                 ? shortIdentity(computerProfileIdentity(props.profile.preset))
                 : "—"}
-            </dd>
-          </div></Show>
+            </td></tr></Show>
         </Show>
-      </dl>
+      </UiKeyValueTable>
       <Show when={status().message}>
         {(message) => (
-          <p class="system-callout system-callout--warning">
+          <UiAlert severity="warning">
             {message()}
-          </p>
+          </UiAlert>
         )}
       </Show>
       <Show when={props.profile.family !== "function-tools" && profileHasNativeToolBindings(props.profile)}>
-        <p class="system-callout">
-          Native-tool bindings are preserved when you save profile edits.
-        </p>
+        <p class="profile-wizard__hint">Native-tool bindings are preserved when you save profile edits.</p>
       </Show>
       <Show
         when={
@@ -855,41 +760,22 @@ export function ProfileDetails(props: {
           <FunctionToolProfileTools profile={profile()} operations={props.functionTools} />
         )}
       </Show>
-      <details class="profile-technical-details">
-        <summary>Technical identifiers</summary>
-        <dl>
-          <div>
-            <dt>Profile ID</dt>
-            <dd>{preset().presetId}</dd>
-          </div>
-          <div>
-            <dt>Agent provider</dt>
-            <dd>{preset().agentProviderId}</dd>
-          </div>
-          <div>
-            <dt>Agent plugin</dt>
-            <dd>{preset().agentProviderPluginId}</dd>
-          </div>
-          <div>
-            <dt>Model provider</dt>
-            <dd>{preset().modelProviderId}</dd>
-          </div>
-          <div>
-            <dt>Model plugin</dt>
-            <dd>{preset().modelProviderPluginId}</dd>
-          </div>
-          <div>
-            <dt>Revision</dt>
-            <dd>{preset().revision}</dd>
-          </div>
+      <ProfileDisclosure title="Technical identifiers" class="profile-technical-details">
+        <UiKeyValueTable label="Technical identifiers" compact>
+          <tr><th scope="row">Profile ID</th><td>{preset().presetId}</td></tr>
+          <tr><th scope="row">Agent provider</th><td>{preset().agentProviderId}</td></tr>
+          <tr><th scope="row">Agent plugin</th><td>{preset().agentProviderPluginId}</td></tr>
+          <tr><th scope="row">Model provider</th><td>{preset().modelProviderId}</td></tr>
+          <tr><th scope="row">Model plugin</th><td>{preset().modelProviderPluginId}</td></tr>
+          <tr><th scope="row">Revision</th><td>{preset().revision}</td></tr>
           <Show when={preset().availabilityReason}>
-            {(reason) => <div><dt>Status reason</dt><dd>{reason()}</dd></div>}
+            {(reason) => <tr><th scope="row">Status reason</th><td>{reason()}</td></tr>}
           </Show>
           <Show when={props.profile.family === "function-tools" ? props.profile.preset : undefined}>
-            {(profile) => <div><dt>Computer selection</dt><dd>{computerProfileIdentity(profile())}</dd></div>}
+            {(profile) => <tr><th scope="row">Computer selection</th><td>{computerProfileIdentity(profile())}</td></tr>}
           </Show>
-        </dl>
-      </details>
+        </UiKeyValueTable>
+      </ProfileDisclosure>
     </div>
   );
 }

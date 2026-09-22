@@ -8,7 +8,7 @@ const PRODUCT_SHELL = readFileSync(
   "utf8",
 );
 const PRODUCT_SURFACE = readFileSync(
-  resolve(process.cwd(), "src/styles/chrome/product-surface.css"),
+  resolve(process.cwd(), "src/styles/chrome/product-shell.css"),
   "utf8",
 );
 
@@ -21,12 +21,12 @@ describe("Workspace toolbar layout", () => {
     );
 
     expect(productShell).toContain(
-      "grid-template-rows: auto 54px minmax(0, 1fr)",
+      "flex-direction: column",
     );
     expect(productShell).toContain("height: 100%");
     expect(productShell).toContain("overflow: hidden");
-    expect(recoveryRegion).toContain("color: var(--shell-text)");
-    expect(recoveryRegion).toContain("background: var(--shell-panel)");
+    expect(recoveryRegion).toContain("color: var(--br-text)");
+    expect(recoveryRegion).toContain("background: var(--br-surface)");
     expect(recoveryRegion).not.toContain("display: none");
   });
 
@@ -45,7 +45,7 @@ describe("Workspace toolbar layout", () => {
     expect(portalHost).toContain("min-width: 0");
     expect(portalHost).toContain("max-width: 100%");
     expect(portalHost).toContain("flex: 1 1 0");
-    expect(toolbarActions).toContain("flex: 0 0 auto");
+    expect(toolbarActions).toContain("flex: none");
     expect(tabList).toContain("min-width: 0");
     expect(tabList).toContain("flex: 1 1 0");
     expect(tabList).toContain("overflow-x: auto");

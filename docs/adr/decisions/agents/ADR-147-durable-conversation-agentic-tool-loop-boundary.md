@@ -6,10 +6,30 @@ Date: 2026-08-27
 
 Accepted
 
+Amended by ADR-159's owner-approved 2026-09-22 model-round policy amendment only
+for its function-tool execution profiles: a prepared/current `agent.run` policy
+replaces their fixed 33-round ceiling, with initial and historical value 33.
+The exact captured snapshot belongs to canonical `Job.created` metadata. Plugin
+stopping preferences, accepted-turn schemas and published packages are unchanged.
+
+Amended in place on 2026-09-22 with owner approval, coordinated with ADR-123/159:
+computer allowance and delegation lifetime no longer have fixed host-owned upper
+ceilings of 16/3600. New captured values are positive exact representable integers
+subject to current capability policy. Historical accepted v1 remains fixed at
+16/1800; old accepted values, lifecycle meanings and plugin packages stay exact.
+
+Amended in place on 2026-09-21 with owner approval, coordinated with ADR-123/159:
+the old app-wide request-default template is retired. Numeric computer limits
+are explicitly requested within current capability-policy ceilings; construction
+selection is separate. Accepted-event v1/v2/v3 meanings and digests remain exact.
+An accepted value is immutable intent, not an exemption from current computer
+admission policy; tightening may reject future admissions without rewriting it.
+
 Amended in place on 2026-09-13: explicit Send may capture local request defaults
 for the existing finite computer allowance and delegation lifetime. The accepted
-turn retains those values; subsequent settings changes cannot alter queued or
-active work. That amendment added no authority or response-construction path.
+turn retains those values; subsequent settings changes cannot rewrite queued or
+active intent. The 2026-09-21 amendment below adds current policy admission checks.
+That earlier amendment added no authority or response-construction path.
 
 Amended in place on 2026-09-20 on the owner's instruction: ordinary text-v4 and
 contextual-v5 conversation responses may select ADR-124 construction independently
@@ -212,12 +232,27 @@ returns a typed readiness failure; it does not silently fall back to a
 one-Move profile. Existing explicitly selected compatibility profiles retain
 their exact behavior.
 
-An explicitly captured request uses the existing allowance of 1–16 computer
-operations and lifetime of 1–3600 seconds. Its new accepted-event variant seals
-both values, and preparation and presenter runway use that same snapshot.
-Omitted legacy requests, their digests and accepted events retain their exact
-shape and fixed 16-operation/1800-second behavior. Missing or malformed new
-canonical evidence fails closed; mutable settings never supply a replacement.
+An explicitly captured request uses positive exact representable integers for
+computer allowance and delegation lifetime, bounded by current capability policy.
+Its accepted-event variant seals both values, and preparation and presenter runway
+use that same snapshot. The 2026-09-22 amendment removes the prior 16/3600 ceilings;
+it does not change a sealed value, extend authority or widen a plugin package.
+Historical omitted requests, their digests and accepted events retain their exact
+shape and fixed 16-operation/1800-second behavior. A new omitted sequential
+request captures current numeric policy into accepted-event v2 only after
+idempotency lookup, so replay retains its original accepted snapshot. Omission
+never inherits saved response construction. This historical interpretation
+never bypasses ADR-123's current computer-policy ceilings. A tighter policy rejects
+an excessive retained envelope before future computer admission; it does not
+mutate the accepted fact, grant, deadline or already admitted effect. Missing or
+malformed new canonical evidence fails closed; mutable settings never supply a
+replacement. New Shell requests capture the displayed policy envelope explicitly;
+the underlying request field name does not establish a plugin-default setting.
+ADR-159's function-tool turns separately capture their displayed model-round
+policy snapshot in canonical `Job.created` metadata, unchanged from preparation.
+This does not add fields to accepted-event v1/v2/v3 or reinterpret old request
+digests. Subsequent model admission applies both captured and current ceilings;
+historical absent capture remains 33 and new missing capture fails closed.
 Response construction is a surrounding host operation, independent of function
 tools. An explicitly selected ordered stack, including an empty stack, is sealed
 in additive accepted-event v3; omission and null retain the existing v1/v2 forms.

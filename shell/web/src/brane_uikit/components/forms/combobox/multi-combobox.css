@@ -1,0 +1,88 @@
+/* UIKit-owned. */
+@layer br.controls {
+  .br-multicombobox__control {
+    align-items: flex-start;
+    gap: .35rem;
+    padding: .3rem .35rem .3rem .5rem;
+  }
+  .br-multicombobox__values {
+    display: flex;
+    flex: 1 1 0%;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: .3rem;
+    min-inline-size: 0;
+  }
+  .br-multicombobox__input {
+    flex: 1 1 7rem;
+    inline-size: 7rem;
+    min-inline-size: min(5rem, 100%);
+    max-inline-size: 100%;
+    min-block-size: var(--br-tag-height);
+    padding: .1rem .15rem;
+  }
+  .br-multicombobox__tag {
+    display: inline-flex;
+    align-items: center;
+    gap: .25rem;
+    min-inline-size: 0;
+    max-inline-size: 100%;
+    min-block-size: var(--br-tag-height);
+    padding: .0625rem .0625rem .0625rem .5rem;
+    border: 0;
+    border-radius: var(--br-tag-radius);
+    background: var(--br-tag-background);
+    color: var(--br-tag-text);
+    font-size: .75rem;
+    line-height: 1.5;
+    animation: br-tag-in var(--br-duration-normal) var(--br-ease);
+  }
+  .br-multicombobox__tag-label { min-inline-size: 0; overflow-wrap: anywhere; }
+  .br-multicombobox__actions { display: flex; flex: none; align-items: center; gap: .125rem; }
+  .br-multicombobox__remove, .br-multicombobox__clear, .br-multicombobox__trigger {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    justify-content: center;
+    inline-size: var(--br-tag-height);
+    block-size: var(--br-tag-height);
+    padding: 0;
+    border: 0;
+    border-radius: var(--br-tag-radius);
+    background: transparent;
+    color: var(--br-text-muted);
+    transition: color var(--br-duration-fast), background-color var(--br-duration-fast);
+  }
+  .br-multicombobox__remove { inline-size: max(1.5rem, calc(var(--br-tag-height) - .125rem)); block-size: max(1.5rem, calc(var(--br-tag-height) - .125rem)); }
+  .br-multicombobox__remove > .br-icon, .br-multicombobox__clear > .br-icon { inline-size: .8rem; block-size: .8rem; }
+  .br-multicombobox__trigger > .br-icon { transition: transform var(--br-duration-fast) var(--br-ease); }
+  .br-multicombobox__trigger[data-expanded] > .br-icon { transform: rotate(180deg); }
+  .br-multicombobox__remove:hover:not(:disabled), .br-multicombobox__clear:hover:not(:disabled), .br-multicombobox__trigger:hover:not(:disabled) {
+    background: var(--br-highlight); color: var(--br-text);
+  }
+  .br-multicombobox__remove:focus-visible, .br-multicombobox__clear:focus-visible, .br-multicombobox__trigger:focus-visible { outline-offset: 1px; }
+  .br-multicombobox[data-invalid] .br-multicombobox__control { border-color: var(--br-danger); }
+  .br-multicombobox[data-disabled] { opacity: .5; }
+  .br-multicombobox[data-readonly] .br-multicombobox__control, .br-multicombobox[data-disabled] .br-multicombobox__control { border-color: var(--br-control-border); }
+  .br-multicombobox__remove:disabled, .br-multicombobox__clear:disabled, .br-multicombobox__trigger:disabled { opacity: .4; }
+  .br-multicombobox__popup {
+    min-inline-size: 0;
+    overflow-wrap: anywhere;
+    transform-origin: var(--kb-combobox-content-transform-origin, top);
+  }
+  .br-multicombobox__popup .br-menu-item { min-inline-size: 0; }
+  .br-multicombobox__popup .br-menu-item > :first-child { min-inline-size: 0; }
+  .br-multicombobox__popup .br-menu-item > :last-child:not(:first-child) { flex: none; }
+  .br-multicombobox__empty { padding: .8rem; color: var(--br-text-muted); font-size: .75rem; }
+  .br-multicombobox__popup .br-listbox:empty { padding: 0; }
+  .br-multicombobox__popup .br-listbox:not(:empty) + .br-multicombobox__empty { display: none; }
+  @keyframes br-tag-in { from { opacity: 0; transform: translateY(2px); } to { opacity: 1; transform: none; } }
+  @media (pointer: coarse) {
+    .br-multicombobox { --br-tag-height: 2.5rem; }
+    .br-multicombobox__remove { inline-size: 2.5rem; block-size: 2.5rem; }
+  }
+  @media (forced-colors: active) {
+    .br-multicombobox__tag { background: Canvas; color: CanvasText; border: 1px solid CanvasText; }
+    .br-multicombobox__remove, .br-multicombobox__clear, .br-multicombobox__trigger { color: ButtonText; }
+  }
+}

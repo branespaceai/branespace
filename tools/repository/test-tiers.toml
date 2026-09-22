@@ -1,35 +1,35 @@
 schema_version = 2
-test_count = 10036
-test_id_sha256 = "adcfc980c871741b0ab452b5f607ad6418d04b3d9d2b394cc8fd77f70556ee79"
+test_count = 10129
+test_id_sha256 = "0981b72113535df3dd588e673a609f82e33446f7c799c7b6a011f5a88680caf5"
 live_test_id = "tests.integration.models.providers.test_ollama_embedding_provider_runtime.OllamaEmbeddingLiveSmokeTests.test_qwen3_embedding_0_6b"
 
 [lanes.unit]
-test_count = 2228
-test_id_sha256 = "0f39a56704523cebb9642a51881f5a8e407fa01f5ca7494a04936ced1e4de610"
+test_count = 2245
+test_id_sha256 = "f8ed7849053cf120bac8b87f924cc42a68d845f8ab406d35ea8009020344c7e6"
 
 [lanes.contract]
-test_count = 922
-test_id_sha256 = "2f5cbfd39f2dc2fd12d8841a85d5808374359021be50b156de0984e82545f5e7"
+test_count = 926
+test_id_sha256 = "72fed2066d5e4baf3bf658d31d40a24a69d65327c007ca9f509bff63582d8619"
 
 [lanes.architecture]
-test_count = 498
-test_id_sha256 = "1a875dbffcdd47301b829d0034d194485a3cdac8beb0690159757b06860b6277"
+test_count = 500
+test_id_sha256 = "a87bc6f19980625e6c25d5b5505c37f71c0aa58e490bcbc4dcaed40f1a089b35"
 
 [lanes.fast]
-test_count = 3648
-test_id_sha256 = "8abc5a2fccb2ef38d1109e2275dfa7666f32b4ac1530ff58836c35b14fc22c76"
+test_count = 3671
+test_id_sha256 = "409ac59bce862f59c94d01d54c51cb4375e6717f4b58edd8c6c1714b51ce239c"
 
 [lanes.integration]
-test_count = 5625
-test_id_sha256 = "5344ac22688894535482269422123b809d9d272651a2def5bdfa295f43463488"
+test_count = 5694
+test_id_sha256 = "9b9753df1c784508817d9f77d058c94961afe129fc1f060401a3b3269fe63555"
 
 [lanes.system]
-test_count = 762
-test_id_sha256 = "6b581a4c0e9dbf721d5623656eb1b4edb1d34df604390b74d1512b3e5f9f2f2c"
+test_count = 763
+test_id_sha256 = "cb047ed20a7d1bf19fc091a5f875afb76f86023fca78c22cfb829cc63d9e1eda"
 
 [lanes.extended]
-test_count = 6387
-test_id_sha256 = "56edb447f3801a51364407b60d5aa629425c8f75f48797630030675d7f0c912f"
+test_count = 6457
+test_id_sha256 = "adc95ad2a66f68c9d58f693cb51cbedb35bea7ac63a1956072e683ecc73c97a2"
 
 [lanes.live]
 test_count = 1
@@ -51,6 +51,7 @@ test_id_sha256 = "d0468b1101958087ae2f22cd50f6961c29ac6e386996b7f41e136daad8c24a
 "tests.architecture.capabilities.test_domain_record_external_authority_invocation_architecture" = "architecture"
 "tests.architecture.capabilities.test_invocation_and_binding_boundaries" = "architecture"
 "tests.architecture.capabilities.test_model_input_composition_adr" = "architecture"
+"tests.architecture.capabilities.test_policy_settings_ownership_adr" = "architecture"
 "tests.architecture.computer.test_accepted_stable_computer_selection_adr" = "architecture"
 "tests.architecture.computer.test_mounted_and_direct_execution_architecture" = "architecture"
 "tests.architecture.connections.test_accepted_default_credential_manager_adr" = "architecture"
@@ -285,8 +286,7 @@ test_id_sha256 = "d0468b1101958087ae2f22cd50f6961c29ac6e386996b7f41e136daad8c24a
 "tests.integration.agents.memory_aware.test_memory_aware_agent_run_facts" = "integration"
 "tests.integration.agents.memory_aware.test_memory_aware_agent_selection_writer" = "integration"
 "tests.integration.agents.memory_aware.test_memory_aware_agent_terminalization" = "integration"
-"tests.integration.agents.run_defaults.test_agent_run_defaults" = "integration"
-"tests.integration.agents.run_defaults.test_agent_run_defaults_rehearsal" = "integration"
+"tests.integration.agents.run_defaults.test_response_construction_selection" = "integration"
 "tests.integration.agents.runs.composition.test_cli_run_presets" = "integration"
 "tests.integration.agents.runs.composition.test_cli_sequential_presets" = "integration"
 "tests.integration.agents.runs.composition.test_http_run_presets" = "integration"
@@ -592,6 +592,9 @@ test_id_sha256 = "d0468b1101958087ae2f22cd50f6961c29ac6e386996b7f41e136daad8c24a
 "tests.integration.extensions.settings.test_plugin_settings_actions_surface" = "integration"
 "tests.integration.extensions.settings.test_plugin_settings_commands" = "integration"
 "tests.integration.extensions.settings.test_plugin_settings_service" = "integration"
+"tests.integration.governance.agent_run_policy.test_http" = "integration"
+"tests.integration.governance.agent_run_policy.test_model_admission" = "integration"
+"tests.integration.governance.agent_run_policy.test_run_captures" = "integration"
 "tests.integration.governance.authority.test_development_shell_recovery" = "integration"
 "tests.integration.governance.authority.test_http_command_authority" = "integration"
 "tests.integration.governance.authority.test_http_local_shell_browser_bindings" = "integration"
@@ -601,6 +604,11 @@ test_id_sha256 = "d0468b1101958087ae2f22cd50f6961c29ac6e386996b7f41e136daad8c24a
 "tests.integration.governance.authority.test_local_shell_browser_binding_store" = "integration"
 "tests.integration.governance.authority.test_shell_session_reattachment_registry" = "integration"
 "tests.integration.governance.authority.test_web_shell_presenter_registry" = "integration"
+"tests.integration.governance.computer_delegation_policy.test_http" = "integration"
+"tests.integration.governance.computer_delegation_policy.test_limit_migrations" = "integration"
+"tests.integration.governance.computer_delegation_policy.test_rehearsal" = "integration"
+"tests.integration.governance.computer_delegation_policy.test_store" = "integration"
+"tests.integration.governance.computer_delegation_policy.test_widened_authority" = "integration"
 "tests.integration.governance.permissions.test_http_permission_decisions" = "integration"
 "tests.integration.governance.permissions.test_http_permission_grants" = "integration"
 "tests.integration.governance.permissions.test_http_permission_promptability" = "integration"
@@ -734,6 +742,7 @@ test_id_sha256 = "d0468b1101958087ae2f22cd50f6961c29ac6e386996b7f41e136daad8c24a
 "tests.integration.onboarding.test_cli_onboarding" = "integration"
 "tests.integration.onboarding.test_first_run_runtime_expansion" = "integration"
 "tests.integration.onboarding.test_http_onboarding" = "integration"
+"tests.integration.onboarding.test_multiple_inference_providers" = "integration"
 "tests.integration.onboarding.test_onboarding_status" = "integration"
 "tests.integration.onboarding.test_sequential_preset_startup_reconciliation" = "integration"
 "tests.integration.relevance.context.test_feedback" = "integration"
@@ -774,6 +783,7 @@ test_id_sha256 = "d0468b1101958087ae2f22cd50f6961c29ac6e386996b7f41e136daad8c24a
 "tests.integration.substrate.events.test_event_bus" = "integration"
 "tests.integration.substrate.events.test_events" = "integration"
 "tests.integration.substrate.events.test_http_events" = "integration"
+"tests.integration.substrate.events.test_native_stats" = "integration"
 "tests.integration.substrate.idempotency.test_command_idempotency_app_service" = "integration"
 "tests.integration.substrate.idempotency.test_command_idempotency_schema_migration" = "integration"
 "tests.integration.substrate.idempotency.test_command_idempotency_sqlite" = "integration"
@@ -821,6 +831,7 @@ test_id_sha256 = "d0468b1101958087ae2f22cd50f6961c29ac6e386996b7f41e136daad8c24a
 "tests.system.agents.runs.dynamic_callbacks.test_lifecycle" = "system"
 "tests.system.agents.runs.dynamic_callbacks.test_proof" = "system"
 "tests.system.agents.runs.local_access.test_cli" = "system"
+"tests.system.agents.runs.local_access.test_computer_delegation_limits" = "system"
 "tests.system.agents.runs.local_access.test_http" = "system"
 "tests.system.agents.runs.local_access.test_sequential_cli_approval" = "system"
 "tests.system.agents.runs.local_access.test_sequential_cli_controls" = "system"

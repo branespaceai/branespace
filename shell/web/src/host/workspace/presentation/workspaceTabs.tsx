@@ -1,11 +1,12 @@
-import { For, Show, type Accessor, type Component } from "solid-js";
+import { Button, DropdownMenu, Icon, Tabs } from "@brane-uikit";
+import { For, Show, createComputed, createMemo, type Accessor, type Component } from "solid-js";
 import type { FrontendViewSnapshot } from "../../../composition/contracts";
 import type { AgentSessionSummary } from "../../../contracts/agents/agentic";
 import {
   PluginViewInfo,
   type PluginWorkspaceViewInstance,
 } from "../../pluginViews/PluginWorkspaceView";
-import { UiPopoverMenu } from "../../ui/UiPrimitives";
+import { UiTooltip } from "../../ui/UiPrimitives";
 import type { WorkspaceTabScrollState } from "../navigation/workspaceNavigation";
 import {
   sessionIdForView,
@@ -30,7 +31,6 @@ interface WorkspaceTabsOptions {
   readonly closePluginView: (id: string) => void;
   readonly registerTab: (id: string, element: HTMLButtonElement) => void;
   readonly activateWorkspaceView: (id: string, focus: boolean) => void;
-  readonly handleTabKey: (event: KeyboardEvent, id: string) => void;
   readonly externalTabMount: Accessor<boolean>;
   readonly ViewMenu: Component<{ toolbar?: boolean }>;
 }
@@ -39,11 +39,33 @@ const COMPUTER_OPERATION_ATTENTION_LABEL = "Approval";
 
 /** Tab presentation consumes explicit view projections and navigation actions. */
 export function createWorkspaceTabs(options: WorkspaceTabsOptions) {
+  const selectedViewId = createMemo(() => options.activePluginViewId() ??
+    options.workspaceViewIds().find(id => options.viewSnapshots().get(id)?.active));
+
   function WorkspaceTabs() {
+    let collectionSettling = false;
+    let renderedViewIds: readonly string[] = [];
+    createComputed(() => {
+      const viewIds = options.workspaceViewIds();
+      if (viewIds.length === renderedViewIds.length &&
+        viewIds.every((id, index) => id === renderedViewIds[index])) return;
+      renderedViewIds = viewIds;
+      // Kobalte registers new triggers after the controlled value changes.
+      // Keep its provisional first-tab fallback from replacing the view owner's
+      // selection during that render; user events arrive after this microtask.
+      collectionSettling = true;
+      queueMicrotask(() => { collectionSettling = false; });
+    });
     return (
-      <div class="workspace-tabs">
+      <Tabs class="br-tabs workspace-tabs" value={selectedViewId()}
+        onChange={(viewId) => {
+          if (collectionSettling) return;
+          if (viewId !== selectedViewId() && options.workspaceViewIds().includes(viewId)) {
+            options.activateWorkspaceView(viewId, true);
+          }
+        }}>
         <Show when={options.tabScrollState().overflowing}>
-          <button
+          <Button variant="quiet"
             class="workspace-tab-scroll workspace-tab-scroll--backward"
             type="button"
             aria-label="Scroll workspace tabs left"
@@ -53,13 +75,11 @@ export function createWorkspaceTabs(options: WorkspaceTabsOptions) {
             <svg viewBox="0 0 20 20" aria-hidden="true">
               <path d="m12.5 4.5-5 5.5 5 5.5" />
             </svg>
-          </button>
+          </Button>
         </Show>
-        <div
-          class="workspace-tab-list"
-          role="tablist"
+        <Tabs.List
+          class="br-tab-list workspace-tab-list"
           aria-label="Open workspaces"
-          aria-orientation="horizontal"
           ref={options.registerTabList}
           onScroll={options.updateTabScrollState}
         >
@@ -96,83 +116,21 @@ export function createWorkspaceTabs(options: WorkspaceTabsOptions) {
               const panelId = `workspace-panel-${viewId}`;
               return (
                 <div class="workspace-tab-wrap" role="presentation">
-                  <UiPopoverMenu
-                    class="workspace-tab-menu"
-                    panelClass="workspace-tab-menu__items"
-                    label={`${pluginInstance() === undefined ? "Session" : "View"} options for ${title()}`}
-                    tooltip={
-                      pluginInstance() === undefined
-                        ? "Session options"
-                        : "Installed view options"
-                    }
-                  >
-                    {() => (
-                      <Show
-                        when={pluginInstance()}
-                        fallback={
-                          <>
-                            <button
-                              type="button"
-                              role="menuitem"
-                              aria-label={`Close ${title()} view without archiving`}
-                              disabled={options.sessionChanging()}
-                              onClick={() => void options.closeSessionView(viewId)}
-                            >
-                              Close
-                            </button>
-                            <button
-                              type="button"
-                              role="menuitem"
-                              disabled={options.sessionChanging()}
-                              onClick={() => void options.renameSessionView(viewId)}
-                            >
-                              Rename
-                            </button>
-                            <button
-                              type="button"
-                              role="menuitem"
-                              aria-label={`Archive ${title()} and preserve its history`}
-                              disabled={options.sessionChanging()}
-                              onClick={() => void options.archiveSessionView(viewId)}
-                            >
-                              Archive
-                            </button>
-                            <details class="workspace-tab-info">
-                              <summary role="menuitem">Info</summary>
-                              <SessionInfo snapshot={snapshot()} />
-                            </details>
-                          </>
-                        }
-                      >
-                        {(instance) => (
-                          <>
-                            <button
-                              type="button"
-                              role="menuitem"
-                              onClick={() => options.closePluginView(viewId)}
-                            >
-                              Close view
-                            </button>
-                            <details class="workspace-tab-info">
-                              <summary role="menuitem">Exact release info</summary>
-                              <PluginViewInfo view={instance().view} />
-                            </details>
-                          </>
-                        )}
-                      </Show>
-                    )}
-                  </UiPopoverMenu>
-                  <button
+                  <Show when={!options.externalTabMount()}>
+                    <TabMenu viewId={viewId} title={title()} snapshot={snapshot()}
+                      pluginInstance={pluginInstance()} active={active()} />
+                  </Show>
+                  <Tabs.Trigger value={viewId}
                     ref={(element) => options.registerTab(viewId, element)}
                     id={tabId}
-                    class="workspace-tab"
+                    class="br-tab workspace-tab"
                     classList={{
-                      "workspace-tab--active": active(),
                       "workspace-tab--attention": approvalPending(),
                     }}
-                    type="button"
-                    role="tab"
-                    aria-selected={active()}
+                    onKeyDown={(event) => {
+                      // Allow native Tab navigation to the trailing session menu.
+                      if (options.externalTabMount() && event.key === "Tab") event.stopPropagation();
+                    }}
                     aria-controls={panelId}
                     aria-label={`${title()}${agenticActivityLabel() === undefined
                         ? ""
@@ -181,9 +139,6 @@ export function createWorkspaceTabs(options: WorkspaceTabsOptions) {
                         ? `, ${COMPUTER_OPERATION_ATTENTION_LABEL.toLowerCase()} needed`
                         : ""
                       }${pluginStateLabel() === undefined ? "" : `, ${pluginStateLabel()}`}`}
-                    tabIndex={active() ? 0 : -1}
-                    onClick={() => options.activateWorkspaceView(viewId, true)}
-                    onKeyDown={(event) => options.handleTabKey(event, viewId)}
                   >
                     <Show when={agenticActivityLabel() !== undefined}>
                       <span
@@ -210,14 +165,19 @@ export function createWorkspaceTabs(options: WorkspaceTabsOptions) {
                         </span>
                       )}
                     </Show>
-                  </button>
+                  </Tabs.Trigger>
+                  <Show when={options.externalTabMount()}>
+                    <TabMenu viewId={viewId} title={title()} snapshot={snapshot()}
+                      pluginInstance={pluginInstance()} active={active()} />
+                  </Show>
                 </div>
               );
             }}
           </For>
-        </div>
+          <Tabs.Indicator class="br-tab-indicator" />
+        </Tabs.List>
         <Show when={options.tabScrollState().overflowing}>
-          <button
+          <Button variant="quiet"
             class="workspace-tab-scroll workspace-tab-scroll--forward"
             type="button"
             aria-label="Scroll workspace tabs right"
@@ -227,12 +187,80 @@ export function createWorkspaceTabs(options: WorkspaceTabsOptions) {
             <svg viewBox="0 0 20 20" aria-hidden="true">
               <path d="m7.5 4.5 5 5.5-5 5.5" />
             </svg>
-          </button>
+          </Button>
         </Show>
         <Show when={options.externalTabMount()}>
           <options.ViewMenu toolbar />
         </Show>
-      </div>
+      </Tabs>
+    );
+  }
+
+  function TabMenu(props: {
+    viewId: string;
+    title: string;
+    active: boolean;
+    snapshot: FrontendViewSnapshot | undefined;
+    pluginInstance: PluginWorkspaceViewInstance | undefined;
+  }) {
+    let pendingAction: (() => void) | undefined;
+    const label = () => `${props.pluginInstance === undefined ? "Session" : "View"} options for ${props.title}`;
+    const Trigger: Component<{ tooltipId?: string }> = (triggerProps) => (
+      <DropdownMenu.Trigger as={Button} variant="quiet"
+        class="br-icon-button workspace-tab-menu__trigger" aria-label={label()}
+        aria-describedby={triggerProps.tooltipId} tabIndex={props.active ? 0 : -1}>
+        <Icon name="more" />
+      </DropdownMenu.Trigger>
+    );
+    return (
+      <span class="workspace-tab-menu" onFocusIn={event => event.stopPropagation()}
+        onKeyDown={event => event.stopPropagation()}>
+        <DropdownMenu placement="bottom-start" gutter={6} fitViewport>
+          <Show when={options.externalTabMount()} fallback={
+            <UiTooltip label={props.pluginInstance === undefined ? "Session options" : "Installed view options"}>
+              {(tooltipId) => <Trigger tooltipId={tooltipId} />}
+            </UiTooltip>
+          }>
+            <Trigger />
+          </Show>
+          <DropdownMenu.Portal>
+            <DropdownMenu.Content class="br-popup br-menu workspace-tab-menu__items" aria-label={label()}
+              onCloseAutoFocus={() => {
+                const action = pendingAction;
+                pendingAction = undefined;
+                if (action) queueMicrotask(action);
+              }}>
+              <Show when={props.pluginInstance} fallback={<>
+                <DropdownMenu.Item class="br-menu-item"
+                  aria-label={`Close ${props.title} view without archiving`} disabled={options.sessionChanging()}
+                  onSelect={() => void options.closeSessionView(props.viewId)}>Close</DropdownMenu.Item>
+                <DropdownMenu.Item class="br-menu-item" disabled={options.sessionChanging()}
+                  onSelect={() => { pendingAction = () => void options.renameSessionView(props.viewId); }}>Rename</DropdownMenu.Item>
+                <DropdownMenu.Item class="br-menu-item"
+                  aria-label={`Archive ${props.title} and preserve its history`} disabled={options.sessionChanging()}
+                  onSelect={() => { pendingAction = () => void options.archiveSessionView(props.viewId); }}>Archive</DropdownMenu.Item>
+              </>}>
+                <DropdownMenu.Item class="br-menu-item"
+                  onSelect={() => options.closePluginView(props.viewId)}>Close view</DropdownMenu.Item>
+              </Show>
+              <DropdownMenu.Separator class="br-menu-separator" />
+              <DropdownMenu.Sub gutter={6} fitViewport overlap>
+                <DropdownMenu.SubTrigger class="br-menu-item">
+                  <span>{props.pluginInstance === undefined ? "Info" : "Exact release info"}</span>
+                  <Icon name="right" />
+                </DropdownMenu.SubTrigger>
+                <DropdownMenu.Portal>
+                  <DropdownMenu.SubContent class="br-popup br-menu workspace-tab-info">
+                    <Show when={props.pluginInstance} fallback={<SessionInfo snapshot={props.snapshot} />}>
+                      {(instance) => <PluginViewInfo view={instance().view} />}
+                    </Show>
+                  </DropdownMenu.SubContent>
+                </DropdownMenu.Portal>
+              </DropdownMenu.Sub>
+            </DropdownMenu.Content>
+          </DropdownMenu.Portal>
+        </DropdownMenu>
+      </span>
     );
   }
 

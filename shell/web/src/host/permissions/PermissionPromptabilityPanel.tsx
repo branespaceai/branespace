@@ -1,3 +1,4 @@
+import { Button } from "@brane-uikit";
 import { Show, createEffect, createMemo, createSignal, untrack } from "solid-js";
 
 import { ApiClientError } from "../../bridge/transport/apiClient";
@@ -157,7 +158,7 @@ export function PermissionPromptabilityPanel(
             </span>
           </div>
         </div>
-        <button
+        <Button variant="secondary"
           class="shell-button"
           type="button"
           disabled={!authorityAvailable() || loading() || recoveryLoading()}
@@ -167,7 +168,7 @@ export function PermissionPromptabilityPanel(
           }}
         >
           Refresh
-        </button>
+        </Button>
       </div>
 
       <Show when={error()}>
@@ -200,7 +201,7 @@ export function PermissionPromptabilityPanel(
           <>
             <Show when={recoveryAvailable()}>
               <div class="dogfood-action-row">
-                <button
+                <Button variant="secondary"
                   class="shell-button"
                   type="button"
                   disabled={!recoveryAvailable()}
@@ -209,7 +210,7 @@ export function PermissionPromptabilityPanel(
                   }}
                 >
                   Enable system gate
-                </button>
+                </Button>
               </div>
             </Show>
             <Show when={recoveryLoading()}>

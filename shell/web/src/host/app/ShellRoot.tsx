@@ -1,3 +1,4 @@
+import { BraneMark, Button } from "@brane-uikit";
 import {
   For,
   Show,
@@ -18,8 +19,7 @@ import {
   type ShellAuthorityState,
 } from "../../bridge/authority/stableShellAuthority";
 import type { ShellBootstrapResult } from "../../bootstrap/trustedShellBootstrap";
-import { createBundledSystemModules } from "../../bootstrap/bundledSystemModules";
-import { createAgenticRunDefaultsState } from "../../bootstrap/agenticRunDefaultsState";
+import { createRunControlsState } from "../../bootstrap/runControlsState";
 import type {
   FullRestartRecoveryNotice,
   ManagedRuntimeReconciler,
@@ -31,7 +31,7 @@ import { PermissionDecisionPanel } from "../permissions/PermissionDecisionPanel"
 import { PermissionGrantAuditPanel } from "../permissions/PermissionGrantAuditPanel";
 import { PermissionPromptabilityPanel } from "../permissions/PermissionPromptabilityPanel";
 import { ProductSurfaceHost } from "./SurfaceHost";
-import { UiLoadingIndicator } from "../ui/UiPrimitives";
+import { UiAlert, UiLoadingIndicator } from "../ui/UiPrimitives";
 
 interface ShellRootProps {
   bootstrap: ShellBootstrapResult;
@@ -164,15 +164,14 @@ function ShellRecoveryRegion(props: ShellRecoveryRegionProps) {
   return (
     <div class="shell-recovery-region">
       <Show when={props.bootstrapUnavailable}>
-        <div class="status-message" data-shell-connect-browser role="alert">
-          <span>
+        <div data-shell-connect-browser>
+          <UiAlert severity="warning" role="alert"
+            title="Browser disconnected"
+            actions={<a class="br-button" data-variant="secondary" href={window.location.href}>Reconnect</a>}>
             This browser is not connected to Branespace. Try reconnecting, or use
             a browser pairing link from Branespace. Your saved work and setup
             remain on this computer.
-          </span>
-          <a class="system-action system-action--quiet" href={window.location.href}>
-            Reconnect
-          </a>
+          </UiAlert>
         </div>
       </Show>
       <Show when={props.manualReconnect}>
@@ -211,13 +210,13 @@ function ShellRecoveryRegion(props: ShellRecoveryRegionProps) {
             role="status"
           >
             <span>{notice().message}</span>
-            <button
+            <Button variant="quiet"
               class="system-action system-action--quiet"
               type="button"
               onClick={props.onAcknowledgeNotice}
             >
               Dismiss recovery notice
-            </button>
+            </Button>
             <Show when={props.noticeError}>
               {(message) => <span role="alert">{message()}</span>}
             </Show>
@@ -248,21 +247,20 @@ interface ProductShellProps extends ShellApplicationProps {
 }
 
 function ProductShell(props: ProductShellProps) {
-  const runDefaults = createAgenticRunDefaultsState();
-  createEffect(() => runDefaults.setAuthority(props.commands));
-  onCleanup(() => runDefaults.dispose());
-  const systemModules = createBundledSystemModules({
-    agenticRunDefaults: () => props.commands ? runDefaults.operations : undefined,
-  });
+  const runControls = createRunControlsState();
+  createEffect(() => runControls.setAuthority(props.commands));
+  onCleanup(() => runControls.dispose());
   return (
     <div class="shell-root shell-root--product">
       <main class="shell-main">
         <ProductSurfaceHost
-          agenticRunDefaults={runDefaults.source}
+          runControls={runControls.source}
+          runControlOperations={props.commands ? runControls.operations : undefined}
           onboarding={props.commands}
           pluginLifecycle={props.commands}
           recoveryRegion={props.recoveryRegion}
           reconcileManagedRuntime={props.reconcileManagedRuntime}
+          nativeStats={props.commands?.nativeStats}
           pluginSettings={props.commands}
           defaultConnectionCredentials={props.commands}
           memoryRebuilds={props.commands}
@@ -282,7 +280,6 @@ function ProductShell(props: ProductShellProps) {
           operationalFailures={props.commands}
           workspaceCommands={props.workspaceCommands}
           workspaceAuthorityState={props.workspaceAuthorityState}
-          systemModules={systemModules}
         />
         <OverlayHost />
       </main>
@@ -313,12 +310,7 @@ function DeveloperConsole(props: ShellApplicationProps) {
     <div class="shell-root shell-root--developer">
       <header class="shell-header">
         <div class="shell-brand">
-          <img
-            class="shell-brand__logo"
-            src="/brane-manifold-logo.png"
-            alt=""
-            aria-hidden="true"
-          />
+          <BraneMark class="shell-brand__logo" />
           <div>
             <p class="shell-name">branespace.ai</p>
             <p class="shell-tagline">
@@ -343,7 +335,7 @@ function DeveloperConsole(props: ShellApplicationProps) {
               <StatusSummary status={status()} loading={loading()} />
             </div>
             <div class="status-actions">
-              <button
+              <Button variant="secondary"
                 class="shell-button"
                 type="button"
                 disabled={loading()}
@@ -352,7 +344,7 @@ function DeveloperConsole(props: ShellApplicationProps) {
                 }}
               >
                 Refresh
-              </button>
+              </Button>
             </div>
           </div>
 

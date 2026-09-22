@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import tempfile
 import unittest
+from collections.abc import Callable
 from contextlib import closing, contextmanager
 from pathlib import Path
 from threading import Event as ThreadEvent
@@ -45,6 +46,10 @@ from branespace.data_layer.sqlite.database.manager import (
     database_path,
 )
 from branespace.data_layer.sqlite.extensions.runtime.store import SQLiteRuntimeStore
+from branespace.data_layer.sqlite.governance.computer_delegation_policy import (
+    SQLiteComputerDelegationPolicyStore,
+    read_computer_delegation_policy,
+)
 from branespace.data_layer.sqlite.substrate.branes.store import SQLiteBraneStore
 from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
 from branespace.data_layer.sqlite.substrate.relations.store import SQLiteRelationStore
@@ -62,6 +67,10 @@ from branespace.kernel.domain.agents.sequential.contracts.sequential_session_met
     validate_sequential_agent_run_job_metadata,
 )
 from branespace.kernel.domain.extensions.runtime import MoveState
+from branespace.kernel.domain.governance.computer_delegation_policy import (
+    ComputerDelegationPolicy,
+    computer_delegation_policy_from_value,
+)
 from branespace.kernel.domain.substrate.json_values import to_json_compatible
 from branespace.kernel.services.branes.service import BraneRegistryService
 from branespace.kernel.services.extensions.runtime.service import RuntimeService
@@ -92,6 +101,7 @@ def _write_lock_boundary(
     target_transaction: int,
     clock: _BoundaryClock,
     boundary_time: str,
+    boundary_action: Callable | None = None,
 ):
     original_transaction = transactions.transaction
     transaction_count = 0
@@ -113,6 +123,8 @@ def _write_lock_boundary(
                     held.set()
                     if not attempted.wait(10.0):
                         raise AssertionError("computer T1 lock attempt timed out")
+                    if boundary_action is not None:
+                        boundary_action(connection)
                     clock.advance(boundary_time)
                     connection.execute("COMMIT")
                 except BaseException as exc:
@@ -148,6 +160,12 @@ def _write_lock_boundary(
 
 class SequentialComputerCallbackServiceIntegrationTests(unittest.TestCase):
     def test_known_launch_failure_is_one_completed_move_and_deferred_delivery(self) -> None:
+        self._assert_known_launch_failure()
+
+    def test_policy_tightening_after_t1_preserves_the_admitted_effects_settlement(self):
+        self._assert_known_launch_failure(tighten_policy_after_admission=True)
+
+    def _assert_known_launch_failure(self, *, tighten_policy_after_admission=False):
         with (
             tempfile.TemporaryDirectory() as temporary,
             sequential_runtime_fixture(
@@ -229,6 +247,9 @@ class SequentialComputerCallbackServiceIntegrationTests(unittest.TestCase):
                         delegations=delegations,
                         approvals=approvals,
                         operations=operations,
+                        read_policy=lambda scope: (
+                            read_computer_delegation_policy(connection).policy
+                        ),
                         ledger=SequentialComputerFactLedgerAdapter(
                             transactions=transactions,
                             events=events,
@@ -240,14 +261,29 @@ class SequentialComputerCallbackServiceIntegrationTests(unittest.TestCase):
                     process_gates=prepared.computer_process_gates,
                 )
 
-                deferred = callback.invoke(
-                    {
-                        "schema_version": 1,
-                        "executable": "/bin/printf",
-                        "arguments": ["%s", _PRIVATE_ARGUMENT],
-                        "cwd": "/tmp",
-                    }
-                )
+                execute_effect = SequentialComputerMoveFacts.execute_effect
+
+                def execute_after_policy_change(facts, **values):
+                    if tighten_policy_after_admission:
+                        self.assertTrue(facts.t1_confirmed)
+                        self.assertFalse(connection.in_transaction)
+                        SQLiteComputerDelegationPolicyStore(connection).replace_policy(
+                            expected_revision=None,
+                            policy=ComputerDelegationPolicy(maximum_delegation_lifetime_seconds=1),
+                        )
+                    return execute_effect(facts, **values)
+
+                with patch.object(
+                    SequentialComputerMoveFacts, "execute_effect", execute_after_policy_change
+                ):
+                    deferred = callback.invoke(
+                        {
+                            "schema_version": 1,
+                            "executable": "/bin/printf",
+                            "arguments": ["%s", _PRIVATE_ARGUMENT],
+                            "cwd": "/tmp",
+                        }
+                    )
                 delivered = to_json_compatible(deferred.materialize_for_callback_delivery())
                 with self.assertRaisesRegex(RuntimeError, "unavailable"):
                     deferred.materialize_for_callback_delivery()
@@ -307,12 +343,21 @@ class SequentialComputerCallbackServiceIntegrationTests(unittest.TestCase):
             expected_failure="computer_operation_approval_expired",
         )
 
+    def test_tightened_policy_after_preparation_is_rechecked_under_the_t1_write_lock(self):
+        self._assert_t1_lock_boundary(
+            approval_requirement="run_delegated",
+            expected_reason="unavailable",
+            expected_failure="binding_or_authority_changed",
+            tighten_policy=True,
+        )
+
     def _assert_t1_lock_boundary(
         self,
         *,
         approval_requirement: str,
         expected_reason: str,
         expected_failure: str,
+        tighten_policy: bool = False,
     ) -> None:
         with (
             tempfile.TemporaryDirectory() as temporary,
@@ -323,6 +368,7 @@ class SequentialComputerCallbackServiceIntegrationTests(unittest.TestCase):
                     "    return {'schema_version': 1, 'output': []}\n"
                 ),
                 computer_approval_requirement=approval_requirement,
+                computer_allowance=2 if tighten_policy else 1,
                 delegation_lifetime_seconds=(
                     600 if approval_requirement == "per_operation" else 300
                 ),
@@ -333,7 +379,9 @@ class SequentialComputerCallbackServiceIntegrationTests(unittest.TestCase):
             metadata = validate_sequential_agent_run_job_metadata(claim.job.payload)
             initial_time = claim.delegation.state_changed_at
             boundary_time = (
-                claim.delegation.scope.expires_at
+                initial_time
+                if tighten_policy
+                else claim.delegation.scope.expires_at
                 if approval_requirement == "run_delegated"
                 else sequential_computer_operation_approval_expires_at(
                     issued_at=initial_time,
@@ -393,6 +441,18 @@ class SequentialComputerCallbackServiceIntegrationTests(unittest.TestCase):
                 target_transaction = 1 if approval_requirement == "run_delegated" else 3
                 provider_effect_calls = 0
 
+                def replace_policy(connection):
+                    store = SQLiteComputerDelegationPolicyStore(connection)
+                    current = read_computer_delegation_policy(connection)
+                    store.replace_in_transaction(
+                        expected_revision=current.revision,
+                        value=ComputerDelegationPolicy(
+                            maximum_computer_allowance=1,
+                            maximum_delegation_lifetime_seconds=1800,
+                        ).value(),
+                        require_valid_current=computer_delegation_policy_from_value,
+                    )
+
                 def reject_provider_effect(*_args, **_kwargs):
                     nonlocal provider_effect_calls
                     provider_effect_calls += 1
@@ -405,6 +465,7 @@ class SequentialComputerCallbackServiceIntegrationTests(unittest.TestCase):
                         target_transaction=target_transaction,
                         clock=clock,
                         boundary_time=boundary_time,
+                        boundary_action=replace_policy if tighten_policy else None,
                     ),
                     patch.object(
                         LocalSequentialComputerOperationApprovalPresenter,
@@ -457,7 +518,11 @@ class SequentialComputerCallbackServiceIntegrationTests(unittest.TestCase):
                 assert delegation is not None
                 self.assertEqual(delegation.allowance_reserved, 0)
                 self.assertIsNone(delegation.active_operation_id)
-                if approval_requirement == "run_delegated":
+                if tighten_policy:
+                    self.assertIs(delegation.state, SequentialRunDelegationState.ACTIVE)
+                    self.assertEqual(delegation.scope.payload["allowance_total"], 2)
+                    self.assertIsNone(computer.approvals.get_nonterminal_for_run(claim.run.id))
+                elif approval_requirement == "run_delegated":
                     self.assertIs(delegation.state, SequentialRunDelegationState.EXPIRED)
                     self.assertIsNone(computer.approvals.get_nonterminal_for_run(claim.run.id))
                 else:

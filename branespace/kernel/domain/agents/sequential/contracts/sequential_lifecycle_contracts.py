@@ -41,6 +41,7 @@ from branespace.kernel.domain.agents.sequential.contracts.sequential_contract_pr
     uuid,
     validate_text_blocks,
 )
+from branespace.kernel.domain.governance.computer_delegation_policy import MAX_EXACT_INTEGER
 from branespace.kernel.domain.models.model_inference import MODEL_INFER_REQUEST_SCHEMA_ID
 from branespace.kernel.domain.models.model_inference_contextual import (
     MODEL_INFER_CONTEXTUAL_REQUEST_SCHEMA_ID,
@@ -60,7 +61,7 @@ from branespace.kernel.domain.tools.agent.authority.scopes import (
     OPTIONAL_CONTEXT_MODEL_TOOLS_SCOPE_ID,
 )
 
-AGENT_RUN_SEQUENTIAL_MAX_COMPUTER_ALLOWANCE = 16
+AGENT_RUN_SEQUENTIAL_MAX_COMPUTER_ALLOWANCE = MAX_EXACT_INTEGER
 
 _MOVE_METADATA_COMMON_FIELDS = frozenset(
     {

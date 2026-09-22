@@ -1,4 +1,6 @@
+import { Button } from "@brane-uikit";
 import { Show } from "solid-js";
+import { UiTooltip } from "../ui/UiPrimitives";
 
 export function OnboardingStatusNotice(props: {
   readonly visible: boolean;
@@ -11,14 +13,14 @@ export function OnboardingStatusNotice(props: {
         <span>
           Branespace could not check your saved setup. Try again when the connection is available.
         </span>
-        <button
+        <Button variant="quiet"
           class="system-action system-action--quiet"
           type="button"
           disabled={!props.retryAvailable}
           onClick={props.retry}
         >
           Retry setup check
-        </button>
+        </Button>
       </div>
     </Show>
   );
@@ -50,8 +52,12 @@ export function SetupStatus(props: {
     return props.activated ? "will load when you finish" : "included in setup";
   };
   return (
-    <span class={`onboarding__status is-${state()}`}>
-      {props.label}: {detail()}
-    </span>
+    <UiTooltip material="glass" label={`${props.label}: ${detail()}`}>
+      {(tooltipId) => (
+        <span class={`onboarding__status is-${state()}`} tabIndex={0} aria-describedby={tooltipId}>
+          {props.label}
+        </span>
+      )}
+    </UiTooltip>
   );
 }

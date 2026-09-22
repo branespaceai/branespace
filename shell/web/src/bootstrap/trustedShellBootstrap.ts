@@ -29,6 +29,8 @@ import {
 } from "./trustedShellReattachment";
 
 const BOOTSTRAP_DEADLINE_MS = 10_000;
+// This identity lives only in this document, never in persisted browser storage.
+let documentPageInstanceId: string | undefined;
 const RUNTIME_RESTART_REQUIRED_MESSAGE =
   "Branespace is still finishing a plugin update. Wait a moment, then reload this page. If this message returns, quit and reopen Branespace completely.";
 
@@ -49,6 +51,7 @@ interface BootstrapOptions {
 export type ShellBootstrapResult =
   | { readonly state: "absent" }
   | { readonly state: "failed" }
+  | { readonly state: "temporarily_unavailable" }
   | {
       readonly state: "runtime_restart_required";
       readonly message: string;
@@ -237,6 +240,14 @@ async function bootstrapStoredBrowserBinding(
   try {
     return await renewAndRetainBrowserBinding(binding, store, options);
   } catch (error) {
+    if (error instanceof BrowserBindingClientError && [
+      "transport_failure", "challenge_unknown", "challenge_consumed",
+      "expired", "quota_exceeded",
+    ].includes(error.code)) {
+      // Retry only proof-of-possession renewal of existing custody. Preserve
+      // both the key and any managed-runtime hold while Core is unavailable.
+      return { state: "temporarily_unavailable" };
+    }
     if (
       binding.state === "pending" &&
       error instanceof BrowserBindingClientError &&
@@ -265,7 +276,7 @@ async function renewAndRetainBrowserBinding(
   store: BrowserBindingStore,
   options: BootstrapOptions,
 ): Promise<ShellBootstrapResult> {
-  const pageInstanceId = crypto.randomUUID();
+  const pageInstanceId = documentPageInstanceId ??= crypto.randomUUID();
   const renewalController = new AbortController();
   const abortRenewal = () => renewalController.abort();
   if (options.signal?.aborted) {

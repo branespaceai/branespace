@@ -13,14 +13,14 @@ export interface ResolvedSpatialPalette {
 type SpatialPaletteValues = Omit<ResolvedSpatialPalette, "key">;
 
 const DARK_SPATIAL_PALETTE_VALUES: SpatialPaletteValues = {
-  surface: "#06151c",
-  text: "#edf7ff",
-  muted: "#9eb3be",
-  user: "#78a8ff",
-  assistant: "#74dce5",
-  neutral: "#a4b5bf",
-  emphasis: "#9cf2e7",
-  edgeMuted: "rgba(82, 113, 123, 0.72)",
+  surface: "#23252b",
+  text: "#f0f0f2",
+  muted: "#9a9ca9",
+  user: "#d5ccec",
+  assistant: "#b1d1bc",
+  neutral: "#9a9ca9",
+  emphasis: "#d5ccec",
+  edgeMuted: "#3b3d46",
 };
 
 const CSS_PROPERTIES: Readonly<Record<keyof SpatialPaletteValues, string>> = {
@@ -46,7 +46,7 @@ export const DARK_SPATIAL_PALETTE: ResolvedSpatialPalette =
  *
  * GPU textures cannot resolve CSS variables or contextual keywords on their
  * own, so only concrete browser-valid colors cross this boundary. Missing or
- * invalid theme tokens fall back independently to the dark baseline.
+ * invalid theme tokens fall back independently to the Lunar baseline.
  */
 export function resolveSpatialPalette(
   element: HTMLElement,

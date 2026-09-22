@@ -31,6 +31,9 @@ from branespace.kernel.domain.agents.sequential.contracts.sequential_contract_pr
     strict_json_snapshot,
 )
 from branespace.kernel.domain.capabilities.contract_primitives import CANONICAL_JSON_PROTOCOL
+from branespace.kernel.domain.governance.agent_run_policy import (
+    agent_run_policy_snapshot_from_value,
+)
 from branespace.kernel.domain.tools.agent.authority.delegation_requests import (
     require_tool_delegation_deadline,
     validate_tool_delegation_requests,
@@ -241,8 +244,14 @@ def validate_function_tool_displayed_plan_payload(value: Any) -> Mapping[str, An
     )
     if constructed:
         fields = fields | {"response_construction"}
+    if "agent_run_policy" in snapshot:
+        fields = fields | {"agent_run_policy"}
     payload = exact_object(snapshot, fields, "function-tool displayed plan")
     schema(payload, schemas["plan"])
+    if "agent_run_policy" in payload:
+        payload["agent_run_policy"] = agent_run_policy_snapshot_from_value(
+            payload["agent_run_policy"]
+        ).value()
     if constructed:
         payload["response_construction"] = validate_construction_display(
             payload["response_construction"]

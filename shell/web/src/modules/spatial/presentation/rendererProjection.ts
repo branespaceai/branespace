@@ -170,10 +170,10 @@ export function spatialRendererFiles(
 
 export function accentForRole(role: SpatialSemanticNeighborhoodNode["role"]): string {
   if (role === "user") {
-    return "#78a8ff";
+    return "#d5ccec";
   }
   if (role === "assistant") {
-    return "#62d3c3";
+    return "#b1d1bc";
   }
-  return "#9bb1c2";
+  return "#9a9ca9";
 }

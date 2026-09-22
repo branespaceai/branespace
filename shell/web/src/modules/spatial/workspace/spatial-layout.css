@@ -1,22 +1,24 @@
+
+@layer br.layout {
 .spatial-enhancement {
-  --spatial-cyan: var(--shell-link);
-  --spatial-text: var(--shell-text);
-  --spatial-muted: var(--shell-muted);
-  --spatial-panel: var(--shell-panel);
-  --spatial-reader-surface: var(--shell-panel-subtle);
-  --spatial-reader-title: var(--shell-text);
-  --spatial-reader-summary: var(--shell-muted);
-  --spatial-reader-question: var(--shell-link);
-  --spatial-reader-response: var(--shell-pass);
-  --spatial-reader-shadow: 0 11px 28px rgba(0, 0, 0, 0.2);
-  --spatial-card-surface: var(--shell-panel);
-  --spatial-card-text: var(--shell-text);
-  --spatial-card-muted: var(--shell-muted);
-  --spatial-card-user: var(--shell-link);
-  --spatial-card-assistant: var(--shell-pass);
-  --spatial-card-neutral: var(--shell-muted);
-  --spatial-card-emphasis: var(--shell-link);
-  --spatial-card-edge-muted: var(--shell-border);
+  --spatial-cyan: var(--br-accent);
+  --spatial-text: var(--br-text);
+  --spatial-muted: var(--br-text-muted);
+  --spatial-panel: var(--br-surface);
+  --spatial-reader-surface: var(--br-inset);
+  --spatial-reader-title: var(--br-text);
+  --spatial-reader-summary: var(--br-text-muted);
+  --spatial-reader-question: var(--br-accent);
+  --spatial-reader-response: var(--br-success);
+  --spatial-reader-shadow: 0 11px 28px var(--br-border);
+  --spatial-card-surface: var(--br-surface);
+  --spatial-card-text: var(--br-text);
+  --spatial-card-muted: var(--br-text-muted);
+  --spatial-card-user: var(--br-accent);
+  --spatial-card-assistant: var(--br-success);
+  --spatial-card-neutral: var(--br-text-muted);
+  --spatial-card-emphasis: var(--br-accent);
+  --spatial-card-edge-muted: var(--br-border);
   position: absolute;
   z-index: 1;
   inset: 0;
@@ -30,9 +32,7 @@
   inset: 0;
   opacity: 0.3;
   background:
-    radial-gradient(circle at 18% 28%, rgba(72, 187, 202, 0.17), transparent 18%),
-    radial-gradient(circle at 84% 62%, rgba(91, 102, 206, 0.15), transparent 24%),
-    radial-gradient(circle at 68% 12%, rgba(88, 214, 176, 0.08), transparent 16%);
+    var(--br-surface);
 }
 
 .spatial-toolbar {
@@ -45,12 +45,11 @@
   gap: 6px;
   max-width: calc(100% - 36px);
   padding: 7px;
-  border: 1px solid var(--shell-border);
-  border-radius: 11px;
+  border: 1px solid var(--br-border);
+  border-radius: var(--br-radius-control);
   pointer-events: auto;
-  background: var(--shell-panel);
-  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.25);
-  backdrop-filter: blur(14px);
+  background: var(--br-surface);
+  box-shadow: var(--br-shadow-panel);
 }
 
 .spatial-heading {
@@ -62,41 +61,12 @@
 }
 
 .spatial-control {
-  min-height: 34px;
-  padding: 0 10px;
-  border: 1px solid var(--shell-border);
-  border-radius: 7px;
-  color: var(--spatial-text);
-  background: var(--shell-control-bg);
-  cursor: pointer;
-  font-size: 0.69rem;
-  font-weight: 780;
+  min-height: var(--br-control-height);
 }
 
-.spatial-control--primary {
-  color: var(--shell-on-accent);
-  border-color: transparent;
-  background: var(--shell-accent);
-}
-
-.spatial-control--icon {
-  padding: 0 8px;
-}
-
-.spatial-control:disabled {
-  color: var(--shell-disabled-text);
-  border-color: var(--shell-disabled-border);
-  background: var(--shell-disabled-bg);
-  cursor: not-allowed;
-  opacity: 1;
-}
-
-.spatial-control:focus-visible,
-.spatial-card:focus-visible,
 .spatial-alternative__summary:focus-visible,
-.spatial-alternative__item:focus-visible,
 .spatial-reader-semantic-card:focus-visible {
-  outline: 2px solid var(--shell-focus);
+  outline: 2px solid var(--br-focus);
   outline-offset: 3px;
 }
 
@@ -111,13 +81,19 @@
 }
 
 .spatial-status[hidden],
+.spatial-enhancement[hidden],
+.spatial-toolbar[hidden],
+.spatial-field[hidden],
+.spatial-atmosphere[hidden],
+.spatial-control--primary[hidden],
+.spatial-enhancement[data-reader-ready="false"] .spatial-alternative,
 .spatial-semantic-loading[hidden] {
   display: none !important;
 }
 
 .spatial-recovery-limitation {
   margin: 0;
-  color: var(--shell-muted);
+  color: var(--br-text-muted);
   font-size: 0.76rem;
   line-height: 1.45;
 }
@@ -161,16 +137,16 @@
   min-height: 168px;
   padding: 18px;
   overflow: hidden;
-  border: 1px solid var(--shell-border);
-  border-radius: 14px;
-  background: var(--shell-panel-subtle);
+  border: 1px solid var(--br-border);
+  border-radius: var(--br-radius-panel);
+  background: var(--br-inset);
 }
 
 .spatial-particle-skeleton::after {
   content: "";
   position: absolute;
   inset: 0;
-  background: linear-gradient(100deg, transparent 15%, color-mix(in srgb, var(--shell-text) 9%, transparent) 50%, transparent 85%);
+  background: linear-gradient(100deg, transparent 15%, color-mix(in srgb, var(--br-text) 9%, transparent) 50%, transparent 85%);
   transform: translateX(-100%);
   animation: spatial-particle-shimmer 1.6s ease-in-out infinite;
 }
@@ -179,8 +155,8 @@
   display: block;
   flex-shrink: 0;
   height: 9px;
-  border-radius: 4px;
-  background: color-mix(in srgb, var(--shell-text) 12%, transparent);
+  border-radius: var(--br-radius-control);
+  background: color-mix(in srgb, var(--br-text) 12%, transparent);
 }
 
 .spatial-particle-skeleton > .spatial-particle-skeleton__source { width: 32%; }
@@ -204,4 +180,6 @@
   transform: scale(var(--spatial-zoom, 1));
   transform-origin: 50% 50%;
   transition: transform 280ms ease;
+}
+
 }

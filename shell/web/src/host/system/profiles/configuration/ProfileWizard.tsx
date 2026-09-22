@@ -1,12 +1,16 @@
+import { Button, DropdownMenu, Icon, RadioGroup } from "@brane-uikit";
 import {
   For,
   Show,
   createEffect,
   createSignal,
   onCleanup,
+  onMount,
   type JSX,
 } from "solid-js";
-import { ProfileHelpTip } from "../catalog/SystemProfilePresentation";
+import { UiAlert, UiKeyValueTable } from "../../../ui/UiPrimitives";
+import { ProfileTextField } from "./ProfileControls";
+import { ProfileHelpTip, useProfileDialog } from "../catalog/SystemProfilePresentation";
 
 export interface ProfileWizardStep {
   readonly id: string;
@@ -29,10 +33,15 @@ export function ProfileWizard(props: {
   readonly class?: string;
   readonly notices?: JSX.Element;
   readonly subject?: string;
+  readonly noValidate?: boolean;
   readonly saveNotice?: string;
   readonly children: JSX.Element;
 }) {
+  const dialog = useProfileDialog();
   const [issue, setIssue] = createSignal<string>();
+  const [popupOwner, setPopupOwner] = createSignal<HTMLElement>();
+  let form!: HTMLFormElement;
+  onMount(() => setPopupOwner(form.closest<HTMLElement>('[role="dialog"]') ?? undefined));
   const index = () =>
     Math.max(
       0,
@@ -49,7 +58,11 @@ export function ProfileWizard(props: {
     props.step;
     setIssue(undefined);
     queueMicrotask(() => {
-      if (!disposed) heading?.focus({ preventScroll: true });
+      if (!disposed) {
+        const viewport = heading?.closest<HTMLElement>(".profile-wizard__body");
+        if (viewport) viewport.scrollTop = 0;
+        heading?.focus({ preventScroll: true });
+      }
     });
   });
   function move(target: number) {
@@ -80,35 +93,15 @@ export function ProfileWizard(props: {
   }
   return (
     <form
+      ref={form}
       class={`profile-editor-form profile-wizard ${props.class ?? ""}`}
       aria-busy={props.busy}
+      noValidate
       onSubmit={(event) => {
         event.preventDefault();
         submit();
       }}
     >
-      <nav class="profile-wizard__steps" aria-label={`${props.subject ?? "Profile"} setup steps`}>
-        <ol>
-          <For each={props.steps}>
-            {(item, position) => (
-              <li>
-                <button
-                  type="button"
-                  aria-label={item.title}
-                  aria-current={item.id === props.step ? "step" : undefined}
-                  disabled={props.busy}
-                  onClick={() => move(position())}
-                >
-                  <span class="profile-wizard__number" aria-hidden="true">
-                    {position() + 1}
-                  </span>
-                  <span>{item.title}</span>
-                </button>
-              </li>
-            )}
-          </For>
-        </ol>
-      </nav>
       <div class="profile-wizard__body">
         <header class="profile-wizard__intro">
           <p class="profile-wizard__eyebrow">
@@ -119,52 +112,69 @@ export function ProfileWizard(props: {
           </h3>
           <p>{current().description}</p>
         </header>
+        {props.children}
+      </div>
+      <footer class="profile-wizard__footer-stack">
+        <div class="profile-wizard__notices">
+          <Show when={dialog?.notice()}>{message => <UiAlert severity="warning" role="alert">{message()}</UiAlert>}</Show>
         {props.notices}
         <Show when={issue()}>
-          <p class="system-error" role="alert">
-            {issue()}
-          </p>
+          <UiAlert severity="warning" role="alert">{issue()}</UiAlert>
         </Show>
         <Show when={last() && !props.canFinish && !props.busy}>
-          <p class="system-callout" role="status">
+          <UiAlert severity="warning" role="status">
             {props.steps.find((item) => item.issue)?.issue ??
               props.finishIssue ??
               "Complete the required choices before saving."}
-          </p>
+          </UiAlert>
         </Show>
-        {props.children}
-      </div>
-      <footer class="profile-wizard__footer">
-        <button
+        </div>
+        <div class="profile-wizard__footer">
+          <div class="profile-wizard__progress">
+            <DropdownMenu placement="top-start">
+              <DropdownMenu.Trigger as={Button} variant="quiet" type="button" disabled={props.busy}
+                aria-label="Go to profile step" class="profile-wizard__step-menu">
+                Step {index() + 1} of {props.steps.length}<small>{current().title}</small><Icon name="chevron" />
+              </DropdownMenu.Trigger>
+              <DropdownMenu.Portal mount={popupOwner()}><DropdownMenu.Content class="br-menu">
+                <For each={props.steps}>{(item, position) =>
+                  <DropdownMenu.Item as={Button} variant="quiet" type="button" class="br-menu-item"
+                    disabled={props.busy} aria-label={item.title} aria-current={item.id === props.step ? "step" : undefined}
+                    onSelect={() => move(position())}>
+                    {item.title}<Show when={item.id === props.step}><Icon name="check" /></Show>
+                  </DropdownMenu.Item>
+                }</For>
+              </DropdownMenu.Content></DropdownMenu.Portal>
+            </DropdownMenu>
+          </div>
+        <Button variant="quiet"
           type="button"
           class="system-action system-action--quiet"
           disabled={props.busy}
-          onClick={props.onCancel}
+          onClick={() => dialog ? dialog.requestClose() : props.onCancel()}
         >
           Cancel
-        </button>
-        <p>
-          {props.saveNotice ?? (props.editing
-            ? "Changes are saved only when you finish."
-            : `Your ${(props.subject ?? "profile").toLowerCase()} is saved only when you finish.`)}
-        </p>
+        </Button>
         <Show when={index() > 0}>
-          <button
+          <Button variant="quiet"
             type="button"
             class="system-action system-action--quiet"
             disabled={props.busy}
             onClick={() => move(index() - 1)}
           >
             Previous
-          </button>
+          </Button>
         </Show>
-        <button
+        <Button variant="primary"
           type="submit"
-          class="system-action"
+          class="system-action ui-async-button"
+          aria-busy={props.busy ?? false}
           disabled={props.busy || (last() && !props.canFinish)}
         >
           {last() ? "Finish" : "Next"}
-        </button>
+          <span class="ui-async-button__spinner" aria-hidden="true" hidden={!props.busy || !last()} />
+        </Button>
+        </div>
       </footer>
     </form>
   );
@@ -216,59 +226,23 @@ export function ProfileBasicsFields(props: {
   return (
     <>
       <div class="profile-editor-fields profile-editor-fields--identity">
-        <label>
-          <ProfileFieldLabel
-            label="Profile name"
-            help="A name you will recognize when choosing a profile in a conversation. You can change it later."
-          />
-          <input
-            aria-label="Profile name"
-            maxLength={128}
-            value={props.name}
-            placeholder="e.g. Research assistant"
-            disabled={props.disabled}
-            onInput={(event) => props.onName(event.currentTarget.value)}
-          />
-        </label>
+        <ProfileTextField label="Profile name" required maxLength={128} value={props.name}
+          placeholder="e.g. Research assistant" disabled={props.disabled} onChange={props.onName} />
       </div>
-      <fieldset class="profile-type-cards" disabled={props.disabled}>
-        <legend>
-          <ProfileFieldLabel
-            label="How should this profile work?"
-            help="Basic Inference provides a direct model response. Agent plans and works through a goal, with optional Memory, MCP connections and tools that you can change later."
-          />
-        </legend>
-        <For
-          each={PROFILE_RUN_TYPES.filter(
-            (item) => props.onFamily || item.id === visibleFamily(),
-          )}
-        >
-          {(item) => (
-            <label classList={{ "is-selected": visibleFamily() === item.id }}>
-              <Show when={props.onFamily}>
-                <input
-                  type="radio"
-                  name="run-profile-family"
-                  value={item.id}
-                  checked={visibleFamily() === item.id}
-                  disabled={props.disabled}
-                  onChange={() => props.onFamily?.(item.id)}
-                />
-              </Show>
-              <span>
-                <strong>{item.title}</strong>
-                <span>{item.description}</span>
-                <small>{item.example}</small>
-                <Show when={item.id === visibleFamily()}>
-                  <small class="profile-type-cards__detail">
-                    {item.detail}
-                  </small>
-                </Show>
-              </span>
-            </label>
-          )}
-        </For>
-      </fieldset>
+      <RadioGroup class="profile-type-cards" value={visibleFamily()} disabled={props.disabled || !props.onFamily}
+        onChange={value => props.onFamily?.(value as ProfileRunType)}>
+        <RadioGroup.Label class="br-label">How should this profile work?</RadioGroup.Label>
+        <div class="profile-type-cards__choices">
+          <For each={PROFILE_RUN_TYPES.filter(item => props.onFamily || item.id === visibleFamily())}>{item =>
+            <RadioGroup.Item class="profile-type-card" value={item.id}>
+              <RadioGroup.ItemInput aria-label={item.title} />
+              <RadioGroup.ItemControl class="br-radio__control"><RadioGroup.ItemIndicator class="br-radio__indicator" /></RadioGroup.ItemControl>
+              <RadioGroup.ItemLabel><strong>{item.title}</strong><span>{item.description}</span><small>{item.example}</small></RadioGroup.ItemLabel>
+            </RadioGroup.Item>
+          }</For>
+        </div>
+      </RadioGroup>
+      <p class="profile-wizard__hint">{PROFILE_RUN_TYPES.find(item => item.id === visibleFamily())?.detail}</p>
     </>
   );
 }
@@ -276,16 +250,7 @@ export function ProfileBasicsFields(props: {
 export function ProfileReview(props: {
   readonly items: readonly { label: string; value: string }[];
 }) {
-  return (
-    <dl class="profile-wizard__review">
-      <For each={props.items}>
-        {(item) => (
-          <div>
-            <dt>{item.label}</dt>
-            <dd>{item.value || "Not selected"}</dd>
-          </div>
-        )}
-      </For>
-    </dl>
-  );
+  return <UiKeyValueTable label="Review profile" compact>
+    <For each={props.items}>{item => <tr><th scope="row">{item.label}</th><td>{item.value || "Not selected"}</td></tr>}</For>
+  </UiKeyValueTable>;
 }

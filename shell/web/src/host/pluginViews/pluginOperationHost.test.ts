@@ -170,13 +170,13 @@ describe("declared plugin operation host custody", () => {
     for (const dismiss of ["cancel", "escape", "abort", "confirm"]) {
       const controller = new AbortController();
       const result = confirmPluginOperation({view: h.view, operation: operation("move"), detail: "<script>unsafe()</script>", signal: controller.signal});
-      const dialog = document.querySelector("dialog")!;
+      const dialog = document.querySelector('[role="alertdialog"]')!;
       expect(dialog.querySelector("script")).toBeNull();
       if (dismiss === "abort") controller.abort();
-      else if (dismiss === "escape") dialog.dispatchEvent(new Event("cancel", {cancelable: true}));
-      else (dialog.querySelectorAll("button")[dismiss === "confirm" ? 1 : 0] as HTMLButtonElement).click();
+      else if (dismiss === "escape") dialog.dispatchEvent(new KeyboardEvent("keydown", {key: "Escape", bubbles: true, cancelable: true}));
+      else [...dialog.querySelectorAll("button")].find(button => button.textContent === (dismiss === "confirm" ? "Confirm operation" : "Cancel"))!.click();
       expect(await result).toBe(dismiss === "confirm");
-      expect(document.querySelector("dialog")).toBeNull();
+      expect(document.querySelector('[role="alertdialog"]')).toBeNull();
     }
   });
 });

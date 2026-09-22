@@ -7,6 +7,21 @@ import { ApiClientError } from "../../../bridge/transport/apiClient";
 describe("Agentic workspace interaction boundary", () => {
   const { renderAgentic } = createWorkspaceFixture();
 
+  test("a missing run controls source blocks an ordinary autonomous turn without clearing the draft", async () => {
+    const openControls = vi.fn();
+    const { host, operations } = await renderAgentic({ runControls: undefined, onOpenRunControls: openControls });
+    const goal = await waitForElement<HTMLTextAreaElement>(host, "textarea");
+    goal.value = "Keep this draft until policy is available.";
+    goal.dispatchEvent(new Event("input", { bubbles: true }));
+    await waitFor(() => queryButton(host, "Send")?.disabled === false);
+    queryButton(host, "Send")!.click();
+    await waitFor(() => host.textContent?.includes("Run controls are unavailable. Your message has not been sent."));
+    expect(operations.submitAgentSessionTurn).not.toHaveBeenCalled();
+    expect(goal.value).toBe("Keep this draft until policy is available.");
+    queryButton(host, "Open Run controls")!.click();
+    expect(openControls).toHaveBeenCalledOnce();
+  });
+
 
   test("submits with plain Enter while preserving modified Enter and the centered send icon", async () => {
     const pending = deferred<ModelOnlyAgentRunSubmission>();
@@ -30,6 +45,8 @@ describe("Agentic workspace interaction boundary", () => {
       { altKey: true },
       { metaKey: true },
       { isComposing: true },
+      { keyCode: 229 },
+      { repeat: true },
     ] satisfies readonly KeyboardEventInit[]) {
       const event = new KeyboardEvent("keydown", {
         key: "Enter",
@@ -41,6 +58,14 @@ describe("Agentic workspace interaction boundary", () => {
       expect(event.defaultPrevented).toBe(false);
     }
     expect(submitModelOnlyRun).not.toHaveBeenCalled();
+    const matchMedia = window.matchMedia;
+    window.matchMedia = () => ({ matches: true, media: "(pointer: coarse)", onchange: null,
+      addListener() {}, removeListener() {}, addEventListener() {}, removeEventListener() {}, dispatchEvent: () => true });
+    const touchEnter = new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true });
+    expect(goal.dispatchEvent(touchEnter)).toBe(true);
+    expect(submitModelOnlyRun).not.toHaveBeenCalled();
+    window.matchMedia = matchMedia;
+
 
     const enter = new KeyboardEvent("keydown", {
       key: "Enter",

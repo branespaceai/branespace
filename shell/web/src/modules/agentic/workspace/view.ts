@@ -1,4 +1,7 @@
+import { createDialogController, type DialogController } from "@brane-uikit";
+import { createIconElement } from "@brane-uikit";
 import { setUiTooltip } from "../../../host/ui/tooltipOverlay";
+import { createProfileMenu, type ProfileMenuControl } from "../profiles/ProfileMenu";
 
 export interface WorkspaceElements {
   readonly root: HTMLElement;
@@ -10,7 +13,7 @@ export interface WorkspaceElements {
   readonly sessionStatus: HTMLElement;
   readonly profileLoading: HTMLElement;
   readonly profileMessage: HTMLElement;
-  readonly profile: HTMLSelectElement;
+  readonly profile: ProfileMenuControl;
   readonly modelMessage: HTMLElement;
   readonly profileName: HTMLElement;
   readonly modelSummary: HTMLElement;
@@ -21,14 +24,12 @@ export interface WorkspaceElements {
   readonly runDetailsSummary: HTMLElement;
   readonly runDetailsBody: HTMLElement;
   readonly manageAuthority: HTMLButtonElement;
-  readonly authorityDialog: HTMLDialogElement;
+  readonly authorityDialog: DialogController;
   readonly authorityDialogContent: HTMLElement;
   readonly authorityGrantManagement: HTMLElement;
   readonly authorityGrantList: HTMLElement;
-  readonly closeAuthorityDialog: HTMLButtonElement;
-  readonly artifactDialog: HTMLDialogElement;
+  readonly artifactDialog: DialogController;
   readonly artifactDialogTitle: HTMLElement;
-  readonly artifactDialogMeta: HTMLElement;
   readonly artifactDialogStatus: HTMLElement;
   readonly artifactDialogBody: HTMLElement;
   readonly artifactDialogImage: HTMLImageElement;
@@ -49,7 +50,6 @@ export interface WorkspaceElements {
   readonly artifactDialogCopy: HTMLButtonElement;
   readonly artifactDialogCopyStatus: HTMLElement;
   readonly artifactDialogDownload: HTMLButtonElement;
-  readonly closeArtifactDialog: HTMLButtonElement;
   readonly authorityHeading: HTMLElement;
   readonly authorityStatus: HTMLElement;
   readonly authorityGuidance: HTMLElement;
@@ -86,7 +86,7 @@ export interface WorkspaceElements {
   readonly form: HTMLFormElement;
 }
 
-export function buildWorkspace(viewId: string): WorkspaceElements {
+export function buildWorkspace(viewId: string, onProfileSelect: (value: string) => void = () => {}): WorkspaceElements {
   const suffix = viewId.replace(/[^a-zA-Z0-9_-]/g, "-");
   const root = element("section", "agentic-workspace");
   root.setAttribute("aria-labelledby", `agentic-title-${suffix}`);
@@ -246,7 +246,7 @@ export function buildWorkspace(viewId: string): WorkspaceElements {
   outputAnnouncer.setAttribute("role", "status");
   outputAnnouncer.setAttribute("aria-live", "polite");
   outputAnnouncer.setAttribute("aria-atomic", "true");
-  const history = element("div", "agentic-history");
+  const history = element("div", "agentic-history br-chat-thread");
   history.id = `agentic-conversation-${suffix}`;
   history.tabIndex = -1;
   historySection.append(
@@ -257,7 +257,7 @@ export function buildWorkspace(viewId: string): WorkspaceElements {
   );
   reader.append(sessionBar, historySection, resultSection);
 
-  const composer = element("aside", "agentic-composer");
+  const composer = element("aside", "agentic-composer br-composer br-frosted");
   composer.setAttribute("aria-label", "Compose a message");
   const form = document.createElement("form");
   form.className = "agentic-form";
@@ -276,13 +276,7 @@ export function buildWorkspace(viewId: string): WorkspaceElements {
     "Loading profiles…",
     "agentic-profile-loading",
   );
-  const profile = document.createElement("select");
-  const profileField = labeledControl(
-    `run-profile-${suffix}`,
-    "Active profile",
-    profile,
-    "agentic-field--profile",
-  );
+  const profile = createProfileMenu(`run-profile-${suffix}`, onProfileSelect);
 
   const modelMessage = element(
     "p",
@@ -316,9 +310,8 @@ export function buildWorkspace(viewId: string): WorkspaceElements {
   technicalDetails.append(technicalFacts);
   profileSummary.append(profileName, modelSummary, egress, technicalDetails);
 
-  const authorityCard = element("section", "agentic-authority-card");
-  const authorityHeading = element("h4", "", "Model authorization");
-  authorityCard.append(authorityHeading);
+  const authorityContent = element("section", "agentic-authority-content");
+  const authorityHeading = element("h4", "agentic-authority-heading", "Model authorization");
   const authorityStatus = element(
     "p",
     "agentic-authority-status",
@@ -327,6 +320,7 @@ export function buildWorkspace(viewId: string): WorkspaceElements {
   authorityStatus.setAttribute("role", "status");
   const authorityActions = element("div", "agentic-authority-actions");
   const authorize = button("Authorize this profile", "agentic-secondary-action");
+  authorize.dataset.variant = "primary";
   const revoke = button(
     "Revoke conversation-context access",
     "agentic-secondary-action agentic-history-authority-revoke",
@@ -336,7 +330,6 @@ export function buildWorkspace(viewId: string): WorkspaceElements {
   authorize.hidden = true;
   revoke.hidden = true;
   authorityActions.append(authorize, revoke);
-  authorityCard.append(authorityStatus, authorityActions);
   const runDetails = document.createElement("details");
   runDetails.className = "agentic-run-details";
   runDetails.hidden = true;
@@ -352,31 +345,15 @@ export function buildWorkspace(viewId: string): WorkspaceElements {
     "agentic-guidance",
     "Core requires an explicit decision for this exact profile before the run can start.",
   );
-  runDetailsBody.append(authorityCard, authorityGuidance);
+  authorityContent.append(authorityHeading, authorityStatus, authorityGuidance, authorityActions);
+  runDetailsBody.append(authorityContent);
   runDetails.append(runDetailsBody);
   form.append(profileSummary, runDetails);
 
-  const authorityDialog = document.createElement("dialog");
-  authorityDialog.className = "agentic-authority-dialog";
-  authorityDialog.id = `agentic-authority-dialog-${suffix}`;
-  const authorityDialogTitle = element(
-    "h3",
-    "agentic-authority-dialog__title",
-    "Model data access",
-  );
-  authorityDialogTitle.id = `agentic-authority-dialog-title-${suffix}`;
-  authorityDialog.setAttribute("aria-labelledby", authorityDialogTitle.id);
-  const closeAuthorityDialog = button(
-    "Close model data access",
-    "agentic-authority-dialog__close",
-  );
-  closeAuthorityDialog.setAttribute("aria-label", "Close model data access");
-  setUiTooltip(closeAuthorityDialog, "Close model data access");
-  const authorityDialogHeader = element(
-    "header",
-    "agentic-authority-dialog__header",
-  );
-  authorityDialogHeader.append(authorityDialogTitle, closeAuthorityDialog);
+  const authorityDialog = createDialogController({
+    id: `agentic-authority-dialog-${suffix}`, class: "agentic-authority-dialog",
+    title: "Model data access", closeLabel: "Close model data access", size: "large",
+  });
   const authorityDialogContent = element(
     "div",
     "agentic-authority-dialog__content",
@@ -401,7 +378,7 @@ export function buildWorkspace(viewId: string): WorkspaceElements {
   authorityGrantList.setAttribute("role", "list");
   authorityGrantManagement.append(authorityGrantList);
   authorityDialogContent.append(authorityGrantManagement);
-  authorityDialog.append(authorityDialogHeader, authorityDialogContent);
+  authorityDialog.body.append(authorityDialogContent);
 
   const manageAuthority = button(
     "Manage model data access",
@@ -416,34 +393,11 @@ export function buildWorkspace(viewId: string): WorkspaceElements {
     element("span", "agentic-visually-hidden", "Manage model data access"),
   );
 
-  const artifactDialog = document.createElement("dialog");
-  artifactDialog.className = "agentic-artifact-dialog";
-  artifactDialog.id = `agentic-artifact-dialog-${suffix}`;
-  const artifactDialogTitle = element(
-    "h3",
-    "agentic-artifact-dialog__title",
-    "File preview",
-  );
-  artifactDialogTitle.id = `agentic-artifact-dialog-title-${suffix}`;
-  const artifactDialogMeta = element(
-    "p",
-    "agentic-artifact-dialog__meta",
-    "",
-  );
-  artifactDialogMeta.id = `agentic-artifact-dialog-meta-${suffix}`;
-  artifactDialog.setAttribute("aria-labelledby", artifactDialogTitle.id);
-  artifactDialog.setAttribute("aria-describedby", artifactDialogMeta.id);
-  const closeArtifactDialog = button(
-    "Close",
-    "agentic-artifact-dialog__close",
-  );
-  closeArtifactDialog.setAttribute("aria-label", "Close file preview");
-  setUiTooltip(closeArtifactDialog, "Close file preview");
-  const artifactDialogHeader = element(
-    "header",
-    "agentic-artifact-dialog__header",
-  );
-  artifactDialogHeader.append(artifactDialogTitle, closeArtifactDialog);
+  const artifactDialog = createDialogController({
+    id: `agentic-artifact-dialog-${suffix}`, class: "agentic-artifact-dialog",
+    title: "File preview", closeLabel: "Close file preview", size: "large", restoreFocus: false,
+  });
+  const artifactDialogTitle = artifactDialog.title;
   const artifactDialogStatus = element(
     "p",
     "agentic-artifact-dialog__status",
@@ -553,7 +507,6 @@ export function buildWorkspace(viewId: string): WorkspaceElements {
     artifactDialogPdf,
     artifactDialogTextFrame,
     artifactDialogFallback,
-    artifactDialogMeta,
   );
   const artifactDialogDownload = button(
     "Download",
@@ -624,11 +577,10 @@ export function buildWorkspace(viewId: string): WorkspaceElements {
   );
   const artifactDialogFrame = element("div", "agentic-artifact-dialog__frame");
   artifactDialogFrame.append(
-    artifactDialogHeader,
     artifactDialogBody,
     artifactDialogActions,
   );
-  artifactDialog.append(artifactDialogFrame);
+  artifactDialog.body.append(artifactDialogFrame);
 
   const goal = document.createElement("textarea");
   goal.rows = 2;
@@ -643,20 +595,21 @@ export function buildWorkspace(viewId: string): WorkspaceElements {
     ),
   );
 
+  goal.className = "agentic-control br-composer__input";
   const attachments = document.createElement("input");
   attachments.type = "file";
   attachments.multiple = true;
   attachments.id = `attachments-${suffix}`;
   attachments.className = "agentic-attachment-input";
   const attachmentField = document.createElement("label");
-  attachmentField.className = "agentic-attachment-action";
+  attachmentField.className = "agentic-attachment-action br-icon-button br-composer__attach";
   attachmentField.htmlFor = attachments.id;
   setUiTooltip(attachmentField, "Add files and images", {
     describedElement: attachments,
   });
   attachmentField.append(
     attachments,
-    element("span", "agentic-attachment-action__icon", "+"),
+    createIconElement("plus", "agentic-attachment-action__icon"),
     element(
       "span",
       "agentic-visually-hidden",
@@ -679,8 +632,10 @@ export function buildWorkspace(viewId: string): WorkspaceElements {
   attachmentList.setAttribute("aria-label", "Imported local artifacts");
   const run = button("", "agentic-run-action");
   run.type = "submit";
+  run.dataset.variant = "primary";
+  run.classList.add("br-send");
   run.append(
-    sendIcon(),
+    createIconElement("up", "agentic-run-action__icon"),
     element(
       "span",
       "agentic-visually-hidden agentic-run-action__label",
@@ -689,16 +644,16 @@ export function buildWorkspace(viewId: string): WorkspaceElements {
   );
   run.setAttribute("aria-label", "Send message");
   setUiTooltip(run, "Send message");
-  const composerFooter = element("div", "agentic-composer-footer");
-  const composerStart = element("div", "agentic-composer-footer__start");
-  const composerEnd = element("div", "agentic-composer-footer__end");
+  const composerFooter = element("div", "agentic-composer-footer br-composer__footer");
+  const composerStart = element("div", "agentic-composer-footer__start br-composer__tools");
+  const composerEnd = element("div", "agentic-composer-footer__end br-composer__tools");
   const profileControlGroup = element(
     "div",
     "agentic-profile-control-group",
   );
-  profileControlGroup.append(profileField, manageAuthority);
-  composerStart.append(attachmentField);
-  composerEnd.append(profileControlGroup, run);
+  profileControlGroup.append(profile.element, manageAuthority);
+  composerStart.append(attachmentField, profileControlGroup);
+  composerEnd.append(run);
   composerFooter.append(composerStart, composerEnd);
   form.append(
     attachmentLoading,
@@ -716,8 +671,8 @@ export function buildWorkspace(viewId: string): WorkspaceElements {
     layout,
     spatialOutlet,
     operationApprovalDock,
-    authorityDialog,
-    artifactDialog,
+    authorityDialog.host,
+    artifactDialog.host,
   );
   return {
     root,
@@ -744,10 +699,8 @@ export function buildWorkspace(viewId: string): WorkspaceElements {
     authorityDialogContent,
     authorityGrantManagement,
     authorityGrantList,
-    closeAuthorityDialog,
     artifactDialog,
     artifactDialogTitle,
-    artifactDialogMeta,
     artifactDialogStatus,
     artifactDialogBody,
     artifactDialogImage,
@@ -768,7 +721,6 @@ export function buildWorkspace(viewId: string): WorkspaceElements {
     artifactDialogCopy,
     artifactDialogCopyStatus,
     artifactDialogDownload,
-    closeArtifactDialog,
     authorityHeading,
     authorityStatus,
     authorityGuidance,
@@ -855,18 +807,6 @@ function operationFact(
   return value;
 }
 
-export function clearSelect(select: HTMLSelectElement, label: string): void {
-  clearNode(select);
-  select.append(option("", label));
-}
-
-export function option(value: string, label: string): HTMLOptionElement {
-  const item = document.createElement("option");
-  item.value = value;
-  item.textContent = label;
-  return item;
-}
-
 export function element<K extends keyof HTMLElementTagNameMap>(
   name: K,
   className = "",
@@ -892,7 +832,7 @@ function labeledControl(
   label.className = ["agentic-field", modifier].filter(Boolean).join(" ");
   label.htmlFor = id;
   control.id = id;
-  control.className = "agentic-control";
+  control.className = "br-input agentic-control";
   label.append(element("span", "agentic-field__label", text), control);
   return label;
 }
@@ -900,7 +840,8 @@ function labeledControl(
 function button(label: string, className: string): HTMLButtonElement {
   const value = document.createElement("button");
   value.type = "button";
-  value.className = className;
+  value.className = `br-button ${className}`;
+  value.dataset.variant = className.includes("run-action") ? "primary" : "quiet";
   value.textContent = label;
   return value;
 }
@@ -945,20 +886,5 @@ function copyIcon(): SVGSVGElement {
     "M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2",
   );
   icon.append(back, front);
-  return icon;
-}
-
-function sendIcon(): SVGSVGElement {
-  const namespace = "http://www.w3.org/2000/svg";
-  const icon = document.createElementNS(namespace, "svg");
-  icon.classList.add("agentic-run-action__icon");
-  icon.setAttribute("viewBox", "0 0 20 20");
-  icon.setAttribute("aria-hidden", "true");
-  icon.setAttribute("focusable", "false");
-  const shaft = document.createElementNS(namespace, "path");
-  shaft.setAttribute("d", "M10 16V4");
-  const head = document.createElementNS(namespace, "path");
-  head.setAttribute("d", "m5.5 8.5 4.5-4.5 4.5 4.5");
-  icon.append(shaft, head);
   return icon;
 }

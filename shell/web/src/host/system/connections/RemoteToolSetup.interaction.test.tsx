@@ -1,3 +1,4 @@
+import { chooseConnectionOption, openConnectionDisclosure } from "./connectionTestControls";
 import { createSignal } from "solid-js";
 import { render } from "solid-js/web";
 import { afterEach, describe, expect, test, vi } from "vitest";
@@ -140,7 +141,7 @@ describe("MCP Settings interactions", () => {
     await vi.waitFor(() => expect(host.textContent).toContain("Sign-in expired"));
     expect(isStepVisible(host, "Sign-in")).toBe(true);
     expect(host.querySelector<HTMLButtonElement>(".remote-tools__steps li:nth-child(2) button")?.disabled).toBe(true);
-    expect(button(host, "Sign in again").closest("details")).toBeNull();
+    expect(button(host, "Sign in again").closest(".br-accordion__content")).toBeNull();
     expect(operations.reviewRemoteCatalogAccess).not.toHaveBeenCalled();
     expect(operations.discoverRemoteCatalog).not.toHaveBeenCalled();
   });
@@ -175,11 +176,11 @@ describe("MCP Settings interactions", () => {
   test("requires explicit connection, gateway, access and discovery choices", async () => {
     const operations = remoteOperations();
     const host = mountSetup(operations, pluginSource());
-    expect(select(host, "MCP connection").value).toBe("");
+    expect(select(host, "MCP connection").textContent).toContain("Choose a connection");
     expect(operations.listRemoteClientOptions).not.toHaveBeenCalled();
-    change(select(host, "MCP connection"), CONNECTION);
-    await vi.waitFor(() => expect(select(host, "MCP gateway").options.length).toBe(2));
-    expect(select(host, "MCP gateway").value).toBe(OPTION);
+    await chooseConnectionOption(host, "MCP connection", CONNECTION);
+    await vi.waitFor(() => expect(select(host, "MCP gateway").disabled).toBe(false));
+    expect(select(host, "MCP gateway").textContent).toContain("Fixture gateway");
     expect(button(host, "Next").disabled).toBe(false);
     expect(operations.saveRemoteClientSelection).not.toHaveBeenCalled();
     expect(isStepVisible(host, "Connection method")).toBe(true);
@@ -252,7 +253,7 @@ describe("MCP Settings interactions", () => {
     const [records, setRecords] = createSignal([connection()]);
     const host = mount(() => <RemoteToolSetup source={customSource()} connections={records()} operations={operations} refreshRevision={0} />);
     await vi.waitFor(() => expect(select(host, "MCP gateway").disabled).toBe(false));
-    change(select(host, "MCP gateway"), OPTION);
+    await chooseConnectionOption(host, "MCP gateway", OPTION);
     button(host, "Next").click();
     await vi.waitFor(() => expect(operations.saveRemoteClientSelection).toHaveBeenCalledTimes(1));
     setRecords([connection({ status: "disabled", updatedAt: "2026-09-07T10:01:00Z" })]);
@@ -265,8 +266,8 @@ describe("MCP Settings interactions", () => {
     const deferred = new Promise<Awaited<ReturnType<RemoteToolOperations["listRemoteClientOptions"]>>>((resolve) => { resolveOptions = resolve; });
     operations.listRemoteClientOptions.mockReturnValueOnce(deferred);
     const otherHost = mountSetup(operations, pluginSource(), [connection(), connection({ connectionId: OTHER_CONNECTION, displayName: "Second account" })]);
-    change(select(otherHost, "MCP connection"), CONNECTION);
-    change(select(otherHost, "MCP connection"), OTHER_CONNECTION);
+    await chooseConnectionOption(otherHost, "MCP connection", CONNECTION);
+    await chooseConnectionOption(otherHost, "MCP connection", OTHER_CONNECTION);
     await vi.waitFor(() => expect(select(otherHost, "MCP gateway").disabled).toBe(false));
     resolveOptions({ ...clientOptions({ sourceId: "fixture.tools", connectionId: CONNECTION }), options: [{ optionId: OPTION, clientId: "old.gateway", publicName: "Old gateway", providerPluginId: "fixture.provider" }] });
     await new Promise((resolve) => setTimeout(resolve, 0));
@@ -299,14 +300,13 @@ function mountSetup(operations: RemoteToolOperations, source = customSource(), c
 }
 function button(host: HTMLElement, label: string): HTMLButtonElement {
   const found = Array.from(host.querySelectorAll("button")).find((item) => item.textContent?.trim() === label &&
-    item.closest("[hidden]") === null && item.closest("details:not([open])") === null);
+    item.closest("[hidden]") === null && item.closest(".br-accordion__content:not([data-expanded])") === null);
   if (found === undefined) throw new Error(`Button not found: ${label}`); return found;
 }
-function select(host: HTMLElement, label: string): HTMLSelectElement {
-  const found = host.querySelector<HTMLSelectElement>(`select[aria-label="${label}"]`);
+function select(host: HTMLElement, label: string): HTMLButtonElement {
+  const found = host.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`);
   if (found === null) throw new Error(`Select not found: ${label}`); return found;
 }
-function change(element: HTMLSelectElement, value: string) { element.value = value; element.dispatchEvent(new Event("change", { bubbles: true })); }
 async function reviewActive(host: HTMLElement) {
   if (isStepVisible(host, "Connection method")) {
     await vi.waitFor(() => expect(button(host, "Next").disabled).toBe(false));
@@ -320,10 +320,7 @@ async function reviewActive(host: HTMLElement) {
 function isStepVisible(host: HTMLElement, name: string) {
   return host.querySelector<HTMLElement>(`[aria-label="${name} step"]`)?.hidden === false;
 }
-function openDetails(host: HTMLElement, label: string) {
-  const details = Array.from(host.querySelectorAll("details")).find(item => item.querySelector("summary")?.textContent === label)!;
-  details.open = true;
-}
+const openDetails = openConnectionDisclosure;
 function customSource(overrides: Partial<RemoteSource> = {}): RemoteSource {
   return { sourceId: SOURCE, originClass: "custom_brane", publicName: "Fixture tools", state: "active", revision: 1,
     connectionTypeId: "fixture.mcp", endpointSettingField: "endpoint", authenticationClass: "none", connectionId: CONNECTION, ownerPluginId: null, ...overrides };

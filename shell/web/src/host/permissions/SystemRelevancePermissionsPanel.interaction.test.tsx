@@ -1,5 +1,6 @@
+import { createSignal, type ComponentProps } from "solid-js";
 import { render } from "solid-js/web";
-import { afterEach, describe, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
 import {
   RelevanceAuthorizationMutationError,
@@ -15,10 +16,15 @@ const SCOPE_DIGEST = `sha256:${"a".repeat(64)}`;
 const disposers: Array<() => void> = [];
 
 describe("System relevance permissions panel", () => {
+  beforeEach(() => {
+    vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
+    vi.spyOn(window, "scrollTo").mockImplementation(() => {});
+  });
   afterEach(() => {
     for (const dispose of disposers.splice(0)) dispose();
     document.body.replaceChildren();
     vi.restoreAllMocks();
+    vi.unstubAllGlobals();
   });
 
   test("discloses the exact route and requires an individual confirmation", async () => {
@@ -39,14 +45,16 @@ describe("System relevance permissions panel", () => {
     );
 
     await waitFor(() => host.textContent?.includes("Permission needed"));
-    expect(host.textContent).toContain("Conversation content leaves for ranking");
+    buttonByLabel(host, "Review permission").click();
+    expect(host.textContent).toContain("Conversation content for ranking");
     expect(host.textContent).toContain("example.remote_search");
-    expect(host.textContent).toContain("user_owned_remote");
-    expect(host.textContent).toContain(SCOPE_DIGEST);
+    expect(host.textContent).toContain("Your remote service");
     expect(host.textContent).not.toContain("Authorize all");
 
     button(host, "Authorize exact route").click();
     expect(grantRelevanceAuthorization).not.toHaveBeenCalled();
+    expect(host.textContent).toContain(SCOPE_DIGEST);
+    expect(host.textContent).toContain("user_owned_remote");
     expect(host.textContent).toContain("Only this source and the scope shown above");
     button(host, "Confirm authorization").click();
 
@@ -86,7 +94,8 @@ describe("System relevance permissions panel", () => {
     );
 
     await waitFor(() => host.textContent?.includes("Authorized"));
-    expect(host.textContent).toContain("A derived query vector leaves for ranking");
+    buttonByLabel(host, "Review permission").click();
+    expect(host.textContent).toContain("A derived query vector for ranking");
     expect(host.textContent).toContain("not raw conversation content");
     button(host, "Revoke exact route").click();
     button(host, "Confirm revocation").click();
@@ -98,7 +107,8 @@ describe("System relevance permissions panel", () => {
     expect(revokeRelevanceAuthorization).toHaveBeenCalledTimes(1);
     expect(inspectRelevanceAuthorizations).toHaveBeenCalledTimes(1);
 
-    buttonByLabel(host, "Refresh relevance permissions").click();
+    expect(button(host, "Revoke exact route").disabled).toBe(true);
+    buttonByLabel(host, "Refresh permission details").click();
     await waitFor(() => inspectRelevanceAuthorizations.mock.calls.length === 2);
     expect(revokeRelevanceAuthorization).toHaveBeenCalledTimes(1);
   });
@@ -123,10 +133,10 @@ describe("System relevance permissions panel", () => {
     await waitFor(
       () => inspectRelevanceMaintenanceAuthorizations.mock.calls.length === 1,
     );
-    expect(host.textContent).toContain("No active conversation");
-    expect(host.textContent).toContain("Host-managed semantic indexing");
+    expect(button(host, "Semantic indexing").getAttribute("aria-selected")).toBe("true");
+    buttonByLabel(host, "Review permission").click();
     expect(host.textContent).toContain("Authorize host-managed indexing");
-    expect(host.textContent).toContain("external_provider");
+    expect(host.textContent).toContain("External provider");
     expect(inspectRelevanceAuthorizations).not.toHaveBeenCalled();
     expect(buttonByLabel(host, "Refresh relevance permissions").disabled).toBe(
       false,
@@ -150,9 +160,199 @@ describe("System relevance permissions panel", () => {
     );
 
     await waitFor(() => host.textContent?.includes("Conversation relevance unavailable"));
-    expect(host.textContent).toContain("Host-managed semantic indexing");
+    button(host, "Semantic indexing").click();
+    buttonByLabel(host, "Review permission").click();
     expect(host.textContent).toContain("Authorize host-managed indexing");
     expect(inspectRelevanceMaintenanceAuthorizations).toHaveBeenCalledTimes(1);
+  });
+
+  test("filters compact rows without exposing technical scope until review", async () => {
+    const first = inspection("permission_needed", "query_content").routes[0]!;
+    const second = { ...first, sourcePluginId: "ai.example.calendar", destinationId: "calendar.search" };
+    const host = mount(operations({ inspectRelevanceAuthorizations: vi.fn().mockResolvedValue({ routes: [first, second] }) }),
+      undefined, true, { moduleName: id => id === SOURCE_PLUGIN_ID ? "Example Records" : "Calendar" });
+    await waitFor(() => host.textContent?.includes("Calendar"));
+    expect(host.textContent).not.toContain(SCOPE_DIGEST);
+    expect(host.textContent).not.toContain(SOURCE_PLUGIN_ID);
+    const search = host.querySelector<HTMLInputElement>('input[aria-label="Search permissions"]')!;
+    search.value = "calendar.search";
+    search.dispatchEvent(new InputEvent("input", { bubbles: true }));
+    expect(host.querySelectorAll("tbody tr")).toHaveLength(1);
+    expect(host.textContent).toContain("Permission routes: 1 of 2");
+    buttonByLabel(host, "Review permission").click();
+    expect(host.querySelector('[role="dialog"]')?.textContent).toContain("Calendar permission");
+    const disclosure = button(host, "Exact scope and technical details");
+    expect(disclosure.getAttribute("aria-expanded")).toBe("false");
+    disclosure.click();
+    expect(host.textContent).toContain(SCOPE_DIGEST);
+    buttonByLabel(host, "Close permission details").click();
+    search.value = "no matching source";
+    search.dispatchEvent(new InputEvent("input", { bubbles: true }));
+    expect(host.textContent).toContain("No permission routes match your search.");
+    button(host, "Semantic indexing").click();
+    expect(search.value).toBe("");
+    expect(host.textContent).toContain("No local source currently offers semantic indexing.");
+  });
+
+  test.each([
+    ["local_process", "The declared ranking destination runs on this device."],
+    ["external_provider", "This data leaves this device for the declared recipient."],
+    ["custom_boundary", "Review the declared data-sharing class above"],
+  ])("describes %s disclosure without inventing an egress guarantee", async (dataEgressClass, description) => {
+    const route = { ...inspection("permission_needed", "query_content").routes[0]!, dataEgressClass };
+    const api = operations({ inspectRelevanceAuthorizations: vi.fn().mockResolvedValue({ routes: [route] }) });
+    const host = mount(api);
+    await waitFor(() => host.textContent?.includes("Permission needed"));
+    buttonByLabel(host, "Review permission").click();
+    expect(host.textContent).toContain(description);
+    button(host, "Authorize exact route").click();
+    button(host, "Cancel").click();
+    expect(api.grantRelevanceAuthorization).not.toHaveBeenCalled();
+    expect(host.textContent).not.toContain("Confirm this exact permission");
+  });
+
+  test("confirms indexing independently, with its exact recipient and quiet revocation", async () => {
+    const inspect = vi.fn<RelevanceAuthorizationOperations["inspectRelevanceMaintenanceAuthorizations"]>()
+      .mockResolvedValueOnce(maintenanceInspection("permission_needed"))
+      .mockResolvedValueOnce(maintenanceInspection("authorized"))
+      .mockResolvedValue(maintenanceInspection("permission_needed"));
+    const api = operations({
+      inspectRelevanceMaintenanceAuthorizations: inspect,
+      grantRelevanceMaintenanceAuthorization: vi.fn().mockResolvedValue(maintenanceInspection("authorized")),
+      revokeRelevanceMaintenanceAuthorization: vi.fn().mockResolvedValue(maintenanceInspection("permission_needed")),
+    });
+    const host = mount(api, undefined, false);
+    await waitFor(() => host.textContent?.includes("Permission needed"));
+    buttonByLabel(host, "Review permission").click();
+    expect(host.textContent).toContain("ai.branespace.models.openai");
+    expect(host.textContent).toContain("Index storage and embedding requests have separate destinations");
+    button(host, "Authorize host-managed indexing").click();
+    expect(host.textContent).toContain(`sha256:${"b".repeat(64)}`);
+    expect(host.textContent).toContain(`sha256:${"c".repeat(64)}`);
+    expect(api.grantRelevanceMaintenanceAuthorization).not.toHaveBeenCalled();
+    button(host, "Confirm indexing authority").click();
+    await waitFor(() => inspect.mock.calls.length === 2 && !buttonByLabel(host, "Close permission details").disabled);
+    expect(api.grantRelevanceMaintenanceAuthorization).toHaveBeenCalledWith({
+      sourcePluginId: SOURCE_PLUGIN_ID, authorityScopeDigest: SCOPE_DIGEST,
+      authorizeExactScope: true, signal: expect.any(AbortSignal),
+    });
+    const revoke = button(host, "Revoke host-managed indexing");
+    expect(revoke.classList.contains("relevance-permission-action--danger")).toBe(true);
+    expect(revoke.getAttribute("data-variant")).toBe("quiet");
+    revoke.click();
+    button(host, "Confirm indexing revocation").click();
+    await waitFor(() => inspect.mock.calls.length === 3);
+    expect(api.revokeRelevanceMaintenanceAuthorization).toHaveBeenCalledWith({
+      sourcePluginId: SOURCE_PLUGIN_ID, authorityScopeDigest: SCOPE_DIGEST,
+      revokeExactScope: true, signal: expect.any(AbortSignal),
+    });
+    expect(api.grantRelevanceAuthorization).not.toHaveBeenCalled();
+    expect(api.revokeRelevanceAuthorization).not.toHaveBeenCalled();
+  });
+
+  test("shows progress in the confirmation button and blocks duplicate actions", async () => {
+    const mutation = deferred<RelevanceAuthorizationInspection>();
+    const api = operations({
+      inspectRelevanceAuthorizations: vi.fn().mockResolvedValue(inspection("permission_needed", "query_content")),
+      grantRelevanceAuthorization: vi.fn().mockReturnValue(mutation.promise),
+    });
+    const host = mount(api);
+    await waitFor(() => host.textContent?.includes("Permission needed"));
+    buttonByLabel(host, "Review permission").click();
+    button(host, "Authorize exact route").click();
+    const confirm = button(host, "Confirm authorization");
+    confirm.click(); confirm.click();
+    expect(confirm.getAttribute("aria-busy")).toBe("true");
+    expect(confirm.disabled).toBe(true);
+    expect(confirm.querySelector<HTMLElement>(".ui-async-button__spinner")?.hidden).toBe(false);
+    expect(buttonByLabel(host, "Close permission details").disabled).toBe(true);
+    expect(buttonByLabel(host, "Refresh permission details").disabled).toBe(true);
+    expect(button(host, "Cancel").disabled).toBe(true);
+    expect(api.grantRelevanceAuthorization).toHaveBeenCalledTimes(1);
+    mutation.resolve(inspection("authorized", "query_content"));
+    await waitFor(() => !buttonByLabel(host, "Close permission details").disabled);
+  });
+
+  test("requires a fresh review when refresh replaces the exact scope", async () => {
+    const changedScope = `sha256:${"d".repeat(64)}`;
+    const changed = { routes: [{ ...inspection("permission_needed", "query_content").routes[0]!, authorityScopeDigest: changedScope }] };
+    const api = operations({
+      inspectRelevanceAuthorizations: vi.fn()
+        .mockResolvedValueOnce(inspection("permission_needed", "query_content"))
+        .mockResolvedValue(changed),
+      grantRelevanceAuthorization: vi.fn().mockResolvedValue(changed),
+    });
+    const host = mount(api);
+    await waitFor(() => host.textContent?.includes("Permission needed"));
+    buttonByLabel(host, "Review permission").click();
+    button(host, "Authorize exact route").click();
+    buttonByLabel(host, "Refresh permission details").click();
+    await waitFor(() => host.textContent?.includes(changedScope));
+    expect(host.textContent).not.toContain("Confirm authorization");
+    expect(api.grantRelevanceAuthorization).not.toHaveBeenCalled();
+    button(host, "Authorize exact route").click();
+    button(host, "Confirm authorization").click();
+    await waitFor(() => vi.mocked(api.grantRelevanceAuthorization).mock.calls.length === 1);
+    expect(vi.mocked(api.grantRelevanceAuthorization).mock.calls[0]?.[0].authorityScopeDigest).toBe(changedScope);
+  });
+
+  test("invalidates a pending review when browser authority is lost", async () => {
+    const [available, setAvailable] = createSignal(true);
+    const api = operations({ inspectRelevanceAuthorizations: vi.fn().mockResolvedValue(inspection("permission_needed", "query_content")) });
+    const host = mount(api, undefined, true, { get authorityAvailable() { return available(); } });
+    await waitFor(() => host.textContent?.includes("Permission needed"));
+    buttonByLabel(host, "Review permission").click();
+    button(host, "Authorize exact route").click();
+    const staleConfirm = button(host, "Confirm authorization");
+    setAvailable(false);
+    expect(host.querySelector('[role="dialog"]')).toBeNull();
+    expect(host.textContent).toContain("Browser access unavailable");
+    staleConfirm.click();
+    expect(api.grantRelevanceAuthorization).not.toHaveBeenCalled();
+    expect(buttonByLabel(host, "Refresh relevance permissions").disabled).toBe(true);
+  });
+
+  test("closes stale details when the conversation changes and ignores the old result", async () => {
+    const nextSession = "22222222-2222-4222-8222-222222222222";
+    const [sessionId, setSessionId] = createSignal(SESSION_ID);
+    const mutation = deferred<RelevanceAuthorizationInspection>();
+    const inspect = vi.fn().mockResolvedValueOnce(inspection("permission_needed", "query_content")).mockResolvedValue({ routes: [] });
+    const api = operations({ inspectRelevanceAuthorizations: inspect, grantRelevanceAuthorization: vi.fn().mockReturnValue(mutation.promise) });
+    const onChanged = vi.fn();
+    const host = mount(api, onChanged, true, { get focus() { return { sessionId: sessionId() }; } });
+    await waitFor(() => host.textContent?.includes("Permission needed"));
+    buttonByLabel(host, "Review permission").click();
+    button(host, "Authorize exact route").click();
+    button(host, "Confirm authorization").click();
+    setSessionId(nextSession);
+    const submitted = vi.mocked(api.grantRelevanceAuthorization).mock.calls[0]![0];
+    expect(submitted.signal?.aborted).toBe(true);
+    mutation.resolve(inspection("authorized", "query_content"));
+    await waitFor(() => host.textContent?.includes("No activated source"));
+    expect(host.querySelector('[role="dialog"]')).toBeNull();
+    expect(host.textContent).not.toContain("The exact relevance route is authorized");
+    expect(onChanged).not.toHaveBeenCalled();
+    expect(inspect.mock.calls[1]?.[0].focus.sessionId).toBe(nextSession);
+  });
+
+  test("names an unavailable route's cause and opens the chosen recovery section", async () => {
+    const api = operations({ inspectRelevanceAuthorizations: vi.fn().mockResolvedValue({ routes: [{
+      sourcePluginId: SOURCE_PLUGIN_ID, state: "unavailable", reasonCode: "relevance.provider_unavailable",
+    }] }) });
+    const onOpenDataAuthority = vi.fn();
+    const onOpenPlugins = vi.fn();
+    const host = mount(api, undefined, true, { onOpenDataAuthority, onOpenPlugins });
+    await waitFor(() => host.textContent?.includes("Unavailable"));
+    buttonByLabel(host, "Review permission").click();
+    expect(host.querySelector('.ui-alert--warning')?.textContent).toContain("relevance.provider_unavailable");
+    expect(host.textContent).not.toContain("Authorize exact route");
+    button(host, "Data locations").click();
+    expect(onOpenDataAuthority).toHaveBeenCalledTimes(1);
+    expect(host.querySelector('[role="dialog"]')).toBeNull();
+    buttonByLabel(host, "Review permission").click();
+    button(host, "Plugins Manager").click();
+    expect(onOpenPlugins).toHaveBeenCalledTimes(1);
+    expect(api.grantRelevanceAuthorization).not.toHaveBeenCalled();
   });
 });
 
@@ -160,6 +360,7 @@ function mount(
   operationsValue: RelevanceAuthorizationOperations,
   onAuthorizationChanged?: () => void,
   withFocus = true,
+  overrides: Partial<ComponentProps<typeof SystemRelevancePermissionsPanel>> = {},
 ): HTMLElement {
   const host = document.createElement("div");
   document.body.append(host);
@@ -173,12 +374,13 @@ function mount(
           focus={withFocus ? { sessionId: SESSION_ID } : undefined}
           moduleName={() => "Example Records"}
           onAuthorizationChanged={onAuthorizationChanged}
+          {...overrides}
         />
       ),
       host,
     ),
   );
-  return host;
+  return document.body;
 }
 
 function operations(
@@ -264,4 +466,10 @@ async function waitFor(predicate: () => boolean | undefined): Promise<void> {
     await new Promise<void>((resolve) => window.setTimeout(resolve, 0));
   }
   throw new Error("Condition was not reached.");
+}
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>(done => { resolve = done; });
+  return { promise, resolve };
 }

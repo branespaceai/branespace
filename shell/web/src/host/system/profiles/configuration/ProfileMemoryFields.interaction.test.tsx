@@ -1,3 +1,4 @@
+import { profileControl, profileOptions, chooseProfileOption } from "./profileTestControls";
 import { createSignal } from "solid-js";
 import { render } from "solid-js/web";
 import { afterEach, expect, test, vi } from "vitest";
@@ -102,14 +103,8 @@ function fixture() {
   );
   const enable = () =>
     host.querySelectorAll<HTMLInputElement>('input[type="radio"]')[1]!.click();
-  const select = () =>
-    host.querySelector<HTMLSelectElement>(
-      '[aria-label="Choose Memory collection"]',
-    )!;
-  const choose = (value: string) => {
-    select().value = value;
-    select().dispatchEvent(new Event("change", { bubbles: true }));
-  };
+  const select = () => profileControl(host, "Choose Memory collection");
+  const choose = (value: string) => chooseProfileOption(select(), value);
   return { host, enable, select, choose, scope, observe, preview };
 }
 test("Memory starts off, then selects a matching learning provider and offers only this plugin's collections", () => {
@@ -118,7 +113,7 @@ test("Memory starts off, then selects a matching learning provider and offers on
   enable();
   expect(scope()).toBe("default");
   expect(observe()).toBe("memory.observe");
-  expect([...select().options].map((item) => item.textContent)).toEqual([
+  expect(profileOptions(select()).map(item => item.querySelector("[data-part=item-label]")?.textContent ?? item.textContent)).toEqual([
     "default · Shared collection",
     "work",
     "Create a separate collection…",
@@ -159,5 +154,5 @@ test("collection inspection is explicit and uses the selected draft collection",
       expectedSettingsRevision: "r1",
     }),
   );
-  expect(host.textContent).toContain("no rebuild is needed");
+  expect(document.body.textContent).toContain("no rebuild is needed");
 });

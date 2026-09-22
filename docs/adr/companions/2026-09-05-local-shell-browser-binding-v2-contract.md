@@ -12,6 +12,11 @@ supervisor-lifetime UUID required to distinguish child rollover from a full
 installed Branespace restart. The second amendment adds one required v2 result
 field but changes no credential or signing algorithm.
 
+Owner-directed in-place amendment, 2026-09-21, under ADR-162: remove the initial
+concurrent-presenter admission cap. Retention is bounded by credential expiry
+and rate-limited issuance. This changes no proof, revocation, or durable binding
+boundary and is not release-qualification evidence.
+
 ## 1. Fixed Identities And Limits
 
 ```text
@@ -45,7 +50,7 @@ challenge lifetime                         30 seconds
 renewal response-loss readback lifetime   300 seconds
 renewal response-loss readback records  1,024 per process
 active bindings per installation           16
-active presenters per binding              16
+absolute presenter credential lifetime 28,800 seconds
 live challenges per binding and operation   8
 live challenges globally                  256
 live registration grant per trusted launch  1
@@ -64,6 +69,17 @@ challenge records and their orphaned request indexes are removed eagerly under
 the coordinator lock before admission. Quotas are enforced under the same
 coordinator or SQLite transaction that owns the protected count; a prior
 unlocked count is never admission.
+
+There is no active-presenter count admission quota. Presenters are disposable
+page authority, not conversations or a lifetime usage allowance. Closed pages,
+reloads, browser restarts, and new bookmark opens cannot accumulate a count
+that blocks a paired browser's later renewal. Every new presenter requires a
+valid binding proof and rate-limited challenge allocation. Together with the
+absolute credential lifetime, this bounds retained presenter material; expired
+records are removed eagerly on issuance under the registry lock. Same-document
+renewal replaces only its superseded presenter and never evicts another live
+page's presenter. The active-binding quota applies separately to explicitly
+paired browser profiles; ordinary opening and renewal create no new binding.
 
 All host-generated identifiers are canonical lowercase RFC 4122 UUID strings.
 Browser-generated `page_instance_id` and request identifiers use
@@ -465,7 +481,7 @@ same-process response-loss readback and is purged by revocation. Expiry or a
 newer renewal for the same binding and page tombstones the old request without
 retaining its authority generation; a fresh proof for that tombstone receives
 `expired`, never retired presenter material. Core rechecks coordinator health,
-active binding, origin, challenge, quota, and current authority scope after
+active binding, origin, challenge, and current authority scope after
 proof verification and before atomically issuing both bearer and presenter.
 The bearer and presenter key are page memory only. A newer renewal for the same
 binding and page retires only that page's superseded presenter.
@@ -948,10 +964,20 @@ never generates a replacement credential as automatic recovery.
 
 One browser controller owns the exhaustive authority states `UNPAIRED`,
 `PAIRING`, `ACTIVE`, `RENEWING`, `RECONNECTING`, `SECURITY_FAILURE`, and
-`DISPOSED`. Each page uses one random `page_instance_id` and at most one renewal
-promise. Command-operation objects keep stable identity and read current
+`DISPOSED`. Each document uses one fresh random `page_instance_id` and at most
+one renewal promise; reloads and other tabs do not adopt an earlier document's
+identity. Command-operation objects keep stable identity and read current
 authority at invocation time. Transient loss switches composition to `LOCKED`,
 suspends command and plugin bridges, retains views, and resumes them only after
 renewal. Definitive loss switches composition to `SUSPENDED`, destroys
 ephemeral authority, and tears down privileged ADR-153 contexts without
 claiming durable browser layout.
+
+The same transient renewal classification applies when a bookmark first opens
+with a retained active binding: transport loss, consumed or unknown challenges,
+expiry, and temporary allocation throttling wait and retry renewal with bounded
+deadlines for each attempt and delay between attempts. Definitive key loss,
+revocation, origin mismatch, and protocol or coordinator integrity failure remain
+definitive. Initial recovery never replays a launch, registration, or application
+effect, never manufactures a new binding, and does not claim to start Core at
+machine login.

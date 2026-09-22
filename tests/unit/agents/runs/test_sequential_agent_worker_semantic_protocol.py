@@ -4,6 +4,7 @@ import socket
 import time
 import unittest
 from collections.abc import Sequence
+from dataclasses import replace
 from types import MappingProxyType
 from unittest.mock import patch
 from uuid import uuid4
@@ -39,6 +40,18 @@ from branespace.kernel.domain.agents.sequential.contracts.sequential_requirement
     AGENT_RUN_SEQUENTIAL_TRUSTED_HOST_EXECUTION_PROFILE,
     AGENT_RUN_SEQUENTIAL_WORKER_HANDLER_FACET_ID,
 )
+from branespace.kernel.domain.governance.agent_run_policy import (
+    HISTORICAL_MAXIMUM_MODEL_ROUNDS,
+    AgentRunPolicy,
+)
+from branespace.kernel.domain.governance.computer_delegation_policy import MAX_EXACT_INTEGER
+from branespace.kernel.domain.tools.agent.authority.scopes import FUNCTION_TOOLS_PROFILE
+from branespace.kernel.domain.tools.agent.declarations.bindings import (
+    SavedToolBinding,
+    SavedToolBindingSet,
+)
+from branespace.kernel.domain.tools.agent.declarations.definitions import tool_definition_set_digest
+from tests.contract.tools.agent.test_binding_authority import typed_binding_payload
 from tests.support.computer.resources.descriptors import _descriptor
 
 
@@ -178,6 +191,123 @@ class SequentialAgentWorkerSemanticProtocolTests(unittest.TestCase):
                 run_id=str(uuid4()),
                 session_id=str(uuid4()),
             )
+
+    def test_function_tool_round_budget_round_trips_and_legacy_omission_is_explicit(self) -> None:
+        for values in (
+            {},
+            {"maximum_model_rounds": 42},
+            {"maximum_model_rounds": MAX_EXACT_INTEGER},
+        ):
+            with self.subTest(values=values):
+                context = _function_tool_provider_context() | values
+                expected = values.get("maximum_model_rounds", HISTORICAL_MAXIMUM_MODEL_ROUNDS)
+                semantic_input = _semantic_input(provider_context=context)
+                self.assertEqual(semantic_input.provider_context["maximum_model_rounds"], expected)
+                context["maximum_model_rounds"] = 1
+                self.assertEqual(semantic_input.provider_context["maximum_model_rounds"], expected)
+                with self.assertRaises(TypeError):
+                    semantic_input.provider_context["maximum_model_rounds"] = 1  # type: ignore[index]
+                parent, child = socket.socketpair()
+                self.addCleanup(parent.close)
+                self.addCleanup(child.close)
+                identity = replace(_identity(), execution_profile=FUNCTION_TOOLS_PROFILE)
+                deadline = time.monotonic_ns() + 2_000_000_000
+                _send_semantic_start(
+                    parent, identity, semantic_input, deadline_monotonic_ns=deadline
+                )
+                received = _receive_semantic_start(child, identity, deadline_monotonic_ns=deadline)
+                self.assertEqual(received.provider_context["maximum_model_rounds"], expected)
+
+    def test_legacy_round_metadata_does_not_follow_a_new_initial_policy_default(self) -> None:
+        with patch.object(AgentRunPolicy.__init__, "__defaults__", (99,)):
+            self.assertEqual(AgentRunPolicy().maximum_model_rounds, 99)
+            legacy = _semantic_input(provider_context=_function_tool_provider_context())
+            self.assertEqual(
+                legacy.provider_context["maximum_model_rounds"], HISTORICAL_MAXIMUM_MODEL_ROUNDS
+            )
+            explicit = _semantic_input(
+                provider_context=_function_tool_provider_context()
+                | {
+                    "maximum_model_rounds": 42,
+                }
+            )
+            self.assertEqual(explicit.provider_context["maximum_model_rounds"], 42)
+
+    def test_function_tool_round_budget_rejects_explicit_invalid_values(self) -> None:
+        for invalid in (None, True, False, 0, -1, 1.5, 42.0, "42", MAX_EXACT_INTEGER + 1):
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                _semantic_input(
+                    provider_context=_function_tool_provider_context()
+                    | {
+                        "maximum_model_rounds": invalid,
+                    }
+                )
+
+    def test_round_budget_extension_is_not_admitted_by_the_legacy_v1_context(self) -> None:
+        with self.assertRaises(ValueError):
+            _semantic_input(provider_context=_provider_context() | {"maximum_model_rounds": 42})
+
+    def test_computer_allowance_above_sixteen_round_trips_without_losing_precision(self) -> None:
+        for allowance in (1, 16, 17, MAX_EXACT_INTEGER):
+            with self.subTest(allowance=allowance):
+                context = _provider_context()
+                context["computer_plan"] = {
+                    **context["computer_plan"],  # type: ignore[dict-item]
+                    "allowance_total": allowance,
+                }
+                semantic_input = _semantic_input(provider_context=context)
+                parent, child = socket.socketpair()
+                self.addCleanup(parent.close)
+                self.addCleanup(child.close)
+                identity = _identity()
+                deadline = time.monotonic_ns() + 2_000_000_000
+
+                _send_semantic_start(
+                    parent, identity, semantic_input, deadline_monotonic_ns=deadline
+                )
+                received = _receive_semantic_start(child, identity, deadline_monotonic_ns=deadline)
+
+                received_allowance = received.provider_context["computer_plan"]["allowance_total"]
+                self.assertEqual(received_allowance, allowance)
+                self.assertIs(type(received_allowance), int)
+                self.assertEqual(received, semantic_input)
+
+    def test_computer_allowance_rejects_nonpositive_noninteger_and_inexact_values(self) -> None:
+        for allowance in (True, False, 0, -1, 1.5, 17.0, MAX_EXACT_INTEGER + 1, "17", None):
+            with self.subTest(allowance=allowance):
+                context = _provider_context()
+                context["computer_plan"] = {
+                    **context["computer_plan"],  # type: ignore[dict-item]
+                    "allowance_total": allowance,
+                }
+                with self.assertRaises(ValueError):
+                    _semantic_input(provider_context=context)
+
+    def test_larger_computer_allowance_does_not_expand_the_predicate_limit(self) -> None:
+        context = _provider_context()
+        plan = dict(context["computer_plan"])  # type: ignore[arg-type]
+        predicates = [
+            {
+                "schema_id": "computer.execute.predicate.run_delegated.v1",
+                "schema_version": 1,
+                "predicate_ordinal": ordinal,
+                "approval_requirement": "run_delegated",
+                "predicate_kind": "exact_executable",
+                "executable": f"/bin/fixture-{ordinal}",
+            }
+            for ordinal in range(1, 18)
+        ]
+        plan["allowance_total"] = MAX_EXACT_INTEGER
+        plan["approved_predicates"] = predicates[:16]
+        context["computer_plan"] = plan
+        semantic_input = _semantic_input(provider_context=context)
+        self.assertEqual(
+            len(semantic_input.provider_context["computer_plan"]["approved_predicates"]), 16
+        )
+
+        plan["approved_predicates"] = predicates
+        with self.assertRaisesRegex(ValueError, "computer plan is invalid"):
+            _semantic_input(provider_context=context)
 
     def test_start_and_ordered_callback_round_trip_preserve_exact_affinity(self) -> None:
         parent, child = socket.socketpair()
@@ -408,10 +538,12 @@ def _identity() -> _AgentRunSequentialWorkerIdentity:
     )
 
 
-def _semantic_input() -> AgentRunSequentialWorkerSemanticInput:
+def _semantic_input(
+    *, provider_context: dict[str, object] | None = None
+) -> AgentRunSequentialWorkerSemanticInput:
     return AgentRunSequentialWorkerSemanticInput(
         request=_request(),
-        provider_context=_provider_context(),
+        provider_context=_provider_context() if provider_context is None else provider_context,
         run_id=str(uuid4()),
         session_id=str(uuid4()),
     )
@@ -503,4 +635,19 @@ def _provider_context() -> dict[str, object]:
             "mediated_callbacks_only": True,
             "agent_worker_containment": "none",
         },
+    }
+
+
+def _function_tool_provider_context() -> dict[str, object]:
+    bindings = SavedToolBindingSet((SavedToolBinding(typed_binding_payload()),))
+    definitions = [item.definition.payload for item in bindings.bindings]
+    return _provider_context() | {
+        "schema_id": "agent.run.sequential.provider_context.v2",
+        "schema_version": 2,
+        "execution_profile": FUNCTION_TOOLS_PROFILE,
+        "image_generation_available": True,
+        "web_search_available": True,
+        "tool_definitions": definitions,
+        "tool_binding_set_digest": bindings.digest,
+        "tool_definition_set_digest": tool_definition_set_digest(bindings.digest, definitions),
     }

@@ -1,0 +1,5 @@
+/* UIKit-owned. */
+@layer br.controls {
+  .br-input { padding: .45rem .7rem; }
+  .br-input[data-invalid] { border-color: var(--br-danger); }
+}

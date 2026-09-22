@@ -19,39 +19,15 @@ describe("application tooltip overlay contract", () => {
     expect(offenders).toEqual([]);
   });
 
-  test("keeps native dialog overlay owners unclipped and delegates framing inward", () => {
-    const modal = css("system/system-modal.css");
-    const onboarding = css("setup/onboarding.css");
-    const plugins = css("system/system-plugins.css");
-    const registry = css("setup/registry.css");
-    const primitives = css("foundation/ui-primitives.css");
-
-    const tooltip = ruleBody(primitives, ".ui-tooltip");
+  test("uses one Kobalte window owner instead of native dialog chrome", () => {
+    const tooltip = ruleBody(css("foundation/ui-primitives.css"), ".ui-tooltip");
     expect(tooltip).toContain("position: fixed");
-    expect(property(tooltip, "box-sizing")).toBe("border-box");
     expect(property(tooltip, "overflow-wrap")).toBe("anywhere");
     expect(Number(property(tooltip, "z-index"))).toBeGreaterThanOrEqual(10_000);
-
-    for (const [source, selector] of [
-      [modal, ".system-modal"],
-      [onboarding, ".product-shell .onboarding"],
-      [plugins, ".plugin-detail-dialog"],
-      [registry, ".registry-subdialog-layer"],
-    ] as const) {
-      const owner = ruleBody(source, selector);
-      expect(property(owner, "overflow"), selector).toBe("visible");
-      expect(owner, selector).not.toMatch(/(?:backdrop-)?filter\s*:/);
-    }
-
-    expect(property(ruleBody(modal, ".system-modal .system-panel"), "overflow"))
-      .toBe("auto");
-    expect(property(ruleBody(onboarding, ".onboarding__shell"), "overflow"))
-      .toBe("hidden");
-    expect(
-      property(ruleBody(plugins, ".plugin-detail-dialog__shell"), "overflow"),
-    ).toBe("hidden");
-    expect(property(ruleBody(registry, ".registry-subdialog"), "overflow"))
-      .toBe("auto");
+    const nativeWindows = runtimeSourceFiles(SOURCE).filter(file =>
+      /<dialog\b|createElement\(["']dialog["']\)|\.showModal\(/.test(readFileSync(file, "utf8")),
+    );
+    expect(nativeWindows).toEqual([]);
   });
 });
 

@@ -7,7 +7,8 @@ export function feedbackNotice(
   announcement: "live" | "historical" = "live",
 ): HTMLElement {
   const notice = document.createElement("div");
-  notice.className = `agentic-notice agentic-notice--${state}`;
+  notice.className = `br-notice agentic-notice agentic-notice--${state}`;
+  notice.dataset.tone = state === "working" ? "info" : state;
   const icon = document.createElement("span");
   icon.className = "agentic-notice__icon";
   icon.textContent = state === "working" ? "i" : "!";

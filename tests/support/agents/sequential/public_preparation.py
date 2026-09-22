@@ -71,6 +71,7 @@ def prepare_disabled_fixture(
     goal_text: str,
     agent_provider_id: str = AGENT_PROVIDER_ID,
     computer_allowance: int = 2,
+    delegation_lifetime_seconds: int = 60,
     vault: object | None = None,
 ):
     return prepare_memory_disabled_local_cli_sequential_run(
@@ -86,7 +87,7 @@ def prepare_disabled_fixture(
         computer_cwd="/tmp",
         computer_predicates=(_computer_predicate(),),
         computer_allowance=computer_allowance,
-        delegation_lifetime_seconds=60,
+        delegation_lifetime_seconds=delegation_lifetime_seconds,
         request_payload=_request_payload(goal_text),
     )
 

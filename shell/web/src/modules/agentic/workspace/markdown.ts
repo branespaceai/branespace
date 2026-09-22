@@ -3,7 +3,6 @@ import hljs from "highlight.js/lib/common";
 import renderMathInElement from "katex/contrib/auto-render";
 import { Marked } from "marked";
 
-import "highlight.js/styles/github-dark-dimmed.css";
 import "katex/dist/katex.min.css";
 
 const MAX_MARKDOWN_BYTES = 262_144;

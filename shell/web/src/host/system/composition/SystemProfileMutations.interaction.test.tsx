@@ -1,3 +1,4 @@
+import { profileOptions, profileValue } from "../profiles/configuration/profileTestControls";
 import {
   describe,
   expect,
@@ -9,7 +10,6 @@ import { ApiClientError } from "../../../bridge/transport/apiClient";
 import type { AgenticHostOperations, ModelOptionCatalog } from "../../../contracts/agents/agentic";
 import type { OnboardingOperations } from "../../../contracts/onboarding/onboarding";
 import type { ManagedRuntimeReconciler, PluginLifecycleOperations } from "../../../contracts/plugins/pluginLifecycle";
-import type { PluginSettingsOperations } from "../../../contracts/plugins/pluginSettings";
 import {
   DIGEST,
   PLUGIN_ID,
@@ -23,13 +23,10 @@ import {
   jsonResponse,
   lifecycleOperations,
   onboardingOperations,
-  profileCategorySelect,
   readProjection,
   renderSystem,
   selectProfileCategory,
   setInputValue,
-  settingsList,
-  settingsSnapshot,
   setupSystemSurfaceFixtures,
   waitFor,
   waitForElement,
@@ -68,22 +65,14 @@ describe("SystemSurface Core projection boundary", () => {
     const { host } = renderSystem(undefined, undefined, operations);
 
     clickButton(host, "Profiles");
-    const profiles = host.querySelector<HTMLElement>(
+    const profiles = document.querySelector<HTMLElement>(
       '#system-panel-profiles:not([hidden]) .profiles-agenda',
     );
-    await waitFor(
-      () =>
-        profiles?.textContent?.includes("Loading profile catalogs from Core…"),
-    );
-    const indicator = profiles?.querySelector<HTMLElement>(
-      '.ui-loading-indicator[role="status"]',
-    );
-    expect(indicator?.classList.contains("ui-loading-indicator--linear")).toBe(
-      true,
-    );
+    expect(buttonByLabel(host, "Refresh profiles").getAttribute("aria-busy")).toBe("true");
+    expect(buttonByLabel(host, "Refresh profiles").querySelector(".ui-async-button__spinner")).not.toBeNull();
     expect(profiles?.getAttribute("aria-busy")).toBe("true");
-    expect(profileCategorySelect(host).options[0]?.textContent).toBe(
-      "Run profiles · …",
+    expect(host.querySelector(".profile-inventory__count")?.textContent).toBe(
+      "Run profiles: 0",
     );
     expect(profiles?.textContent).not.toContain("No run profiles yet");
 
@@ -97,8 +86,8 @@ describe("SystemSurface Core projection boundary", () => {
     await waitFor(() => profiles?.getAttribute("aria-busy") === "false");
 
     expect(profiles?.querySelector(".ui-loading-indicator")).toBeNull();
-    expect(profileCategorySelect(host).options[0]?.textContent).toBe(
-      "Run profiles · 0",
+    expect(host.querySelector(".profile-inventory__count")?.textContent).toBe(
+      "Run profiles: 0",
     );
     expect(profiles?.textContent).toContain("No run profiles yet");
   });
@@ -127,26 +116,17 @@ describe("SystemSurface Core projection boundary", () => {
     );
 
     clickButton(host, "Profiles");
-    await waitFor(() => !buttonByLabel(host, "Create profile").disabled);
+    await waitFor(() => !buttonByLabel(document.body, "Create profile").disabled);
     clickButton(host, "Create profile");
-    await waitFor(() => !buttonByLabel(host, "Load available models").disabled);
-    clickButton(host, "Load available models");
+    await waitFor(() => !buttonByLabel(document.body, "Fetch models").disabled);
+    clickButton(host, "Fetch models");
 
     await waitFor(() => listModelOptions.mock.calls.length === 1);
-    const profiles = host.querySelector<HTMLElement>(
-      '#system-panel-profiles:not([hidden]) .profiles-agenda',
-    );
-    const editor = profiles?.querySelector<HTMLFormElement>(
-      ".profile-editor-form",
-    );
-    const indicator = editor?.querySelector<HTMLElement>(
-      '.ui-loading-indicator[role="status"]',
-    );
-    expect(indicator?.textContent).toBe("Loading compatible choices…");
-    expect(indicator?.getAttribute("aria-live")).toBe("polite");
-    expect(indicator?.classList.contains("ui-loading-indicator--linear")).toBe(
-      true,
-    );
+    const editor = document.querySelector<HTMLFormElement>(".profile-editor-form");
+    const fetchButton = buttonByLabel(host, "Fetch models");
+    expect(fetchButton.getAttribute("aria-busy")).toBe("true");
+    expect(fetchButton.querySelector<HTMLElement>(".ui-async-button__spinner")?.hidden).toBe(false);
+    expect(editor?.querySelector(".ui-loading-indicator")).toBeNull();
     expect(editor?.getAttribute("aria-busy")).toBe("true");
 
     pendingCatalog.resolve({
@@ -166,8 +146,8 @@ describe("SystemSurface Core projection boundary", () => {
 
     expect(editor?.querySelector(".ui-loading-indicator")).toBeNull();
     expect(
-      host.querySelector<HTMLSelectElement>(
-        'select[aria-label="Inference model ID"]',
+      document.body.querySelector<HTMLInputElement>(
+        'input[aria-label="Inference model ID"]',
       )?.value,
     ).toBe("gpt-5.6");
   });
@@ -187,17 +167,18 @@ describe("SystemSurface Core projection boundary", () => {
     };
     const { host } = renderSystem(undefined, undefined, onboardingOperations({}), agenticHost);
     clickButton(host, "Profiles");
-    await waitFor(() => !buttonByLabel(host, "Create profile").disabled);
+    await waitFor(() => !buttonByLabel(document.body, "Create profile").disabled);
     if (kind === "embedding") selectProfileCategory(host, "embedding");
     clickButton(host, kind === "run" ? "Create profile" : "Create embedding target");
     const label = kind === "run" ? "Inference model ID" : "Embedding model ID";
     setInputValue(await waitForElement<HTMLInputElement>(host, `input[aria-label="${label}"]`), "chosen-model");
-    clickButton(host, kind === "run" ? "Load available models" : "Discover models");
+    clickButton(host, kind === "run" ? "Fetch models" : "Fetch models");
     await waitFor(() => read.mock.calls.length === 1);
-    const select = await waitForElement<HTMLSelectElement>(host, `select[aria-label="${label}"]`);
-    expect(select.value).toBe("chosen-model");
-    expect(select.selectedOptions[0]?.textContent).toContain("Not in the latest list");
-    expect([...select.options].some((item) => item.value === "catalog-first")).toBe(true);
+    const control = await waitForElement<HTMLInputElement>(host, `input[aria-label="${label}"]`);
+    expect(profileValue(control)).toBe("chosen-model");
+    const options = profileOptions(control);
+    expect(options.some(item => item.dataset.value === "chosen-model")).toBe(true);
+    expect(options.some(item => item.dataset.value === "catalog-first")).toBe(true);
   });
 
   test("keeps profile creation progress inside the owning editor dialog", async () => {
@@ -225,7 +206,7 @@ describe("SystemSurface Core projection boundary", () => {
 
     await waitFor(() => listCompositionPresets.mock.calls.length === 1);
     clickButton(host, "Profiles");
-    await waitFor(() => !buttonByLabel(host, "Create profile").disabled);
+    await waitFor(() => !buttonByLabel(document.body, "Create profile").disabled);
     clickButton(host, "Create profile");
     await waitForRunProviderSelection(host);
     setInputValue(
@@ -249,18 +230,13 @@ describe("SystemSurface Core projection boundary", () => {
     const editor = dialog.querySelector<HTMLFormElement>(
       ".profile-editor-form",
     );
-    const indicator = editor?.querySelector<HTMLElement>(
-      '.ui-loading-indicator[role="status"]',
-    );
-    expect(indicator?.textContent).toBe(
-      "Saving profile…",
-    );
-    expect(indicator?.classList.contains("ui-loading-indicator--linear")).toBe(
-      true,
-    );
+    const finish = buttonByLabel(editor!, "Finish");
+    expect(finish.getAttribute("aria-busy")).toBe("true");
+    expect(finish.querySelector<HTMLElement>(".ui-async-button__spinner")?.hidden).toBe(false);
+    expect(editor?.querySelector(".ui-loading-indicator")).toBeNull();
     expect(editor?.getAttribute("aria-busy")).toBe("true");
     expect(
-      host.querySelector(
+      document.body.querySelector(
         '#system-panel-profiles:not([hidden]) .profiles-agenda > .ui-loading-indicator',
       ),
     ).toBeNull();
@@ -269,7 +245,7 @@ describe("SystemSurface Core projection boundary", () => {
       defaultPresetId: created.presetId,
       presets: [created],
     });
-    await waitFor(() => host.querySelector('[role="dialog"]') === null);
+    await waitFor(() => document.body.querySelector('[role="dialog"]') === null);
     expect(createCompositionPreset).toHaveBeenCalledTimes(1);
   });
 
@@ -309,11 +285,9 @@ describe("SystemSurface Core projection boundary", () => {
       undefined,
       reconcile,
     );
-    await waitFor(() => host.textContent?.includes("Example plugin"));
+    await waitFor(() => document.body.textContent?.includes("Example plugin"));
     clickButton(host, "Plugins");
-    clickButton(host, "Actions and details for Example plugin");
-    await Promise.resolve();
-    clickButton(document, "Open details");
+    clickButton(host, "Open details for Example plugin");
     await Promise.resolve();
 
     const stalePlugins = readProjection("/api/v1/plugins", {
@@ -330,21 +304,21 @@ describe("SystemSurface Core projection boundary", () => {
       }
       return jsonResponse(readProjection(path, { updatePending: true }));
     });
-    const replace = buttonByLabel(host, "Replace release");
+    const replace = buttonByLabel(document.body, "Replace release");
     const invokeReplace = (
       replace as HTMLButtonElement & { $$click?: () => void }
     ).$$click;
     expect(invokeReplace).toBeTypeOf("function");
-    buttonByLabel(host, "Refresh system settings").click();
+    buttonByLabel(document.body, "Refresh system settings").click();
     await waitFor(() => delayedRefreshStarted);
     invokeReplace?.();
     await waitFor(() => reconcile.mock.calls.length === 1);
     refreshGate.resolve(jsonResponse(stalePlugins));
-    await waitFor(() => host.textContent?.includes("Retry runtime verification"));
+    await waitFor(() => document.body.textContent?.includes("Retry runtime verification"));
     await Promise.resolve();
-    expect(host.textContent).toContain("Example plugin");
-    expect(host.textContent).not.toContain("Stale refresh result");
-    expect(buttonByLabel(host, "Refresh system settings").disabled).toBe(true);
+    expect(document.body.textContent).toContain("Example plugin");
+    expect(document.body.textContent).not.toContain("Stale refresh result");
+    expect(buttonByLabel(document.body, "Refresh system settings").disabled).toBe(true);
     expect(installPlugin).toHaveBeenCalledOnce();
   });
 
@@ -377,78 +351,20 @@ describe("SystemSurface Core projection boundary", () => {
       reconcile,
     );
 
-    await waitFor(() => host.textContent?.includes("Example plugin"));
+    await waitFor(() => document.body.textContent?.includes("Example plugin"));
     const initialFetchCount = fetchMock.mock.calls.length;
     clickButton(host, "Plugins");
-    clickButton(host, "Actions and details for Example plugin");
+    clickButton(host, "Open details for Example plugin");
     await Promise.resolve();
     clickButton(document, "Replace release");
 
     await waitFor(() =>
-      host.textContent?.includes("newer plugin lifecycle identity"),
+      document.body.textContent?.includes("newer plugin lifecycle identity"),
     );
     await waitFor(() => fetchMock.mock.calls.length === initialFetchCount + 5);
-    expect(buttonByLabel(host, "Refresh system settings").disabled).toBe(false);
+    expect(buttonByLabel(document.body, "Refresh system settings").disabled).toBe(false);
     expect(reconcile).toHaveBeenCalledOnce();
     expect(installPlugin).toHaveBeenCalledOnce();
-  });
-
-  test("replaces the complete settings document against the current revision", async () => {
-    const listPluginSettings = vi.fn<
-      PluginSettingsOperations["listPluginSettings"]
-    >().mockResolvedValue(settingsList(settingsSnapshot("revision-1", "safe")));
-    const replacePluginSettings = vi.fn<
-      PluginSettingsOperations["replacePluginSettings"]
-    >().mockResolvedValue(settingsSnapshot("revision-2", "fast"));
-    const operations = { listPluginSettings, replacePluginSettings };
-    const { host } = renderSystem(operations);
-
-    await waitFor(() => listPluginSettings.mock.calls.length === 1);
-    clickButton(host, "Settings");
-    const editor = await waitForElement<HTMLTextAreaElement>(host, "textarea");
-    await waitFor(() => editor.value.includes('"safe"'));
-    setInputValue(editor, '{"mode":"fast","nested":{"enabled":true}}');
-    clickButton(host, "Save current revision");
-
-    await waitFor(() => replacePluginSettings.mock.calls.length === 1);
-    expect(replacePluginSettings).toHaveBeenCalledWith({
-      pluginId: PLUGIN_ID,
-      expectedRevision: "revision-1",
-      settings: { mode: "fast", nested: { enabled: true } },
-      signal: expect.any(AbortSignal),
-    });
-    await waitFor(() => host.textContent?.includes("Settings saved"));
-    expect(editor.value).toContain('"mode": "fast"');
-    expect(host.textContent).toContain("revision-2");
-  });
-
-  test("refreshes a conflicting revision while preserving the draft and never auto-retries", async () => {
-    const listPluginSettings = vi
-      .fn<PluginSettingsOperations["listPluginSettings"]>()
-      .mockResolvedValueOnce(settingsList(settingsSnapshot("revision-1", "safe")))
-      .mockResolvedValueOnce(settingsList(settingsSnapshot("revision-2", "remote")));
-    const replacePluginSettings = vi
-      .fn<PluginSettingsOperations["replacePluginSettings"]>()
-      .mockRejectedValueOnce(
-        new ApiClientError("Core returned a revision conflict.", "http", 409),
-      );
-    const { host } = renderSystem({ listPluginSettings, replacePluginSettings });
-
-    await waitFor(() => listPluginSettings.mock.calls.length === 1);
-    clickButton(host, "Settings");
-    const editor = await waitForElement<HTMLTextAreaElement>(host, "textarea");
-    await waitFor(() => editor.value.includes('"safe"'));
-    const localDraft = '{"mode":"mine"}';
-    setInputValue(editor, localDraft);
-    clickButton(host, "Save current revision");
-
-    await waitFor(() => listPluginSettings.mock.calls.length === 2);
-    await waitFor(() => host.textContent?.includes("newer settings revision"));
-    expect(replacePluginSettings).toHaveBeenCalledTimes(1);
-    expect(editor.value).toBe(localDraft);
-    expect(host.textContent).toContain("revision-2");
-    await Promise.resolve();
-    expect(replacePluginSettings).toHaveBeenCalledTimes(1);
   });
 
   test("reconciles an ambiguous embedding-default write without replaying it", async () => {
@@ -481,11 +397,11 @@ describe("SystemSurface Core projection boundary", () => {
     await waitFor(() => listEmbeddingTargetPresets.mock.calls.length === 1);
     clickButton(host, "Profiles");
     selectProfileCategory(host, "embedding");
-    await waitFor(() => host.textContent?.includes("Organization embeddings"));
-    clickButton(host, "Set default");
+    await waitFor(() => document.body.textContent?.includes("Organization embeddings"));
+    clickButton(host, "Make default Organization embeddings");
 
     await waitFor(() => listEmbeddingTargetPresets.mock.calls.length === 2);
-    await waitFor(() => host.textContent?.includes("outcome is unknown"));
+    await waitFor(() => document.body.textContent?.includes("outcome is unknown"));
     expect(setDefaultEmbeddingTargetPreset).toHaveBeenCalledTimes(1);
     expect(setDefaultEmbeddingTargetPreset).toHaveBeenCalledWith({
       presetId: "embed_preset_00000000000000000000000000000001",
@@ -529,7 +445,7 @@ describe("SystemSurface Core projection boundary", () => {
     const { host } = renderSystem(undefined, undefined, operations);
 
     const alertsWithMessage = (message: string) =>
-      Array.from(host.querySelectorAll<HTMLElement>('[role="alert"]')).filter(
+      Array.from(document.body.querySelectorAll<HTMLElement>('[role="alert"]')).filter(
         (candidate) => candidate.textContent === message,
       );
 
@@ -546,10 +462,10 @@ describe("SystemSurface Core projection boundary", () => {
     await waitFor(() => listEmbeddingTargetPresets.mock.calls.length === 1);
     clickButton(host, "Profiles");
     selectProfileCategory(host, "embedding");
-    await waitFor(() => host.textContent?.includes("Organization embeddings"));
-    await waitFor(() => !buttonByLabel(host, "Create embedding target").disabled);
+    await waitFor(() => document.body.textContent?.includes("Organization embeddings"));
+    await waitFor(() => !buttonByLabel(document.body, "Create embedding target").disabled);
 
-    clickButton(host, "Set default");
+    clickButton(host, "Make default Organization embeddings");
     await waitFor(() => listEmbeddingTargetPresets.mock.calls.length === 2);
     await waitFor(() => alertsWithMessage(panelMessage).length === 1);
     const panelAlert = alertsWithMessage(panelMessage)[0];
@@ -558,7 +474,7 @@ describe("SystemSurface Core projection boundary", () => {
 
     clickButton(host, "Create embedding target");
     const createDialog = await waitForElement<HTMLElement>(host, '[role="dialog"]');
-    await waitFor(() => !host.textContent?.includes(panelMessage));
+    await waitFor(() => !document.body.textContent?.includes(panelMessage));
     expect(createDialog.querySelector('[role="alert"]')).toBeNull();
     setInputValue(
       await waitForElement<HTMLInputElement>(
@@ -579,14 +495,15 @@ describe("SystemSurface Core projection boundary", () => {
     await waitFor(() => listEmbeddingTargetPresets.mock.calls.length === 3);
     await expectOwnedDialogAlert(createDialog, createMessage);
     clickButton(createDialog, "Cancel");
+    clickButton(document.body, "Close setup");
     await waitFor(
       () =>
-        host.querySelector('[role="dialog"]') === null &&
-        !host.textContent?.includes(createMessage),
+        document.body.querySelector('[role="dialog"]') === null &&
+        !document.body.textContent?.includes(createMessage),
     );
 
     await waitFor(
-      () => !buttonByLabel(host, "Edit Organization embeddings").disabled,
+      () => !buttonByLabel(document.body, "Edit Organization embeddings").disabled,
     );
     clickButton(host, "Edit Organization embeddings");
     const editDialog = await waitForElement<HTMLElement>(host, '[role="dialog"]');
@@ -596,10 +513,11 @@ describe("SystemSurface Core projection boundary", () => {
     await waitFor(() => listEmbeddingTargetPresets.mock.calls.length === 4);
     await expectOwnedDialogAlert(editDialog, editMessage);
     clickButton(editDialog, "Cancel");
+    clickButton(document.body, "Close setup");
     await waitFor(
       () =>
-        host.querySelector('[role="dialog"]') === null &&
-        !host.textContent?.includes(editMessage),
+        document.body.querySelector('[role="dialog"]') === null &&
+        !document.body.textContent?.includes(editMessage),
     );
 
     clickButton(host, "Delete Organization embeddings");
@@ -612,7 +530,7 @@ describe("SystemSurface Core projection boundary", () => {
     clickButton(deleteDialog, "Cancel");
     await waitFor(
       () =>
-        host.querySelector('[role="dialog"]') === null &&
+        document.body.querySelector('[role="dialog"]') === null &&
         alertsWithMessage(deleteMessage).length === 0,
     );
 
@@ -643,7 +561,7 @@ describe("SystemSurface Core projection boundary", () => {
     await waitFor(() => listEmbeddingTargetPresets.mock.calls.length === 6);
     await waitFor(
       () =>
-        host.querySelector('[role="dialog"]') === null &&
+        document.body.querySelector('[role="dialog"]') === null &&
         alertsWithMessage(refreshMessage).length === 1,
     );
     expect(

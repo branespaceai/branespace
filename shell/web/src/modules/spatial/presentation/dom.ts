@@ -153,7 +153,7 @@ export function clamp(value: number, minimum: number, maximum: number): number {
 export function button(label: string, className: string): HTMLButtonElement {
   const value = document.createElement("button");
   value.type = "button";
-  value.className = className;
+  value.className = `br-button ${className}`;
   value.textContent = label;
   return value;
 }

@@ -5,6 +5,8 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from branespace.kernel.domain.governance.computer_delegation_policy import MAX_EXACT_INTEGER
+
 from .contracts import (
     AgentSessionActivityProjection,
     AgentSessionAttachmentProjection,
@@ -76,8 +78,8 @@ class AgentSessionAttachmentRequest(BaseModel):
 class AgentSessionRunDefaultsRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
 
-    computer_allowance: int = Field(ge=1, le=16)
-    delegation_lifetime_seconds: int = Field(ge=1, le=3600)
+    computer_allowance: int = Field(ge=1, le=MAX_EXACT_INTEGER)
+    delegation_lifetime_seconds: int = Field(ge=1, le=MAX_EXACT_INTEGER)
     response_operators: list[str] | None = Field(max_length=32)
 
 

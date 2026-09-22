@@ -60,7 +60,7 @@ describe("Agentic workspace interaction boundary", () => {
       "true",
     );
     expect(
-      host.querySelector<HTMLSelectElement>(".agentic-field--profile select")
+      host.querySelector<HTMLButtonElement>(".agentic-profile-trigger")
         ?.disabled,
     ).toBe(true);
     expect(host.querySelector(".agentic-field--model")).toBeNull();
@@ -84,7 +84,7 @@ describe("Agentic workspace interaction boundary", () => {
       false,
     );
     expect(
-      host.querySelector<HTMLSelectElement>(".agentic-field--profile select")
+      host.querySelector<HTMLButtonElement>(".agentic-profile-trigger")
         ?.disabled,
     ).toBe(false);
     expect(host.querySelector(".agentic-field--model")).toBeNull();
@@ -125,7 +125,7 @@ describe("Agentic workspace interaction boundary", () => {
     await new Promise((resolve) => window.setTimeout(resolve, 0));
     expect(profileLoading.hidden).toBe(false);
     expect(
-      host.querySelector<HTMLSelectElement>(".agentic-field--profile select")
+      host.querySelector<HTMLButtonElement>(".agentic-profile-trigger")
         ?.disabled,
     ).toBe(true);
 
@@ -175,7 +175,7 @@ describe("Agentic workspace interaction boundary", () => {
     await waitFor(() => listSequentialPresets.mock.calls.length === 2);
     await waitFor(
       () =>
-        host.querySelector<HTMLSelectElement>(".agentic-field--profile select")
+        host.querySelector<HTMLButtonElement>(".agentic-profile-trigger")
           ?.value === configuredProfile.presetId,
     );
     expect(host.textContent).toContain("local qwen3.8 27b mxfp8");
@@ -232,7 +232,7 @@ describe("Agentic workspace interaction boundary", () => {
     await waitFor(() => listSequentialPresets.mock.calls.length === 2);
     await waitFor(
       () =>
-        host.querySelector<HTMLSelectElement>(".agentic-field--profile select")
+        host.querySelector<HTMLButtonElement>(".agentic-profile-trigger")
           ?.value === "",
     );
     expect(inspectAuthority).toHaveBeenCalledTimes(1);

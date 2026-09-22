@@ -6,6 +6,11 @@ Date: 2026-08-29
 
 Accepted
 
+Amended in place on 2026-09-21 with owner approval, coordinated with ADR-123/159
+and ADR-153: the remaining compiled Agentic Engine manager exception is removed.
+Generic capability policy and explicit construction selection are Shell contract
+surfaces; plugin configuration comes from the owning plugin's declarations.
+
 Accepted on 2026-08-29 after the owner required saved Memory to be directly
 inspectable and governable from the product Shell.
 
@@ -33,8 +38,9 @@ Amends: ADR-040, ADR-121
 Builds on ADR-004, ADR-006, ADR-013, ADR-016, ADR-023, ADR-028, ADR-034,
 ADR-064, ADR-117, ADR-118, and ADR-126.
 
-Amended in place on 2026-09-13: ADR-159's host-owned Agentic Engine request-default manager is a third compiled
-consumer of the same exact-dependency and narrow-facade convention. It adds no installed-plugin frontend lane.
+The former 2026-09-13 amendment admitted ADR-159's Agentic Engine request-default
+manager as a third compiled consumer. The 2026-09-21 ownership amendment removes
+this exception; it grants no new installed-plugin frontend lane.
 
 Amended by ADR-153 on 2026-09-19: activated declarations now supply generic
 module settings and credentials; custom provider managers use verified plugin
@@ -42,7 +48,8 @@ views and finitely declared operations. This replaces the compiled Memory and
 Brave manager ownership rule below, preserving all private Memory custody,
 confirmation, revision, idempotency and uncertain-effect requirements. Exact
 same-plugin provider bindings come from the current view declaration rather
-than a Core constant. Host-owned Agent request defaults remain compiled.
+than a Core constant. The subsequently removed Agent request-default exception
+is governed by the 2026-09-21 amendment above.
 
 ## Context
 
@@ -196,10 +203,11 @@ clears submitted values from retained UI state and accepts only the bounded
 that state conveys no preset id or revision, provider selection, secret or ref,
 diagnostic detail, generic callback or profile-mutation authority.
 
-The Agentic Engine settings manager remains compiled because it edits ADR-159's
-host-owned saved request defaults. Its facade has only typed inspect and
-compare-and-replace operations, with the exact active Agentic Engine dependency.
-This exception does not move provider-specific settings or presentation into Core.
+No compiled Agentic Engine settings manager or exact Engine dependency remains.
+ADR-123's computer-delegation policy and ADR-159's explicit construction selection
+are generic contract surfaces, independently available from plugin managers.
+The plugin owns its configuration schema, defaults and semantics; the host may
+render that schema through the same generic editor used for every plugin.
 The installed-view lane does not admit a generic trusted-route client,
 arbitrary `plugin_id + payload` dispatch or access to another plugin's facade.
 

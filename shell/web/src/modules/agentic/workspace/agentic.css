@@ -1,35 +1,17 @@
 @import "./agentic-base.css";
 @import "./agentic-controls.css";
 @import "./agentic-stage.css";
-
+@layer br.layout {
 .agentic-session-live-output {
   margin-top: 0.7rem;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
 
-.product-shell .agentic-workspace
-  :is(
-    .agentic-message-action,
-    .agentic-attachment-action,
-    .agentic-run-action,
-    .agentic-secondary-action,
-    .agentic-authority-management-action,
-    .agentic-control
-  ):disabled,
-.product-shell .agentic-workspace
-  .agentic-attachment-action:has(.agentic-attachment-input:disabled) {
-  color: var(--shell-disabled-text);
-  border-color: var(--shell-disabled-border);
-  background: var(--shell-disabled-bg);
-  box-shadow: none;
-  opacity: 1;
-}
-
 .agentic-live-activity {
   width: min(100%, 48rem);
   margin: 0 0 0.8rem;
-  color: var(--agentic-muted);
+  color: var(--br-text-muted);
 }
 
 .agentic-live-activity__summary {
@@ -50,7 +32,7 @@
 
 .agentic-live-activity__summary::after {
   content: "⌄";
-  color: var(--agentic-muted);
+  color: var(--br-text-muted);
   font-size: 0.78rem;
   line-height: 1;
   transition: transform 120ms ease;
@@ -61,11 +43,11 @@
 }
 
 .agentic-live-activity__summary:hover {
-  background: color-mix(in srgb, var(--agentic-text) 5%, transparent);
+  background: color-mix(in srgb, var(--br-text) 5%, transparent);
 }
 
 .agentic-live-activity__summary:focus-visible {
-  outline: 2px solid var(--shell-focus);
+  outline: 2px solid var(--br-focus);
   outline-offset: 2px;
 }
 
@@ -75,9 +57,9 @@
   align-items: center;
   gap: 0.45rem;
   min-height: 1.5rem;
-  color: color-mix(in srgb, var(--agentic-text) 72%, var(--agentic-muted));
+  color: color-mix(in srgb, var(--br-text) 72%, var(--br-text-muted));
   font-size: 0.76rem;
-  font-weight: 650;
+  font-weight: 550;
   letter-spacing: 0.01em;
 }
 
@@ -86,14 +68,13 @@
   width: 0.48rem;
   height: 0.48rem;
   border-radius: 50%;
-  background: var(--shell-accent);
-  box-shadow: 0 0 0 0
-    color-mix(in srgb, var(--shell-accent) 28%, transparent);
+  background: var(--br-accent);
+  box-shadow: var(--br-shadow-panel);
   animation: agentic-activity-pulse 1.8s ease-out infinite;
 }
 
 .agentic-live-activity--settled .agentic-live-activity__pulse {
-  background: var(--agentic-green);
+  background: var(--br-success);
   box-shadow: none;
   animation: none;
 }
@@ -104,7 +85,7 @@
 
 .agentic-live-activity__count {
   flex: 0 0 auto;
-  color: var(--agentic-muted);
+  color: var(--br-text-muted);
   font-size: 0.72rem;
   font-weight: 520;
   letter-spacing: 0;
@@ -134,7 +115,7 @@
   height: 1rem;
   margin-top: 0.08rem;
   place-items: center;
-  color: var(--agentic-cyan);
+  color: var(--br-accent);
 }
 
 .agentic-session-activity__icon::before {
@@ -166,9 +147,9 @@
 .agentic-session-activity__item--tool_failed
   .agentic-session-activity__icon::before {
   content: "!";
-  color: var(--shell-fail);
+  color: var(--br-danger);
   font-size: 0.7rem;
-  font-weight: 750;
+  font-weight: 550;
 }
 
 .agentic-session-activity__body {
@@ -180,35 +161,33 @@
 
 .agentic-session-activity__label {
   flex: 0 0 auto;
-  color: color-mix(in srgb, var(--agentic-text) 78%, var(--agentic-muted));
-  font-weight: 620;
+  color: color-mix(in srgb, var(--br-text) 78%, var(--br-text-muted));
+  font-weight: 550;
 }
 
 .agentic-session-activity__text {
   min-width: 0;
-  color: var(--agentic-muted);
+  color: var(--br-text-muted);
   overflow-wrap: anywhere;
 }
 
 @keyframes agentic-activity-pulse {
   0% {
-    box-shadow: 0 0 0 0
-      color-mix(in srgb, var(--shell-accent) 30%, transparent);
+    box-shadow: var(--br-shadow-panel);
   }
   70%,
   100% {
-    box-shadow: 0 0 0 0.4rem
-      color-mix(in srgb, var(--shell-accent) 0%, transparent);
+    box-shadow: var(--br-shadow-panel);
   }
 }
 
 @keyframes agentic-semantic-target {
   0%,
   28% {
-    filter: drop-shadow(0 0 12px rgba(99, 219, 232, 0.42));
+    filter: drop-shadow(0 0 12px var(--br-border));
   }
   100% {
-    filter: drop-shadow(0 0 0 rgba(99, 219, 232, 0));
+    filter: drop-shadow(0 0 0 var(--br-border));
   }
 }
 
@@ -221,6 +200,8 @@
 
 .product-shell .agentic-model-message[data-visible="true"] {
   margin: 8px 4px;
-  color: var(--shell-fail);
+  color: var(--br-danger);
   font-size: 0.8rem;
+}
+
 }

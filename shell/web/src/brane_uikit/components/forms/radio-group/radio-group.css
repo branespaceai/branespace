@@ -1,0 +1,9 @@
+/* UIKit-owned. */
+@layer br.controls {
+  .br-radio:focus-within .br-radio__control { outline: var(--br-focus-width) solid var(--br-focus); outline-offset: 3px; }
+  .br-radio-options { display: flex; flex-wrap: wrap; gap: .875rem; }
+  .br-radio { display: flex; align-items: center; gap: .375rem; font-size: .75rem; color: var(--br-text-secondary); }
+  .br-radio__control { width: .95rem; height: .95rem; border: 1px solid var(--br-control-border); border-radius: 50%; display: grid; place-items: center; cursor: pointer; }
+  .br-radio__control[data-checked] { border-color: var(--br-accent); }
+  .br-radio__indicator { width: .45rem; height: .45rem; border-radius: 50%; background: var(--br-accent); }
+}

@@ -1,3 +1,5 @@
+
+@layer br.layout {
 .agentic-attachment-list {
   display: flex;
   flex-wrap: wrap;
@@ -17,9 +19,9 @@
   min-width: 0;
   padding: 5px 30px 5px 5px;
   overflow: hidden;
-  border: 1px solid rgba(151, 204, 212, 0.14);
-  border-radius: 12px;
-  background: rgba(255, 255, 255, 0.035);
+  border: 1px solid var(--br-border);
+  border-radius: var(--br-radius-control);
+  background: var(--br-surface);
 }
 
 .agentic-attachment-item[data-preview-kind="image"] {
@@ -36,17 +38,17 @@
   height: 46px;
   overflow: hidden;
   place-items: center;
-  border: 1px solid var(--shell-border);
-  border-radius: 9px;
-  color: var(--shell-text);
-  background: var(--shell-panel-subtle);
+  border: 1px solid var(--br-border);
+  border-radius: var(--br-radius-control);
+  color: var(--br-text);
+  background: var(--br-inset);
 }
 
 .agentic-attachment-item[data-preview-kind="image"] .agentic-attachment-preview {
   width: 100%;
   height: 72px;
-  border-radius: 9px;
-  background: rgba(1, 8, 11, 0.72);
+  border-radius: var(--br-radius-control);
+  background: var(--br-surface);
 }
 
 .agentic-attachment-preview__image {
@@ -59,8 +61,8 @@
 .agentic-attachment-preview__file-type {
   max-width: 40px;
   overflow: hidden;
-  font-size: 0.58rem;
-  font-weight: 820;
+  font-size: .7rem;
+  font-weight: 550;
   letter-spacing: 0.04em;
   text-overflow: ellipsis;
 }
@@ -80,54 +82,21 @@
 }
 
 .agentic-attachment-meta {
-  color: var(--agentic-muted);
+  color: var(--br-text-muted);
   font-size: 0.6rem;
 }
 
 .agentic-attachment-remove {
   position: absolute;
-  top: 5px;
-  right: 5px;
+  top: 3px;
+  right: 3px;
   display: grid;
-  width: 22px;
-  height: 22px;
+  width: 28px;
+  height: 28px;
+  min-height: 28px;
   padding: 0;
   overflow: hidden;
   place-items: center;
-  border: 1px solid var(--shell-border);
-  border-radius: 50%;
-  color: var(--shell-text);
-  background: var(--shell-control-bg);
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.28);
-  cursor: pointer;
-  font-size: 0;
-  backdrop-filter: blur(8px);
-}
-
-.agentic-attachment-remove::before {
-  content: "\00d7";
-  font-size: 1rem;
-  font-weight: 420;
-  line-height: 1;
-}
-
-.agentic-attachment-remove:hover:not(:disabled) {
-  border-color: var(--shell-accent);
-  background: var(--shell-control-hover);
-}
-
-.agentic-attachment-remove:focus-visible {
-  outline: 2px solid var(--shell-focus);
-  outline-offset: 2px;
-}
-
-.agentic-attachment-remove:disabled {
-  color: var(--shell-disabled-text);
-  border-color: var(--shell-disabled-border);
-  background: var(--shell-disabled-bg);
-  box-shadow: none;
-  cursor: not-allowed;
-  opacity: 1;
 }
 
 .product-shell .agentic-attachment-list:empty {
@@ -135,38 +104,8 @@
 }
 
 .product-shell .agentic-attachment-item {
-  border-color: rgba(145, 200, 214, 0.16);
-  background: rgba(255, 255, 255, 0.035);
-}
-
-.product-shell[data-theme="light"] .agentic-attachment-item,
-.product-shell[data-theme="light"] .agentic-attachment-preview {
-  border-color: rgba(45, 83, 101, 0.16);
-  background: rgba(45, 83, 101, 0.055);
-}
-
-.product-shell[data-theme="light"] .agentic-attachment-remove {
-  color: var(--shell-text);
-  border-color: var(--shell-border);
-  background: var(--shell-control-bg);
-}
-
-.product-shell[data-theme="windows98"] .agentic-attachment-item,
-.product-shell[data-theme="windows98"] .agentic-attachment-preview,
-.product-shell[data-theme="windows98"] .agentic-attachment-remove {
-  color: var(--shell-text);
-  border: 2px outset #ffffff;
-  border-radius: 0;
-  background: #c0c0c0;
-  box-shadow: 3px 3px 0 rgba(0, 0, 0, 0.7);
-  backdrop-filter: none;
-}
-
-.product-shell[data-theme="windows98"] .agentic-attachment-remove {
-  top: 3px;
-  right: 3px;
-  width: 20px;
-  height: 20px;
+  border-color: var(--br-border);
+  background: var(--br-surface);
 }
 
 .agentic-turn-attachments {
@@ -185,17 +124,17 @@
   align-items: center;
   gap: 7px;
   padding: 6px 8px;
-  border: 1px solid rgba(151, 204, 212, 0.14);
-  border-radius: 9px;
-  color: var(--agentic-muted);
-  background: rgba(255, 255, 255, 0.025);
-  font-size: 0.62rem;
+  border: 1px solid var(--br-border);
+  border-radius: var(--br-radius-control);
+  color: var(--br-text-muted);
+  background: var(--br-surface);
+  font-size: .7rem;
 }
 
 .agentic-turn-attachment__icon {
-  color: var(--shell-link);
+  color: var(--br-accent);
   font-size: 0.5rem;
-  font-weight: 800;
+  font-weight: 550;
   letter-spacing: 0.04em;
 }
 
@@ -207,32 +146,6 @@
   padding: 0;
   overflow: hidden;
   place-items: center;
-  border: 1px solid var(--shell-border);
-  border-radius: 8px;
-  color: var(--shell-link);
-  background: var(--shell-panel-subtle);
-  font: inherit;
-  font-size: 0.54rem;
-  font-weight: 800;
-  letter-spacing: 0.04em;
-}
-
-button.agentic-artifact-preview {
-  cursor: pointer;
-}
-
-button.agentic-artifact-preview[data-artifact-preview-kind="image"] {
-  cursor: zoom-in;
-}
-
-button.agentic-artifact-preview:hover {
-  border-color: var(--shell-accent);
-  background: var(--shell-control-hover);
-}
-
-button.agentic-artifact-preview:focus-visible {
-  outline: 2px solid var(--shell-focus);
-  outline-offset: 2px;
 }
 
 .agentic-artifact-preview__image {
@@ -255,7 +168,7 @@ button.agentic-artifact-preview:focus-visible {
 
 .agentic-turn-attachment__name {
   overflow: hidden;
-  color: var(--agentic-text);
+  color: var(--br-text);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -272,9 +185,9 @@ button.agentic-artifact-preview:focus-visible {
 
 .agentic-output-artifacts__heading {
   margin: 0;
-  color: var(--agentic-text);
+  color: var(--br-text);
   font-size: 0.72rem;
-  font-weight: 750;
+  font-weight: 550;
   letter-spacing: 0.01em;
 }
 
@@ -293,16 +206,16 @@ button.agentic-artifact-preview:focus-visible {
   align-items: center;
   width: min(100%, 42rem);
   padding: 10px 12px;
-  border: 1px solid var(--shell-border);
-  border-radius: 10px;
-  color: var(--shell-text);
-  background: var(--shell-panel-subtle);
+  border: 1px solid var(--br-border);
+  border-radius: var(--br-radius-control);
+  color: var(--br-text);
+  background: var(--br-inset);
 }
 
 .agentic-output-artifact__icon {
-  color: var(--shell-link);
-  font-size: 0.54rem;
-  font-weight: 800;
+  color: var(--br-accent);
+  font-size: .7rem;
+  font-weight: 550;
   letter-spacing: 0.05em;
 }
 
@@ -325,7 +238,7 @@ button.agentic-artifact-preview:focus-visible {
 }
 
 .agentic-output-artifact__meta {
-  color: var(--shell-muted);
+  color: var(--br-text-muted);
   font-size: 0.66rem;
 }
 
@@ -337,43 +250,7 @@ button.agentic-artifact-preview:focus-visible {
 }
 
 .agentic-output-artifact__action {
-  min-height: 30px;
-  padding: 5px 9px;
-  border: 1px solid var(--shell-border);
-  border-radius: 8px;
-  color: var(--shell-text);
-  background: var(--shell-control-bg);
-  font: inherit;
-  font-size: 0.68rem;
-  font-weight: 700;
-  cursor: pointer;
-}
-
-.agentic-output-artifact__action:hover,
-.agentic-output-artifact__action:focus-visible {
-  border-color: var(--shell-accent);
-  color: var(--shell-text);
-  background: var(--shell-control-hover);
-}
-
-.agentic-output-artifact__action:focus-visible {
-  outline: 2px solid var(--shell-focus);
-  outline-offset: 2px;
-}
-
-.agentic-output-artifact__action:disabled {
-  color: var(--shell-disabled-text);
-  border-color: var(--shell-disabled-border);
-  background: var(--shell-disabled-bg);
-  cursor: wait;
-}
-
-.agentic-output-artifact__action[data-state="done"] {
-  color: var(--shell-pass);
-}
-
-.agentic-output-artifact__action[data-state="error"] {
-  color: var(--shell-fail);
+  min-height: var(--br-control-height);
 }
 
 .agentic-artifact-context-action {
@@ -383,8 +260,6 @@ button.agentic-artifact-preview:focus-visible {
   min-height: 28px;
   align-items: center;
   justify-content: center;
-  padding: 5px;
-  border-radius: 999px;
 }
 
 .agentic-artifact-context-action svg {
@@ -392,50 +267,22 @@ button.agentic-artifact-preview:focus-visible {
   height: 16px;
 }
 
-.agentic-artifact-dialog {
-  width: min(920px, calc(100vw - 32px));
-  max-width: none;
-  max-height: calc(100vh - 32px);
-  padding: 0;
-  overflow: visible;
-  border: 1px solid var(--shell-border);
-  border-radius: 16px;
-  color: var(--shell-text);
-  background: var(--shell-panel);
-  box-shadow: 0 28px 90px color-mix(in srgb, var(--shell-bg) 58%, transparent);
-}
-
-.agentic-artifact-dialog::backdrop {
-  background: color-mix(in srgb, var(--shell-bg) 74%, transparent);
-  backdrop-filter: blur(5px);
-}
-
 .agentic-artifact-dialog__frame {
   display: grid;
-  max-height: calc(100vh - 32px);
-  grid-template-rows: auto minmax(0, 1fr) auto;
+  max-height: none;
+  grid-template-rows: minmax(0, 1fr) auto;
   overflow: hidden;
   border-radius: inherit;
 }
-
-.agentic-artifact-dialog__header,
 .agentic-artifact-dialog__actions {
   display: flex;
   align-items: center;
   gap: 12px;
-  padding: 12px 14px;
-  border-color: var(--shell-border);
-  background: var(--shell-panel-subtle);
-}
-
-.agentic-artifact-dialog__header {
+  padding: 1rem 0 0;
   justify-content: space-between;
-  border-bottom: 1px solid var(--shell-border);
-}
-
-.agentic-artifact-dialog__actions {
-  justify-content: space-between;
-  border-top: 1px solid var(--shell-border);
+  border-top: 1px solid var(--br-border);
+  padding: 1rem 0 0;
+  background: transparent;
 }
 
 .agentic-artifact-dialog__file-navigation,
@@ -452,7 +299,7 @@ button.agentic-artifact-preview:focus-visible {
 
 .agentic-artifact-dialog__file-position {
   min-width: 76px;
-  color: var(--shell-muted);
+  color: var(--br-text-muted);
   font-size: 0.72rem;
   font-variant-numeric: tabular-nums;
   text-align: center;
@@ -473,48 +320,8 @@ button.agentic-artifact-preview:focus-visible {
   height: 17px;
   pointer-events: none;
 }
-
-.agentic-artifact-dialog__copy[data-state="done"] {
-  color: var(--shell-pass);
-}
-
-.agentic-artifact-dialog__copy[data-state="error"] {
-  color: var(--shell-fail);
-}
-
-.agentic-artifact-dialog__title,
-.agentic-artifact-dialog__meta,
 .agentic-artifact-dialog__status {
   margin: 0;
-}
-
-.agentic-artifact-dialog__title {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.agentic-artifact-dialog__close {
-  min-height: 32px;
-  padding: 5px 10px;
-  border: 1px solid var(--shell-border);
-  border-radius: 8px;
-  color: var(--shell-text);
-  background: var(--shell-control-bg);
-  font: inherit;
-  font-weight: 700;
-  cursor: pointer;
-}
-
-.agentic-artifact-dialog__close:hover {
-  border-color: var(--shell-accent);
-  background: var(--shell-control-hover);
-}
-
-.agentic-artifact-dialog__close:focus-visible {
-  outline: 2px solid var(--shell-focus);
-  outline-offset: 2px;
 }
 
 .agentic-artifact-dialog__body {
@@ -524,8 +331,8 @@ button.agentic-artifact-preview:focus-visible {
   overflow: hidden;
   align-items: center;
   gap: 10px;
-  padding: 16px;
-  background: var(--shell-panel-subtle);
+  padding: 0;
+  background: transparent;
 }
 
 .agentic-artifact-dialog__image {
@@ -550,9 +357,9 @@ button.agentic-artifact-preview:focus-visible {
   display: grid;
   grid-template-rows: minmax(0, 1fr) auto;
   overflow: hidden;
-  border: 1px solid var(--shell-border);
-  border-radius: 10px;
-  background: var(--shell-panel-subtle);
+  border: 1px solid var(--br-border);
+  border-radius: var(--br-radius-control);
+  background: var(--br-inset);
 }
 
 .agentic-artifact-dialog__pdf-viewport {
@@ -564,15 +371,15 @@ button.agentic-artifact-preview:focus-visible {
 }
 
 .agentic-artifact-dialog__pdf-viewport:focus-visible {
-  outline: 2px solid var(--shell-focus);
+  outline: 2px solid var(--br-focus);
   outline-offset: -3px;
 }
 
 .agentic-artifact-dialog__pdf-canvas {
   display: block;
   max-width: none;
-  background: #ffffff;
-  box-shadow: 0 2px 12px color-mix(in srgb, var(--shell-text) 18%, transparent);
+  background: var(--br-surface);
+  box-shadow: var(--br-shadow-panel);
 }
 
 .agentic-artifact-dialog__pdf-controls {
@@ -582,8 +389,8 @@ button.agentic-artifact-preview:focus-visible {
   justify-content: center;
   gap: 10px;
   padding: 7px 10px;
-  border-top: 1px solid var(--shell-border);
-  background: var(--shell-panel);
+  border-top: 1px solid var(--br-border);
+  background: var(--br-surface);
 }
 
 .agentic-artifact-dialog__pdf-navigation {
@@ -592,7 +399,7 @@ button.agentic-artifact-preview:focus-visible {
 
 .agentic-artifact-dialog__pdf-page {
   min-width: 88px;
-  color: var(--shell-muted);
+  color: var(--br-text-muted);
   font-size: 0.74rem;
   font-variant-numeric: tabular-nums;
   text-align: center;
@@ -602,10 +409,10 @@ button.agentic-artifact-preview:focus-visible {
   position: relative;
   box-sizing: border-box;
   overflow: hidden;
-  border: 1px solid var(--shell-border);
-  border-radius: 10px;
-  color: var(--shell-text);
-  background: var(--shell-panel-subtle);
+  border: 1px solid var(--br-border);
+  border-radius: var(--br-radius-control);
+  color: var(--br-text);
+  background: var(--br-inset);
 }
 
 .agentic-artifact-dialog__text-viewport {
@@ -617,8 +424,7 @@ button.agentic-artifact-preview:focus-visible {
   overflow: auto;
   color: inherit;
   background: transparent;
-  font-family: ui-monospace, "SFMono-Regular", Consolas, "Liberation Mono",
-    monospace;
+  font-family: var(--br-font-mono);
   font-size: 0.76rem;
   line-height: 1.5;
   tab-size: 2;
@@ -626,7 +432,7 @@ button.agentic-artifact-preview:focus-visible {
 }
 
 .agentic-artifact-dialog__text-viewport:focus-visible {
-  outline: 2px solid var(--shell-focus);
+  outline: 2px solid var(--br-focus);
   outline-offset: -3px;
 }
 
@@ -635,8 +441,8 @@ button.agentic-artifact-preview:focus-visible {
 }
 
 .agentic-artifact-dialog__text-frame[data-syntax-highlighted="true"] {
-  color: var(--shell-code-text);
-  background: var(--shell-code-bg);
+  color: var(--br-text-secondary);
+  background: var(--br-inset);
 }
 
 .agentic-artifact-dialog__text.hljs {
@@ -656,10 +462,10 @@ button.agentic-artifact-preview:focus-visible {
   min-height: 180px;
   grid-row: 2;
   place-items: center;
-  border: 1px dashed var(--shell-border);
-  border-radius: 12px;
-  color: var(--shell-muted);
-  background: var(--shell-panel-subtle);
+  border: 1px dashed var(--br-border);
+  border-radius: var(--br-radius-control);
+  color: var(--br-text-muted);
+  background: var(--br-inset);
 }
 
 .agentic-artifact-dialog__fallback-type {
@@ -668,12 +474,12 @@ button.agentic-artifact-preview:focus-visible {
   height: 72px;
   overflow: hidden;
   place-items: center;
-  border: 1px solid var(--shell-border);
-  border-radius: 12px;
-  color: var(--shell-link);
-  background: var(--shell-control-bg);
+  border: 1px solid var(--br-border);
+  border-radius: var(--br-radius-control);
+  color: var(--br-accent);
+  background: var(--br-raised);
   font-size: 0.68rem;
-  font-weight: 820;
+  font-weight: 550;
   letter-spacing: 0.05em;
   text-overflow: ellipsis;
 }
@@ -684,52 +490,24 @@ button.agentic-artifact-preview:focus-visible {
   text-align: center;
 }
 
-.agentic-artifact-dialog__meta {
-  grid-row: 3;
-  justify-self: center;
-  text-align: center;
-}
-
 .agentic-artifact-dialog__image[hidden],
 .agentic-artifact-dialog__pdf[hidden],
 .agentic-artifact-dialog__text-frame[hidden],
 .agentic-artifact-dialog__fallback[hidden],
 .agentic-artifact-dialog__status[hidden],
-.agentic-artifact-dialog__file-navigation[hidden],
-.agentic-artifact-dialog__copy[hidden] {
+.agentic-artifact-dialog__file-navigation[hidden] {
   display: none;
 }
 
-.agentic-artifact-dialog__meta,
+.agentic-artifact-dialog__copy[hidden] {
+  display: none;
+}
 .agentic-artifact-dialog__status {
-  color: var(--shell-muted);
+  color: var(--br-text-muted);
   font-size: 0.72rem;
 }
 
-.product-shell[data-theme="windows98"] .agentic-artifact-dialog,
-.product-shell[data-theme="windows98"] .agentic-artifact-preview,
-.product-shell[data-theme="windows98"] .agentic-artifact-dialog__close,
-.product-shell[data-theme="windows98"] .agentic-artifact-dialog__pdf,
-.product-shell[data-theme="windows98"] .agentic-artifact-dialog__text-frame,
-.product-shell[data-theme="windows98"] .agentic-artifact-dialog__fallback,
-.product-shell[data-theme="windows98"] .agentic-artifact-dialog__fallback-type {
-  border: 2px outset #ffffff;
-  border-radius: 0;
-  background: #c0c0c0;
-  box-shadow: 3px 3px 0 #000000;
-}
-
-.product-shell[data-theme="windows98"]
-  .agentic-artifact-dialog__text-frame[data-syntax-highlighted="true"] {
-  color: var(--shell-code-text);
-  background: var(--shell-code-bg);
-}
-
 @media (max-width: 640px) {
-  .agentic-artifact-dialog {
-    width: calc(100vw - 16px);
-    max-height: calc(100dvh - 16px);
-  }
 
   .agentic-artifact-dialog__frame {
     max-height: calc(100dvh - 16px);
@@ -737,7 +515,6 @@ button.agentic-artifact-preview:focus-visible {
 
   .agentic-artifact-dialog__body {
     min-height: 140px;
-    padding: 10px;
   }
 
   .agentic-artifact-dialog__pdf,
@@ -745,12 +522,6 @@ button.agentic-artifact-preview:focus-visible {
     height: 64dvh;
     min-height: 240px;
   }
-
-  .agentic-artifact-dialog__header,
-  .agentic-artifact-dialog__actions {
-    padding: 9px 10px;
-  }
-
   .agentic-artifact-dialog__actions {
     flex-wrap: wrap;
   }
@@ -776,4 +547,6 @@ button.agentic-artifact-preview:focus-visible {
     grid-column: 1 / -1;
     justify-content: flex-start;
   }
+}
+
 }

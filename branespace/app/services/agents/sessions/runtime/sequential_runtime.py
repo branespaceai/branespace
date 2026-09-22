@@ -132,16 +132,17 @@ from branespace.kernel.domain.agents.sequential.admission.sequential_run_challen
 from branespace.kernel.domain.agents.sequential.contracts.sequential_contract_primitives import (
     AgentRunSequentialContractValidationError,
 )
-from branespace.kernel.domain.agents.sessions.session_run_limits import (
-    SequentialConversationRunLimits,
-)
 from branespace.kernel.domain.agents.sessions.session_turns import (
     AGENT_SESSION_SEQUENTIAL_CONTEXTUAL_TOOLS_EXECUTION_PROFILE,
     AGENT_SESSION_SEQUENTIAL_TOOLS_EXECUTION_PROFILE,
     AgentSessionTurnRecord,
     AgentSessionTurnState,
+    AgentSessionTurnValidationError,
 )
 from branespace.kernel.domain.governance.commands import LOCAL_HTTP_COMMAND_ORIGIN
+from branespace.kernel.domain.governance.computer_delegation_policy import (
+    MAX_EXACT_INTEGER,
+)
 from branespace.kernel.ports.governance.permissions import ScopedPermissionGrantStore
 
 _TURN_BINDING_METADATA_KEY = "branespace.conversation_turn.v1"
@@ -155,7 +156,6 @@ _NATIVE_TOOL_PRESET_FIELDS = (
     "web_search_provider_plugin_id",
     "web_search_model_id",
 )
-_DELEGATION_LIFETIME_SECONDS = 1_800
 
 
 @dataclass(frozen=True, slots=True)
@@ -220,7 +220,7 @@ class AgentSessionSequentialControl(Protocol):
         web_presenter_session_id: str,
         shell_origin: str,
         authority_scope: str,
-        delegation_lifetime_seconds: int = _DELEGATION_LIFETIME_SECONDS,
+        delegation_lifetime_seconds: int,
     ) -> str | None: ...
 
     def challenge_id_for_turn(self, *, turn_id: str) -> str | None: ...
@@ -611,7 +611,7 @@ class ProductionAgentSessionSequentialRunner:
         web_presenter_session_id: str,
         shell_origin: str,
         authority_scope: str,
-        delegation_lifetime_seconds: int = _DELEGATION_LIFETIME_SECONDS,
+        delegation_lifetime_seconds: int,
     ) -> str | None:
         if shell_origin != self._shell_origin or authority_scope != self._authority_scope:
             return None
@@ -625,11 +625,12 @@ class ProductionAgentSessionSequentialRunner:
         self,
         *,
         web_presenter_session_id: str,
-        delegation_lifetime_seconds: int = _DELEGATION_LIFETIME_SECONDS,
+        delegation_lifetime_seconds: int,
     ) -> WebShellPresenterSessionBinding | None:
-        limits = SequentialConversationRunLimits(
-            delegation_lifetime_seconds=delegation_lifetime_seconds
-        )
+        if type(delegation_lifetime_seconds) is not int or not (
+            1 <= delegation_lifetime_seconds <= MAX_EXACT_INTEGER
+        ):
+            raise AgentSessionTurnValidationError("Conversation delegation lifetime is invalid.")
         return self._presenter_registry.resolve_active_successor(
             presenter_session_id=web_presenter_session_id,
             shell_origin=self._shell_origin,
@@ -637,7 +638,7 @@ class ProductionAgentSessionSequentialRunner:
             authority_scope=self._authority_scope,
             host_generation_id=self._host_generation_id,
             minimum_remaining_seconds=(
-                SEQUENTIAL_RUN_CHALLENGE_LIFETIME_SECONDS + limits.delegation_lifetime_seconds
+                SEQUENTIAL_RUN_CHALLENGE_LIFETIME_SECONDS + delegation_lifetime_seconds
             ),
         )
 

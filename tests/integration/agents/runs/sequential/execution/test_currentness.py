@@ -85,6 +85,9 @@ from branespace.data_layer.sqlite.database.manager import (
     database_path,
 )
 from branespace.data_layer.sqlite.extensions.runtime.store import SQLiteRuntimeStore
+from branespace.data_layer.sqlite.governance.computer_delegation_policy import (
+    SQLiteComputerDelegationPolicyStore,
+)
 from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.agents.runs.agent_run_contracts import AgentRunInitiator
@@ -109,6 +112,10 @@ from branespace.kernel.domain.computer.resources.computer_resources import (
     ComputerExecutionRequest,
 )
 from branespace.kernel.domain.extensions.runtime import MoveState
+from branespace.kernel.domain.governance.computer_delegation_policy import (
+    ComputerDelegationPolicy,
+    ComputerDelegationPolicyDenied,
+)
 from branespace.kernel.domain.governance.permissions import RiskClass
 from branespace.kernel.services.capabilities.registry import (
     ActiveCapabilityProviderDescriptor,
@@ -363,6 +370,45 @@ class SequentialAgentCurrentnessTests(unittest.TestCase):
             handoff = ComputerResourceOperationHandoff()
             preparation.freeze_into(handoff=handoff)
             handoff.close_proven_pre_t1()
+
+    def test_policy_tightening_fences_new_authority_without_blocking_settlement(self):
+        with _currentness_harness(computer_allowance=2) as harness:
+            sealed_policy = harness.computer_resource.policy
+            with closing(connect_existing_database(database_path(harness.app_home))) as connection:
+                SQLiteComputerDelegationPolicyStore(connection).replace_policy(
+                    expected_revision=None,
+                    policy=ComputerDelegationPolicy(maximum_computer_allowance=1),
+                )
+            initial = harness.computer_proof.inspect_initial_computer_currentness(
+                binding=harness.claim.binding,
+                authority_scope=harness.claim.authority_scope,
+                run_policy=sealed_policy,
+                run_limits=harness.computer_resource.limits,
+                host_generation_id=harness.claim.binding.payload["host_generation_id"],
+            )
+            self.assertIs(initial, SEQUENTIAL_EXECUTION_CURRENTNESS_DENIED)
+            with self.assertRaises(ComputerDelegationPolicyDenied):
+                harness.custody.prepare_computer_operation(
+                    delegation=harness.claim.delegation,
+                    run_id=harness.claim.run.id,
+                    operation_id="40000000-0000-4000-8000-000000000009",
+                )
+            for phase in (
+                SequentialExecutionLifecycleCurrentnessPhase.TERMINAL_TRANSACTION,
+                SequentialExecutionLifecycleCurrentnessPhase.CANCELLATION_TRANSACTION,
+            ):
+                with self.subTest(phase=phase):
+                    self.assertIs(
+                        harness.custody.inspect_lifecycle_currentness(
+                            phase=phase,
+                            job=harness.claim.job,
+                            run=harness.claim.run,
+                            delegation=harness.claim.delegation,
+                        ),
+                        SEQUENTIAL_EXECUTION_CURRENT,
+                    )
+            self.assertIs(harness.computer_resource.policy, sealed_policy)
+            self.assertEqual(sealed_policy.payload["computer_allowance"], 2)
 
     def test_computer_currentness_accepts_a_legitimate_post_reservation_revision(self) -> None:
         with _currentness_harness() as harness:

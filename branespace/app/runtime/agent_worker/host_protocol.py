@@ -380,7 +380,8 @@ def _admit_operation_request(
             raise ValueError("function tools require the exact v2 worker profile.")
         if state.function_tools is None:
             state.function_tools = FunctionToolProtocolState(
-                semantic_input.provider_context["tool_definitions"]
+                semantic_input.provider_context["tool_definitions"],
+                maximum_model_rounds=semantic_input.provider_context["maximum_model_rounds"],
             )
         state.function_tools.admit(request.operation, payload)
         if request.operation != "tool_use":

@@ -1,3 +1,4 @@
+import { Button } from "@brane-uikit";
 import { For, Show } from "solid-js";
 
 import type { PluginLifecycleProjection } from "../../../contracts/plugins/pluginSystem";
@@ -152,7 +153,7 @@ export function PluginUpdateCheckPanel(props: {
                       string. Its exact manifest identity is independent from these
                       registry claims.
                     </span>
-                    <button
+                    <Button variant="quiet"
                       class="system-action system-action--quiet"
                       type="button"
                       onClick={(event) =>
@@ -160,7 +161,7 @@ export function PluginUpdateCheckPanel(props: {
                       }
                     >
                       Review local release
-                    </button>
+                    </Button>
                   </div>
                 </Show>
               </li>

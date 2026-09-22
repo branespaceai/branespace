@@ -1,11 +1,11 @@
 @import "./onboarding-shell.css";
-
+@layer br.layout {
 .onboarding__viewport {
   min-width: 0;
   min-height: 0;
-  overflow: auto;
-  padding: 1.35rem clamp(1rem, 3vw, 2rem) 1.5rem;
-  scrollbar-color: color-mix(in srgb, var(--shell-accent) 25%, transparent) transparent;
+  overflow: visible;
+  padding: 0;
+  scrollbar-color: color-mix(in srgb, var(--br-accent) 25%, transparent) transparent;
 }
 
 .onboarding__activity {
@@ -15,10 +15,10 @@
   width: min(100%, 760px);
   margin: 0 auto 0.85rem;
   padding: 0.58rem 0.7rem;
-  border: 1px solid color-mix(in srgb, var(--shell-accent) 28%, var(--shell-border));
-  border-radius: 9px;
-  background: color-mix(in srgb, var(--shell-panel) 94%, transparent);
-  box-shadow: 0 8px 24px color-mix(in srgb, var(--shell-panel) 34%, transparent);
+  border: 1px solid color-mix(in srgb, var(--br-accent) 28%, var(--br-border));
+  border-radius: var(--br-radius-control);
+  background: color-mix(in srgb, var(--br-surface) 94%, transparent);
+  box-shadow: var(--br-shadow-panel);
 }
 
 .onboarding__panel {
@@ -35,16 +35,16 @@
 }
 
 .onboarding__panel-heading p {
-  color: var(--shell-accent);
+  color: var(--br-accent);
   font-size: 0.68rem;
-  font-weight: 800;
+  font-weight: 550;
   letter-spacing: 0.1em;
   text-transform: uppercase;
 }
 
 .onboarding__panel-heading h3 {
   margin-top: 0.24rem;
-  color: var(--shell-text);
+  color: var(--br-text);
   font-size: clamp(1.25rem, 2.4vw, 1.65rem);
   letter-spacing: -0.04em;
 }
@@ -53,205 +53,57 @@
   display: block;
   max-width: 40rem;
   margin-top: 0.32rem;
-  color: var(--shell-muted);
+  color: var(--br-text-muted);
   font-size: 0.76rem;
   line-height: 1.52;
 }
 
-.onboarding__panel-heading .onboarding__choice-note {
-  display: inline-flex;
-  width: fit-content;
-  max-width: 100%;
-  align-items: center;
-  gap: 0.38rem;
-  margin-top: 0.5rem;
-  padding: 0.26rem 0.5rem;
-  color: var(--shell-muted);
-  border: 1px solid color-mix(in srgb, var(--shell-accent) 24%, var(--shell-border));
-  border-radius: 999px;
-  background: color-mix(in srgb, var(--shell-accent) 6%, var(--shell-panel));
-  font-size: 0.65rem;
-  line-height: 1.35;
-}
-
-.onboarding__panel-heading .onboarding__choice-note > span {
-  flex: 0 0 auto;
-  margin: 0;
-  color: var(--shell-accent);
-  font-size: 0.72rem;
-  font-weight: 850;
-  line-height: 1;
-}
-
-.onboarding__providers {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 160px), 1fr));
-  gap: 0.55rem;
-  margin: 0;
-  padding: 0;
-  border: 0;
-}
-
-.onboarding__providers legend {
-  grid-column: 1 / -1;
-  margin-bottom: 0.1rem;
-  color: var(--shell-muted);
-  font-size: 0.68rem;
-  font-weight: 750;
-}
-
-.onboarding__provider {
-  position: relative;
-  display: grid;
+/* Native table semantics with UIKit controls and shared surface tokens. */
+.onboarding__provider-table-wrap {
   min-width: 0;
-  grid-template-columns: 30px minmax(0, 1fr) 18px;
-  gap: 0.58rem;
-  align-items: center;
-  min-height: 54px;
-  padding: 0.56rem 0.64rem;
-  color: var(--shell-text);
-  border: 1px solid var(--shell-border);
-  border-radius: 11px;
-  background: color-mix(in srgb, var(--shell-panel) 76%, transparent);
-  cursor: pointer;
-  transition: border-color 140ms ease, background 140ms ease, transform 140ms ease;
+  overflow-x: auto;
+  border: 1px solid var(--br-border);
+  border-radius: var(--br-radius-panel);
+  background: var(--br-surface);
 }
+.onboarding__provider-table { width: 100%; border-collapse: collapse; text-align: left; }
+.onboarding__provider-table th, .onboarding__provider-table td { padding: 0.7rem 0.85rem; }
+.onboarding__provider-table thead { color: var(--br-text-muted); background: var(--br-inset); font-size: 0.68rem; }
+.onboarding__provider-table thead th { font-weight: 550; white-space: nowrap; }
+.onboarding__provider-table tbody { border-top: 1px solid var(--br-border); }
+.onboarding__provider-table tbody.is-selected { background: color-mix(in srgb, var(--br-accent) 4%, var(--br-surface)); }
+.onboarding__provider-table .br-checkbox { font-size: 0.78rem; gap: 0.65rem; }
+.onboarding__provider-table td { font-size: 0.74rem; }
+.onboarding__provider-table td small { display: block; margin-top: 0.15rem; color: var(--br-text-muted); font-size: 0.65rem; }
+.onboarding__provider-table th:nth-child(3), .onboarding__provider-table td:nth-child(3) { text-align: center; }
+.onboarding__provider-table td:last-child { width: 2.5rem; }
+.onboarding__provider-table .onboarding__provider-options-cell { padding: 0 0.85rem 1rem; }
+.onboarding__provider-options { align-items: start; padding: 0.8rem; border: 1px solid var(--br-border); border-radius: var(--br-radius-control); background: var(--br-inset); }
+.onboarding__provider-model { display: flex; gap: 0.5rem; align-items: flex-start; grid-column: 1 / -1; min-width: 0; }
+.onboarding__provider-model > button { margin-top: 1.7rem; flex-shrink: 0; }
+.onboarding__model-combobox { flex: 1; min-width: 0; }
+.onboarding__model-label { display: flex; align-items: center; gap: 0.35rem; height: 1.4rem; margin-bottom: 0.3rem; }
+.onboarding__model-label .br-label { display: block; margin: 0; font-size: 0.7rem; white-space: nowrap; }
 
-.onboarding__provider:hover:not(.is-disabled) {
-  border-color: color-mix(in srgb, var(--shell-accent) 36%, var(--shell-border));
-  transform: translateY(-1px);
-}
+.onboarding__model-combobox .br-combobox { padding-inline-start: 0; }
+.onboarding__model-popup { z-index: 20; max-width: min(42rem, calc(100vw - 2rem)); }
+.onboarding__model-popup .br-listbox { max-height: 16rem; overflow-y: auto; }
+.onboarding__model-empty { display: none; padding: 0.7rem; color: var(--br-text-muted); font-size: 0.75rem; }
+.onboarding__model-popup:has(.br-listbox:empty) .onboarding__model-empty { display: block; }
+.onboarding__provider-field { display: grid; gap: 0.3rem; }
+.onboarding__model-combobox .br-combobox[data-invalid] { border-color: var(--br-danger); }
+.onboarding__provider-field > .br-error { color: var(--br-danger); font-weight: 400; font-size: 0.68rem; }
+.onboarding__row-chevron { display: flex; transform: rotate(-90deg); }
+.onboarding__row-chevron.is-expanded { transform: none; }
 
-.onboarding__provider.is-selected {
-  border-color: color-mix(in srgb, var(--shell-accent) 55%, var(--shell-border));
-  background: color-mix(in srgb, var(--shell-accent) 8%, var(--shell-panel));
-}
-
-.onboarding__provider.is-disabled {
-  color: var(--shell-disabled-text);
-  border-color: var(--shell-disabled-border);
-  background: var(--shell-disabled-bg);
-  cursor: not-allowed;
-  opacity: 1;
-}
-
-.onboarding__provider.is-disabled .onboarding__provider-copy small {
-  color: var(--shell-disabled-text);
-}
-
-.onboarding__provider > input {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  opacity: 0;
-}
-
-.onboarding__provider-mark {
-  display: grid !important;
-  width: 30px;
-  height: 30px;
-  place-items: center;
-  color: var(--shell-accent);
-  border: 1px solid color-mix(in srgb, var(--shell-accent) 30%, var(--shell-border));
-  border-radius: 9px;
-  background: color-mix(in srgb, var(--shell-accent) 8%, transparent);
-  font-size: 0.68rem;
-  font-weight: 850;
-}
-
-.onboarding__provider-copy {
-  display: grid !important;
-  min-width: 0;
-  gap: 0.12rem;
-}
-
-.onboarding__provider-copy strong {
-  overflow: hidden;
-  font-size: 0.73rem;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.onboarding__provider-copy small {
-  overflow: hidden;
-  color: var(--shell-muted);
-  font-size: 0.68rem;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.onboarding__provider-check {
-  display: grid !important;
-  width: 17px;
-  height: 17px;
-  place-items: center;
-  color: transparent;
-  border: 1px solid var(--shell-border);
-  border-radius: 50%;
-  font-size: 0.58rem;
-}
-
-.onboarding__provider.is-selected .onboarding__provider-check {
-  color: var(--shell-on-accent);
-  border-color: transparent;
-  background: var(--shell-accent);
-}
-
-.onboarding__configuration {
-  display: grid;
-  gap: 0.78rem;
-  padding: 0.9rem;
-  border: 1px solid var(--shell-border);
-  border-radius: 13px;
-  background: color-mix(in srgb, var(--shell-panel) 72%, transparent);
-}
-
-.onboarding__configuration-title {
+/* Shared by the inference and embedding provider rows. */
+.onboarding__provider-help {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 1rem;
-}
-
-.onboarding__configuration-title > div {
-  display: grid;
-  gap: 0.12rem;
-}
-
-.onboarding__configuration-title > div > span {
-  color: var(--shell-muted);
-  font-size: 0.68rem;
-  font-weight: 750;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-}
-
-.onboarding__configuration-title strong {
-  font-size: 0.8rem;
-}
-
-.onboarding__connection-state {
-  display: inline-flex;
+  grid-column: 1 / -1;
   align-items: center;
   gap: 0.35rem;
-  padding: 0.25rem 0.48rem;
-  color: var(--shell-warn);
-  border: 1px solid color-mix(in srgb, var(--shell-warn) 30%, var(--shell-border));
-  border-radius: 999px;
+  color: var(--br-text-muted);
   font-size: 0.68rem;
-  font-weight: 720;
-}
-
-.onboarding__connection-state > span {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: currentColor;
-}
-
-.onboarding__connection-state.is-ready {
-  color: var(--shell-pass);
-  border-color: color-mix(in srgb, var(--shell-pass) 30%, var(--shell-border));
 }
 
 .onboarding__fields {
@@ -268,28 +120,9 @@
 }
 
 .onboarding__fields label > span {
-  color: var(--shell-text);
+  color: var(--br-text);
   font-size: 0.7rem;
-  font-weight: 720;
-}
-
-.onboarding__fields label > small {
-  min-height: 1em;
-  color: var(--shell-muted);
-  font-size: 0.68rem;
-}
-
-.onboarding__model-field {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  gap: 0.38rem;
-  align-items: end;
-  min-width: 0;
-}
-
-.onboarding__model-field > label {
-  min-width: 0;
-  height: 100%;
+  font-weight: 550;
 }
 
 .onboarding__fields input,
@@ -299,186 +132,62 @@
   height: 38px;
   box-sizing: border-box;
   padding: 0 0.65rem;
-  color: var(--shell-text);
-  border: 1px solid var(--shell-border);
-  border-radius: 9px;
-  outline: none;
-  background: color-mix(in srgb, var(--shell-bg) 72%, var(--shell-panel));
-  font: inherit;
-  font-size: 0.7rem;
-}
-
-.onboarding__fields input:focus,
-.onboarding__fields select:focus {
-  border-color: color-mix(in srgb, var(--shell-accent) 62%, var(--shell-border));
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--shell-accent) 10%, transparent);
 }
 
 .onboarding__field-note {
   align-self: end;
   margin: 0;
   padding: 0.58rem 0.65rem;
-  color: var(--shell-muted);
-  border: 1px solid var(--shell-border);
-  border-radius: 9px;
-  background: color-mix(in srgb, var(--shell-panel-subtle) 65%, transparent);
+  color: var(--br-text-muted);
+  border: 1px solid var(--br-border);
+  border-radius: var(--br-radius-control);
+  background: color-mix(in srgb, var(--br-inset) 65%, transparent);
   font-size: 0.68rem;
   line-height: 1.45;
 }
 
-.onboarding__discovery {
+.onboarding__review-provider {
+  font-size: 0.76rem;
+  font-weight: 550;
+}
+
+.onboarding__review-value {
   display: grid;
-  width: 38px;
-  height: 38px;
-  padding: 0;
-  place-items: center;
-  color: var(--shell-accent);
-  border: 1px solid color-mix(in srgb, var(--shell-accent) 30%, var(--shell-border));
-  border-radius: 7px;
-  background: color-mix(in srgb, var(--shell-accent) 8%, var(--shell-panel));
-  cursor: pointer;
-}
-
-.onboarding__model-action {
-  display: inline-flex;
-  align-self: end;
-}
-
-.onboarding__discovery svg {
-  width: 15px;
-  height: 15px;
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 1.7;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-}
-
-.onboarding__discovery:hover:not(:disabled):not([aria-disabled="true"]),
-.onboarding__discovery:focus-visible:not([aria-disabled="true"]) {
-  color: var(--shell-on-accent);
-  border-color: var(--shell-accent);
-  outline: none;
-  background: var(--shell-accent);
-}
-
-.onboarding__discovery:disabled,
-.onboarding__discovery[aria-disabled="true"] {
-  color: var(--shell-disabled-text);
-  border-color: var(--shell-disabled-border);
-  background: var(--shell-disabled-bg);
-  cursor: not-allowed;
-}
-
-.onboarding__discovery[aria-disabled="true"]:focus-visible {
-  outline: 2px solid color-mix(in srgb, var(--shell-accent) 60%, transparent);
-  outline-offset: 1px;
-}
-
-.onboarding__vector-space {
-  margin: 0;
-  color: var(--shell-muted);
-  font-size: 0.68rem;
-}
-
-.onboarding__vector-space code {
+  grid-template-columns: minmax(0, 1fr) auto;
+  min-width: 0;
+  gap: 0.15rem 0.65rem;
+  align-items: baseline;
   overflow-wrap: anywhere;
 }
 
-.onboarding__review-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 0.65rem;
-}
-
-.onboarding__review-card {
-  position: relative;
-  display: grid;
-  min-width: 0;
-  grid-template-columns: 36px minmax(0, 1fr);
-  gap: 0.72rem;
-  align-items: center;
-  padding: 0.85rem;
-  border: 1px solid var(--shell-border);
-  border-radius: 13px;
-  background: color-mix(in srgb, var(--shell-panel) 76%, transparent);
-}
-
-.onboarding__review-icon {
-  display: grid;
-  width: 36px;
-  height: 36px;
-  place-items: center;
-  color: var(--shell-accent);
-  border: 1px solid color-mix(in srgb, var(--shell-accent) 32%, var(--shell-border));
-  border-radius: 10px;
-  background: color-mix(in srgb, var(--shell-accent) 9%, transparent);
-  font-size: 0.65rem;
-  font-weight: 850;
-}
-
-.onboarding__review-card > div:nth-child(2) {
-  display: grid;
-  min-width: 0;
-  gap: 0.15rem;
-}
-
-.onboarding__review-card span,
-.onboarding__foundation-summary > div:first-child > span {
-  color: var(--shell-muted);
+.onboarding__review-value code {
+  color: var(--br-text-muted);
   font-size: 0.68rem;
-  font-weight: 760;
-  letter-spacing: 0.07em;
-  text-transform: uppercase;
 }
 
-.onboarding__review-card h4 {
-  margin: 0;
-  font-size: 0.78rem;
-}
-
-.onboarding__review-card code {
-  overflow: hidden;
-  color: var(--shell-muted);
-  font-size: 0.68rem;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
+.onboarding__review-table--compact .onboarding__review-provider { font-size: 0.7rem; font-weight: 400; }
 
 .onboarding__review-path {
-  position: absolute;
-  top: 0.62rem;
-  right: 0.62rem;
-  padding: 0.2rem 0.4rem;
-  color: var(--shell-warn) !important;
-  border: 1px solid color-mix(in srgb, var(--shell-warn) 28%, var(--shell-border));
-  border-radius: 999px;
-  font-size: 0.65rem !important;
-  letter-spacing: 0 !important;
-  text-transform: none !important;
+  color: var(--br-warning);
+  font-size: 0.65rem;
 }
 
 .onboarding__review-path.is-local {
-  color: var(--shell-pass) !important;
-  border-color: color-mix(in srgb, var(--shell-pass) 28%, var(--shell-border));
+  color: var(--br-success);
 }
 
 .onboarding__foundation-summary {
   display: grid;
   gap: 0.65rem;
-  padding: 0.85rem;
-  border: 1px solid var(--shell-border);
-  border-radius: 13px;
-  background: color-mix(in srgb, var(--shell-panel-subtle) 64%, transparent);
+  padding-block: 0.35rem;
+  background: transparent;
 }
 
-.onboarding__foundation-summary > div:first-child {
-  display: grid;
-  gap: 0.12rem;
-}
-
-.onboarding__foundation-summary strong {
-  font-size: 0.78rem;
+.onboarding__foundation-summary h4 {
+  margin: 0;
+  color: var(--br-text-muted);
+  font-size: 0.68rem;
+  font-weight: 550;
 }
 
 .onboarding__checklist {
@@ -492,23 +201,30 @@
   align-items: center;
   gap: 0.35rem;
   padding: 0.28rem 0.5rem;
-  color: var(--shell-warn);
-  border: 1px solid color-mix(in srgb, var(--shell-warn) 24%, var(--shell-border));
+  color: var(--br-warning);
+  border: 1px solid color-mix(in srgb, var(--br-warning) 24%, var(--br-border));
   border-radius: 999px;
-  background: color-mix(in srgb, var(--shell-warn) 6%, transparent);
+  background: color-mix(in srgb, var(--br-warning) 6%, transparent);
   font-size: 0.68rem;
+  overflow-wrap: anywhere;
+  cursor: help;
+}
+
+.onboarding__status:focus-visible {
+  outline: 2px solid var(--br-accent);
+  outline-offset: 2px;
 }
 
 .onboarding__status.is-planned {
-  color: var(--shell-accent);
-  border-color: color-mix(in srgb, var(--shell-accent) 28%, var(--shell-border));
-  background: color-mix(in srgb, var(--shell-accent) 7%, transparent);
+  color: var(--br-accent);
+  border-color: color-mix(in srgb, var(--br-accent) 28%, var(--br-border));
+  background: color-mix(in srgb, var(--br-accent) 7%, transparent);
 }
 
 .onboarding__status.is-ready {
-  color: var(--shell-pass);
-  border-color: color-mix(in srgb, var(--shell-pass) 24%, var(--shell-border));
-  background: color-mix(in srgb, var(--shell-pass) 6%, transparent);
+  color: var(--br-success);
+  border-color: color-mix(in srgb, var(--br-success) 24%, var(--br-border));
+  background: color-mix(in srgb, var(--br-success) 6%, transparent);
 }
 
 .onboarding__review-note {
@@ -517,10 +233,10 @@
   gap: 0.55rem;
   align-items: start;
   padding: 0.75rem;
-  color: var(--shell-muted);
-  border: 1px solid color-mix(in srgb, var(--shell-accent) 20%, var(--shell-border));
-  border-radius: 11px;
-  background: color-mix(in srgb, var(--shell-accent) 5%, transparent);
+  color: var(--br-text-muted);
+  border: 1px solid color-mix(in srgb, var(--br-accent) 20%, var(--br-border));
+  border-radius: var(--br-radius-control);
+  background: color-mix(in srgb, var(--br-accent) 5%, transparent);
 }
 
 .onboarding__viewport > .system-callout {
@@ -528,9 +244,9 @@
   box-sizing: border-box;
   margin: 0.8rem auto 0;
   padding: 0.62rem 0.72rem;
-  border: 1px solid var(--shell-border);
-  border-radius: 9px;
-  background: color-mix(in srgb, var(--shell-panel) 80%, transparent);
+  border: 1px solid var(--br-border);
+  border-radius: var(--br-radius-control);
+  background: color-mix(in srgb, var(--br-surface) 80%, transparent);
   font-size: 0.7rem;
 }
 
@@ -539,27 +255,23 @@
   align-items: center;
   justify-content: space-between;
   gap: 1rem;
-  min-height: 58px;
-  padding: 0.7rem 1rem 0.7rem 1.1rem;
-  border-top: 1px solid var(--shell-border);
-  background: color-mix(
-    in srgb,
-    var(--shell-panel) 88%,
-    var(--shell-panel-subtle)
-  );
+  min-height: 0;
+  padding: 0;
+  border-top: 0;
+  background: transparent;
 }
 
 .onboarding__footer > span {
   display: flex;
   align-items: baseline;
   gap: 0.45rem;
-  color: var(--shell-muted);
+  color: var(--br-text-muted);
   font-size: 0.68rem;
-  font-weight: 700;
+  font-weight: 550;
 }
 
 .onboarding__footer > span small {
-  color: var(--shell-text);
+  color: var(--br-text);
   font-size: 0.68rem;
 }
 
@@ -570,10 +282,7 @@
 
 .onboarding__footer .shell-button {
   min-width: 82px;
-  min-height: 36px;
-  padding: 0 0.85rem;
-  border-radius: 9px;
-  font-size: 0.7rem;
+  min-height: var(--br-control-height);
 }
 
 /* The registry projection becomes a compact step body inside the wizard. */
@@ -601,7 +310,7 @@
 
 .registry-manager--onboarding .registry-choice legend {
   margin-bottom: 0.1rem;
-  color: var(--shell-muted);
+  color: var(--br-text-muted);
   font-size: 0.68rem;
 }
 
@@ -609,13 +318,13 @@
   min-height: 52px;
   align-items: center;
   padding: 0.65rem;
-  border-radius: 10px;
-  background: color-mix(in srgb, var(--shell-panel) 72%, transparent);
+  border-radius: var(--br-radius-control);
+  background: color-mix(in srgb, var(--br-surface) 72%, transparent);
 }
 
 .registry-manager--onboarding .registry-choice > label:has(input:checked) {
-  border-color: color-mix(in srgb, var(--shell-accent) 48%, var(--shell-border));
-  background: color-mix(in srgb, var(--shell-accent) 8%, var(--shell-panel));
+  border-color: color-mix(in srgb, var(--br-accent) 48%, var(--br-border));
+  background: color-mix(in srgb, var(--br-accent) 8%, var(--br-surface));
 }
 
 .registry-manager--onboarding .registry-choice strong {
@@ -624,7 +333,7 @@
 
 .registry-manager--onboarding .registry-choice small,
 .registry-manager--onboarding .registry-choice code {
-  color: var(--shell-muted);
+  color: var(--br-text-muted);
   font-size: 0.68rem;
 }
 
@@ -632,132 +341,29 @@
   gap: 0.45rem;
 }
 
-.registry-manager--onboarding .registry-source-list {
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 260px), 1fr));
-  gap: 0.55rem;
-}
-
-.registry-manager--onboarding .registry-source-card,
 .registry-manager--onboarding .registry-proof,
 .registry-manager--onboarding .registry-catalog article {
   gap: 0.55rem;
   padding: 0.7rem;
-  border-radius: 10px;
-  background: color-mix(in srgb, var(--shell-panel) 76%, transparent);
+  border-radius: var(--br-radius-control);
+  background: color-mix(in srgb, var(--br-surface) 76%, transparent);
 }
 
-.registry-manager--onboarding .registry-source-card__actions,
 .registry-manager--onboarding .registry-source-edit__actions {
   gap: 0.35rem;
 }
 
 .registry-manager--onboarding .system-action,
 .registry-manager--onboarding .shell-button {
-  min-height: 32px;
-  padding: 0 0.65rem;
-  border-radius: 8px;
-  font-size: 0.7rem;
+  min-height: var(--br-control-height);
 }
 
 /* The modal owns an explicit, complete token bridge instead of depending on
  * variables scoped to the separate System Settings surface. */
-.product-shell[data-theme="light"] .onboarding {
-  --system-cyan: var(--shell-link);
-  --system-green: var(--shell-pass);
-  --system-amber: var(--shell-warn);
-  --system-red: var(--shell-fail);
-}
-
-.product-shell[data-theme="light"] .onboarding .system-action:not(.system-action--danger),
-.product-shell[data-theme="light"] .onboarding .shell-button--primary {
-  color: var(--shell-on-accent);
-  border-color: transparent;
-  background: var(--shell-accent);
-  box-shadow: 0 8px 20px rgba(18, 111, 128, 0.16);
-}
-
-.product-shell[data-theme="light"] .onboarding .system-action--quiet,
-.product-shell[data-theme="light"] .onboarding .shell-button:not(.shell-button--primary) {
-  color: var(--shell-text);
-  border-color: var(--shell-border);
-  background: var(--shell-control-bg);
-  box-shadow: none;
-}
-
-.product-shell[data-theme="light"] .onboarding .system-action:disabled,
-.product-shell[data-theme="light"] .onboarding .shell-button:disabled {
-  color: var(--shell-disabled-text);
-  border-color: var(--shell-disabled-border);
-  background: var(--shell-disabled-bg);
-  box-shadow: none;
-  opacity: 1;
-}
-
-.product-shell[data-theme="light"] .onboarding__step.is-current .onboarding__step-index,
-.product-shell[data-theme="light"] .onboarding__provider.is-selected .onboarding__provider-check {
-  color: var(--shell-on-accent);
-}
 
 @media (max-width: 760px) {
-  .product-shell .onboarding {
-    width: calc(100vw - 16px);
-    height: calc(100dvh - 16px);
-    border-radius: 14px;
-  }
-
-  .onboarding__header {
-    padding: 0.8rem 0.9rem;
-  }
-
-  .onboarding__header #onboarding-description,
-  .onboarding__trust-note,
-  .onboarding__step-copy small {
-    display: none;
-  }
-
-  .onboarding__layout {
-    grid-template-columns: 1fr;
-    grid-template-rows: auto minmax(0, 1fr);
-  }
-
-  .onboarding__progress {
-    padding: 0.55rem 0.7rem;
-    border-right: 0;
-    border-bottom: 1px solid var(--shell-border);
-  }
-
-  .onboarding__progress-label {
-    display: none;
-  }
-
-  .onboarding__progress ol {
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-  }
-
-  .onboarding__step {
-    grid-template-columns: 24px minmax(0, 1fr);
-    gap: 0.35rem;
-    padding: 0.42rem;
-  }
-
-  .onboarding__step-index {
-    width: 22px;
-    height: 22px;
-  }
-
-  .onboarding__step-copy strong {
-    overflow: hidden;
-    font-size: 0.68rem;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-
-  .onboarding__viewport {
-    padding: 1rem 0.8rem 1.2rem;
-  }
 
   .onboarding__fields,
-  .onboarding__review-grid,
   .registry-manager--onboarding .registry-choice {
     grid-template-columns: 1fr;
   }
@@ -776,16 +382,13 @@
   }
 }
 
-@media (max-height: 560px) and (min-width: 761px) {
-  .product-shell .onboarding {
-    height: calc(100dvh - 16px);
-  }
+@media (max-width: 480px) {
+  .onboarding__review-value { grid-template-columns: minmax(0, 1fr); }
+  .onboarding__provider-table th, .onboarding__provider-table td { padding-inline: 0.5rem; }
+  .onboarding__provider-table thead th { white-space: normal; }
+  .onboarding__provider-table .onboarding__provider-options-cell { padding-inline: 0.5rem; }
+  .onboarding__provider-model { flex-direction: column; align-items: stretch; }
+  .onboarding__provider-model > button { margin-top: 0; align-self: flex-end; }
+}
 
-  .onboarding__header {
-    padding-block: 0.7rem;
-  }
-
-  .onboarding__trust-note {
-    display: none;
-  }
 }

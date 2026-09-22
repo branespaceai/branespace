@@ -1,10 +1,11 @@
+import { Button } from "@brane-uikit";
 import { For, Show, createEffect, createSignal, onCleanup } from "solid-js";
 import type {
   FunctionToolGrantOperations,
   FunctionToolGrantRequirement,
 } from "../../contracts/functionTools/functionToolGrants";
 import type { FunctionToolProfile } from "../../contracts/functionTools/functionTools";
-import type { AgenticRunDefaultsSource } from "../../contracts/agents/agenticRunDefaults";
+import type { RunRequestControlsSource } from "../../contracts/agents/runRequestControls";
 import { createFunctionToolGrantController } from "./functionToolGrantController";
 import { UiAlert } from "../ui/UiPrimitives";
 import { RememberedToolConsents } from "./RememberedToolConsents";
@@ -13,15 +14,15 @@ export function FunctionToolGrantPanel(props: {
   readonly profile: FunctionToolProfile;
   readonly operations: FunctionToolGrantOperations | undefined;
   readonly onBusyChange?: (busy: boolean) => void;
-  readonly runDefaults?: AgenticRunDefaultsSource;
-  readonly onOpenRunSettings?: () => void;
+  readonly runControls?: RunRequestControlsSource;
+  readonly onOpenRunControls?: () => void;
   readonly onReviewTools?: () => void;
 }) {
   const [consentBusy, setConsentBusy] = createSignal(false);
   const controller = createFunctionToolGrantController({
     get profile() { return props.profile; },
     get operations() { return props.operations; },
-    get runDefaults() { return props.runDefaults; },
+    get runControls() { return props.runControls; },
   });
   createEffect(() => props.onBusyChange?.(controller.mutating() || consentBusy()));
   onCleanup(() => props.onBusyChange?.(false));
@@ -85,13 +86,13 @@ export function FunctionToolGrantPanel(props: {
         </details>
       </details>
       <Show when={row.requirement.grantStatus === "active"}>
-        <button
+        <Button variant="danger"
           class="system-action system-action--danger"
           type="button"
           disabled={!controller.revocable()}
           aria-label={`Revoke ${roleLabel(row.requirement)} for all exact grant dependents`}
           onClick={() => void controller.revoke(row.requirement)}
-        >Revoke shared permission</button>
+        >Revoke shared permission</Button>
       </Show>
     </li>
   );
@@ -99,32 +100,32 @@ export function FunctionToolGrantPanel(props: {
     <section class="function-tool-grants" aria-label="Profile permissions" aria-busy={controller.reading() || controller.mutating() || consentBusy()}>
       <div class="function-tool-grants__heading">
         <h5>Permissions</h5>
-        <button
+        <Button variant="secondary"
           class={`system-action${controller.review() ? " function-tool-grants__text-action" : ""}`}
           type="button"
-          disabled={!props.operations || !props.runDefaults || controller.reading() || controller.mutating()}
+          disabled={!props.operations || !props.runControls || controller.reading() || controller.mutating()}
           onClick={() => void controller.inspect()}
         >
           {controller.reading()
-            ? controller.checkingDefaults() ? "Checking saved settings…" : controller.checkingTools() ? "Checking and refreshing tools…" : "Reviewing permissions…"
+            ? controller.checkingControls() ? "Checking run controls…" : controller.checkingTools() ? "Checking and refreshing tools…" : "Reviewing permissions…"
             : controller.review() ? "Refresh status" : "Review current permissions"}
-        </button>
+        </Button>
       </div>
       <div class="function-tool-grants__limits">
-        <Show when={controller.validPolicy()} fallback={<span>Saved Run settings are unavailable.</span>}>
-          <span>Saved Run limits: {controller.allowance()} computer action{controller.allowance() === 1 ? "" : "s"} · {duration()}.</span>
+        <Show when={controller.validPolicy()} fallback={<span>Saved Run controls are unavailable.</span>}>
+          <span>Computer authority limits: {controller.allowance()} computer action{controller.allowance() === 1 ? "" : "s"} · delegation expires after {duration()}.</span>
         </Show>
-        <Show when={props.onOpenRunSettings}>
-          <button class="system-action function-tool-grants__text-action" type="button" disabled={controller.mutating() || consentBusy()} onClick={() => props.onOpenRunSettings?.()}>Run settings</button>
+        <Show when={props.onOpenRunControls}>
+          <Button variant="secondary" class="system-action function-tool-grants__text-action" type="button" disabled={controller.mutating() || consentBusy()} onClick={() => props.onOpenRunControls?.()}>Run controls</Button>
         </Show>
       </div>
       <Show when={!props.operations}><p class="system-muted">Reconnect to review or change permissions.</p></Show>
-      <Show when={!controller.validPolicy()}><UiAlert severity="warning">Open Run settings to check the saved limits, or review permissions to reload them.</UiAlert></Show>
+      <Show when={!controller.validPolicy()}><UiAlert severity="warning">Open Run controls to check the saved limits, or review permissions to reload them.</UiAlert></Show>
       <Show when={controller.notice()}>{(notice) => <UiAlert severity={notice().severity}>{notice().text}</UiAlert>}</Show>
       <Show when={controller.toolsChanged() && props.onReviewTools}>
-        <button class="system-action" type="button"
+        <Button variant="secondary" class="system-action" type="button"
           disabled={controller.reading() || controller.mutating() || consentBusy()}
-          onClick={() => props.onReviewTools?.()}>Review profile tools</button>
+          onClick={() => props.onReviewTools?.()}>Review profile tools</Button>
       </Show>
       <Show when={controller.review()} fallback={<Show when={!controller.reading() && !controller.notice()}><p class="system-muted">Review what this profile needs, then allow the permissions you want to use.</p></Show>}>
         <Show when={pending().length > 0} fallback={<p class="function-tool-grants__ready" role="status">All {allowed().length} permissions are allowed. You can return to your conversation.</p>}>
@@ -137,11 +138,11 @@ export function FunctionToolGrantPanel(props: {
               <p class="function-tool-grants__disclosure">The services marked above receive your sign-in credential. Trust them to keep it private; response checks cannot guarantee this. Tool descriptions may appear here and, with results, go to the selected model. Treat returned content as untrusted.</p>
             </Show>
             <p class="system-muted">MCP calls still use your explicit operation or remembered approval choices. Allowing permissions does not start a Run.</p>
-            <button class="system-action function-tool-grants__allow" type="button" disabled={!controller.writable()} onClick={() => void controller.authorize()}>
+            <Button variant="secondary" class="system-action function-tool-grants__allow" type="button" disabled={!controller.writable()} onClick={() => void controller.authorize()}>
               {controller.reading()
-                ? controller.checkingDefaults() ? "Checking settings…" : controller.checkingTools() ? "Checking tools…" : "Checking permissions…"
+                ? controller.checkingControls() ? "Checking settings…" : controller.checkingTools() ? "Checking tools…" : "Checking permissions…"
                 : controller.mutating() ? "Allowing permissions…" : pending().length === 1 ? "Allow permission" : `Allow ${pending().length} permissions`}
-            </button>
+            </Button>
             <Show when={controller.expired()}><p class="system-muted">Permissions will be checked again when you allow them.</p></Show>
           </div>
         </Show>

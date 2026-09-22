@@ -34,6 +34,7 @@ from branespace.kernel.domain.agents.sequential.contracts.sequential_contract_pr
 from branespace.kernel.domain.agents.sequential.contracts.sequential_session_metadata import (
     sequential_computer_binding_digest,
 )
+from branespace.kernel.domain.governance.computer_delegation_policy import MAX_EXACT_INTEGER
 from branespace.kernel.domain.substrate.branes import (
     BraneValidationError,
     RelationParticipant,
@@ -265,7 +266,7 @@ def validate_sequential_run_computer_operation_record_payload(value: Any) -> Map
     ):
         uuid(field_name, payload[field_name])
     integer("move_sequence", payload["move_sequence"], minimum=1)
-    integer("allowance_ordinal", payload["allowance_ordinal"], minimum=1, maximum=16)
+    integer("allowance_ordinal", payload["allowance_ordinal"], minimum=1, maximum=MAX_EXACT_INTEGER)
     for field_name in (
         "delegation_scope_digest",
         "physical_resource_lock_id",

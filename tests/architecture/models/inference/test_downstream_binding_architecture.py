@@ -315,6 +315,7 @@ class ModelInferenceDownstreamBindingArchitectureTests(unittest.TestCase):
             "_bound_model_inference_invoker",
             "_operation_binding_context",
             "_require_default_connection_by_type",
+            "_native_stats_recorder",
         )
         slots = None
         public_methods = []
@@ -337,6 +338,7 @@ class ModelInferenceDownstreamBindingArchitectureTests(unittest.TestCase):
             tuple(public_methods),
             (
                 "__init__",
+                "record_native_stats",
                 "operation_binding_context",
                 "activity_available",
                 "require_default_connection",
@@ -396,6 +398,8 @@ class ModelInferenceDownstreamBindingArchitectureTests(unittest.TestCase):
                 "enforce_bound_connection_type",
                 "bound_connection_type_id",
                 "activity_sink",
+                "operation_authority_guard",
+                "native_stats_sink",
             ),
         )
         self.assertEqual(
@@ -411,6 +415,8 @@ class ModelInferenceDownstreamBindingArchitectureTests(unittest.TestCase):
                 None,
                 None,
                 False,
+                None,
+                None,
                 None,
                 None,
             ),

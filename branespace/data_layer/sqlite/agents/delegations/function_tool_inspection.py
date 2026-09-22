@@ -28,6 +28,9 @@ from branespace.data_layer.sqlite.agents.delegations.tool_receipts import (
 )
 from branespace.data_layer.sqlite.database.manager import connect_readonly_database
 from branespace.data_layer.sqlite.extensions.runtime.store import SQLiteRuntimeStore, move_from_row
+from branespace.data_layer.sqlite.governance.agent_run_policy.run_captures import (
+    read_captured_agent_run_policy,
+)
 from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
 from branespace.data_layer.sqlite.transactions.snapshots import sqlite_read_snapshot
 from branespace.kernel.domain.extensions.runtime import (
@@ -47,7 +50,6 @@ from branespace.kernel.domain.tools.agent.authority.scopes import (
     OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE,
 )
 from branespace.kernel.domain.tools.agent.execution.operations import TOOL_INVOCATION_MOVE_TYPE
-from branespace.kernel.domain.tools.agent.values.primitives import MAX_MODEL_ROUNDS
 
 
 class FunctionToolRunReadError(RuntimeError):
@@ -196,6 +198,9 @@ class SQLiteFunctionToolRunReader:
         if receipts is None:
             return None
         metadata, run = receipts.job.payload, receipts.run
+        maximum_model_rounds = read_captured_agent_run_policy(
+            connection, run_id=run.id
+        ).policy.maximum_model_rounds
         prefix = SQLiteSequentialRunDelegationStore(connection).get_move_prefix(run.id)
         if prefix is None or prefix.delegation_id != receipts.delegation.delegation_id:
             raise ValueError
@@ -218,7 +223,7 @@ class SQLiteFunctionToolRunReader:
                     or move.state not in {MoveState.RUNNING, MoveState.COMPLETED, MoveState.FAILED}
                     or prior is not None
                     and prior.move.state is not MoveState.COMPLETED
-                    or types[self._vocabulary.model_move_type] > MAX_MODEL_ROUNDS
+                    or types[self._vocabulary.model_move_type] > maximum_model_rounds
                     or types[self._vocabulary.memory_move_type] > 1
                 ):
                     raise ValueError

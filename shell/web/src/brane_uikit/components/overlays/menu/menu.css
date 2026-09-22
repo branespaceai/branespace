@@ -1,0 +1,11 @@
+/* UIKit-owned. */
+@layer br.controls {
+  .br-menu { min-width: 13rem; padding: .35rem; }
+  .br-menu-item { position: relative; display: flex; align-items: center; gap: .6rem; min-height: var(--br-control-height); padding: .4rem .625rem; font-size: .8rem; border-radius: max(.2rem, calc(var(--br-radius-control) - .2rem)); color: var(--br-text-secondary); cursor: pointer; user-select: none; outline: none; }
+  .br-menu-item > :last-child:not(:first-child) { margin-inline-start: auto; }
+  .br-menu-item[data-highlighted] { background: var(--br-highlight); color: var(--br-text); }
+  .br-menu-item[data-selected] { color: var(--br-accent); }
+  .br-menu-item[data-disabled] { opacity: .45; cursor: not-allowed; }
+  .br-menu-item .br-icon { width: .9rem; height: .9rem; }
+  .br-menu-separator { border: 0; height: 1px; background: var(--br-border); margin: .35rem; }
+}

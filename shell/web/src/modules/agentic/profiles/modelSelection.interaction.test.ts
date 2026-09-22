@@ -142,7 +142,7 @@ describe("Agentic workspace interaction boundary", () => {
       host.querySelector<HTMLElement>(".agentic-profile-loading")?.hidden === true);
     older.resolve(catalog([]));
     await new Promise((resolve) => window.setTimeout(resolve, 0));
-    expect(host.querySelector<HTMLSelectElement>(".agentic-field--profile select")?.value).toBe(second.presetId);
+    expect(host.querySelector<HTMLButtonElement>(".agentic-profile-trigger")?.value).toBe(second.presetId);
     expect(host.querySelector(".agentic-field--model")).toBeNull();
     expect(host.querySelector<HTMLElement>(".agentic-model-message")?.hidden).toBe(true);
     expect(goal.value).toBe("Keep this draft across the profile refresh.");

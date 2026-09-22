@@ -1,3 +1,5 @@
+import { createUniqueId } from "solid-js";
+import { createDialogController } from "@brane-uikit";
 import "./domain-records.css";
 import type { Disposable } from "../../composition/contracts";
 import { ApiClientError } from "../../bridge/transport/apiClient";
@@ -56,7 +58,10 @@ export class DomainRecordPresentationHost implements Disposable {
   readonly #menu = document.createElement("details");
   readonly #menuSummary = document.createElement("summary");
   readonly #menuPanel = document.createElement("div");
-  readonly #dialog = document.createElement("dialog");
+  readonly #dialog = createDialogController({
+    id: `domain-record-dialog-${createUniqueId()}`, class: "domain-record-dialog",
+    title: "Record", closeLabel: "Close record dialog", size: "large", restoreFocus: false,
+  });
   readonly #surface = document.createElement("section");
   readonly #abort = new AbortController();
   #catalog: DomainRecordTypeCatalog | undefined;
@@ -78,21 +83,12 @@ export class DomainRecordPresentationHost implements Disposable {
     this.#menuPanel.setAttribute("role", "menu");
     this.#menu.append(this.#menuSummary, this.#menuPanel);
 
-    this.#dialog.className = "domain-record-dialog";
-    this.#dialog.setAttribute("aria-modal", "true");
     this.#surface.className = "domain-record-dialog__surface";
-    this.#dialog.append(this.#surface);
+    this.#dialog.body.append(this.#surface);
     options.toolbar.append(this.#menu);
-    options.overlayOwner.append(this.#dialog);
+    options.overlayOwner.append(this.#dialog.host);
 
-    this.#dialog.addEventListener("cancel", (event) => {
-      event.preventDefault();
-      this.close();
-    }, { signal: this.#abort.signal });
-    this.#dialog.addEventListener("click", (event) => {
-      if (event.target === this.#dialog) this.close();
-    }, { signal: this.#abort.signal });
-    this.#dialog.addEventListener("close", () => {
+    this.#dialog.events.addEventListener("close", () => {
       const restoreFocus = this.#restoreFocusOnClose;
       this.#restoreFocusOnClose = true;
       this.finishClose(restoreFocus);
@@ -257,7 +253,7 @@ export class DomainRecordPresentationHost implements Disposable {
     this.releaseCatalog();
     this.#abort.abort();
     this.#menu.remove();
-    this.#dialog.remove();
+    this.#dialog.dispose();
   }
 
   private renderCreateMenu(): void {
@@ -273,7 +269,7 @@ export class DomainRecordPresentationHost implements Disposable {
     for (const { recordType, descriptor } of createTypes) {
       const control = document.createElement("button");
       control.type = "button";
-      control.className = "domain-record-create-menu__item";
+      control.className = "br-button domain-record-create-menu__item";
       control.setAttribute("role", "menuitem");
       control.textContent = descriptor.title;
       control.addEventListener("click", () => {
@@ -393,7 +389,9 @@ export class DomainRecordPresentationHost implements Disposable {
       );
       return;
     }
-    this.#surface.replaceChildren(dialogHeader(descriptor, () => this.close()));
+    this.#dialog.title.textContent = descriptor.title;
+    this.#dialog.setDescription(descriptor.description);
+    this.#surface.replaceChildren();
     if (view.mode === "read") {
       this.renderRead(view.recordType, descriptor, view.record);
     } else if (view.mode === "delete") {
@@ -526,7 +524,8 @@ export class DomainRecordPresentationHost implements Disposable {
     cancel.classList.add("domain-record-action--secondary");
     const submit = document.createElement("button");
     submit.type = "submit";
-    submit.className = "domain-record-action domain-record-action--primary";
+    submit.dataset.variant = "primary";
+    submit.className = "br-button domain-record-action domain-record-action--primary";
     submit.textContent = descriptor.actionLabel ?? descriptor.title;
     actions.append(cancel, submit);
     form.append(fields, status, actions);
@@ -826,6 +825,8 @@ export class DomainRecordPresentationHost implements Disposable {
 
   private openLoading(message: string): void {
     this.#view = undefined;
+    this.#dialog.title.textContent = "Record";
+    this.#dialog.setDescription("");
     this.#surface.replaceChildren();
     const loading = document.createElement("p");
     loading.className = "domain-record-loading";
@@ -837,20 +838,17 @@ export class DomainRecordPresentationHost implements Disposable {
 
   private renderFailure(title: string, message: string): void {
     this.#surface.replaceChildren();
-    const heading = document.createElement("h2");
-    heading.textContent = title;
+    this.#dialog.title.textContent = title;
+    this.#dialog.setDescription("");
     const copy = document.createElement("p");
     copy.textContent = message;
     const close = actionButton("Close", () => this.close());
-    this.#surface.append(heading, copy, close);
+    this.#surface.append(copy, close);
     this.showDialog();
   }
 
   private showDialog(): void {
-    if (!this.#dialog.open) {
-      if (typeof this.#dialog.showModal === "function") this.#dialog.showModal();
-      else this.#dialog.setAttribute("open", "");
-    }
+    this.#dialog.show();
     queueMicrotask(() => {
       this.#surface.querySelector<HTMLElement>(
         "input, textarea, select, button",
@@ -861,13 +859,9 @@ export class DomainRecordPresentationHost implements Disposable {
   private close(restoreFocus = true): void {
     this.#request?.abort();
     this.#request = undefined;
-    if (this.#dialog.open && typeof this.#dialog.close === "function") {
-      this.#restoreFocusOnClose = restoreFocus;
-      this.#dialog.close();
-    } else {
-      this.#dialog.removeAttribute("open");
-      this.finishClose(restoreFocus);
-    }
+    this.#restoreFocusOnClose = restoreFocus;
+    if (this.#dialog.open) this.#dialog.close();
+    else this.finishClose(restoreFocus);
   }
 
   private finishClose(restoreFocus = true): void {
@@ -889,26 +883,6 @@ function presentation(
 
 function isAborted(signal: AbortSignal | undefined): boolean {
   return signal?.aborted === true;
-}
-
-function dialogHeader(
-  descriptor: DomainRecordPresentation,
-  onClose: () => void,
-): HTMLElement {
-  const header = document.createElement("header");
-  header.className = "domain-record-dialog__header";
-  const copy = document.createElement("div");
-  const title = document.createElement("h2");
-  title.textContent = descriptor.title;
-  const description = document.createElement("p");
-  description.textContent = descriptor.description;
-  copy.append(title, description);
-  const close = actionButton("Close", onClose);
-  close.classList.add("domain-record-dialog__close");
-  close.setAttribute("aria-label", "Close record dialog");
-  close.textContent = "×";
-  header.append(copy, close);
-  return header;
 }
 
 function displayValue(value: unknown): string {
@@ -933,9 +907,10 @@ function actionButton(
 ): HTMLButtonElement {
   const control = document.createElement("button");
   control.type = "button";
-  control.className = emphasis === "danger"
+  control.className = `br-button ${emphasis === "danger"
     ? "domain-record-action domain-record-action--danger"
-    : "domain-record-action";
+    : "domain-record-action"}`;
+  control.dataset.variant = emphasis === "danger" ? "danger" : "secondary";
   control.textContent = label;
   control.addEventListener("click", action);
   return control;

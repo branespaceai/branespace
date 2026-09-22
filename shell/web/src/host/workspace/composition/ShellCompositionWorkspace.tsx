@@ -1,6 +1,7 @@
+import { Button } from "@brane-uikit";
 import type { FeedbackOperations } from "../../../contracts/feedback/feedback";
 import type { OpenFunctionToolProfileDetails } from "../../../contracts/functionTools/profileNavigation";
-import type { AgenticRunDefaultsSource } from "../../../contracts/agents/agenticRunDefaults";
+import type { RunRequestControlsSource } from "../../../contracts/agents/runRequestControls";
 import {
   For,
   Show,
@@ -103,8 +104,8 @@ interface ShellCompositionWorkspaceProps {
   onArchiveDialogClose?: () => void;
   onOpenRelevancePermissions?: () => void;
   onOpenFunctionToolProfileDetails?: OpenFunctionToolProfileDetails;
-  onOpenAgenticSettings?: () => void;
-  agenticRunDefaults?: AgenticRunDefaultsSource;
+  onOpenRunControls?: () => void;
+  runControls?: RunRequestControlsSource;
   onUtilityStateChange?: (state: WorkspaceUtilityState) => void;
   openViewRequest?: number;
   showViewMenu?: boolean;
@@ -164,8 +165,8 @@ export function ShellCompositionWorkspace(
           onForkResponse: forkAgenticResponse,
           onNavigateSemanticTarget: navigateToAgenticSemanticTarget,
           onOpenFunctionToolProfileDetails: props.onOpenFunctionToolProfileDetails,
-          onOpenAgenticSettings: props.onOpenAgenticSettings,
-          runDefaults: props.agenticRunDefaults,
+          onOpenRunControls: props.onOpenRunControls,
+          runControls: props.runControls,
         });
       },
     },
@@ -242,7 +243,6 @@ export function ShellCompositionWorkspace(
     views,
     viewSnapshots,
     pluginInstances: pluginViewInstances,
-    viewIds: workspaceViewIds,
     sessionSummaries: () => sessions.sessionSummaries(),
     archivedSessions: () => sessions.archivedSessionSummaries(),
     safeMode,
@@ -337,7 +337,6 @@ export function ShellCompositionWorkspace(
     closePluginView,
     registerTab: navigation.registerTab,
     activateWorkspaceView,
-    handleTabKey: navigation.handleTabKey,
     externalTabMount: () => props.tabMount !== undefined,
     ViewMenu: WorkspaceViewMenu,
   });
@@ -809,20 +808,20 @@ export function ShellCompositionWorkspace(
         {(current) => (
           <Portal>
             <div
-              class="workspace-toast"
+              class="br-notice workspace-toast" data-tone="info"
               role="status"
               aria-live="polite"
               aria-atomic="true"
             >
               <span class="workspace-toast__message">{current().text}</span>
-              <button
+              <Button variant="quiet"
                 type="button"
                 class="workspace-toast__close"
                 aria-label="Dismiss notification"
                 onClick={() => dismissToast()}
               >
                 <span aria-hidden="true">×</span>
-              </button>
+              </Button>
             </div>
           </Portal>
         )}
@@ -933,7 +932,7 @@ export function ShellCompositionWorkspace(
   function WorkspaceUtilityActions() {
     return (
       <>
-        <button
+        <Button variant="secondary"
           class="workspace-action"
           type="button"
           disabled={busy() || safeMode() || sessionChanging()}
@@ -942,15 +941,15 @@ export function ShellCompositionWorkspace(
           {spatialActionLabel(
             moduleSnapshots().get(SPATIAL_FRONTEND_MODULE_ID),
           )}
-        </button>
-        <button
+        </Button>
+        <Button variant="secondary"
           class="workspace-action"
           type="button"
           disabled={busy()}
           onClick={() => void toggleSafeMode()}
         >
           {safeMode() ? "Leave safe mode" : "Enter safe mode"}
-        </button>
+        </Button>
       </>
     );
   }

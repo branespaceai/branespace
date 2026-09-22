@@ -25,6 +25,7 @@ export interface SetUiTooltipOptions {
 export interface BindUiTooltipsOptions {
   readonly enterDelayMs?: number | (() => number);
   readonly tooltipId?: string;
+  readonly material?: "glass";
 }
 
 export interface UiTooltipBinding {
@@ -79,15 +80,19 @@ export function bindUiTooltips(
     options.tooltipId ?? `ui-tooltip-overlay-${++nextTooltipId}`;
   const tooltip = ownerDocument.createElement("span");
   tooltip.id = descriptionId;
-  tooltip.className = "ui-tooltip";
+  tooltip.className = `br-tooltip ui-tooltip${options.material === "glass" ? " br-frosted br-frosted--dense" : ""}`;
+  if (options.material === "glass") tooltip.dataset.glass = "true";
   tooltip.dataset.placement = "top";
-  tooltip.dataset.theme = themeFor(root);
   tooltip.setAttribute("role", "tooltip");
   tooltip.setAttribute("aria-hidden", "true");
+  // Keep the portaled description available to Kobalte's modal accessibility scope.
+  tooltip.setAttribute("data-kb-top-layer", "");
   tooltip.style.left = "-10000px";
   tooltip.style.top = "-10000px";
   tooltip.textContent = tooltipLabel(root) ?? "";
-  overlayOwner(root).append(tooltip);
+  // Viewport coordinates must stay outside dialogs' clipping and transformed
+  // containing blocks, including the backdrop filter used by glass themes.
+  (ownerDocument.body ?? ownerDocument.documentElement).append(tooltip);
 
   let disposed = false;
   let visible = false;
@@ -225,13 +230,8 @@ export function bindUiTooltips(
 
   const prepare = (anchor: HTMLElement, label: string) => {
     activeAnchor = anchor;
-    // A modal tooltip is mounted inside the observed root so it shares the
-    // dialog's top layer. Avoid generating a fresh child-list mutation when
-    // the delegated observer reconciles that tooltip itself.
+    // Avoid redundant child-list mutations when the delegated root is the body.
     if (tooltip.textContent !== label) tooltip.textContent = label;
-    tooltip.dataset.theme = themeFor(anchor);
-    const mount = overlayOwner(anchor);
-    if (tooltip.parentElement !== mount) mount.append(tooltip);
     setDescriptionTargets(resolveDescriptionTargets(anchor));
   };
 
@@ -411,23 +411,11 @@ export function bindUiTooltips(
   ownerWindow.visualViewport?.addEventListener("resize", handleViewportChange);
   ownerWindow.visualViewport?.addEventListener("scroll", handleViewportChange);
 
-  const themeOwner = root.closest<HTMLElement>(".product-shell");
   const mutationObserver = new ownerWindow.MutationObserver(reconcileSubtree);
   mutationObserver.observe(root, {
-    attributeFilter:
-      themeOwner === root
-        ? [UI_TOOLTIP_ATTRIBUTE, "data-theme"]
-        : [UI_TOOLTIP_ATTRIBUTE],
-    attributes: true,
-    childList: true,
-    subtree: true,
+    attributeFilter: [UI_TOOLTIP_ATTRIBUTE], attributes: true,
+    childList: true, subtree: true,
   });
-  if (themeOwner !== null && themeOwner !== root) {
-    mutationObserver.observe(themeOwner, {
-      attributeFilter: ["data-theme"],
-      attributes: true,
-    });
-  }
 
   return {
     descriptionId,
@@ -507,18 +495,6 @@ function containsEventTarget(
 function tooltipLabel(element: HTMLElement): string | undefined {
   const label = element.getAttribute(UI_TOOLTIP_ATTRIBUTE)?.trim();
   return label === undefined || label === "" ? undefined : label;
-}
-
-function overlayOwner(anchor: HTMLElement): HTMLElement {
-  return (
-    anchor.closest<HTMLDialogElement>("dialog") ??
-    anchor.ownerDocument.body ??
-    anchor.ownerDocument.documentElement
-  );
-}
-
-function themeFor(anchor: HTMLElement): string {
-  return anchor.closest<HTMLElement>(".product-shell")?.dataset.theme ?? "dark";
 }
 
 function configuredDelay(value: BindUiTooltipsOptions["enterDelayMs"]): number {

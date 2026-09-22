@@ -59,6 +59,7 @@ from branespace.kernel.domain.computer.resources.resource_descriptors import (
 from branespace.kernel.domain.computer.resources.resource_primitives import (
     ComputerResourceBindingValidationError,
 )
+from branespace.kernel.domain.governance.computer_delegation_policy import MAX_EXACT_INTEGER
 from branespace.kernel.domain.models.model_inference_authority import (
     ModelInferenceAuthorityScope,
     ModelInferenceAuthorityValidationError,
@@ -122,7 +123,7 @@ SEQUENTIAL_RUN_AGENT_WORKER_CONTAINMENT = "none"
 SEQUENTIAL_RUN_CHALLENGE_TOKEN_BYTES = 32
 SEQUENTIAL_RUN_CHALLENGE_TOKEN_CHARACTERS = 43
 SEQUENTIAL_RUN_CHALLENGE_LIFETIME_SECONDS = 300
-SEQUENTIAL_RUN_MAX_DELEGATION_LIFETIME_SECONDS = 3_600
+SEQUENTIAL_RUN_MAX_DELEGATION_LIFETIME_SECONDS = MAX_EXACT_INTEGER
 SEQUENTIAL_RUN_MAX_AGENT_REQUEST_BYTES = 1_048_576
 SEQUENTIAL_RUN_MAX_PREPARE_REQUEST_BYTES = 2_000_000
 SEQUENTIAL_RUN_MAX_CHALLENGE_PACKET_BYTES = 2_097_152

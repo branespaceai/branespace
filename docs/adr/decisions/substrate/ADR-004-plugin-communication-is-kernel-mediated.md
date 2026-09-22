@@ -6,6 +6,10 @@ Date: 2026-06-08
 
 Accepted
 
+Amended by ADR-168 on 2026-09-21 for optional Core-native statistics through
+a revocable, host-attributed invocation context. Providers receive no ledger,
+metric-definition registry writer, database or additional effect authority.
+
 Amended by ADR-167 on 2026-09-17 for the kernel-owned operational-failure
 lifecycle and inert capability-mediated recovery references. Existing operation
 owners retain repair and settlement; no new public facade or generic invoker

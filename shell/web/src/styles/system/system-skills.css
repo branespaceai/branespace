@@ -1,30 +1,28 @@
+
+@layer br.layout {
 .system-skills {
   margin-bottom: 1.5rem;
   padding-bottom: 1.25rem;
-  border-bottom: 1px solid var(--system-border);
+  border-bottom: 1px solid var(--br-border);
 }
 
 .system-skills h3 { margin-top: 0; }
-.system-skills p { color: var(--system-muted); font-size: 0.85rem; }
+.system-skills p { color: var(--br-text-muted); font-size: 0.85rem; }
 .system-skills__actions { display: flex; flex-wrap: wrap; gap: 0.5rem; }
-.system-skills .system-action { min-height: 34px; padding: 5px 12px; font-size: 0.8rem; }
+.system-skills .system-action { min-height: var(--br-control-height); }
 .system-skills form { margin-top: 1rem; }
-.system-skills label { font-size: 0.8rem; font-weight: 650; }
+.system-skills label { font-size: 0.8rem; font-weight: 550; }
 .system-skills textarea {
   display: block;
   width: 100%;
   margin: 0.5rem 0;
   padding: 0.75rem;
   resize: vertical;
-  border: 1px solid var(--system-border);
-  border-radius: 8px;
-  color: var(--shell-text);
-  background: var(--shell-input-bg);
-  font: 0.8rem/1.6 var(--shell-font-mono);
 }
-.system-skills textarea:focus-visible { outline: 2px solid var(--shell-focus); outline-offset: 2px; }
 .system-skills ul { padding: 0; list-style: none; }
-.system-skills li { margin-top: 0.75rem; padding-top: 0.75rem; border-top: 1px solid var(--system-border); overflow-wrap: anywhere; }
+.system-skills li { margin-top: 0.75rem; padding-top: 0.75rem; border-top: 1px solid var(--br-border); overflow-wrap: anywhere; }
 .system-skills li strong, .system-skills li span, .system-skills li small { display: block; }
 .system-skills li span { margin: 0.25rem 0; font-size: 0.85rem; }
-.system-skills li small { margin-bottom: 0.5rem; color: var(--system-muted); }
+.system-skills li small { margin-bottom: 0.5rem; color: var(--br-text-muted); }
+
+}

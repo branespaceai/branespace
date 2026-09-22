@@ -390,7 +390,7 @@ describe("ThreeSpatialRenderer", () => {
 
   test("rebuilds GPU semantic textures on theme changes and disconnects on disposal", async () => {
     const host = document.createElement("div");
-    host.dataset.theme = "dark";
+    host.dataset.skin = "dark";
     const container = document.createElement("div");
     mockRect(container, rect(0, 0, 1000, 600));
     const reader = document.createElement("main");
@@ -411,7 +411,7 @@ describe("ThreeSpatialRenderer", () => {
     vi.spyOn(window, "getComputedStyle").mockImplementation(
       () => ({
         getPropertyValue: (name: string) =>
-          palettes[host.dataset.theme as keyof typeof palettes]?.[name] ?? "",
+          palettes[host.dataset.skin as keyof typeof palettes]?.[name] ?? "",
       }) as CSSStyleDeclaration,
     );
     const renderer = await mountThreeSpatialRenderer(container);
@@ -442,7 +442,7 @@ describe("ThreeSpatialRenderer", () => {
     ) as THREE.Mesh<THREE.PlaneGeometry, THREE.MeshBasicMaterial>;
     const darkTexture = semanticCard.material.map;
 
-    host.dataset.theme = "light";
+    host.dataset.skin = "light";
     await flushMutationObserver();
     drainFrames(frameCallbacks);
     expect(semanticCard.material.map).not.toBe(darkTexture);
@@ -450,7 +450,7 @@ describe("ThreeSpatialRenderer", () => {
 
     const lightTexture = semanticCard.material.map;
     renderer?.dispose();
-    host.dataset.theme = "windows98";
+    host.dataset.skin = "windows98";
     await flushMutationObserver();
     expect(semanticCard.material.map).toBe(lightTexture);
   });

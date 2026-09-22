@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import datetime
 from pathlib import Path
 from uuid import RFC_4122, UUID
 
@@ -28,6 +28,9 @@ from branespace.kernel.domain.agents.sequential.computer.sequential_computer_exe
 from branespace.kernel.domain.governance.commands import (
     LOCAL_CLI_COMMAND_ORIGIN,
     LOCAL_HTTP_COMMAND_ORIGIN,
+)
+from branespace.kernel.domain.governance.computer_delegation_policy import (
+    computer_delegation_deadline,
 )
 
 from .challenge import (
@@ -147,7 +150,7 @@ def _resolve_presenter_session(
         or type(surface.authority_scope) is not str
     ):
         raise ValueError("Web presenter session context is unavailable.")
-    minimum_expiry = challenge_expires + timedelta(seconds=delegation_lifetime_seconds)
+    minimum_expiry = computer_delegation_deadline(challenge_expires, delegation_lifetime_seconds)
     binding = registry.resolve_active_successor(
         presenter_session_id=surface.presenter_session_id,
         shell_origin=surface.shell_origin,

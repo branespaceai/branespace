@@ -1,3 +1,4 @@
+import { Button } from "@brane-uikit";
 import { For, Show, onCleanup } from "solid-js";
 
 import type { PluginViewTypeDescriptor } from "../../contracts/plugins/pluginViews";
@@ -52,7 +53,7 @@ export function PluginWorkspaceViewPane(props: PluginWorkspaceViewPaneProps) {
         <aside class="workspace-plugin-pane__status" aria-label="Uncertain forget requests">
           <p>An earlier forget request may have completed. Reconciliation uses its original identity.</p>
           <For each={props.pending}>{(item) => <div><p>{item.text}</p>
-            <button type="button" class="ui-action" onClick={() => props.onRetry?.(item.key)}>Retry / reconcile</button>
+            <Button variant="secondary" type="button" class="ui-action" onClick={() => props.onRetry?.(item.key)}>Retry / reconcile</Button>
           </div>}</For>
         </aside>
       </Show>
@@ -81,9 +82,9 @@ export function PluginWorkspaceViewPane(props: PluginWorkspaceViewPaneProps) {
             {props.instance.error ??
               "The installed view could not be proven current and ready."}
           </p>
-          <button type="button" class="ui-action" onClick={props.onClose}>
+          <Button variant="secondary" type="button" class="ui-action" onClick={props.onClose}>
             Close view
-          </button>
+          </Button>
         </div>
       </Show>
       <div
@@ -130,16 +131,16 @@ function PluginViewConsent(props: PluginViewConsentProps) {
       </div>
 
       <div class="plugin-view-consent__actions">
-        <button
+        <Button variant="primary"
           type="button"
           class="ui-action ui-action--primary"
           onClick={props.onAuthorize}
         >
           Authorize exact release and open
-        </button>
-        <button type="button" class="ui-action" onClick={props.onClose}>
+        </Button>
+        <Button variant="secondary" type="button" class="ui-action" onClick={props.onClose}>
           Cancel
-        </button>
+        </Button>
       </div>
     </article>
   );

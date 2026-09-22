@@ -207,7 +207,7 @@ function compactSourceIdentity(value: string): string {
 function createSourceCard(): HTMLButtonElement {
   const card = document.createElement("button");
   card.type = "button";
-  card.className = "spatial-card spatial-source-card";
+  card.className = "br-button spatial-card spatial-source-card";
   card.setAttribute("aria-pressed", "false");
   card.dataset.spatialFace = "front";
   card.append(sourceCardFace("front"), sourceCardFace("back"));
@@ -395,6 +395,6 @@ function sourceCardPart<K extends keyof HTMLElementTagNameMap>(
   className: string,
 ): HTMLElementTagNameMap[K] {
   const part = document.createElement(tag);
-  part.className = className;
+  part.className = `br-button ${className}`;
   return part;
 }

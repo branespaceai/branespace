@@ -86,6 +86,10 @@ from branespace.app.services.extensions.runtime import (
     load_and_mount_plugin_runtime,
 )
 from branespace.app.services.feedback import LocalFeedbackCommands
+from branespace.app.services.governance.computer_delegation_policy import (
+    ComputerDelegationPolicyUnavailable,
+    initialize_computer_delegation_policy,
+)
 from branespace.app.services.governance.local_access.browser_bindings import (
     BrowserBindingAuthorityCoordinator,
     BrowserBindingAuthorityGate,
@@ -131,12 +135,14 @@ from ..features.agents.agent_runs.composition import (
     AppMemoryAwareAgentRunCommand,
     compose_agent_run_metadata_endpoints,
 )
-from ..features.agents.agent_runs.defaults import AppAgentRunDefaultsEndpoint
 from ..features.agents.agent_runs.sequential_composition import AppSequentialAgentRunsHttpEndpoint
 from ..features.agents.agent_runs.sequential_execution_lanes import (
     SequentialHttpServerExecutionLanes,
 )
 from ..features.agents.agent_sessions import AgentSessionWorker, AppAgentSessionEndpoint
+from ..features.agents.response_construction_selection import (
+    AppResponseConstructionSelectionEndpoint,
+)
 from ..features.artifacts.composition import AppArtifactImportEndpoint
 from ..features.computer_executions.composition import AppComputerExecutionEndpoint
 from ..features.extensions.domain_record_authorities import AppDomainRecordAuthorityEndpoint
@@ -164,6 +170,7 @@ from ..features.extensions.plugin_runtime.composition import (
     runtime_loaded_plugin_ids as runtime_loaded_plugin_ids,
 )
 from ..features.extensions.plugin_views.composition import AppPluginViewEndpoint
+from ..features.governance.agent_run_policy import AppAgentRunPolicyEndpoint
 from ..features.governance.capabilities.composition import (
     AppCapabilityCatalogReader,
     AppCapabilityInvocationCommand,
@@ -171,6 +178,7 @@ from ..features.governance.capabilities.composition import (
     AppCapabilityInvocationTraceReader,
     AppLocalHttpCapabilityInvocationPreflightReader,
 )
+from ..features.governance.computer_delegation_policy import AppComputerDelegationPolicyEndpoint
 from ..features.governance.connections.composition import AppConnectionCommand, AppConnectionReader
 from ..features.governance.connections.oauth import compose_oauth_endpoint
 from ..features.governance.local_access.composition import (
@@ -195,6 +203,7 @@ from ..features.model_embedding_target_presets.composition import (
 from ..features.models.composition import (
     AppModelProviderAccountCatalogReader,
     AppModelProviderOptionsReader,
+    AppModelTokenUsageReader,
 )
 from ..features.onboarding.composition import AppOnboardingCommand, AppOnboardingReader
 from ..features.operational_status import AppOperationalEndpoint
@@ -289,6 +298,11 @@ def create_server_app(
         and database_inspection.reachable
         and database_inspection.migration_problem is None
     )
+    if database_is_current:
+        # Preserve diagnostics; policy and response-selection reads fail closed
+        # while legacy custody cannot be converted canonically.
+        with suppress(ComputerDelegationPolicyUnavailable):
+            initialize_computer_delegation_policy(home=app_home)
     secret_vault = default_secret_vault_registry()
     production_relevance = (
         create_production_relevance_composition(
@@ -601,7 +615,11 @@ def create_server_app(
         oauth_setup_close=oauth_endpoint.close,
     )
     services = HttpServices(
-        agent_run_defaults_endpoint=AppAgentRunDefaultsEndpoint(app_home=app_home),
+        agent_run_policy_endpoint=AppAgentRunPolicyEndpoint(app_home=app_home),
+        computer_delegation_policy_endpoint=AppComputerDelegationPolicyEndpoint(app_home=app_home),
+        response_construction_selection_endpoint=AppResponseConstructionSelectionEndpoint(
+            app_home=app_home
+        ),
         feedback_endpoint=LocalFeedbackCommands(app_home),
         operational_endpoint=AppOperationalEndpoint(
             app_home=app_home,
@@ -728,6 +746,7 @@ def create_server_app(
             mounted_runtime=mounted_runtime,
             wake_worker=memory_revectorization_wake_worker,
         ),
+        model_token_usage_reader=AppModelTokenUsageReader(app_home=app_home),
         model_provider_options_reader=AppModelProviderOptionsReader(
             app_home=app_home,
             plugin_source_roots=source_roots,

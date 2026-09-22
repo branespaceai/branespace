@@ -1,4 +1,4 @@
-import { Show, For, createSignal } from "solid-js";
+import { Show, createSignal } from "solid-js";
 import type { SystemProfilesController } from "../catalog/systemProfilesController";
 import {
   computerOptionLabel,
@@ -11,11 +11,10 @@ import type { FunctionToolProfileServices } from "../functionTools/functionToolP
 import type { SequentialCompositionPreset } from "../../../../contracts/onboarding/onboarding";
 import type { AgentToolSelection } from "../../../../contracts/functionTools/functionTools";
 import { AgentToolsFields, type AgentToolsDraft } from "../configuration/AgentToolsFields";
-import { UiLoadingIndicator } from "../../../ui/UiPrimitives";
+import { ProfileCheckbox, ProfileFetchButton, ProfileModelCombobox, ProfileSelect } from "../configuration/ProfileControls";
 import {
   ProfileWizard,
   ProfileBasicsFields,
-  ProfileFieldLabel,
   ProfileReview,
   type ProfileRunType,
 } from "../configuration/ProfileWizard";
@@ -149,12 +148,6 @@ export function SystemRunProfileEditor(props: {
     setStep("basics");
     props.onFamilyChange(family === "model-only" ? "model-only" : "sequential");
   }
-  const loadingLabel = () =>
-    controller.busyPresetId() === undefined
-      ? undefined
-      : controller.busyPresetId()?.endsWith("options")
-        ? "Loading compatible choices…"
-        : "Saving profile…";
   return (
     <ProfileWizard
       steps={steps()}
@@ -175,11 +168,7 @@ export function SystemRunProfileEditor(props: {
         props.onSubmit(props.family === "sequential" ? tools().selection : undefined);
       })()}
       onCancel={props.onCancel}
-      notices={
-        <Show when={loadingLabel()}>
-          {(label) => <UiLoadingIndicator label={label()} variant="linear" />}
-        </Show>
-      }
+
     >
       <section hidden={step() !== "basics"}>
         <ProfileBasicsFields
@@ -192,156 +181,36 @@ export function SystemRunProfileEditor(props: {
       </section>
       <section hidden={step() !== "model"}>
         <div class="profile-editor-fields">
-          <label>
-            <ProfileFieldLabel
-              label="Agent engine"
-              help="The installed engine that plans and carries out the work. It is separate from the AI model."
-            />
-            <select
-              aria-label="Agent provider"
-              value={controller.agentProviderId()}
-              disabled={disabled()}
-              onChange={(event) => {
-                controller.setAgentProviderId(event.currentTarget.value);
-                if (props.family === "sequential") {
-                  controller.invalidateSequentialOptions();
-                  void controller.discoverSequentialOptions(
-                    false,
-                    props.createMode,
-                  );
-                }
-              }}
-            >
-              <option value="" disabled>
-                Choose an Agent engine
-              </option>
-              <For each={controller.agenticProviders()?.agentProviders ?? []}>
-                {(provider) => (
-                  <option value={provider.providerId}>
-                    {providerOptionLabel(
-                      provider,
-                      controller.agenticProviders()?.agentProviders ?? [],
-                    )}
-                  </option>
-                )}
-              </For>
-            </select>
-          </label>
-
-          <Show
-            when={props.family === "model-only"}
-            fallback={
-              <SequentialModelField
-                controller={controller}
-                disabled={disabled()}
-              />
-            }
-          >
-            <label>
-              <ProfileFieldLabel
-                label="Inference provider"
-                help="The service that runs the model. Remote providers receive the context needed to answer your request and may charge for usage."
-              />
-              <select
-                aria-label="Inference provider"
-                value={controller.modelProviderId()}
-                disabled={disabled()}
-                onChange={(event) => {
-                  controller.setModelProviderId(event.currentTarget.value);
-                  controller.setModelId("");
-                  controller.setModelOptions([]);
-                }}
-              >
-                <For each={controller.agenticProviders()?.modelProviders ?? []}>
-                  {(provider) => (
-                    <option value={provider.providerId}>
-                      {providerOptionLabel(
-                        provider,
-                        controller.agenticProviders()?.modelProviders ?? [],
-                      )}
-                    </option>
-                  )}
-                </For>
-              </select>
-            </label>
-            <label>
-              <ProfileFieldLabel
-                label="Inference model"
-                help="The model used for reasoning and responses. Available models depend on your saved provider connection."
-              />
-              <Show
-                when={controller.modelOptions().length > 0}
-                fallback={
-                  <input
-                    aria-label="Inference model ID"
-                    value={controller.modelId()}
-                    placeholder="Enter an exact model ID"
-                    disabled={disabled()}
-                    onInput={(event) =>
-                      controller.setModelId(event.currentTarget.value)
-                    }
-                  />
-                }
-              >
-                <select
-                  aria-label="Inference model ID"
-                  value={controller.modelId()}
-                  disabled={disabled()}
-                  onChange={(event) =>
-                    controller.setModelId(event.currentTarget.value)
-                  }
-                >
-                  <Show
-                    when={
-                      controller.modelId() &&
-                      !controller
-                        .modelOptions()
-                        .some((item) => item.modelId === controller.modelId())
-                    }
-                  >
-                    <option value={controller.modelId()}>
-                      {controller.modelId()} · Not in the latest list
-                    </option>
-                  </Show>
-                  <For each={controller.modelOptions()}>
-                    {(option) => (
-                      <option value={option.modelId}>{option.modelId}</option>
-                    )}
-                  </For>
-                </select>
-              </Show>
-            </label>
-            <div class="profile-editor-fields__actions profile-editor-fields__wide">
-              <button
-                class="system-action system-action--quiet"
-                type="button"
-                disabled={
-                  disabled() ||
-                  !props.agenticHostAvailable ||
-                  !controller.modelProviderId()
-                }
-                onClick={() => void controller.discoverModelOptions()}
-              >
-                Load available models
-              </button>
+          <ProfileSelect label="Agent engine" ariaLabel="Agent provider" required value={controller.agentProviderId()} disabled={disabled()}
+            options={(controller.agenticProviders()?.agentProviders ?? []).map(provider => ({ value: provider.providerId, label: providerOptionLabel(provider, controller.agenticProviders()?.agentProviders ?? []) }))}
+            onChange={value => {
+              controller.setAgentProviderId(value);
+              if (props.family === "sequential") {
+                controller.invalidateSequentialOptions();
+                void controller.discoverSequentialOptions(false, props.createMode);
+              }
+            }} />
+          <Show when={props.family === "model-only"} fallback={<SequentialModelField controller={controller} disabled={disabled()} />}>
+            <ProfileSelect label="Inference provider" required value={controller.modelProviderId()} disabled={disabled()}
+              options={(controller.agenticProviders()?.modelProviders ?? []).map(provider => ({ value: provider.providerId, label: providerOptionLabel(provider, controller.agenticProviders()?.modelProviders ?? []) }))}
+              onChange={value => { controller.setModelProviderId(value); controller.setModelId(""); controller.setModelOptions([]); }} />
+            <div class="profile-editor-fields__wide">
+              <ProfileModelCombobox label="Inference model ID" value={controller.modelId()} disabled={disabled()}
+                allowCustom={controller.modelOptions().length === 0}
+                options={controller.modelOptions().map(option => ({ value: option.modelId, label: option.modelId }))}
+                onChange={controller.setModelId} />
             </div>
+            <ProfileFetchButton busy={controller.busyPresetId() === "composition-options"}
+              disabled={disabled() || !props.agenticHostAvailable || !controller.modelProviderId()}
+              onClick={() => void controller.discoverModelOptions()} />
           </Show>
         </div>
         <Show when={props.family === "sequential"}>
-          <button
-            class="system-action system-action--quiet"
-            type="button"
+          <ProfileFetchButton busy={controller.busyPresetId() === "sequential-options"}
             disabled={disabled() || !controller.agentProviderId()}
-            onClick={() =>
-              void controller.discoverSequentialOptions(
-                controller.memoryMode() === "bound",
-                props.createMode,
-              )
-            }
-          >
-            Load compatible models
-          </button>
+            onClick={() => void controller.discoverSequentialOptions(controller.memoryMode() === "bound", props.createMode)} />
         </Show>
+        <p class="profile-wizard__hint">Providers use their saved connections. Remote models receive the context needed for your request and may charge for usage.</p>
       </section>
       <Show when={props.family === "sequential"}>
         <section hidden={step() !== "memory"}>
@@ -377,21 +246,9 @@ export function SystemRunProfileEditor(props: {
             isolation is available. Selecting a computer does not grant
             unrestricted access.
           </p>
-          <button
-            class="system-action system-action--quiet"
-            type="button"
-            disabled={
-              disabled() || !memoryReady() || !controller.agentProviderId()
-            }
-            onClick={() =>
-              void controller.discoverSequentialOptions(
-                controller.memoryMode() === "bound",
-                props.createMode,
-              )
-            }
-          >
-            Load compatible capabilities
-          </button>
+          <ProfileFetchButton label="Refresh compatible capabilities" busy={controller.busyPresetId() === "sequential-options"}
+            disabled={disabled() || !memoryReady() || !controller.agentProviderId()}
+            onClick={() => void controller.discoverSequentialOptions(controller.memoryMode() === "bound", props.createMode)} />
         </section>
         <section hidden={step() !== "tools"}>
           <Show when={toolsVisited()}>
@@ -456,29 +313,8 @@ export function SystemRunProfileEditor(props: {
           ]}
         />
         <Show when={props.createMode}>
-          <label class="profile-editor-default">
-            <input
-              type="checkbox"
-              checked={props.makeDefault}
-              disabled={disabled()}
-              onChange={(event) =>
-                props.onMakeDefaultChange(event.currentTarget.checked)
-              }
-            />
-            <span>
-              <ProfileFieldLabel
-                label="Use as the default"
-                help="Used when a new run of this type has no profile selected. Defaults for other run types stay as they are."
-              />
-              <small>
-                Default for{" "}
-                {props.family === "model-only"
-                  ? "Basic Inference"
-                  : "Agent runs"}
-                .
-              </small>
-            </span>
-          </label>
+          <ProfileCheckbox label="Use as the default" checked={props.makeDefault} disabled={disabled()} onChange={props.onMakeDefaultChange} />
+          <p class="profile-wizard__hint">Default for {props.family === "model-only" ? "Basic Inference" : "Agent runs"}. Defaults for other run types stay as they are.</p>
         </Show>
         <p class="profile-wizard__hint">
           Saving a profile does not start an agent or grant new permissions.
@@ -487,119 +323,23 @@ export function SystemRunProfileEditor(props: {
     </ProfileWizard>
   );
 }
-function SequentialModelField(props: {
-  readonly controller: SystemProfilesController;
-  readonly disabled: boolean;
-}) {
-  const controller = props.controller;
-  return (
-    <label>
-      <ProfileFieldLabel
-        label="Inference model"
-        help="The model used for reasoning and responses. Available models depend on your saved provider connection."
-      />
-      <Show
-        when={(controller.sequentialOptions()?.modelOptions.length ?? 0) > 0}
-        fallback={
-          <input
-            aria-label="Autonomous inference model"
-            value={controller.modelId()}
-            placeholder="Load compatible models"
-            disabled
-          />
-        }
-      >
-        <select
-          aria-label="Autonomous inference model"
-          value={sequentialModelKey(
-            controller.modelProviderId(),
-            controller.modelId(),
-          )}
-          disabled={props.disabled}
-          onChange={(event) => {
-            const selected = controller
-              .sequentialOptions()
-              ?.modelOptions.find(
-                (option) =>
-                  sequentialModelKey(option.modelProviderId, option.modelId) ===
-                  event.currentTarget.value,
-              );
-            controller.setModelProviderId(selected?.modelProviderId ?? "");
-            controller.setModelId(selected?.modelId ?? "");
-          }}
-        >
-          <For each={controller.sequentialOptions()?.modelOptions ?? []}>
-            {(option) => {
-              const provider = controller
-                .agenticProviders()
-                ?.modelProviders.find(
-                  (candidate) =>
-                    candidate.providerId === option.modelProviderId,
-                );
-              return (
-                <option
-                  value={sequentialModelKey(
-                    option.modelProviderId,
-                    option.modelId,
-                  )}
-                >
-                  {provider === undefined
-                    ? option.modelId
-                    : `${providerDisplayName(
-                        provider.providerId,
-                        provider.providerPluginId,
-                      )} · ${option.modelId}`}
-                </option>
-              );
-            }}
-          </For>
-        </select>
-      </Show>
-    </label>
-  );
+function SequentialModelField(props: { readonly controller: SystemProfilesController; readonly disabled: boolean }) {
+  const c = props.controller;
+  return <ProfileModelCombobox label="Inference model" ariaLabel="Autonomous inference model" value={c.modelId() ? sequentialModelKey(c.modelProviderId(), c.modelId()) : ""}
+    disabled={props.disabled || !c.sequentialOptions()?.modelOptions.length}
+    options={(c.sequentialOptions()?.modelOptions ?? []).map(option => {
+      const provider = c.agenticProviders()?.modelProviders.find(item => item.providerId === option.modelProviderId);
+      return { value: sequentialModelKey(option.modelProviderId, option.modelId), label: provider ? `${providerDisplayName(provider.providerId, provider.providerPluginId)} (${option.modelId})` : option.modelId };
+    })}
+    onChange={value => {
+      const selected = c.sequentialOptions()?.modelOptions.find(option => sequentialModelKey(option.modelProviderId, option.modelId) === value);
+      c.setModelProviderId(selected?.modelProviderId ?? ""); c.setModelId(selected?.modelId ?? "");
+    }} />;
 }
-function ComputerField(props: {
-  readonly controller: SystemProfilesController;
-  readonly disabled: boolean;
-}) {
-  const controller = props.controller;
-  return (
-    <label>
-      <ProfileFieldLabel
-        label="Computer resource"
-        help="The computer provider and resource used for commands and files. Choose the resource you intend the agent to access."
-      />
-      <Show
-        when={(controller.sequentialOptions()?.computerOptions.length ?? 0) > 0}
-        fallback={
-          <input
-            aria-label="Computer resource"
-            value={controller.computerSelectionId()}
-            placeholder="Load compatible resources"
-            disabled
-          />
-        }
-      >
-        <select
-          aria-label="Computer resource"
-          value={controller.computerSelectionId()}
-          disabled={props.disabled}
-          onChange={(event) =>
-            controller.setComputerSelectionId(event.currentTarget.value)
-          }
-        >
-          <option value="" disabled>
-            Choose a computer resource
-          </option>
-          <For each={controller.sequentialOptions()?.computerOptions ?? []}>
-            {(option) => (
-              <option value={option.computerSelectionId}>
-                {computerOptionLabel(option)}
-              </option>
-            )}
-          </For>
-        </select>
-      </Show>
-    </label>
-  );
+function ComputerField(props: { readonly controller: SystemProfilesController; readonly disabled: boolean }) {
+  const c = props.controller;
+  return <ProfileSelect label="Computer resource" required value={c.computerSelectionId()} disabled={props.disabled || !c.sequentialOptions()?.computerOptions.length}
+    placeholder="Fetch compatible resources…"
+    options={(c.sequentialOptions()?.computerOptions ?? []).map(option => ({ value: option.computerSelectionId, label: computerOptionLabel(option) }))}
+    onChange={c.setComputerSelectionId} />;
 }

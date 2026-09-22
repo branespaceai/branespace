@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from enum import StrEnum
 from typing import Protocol
 
@@ -31,6 +31,9 @@ from branespace.kernel.domain.agents.sequential.contracts.sequential_session_met
     SequentialAgentRunBinding,
 )
 from branespace.kernel.domain.extensions.runtime import Job, Run
+from branespace.kernel.domain.governance.computer_delegation_policy import (
+    computer_delegation_deadline,
+)
 from branespace.kernel.ports.substrate.transactions import TransactionScope
 
 
@@ -153,7 +156,9 @@ def _delegation_scope_seed_for_consumed_challenge(
         issued_at=payload["issued_at"],
         approved_at=approved_at,
         consumed_at=consumed_at,
-        expires_at=(consumed + timedelta(seconds=lifetime_seconds)).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        expires_at=computer_delegation_deadline(consumed, lifetime_seconds).strftime(
+            "%Y-%m-%dT%H:%M:%SZ"
+        ),
         execution_profile=binding.payload["execution_profile"],
     )
 
@@ -200,7 +205,9 @@ def _delegation_scope_seed_for_response_construction_consumed_challenge(
         issued_at=payload["issued_at"],
         approved_at=approved_at,
         consumed_at=consumed_at,
-        expires_at=(consumed + timedelta(seconds=lifetime_seconds)).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        expires_at=computer_delegation_deadline(consumed, lifetime_seconds).strftime(
+            "%Y-%m-%dT%H:%M:%SZ"
+        ),
         execution_profile=binding.payload["execution_profile"],
     )
 

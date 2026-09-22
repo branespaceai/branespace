@@ -2,11 +2,13 @@ from __future__ import annotations
 
 import base64
 import hmac
+import secrets
 import tempfile
 import unittest
 from datetime import UTC, datetime
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
+from uuid import uuid4
 
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
@@ -636,6 +638,93 @@ class LocalShellBrowserBindingCoordinatorTests(unittest.TestCase):
             ).result_state,
             "invalid",
         )
+
+    def test_same_page_renewal_replaces_its_presenter_without_retiring_another_tab(
+        self,
+    ) -> None:
+        self._register_binding()
+        self.registry._new_uuid = lambda: str(uuid4())
+        other = self._renew(
+            RenewalChallengeRequest(
+                binding_id=BINDING_ID,
+                page_instance_id=str(uuid4()),
+                renewal_request_id=str(uuid4()),
+            )
+        ).authority_generation.presenter_session
+        previous = None
+        for _ in range(20):
+            current = self._renew(
+                RenewalChallengeRequest(
+                    binding_id=BINDING_ID,
+                    page_instance_id=PAGE_INSTANCE_ID,
+                    renewal_request_id=str(uuid4()),
+                )
+            ).authority_generation.presenter_session
+            if previous is not None:
+                self.assertNotIn(previous.presenter_session_id, self.registry._sessions)
+            self.assertIn(other.presenter_session_id, self.registry._sessions)
+            self.assertEqual(len(self.registry._sessions), 2)
+            previous = current
+
+        self.assertIn(other.presenter_session_id, self.registry._sessions)
+
+    def test_repeated_bookmark_opens_do_not_exhaust_browser_authority(self) -> None:
+        self._register_binding()
+        self.registry._new_uuid = lambda: str(uuid4())
+        self.registry._random_bytes = secrets.token_bytes
+        self.coordinator._new_uuid = lambda: str(uuid4())
+        presenters = []
+        for _ in range(64):
+            # Ordinary fresh document opens, without close delivery or expiry.
+            # Stay inside the existing request-rate budget throughout.
+            self.monotonic += 3.0
+            renewed = self._renew(
+                RenewalChallengeRequest(
+                    binding_id=BINDING_ID,
+                    page_instance_id=str(uuid4()),
+                    renewal_request_id=str(uuid4()),
+                )
+            )
+            presenters.append(renewed.authority_generation.presenter_session)
+
+        self.assertEqual(len(self.registry._sessions), 64)
+        for presenter in presenters:
+            binding = self.registry.resolve_session(
+                presenter_session_id=presenter.presenter_session_id,
+                shell_origin=SHELL_ORIGIN,
+                actor_id="local.node.operator",
+                authority_scope=AUTHORITY_SCOPE,
+                host_generation_id=HOST_GENERATION_ID,
+            )
+            self.assertIsNotNone(binding)
+            self.assertEqual(binding.page_instance_id, presenter.page_instance_id)
+
+    def test_renewal_rate_limit_recovers_without_repairing_or_restarting(self) -> None:
+        self._register_binding()
+        self.registry._new_uuid = lambda: str(uuid4())
+        self.registry._random_bytes = secrets.token_bytes
+        self.coordinator._new_uuid = lambda: str(uuid4())
+        for _ in range(31):  # Registration used the first challenge in this window.
+            self._renew(RenewalChallengeRequest(
+                binding_id=BINDING_ID,
+                page_instance_id=str(uuid4()),
+                renewal_request_id=str(uuid4()),
+            ))
+        with self.assertRaises(BrowserBindingProtocolError) as limited:
+            self._renew(RenewalChallengeRequest(
+                binding_id=BINDING_ID,
+                page_instance_id=str(uuid4()),
+                renewal_request_id=str(uuid4()),
+            ))
+        self.assertEqual(limited.exception.code, "quota_exceeded")
+        self.monotonic += 61.0
+        renewed = self._renew(RenewalChallengeRequest(
+            binding_id=BINDING_ID,
+            page_instance_id=str(uuid4()),
+            renewal_request_id=str(uuid4()),
+        ))
+        self.assertEqual(renewed.binding_id, BINDING_ID)
+        self.assertEqual(len(self.registry._sessions), 32)
 
     def test_global_challenge_quota_recovers_after_eager_expiry_cleanup(self) -> None:
         self._register_binding()

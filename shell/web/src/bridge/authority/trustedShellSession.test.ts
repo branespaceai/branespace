@@ -73,7 +73,6 @@ describe("trusted Web Shell session expiry", () => {
       "forgetMemoryItem",
       "grantRelevanceAuthorization",
       "grantRelevanceMaintenanceAuthorization",
-      "inspectAgenticRunDefaults",
       "inspectDefaultConnectionCredential",
       "inspectDomainRecordAuthority",
       "inspectFeedback",
@@ -85,11 +84,13 @@ describe("trusted Web Shell session expiry", () => {
       "inspectOnboarding",
       "inspectPluginInventory",
       "inspectPluginRegistry",
+      "inspectPolicy",
       "inspectRelevanceAuthorizations",
       "inspectRelevanceMaintenanceAuthorizations",
       "inspectRemoteCatalogOperation",
       "inspectRemoteClientSelection",
       "inspectRemoteSource",
+      "inspectSelection",
       "installPlugin",
       "invokePluginViewOperation",
       "invokeSystemProviderProbe",
@@ -113,6 +114,7 @@ describe("trusted Web Shell session expiry", () => {
       "listSequentialCompositionOptions",
       "listSequentialCompositionPresets",
       "memoryRebuildStatus",
+      "nativeStats",
       "onboardConnection",
       "pairBrowserProfile",
       "preflightSystemProviderProbe",
@@ -131,12 +133,13 @@ describe("trusted Web Shell session expiry", () => {
       "reconcileOAuth",
       "recoverPermissionGate",
       "refreshFunctionToolCatalogs",
-      "replaceAgenticRunDefaults",
       "replaceCompositionPreset",
       "replaceDomainRecord",
       "replaceEmbeddingTargetPreset",
       "replaceFunctionToolProfile",
       "replacePluginSettings",
+      "replacePolicy",
+      "replaceSelection",
       "replaceSequentialCompositionPreset",
       "requestOperationalRecovery",
       "reviewRemoteCatalogAccess",
@@ -164,8 +167,28 @@ describe("trusted Web Shell session expiry", () => {
       "updateRemoteSource",
     ]);
 
+    expect(Object.keys(session.commands.nativeStats ?? {})).toEqual(["readTokenUsage"]);
     expect(fetchImpl).not.toHaveBeenCalled();
     session.invalidate();
+  });
+
+  test("reads native usage through retained authority and refuses dispatch after expiry", async () => {
+    const counts = { input_tokens: 10, output_tokens: 5, total_tokens: 15, reported_calls: 1, unreported_calls: 0 };
+    const data = { days: 7, timezone: "UTC", start_date: "2026-07-27", end_date: "2026-08-02",
+      input_tokens: 70, output_tokens: 35, total_tokens: 105, reported_calls: 7, unreported_calls: 0,
+      daily: Array.from({ length: 7 }, (_, index) => ({
+        date: new Date(Date.UTC(2026, 6, 27 + index)).toISOString().slice(0, 10), ...counts,
+      })) };
+    const fetchImpl = vi.fn<typeof fetch>().mockResolvedValue(new Response(JSON.stringify(data), {
+      status: 200, headers: { "Content-Type": "application/json" },
+    }));
+    const session = await trustedSession(fetchImpl);
+    const usage = await session.commands.nativeStats!.readTokenUsage(7);
+    expect(usage.totalTokens).toBe(105);
+    expect(String(fetchImpl.mock.calls[0]?.[0])).toContain("/api/v1/model-token-usage?days=7");
+    vi.setSystemTime(new Date("2026-08-02T10:00:06Z"));
+    await expect(session.commands.nativeStats!.readTokenUsage(7)).rejects.toThrow("Command authority unavailable.");
+    expect(fetchImpl).toHaveBeenCalledOnce();
   });
 
   test("retires presenter authority at its absolute expiry and notifies listeners once", async () => {

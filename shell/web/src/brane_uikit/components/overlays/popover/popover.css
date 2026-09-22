@@ -1,0 +1,6 @@
+/* UIKit-owned. */
+@layer br.controls {
+  .br-popover { padding: 1rem; width: 19rem; }
+  .br-popup-title { font-size: .85rem; font-weight: 550; }
+  .br-popover .br-caption { margin-top: .5rem; }
+}

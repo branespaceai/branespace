@@ -1,3 +1,4 @@
+import { DialogWindow } from "@brane-uikit";
 import { createSignal } from "solid-js";
 import { render } from "solid-js/web";
 import { afterEach, describe, expect, test, vi } from "vitest";
@@ -6,7 +7,7 @@ import { CHOICES, OPTIONS, PRESET_ID, REVISION, TOOL_OPTIONS, fixtureProfile } f
 import { FunctionToolProfileToolsChangedError, type FunctionToolGrantOperations } from "../../../../contracts/functionTools/functionToolGrants";
 import type { FunctionToolProfile, FunctionToolProfileOperations } from "../../../../contracts/functionTools/functionTools";
 import type { FunctionToolProfileDetailsNavigationRequest } from "../../../../contracts/functionTools/profileNavigation";
-import type { AgenticRunDefaultsSource } from "../../../../contracts/agents/agenticRunDefaults";
+import type { RunRequestControlsSource } from "../../../../contracts/agents/runRequestControls";
 import { FunctionToolProfileDetailsNavigation } from "./FunctionToolProfileDetailsNavigation";
 
 const REQUEST: FunctionToolProfileDetailsNavigationRequest = {
@@ -32,7 +33,7 @@ function fixture(options: {
   readonly request?: FunctionToolProfileDetailsNavigationRequest | null;
   readonly inspection?: Promise<FunctionToolProfile>;
   readonly operationsAvailable?: boolean;
-  readonly nativeParent?: boolean;
+  readonly modalParent?: boolean;
 } = {}) {
   const operations = {
     inspectFunctionToolProfile: vi.fn<FunctionToolProfileOperations["inspectFunctionToolProfile"]>()
@@ -69,14 +70,14 @@ function fixture(options: {
   const onClose = vi.fn(() => setRequest(undefined));
   const onSaved = vi.fn();
   const onInspectSaved = vi.fn();
-  const savedDefaults = { revision: 1, defaults: {
+  const savedDefaults = { revision: 1, policyRevision: 1, selectionRevision: 1, controls: {
     computerAllowance: 3, delegationLifetimeSeconds: 420, responseOperators: null,
   } };
-  const runDefaults = {
+  const runControls = {
     getSnapshot: () => savedDefaults,
     refresh: vi.fn().mockResolvedValue(savedDefaults),
     subscribe: () => ({ dispose() {} }),
-  } satisfies AgenticRunDefaultsSource;
+  } satisfies RunRequestControlsSource;
   const openSettings = vi.fn();
   const parentEscape = vi.fn();
   const mount = document.createElement("div");
@@ -85,14 +86,12 @@ function fixture(options: {
     <FunctionToolProfileDetailsNavigation request={request()} operations={currentOperations()}
       grants={grants} defaultPresetId={PRESET_ID} onClose={onClose}
       onSaved={onSaved} onInspectSaved={onInspectSaved}
-      agenticRunDefaults={runDefaults} onOpenAgenticSettings={openSettings} />
+      runControls={runControls} onOpenRunControls={openSettings} />
   );
-  disposers.push(render(() => options.nativeParent ? (
-    <dialog open data-fixture-settings onKeyDown={(event) => {
-      if (event.key === "Escape") { parentEscape(); onClose(); }
-    }}>{content()}</dialog>
+  disposers.push(render(() => options.modalParent ? (
+    <DialogWindow title="Settings fixture" onClose={parentEscape}>{content()}</DialogWindow>
   ) : content(), mount));
-  return { host: document.body, mount, operations, grants, onClose, onSaved, onInspectSaved, parentEscape, setRequest, setOperations, runDefaults, openSettings };
+  return { host: document.body, mount, operations, grants, onClose, onSaved, onInspectSaved, parentEscape, setRequest, setOperations, runControls, openSettings };
 }
 
 function button(host: HTMLElement, name: string) {
@@ -117,11 +116,19 @@ const flush = async () => {
 };
 
 describe("conversation navigation to exact tool profile details", () => {
+  test("opens exact profile details with configured limits above the former hard ceilings", async () => {
+    const current = fixture({ request: { ...REQUEST, target: {
+      ...REQUEST.target, computerAllowance: 42, delegationLifetimeSeconds: 7200,
+    } } });
+    await vi.waitFor(() => expect(current.host.textContent).toContain("Selected tools · 1"));
+    expect(current.operations.inspectFunctionToolProfile).toHaveBeenCalledExactlyOnceWith({ presetId: PRESET_ID, signal: expect.any(AbortSignal) });
+    expectNavigationOnly(current);
+  });
   test("tools recovery opens the exact profile at Tools and preserves its draft without saving", async () => {
     const current = fixture({ request: { ...REQUEST, target: { ...REQUEST.target, mode: "tools" } } });
     await vi.waitFor(() => expect(current.host.querySelector(".function-tool-editor")).not.toBeNull());
     await vi.waitFor(() => expect(current.operations.listFunctionToolOptions).toHaveBeenCalledOnce());
-    const activeStep = current.host.querySelector('[aria-current="step"]');
+    const activeStep = current.host.querySelector('.profile-wizard__progress');
     expect(activeStep?.textContent).toContain("Tools & connections");
     expect(current.operations.inspectFunctionToolProfile).toHaveBeenCalledExactlyOnceWith({ presetId: PRESET_ID, signal: expect.any(AbortSignal) });
     expect(current.operations.listFunctionToolOptions).toHaveBeenCalledWith(expect.objectContaining({ presetId: PRESET_ID, presetRevision: REVISION }));
@@ -134,6 +141,7 @@ describe("conversation navigation to exact tool profile details", () => {
     expect(current.grants.refreshFunctionToolCatalogs).not.toHaveBeenCalled();
     expect(current.grants.authorizeFunctionToolGrants).not.toHaveBeenCalled();
     button(current.host, "Cancel").click();
+    button(document.body, "Close setup").click();
     expect(current.onClose).toHaveBeenCalledOnce();
     expect(current.onSaved).not.toHaveBeenCalled();
   });
@@ -153,7 +161,7 @@ describe("conversation navigation to exact tool profile details", () => {
     button(current.host, "Review current permissions").click();
     await vi.waitFor(() => expect(current.host.textContent).toContain("Tools changed."));
     button(current.host, "Review profile tools").click();
-    await vi.waitFor(() => expect(current.host.querySelector('[aria-current="step"]')?.textContent).toContain("Tools & connections"));
+    await vi.waitFor(() => expect(current.host.querySelector('.profile-wizard__progress')?.textContent).toContain("Tools & connections"));
     expect(current.operations.inspectFunctionToolProfile).toHaveBeenCalledTimes(2);
     expect(current.operations.inspectFunctionToolProfile.mock.calls.every(([request]) => request.presetId === PRESET_ID)).toBe(true);
     expect(current.operations.createFunctionToolProfile).not.toHaveBeenCalled();
@@ -213,17 +221,18 @@ describe("conversation navigation to exact tool profile details", () => {
     expectNavigationOnly(current);
   });
 
-  test("keeps profile details within the native Settings dialog that owns modality", async () => {
-    const current = fixture({ nativeParent: true });
+  test("opens profile details above a Kobalte Settings modal", async () => {
+    const current = fixture({ modalParent: true });
     await vi.waitFor(() => expect(current.host.textContent).toContain("Selected tools · 1"));
     const details = current.host.querySelector(".profile-subdialog");
-    expect(details?.closest("dialog[data-fixture-settings]")).not.toBeNull();
-    expect(current.mount.contains(details)).toBe(true);
+    expect(details?.getAttribute("aria-modal")).toBe("true");
+    expect(document.querySelectorAll('[role="dialog"]')).toHaveLength(2);
+    expect(document.body.contains(details)).toBe(true);
     expectNavigationOnly(current);
   });
 
   test("consumes Escape during a permission mutation and closes exactly once after it settles", async () => {
-    const current = fixture({ nativeParent: true });
+    const current = fixture({ modalParent: true });
     await vi.waitFor(() => expect(current.host.textContent).toContain("Selected tools · 1"));
     button(current.host, "Review current permissions").click();
     await vi.waitFor(() => expect(button(current.host, "Allow 4 permissions").disabled).toBe(false));
@@ -255,34 +264,34 @@ describe("conversation navigation to exact tool profile details", () => {
 
   test("opens an exact profile absent from the grid using saved module limits without duplicate controls", async () => {
     const current = fixture();
-    const { host, operations, grants, onClose } = current;
-    await vi.waitFor(() => expect(host.textContent).toContain("Selected tools · 1"));
+    const { host: _host, operations, grants, onClose } = current;
+    await vi.waitFor(() => expect(document.body.textContent).toContain("Selected tools · 1"));
     expect(operations.inspectFunctionToolProfile).toHaveBeenCalledExactlyOnceWith({
       presetId: PRESET_ID, signal: expect.any(AbortSignal),
     });
-    expect(host.textContent).toContain(GRANT_PROFILE.displayName);
-    expect(host.textContent).toContain(PRESET_ID);
-    expect(host.textContent).toContain(REVISION);
-    expect(host.textContent).toContain("Remote lookup");
-    expect(host.querySelector(".profile-details")).not.toBeNull();
-    expect(host.querySelector('[aria-label="Profile permissions"]')).not.toBeNull();
-    expect(host.querySelectorAll('input[type="number"]')).toHaveLength(0);
-    button(host, "Run settings").click();
+    expect(document.body.textContent).toContain(GRANT_PROFILE.displayName);
+    expect(document.body.textContent).toContain(PRESET_ID);
+    expect(document.body.textContent).toContain(REVISION);
+    expect(document.body.textContent).toContain("Remote lookup");
+    expect(document.body.querySelector(".profile-details")).not.toBeNull();
+    expect(document.body.querySelector('[aria-label="Profile permissions"]')).not.toBeNull();
+    expect(document.body.querySelectorAll('input[type="number"]')).toHaveLength(0);
+    button(document.body, "Run controls").click();
     expect(current.openSettings).toHaveBeenCalledOnce();
     expectNavigationOnly(current);
 
-    button(host, "Review current permissions").click();
+    button(document.body, "Review current permissions").click();
     await vi.waitFor(() => expect(grants.inspectFunctionToolGrants).toHaveBeenCalledOnce());
     expect(grants.refreshFunctionToolCatalogs).toHaveBeenCalledExactlyOnceWith(
       expect.objectContaining({ presetId: PRESET_ID, expectedRevision: REVISION }),
     );
     expect(grants.inspectFunctionToolGrants).toHaveBeenCalledWith(expect.objectContaining(REQUEST.target));
-    expect(current.runDefaults.refresh).toHaveBeenCalled();
+    expect(current.runControls.refresh).toHaveBeenCalled();
     expect(grants.authorizeFunctionToolGrants).not.toHaveBeenCalled();
     expect(grants.revokeFunctionToolGrant).not.toHaveBeenCalled();
-    button(host, "Back to conversation").click();
+    button(document.body, "Back to conversation").click();
     expect(onClose).toHaveBeenCalledOnce();
-    expect(host.querySelector(".profile-details")).toBeNull();
+    expect(document.body.querySelector(".profile-details")).toBeNull();
   });
 
   test.each([
@@ -342,7 +351,7 @@ describe("conversation navigation to exact tool profile details", () => {
     expect(current.host.textContent).toContain(second.displayName);
     // Navigation metadata cannot override the shared module settings.
     expect(current.host.querySelectorAll('input[type="number"]')).toHaveLength(0);
-    expect(current.runDefaults.getSnapshot()?.defaults.computerAllowance).toBe(3);
+    expect(current.runControls.getSnapshot()?.controls.computerAllowance).toBe(3);
     expect(current.host.textContent).not.toContain(GRANT_PROFILE.displayName);
     expect(current.host.querySelector('[role="alert"]')).toBeNull();
     expectNavigationOnly(current);

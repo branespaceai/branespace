@@ -1,5 +1,11 @@
+import { Button, DialogWindow, Icon, NumberField } from "@brane-uikit";
 import type { JSX } from "solid-js";
-import { createUniqueId, onCleanup, onMount } from "solid-js";
+import { For, Show, createEffect, createSignal } from "solid-js";
+
+import { UiAlert, UiLoadingIndicator } from "../../ui/UiPrimitives";
+import type { RegistryManagerController } from "./registryManagerController";
+import { PluginCard } from "./pluginLifecyclePresentation";
+import { RegistryPluginDetailsDialog, type PluginCatalogDetail } from "./PluginDetailsDialog";
 
 interface RegistrySubdialogProps {
   readonly title: string;
@@ -22,144 +28,19 @@ function RegistryIcon() {
 }
 
 function RegistrySubdialog(props: RegistrySubdialogProps) {
-  const titleId = `registry-subdialog-title-${createUniqueId()}`;
-  const descriptionId = `registry-subdialog-description-${createUniqueId()}`;
-  const restoreTarget =
-    document.activeElement instanceof HTMLElement
-      ? document.activeElement
-      : undefined;
-  let dialog: HTMLDialogElement | undefined;
-  let closeButton: HTMLButtonElement | undefined;
-  let closed = false;
-
-  const restoreFocus = () => {
-    queueMicrotask(() => {
-      if (restoreTarget?.isConnected) restoreTarget.focus();
-    });
-  };
-
-  const finishClose = () => {
-    if (closed) return;
-    closed = true;
-    props.onClose();
-    restoreFocus();
-  };
-
-  const requestClose = () => {
-    if (dialog?.open && typeof dialog.close === "function") {
-      dialog.close();
-      return;
-    }
-    finishClose();
-  };
-
-  onMount(() => {
-    if (dialog !== undefined && !dialog.open) {
-      if (typeof dialog.showModal === "function") dialog.showModal();
-      else dialog.setAttribute("open", "");
-    }
-    queueMicrotask(() => closeButton?.focus());
-  });
-  onCleanup(restoreFocus);
-
-  return (
-    <dialog
-      class="registry-subdialog-layer"
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby={titleId}
-      aria-describedby={descriptionId}
-      ref={(element) => {
-        dialog = element;
-      }}
-      onCancel={(event) => {
-        event.preventDefault();
-        event.stopPropagation();
-        requestClose();
-      }}
-      onClose={finishClose}
-      onClick={(event) => {
-        if (event.target === event.currentTarget) requestClose();
-      }}
-      onKeyDown={(event) => {
-        if (event.key === "Escape") {
-          event.preventDefault();
-          event.stopPropagation();
-          requestClose();
-          return;
-        }
-        if (event.key === "Tab") trapDialogFocus(event, event.currentTarget);
-      }}
-    >
-      <section
-        class="registry-subdialog"
-        classList={{
-          "registry-subdialog--danger": props.danger === true,
-          "registry-subdialog--wide": props.wide === true,
-        }}
-        tabIndex={-1}
-      >
-        <header class="registry-subdialog__header">
-          <div>
-            <h4 id={titleId}>{props.title}</h4>
-            <p id={descriptionId}>{props.description}</p>
-          </div>
-          <button
-            class="registry-subdialog__close"
-            type="button"
-            aria-label={`Close ${props.title}`}
-            ref={(element) => {
-              closeButton = element;
-            }}
-            onClick={requestClose}
-          >
-            ×
-          </button>
-        </header>
-        <div class="registry-subdialog__content">{props.children}</div>
-      </section>
-    </dialog>
-  );
-}
-
-function trapDialogFocus(
-  event: KeyboardEvent,
-  dialog: HTMLElement,
-): void {
-  const focusable = Array.from(
-    dialog.querySelectorAll<HTMLElement>(
-      'button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [href], [tabindex]:not([tabindex="-1"])',
-    ),
-  ).filter((element) => !element.hidden && element.getAttribute("aria-hidden") !== "true");
-  const first = focusable[0];
-  const last = focusable.at(-1);
-  if (first === undefined || last === undefined) return;
-  if (event.shiftKey && document.activeElement === first) {
-    event.preventDefault();
-    last.focus();
-    return;
-  }
-  if (!event.shiftKey && document.activeElement === last) {
-    event.preventDefault();
-    first.focus();
-  }
+  return <DialogWindow class="registry-subdialog-layer registry-subdialog" title={props.title}
+    description={props.description} closeLabel={`Close ${props.title}`}
+    size={props.wide ? "large" : "medium"} bodyClass="registry-subdialog__content" onClose={props.onClose}>
+    {props.children}
+  </DialogWindow>;
 }
 
 function InfoIcon() {
-  return (
-    <svg viewBox="0 0 20 20" aria-hidden="true">
-      <circle cx="10" cy="10" r="7" />
-      <path d="M10 9v4M10 6.5h.01" />
-    </svg>
-  );
+  return <Icon name="info" />;
 }
 
 function RefreshIcon() {
-  return (
-    <svg viewBox="0 0 20 20" aria-hidden="true">
-      <path d="M15.1 7.3A5.8 5.8 0 1 0 15.5 12M15.1 3.8v3.7h-3.7" />
-    </svg>
-  );
+  return <Icon name="reset" />;
 }
 
 export {
@@ -168,3 +49,87 @@ export {
   RegistryIcon,
   RegistrySubdialog,
 };
+
+export function RegistryPriorityField(props: {
+  readonly value: string;
+  readonly onChange: (value: string) => void;
+  readonly disabled: boolean;
+}) {
+  return <NumberField class="br-field br-number" value={props.value} onChange={props.onChange}
+    minValue={0} maxValue={1000} step={1} format={false} disabled={props.disabled}>
+    <NumberField.Label class="br-label">Priority</NumberField.Label>
+    <div class="br-number__control">
+      <NumberField.DecrementTrigger class="br-number__step" aria-label="Decrease registry priority">
+        <Icon name="minus" />
+      </NumberField.DecrementTrigger>
+      <NumberField.Input class="br-number__input" />
+      <NumberField.IncrementTrigger class="br-number__step" aria-label="Increase registry priority">
+        <Icon name="plus" />
+      </NumberField.IncrementTrigger>
+    </div>
+  </NumberField>;
+}
+
+export function RegistryCatalogDialog(props: { manager: RegistryManagerController }) {
+  const { dialogKind, dialogSource, closeDialog, catalog, catalogLoading, catalogError, query, setQuery, browseSource } = props.manager;
+  const [selectedPlugin, setSelectedPlugin] = createSignal<PluginCatalogDetail>();
+  createEffect(() => { if (dialogKind() !== "catalog") setSelectedPlugin(undefined); });
+  return (
+    <Show when={dialogKind() === "catalog" && dialogSource()}>
+      {(source) => (
+        <RegistrySubdialog
+          title={`${source().displayName} catalog`}
+          description="Descriptive registry metadata only; browsing does not acquire or install plugins."
+          wide
+          onClose={closeDialog}
+        >
+          <form class="registry-catalog-search" onSubmit={(event) => { event.preventDefault(); if (!catalogLoading()) void browseSource(source()); }}>
+            <label>
+              <span>Search catalog</span>
+              <input class="br-input" value={query()} onInput={(event) => setQuery(event.currentTarget.value)} />
+            </label>
+            <Button variant="secondary" class="system-action" type="submit" disabled={catalogLoading()}>Search</Button>
+          </form>
+          <Show when={catalogError()}>
+            {(text) => <UiAlert severity="error" title="Catalog could not be loaded" role="alert">
+              <p>{text()}</p><p>Check that the registry is running, then use Search to retry. You can close this window and continue setup.</p>
+            </UiAlert>}
+          </Show>
+          <Show when={catalogLoading()}>
+            <UiLoadingIndicator
+              class="registry-catalog__loading"
+              label="Loading catalog from Core…"
+              variant="linear"
+            />
+          </Show>
+          <Show when={catalog()}>
+            {(page) => (
+              <section class="registry-catalog" aria-label="Registry catalog results">
+                <div class="registry-catalog__summary">
+                  <strong>{page().total} {page().total === 1 ? "plugin" : "plugins"}</strong>
+                  <span>Page {page().page} of {page().totalPages}</span>
+                </div>
+                <Show when={page().items.length === 0}><p>No plugins match this search.</p></Show>
+                <div class="plugin-grid">
+                  <For each={page().items}>
+                    {(plugin) => (
+                      <PluginCard pluginId={plugin.pluginId} name={plugin.displayName} summary={plugin.summary}
+                        release={<span class="plugin-version">v{plugin.currentVersion} · {plugin.releaseChannel}</span>}
+                        onOpen={(origin) => { origin.focus(); setSelectedPlugin({ item: plugin, source: source() }); }} />
+                    )}
+                  </For>
+                </div>
+              </section>
+            )}
+          </Show>
+          <Show when={selectedPlugin()}>{(detail) =>
+            <RegistryPluginDetailsDialog detail={detail()} onClose={() => setSelectedPlugin(undefined)} />
+          }</Show>
+          <div class="registry-subdialog__actions">
+            <Button variant="secondary" class="system-action" type="button" onClick={closeDialog}>Close</Button>
+          </div>
+        </RegistrySubdialog>
+      )}
+    </Show>
+  );
+}

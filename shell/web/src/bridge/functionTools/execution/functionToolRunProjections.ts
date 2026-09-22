@@ -109,6 +109,12 @@ export function parseFunctionToolInitial(
     "prepare_request",
   ]);
   const plan = requireRecord(prepared.plan, "Initial Run plan");
+  if (Object.hasOwn(plan, "agent_run_policy")) {
+    const captured = requireExactRecord(plan.agent_run_policy, ["revision", "policy"]);
+    const policy = requireExactRecord(captured.policy, ["maximum_model_rounds"]);
+    if (captured.revision !== null) sequence(captured.revision, 1);
+    sequence(policy.maximum_model_rounds, 1);
+  }
   const request = requireRecord(plan.request, "Initial Run request");
   const metadata = requireRecord(request.metadata, "Initial Run metadata");
   const turn = requireRecord(

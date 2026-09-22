@@ -44,6 +44,7 @@ from branespace.kernel.domain.computer.resources.resource_primitives import (
     COMPUTER_EXECUTION_LIMITS_SCHEMA_ID,
     ComputerResourceBindingValidationError,
 )
+from branespace.kernel.domain.governance.computer_delegation_policy import MAX_EXACT_INTEGER
 
 __all__ = (
     "SEQUENTIAL_RUN_COMPUTER_CLI_APPROVAL_METHOD",
@@ -326,12 +327,12 @@ def validate_sequential_run_computer_policy_payload(value: Any) -> Mapping[str, 
         )
     sha256("limits_digest", payload["limits_digest"])
     integer("predicate_count", payload["predicate_count"], minimum=1, maximum=16)
-    integer("computer_allowance", payload["computer_allowance"], minimum=1, maximum=16)
+    integer("computer_allowance", payload["computer_allowance"], minimum=1, maximum=MAX_EXACT_INTEGER)
     integer(
         "delegation_lifetime_seconds",
         payload["delegation_lifetime_seconds"],
         minimum=1,
-        maximum=3_600,
+        maximum=MAX_EXACT_INTEGER,
     )
     literal("concurrency", payload["concurrency"], 1)
     return freeze(payload)
@@ -363,7 +364,7 @@ def sequential_run_computer_operation_request_commitment_input(
             "operation_id": uuid("operation_id", operation_id),
             "delegation_id": uuid("delegation_id", delegation_id),
             "allowance_ordinal": integer(
-                "allowance_ordinal", allowance_ordinal, minimum=1, maximum=16
+                "allowance_ordinal", allowance_ordinal, minimum=1, maximum=MAX_EXACT_INTEGER
             ),
             "request": exact_request.payload,
         }
@@ -387,7 +388,7 @@ def validate_sequential_run_computer_operation_request_commitment_input(
     )
     uuid("operation_id", payload["operation_id"])
     uuid("delegation_id", payload["delegation_id"])
-    integer("allowance_ordinal", payload["allowance_ordinal"], minimum=1, maximum=16)
+    integer("allowance_ordinal", payload["allowance_ordinal"], minimum=1, maximum=MAX_EXACT_INTEGER)
     try:
         request = ComputerExecutionRequest.from_payload(
             payload["request"],

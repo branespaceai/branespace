@@ -232,7 +232,7 @@ class SequentialPresetStartupReconciliationTests(unittest.TestCase):
                     sequential_preset_id=legacy.preset_id,
                     sequential_preset_revision=legacy.revision,
                     web_presenter_session_id=WEB_PRESENTER_SESSION_ID,
-                    web_presenter_preacceptance=lambda: None,
+                    web_presenter_preacceptance=lambda _limits: None,
                     model_id=None,
                     text_blocks=("Interrupted before Core restart",),
                     command_origin=LOCAL_HTTP_COMMAND_ORIGIN,

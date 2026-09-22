@@ -17,12 +17,14 @@ import {
   flushMicrotasks,
   installedViewDescriptor,
   openSessionOptions,
+  activateMenuItem,
   renderWorkspace,
   secondaryAgentSession,
   sessionWorkspace,
   setupWorkspaceFixtures,
   spatialAgentSession,
-  viewMenuSummary,
+  openViewMenu,
+  chooseViewType,
   waitFor,
   waitForElement,
 } from "./workspaceFixtures";
@@ -398,23 +400,23 @@ describe("Shell contribution workspace", () => {
     await waitFor(() =>
       vi.mocked(operations.getAgentSessionTurn!).mock.calls.length > 0,
     );
-    viewMenuSummary(host)?.click();
+    const viewChoices = openViewMenu(host);
     await waitFor(() => pluginViews.listPluginViewTypes.mock.calls.length > 0);
     await waitFor(() =>
-      Array.from(host.querySelectorAll<HTMLButtonElement>('[role="menuitem"]'))
+      Array.from(viewChoices.querySelectorAll<HTMLElement>('[role="menuitem"]'))
         .some((button) =>
           button.querySelector("strong")?.textContent === installedView.title
         ),
     );
     const installedChoice = Array.from(
-      host.querySelectorAll<HTMLButtonElement>('[role="menuitem"]'),
+      viewChoices.querySelectorAll<HTMLElement>('[role="menuitem"]'),
     ).find((button) =>
       button.querySelector("strong")?.textContent === installedView.title
     );
     if (installedChoice === undefined) {
       throw new Error("Installed view choice was not rendered.");
     }
-    installedChoice.click();
+    chooseViewType(host, installedView.title);
     const consent = await waitForElement<HTMLElement>(
       host,
       ".plugin-view-consent",
@@ -530,13 +532,13 @@ describe("Shell contribution workspace", () => {
     if (targetMenuIndex < 0) throw new Error("Target session menu is missing.");
     const close = Array.from(
       openSessionOptions(host, targetMenuIndex).panel.querySelectorAll<
-        HTMLButtonElement
-      >("button"),
+        HTMLElement
+      >('[role="menuitem"]'),
     ).find((button) => button.textContent?.trim() === "Close");
     if (close === undefined) {
       throw new Error("Target view close action is missing.");
     }
-    close.click();
+    activateMenuItem(close);
 
     await waitFor(() => host.querySelectorAll("[role='tab']").length === 1);
     expect(semanticObserver.disconnect).toHaveBeenCalledOnce();

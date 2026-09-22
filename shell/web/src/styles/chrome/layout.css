@@ -2,7 +2,6 @@
 @import "../foundation/ui-primitives.css";
 @import "../system/system-core.css";
 @import "../system/system-plugins.css";
-@import "../system/system-provider-settings.css";
 @import "../system/system-connections.css";
 @import "../system/system-remote-tools.css";
 @import "../system/system-browsers.css";
@@ -14,6 +13,5 @@
 @import "./product-shell.css";
 @import "../system/system-modal.css";
 @import "../system/system-modules.css";
-@import "./product-surface.css";
+
 @import "../setup/onboarding.css";
-@import "../foundation/themes.css";

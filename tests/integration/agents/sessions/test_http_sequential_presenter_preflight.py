@@ -180,7 +180,9 @@ class _PresenterControl:
         web_presenter_session_id: str,
         shell_origin: str,
         authority_scope: str,
+        delegation_lifetime_seconds: int,
     ) -> str | None:
+        assert delegation_lifetime_seconds == 1800
         self.calls.append((web_presenter_session_id, shell_origin, authority_scope))
         return self.current_presenter_session_id
 

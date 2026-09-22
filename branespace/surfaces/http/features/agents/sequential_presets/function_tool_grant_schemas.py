@@ -7,14 +7,16 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from branespace.kernel.domain.governance.computer_delegation_policy import MAX_EXACT_INTEGER
+
 from .function_tool_schemas import Digest, OpaqueId, PresetId, PresetRevision
 
 
 class FunctionToolGrantReviewQuery(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     expected_revision: PresetRevision
-    computer_allowance: int = Field(ge=1, le=16)
-    delegation_lifetime_seconds: int = Field(ge=1, le=3600)
+    computer_allowance: int = Field(ge=1, le=MAX_EXACT_INTEGER)
+    delegation_lifetime_seconds: int = Field(ge=1, le=MAX_EXACT_INTEGER)
 
 
 class FunctionToolAuthorizeAllRequest(BaseModel):
@@ -172,8 +174,8 @@ class FunctionToolGrantReviewResponse(BaseModel):
     computer_selection_id: Digest
     computer_resource_reference: OpaqueId
     computer_display_label: str = Field(min_length=1, max_length=255)
-    computer_allowance: int = Field(ge=1, le=16)
-    delegation_lifetime_seconds: int = Field(ge=1, le=3600)
+    computer_allowance: int = Field(ge=1, le=MAX_EXACT_INTEGER)
+    delegation_lifetime_seconds: int = Field(ge=1, le=MAX_EXACT_INTEGER)
     predicate_count: Literal[1]
     computer_approval_class: Literal["per_operation"]
 

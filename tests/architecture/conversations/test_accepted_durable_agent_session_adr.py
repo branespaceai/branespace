@@ -29,11 +29,15 @@ class AcceptedDurableAgentSessionAdrTests(unittest.TestCase):
             "schema_version=2",
             "run_limits",
             "run_defaults",
-            "Legacy submissions and their accepted-event version 1 remain byte-shape compatible",
+            "Historical accepted-event version 1 remains byte-shape compatible",
             "legacy omission never inserts default-valued keys into the existing digest",
             "before input-content storage, idempotency reservation or acceptance",
             "No projection migration or historical backfill is required",
-            "Changing defaults never changes queued intent, prepared deadlines or an active Run",
+            "policy or selection never rewrites queued intent, prepared deadlines or an active Run",
+            "New omission captures the current policy's numeric envelope",
+            "Idempotency reservation and lookup precede policy resolution",
+            "Current computer policy nevertheless gates every new authority admission",
+            "Historical v1 readback alone supplies fixed 16/1800",
         ):
             self.assertIn(rule, normalized)
         self.assertIn("16-operation/1800-second behavior", adr)

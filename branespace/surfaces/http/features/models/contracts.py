@@ -5,6 +5,34 @@ from dataclasses import dataclass
 from typing import Any, Protocol
 
 
+@dataclass(frozen=True)
+class DailyTokenUsageProjection:
+    date: str
+    input_tokens: int
+    output_tokens: int
+    total_tokens: int
+    reported_calls: int
+    unreported_calls: int
+
+
+@dataclass(frozen=True)
+class TokenUsageProjection:
+    days: int
+    timezone: str
+    start_date: str
+    end_date: str
+    input_tokens: int
+    output_tokens: int
+    total_tokens: int
+    reported_calls: int
+    unreported_calls: int
+    daily: tuple[DailyTokenUsageProjection, ...]
+
+
+class ModelTokenUsageReader(Protocol):
+    def read_usage(self, *, days: int) -> TokenUsageProjection: ...
+
+
 @dataclass(frozen=True, slots=True)
 class ModelProviderOptionProjection:
     model_id: str

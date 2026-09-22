@@ -1,192 +1,154 @@
-import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
-
-import { describe, expect, test } from "vitest";
-
-import { readCssSource } from "../../../styles/foundation/cssSource.test.fixture";
+import { afterEach, describe, expect, test, vi } from "vitest";
+import { createWorkspaceFixture } from "../interactionFixtures/workspace.test.fixture";
+import { queryButton, waitFor } from "../interactionFixtures/browser.test.fixture";
+import { completedSessionTurn, completedSubmission, emptySession, sessionWithTurn } from "../interactionFixtures/sessions.test.fixture";
+import { bindComposerSizing } from "./composerSizing";
 import { buildWorkspace } from "./view";
 
-const AGENTIC = readCssSource("../modules/agentic/workspace/agentic.css");
-const PRODUCT_SHELL = readFileSync(
-  resolve(process.cwd(), "src/styles/chrome/product-shell.css"),
-  "utf8",
-);
-const PRODUCT_SURFACE = readFileSync(
-  resolve(process.cwd(), "src/styles/chrome/product-surface.css"),
-  "utf8",
-);
-
-describe("Agentic composer layout contract", () => {
-  test("keeps the desktop composer compact without removing its controls", () => {
-    const composer = ruleBody(AGENTIC, ".product-shell .agentic-composer");
-    const goal = ruleBody(
-      AGENTIC,
-      ".product-shell textarea.agentic-control",
-    );
-    const footer = ruleBody(
-      AGENTIC,
-      ".product-shell .agentic-composer-footer",
-    );
-    const attachment = ruleBody(
-      AGENTIC,
-      ".product-shell .agentic-attachment-action",
-    );
-    const send = ruleBody(AGENTIC, ".product-shell .agentic-run-action");
-
-    expect(composer).toContain("bottom: 12px");
-    expect(composer).toContain("padding: 10px 12px 8px");
-    expect(composer).toContain("border-radius: 20px");
-    expect(goal).toContain("min-height: 60px");
-    expect(goal).toContain("font-size: 0.875rem");
-    expect(footer).toContain("min-height: 36px");
-    expect(footer).toContain("gap: 6px");
-    expect(attachment).toContain("width: 36px");
-    expect(send).toContain("width: 38px");
-    expect(send).toContain("place-items: center");
-    expect(send).not.toContain("font-size: 0");
-    const sendIcon = ruleBody(
-      AGENTIC,
-      ".product-shell .agentic-run-action__icon",
-    );
-    expect(sendIcon).toContain("display: block");
-    expect(sendIcon).toContain("width: 20px");
-    expect(sendIcon).toContain("height: 20px");
-    expect(AGENTIC).not.toContain(".agentic-run-action::before {");
+describe("Agentic UIKit composer", () => {
+  test("retains actual file, profile, send, stop and approval controls", () => {
+    const view = buildWorkspace("uikit-integration");
+    expect(view.composer.classList.contains("br-composer")).toBe(true);
+    expect(view.goal.classList.contains("br-composer__input")).toBe(true);
+    expect(view.goal.id).toBe("goal-uikit-integration");
+    expect(view.goal.maxLength).toBe(16_384);
+    expect(view.goal.rows).toBe(2);
+    expect(view.form.contains(view.goal)).toBe(true);
+    expect(view.form.contains(view.attachments)).toBe(true);
+    expect(view.attachments.type).toBe("file");
+    expect(view.attachments.multiple).toBe(true);
+    expect(view.form.querySelectorAll("select")).toHaveLength(0);
+    const tools = view.attachments.closest(".agentic-composer-footer__start");
+    expect(tools?.contains(view.profile.trigger)).toBe(true);
+    expect(tools?.contains(view.run)).toBe(false);
+    expect(view.profile.trigger.getAttribute("aria-haspopup")).toBe("true");
+    expect(view.run.type).toBe("submit");
+    expect(view.cancelTurn.type).toBe("button");
+    expect(view.run.dataset.variant).toBe("primary");
+    expect(view.runDetailsBody.contains(view.authorize)).toBe(true);
+    expect(view.artifactDialog.open).toBe(false);
+    view.artifactDialog.dispose();
+    view.authorityDialog.dispose();
+    view.profile.dispose();
   });
-
-  test("uses an overflow-safe mobile grid with zoom-safe text and touch targets", () => {
-    const mobile = atRuleBody(AGENTIC, "@media (max-width: 760px)");
-    const goal = ruleBody(
-      mobile,
-      ".product-shell textarea.agentic-control",
-    );
-    const footer = ruleBody(
-      mobile,
-      ".product-shell .agentic-composer-footer",
-    );
-    const groups = ruleBody(
-      mobile,
-      [
-        ".product-shell .agentic-composer-footer__start,",
-        ".product-shell .agentic-composer-footer__end",
-      ].join("\n  "),
-    );
-    const attachmentAndSend = ruleBody(
-      mobile,
-      [
-        ".product-shell .agentic-attachment-action,",
-        ".product-shell .agentic-run-action",
-      ].join("\n  "),
-    );
-
-    expect(goal).toContain("min-height: 68px");
-    expect(goal).toContain("font-size: 1rem");
-    // The current composer has attachment, profile and send tracks; its model
-    // is selected by the profile rather than a second footer picker.
-    const workspace = buildWorkspace("mobile-css-contract");
-    const footerGroups = workspace.composer.querySelectorAll(
-      ".agentic-composer-footer > div",
-    );
-    const controls = Array.from(footerGroups).flatMap((group) => Array.from(group.children));
-    expect(controls.map((control) => control.className)).toEqual([
-      "agentic-attachment-action", "agentic-profile-control-group", "agentic-run-action",
-    ]);
-    expect(workspace.composer.querySelectorAll("select")).toHaveLength(1);
-    expect(workspace.profile.closest(".agentic-profile-control-group")).toBe(controls[1]);
-    expect(footer).toContain("grid-template-columns: 44px minmax(0, 1fr) 44px");
-    expect(groups).toContain("display: contents");
-    expect(attachmentAndSend).toContain("width: 44px");
-    expect(attachmentAndSend).toContain("min-height: 44px");
-  });
-
-  test("keeps the conversation split without constraining the fixed approval modal", () => {
-    const split = atRuleBody(AGENTIC, "@media (min-width: 1040px)");
-
-    expect(split).toContain("--agentic-semantic-field-width: clamp(");
-    expect(split).toContain("420px");
-    expect(split).toContain("calc(100% - 580px)");
-    expect(split).toContain(
-      "width: calc(100% - var(--agentic-semantic-field-width))",
-    );
-    expect(split).toContain(
-      "margin-left: var(--agentic-semantic-field-width)",
-    );
-    expect(split).not.toContain(
-      "border-left: 1px solid var(--shell-border)",
-    );
-    expect(split).toContain(
-      "right: calc(100% - var(--agentic-semantic-field-width))",
-    );
-    expect(split).not.toContain(".agentic-operation-approval-dock");
-  });
-
-  test("keeps the Agentic reader as the sole product conversation scrollport", () => {
-    expect(ruleBody(PRODUCT_SHELL, ".shell-root--product")).toContain(
-      "overflow: hidden",
-    );
-    expect(ruleBody(PRODUCT_SHELL, ".product-shell")).toContain(
-      "overflow: hidden",
-    );
-    expect(ruleBody(PRODUCT_SHELL, ".product-stage")).toContain(
-      "overflow: hidden",
-    );
-    expect(
-      ruleBody(
-        PRODUCT_SURFACE,
-        ".product-view--workspace .contribution-workspace",
-      ),
-    ).toContain("overflow: hidden");
-    expect(
-      ruleBody(PRODUCT_SURFACE, ".product-view--workspace .workspace-deck"),
-    ).toContain("overflow: hidden");
-    expect(ruleBody(AGENTIC, ".product-shell .agentic-layout")).toContain(
-      "overflow: hidden",
-    );
-    const reader = ruleBody(AGENTIC, ".product-shell .agentic-reader");
-    expect(reader).toContain("height: 100%");
-    expect(reader).toContain("overflow-y: auto");
-  });
-
-  test("retains touch-size controls for coarse primary pointers", () => {
-    const coarse = atRuleBody(AGENTIC, "@media (pointer: coarse)");
-    const attachmentAndSend = ruleBody(
-      coarse,
-      [
-        ".product-shell .agentic-attachment-action,",
-        ".product-shell .agentic-run-action",
-      ].join("\n  "),
-    );
-    const approvalActions = ruleBody(
-      coarse,
-      ".agentic-operation-approval__actions > .ui-action",
-    );
-
-    expect(coarse).toContain("font-size: 1rem");
-    expect(attachmentAndSend).toContain("width: 44px");
-    expect(attachmentAndSend).toContain("min-height: 44px");
-    expect(approvalActions).toContain("min-height: 44px");
+  test("keeps unique draft and attachment controls across multiple views", () => {
+    const a = buildWorkspace("first"), b = buildWorkspace("second");
+    a.goal.value = "Unsent text\n日本語";
+    expect(b.goal.value).toBe("");
+    expect(a.goal.id).not.toBe(b.goal.id);
+    expect(a.attachments.id).not.toBe(b.attachments.id);
+    expect(a.reader.contains(a.history)).toBe(true);
+    expect(a.reader.contains(a.composer)).toBe(false);
+    a.profile.dispose(); a.artifactDialog.dispose(); a.authorityDialog.dispose(); b.profile.dispose(); b.artifactDialog.dispose(); b.authorityDialog.dispose();
   });
 });
 
-function ruleBody(source: string, selector: string): string {
-  const start = source.indexOf(`${selector} {`);
-  if (start < 0) throw new Error(`Missing CSS selector: ${selector}`);
-  return balancedBody(source, source.indexOf("{", start));
-}
+describe("Agentic prompt sizing", () => {
+  const { renderAgentic } = createWorkspaceFixture();
+  const lifecycles: AbortController[] = [];
+  afterEach(() => {
+    lifecycles.splice(0).forEach((lifecycle) => lifecycle.abort());
+    vi.restoreAllMocks();
+  });
 
-function atRuleBody(source: string, atRule: string): string {
-  const start = source.indexOf(`${atRule} {`);
-  if (start < 0) throw new Error(`Missing CSS at-rule: ${atRule}`);
-  return balancedBody(source, source.indexOf("{", start));
-}
-
-function balancedBody(source: string, openBrace: number): string {
-  let depth = 0;
-  for (let index = openBrace; index < source.length; index += 1) {
-    if (source[index] === "{") depth += 1;
-    if (source[index] !== "}") continue;
-    depth -= 1;
-    if (depth === 0) return source.slice(openBrace + 1, index);
+  function mockLayout(goal: HTMLTextAreaElement, height: number) {
+    // jsdom has no layout engine; supply browser measurements, not a text line counter.
+    goal.style.cssText = "line-height:20px;padding:6px;border:0;box-sizing:border-box";
+    if (!goal.isConnected) document.body.append(goal);
+    const width = vi.spyOn(goal, "clientWidth", "get").mockReturnValue(480);
+    const content = vi.spyOn(goal, "scrollHeight", "get").mockReturnValue(height);
+    return { width, content };
   }
-  throw new Error("Unterminated CSS rule");
-}
+
+  function bind(goal: HTMLTextAreaElement) {
+    const lifecycle = new AbortController();
+    lifecycles.push(lifecycle);
+    return { resize: bindComposerSizing(goal, lifecycle.signal), lifecycle };
+  }
+
+  test("sizes an existing draft, grows up to eight lines, and shrinks back to two", () => {
+    const goal = document.createElement("textarea");
+    goal.value = "An existing\nthree-line\ndraft";
+    const { content } = mockLayout(goal, 72);
+    const { resize } = bind(goal);
+    expect(goal.style.height).toBe("calc(3lh + 12px)");
+
+    content.mockReturnValue(212);
+    goal.dispatchEvent(new Event("input"));
+    expect(goal.style.height).toBe("calc(8lh + 12px)");
+    expect(goal.style.overflowY).toBe("auto");
+
+    content.mockReturnValue(92);
+    goal.dispatchEvent(new Event("input"));
+    expect(goal.style.height).toBe("calc(4lh + 12px)");
+    goal.value = "";
+    content.mockReturnValue(12);
+    resize();
+    expect(goal.style.height).toBe("calc(2lh + 12px)");
+  });
+
+  test("remeasures soft wrapping and a revealed view, then releases resize listeners", () => {
+    let observed: ResizeObserverCallback | undefined;
+    const disconnect = vi.fn();
+    vi.stubGlobal("ResizeObserver", class {
+      constructor(callback: ResizeObserverCallback) { observed = callback; }
+      observe() {}
+      disconnect = disconnect;
+    });
+    const goal = document.createElement("textarea");
+    goal.value = "One logical line that wraps as the available width changes.";
+    const { width, content } = mockLayout(goal, 72);
+    width.mockReturnValue(0);
+    const { lifecycle } = bind(goal);
+    const notify = () => observed?.([], {} as ResizeObserver);
+    expect(goal.style.height).toBe("");
+
+    width.mockReturnValue(480);
+    notify();
+    expect(goal.style.height).toBe("calc(3lh + 12px)");
+    width.mockReturnValue(240);
+    content.mockReturnValue(132);
+    notify();
+    expect(goal.style.height).toBe("calc(6lh + 12px)");
+    goal.style.lineHeight = "30px";
+    content.mockReturnValue(222);
+    notify();
+    expect(goal.style.height).toBe("calc(7lh + 12px)");
+    goal.style.lineHeight = "20px";
+    content.mockReturnValue(72);
+    window.dispatchEvent(new Event("resize"));
+    expect(goal.style.height).toBe("calc(3lh + 12px)");
+
+    lifecycle.abort();
+    content.mockReturnValue(212);
+    goal.dispatchEvent(new Event("input"));
+    window.dispatchEvent(new Event("resize"));
+    expect(goal.style.height).toBe("calc(3lh + 12px)");
+    expect(disconnect).toHaveBeenCalledOnce();
+  });
+
+  test("clears the expanded height when the actual workspace accepts a message", async () => {
+    const { host } = await renderAgentic();
+    const workspace = host.querySelector<HTMLElement>(".agentic-workspace")!;
+    await waitFor(() => workspace.dataset.emptyConversation === "true");
+    const goal = host.querySelector<HTMLTextAreaElement>("textarea")!;
+    const { content } = mockLayout(goal, 212);
+    content.mockImplementation(() => goal.value === "" ? 12 : 212);
+    goal.value = "A long message\nwith multiple lines.";
+    goal.dispatchEvent(new Event("input", { bubbles: true }));
+    expect(goal.style.height).toBe("calc(8lh + 12px)");
+    await waitFor(() => queryButton(host, "Send")?.disabled === false);
+    queryButton(host, "Send")?.click();
+    await waitFor(() => goal.value === "");
+    expect(goal.style.height).toBe("calc(2lh + 12px)");
+    expect(workspace.dataset.emptyConversation).toBe("false");
+  });
+
+  test("opens an existing conversation directly in its populated layout", async () => {
+    const { host } = await renderAgentic({
+      durableSession: sessionWithTurn(emptySession(), completedSessionTurn(["Earlier message"], completedSubmission())),
+    });
+    await waitFor(() => host.querySelector<HTMLElement>(".agentic-workspace")?.dataset.emptyConversation === "false");
+    expect(host.textContent).toContain("Earlier message");
+  });
+});

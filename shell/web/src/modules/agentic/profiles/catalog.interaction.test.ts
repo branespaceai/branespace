@@ -2,7 +2,7 @@ import { createWorkspaceFixture } from "../interactionFixtures/workspace.test.fi
 import { describe, test, vi, expect } from "vitest";
 import type { AgenticViewOperations } from "../../../contracts/agents/agentic";
 import { completedSubmission, completedSessionTurn } from "../interactionFixtures/sessions.test.fixture";
-import { waitFor, waitForElement, queryButton } from "../interactionFixtures/browser.test.fixture";
+import { profileMenuItems, selectComposerProfile, waitFor, waitForElement, queryButton } from "../interactionFixtures/browser.test.fixture";
 import { SEQUENTIAL_PRESET_ID, AGENT_PROVIDER, MODEL_PROVIDER, MODEL_ID, sequentialPresetV5, QWEN_SEQUENTIAL_PRESET_ID, QWEN_SEQUENTIAL_PRESET_REVISION, OLLAMA_MODEL_PROVIDER, OLLAMA_MODEL_PLUGIN, QWEN_MODEL_ID, authority, defaultModelOptions, AGENT_PLUGIN, PRESET_ID, defaultCatalog, preset, sequentialPresetV4, defaultSequentialCatalog } from "../interactionFixtures/profiles.test.fixture";
 import { ApiClientError } from "../../../bridge/transport/apiClient";
 import { functionToolOperations, CONVERSATION_TOOL_PROFILE } from "../../../../test-support/functionToolConversation";
@@ -19,10 +19,8 @@ describe("Agentic workspace interaction boundary", () => {
         sequentialCatalog: { defaultPresetId: CONVERSATION_TOOL_PROFILE.presetId, presets: [] },
       });
       await waitFor(() => host.textContent?.includes("Some profiles unavailable"));
-      const profile = host.querySelector<HTMLSelectElement>(".agentic-field--profile select")!;
-      expect([...profile.options].some(option => option.value === CONVERSATION_TOOL_PROFILE.presetId)).toBe(true);
-      profile.value = CONVERSATION_TOOL_PROFILE.presetId;
-      profile.dispatchEvent(new Event("change", { bubbles: true }));
+      expect(profileMenuItems(host).some(option => option.dataset.profileId === CONVERSATION_TOOL_PROFILE.presetId)).toBe(true);
+      selectComposerProfile(host, CONVERSATION_TOOL_PROFILE.presetId);
       const goal = host.querySelector<HTMLTextAreaElement>("textarea")!;
       goal.value = "Use the healthy profile.";
       goal.dispatchEvent(new Event("input", { bubbles: true }));
@@ -42,18 +40,21 @@ describe("Agentic workspace interaction boundary", () => {
     const { host } = await renderAgentic({ submitModelOnlyRun });
 
     await waitFor(() => host.textContent?.includes("Agent profile — gpt-5.6"));
-    const profile = await waitForElement<HTMLSelectElement>(
+    const profile = await waitForElement<HTMLButtonElement>(
       host,
-      ".agentic-field--profile select",
+      ".agentic-profile-trigger",
     );
     expect(profile.value).toBe(SEQUENTIAL_PRESET_ID);
-    expect(Array.from(profile.options).map((option) => option.textContent)).toEqual([
-      "Choose a saved run profile",
+    await waitFor(() => host.querySelector(".agentic-form")?.hasAttribute("aria-busy") === false);
+    const profileMessage = host.querySelector<HTMLElement>(".agentic-provider-message")!;
+    expect(profileMessage.hidden).toBe(true);
+    expect(profileMessage.textContent).toBe("");
+    expect(profileMenuItems(host).map((option) => option.textContent)).toEqual([
       "Agent profile — gpt-5.6 · gpt-5.6 · Default",
       "Agent profile — gpt-5.5 · gpt-5.5",
       "Agent profile — gpt-4.1 · gpt-4.1",
     ]);
-    expect(profile.options[1]?.textContent).not.toContain("ai.branespace");
+    expect(profileMenuItems(host)[0]?.textContent).not.toContain("ai.branespace");
     expect(host.querySelector(".agentic-field--model")).toBeNull();
     expect(host.textContent).toContain("Model gpt-5.6 · saved in profile");
     expect(host.querySelector<HTMLDetailsElement>("details")?.open).toBe(false);
@@ -136,18 +137,12 @@ describe("Agentic workspace interaction boundary", () => {
       submitAgentSessionTurn,
     });
 
-    const profile = await waitForElement<HTMLSelectElement>(
-      host,
-      ".agentic-field--profile select",
-    );
-    expect(Array.from(profile.options).map((item) => item.textContent)).toEqual([
-      "Choose a saved run profile",
+    expect(profileMenuItems(host).map((item) => item.textContent)).toEqual([
       "OpenAI tools · gpt-5.6 · Default",
       "local qwen3.8 27b mxfp8 · qwen3.8:27b-mxfp8",
     ]);
 
-    profile.value = qwenProfile.presetId;
-    profile.dispatchEvent(new Event("change", { bubbles: true }));
+    selectComposerProfile(host, qwenProfile.presetId);
 
     await waitFor(() => inspectModelOnlyRunAuthority.mock.calls.length === 2);
     expect(inspectModelOnlyRunAuthority).toHaveBeenLastCalledWith({
@@ -216,18 +211,16 @@ describe("Agentic workspace interaction boundary", () => {
       },
       submitAgentSessionTurn,
     });
-    const profile = await waitForElement<HTMLSelectElement>(
+    const profile = await waitForElement<HTMLButtonElement>(
       host,
-      ".agentic-field--profile select",
+      ".agentic-profile-trigger",
     );
 
-    expect(Array.from(profile.options).map((item) => item.value)).toEqual([
-      "",
+    expect(profileMenuItems(host).map((item) => item.dataset.profileId)).toEqual([
       standard.presetId,
       memoryOff.presetId,
     ]);
-    profile.value = memoryOff.presetId;
-    profile.dispatchEvent(new Event("change", { bubbles: true }));
+    selectComposerProfile(host, memoryOff.presetId);
     await waitFor(() => profile.value === memoryOff.presetId);
 
     const goal = await waitForElement<HTMLTextAreaElement>(host, "textarea");
@@ -279,12 +272,12 @@ describe("Agentic workspace interaction boundary", () => {
       submitAgentSessionTurn,
     });
 
-    const profile = await waitForElement<HTMLSelectElement>(
+    const profile = await waitForElement<HTMLButtonElement>(
       host,
-      ".agentic-field--profile select",
+      ".agentic-profile-trigger",
     );
     expect(profile.value).toBe(qwenProfile.presetId);
-    expect(profile.options[1]?.textContent).toBe(
+    expect(profileMenuItems(host)[0]?.textContent).toBe(
       "local qwen3.8 27b mxfp8 · qwen3.8:27b-mxfp8 · Default · Unavailable",
     );
     expect(host.textContent).toContain(
@@ -336,12 +329,12 @@ describe("Agentic workspace interaction boundary", () => {
       inspectModelOnlyRunAuthority,
     });
 
-    const profile = await waitForElement<HTMLSelectElement>(
+    const profile = await waitForElement<HTMLButtonElement>(
       host,
-      ".agentic-field--profile select",
+      ".agentic-profile-trigger",
     );
     expect(profile.value).toBe(qwenProfile.presetId);
-    expect(profile.options[1]?.textContent).toContain("Unavailable");
+    expect(profileMenuItems(host)[0]?.textContent).toContain("Unavailable");
     expect(host.textContent).toContain(
       "no unambiguous conversation-authority Agent companion",
     );
@@ -364,12 +357,12 @@ describe("Agentic workspace interaction boundary", () => {
       inspectModelOnlyRunAuthority,
     });
 
-    const profile = await waitForElement<HTMLSelectElement>(
+    const profile = await waitForElement<HTMLButtonElement>(
       host,
-      ".agentic-field--profile select",
+      ".agentic-profile-trigger",
     );
     expect(profile.value).toBe(retained.presetId);
-    expect(profile.options[1]?.textContent).toContain("Unavailable");
+    expect(profileMenuItems(host)[0]?.textContent).toContain("Unavailable");
     expect(host.textContent).toContain(
       "historical autonomous profile can be inspected",
     );
@@ -390,7 +383,7 @@ describe("Agentic workspace interaction boundary", () => {
 
     await waitFor(() => host.textContent?.includes("No run profile selected"));
     expect(
-      host.querySelector<HTMLSelectElement>(".agentic-field--profile select")?.value,
+      host.querySelector<HTMLButtonElement>(".agentic-profile-trigger")?.value,
     ).toBe("");
     expect(queryButton(host, "Send")?.disabled).toBe(true);
     expect(inspect).not.toHaveBeenCalled();
@@ -400,13 +393,13 @@ describe("Agentic workspace interaction boundary", () => {
     const { host } = await renderAgenticWithoutCommands();
 
     await waitFor(() => host.textContent?.includes("could not reattach"));
-    const profile = await waitForElement<HTMLSelectElement>(
+    const profile = await waitForElement<HTMLButtonElement>(
       host,
-      ".agentic-field--profile select",
+      ".agentic-profile-trigger",
     );
     const goal = await waitForElement<HTMLTextAreaElement>(host, "textarea");
     expect(profile.disabled).toBe(true);
-    expect(profile.options[0]?.textContent).toBe("Trusted Shell session unavailable");
+    expect(profile.textContent).toBe("Trusted Shell session unavailable");
     expect(goal.disabled).toBe(true);
     expect(host.textContent).not.toContain(
       "No profile is selected implicitly when Core has no default",
@@ -433,13 +426,14 @@ describe("Agentic workspace interaction boundary", () => {
       host.textContent?.includes("Configured model is not currently advertised."),
     );
     expect(
-      host.querySelector<HTMLSelectElement>(".agentic-field--profile select")?.value,
+      host.querySelector<HTMLButtonElement>(".agentic-profile-trigger")?.value,
     ).toBe(SEQUENTIAL_PRESET_ID);
     expect(host.querySelector(".agentic-field--model")).toBeNull();
     expect(queryButton(host, "Send")?.disabled).toBe(true);
     expect(inspect).not.toHaveBeenCalled();
     expect(host.textContent).toContain("Profile unavailable");
     expect(host.textContent).toContain("Run profile unavailable");
+    expect(host.querySelector<HTMLElement>(".agentic-provider-message")?.hidden).toBe(false);
     expect(host.textContent).toContain(
       "This is a profile-binding problem, not an authorization decision.",
     );

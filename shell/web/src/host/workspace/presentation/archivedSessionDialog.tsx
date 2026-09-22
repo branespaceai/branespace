@@ -1,3 +1,4 @@
+import { Button, DialogWindow } from "@brane-uikit";
 import { For, Show, createSignal, type Accessor } from "solid-js";
 import type { AgentSessionSummary } from "../../../contracts/agents/agentic";
 import { UiLoadingIndicator } from "../../ui/UiPrimitives";
@@ -16,9 +17,6 @@ interface ArchivedSessionDialogOptions {
 export function createArchivedSessionDialog(options: ArchivedSessionDialogOptions) {
   const [archiveDialogOpen, setArchiveDialogOpen] = createSignal(false);
   const [permanentDeletionCandidate, setPermanentDeletionCandidate] = createSignal<AgentSessionSummary>();
-  let archiveDialog: HTMLDialogElement | undefined;
-  let archiveDialogCloseButton: HTMLButtonElement | undefined;
-  let permanentDeletionConfirmButton: HTMLButtonElement | undefined;
   let restoreArchiveTriggerOnClose = true;
 
   function finishArchiveDialogClose(): void {
@@ -35,86 +33,29 @@ export function createArchivedSessionDialog(options: ArchivedSessionDialogOption
 
   function closeArchiveDialog(restoreFocus = true): void {
     restoreArchiveTriggerOnClose = restoreFocus;
-    const dialog = archiveDialog;
-    if (dialog?.open && typeof dialog.close === "function") {
-      dialog.close();
-      return;
-    }
-    dialog?.removeAttribute("open");
     finishArchiveDialogClose();
   }
 
   function openArchiveDialog(): void {
     restoreArchiveTriggerOnClose = true;
     setArchiveDialogOpen(true);
-    const dialog = archiveDialog;
-    if (dialog !== undefined && !dialog.open) {
-      if (typeof dialog.showModal === "function") {
-        dialog.showModal();
-      } else {
-        dialog.setAttribute("open", "");
-      }
-    }
-    queueMicrotask(() => archiveDialogCloseButton?.focus());
     void options.refreshArchivedSessionInventory();
   }
 
   function requestPermanentDeletion(summary: AgentSessionSummary): void {
     if (options.sessionChanging() || options.archivedInventoryLoading()) return;
     setPermanentDeletionCandidate(summary);
-    queueMicrotask(() => permanentDeletionConfirmButton?.focus());
   }
 
   function ArchivedSessionDialog() {
     const archivedCount = () => options.archivedSessionSummaries().length;
 
     return (
-      <dialog
-        id="workspace-archive-dialog"
-        class="workspace-archive-dialog"
-        aria-modal="true"
-        aria-labelledby="workspace-archive-title"
-        aria-describedby="workspace-archive-description"
-        ref={(element) => {
-          archiveDialog = element;
-        }}
-        onCancel={(event) => {
-          event.preventDefault();
-          closeArchiveDialog();
-        }}
-        onClose={() => finishArchiveDialogClose()}
-        onClick={(event) => {
-          if (event.target === event.currentTarget) closeArchiveDialog();
-        }}
-        onKeyDown={(event) => {
-          if (event.key !== "Escape") return;
-          event.preventDefault();
-          closeArchiveDialog();
-        }}
-      >
-        <section class="workspace-archive-dialog__surface">
-          <header class="workspace-archive-dialog__header">
-            <div>
-              <p class="workspace-eyebrow">Session archive</p>
-              <h2 id="workspace-archive-title">Archived conversations</h2>
-              <p id="workspace-archive-description">
-                Restore a conversation to make it active again, or permanently
-                delete it from this Branespace home.
-              </p>
-            </div>
-            <button
-              ref={(element) => {
-                archiveDialogCloseButton = element;
-              }}
-              class="workspace-archive-dialog__close"
-              type="button"
-              aria-label="Close archived conversations"
-              onClick={() => closeArchiveDialog()}
-            >
-              <span aria-hidden="true">×</span>
-              <span>Close</span>
-            </button>
-          </header>
+      <DialogWindow id="workspace-archive-dialog" class="workspace-archive-dialog" size="large"
+        open={archiveDialogOpen()} title="Archived conversations"
+        description="Restore a conversation to make it active again, or permanently delete it from this Branespace home."
+        closeLabel="Close archived conversations" onClose={() => closeArchiveDialog()} restoreFocus={false}
+        footer={<>Closing this window leaves every remaining archived conversation unchanged.</>}>
           <div
             class="workspace-archive-dialog__body"
             aria-busy={options.archivedInventoryLoading()}
@@ -156,7 +97,7 @@ export function createArchivedSessionDialog(options: ArchivedSessionDialogOption
                             </p>
                           </div>
                           <div class="workspace-archive-dialog__item-actions">
-                            <button
+                            <Button variant="primary"
                               class="ui-action ui-action--primary"
                               type="button"
                               aria-label={`Restore and open archived session ${summary.title}, ID ${identity()}`}
@@ -166,8 +107,8 @@ export function createArchivedSessionDialog(options: ArchivedSessionDialogOption
                               }
                             >
                               Restore and open
-                            </button>
-                            <button
+                            </Button>
+                            <Button variant="danger"
                               class="ui-action ui-action--danger workspace-archive-dialog__delete"
                               type="button"
                               aria-label={`Delete archived session permanently ${summary.title}, ID ${identity()}`}
@@ -175,7 +116,7 @@ export function createArchivedSessionDialog(options: ArchivedSessionDialogOption
                               onClick={() => requestPermanentDeletion(summary)}
                             >
                               Delete permanently
-                            </button>
+                            </Button>
                           </div>
                           <Show
                             when={
@@ -183,15 +124,10 @@ export function createArchivedSessionDialog(options: ArchivedSessionDialogOption
                               summary.sessionId
                             }
                           >
-                            <section
-                              class="workspace-archive-dialog__confirmation"
-                              role="alertdialog"
-                              aria-labelledby={`delete-archived-title-${summary.sessionId}`}
-                              aria-describedby={`delete-archived-description-${summary.sessionId}`}
-                            >
-                              <h4 id={`delete-archived-title-${summary.sessionId}`}>
-                                Delete “{summary.title}” permanently?
-                              </h4>
+                            <DialogWindow class="workspace-archive-dialog__confirmation" role="alertdialog" size="small"
+                              title={`Delete “${summary.title}” permanently?`} closeLabel="Cancel deletion"
+                              closeDisabled={options.sessionChanging()} dismissOnOutside={false}
+                              onClose={() => setPermanentDeletionCandidate(undefined)}>
                               <p id={`delete-archived-description-${summary.sessionId}`}>
                                 This removes the conversation, its turn and message
                                 graph, and unshared local message text from this
@@ -201,7 +137,7 @@ export function createArchivedSessionDialog(options: ArchivedSessionDialogOption
                                 copies are not erased.
                               </p>
                               <div class="workspace-archive-dialog__confirmation-actions">
-                                <button
+                                <Button variant="secondary"
                                   class="ui-action"
                                   type="button"
                                   disabled={options.sessionChanging()}
@@ -210,11 +146,8 @@ export function createArchivedSessionDialog(options: ArchivedSessionDialogOption
                                   }
                                 >
                                   Cancel
-                                </button>
-                                <button
-                                  ref={(element) => {
-                                    permanentDeletionConfirmButton = element;
-                                  }}
+                                </Button>
+                                <Button variant="danger"
                                   class="ui-action ui-action--danger workspace-archive-dialog__delete-confirm"
                                   type="button"
                                   disabled={options.sessionChanging()}
@@ -223,9 +156,9 @@ export function createArchivedSessionDialog(options: ArchivedSessionDialogOption
                                   }
                                 >
                                   Delete permanently
-                                </button>
+                                </Button>
                               </div>
-                            </section>
+                            </DialogWindow>
                           </Show>
                         </article>
                       );
@@ -235,12 +168,7 @@ export function createArchivedSessionDialog(options: ArchivedSessionDialogOption
               </Show>
             </Show>
           </div>
-          <footer class="workspace-archive-dialog__footer">
-            Closing this window leaves every remaining archived conversation
-            unchanged.
-          </footer>
-        </section>
-      </dialog>
+      </DialogWindow>
     );
   }
 

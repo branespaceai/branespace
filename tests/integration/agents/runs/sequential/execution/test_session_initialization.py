@@ -31,6 +31,9 @@ from branespace.data_layer.sqlite.database.manager import (
     initialize_database,
 )
 from branespace.data_layer.sqlite.extensions.runtime.store import SQLiteRuntimeStore
+from branespace.data_layer.sqlite.governance.computer_delegation_policy import (
+    SQLiteComputerDelegationPolicyStore,
+)
 from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.agents.runs.agent_run_contracts import AgentRunInitiator
@@ -71,6 +74,7 @@ from branespace.kernel.domain.extensions.runtime import (
     Run,
     RunState,
 )
+from branespace.kernel.domain.governance.computer_delegation_policy import ComputerDelegationPolicy
 from branespace.kernel.ports.agents.sequential_run_delegations import (
     SequentialRunDelegationCompareAndSetError,
 )
@@ -88,6 +92,25 @@ _PLAN_COMMITMENT = "hmac-sha256:" + ("a" * 64)
 
 
 class SequentialAgentSessionInitializationTests(unittest.TestCase):
+    def test_current_policy_rejects_an_excessive_sealed_request_without_creating_lifecycle(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = _initialized_home(Path(tmpdir))
+            binding = _binding()
+            with closing(connect_existing_database(database_path(app_home))) as connection:
+                SQLiteComputerDelegationPolicyStore(connection).replace_policy(
+                    expected_revision=None,
+                    policy=ComputerDelegationPolicy(maximum_computer_allowance=1),
+                )
+            result = _initialize(app_home, binding=binding)
+            self.assertEqual(result.state, "unavailable")
+            self.assertIsNone(result.custody)
+            with closing(connect_existing_database(database_path(app_home))) as connection:
+                counts = connection.execute(
+                    "SELECT (SELECT COUNT(*) FROM jobs), (SELECT COUNT(*) FROM runs), "
+                    "(SELECT COUNT(*) FROM agent_run_sequential_delegations)"
+                ).fetchone()
+                self.assertEqual(tuple(counts), (0, 0, 0))
+
     def test_initialization_atomically_starts_job_and_run_with_zero_moves(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = _initialized_home(Path(tmpdir))

@@ -1,3 +1,4 @@
+import { Button } from "@brane-uikit";
 import { createEffect, createSignal, For, on, onCleanup, Show } from "solid-js";
 import type { RememberedToolConsent, RememberedToolConsentOperations } from "../../contracts/functionTools/functionToolGrants";
 import { UiAlert } from "../ui/UiPrimitives";
@@ -121,14 +122,14 @@ export function RememberedToolConsents(props: {
   return <section aria-label="Remembered MCP approvals" aria-busy={busy()}>
     <h5>Remembered MCP approvals</h5>
     <p class="system-muted">These choices allow future arguments to an exact tool and connection. Revoking a choice stops its use for later calls; it does not undo calls already admitted.</p>
-    <button class="system-action" type="button" disabled={!props.operations || busy()} onClick={() => void read()}>{busy() ? "Updating approvals…" : "Refresh remembered approvals"}</button>
+    <Button variant="secondary" class="system-action" type="button" disabled={!props.operations || busy()} onClick={() => void read()}>{busy() ? "Updating approvals…" : "Refresh remembered approvals"}</Button>
     <Show when={notice()}><UiAlert severity="warning">{notice()}</UiAlert></Show>
     <Show when={loaded() && records().length === 0}><p>No remembered approvals for this Profile.</p></Show>
     <ul><For each={records()}>{record => <li>
       <strong>{record.toolName}</strong><span> · {record.sourceId} · {record.scope === "profile" ? "This Profile" : `Conversation ${record.conversationId}`} · {record.state}</span>
-      <button class="system-action" type="button" disabled={!props.operations || busy() || uncertain() || record.state === "revoked"} onClick={() => void revoke(record)}>Revoke {record.toolName}</button>
+      <Button variant="secondary" class="system-action" type="button" disabled={!props.operations || busy() || uncertain() || record.state === "revoked"} onClick={() => void revoke(record)}>Revoke {record.toolName}</Button>
     </li>}</For></ul>
-    <Show when={cursor()}><button class="system-action" type="button" disabled={!props.operations || busy()} onClick={() => void read(true)}>Show more approvals</button></Show>
+    <Show when={cursor()}><Button variant="secondary" class="system-action" type="button" disabled={!props.operations || busy()} onClick={() => void read(true)}>Show more approvals</Button></Show>
   </section>;
 }
 

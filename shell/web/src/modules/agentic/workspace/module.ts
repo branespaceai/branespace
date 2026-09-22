@@ -1,4 +1,5 @@
-import type { AgenticRunDefaultsSource } from "../../../contracts/agents/agenticRunDefaults";
+import { isSendShortcut } from "@brane-uikit";
+import type { RunRequestControlsSource } from "../../../contracts/agents/runRequestControls";
 import type { OpenFunctionToolProfileDetails } from "../../../contracts/functionTools/profileNavigation";
 import type { Disposable, FrontendContributionModule, FrontendModuleRuntime, FrontendViewContext, FrontendViewController } from "../../../composition/contracts";
 import type { AgenticHostOperations, AgenticRuntimeOperations, AgenticViewOperations, AgentSessionSummary, AgentSessionView } from "../../../contracts/agents/agentic";
@@ -7,7 +8,8 @@ import { AGENTIC_SPATIAL_EXTENSION_TARGET, type AgenticSpatialSurfaceV3, type Sp
 import { bindUiTooltips, setUiTooltip, type UiTooltipBinding } from "../../../host/ui/tooltipOverlay";
 import { AGENTIC_FRONTEND_MODULE_ID, AGENTIC_WORKSPACE_CONTRIBUTION_ID } from "./descriptor";
 import { buildWorkspace, clearNode, type WorkspaceElements } from "./view";
-import { authorityHasAnyActiveGrant, closeAuthorityManagement, openAuthorityManagement } from "../profiles/presentation";
+import { bindComposerSizing } from "./composerSizing";
+import { authorityHasAnyActiveGrant, openAuthorityManagement } from "../profiles/presentation";
 import { collectSpatialItems } from "../semantic/items";
 import { bindSkillMentions } from "../skills/skillMentions";
 import { ArtifactPresentationController } from "../artifacts/presentation";
@@ -38,9 +40,9 @@ import "../skills/skills.css";
 export interface AgenticModuleBindings {
   readonly runtime: AgenticRuntimeOperations;
   readonly commands: AgenticHostOperations | undefined;
-  readonly runDefaults?: AgenticRunDefaultsSource;
+  readonly runControls?: RunRequestControlsSource;
   readonly onOpenFunctionToolProfileDetails?: OpenFunctionToolProfileDetails;
-  readonly onOpenAgenticSettings?: () => void;
+  readonly onOpenRunControls?: () => void;
   readonly subscribeAgentSessionSummary?: (
     sessionId: string,
     listener: (summary: AgentSessionSummary | undefined) => void,
@@ -121,6 +123,7 @@ class AgenticWorkspaceController implements FrontendViewController {
   readonly #operations: AgenticViewOperations | undefined;
   readonly #sessionId: string;
   readonly #initialDraftText: string;
+  #resizeComposer: (() => void) | undefined;
   readonly #profiles: ProfileSelectionController;
   readonly #artifacts: ArtifactCompositionController;
   readonly #session: SessionController;
@@ -139,8 +142,8 @@ class AgenticWorkspaceController implements FrontendViewController {
   #constructionAttention = false;
   #responseConstruction: ResponseConstructionController | undefined;
   #elements: WorkspaceElements | undefined;
-  #tooltipBinding: UiTooltipBinding | undefined;
-  #runDefaultsSubscription: Disposable | undefined;
+  #tooltipBindings: UiTooltipBinding[] = [];
+  #runControlsSubscription: Disposable | undefined;
   #sessionSummarySubscription: Disposable | undefined;
   #coreConfigurationSubscription: Disposable | undefined;
   #semanticNavigationSubscription: Disposable | undefined;
@@ -170,11 +173,11 @@ class AgenticWorkspaceController implements FrontendViewController {
       isUncertain: () => this.#turns?.uncertain ?? false,
       hasActiveTurn: () => getSession()?.summary.activeTurnId != null,
       attachmentCount: () => this.#artifacts?.submissionAttachmentCount() ?? 0,
-      abortDefaultsCheck: () => this.#turns?.abortDefaultsCheck(), onChange,
+      abortControlsCheck: () => this.#turns?.abortControlsCheck(), onChange,
       onLoaded: () => { const selected = getSession(); if (selected) this.#neighborhood.refresh(selected); },
-      ...(bindings.runDefaults ? { getRunDefaults: () => bindings.runDefaults?.getSnapshot()?.defaults } : {}),
+      ...(bindings.runControls ? { getRunControls: () => bindings.runControls?.getSnapshot()?.controls } : {}),
       onOpenProfileDetails: bindings.onOpenFunctionToolProfileDetails,
-      onOpenSettings: bindings.onOpenAgenticSettings,
+      onOpenRunControls: bindings.onOpenRunControls,
     });
     this.#artifacts = new ArtifactCompositionController({
       operations: this.#operations, getElements, getSession,
@@ -225,7 +228,7 @@ class AgenticWorkspaceController implements FrontendViewController {
       viewId: context.view.id, getSession, neighborhood: this.#neighborhood,
       resolveMessagePresentation: (query) => media.resolve(query), navigateToTarget: bindings.onNavigateSemanticTarget,
     });
-    this.#runDefaultsSubscription = bindings.runDefaults?.subscribe(() => this.#profiles.runDefaultsChanged());
+    this.#runControlsSubscription = bindings.runControls?.subscribe(() => this.#profiles.runControlsChanged());
     this.#sessionSummarySubscription = bindings.subscribeAgentSessionSummary?.(this.#sessionId, (summary) => this.#session.observeCatalogSessionSummary(summary));
     this.#coreConfigurationSubscription = bindings.subscribeCoreConfigurationInvalidation?.((preferred) => this.#profiles.requestRefresh(preferred));
     this.#semanticNavigationSubscription = bindings.subscribeSemanticNavigationTargets?.(context.view.id, (target) => this.#session.revealSemanticTarget(target));
@@ -236,7 +239,7 @@ class AgenticWorkspaceController implements FrontendViewController {
     if (this.#disposed || this.context.abortSignal.aborted) {
       throw new Error("Agentic workspace was closed before mount.");
     }
-    const elements = buildWorkspace(this.context.view.id);
+    const elements = buildWorkspace(this.context.view.id, (value) => void this.#profiles.selectProfile(value));
     this.#elements = elements;
     this.#artifactPresentation = new ArtifactPresentationController({
       elements,
@@ -278,16 +281,21 @@ class AgenticWorkspaceController implements FrontendViewController {
       getElements: () => this.#elements, isDisposed: () => this.#disposed,
       signal: this.#lifecycle.signal, request: (deadline) => this.#requests.request(deadline),
       profiles: this.#profiles, artifacts: this.#artifacts, session: this.#session,
-      functionToolRun: this.#functionToolRun, runDefaults: this.bindings.runDefaults,
-      onOpenSettings: this.bindings.onOpenAgenticSettings,
+      functionToolRun: this.#functionToolRun, runControls: this.bindings.runControls,
+      onOpenRunControls: this.bindings.onOpenRunControls,
       onChange: () => this.updateCommandAvailability(), onFollow: () => this.#projection?.follow(),
       onProjectionChanged: (view) => this.renderProjection(view),
       onSpatialChanged: () => this.#spatialSurface.notify(),
-      onDraftAccepted: () => { this.context.view.state = { schemaVersion: 1, sessionId: this.#sessionId }; },
+      onDraftAccepted: () => {
+        this.context.view.state = { schemaVersion: 1, sessionId: this.#sessionId };
+        this.#resizeComposer?.();
+      },
     });
     elements.goal.value = this.#initialDraftText;
     container.append(elements.root);
-    this.#tooltipBinding = bindUiTooltips(elements.root);
+    this.#resizeComposer = bindComposerSizing(elements.goal, this.#lifecycle.signal);
+    this.#tooltipBindings = [elements.root, elements.artifactDialog.body, elements.authorityDialog.body]
+      .map(root => bindUiTooltips(root));
     this.context.extensions.createOutlet<AgenticSpatialSurfaceV3>({
       target: AGENTIC_SPATIAL_EXTENSION_TARGET,
       instanceId: "agentic-spatial-surface",
@@ -302,11 +310,6 @@ class AgenticWorkspaceController implements FrontendViewController {
       once: true,
       signal: this.#lifecycle.signal,
     });
-    elements.profile.addEventListener(
-      "change",
-      () => void this.#profiles.selectProfile(elements.profile.value),
-      { signal: this.#lifecycle.signal },
-    );
     elements.authorize.addEventListener(
       "click",
       () => void this.#profiles.changeAuthority("grant"),
@@ -337,34 +340,14 @@ class AgenticWorkspaceController implements FrontendViewController {
       () => openAuthorityManagement(elements),
       { signal: this.#lifecycle.signal },
     );
-    elements.closeAuthorityDialog.addEventListener(
-      "click",
-      () => closeAuthorityManagement(elements),
-      { signal: this.#lifecycle.signal },
-    );
-    elements.authorityDialog.addEventListener(
-      "click",
-      (event) => {
-        if (event.target === elements.authorityDialog) {
-          closeAuthorityManagement(elements);
-        }
-      },
-      { signal: this.#lifecycle.signal },
-    );
     elements.goal.addEventListener("input", () => this.updateCommandAvailability(), {
       signal: this.#lifecycle.signal,
     });
     elements.goal.addEventListener(
       "keydown",
       (event) => {
-        const plainEnter =
-          event.key === "Enter" &&
-          !event.shiftKey &&
-          !event.ctrlKey &&
-          !event.altKey &&
-          !event.metaKey &&
-          !event.isComposing &&
-          event.keyCode !== 229;
+        const coarse = window.matchMedia?.("(pointer: coarse)").matches ?? false;
+        const plainEnter = !event.ctrlKey && !event.metaKey && isSendShortcut(event, coarse);
         if (!plainEnter) return;
         event.preventDefault();
         if (!elements.run.disabled) {
@@ -459,6 +442,7 @@ class AgenticWorkspaceController implements FrontendViewController {
     const wasActive = this.#active;
     this.#active = true;
     this.#elements?.root.removeAttribute("aria-hidden");
+    this.#resizeComposer?.();
     this.#functionToolRun?.setActive(true);
     this.#functionToolReceipts?.setActive(true);
     this.#projection?.setActive(true);
@@ -475,6 +459,7 @@ class AgenticWorkspaceController implements FrontendViewController {
   }
   deactivate(): void {
     this.#active = false;
+    this.#elements?.profile.close();
     this.#functionToolRun?.setActive(false);
     this.#functionToolReceipts?.setActive(false);
     this.#projection?.setActive(false);
@@ -488,7 +473,7 @@ class AgenticWorkspaceController implements FrontendViewController {
     this.unmount();
   }
   private unmount(): void {
-    this.#runDefaultsSubscription?.dispose();
+    this.#runControlsSubscription?.dispose();
     this.#profiles.dispose();
     this.#functionToolRun?.dispose();
     this.#functionToolReceipts?.dispose();
@@ -504,8 +489,8 @@ class AgenticWorkspaceController implements FrontendViewController {
     this.#session.dispose();
     this.#requests.abortAll();
     this.#lifecycle.abort();
-    this.#tooltipBinding?.dispose();
-    this.#tooltipBinding = undefined;
+    this.#resizeComposer = undefined;
+    this.#tooltipBindings.splice(0).forEach(binding => binding.dispose());
     this.#neighborhood.dispose();
     this.#sessionSummarySubscription?.dispose();
     this.#coreConfigurationSubscription?.dispose();
@@ -513,6 +498,9 @@ class AgenticWorkspaceController implements FrontendViewController {
     this.#semanticNavigationSubscription = undefined;
     this.#spatialSurface.dispose();
     this.#artifacts.dispose();
+    this.#elements?.profile.dispose();
+    this.#elements?.authorityDialog.dispose();
+    this.#elements?.artifactDialog.dispose();
     this.#elements?.root.remove();
     this.#elements = undefined;
   }
@@ -571,7 +559,7 @@ class AgenticWorkspaceController implements FrontendViewController {
     if (functionProfile) elements.runDetails.hidden = !this.#profiles.toolProfiles?.requiresAttention;
     const sequentialReady = this.#profiles.selectedSequentialPreset() !== undefined || (functionProfile && this.#operations?.functionTools !== undefined);
     const locked =
-      this.#turns?.checkingDefaults ||
+      this.#turns?.checkingControls ||
       this.#turns?.running ||
       this.#profiles.loading ||
       this.#profiles.authorityChanging ||
@@ -579,7 +567,7 @@ class AgenticWorkspaceController implements FrontendViewController {
       this.#turns?.cancelling ||
       (this.#turns?.uncertain ?? false);
     const sessionActive = this.#session.selected?.summary.activeTurnId != null;
-    elements.profile.disabled = locked || !authorityAvailable;
+    elements.profile.setDisabled(locked || !authorityAvailable);
     elements.authorize.disabled =
       locked || !authorityAvailable || !presetSelected || !modelSelected || authorityActive;
     elements.revoke.disabled = locked || !authorityAvailable || !authorityActive;
@@ -601,15 +589,15 @@ class AgenticWorkspaceController implements FrontendViewController {
       remove.disabled = locked;
     }
     elements.cancelTurn.disabled =
-      !this.#turns?.checkingDefaults && !this.#turns?.checkingTools && (this.#turns?.cancelling ||
+      !this.#turns?.checkingControls && !this.#turns?.checkingTools && (this.#turns?.cancelling ||
         this.#session.selected?.summary.activeTurnState === null ||
         this.#session.selected?.summary.activeTurnState === "cancellation_requested");
     if (this.#turns?.checkingTools) {
       elements.cancelTurn.hidden = false;
       elements.cancelTurn.textContent = "Cancel tool check";
-    } else if (this.#turns?.checkingDefaults) {
+    } else if (this.#turns?.checkingControls) {
       elements.cancelTurn.hidden = false;
-      elements.cancelTurn.textContent = "Cancel settings check";
+      elements.cancelTurn.textContent = "Cancel controls check";
     }
     elements.run.disabled =
       locked ||

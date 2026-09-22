@@ -17,6 +17,7 @@ from branespace.kernel.domain.agents.sessions.session_turns import (
     AgentSessionTurnValidationError,
     turn_event_payload,
 )
+from branespace.kernel.domain.governance.computer_delegation_policy import MAX_EXACT_INTEGER
 from branespace.kernel.domain.substrate.events import Event, validate_payload
 
 _LIMIT_FIELDS = {"computer_allowance", "delegation_lifetime_seconds"}
@@ -28,16 +29,13 @@ _PROFILES = {
 
 @dataclass(frozen=True, slots=True)
 class SequentialConversationRunLimits:
-    computer_allowance: int = 16
-    delegation_lifetime_seconds: int = 1800
+    computer_allowance: int
+    delegation_lifetime_seconds: int
     response_operators: tuple[str, ...] | None = None
 
     def __post_init__(self):
-        for value, maximum in (
-            (self.computer_allowance, 16),
-            (self.delegation_lifetime_seconds, 3600),
-        ):
-            if type(value) is not int or not 1 <= value <= maximum:
+        for value in (self.computer_allowance, self.delegation_lifetime_seconds):
+            if type(value) is not int or not 1 <= value <= MAX_EXACT_INTEGER:
                 raise AgentSessionTurnValidationError("Conversation Run limits are invalid.")
         if self.response_operators is not None:
             try:
@@ -151,7 +149,9 @@ def run_limits_from_accepted_event(
         raise AgentSessionTurnValidationError("Accepted conversation event version is invalid.")
     fields = set(expected) | {"schema_version"}
     if version == 1 and set(payload) == fields:
-        return SequentialConversationRunLimits()
+        # Historical v1 events omitted the envelope. Only their decoder retains
+        # this fixed interpretation; new requests capture explicit current policy.
+        return SequentialConversationRunLimits(16, 1800)
     if version not in (2, 3) or set(payload) != fields | {"run_limits"} | (
         {"response_operators"} if version == 3 else set()
     ):

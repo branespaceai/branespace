@@ -6,6 +6,11 @@ Date: 2026-07-02
 
 Accepted
 
+Amended by ADR-168 on 2026-09-21 to admit an optional, revocable numeric
+native-statistics reporting callback on an admitted model invocation context. The
+host fixes attribution; the callback grants no connection, effect, ledger-write
+or new invocation authority.
+
 Amended by ADR-121 on 2026-07-17 to admit a distinct typed,
 provider-owned, content-free model target/options query over validated
 non-secret settings for one exact provider-owned connection, without widening

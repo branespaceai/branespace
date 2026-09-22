@@ -49,6 +49,7 @@ from branespace.kernel.domain.extensions.plugin_settings import (
     validate_plugin_settings_plugin_version,
     validate_plugin_settings_revision,
 )
+from branespace.kernel.domain.governance.computer_delegation_policy import MAX_EXACT_INTEGER
 from branespace.kernel.domain.memory.memory_operations import (
     MEMORY_RECALL_MAX_ITEM_COUNT,
     MEMORY_RECALL_MAX_ITEM_TEXT_CHARACTERS,
@@ -60,7 +61,7 @@ AGENT_RUN_SEQUENTIAL_MAX_PLUGIN_SETTINGS_BYTES = 1_048_576
 AGENT_RUN_SEQUENTIAL_MAX_MEMORY_SIZE_SHADOW_BYTES = 2_097_152
 AGENT_RUN_SEQUENTIAL_MAX_MODEL_CALLBACK_RESULT_BYTES = 2_097_152
 AGENT_RUN_SEQUENTIAL_MAX_PREDICATES = 16
-AGENT_RUN_SEQUENTIAL_MAX_COMPUTER_ALLOWANCE = 16
+AGENT_RUN_SEQUENTIAL_MAX_COMPUTER_ALLOWANCE = MAX_EXACT_INTEGER
 
 _WORKER_SETTINGS_FIELDS = frozenset(
     {

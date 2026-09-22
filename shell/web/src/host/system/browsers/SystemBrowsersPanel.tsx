@@ -1,344 +1,243 @@
-import {
-  For,
-  Show,
-  createEffect,
-  createSignal,
-  onCleanup,
-} from "solid-js";
-
+import { Button, Checkbox, DialogWindow, Icon } from "@brane-uikit";
+import { For, Show, createEffect, createMemo, createSignal, onCleanup, untrack } from "solid-js";
 import {
   BrowserBindingClientError,
   type BrowserBindingInventoryItem,
   type BrowserBindingOperations,
   type BrowserPairingTarget,
 } from "../../../bridge/authority/browserBindingClient";
-import { UiLoadingIndicator } from "../../ui/UiPrimitives";
-
-const PAIRING_TARGETS: readonly {
-  readonly id: BrowserPairingTarget;
-  readonly label: string;
-}[] = [
-  { id: "default", label: "Another browser profile" },
-  { id: "safari", label: "Safari" },
-  { id: "chrome", label: "Chrome" },
-  { id: "firefox", label: "Firefox" },
-  { id: "edge", label: "Edge" },
-];
+import { UiAlert, UiAsyncButton } from "../../ui/UiPrimitives";
+import {
+  BrowserBindingFacts, BrowserBindingStatus, BrowserIconAction, PairingTargetSelect,
+  PAIRING_TARGETS, formatTimestamp, shortIdentity,
+} from "./BrowserBindingPresentation";
 
 interface SystemBrowsersPanelProps {
   operations: Partial<BrowserBindingOperations> | undefined;
 }
 
 export function SystemBrowsersPanel(props: SystemBrowsersPanelProps) {
-  const [bindings, setBindings] =
-    createSignal<readonly BrowserBindingInventoryItem[]>();
+  const [bindings, setBindings] = createSignal<readonly BrowserBindingInventoryItem[]>();
+  const [currentBindingId, setCurrentBindingId] = createSignal<string>();
   const [loading, setLoading] = createSignal(false);
   const [busy, setBusy] = createSignal(false);
-  const [target, setTarget] = createSignal<BrowserPairingTarget>("default");
-  const [confirmBindingId, setConfirmBindingId] = createSignal<string>();
   const [error, setError] = createSignal<string>();
+  const [actionError, setActionError] = createSignal<string>();
   const [status, setStatus] = createSignal<string>();
-  const [currentBindingId, setCurrentBindingId] = createSignal<string>();
-  let sequence = 0;
+  const [showRevoked, setShowRevoked] = createSignal(false);
+  const [pairing, setPairing] = createSignal(false);
+  const [target, setTarget] = createSignal<BrowserPairingTarget>("default");
+  const [detailsId, setDetailsId] = createSignal<string>();
+  const [confirmBinding, setConfirmBinding] = createSignal<BrowserBindingInventoryItem>();
+  let generation = 0;
+  let readSequence = 0;
+  const details = createMemo(() => bindings()?.find(item => item.bindingId === detailsId()));
+  const visible = createMemo(() => bindings()?.filter(item => showRevoked() || item.lifecycleState === "active") ?? []);
+  const canManage = () => currentBindingId() !== undefined && bindings() !== undefined;
+  const locked = () => !canManage() || loading() || busy();
 
   createEffect(() => {
     const operations = usableOperations(props.operations);
-    if (operations === undefined) {
-      sequence += 1;
-      setCurrentBindingId(undefined);
-      setBindings(undefined);
-      setLoading(false);
-      setBusy(false);
-      setConfirmBindingId(undefined);
-      return;
-    }
+    generation += 1;
+    readSequence += 1;
     setCurrentBindingId(undefined);
-    void refresh(operations);
+    setBindings(undefined);
+    setLoading(false);
+    setBusy(false);
+    setPairing(false);
+    setDetailsId(undefined);
+    setConfirmBinding(undefined);
+    setError(undefined);
+    setActionError(undefined);
+    setStatus(undefined);
+    if (operations) untrack(() => void refresh(operations));
   });
+  onCleanup(() => { generation += 1; readSequence += 1; });
 
-  onCleanup(() => {
-    sequence += 1;
-  });
-
-  async function refresh(
-    operations = usableOperations(props.operations),
-  ) {
-    if (operations === undefined) return;
-    const requestSequence = sequence + 1;
-    sequence = requestSequence;
+  async function refresh(operations = usableOperations(props.operations)) {
+    if (!operations) return;
+    const requestSequence = ++readSequence;
     setLoading(true);
     setError(undefined);
     try {
       const bindingId = await operations.currentBrowserBindingId();
+      if (requestSequence !== readSequence) return;
       if (bindingId === undefined) {
-        if (requestSequence === sequence) {
-          setCurrentBindingId(undefined);
-          setBindings(undefined);
-        }
+        setCurrentBindingId(undefined);
+        setBindings(undefined);
         return;
       }
       const next = await operations.listBrowserBindings();
-      if (requestSequence === sequence) {
+      if (requestSequence === readSequence) {
         setCurrentBindingId(bindingId);
         setBindings(next);
       }
     } catch (caught) {
-      if (requestSequence === sequence) {
+      if (requestSequence === readSequence) {
         setBindings(undefined);
         setError(bindingErrorMessage(caught));
       }
     } finally {
-      if (requestSequence === sequence) setLoading(false);
+      if (requestSequence === readSequence) setLoading(false);
     }
   }
 
   async function copyPairingLink() {
     const operations = usableOperations(props.operations);
+    if (!operations || locked()) return;
     const clipboard = navigator.clipboard;
-    if (
-      operations === undefined || busy()
-      || currentBindingId() === undefined
-    ) {
+    if (!clipboard || typeof clipboard.writeText !== "function") {
+      setActionError("Clipboard access is unavailable. Allow clipboard access in this browser, or use the branespace shell pair command in your terminal.");
       return;
     }
-    if (clipboard === undefined || typeof clipboard.writeText !== "function") {
-      setError(
-        "Secure clipboard access is unavailable. Use the native branespace shell pair command instead.",
-      );
-      return;
-    }
-    setBusy(true);
-    setError(undefined);
-    setStatus(undefined);
+    const owner = generation;
     const selectedTarget = target();
+    let linkCreated = false;
+    setBusy(true);
+    setActionError(undefined);
+    setStatus(undefined);
     try {
       const result = await operations.pairBrowserProfile(selectedTarget);
+      // Never copy a late credential after this panel has lost its authority or owner.
+      if (owner !== generation) return;
+      linkCreated = true;
       await clipboard.writeText(result.trustedLaunchUrl);
-      setStatus(
-        `A one-time pairing link was copied for ${pairingTargetLabel(selectedTarget)}. Paste it directly into that browser profile before it expires.`,
-      );
+      if (owner !== generation) return;
+      const label = PAIRING_TARGETS.find(item => item.value === selectedTarget)!.label;
+      setStatus(`A one-time pairing link was copied for ${label}. Paste it into that browser profile before ${formatTimestamp(result.expiresAt)}. Refresh this list after pairing.`);
+      setPairing(false);
     } catch (caught) {
-      setError(bindingErrorMessage(caught));
+      if (owner === generation) setActionError(linkCreated
+        ? "The pairing link was created, but could not be copied. Check your browser's clipboard permissions before requesting a new link."
+        : bindingErrorMessage(caught));
     } finally {
-      setBusy(false);
+      if (owner === generation) setBusy(false);
     }
   }
 
-  async function revoke(bindingId: string) {
+  async function revoke() {
     const operations = usableOperations(props.operations);
-    if (
-      operations === undefined || busy()
-      || currentBindingId() === undefined
-    ) {
-      return;
-    }
-    if (confirmBindingId() !== bindingId) {
-      setConfirmBindingId(bindingId);
-      setError(undefined);
-      setStatus(undefined);
-      return;
-    }
+    const binding = confirmBinding();
+    if (!operations || !binding || locked()) return;
+    const owner = generation;
+    const sourceBindingId = currentBindingId();
     setBusy(true);
-    setConfirmBindingId(undefined);
-    setError(undefined);
+    setActionError(undefined);
     setStatus(undefined);
     try {
-      const sourceBindingId = currentBindingId();
-      const result = await operations.revokeBrowserBinding(
-        bindingId,
-        "user_requested",
-      );
-      setStatus(`Browser binding ${shortIdentity(result.bindingId)} was revoked.`);
-      if (bindingId !== sourceBindingId) {
-        await refresh(operations);
-      }
+      const result = await operations.revokeBrowserBinding(binding.bindingId, "user_requested");
+      if (owner !== generation) return;
+      setConfirmBinding(undefined);
+      setStatus(`Access for browser profile ${shortIdentity(result.bindingId)} was revoked.`);
+      if (binding.bindingId === sourceBindingId) {
+        setCurrentBindingId(undefined);
+        setBindings(undefined);
+        setDetailsId(undefined);
+      } else await refresh(operations);
     } catch (caught) {
-      setError(bindingErrorMessage(caught));
+      if (owner === generation) setActionError(bindingErrorMessage(caught));
     } finally {
-      setBusy(false);
+      if (owner === generation) setBusy(false);
     }
   }
 
-  return (
-    <div class="browser-bindings-manager">
-      <div class="system-section-heading">
-        <div>
-          <h3>Paired browsers</h3>
-          <p>
-            Each browser profile owns an independent, non-exportable local key.
-            All paired profiles access the same Core-owned Branespace data.
-          </p>
-        </div>
-        <button
-          class="system-action system-action--quiet"
-          type="button"
-          disabled={loading() || busy()}
-          onClick={() => void refresh()}
-        >
-          Refresh
-        </button>
+  return <div class="browser-bindings-manager">
+    <div class="system-agenda__toolbar">
+      <div class="system-agenda__toolbar-primary">
+        <Button variant="primary" type="button" disabled={locked()} onClick={() => {
+          setTarget("default"); setActionError(undefined); setPairing(true);
+        }}><Icon name="plus" />Pair browser</Button>
       </div>
-
-      <Show
-        when={currentBindingId() !== undefined}
-        fallback={
-          <Show
-            when={!loading()}
-            fallback={
-              <UiLoadingIndicator
-                class="system-empty"
-                label="Checking this browser binding with Core…"
-                variant="linear"
-              />
-            }
-          >
-            <p class="system-note system-note--attention">
-              This page has no active browser binding. Pair it through an explicit
-              trusted launch before managing browsers.
-            </p>
-          </Show>
-        }
-      >
-        <div class="browser-bindings-manager__pairing">
-          <label>
-            Pairing target
-            <select
-              class="system-agenda__select"
-              aria-label="Pairing target"
-              value={target()}
-              disabled={busy()}
-              onChange={(event) =>
-                setTarget(event.currentTarget.value as BrowserPairingTarget)
-              }
-            >
-              <For each={PAIRING_TARGETS}>
-                {(item) => <option value={item.id}>{item.label}</option>}
-              </For>
-            </select>
-          </label>
-          <button
-            class="system-action"
-            type="button"
-            disabled={busy()}
-            onClick={() => void copyPairingLink()}
-          >
-            {busy() ? "Working…" : "Copy one-time pairing link"}
-          </button>
-          <p>
-            The copied link is a short-lived credential. Paste it only into the
-            selected local browser profile. This settings page never displays or
-            retains it after copying.
-          </p>
-        </div>
-
-        <Show when={loading()}>
-          <UiLoadingIndicator
-            class="system-empty"
-            label="Loading paired browsers from Core…"
-            variant="linear"
-          />
-        </Show>
-        <Show when={error()}>
-          {(message) => (
-            <p class="system-error" role="alert">
-              {message()}
-            </p>
-          )}
-        </Show>
-        <Show when={status()}>
-          {(message) => (
-            <p class="system-success" role="status">
-              {message()}
-            </p>
-          )}
-        </Show>
-
-        <Show when={!loading() && bindings() !== undefined}>
-          <Show
-            when={(bindings()?.length ?? 0) > 0}
-            fallback={<p class="system-empty">No browser bindings are registered.</p>}
-          >
-            <div class="system-inventory__scroll" tabIndex={0}>
-              <table class="system-inventory__table browser-binding-inventory__table">
-                <thead>
-                  <tr>
-                    <th scope="col">Binding</th>
-                    <th scope="col">State</th>
-                    <th scope="col">Registered</th>
-                    <th scope="col">Last used</th>
-                    <th class="browser-binding-inventory__actions-heading" scope="col">
-                      Actions
-                    </th>
-                  </tr>
-                </thead>
-                <tbody>
-                  <For each={bindings()}>
-                    {(binding) => (
-                      <tr>
-                        <td>
-                          <span class="browser-binding-inventory__identity">
-                            {binding.bindingId}
-                          </span>
-                          <Show when={binding.bindingId === currentBindingId()}>
-                            <span class="browser-binding-inventory__current">
-                              Current profile
-                            </span>
-                          </Show>
-                        </td>
-                        <td>
-                          <span
-                            class="browser-binding-inventory__state"
-                            data-status={binding.lifecycleState}
-                          >
-                            {binding.lifecycleState}
-                          </span>
-                        </td>
-                        <td>{formatTimestamp(binding.registeredAt)}</td>
-                        <td>{formatTimestamp(binding.lastUsedAt)}</td>
-                        <td>
-                          <div class="browser-binding-inventory__row-actions">
-                            <Show when={binding.lifecycleState === "active"}>
-                              <button
-                                class="system-action system-action--quiet system-action--danger"
-                                type="button"
-                                disabled={busy()}
-                                onClick={() => void revoke(binding.bindingId)}
-                              >
-                                {confirmBindingId() === binding.bindingId
-                                  ? "Confirm revoke"
-                                  : "Revoke"}
-                              </button>
-                            </Show>
-                          </div>
-                        </td>
-                      </tr>
-                    )}
-                  </For>
-                </tbody>
-              </table>
-            </div>
-          </Show>
-        </Show>
-      </Show>
+      <div class="system-agenda__toolbar-actions">
+        <Checkbox class="br-checkbox" checked={showRevoked()} onChange={setShowRevoked} disabled={!canManage()}>
+          <Checkbox.Input />
+          <Checkbox.Control class="br-checkbox__control"><Checkbox.Indicator><Icon name="check" /></Checkbox.Indicator></Checkbox.Control>
+          <Checkbox.Label>Show revoked</Checkbox.Label>
+        </Checkbox>
+        <BrowserIconAction label="About paired browsers" icon="info"
+          tooltip="Each paired browser profile can open this Branespace workspace using its own local key. Pairing survives restarts. Revoking a profile removes its access without deleting your saved work." />
+        <BrowserIconAction label="Refresh paired browsers" icon="reset" tooltip="Reload paired browsers and their access status"
+          busy={loading()} disabled={loading() || busy() || !usableOperations(props.operations)} onClick={() => void refresh()} />
+      </div>
     </div>
-  );
-}
 
-function pairingTargetLabel(target: BrowserPairingTarget): string {
-  return (
-    PAIRING_TARGETS.find((item) => item.id === target)?.label ??
-    "the selected browser"
-  );
-}
+    <Show when={error()}>{message => <UiAlert severity="error" title="Could not load paired browsers">{message()} Refresh the list to check its current state.</UiAlert>}</Show>
+    <Show when={status()}>{message => <UiAlert severity="success" role="status" onDismiss={() => setStatus(undefined)}>{message()}</UiAlert>}</Show>
+    <Show when={!loading() && !error() && !canManage()}>
+      <UiAlert severity="warning" title="Browser access unavailable">
+        This page has no active browser binding. Reconnect from the shell, or open a pairing link from an already paired browser. You can also use the branespace shell pair command in your terminal.
+      </UiAlert>
+    </Show>
 
-function shortIdentity(value: string): string {
-  return `${value.slice(0, 8)}…${value.slice(-4)}`;
-}
+    <Show when={bindings() !== undefined}>
+      <Show when={visible().length > 0} fallback={<p class="system-empty">
+        {showRevoked() ? "No paired browsers." : "No active paired browsers. Enable Show revoked to see previous pairings."}
+      </p>}>
+        <div class="system-inventory__scroll" tabIndex={0}>
+          <table class="system-inventory__table browser-binding-inventory__table" aria-label="Paired browsers" aria-busy={loading()}>
+            <thead><tr>
+              <th scope="col">Browser profile</th><th scope="col">Status</th>
+              <th scope="col">Paired</th><th scope="col">Last used</th>
+              <th scope="col" class="browser-binding-inventory__actions-heading">Actions</th>
+            </tr></thead>
+            <tbody><For each={visible()}>{binding => <tr data-current={binding.bindingId === currentBindingId() ? "" : undefined}>
+              <td>
+                <span class="browser-binding-inventory__name">{binding.bindingId === currentBindingId() ? "This browser" : "Browser profile"}</span>
+                <span class="browser-binding-inventory__identity">{shortIdentity(binding.bindingId)}</span>
+              </td>
+              <td><BrowserBindingStatus state={binding.lifecycleState} /></td>
+              <td>{formatTimestamp(binding.registeredAt)}</td><td>{formatTimestamp(binding.lastUsedAt)}</td>
+              <td><div class="browser-binding-inventory__row-actions">
+                <BrowserIconAction label="Browser details" icon="info" onClick={() => setDetailsId(binding.bindingId)} />
+                <Show when={binding.lifecycleState === "active"}>
+                  <BrowserIconAction label="Revoke browser access" icon="lock" danger disabled={locked()} onClick={() => {
+                    setActionError(undefined); setConfirmBinding(binding);
+                  }} />
+                </Show>
+              </div></td>
+            </tr>}</For></tbody>
+          </table>
+        </div>
+      </Show>
+      <p class="browser-bindings-manager__count">Paired browsers: <strong>{visible().length}</strong></p>
+    </Show>
 
-function formatTimestamp(value: string | undefined): string {
-  if (value === undefined) return "Never";
-  const parsed = new Date(value);
-  return Number.isNaN(parsed.getTime()) ? "Unavailable" : parsed.toLocaleString();
+    <Show when={pairing()}>
+      <DialogWindow title="Pair browser" size="small" closeLabel="Close browser pairing" dismissOnOutside={false}
+        closeDisabled={busy()} onClose={() => setPairing(false)} bodyClass="browser-binding-dialog__body"
+        footer={<div class="browser-binding-dialog__actions">
+          <Button variant="secondary" disabled={busy()} onClick={() => setPairing(false)}>Cancel</Button>
+          <UiAsyncButton variant="primary" disabled={locked()} onClick={copyPairingLink}>Copy one-time pairing link</UiAsyncButton>
+        </div>}>
+        <PairingTargetSelect value={target()} onChange={setTarget} disabled={busy()} />
+        <p class="browser-binding-dialog__hint">Copy the link, then paste it into the selected browser profile on this computer.</p>
+        <UiAlert severity="info" title="Keep the pairing link private">
+          This one-time link grants access to your Branespace workspace. It expires shortly; use it only in the browser profile you want to pair.
+        </UiAlert>
+        <Show when={actionError()}>{message => <UiAlert severity="error" title="Could not copy pairing link">{message()}</UiAlert>}</Show>
+      </DialogWindow>
+    </Show>
+
+    <Show when={details()}>{binding => <DialogWindow title="Browser details" size="medium" closeLabel="Close browser details" onClose={() => setDetailsId(undefined)}>
+      <BrowserBindingFacts binding={binding()} current={binding().bindingId === currentBindingId()} />
+    </DialogWindow>}</Show>
+
+    <Show when={confirmBinding()}>{binding => <DialogWindow title="Revoke browser access?" role="alertdialog" size="small"
+      closeLabel="Cancel browser revocation" dismissOnOutside={false} closeDisabled={busy()}
+      onClose={() => setConfirmBinding(undefined)} bodyClass="browser-binding-dialog__body"
+      footer={<div class="browser-binding-dialog__actions">
+        <Button variant="secondary" disabled={busy()} onClick={() => setConfirmBinding(undefined)}>Cancel</Button>
+        <UiAsyncButton variant="quiet" class="browser-binding-action--danger" disabled={locked()} onClick={revoke}>Revoke access</UiAsyncButton>
+      </div>}>
+      <p>Browser profile <span class="browser-binding-details__identifier">{shortIdentity(binding().bindingId)}</span> will need to be paired again to regain access. Your saved conversations and settings will remain.</p>
+      <Show when={binding().bindingId === currentBindingId()}>
+        <UiAlert severity="warning" title="This is your current browser">
+          You will be disconnected in this browser. To reconnect, use a new pairing link from another paired browser or the branespace shell pair command in your terminal.
+        </UiAlert>
+      </Show>
+      <Show when={actionError()}>{message => <UiAlert severity="error" title="Could not confirm revocation">{message()} Close this dialog and refresh the list to check whether access was revoked.</UiAlert>}</Show>
+    </DialogWindow>}</Show>
+  </div>;
 }
 
 function bindingErrorMessage(error: unknown): string {
@@ -346,30 +245,24 @@ function bindingErrorMessage(error: unknown): string {
     switch (error.code) {
       case "binding_revoked":
       case "not_found":
-        return "This browser binding is no longer active. Pair the profile again.";
+        return "This browser pairing is no longer active. Pair the profile again.";
+      case "authority_required":
+        return "Reconnect this browser to Branespace before managing paired browsers.";
       case "transport_failure":
       case "coordinator_unavailable":
-        return "Browser-binding authority is temporarily unavailable.";
+        return "Branespace could not confirm the request. Check that it is running on this computer.";
       case "quota_exceeded":
-        return "The browser-binding safety limit was reached. Wait before trying again.";
+        return "Branespace is temporarily limiting browser-pairing requests. Wait before trying again.";
       default:
-        return "Core rejected the browser-binding operation.";
+        return "Branespace rejected the request. Refresh the list and check this browser's connection.";
     }
   }
-  return "The browser-binding operation could not be completed.";
+  return "The browser request could not be confirmed. Check your connection to Branespace.";
 }
 
-function usableOperations(
-  operations: Partial<BrowserBindingOperations> | undefined,
-): BrowserBindingOperations | undefined {
-  if (
-    operations === undefined ||
-    typeof operations.currentBrowserBindingId !== "function" ||
-    typeof operations.pairBrowserProfile !== "function" ||
-    typeof operations.listBrowserBindings !== "function" ||
-    typeof operations.revokeBrowserBinding !== "function"
-  ) {
-    return undefined;
-  }
+function usableOperations(operations: Partial<BrowserBindingOperations> | undefined): BrowserBindingOperations | undefined {
+  if (!operations || typeof operations.currentBrowserBindingId !== "function"
+    || typeof operations.pairBrowserProfile !== "function" || typeof operations.listBrowserBindings !== "function"
+    || typeof operations.revokeBrowserBinding !== "function") return undefined;
   return operations as BrowserBindingOperations;
 }

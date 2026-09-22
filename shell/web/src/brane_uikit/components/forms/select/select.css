@@ -1,0 +1,7 @@
+/* UIKit-owned. */
+@layer br.controls {
+  .br-select { display: flex; align-items: center; justify-content: space-between; padding: .45rem .7rem; gap: .5rem; text-align: start; }
+  /* Native selects retain browser/mobile selection behavior for DOM-owned hosts. */
+  .br-native-select { font: inherit; cursor: pointer; }
+  .br-native-select option { background: var(--br-popup); color: var(--br-text); }
+}

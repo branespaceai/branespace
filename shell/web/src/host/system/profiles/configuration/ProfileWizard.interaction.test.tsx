@@ -1,3 +1,4 @@
+import { profileButton } from "./profileTestControls";
 import { createSignal } from "solid-js";
 import { render } from "solid-js/web";
 import { afterEach, expect, test, vi } from "vitest";
@@ -68,26 +69,23 @@ function fixture(editing = false) {
     ),
     host,
   );
-  const button = (label: string) =>
-    [...host.querySelectorAll<HTMLButtonElement>("button")].find(
-      (item) => (item.getAttribute("aria-label") ?? item.textContent) === label,
-    )!;
-  const input = host.querySelector<HTMLInputElement>(
+  const button = (label: string) => profileButton(document.body, label);
+  const input = document.body.querySelector<HTMLInputElement>(
     'input[aria-label="Profile name"]',
   )!;
-  return { host, button, input, save, cancel, step, setBusy };
+  return { host: document.body, button, input, save, cancel, step, setBusy };
 }
 
 test("Next validates this step, Previous preserves the draft, and only Finish saves", async () => {
-  const { host, button, input, save, step } = fixture();
+  const { host: _host, button, input, save, step } = fixture();
   button("Next").click();
   expect(step()).toBe("name");
-  expect(host.querySelector('[role="alert"]')?.textContent).toBe(
+  expect(document.body.querySelector('[role="alert"]')?.textContent).toBe(
     "Enter a name.",
   );
   input.value = "Research";
   input.dispatchEvent(new Event("input", { bubbles: true }));
-  host
+  document.body
     .querySelector("form")!
     .dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
   expect(step()).toBe("model");
@@ -100,21 +98,24 @@ test("Next validates this step, Previous preserves the draft, and only Finish sa
   await Promise.resolve();
   expect(document.activeElement?.textContent).toBe("Review");
   expect(
-    host.querySelector('[aria-current="step"]')?.getAttribute("aria-label"),
-  ).toBe("Review");
+    document.body.querySelector('.profile-wizard__progress')?.textContent,
+  ).toContain("Review");
   expect(save).not.toHaveBeenCalled();
   button("Finish").click();
   expect(save).toHaveBeenCalledExactlyOnceWith("Research");
 });
 
 test("review explains missing choices and cannot save an incomplete draft", () => {
-  const { host, button, save } = fixture();
-  button("Review").click();
+  const { host: _host, button, save } = fixture();
+  const review = button("Review");
+  expect(review.closest('[role="dialog"]')).toBe(button("Go to profile step").closest('[role="dialog"]'));
+  expect(review.closest('[aria-hidden="true"]')).toBeNull();
+  review.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
   expect(button("Finish").disabled).toBe(true);
-  expect(host.querySelector('[role="status"]')?.textContent).toBe(
+  expect(document.body.querySelector('[role="status"]')?.textContent).toBe(
     "Enter a name.",
   );
-  host
+  document.body
     .querySelector("form")!
     .dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
   expect(save).not.toHaveBeenCalled();
@@ -122,39 +123,29 @@ test("review explains missing choices and cannot save an incomplete draft", () =
 
 test("editing can jump between steps; cancellation saves nothing", () => {
   const { button, input, save, cancel } = fixture(true);
-  button("Review").click();
-  button("Name").click();
+  button("Review").dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+  button("Name").dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
   expect(input.value).toBe("Existing profile");
   button("Cancel").click();
+  expect(cancel).not.toHaveBeenCalled();
+  button("Close setup").click();
   expect(cancel).toHaveBeenCalledOnce();
   expect(save).not.toHaveBeenCalled();
 });
 
-test("a save locks navigation and cancellation, while keyboard focus stays in the dialog", () => {
-  const { host, button, cancel, setBusy } = fixture(true);
-  button("Review").click();
+test("a save locks navigation and cancellation, while keyboard focus stays in the dialog", async () => {
+  const { host: _host, button, cancel, setBusy } = fixture(true);
+  button("Review").dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+  await vi.waitFor(() => expect(button("Go to profile step").getAttribute("aria-expanded")).toBe("false"));
   button("Finish").focus();
-  button("Finish").dispatchEvent(
-    new KeyboardEvent("keydown", {
-      key: "Tab",
-      bubbles: true,
-      cancelable: true,
-    }),
-  );
-  expect(document.activeElement).toBe(button("Close profile"));
-  button("Close profile").dispatchEvent(
-    new KeyboardEvent("keydown", {
-      key: "Tab",
-      shiftKey: true,
-      bubbles: true,
-      cancelable: true,
-    }),
-  );
-  expect(document.activeElement).toBe(button("Finish"));
+  const outside = document.createElement("button");
+  document.body.append(outside);
+  outside.focus();
+  expect(document.querySelector('[role="dialog"]')?.contains(document.activeElement)).toBe(true);
   setBusy(true);
   expect(button("Previous").disabled).toBe(true);
   expect(button("Cancel").disabled).toBe(true);
-  host
+  document.body
     .querySelector('[role="dialog"]')!
     .dispatchEvent(
       new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),

@@ -1,0 +1,50 @@
+/* UIKit-owned. */
+@layer br.tokens {
+  .br-uikit {
+    --br-font-ui: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    --br-font-mono: "SFMono-Regular", Consolas, "Liberation Mono", monospace;
+    --br-space-1: .25rem;
+    --br-space-2: .5rem;
+    --br-space-3: .75rem;
+    --br-space-4: 1rem;
+    --br-space-5: 1.25rem;
+    --br-space-6: 1.5rem;
+    --br-roundness: 1;
+    --br-radius-control: calc(var(--br-radius-base) * var(--br-roundness));
+    --br-radius-panel: calc(var(--br-radius-panel-base) * var(--br-roundness));
+    --br-control-height: 2.25rem;
+    /* Multi-selection tags share the active skin; skins may override these aliases. */
+    --br-tag-background: var(--br-highlight);
+    --br-tag-text: var(--br-text-secondary);
+    --br-tag-radius: calc(var(--br-radius-control) * .75);
+    --br-tag-height: calc(var(--br-control-height) - .625rem);
+    /* Neutral data-series colors; skins can override any chart token. */
+    --br-chart-1: var(--br-accent);
+    --br-chart-2: color-mix(in srgb, var(--br-text-secondary) 75%, var(--br-accent));
+    --br-chart-3: var(--br-text-muted);
+    --br-chart-4: color-mix(in srgb, var(--br-text-muted) 55%, var(--br-border-strong));
+    --br-chart-grid: color-mix(in srgb, var(--br-border) 75%, transparent);
+    --br-chart-guide: var(--br-text-muted);
+    --br-chart-pie-top: .78;
+    --br-chart-pie-bottom: .3;
+    --br-chart-area-top: .24;
+    --br-chart-area-bottom: .015;
+    /* Conversation and opt-in materials. Existing skins need no new literals. */
+    --br-chat-user: var(--br-raised);
+    --br-composer-surface: var(--br-inset);
+    --br-frost-opacity: 82%;
+    --br-frost-opacity-dense: 94%;
+    --br-frost-blur: var(--br-glass-blur);
+    --br-frost-edge: color-mix(in srgb, var(--br-border-strong) 76%, transparent);
+    --br-card-padding: 1.25rem;
+    --br-row-gap: .875rem;
+    --br-duration-fast: 130ms;
+    --br-duration-normal: 190ms;
+    --br-duration-slow: 260ms;
+    --br-ease: cubic-bezier(.2, .75, .25, 1);
+    --br-focus-width: 2px;
+    --br-overlay-z: 100;
+    --br-popup-z: 120;
+    --br-toast-z: 150;
+  }
+}

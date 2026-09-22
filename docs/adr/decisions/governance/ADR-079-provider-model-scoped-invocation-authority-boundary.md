@@ -6,6 +6,10 @@ Date: 2026-07-03
 
 Accepted
 
+Amended by ADR-168 on 2026-09-21 for optional Core-native statistics.
+Provider-reported counters are separate observations; existing model response
+contracts, terminal summaries and authority semantics remain unchanged.
+
 Amended by ADR-121 on 2026-09-15 for the independently bound
 `model.infer.structured.v1` Memory child. The existing exact
 `model.infer.authority_scope.v1` and grants are unchanged. Separate package and
@@ -481,4 +485,4 @@ model, one conservative egress classification, and one connection-type
 provenance scope. External model intent is durable before the side effect, but
 prompts and outputs remain outside the audit facts. Wildcard authority,
 budgets, default routing, retries, streaming, cancellation, recovery, and
-normalized usage require separate decisions.
+billing require separate decisions. Normalized local usage follows ADR-168.

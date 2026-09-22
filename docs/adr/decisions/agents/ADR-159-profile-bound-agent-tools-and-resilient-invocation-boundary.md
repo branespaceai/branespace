@@ -6,6 +6,23 @@ Date: 2026-09-06
 
 Accepted
 
+Amended in place on 2026-09-22 with owner approval: the model-round policy amendment
+replaces only function-tool profiles' fixed 33-round limit with a prepared/current
+`agent.run` policy. Coordinated ADR-123/147 amendments preserve plugin strategy,
+historical 33, published packages and accepted-turn schemas.
+
+Amended in place on 2026-09-22 with owner approval, coordinated with ADR-123/147:
+computer allowance and delegation lifetime use current capability-policy ceilings
+without fixed 16/3600 upper limits. Host-private envelopes retain positive exact
+representation and deadline validation. Published plugin packages, predicates,
+response construction and all consent/currentness rules remain unchanged.
+
+Amended in place on 2026-09-21 with owner approval, coordinated with ADR-123/147
+and ADR-149/153: the compiled Agentic Engine settings exception and app-wide
+request-default template are retired. Computer limits are capability-policy
+ceilings; explicit response-construction selection has separate generic custody.
+Engine defaults and their user configuration belong to plugin declarations.
+
 Amended by ADR-165 on 2026-09-09 for plugin-declared skills and optional Run-bound reading; it adds no effect authority or generic invoker, and existing public packages retain their bytes.
 
 Normative companion: docs/adr/companions/2026-09-06-profile-bound-agent-tools-v1-contract.md
@@ -25,7 +42,9 @@ Amended in place on 2026-09-20 on the owner's instruction: saved response-operat
 Amended 2026-09-09 on the owner's instruction: explicit MCP consent may persist for a conversation or selected Profile.
 Amended 2026-09-11 on the owner's instruction: one user-facing Agent profile supports optional tools and a shared Agent default; explicit editing may upgrade an existing current workspace preset in place.
 Amended 2026-09-13: later equivalent explicit discovery may refresh new preparation's readiness while preserving original saved lineage, mismatch quarantine and already-prepared tool deadlines. Further amended on the owner's instruction: trusted Shell preflight may refresh insufficient catalog readiness before a requested new Run or explicit permission review using only already granted catalog access.
-Further amended 2026-09-13 on the owner's instruction: host-owned saved request defaults are presented under System Modules, separately from exact Profile permission review; they confer no execution authority.
+The former 2026-09-13 saved-defaults amendment presented one request template
+under System Modules. Its ownership and compiled-manager rule are replaced by
+the 2026-09-21 amendment below; historical accepted values remain immutable.
 Further amended 2026-09-13 on the owner's instruction: stable context grants distinguish Profile disclosure permissions from ADR-163's transient mounted computer identities, preserving exact Run custody.
 Amended 2026-09-14 on the owner's instruction: original undelegated, unconstructed accepted Shell turns use ADR-147's no-additional-effect initiation; direct initial endpoints and independent effect consent remain unchanged.
 Amended 2026-09-15 on the owner's instruction: immutable prepared configuration is invalidated by committed selected-dependency changes. Edits outside the plugin lifecycle leave the loaded release in use; explicit replacement publishes a new generation. Fresh operational authority and per-Run custody remain separate.
@@ -71,11 +90,40 @@ contract costs new provider declarations and exact permission admission, avoidin
 a saved Profile with two model modes and implicit authority conversion. The exact
 companion fixes identities, bounds and replacement rules.
 
-### Saved request defaults and permission navigation
+### Capability policy, plugin settings and response-construction selection
 
-One local host-owned request template uses existing Setting events for allowance, lifetime and optional ordered response operators; it is neither Engine strategy configuration nor authority. The compiled manager admits only inspect and canonical-revision replacement. Absence uses fixed initial values; inconsistent custody fails closed. Unknown writes require inspection and are never retried automatically.
-Explicit Send captures current values before existing preparation and acceptance checks. Editing defaults does not alter an accepted turn, prepared Run, deadline, grant, or Profile. Changes invalidate pending review, including change-back. ADR-147 governs ordinary sequential capture and its separate signed construction review; defaults confer no operator-reveal consent.
-The composer links directly to exact Profile Details with captured limits. Opening performs no discovery or grant. Explicit refresh retains generic role checks and the separately admitted MCP preflight under existing access. Saving settings and discovering tools confer no access. The companion fixes closed values and CAS mechanics.
+The combined request-default template and compiled Engine manager are retired.
+ADR-123 owns computer policy; Capability contracts renders owner schemas. Plugin
+declarations own defaults/overrides, rendered generically in System Modules.
+Response construction instead has separate generic run controls and event-backed
+custody, preserving order, repetitions, null/empty selection and independent
+review/permission. Atomic conversion preserves valid values and historical facts.
+
+Send captures displayed values. Revision changes invalidate unsubmitted Shell
+review, not explicit caller requests, accepted turns or retained preparations.
+Current policy gates new admission; edits never rewrite grants or confer access.
+The companion fixes conversion, typed CAS, unknown writes and change-back rules.
+
+### Model-round safety policy and plugin stopping preferences
+
+For this ADR's function-tool execution profiles, `agent.run` owns the maximum
+host-mediated model rounds per Run, independent of Engine strategy. Initial and
+historical 33 remain; configuration admits any positive exactly representable
+integer without an arbitrary operational maximum. Other execution profiles and
+published 32 definition/proposal/invocation and 64 exchange capacities remain
+unchanged. Policy cannot widen a package or silently truncate a transcript.
+
+Preparation captures the displayed policy in the signed plan; admission persists
+that exact snapshot in canonical `Job.created` metadata atomically with Job/Run
+creation before effects. Historical absence means 33; new capture is mandatory.
+Every model admission checks the next ordinal against captured and current
+ceilings under the admission transaction fence. Raising cannot enlarge a sealed
+Run; tightening preserves settlement. Accepted-turn variants remain unchanged.
+
+Plugin declarations own stopping preferences; a read-only captured-budget
+projection permits engine planning but confers no authority. Core never interprets
+concrete Engine keys or decides continuation. The companion fixes custody/fences;
+reusing Setting/Job facts costs explicit prepared/current admission validation.
 
 ### A finite broker selected by a saved Profile
 

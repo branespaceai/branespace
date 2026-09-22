@@ -297,11 +297,9 @@ export class ArtifactCompositionController {
       revokeAttachmentPreviewUrl(previewUrl);
       this.#attachmentPreviewUrls.delete(artifactId);
     }
-    if (this.options.getSession() !== undefined) {
-      this.syncDefaultArtifactContext(this.options.getSession()!, false);
-    } else {
-      renderAttachments(elements, this.#attachments, this.#attachmentPreviewUrls);
-    }
+    renderAttachments(elements, this.#attachments, this.#attachmentPreviewUrls);
+    const session = this.options.getSession();
+    if (session !== undefined) this.syncDefaultArtifactContext(session, false);
     setAttachmentStatus(
       elements,
       "Removed before sending. The imported artifact remains in local Branespace storage.",

@@ -6,8 +6,8 @@ import {
 import type { FunctionToolProfileServices } from "../functionTools/functionToolProfilesController";
 import { FunctionToolCatalogPicker, type SelectedFunctionCatalog } from "../functionTools/FunctionToolCatalogPicker";
 import { FunctionToolSelectionFields, reconcileFunctionToolSelection, type SelectedFunctionTool } from "../functionTools/FunctionToolSelectionFields";
-import { ProfileFieldLabel } from "./ProfileWizard";
-import { UiAlert, UiLoadingIndicator } from "../../../ui/UiPrimitives";
+import { ProfileDisclosure, ProfileSelect } from "./ProfileControls";
+import { UiAlert } from "../../../ui/UiPrimitives";
 
 export interface AgentToolsDraft {
   readonly selection?: AgentToolSelection;
@@ -120,23 +120,18 @@ export function AgentToolsFields(props: {
 
   return <Show when={props.services?.profiles} fallback={<p class="system-muted">Tool management is unavailable in this connection. You can save this Agent profile and add tools later.</p>}>
     <Show when={error()}>{(message) => <UiAlert severity="warning">{message()}</UiAlert>}</Show>
-    <Show when={loading()}><UiLoadingIndicator label="Loading compatible tools…" variant="linear" /></Show>
     <FunctionToolCatalogPicker services={props.services} selected={catalogs()}
       disabled={props.disabled || loading()} onChange={setCatalogs} onBusyChange={setCatalogBusy} onReady={connectionReady} />
     <FunctionToolSelectionFields options={options()} catalogs={catalogs()} selected={selected()}
       fresh={fresh()} disabled={props.disabled || catalogBusy()} loading={loading()}
       canLoad={!!props.agentProviderId && !!props.modelProviderId && !!props.modelId}
       onLoad={() => void loadTools()} onChange={setSelected} />
-    <details class="function-tool-input-options"><summary>Conversation inputs</summary>
+    <ProfileDisclosure title="Conversation inputs" class="function-tool-input-options">
     <div class="profile-editor-fields">
-      <label><ProfileFieldLabel label="Conversation inputs for tools" help="Choose messages alone or optional file attachments. The engine and model must support the chosen inputs." />
-        <select aria-label="Conversation inputs for tools" value={profile()} disabled={props.disabled || loading() || catalogBusy()}
-          onChange={(event) => setProfile(event.currentTarget.value as FunctionToolExecutionProfile)}>
-          <option value={TEXT_FUNCTION_TOOLS}>Messages</option>
-          <option value={OPTIONAL_CONTEXT_FUNCTION_TOOLS}>Files optional</option>
-        </select>
-      </label>
+      <ProfileSelect label="Conversation inputs for tools" value={profile()} disabled={props.disabled || loading() || catalogBusy()}
+        options={[{ value: TEXT_FUNCTION_TOOLS, label: "Messages" }, { value: OPTIONAL_CONTEXT_FUNCTION_TOOLS, label: "Files optional" }]}
+        onChange={value => setProfile(value as FunctionToolExecutionProfile)} />
     </div>
-    </details>
+    </ProfileDisclosure>
   </Show>;
 }

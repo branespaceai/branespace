@@ -1,0 +1,16 @@
+@layer br.layout {
+  .run-controls { display: grid; gap: 16px; color: var(--br-text); font-size: .82rem; }
+  .run-controls__heading, .run-controls__actions, .run-controls__policy-link { display: flex; align-items: center; gap: 12px; justify-content: space-between; }
+  .run-controls h3, .run-controls p { margin: 0; }
+  .run-controls p, .run-controls .br-description { color: var(--br-text-muted); }
+  .run-controls form { display: grid; gap: 16px; }
+  .run-controls__fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+  .run-controls__actions { justify-content: flex-end; flex-wrap: wrap; }
+  .run-controls__policy-link { border-top: 1px solid var(--br-border); padding-top: 16px; }
+  .run-controls__policy-link > button { flex-shrink: 0; }
+  .run-controls textarea { resize: vertical; }
+  @media (max-width: 620px) {
+    .run-controls__fields { grid-template-columns: 1fr; }
+    .run-controls__heading, .run-controls__policy-link { align-items: flex-start; flex-direction: column; }
+  }
+}

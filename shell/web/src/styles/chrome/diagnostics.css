@@ -1,3 +1,5 @@
+
+@layer br.layout {
 #root {
   min-height: 100vh;
 }
@@ -24,9 +26,8 @@
   gap: 24px;
   min-height: 72px;
   padding: 16px clamp(20px, 4vw, 48px);
-  border-bottom: 1px solid var(--shell-border);
-  background: rgba(255, 255, 255, 0.88);
-  backdrop-filter: blur(14px);
+  border-bottom: 1px solid var(--br-border);
+  background: var(--br-surface);
 }
 
 .shell-brand {
@@ -40,25 +41,22 @@
   width: 42px;
   height: 42px;
   flex: 0 0 auto;
-  border: 1px solid rgba(45, 88, 118, 0.2);
-  border-radius: 11px;
+  border: 1px solid var(--br-border);
+  border-radius: var(--br-radius-control);
   object-fit: cover;
-  filter:
-    invert(0.94) hue-rotate(180deg) saturate(0.82) contrast(0.96) brightness(1.03)
-    drop-shadow(0 5px 11px rgba(28, 74, 98, 0.16));
 }
 
 .shell-name {
   margin: 0;
   font-size: 1.05rem;
-  font-weight: 700;
+  font-weight: 550;
   line-height: 1.2;
 }
 
 .shell-tagline {
   margin: 4px 0 0;
   max-width: 62rem;
-  color: var(--shell-muted);
+  color: var(--br-text-muted);
   font-size: 0.9rem;
   line-height: 1.45;
 }
@@ -85,10 +83,10 @@
 }
 
 .status-panel {
-  border: 1px solid var(--shell-border);
-  border-radius: 8px;
-  background: var(--shell-panel);
-  box-shadow: var(--shell-shadow);
+  border: 1px solid var(--br-border);
+  border-radius: var(--br-radius-control);
+  background: var(--br-surface);
+  box-shadow: var(--br-shadow-panel);
 }
 
 .status-panel__header {
@@ -97,20 +95,20 @@
   justify-content: space-between;
   gap: 16px;
   padding: 18px 20px;
-  border-bottom: 1px solid var(--shell-border);
+  border-bottom: 1px solid var(--br-border);
 }
 
 .status-title {
   margin: 0;
   font-size: 1rem;
-  font-weight: 700;
+  font-weight: 550;
 }
 
 .status-summary {
   display: flex;
   align-items: center;
   gap: 10px;
-  color: var(--shell-muted);
+  color: var(--br-text-muted);
   font-size: 0.9rem;
 }
 
@@ -121,23 +119,23 @@
   padding: 0 10px;
   border-radius: 999px;
   font-size: 0.78rem;
-  font-weight: 700;
+  font-weight: 550;
   text-transform: uppercase;
 }
 
 .status-badge--pass {
-  background: var(--shell-pass-bg);
-  color: var(--shell-pass);
+  background: var(--br-highlight);
+  color: var(--br-success);
 }
 
 .status-badge--warn {
-  background: var(--shell-warn-bg);
-  color: var(--shell-warn);
+  background: var(--br-highlight);
+  color: var(--br-warning);
 }
 
 .status-badge--fail {
-  background: var(--shell-fail-bg);
-  color: var(--shell-fail);
+  background: var(--br-highlight);
+  color: var(--br-danger);
 }
 
 .status-actions {
@@ -147,30 +145,7 @@
 }
 
 .shell-button {
-  min-height: 36px;
-  padding: 0 14px;
-  border: 1px solid var(--shell-border);
-  border-radius: 6px;
-  background: var(--shell-control-bg);
-  color: var(--shell-text);
-  cursor: pointer;
-}
-
-.shell-button:hover {
-  background: var(--shell-control-hover);
-}
-
-.shell-button:focus-visible {
-  outline: 3px solid color-mix(in srgb, var(--shell-focus), transparent 72%);
-  outline-offset: 2px;
-}
-
-.shell-button:disabled {
-  color: var(--shell-disabled-text);
-  border-color: var(--shell-disabled-border);
-  background: var(--shell-disabled-bg);
-  cursor: not-allowed;
-  opacity: 1;
+  min-height: var(--br-control-height);
 }
 
 .status-list {
@@ -187,7 +162,7 @@
   align-items: center;
   min-height: 48px;
   padding: 10px 20px;
-  border-bottom: 1px solid var(--shell-border);
+  border-bottom: 1px solid var(--br-border);
 }
 
 .status-row:last-child {
@@ -201,45 +176,45 @@
 }
 
 .status-row--pass .status-dot {
-  background: var(--shell-pass);
+  background: var(--br-success);
 }
 
 .status-row--warn .status-dot {
-  background: var(--shell-warn);
+  background: var(--br-warning);
 }
 
 .status-row--fail .status-dot {
-  background: var(--shell-fail);
+  background: var(--br-danger);
 }
 
 .status-check-name {
   min-width: 0;
   overflow-wrap: anywhere;
-  font-weight: 650;
+  font-weight: 550;
 }
 
 .status-check-detail {
   min-width: 0;
   overflow-wrap: anywhere;
-  color: var(--shell-muted);
+  color: var(--br-text-muted);
 }
 
 .status-message {
   padding: 22px 20px;
-  color: var(--shell-muted);
+  color: var(--br-text-muted);
 }
 
 .status-message--error {
-  color: var(--shell-fail);
-  background: var(--shell-fail-bg);
+  color: var(--br-danger);
+  background: var(--br-highlight);
 }
 
 .dogfood-panel {
   margin-top: 18px;
-  border: 1px solid var(--shell-border);
-  border-radius: 8px;
-  background: var(--shell-panel);
-  box-shadow: var(--shell-shadow);
+  border: 1px solid var(--br-border);
+  border-radius: var(--br-radius-control);
+  background: var(--br-surface);
+  box-shadow: var(--br-shadow-panel);
 }
 
 .dogfood-panel__header {
@@ -248,13 +223,13 @@
   justify-content: space-between;
   gap: 16px;
   padding: 16px 20px;
-  border-bottom: 1px solid var(--shell-border);
+  border-bottom: 1px solid var(--br-border);
 }
 
 .dogfood-title {
   margin: 0;
   font-size: 0.95rem;
-  font-weight: 700;
+  font-weight: 550;
 }
 
 .dogfood-summary {
@@ -262,7 +237,7 @@
   align-items: center;
   gap: 10px;
   margin-top: 6px;
-  color: var(--shell-muted);
+  color: var(--br-text-muted);
   font-size: 0.88rem;
 }
 
@@ -278,7 +253,7 @@
   align-items: center;
   min-height: 42px;
   padding: 9px 20px;
-  border-bottom: 1px solid var(--shell-border);
+  border-bottom: 1px solid var(--br-border);
 }
 
 .dogfood-result__row:last-child {
@@ -286,9 +261,9 @@
 }
 
 .dogfood-result dt {
-  color: var(--shell-muted);
+  color: var(--br-text-muted);
   font-size: 0.82rem;
-  font-weight: 700;
+  font-weight: 550;
   text-transform: uppercase;
 }
 
@@ -303,7 +278,7 @@
   justify-content: flex-end;
   gap: 10px;
   padding: 12px 20px;
-  border-bottom: 1px solid var(--shell-border);
+  border-bottom: 1px solid var(--br-border);
 }
 
 .permission-audit-panel {
@@ -319,11 +294,11 @@
 }
 
 .permission-decision-result {
-  background: var(--shell-panel);
+  background: var(--br-surface);
 }
 
 .permission-recovery-result {
-  background: var(--shell-panel-subtle);
+  background: var(--br-inset);
 }
 
 .permission-audit-list {
@@ -334,7 +309,7 @@
   display: grid;
   gap: 8px;
   padding: 12px 20px;
-  border-bottom: 1px solid var(--shell-border);
+  border-bottom: 1px solid var(--br-border);
 }
 
 .permission-audit-entry:last-child {
@@ -342,7 +317,7 @@
 }
 
 .permission-audit-entry--invalid {
-  background: var(--shell-warn-bg);
+  background: var(--br-highlight);
 }
 
 .permission-audit-entry__header {
@@ -351,7 +326,7 @@
   gap: 8px;
   align-items: center;
   font-size: 0.86rem;
-  font-weight: 700;
+  font-weight: 550;
 }
 
 .permission-audit-entry__details {
@@ -366,9 +341,9 @@
 }
 
 .permission-audit-entry__details dt {
-  color: var(--shell-muted);
+  color: var(--br-text-muted);
   font-size: 0.74rem;
-  font-weight: 700;
+  font-weight: 550;
   text-transform: uppercase;
 }
 
@@ -389,4 +364,6 @@
 
 .overlay-host {
   display: contents;
+}
+
 }

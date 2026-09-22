@@ -1,0 +1,16 @@
+/* UIKit-owned. */
+@layer br.controls {
+  .br-toast-list { position: fixed; inset: auto 1.25rem 1.25rem auto; z-index: var(--br-toast-z); width: min(25rem, calc(100vw - 2.5rem)); display: flex; flex-direction: column; gap: .6rem; padding: 0; margin: 0; list-style: none; }
+  .br-toast { display: flex; align-items: flex-start; gap: .75rem; padding: 1rem; background: var(--br-popup); border: 1px solid var(--br-border-strong); border-radius: var(--br-radius-panel); box-shadow: var(--br-shadow-float); animation: br-toast-out var(--br-duration-normal) var(--br-ease) forwards; }
+  .br-toast[data-opened] { animation: br-toast-in var(--br-duration-slow) var(--br-ease); }
+  .br-toast[data-swipe="move"] { transform: translateX(var(--kb-toast-swipe-move-x)); }
+  .br-toast[data-swipe="cancel"] { transform: translateX(0); transition: transform var(--br-duration-normal) var(--br-ease); }
+  .br-toast[data-swipe="end"] { animation: br-toast-out var(--br-duration-normal) var(--br-ease) forwards; }
+  .br-toast__icon { display: grid; place-items: center; width: 1.8rem; height: 1.8rem; color: var(--br-success); background: var(--br-highlight); border-radius: 50%; flex: none; }
+  .br-toast__copy { flex: 1; }
+  .br-toast__title { color: var(--br-text); font-size: .85rem; font-weight: 550; }
+  .br-toast__description { font-size: .75rem; color: var(--br-text-secondary); line-height: 1.5; margin-top: .2rem; }
+  .br-toast > .br-icon-button { width: 1.5rem; height: 1.5rem; min-height: 1.5rem; }
+  @keyframes br-toast-in { from { opacity: 0; transform: translateY(10px) scale(.97); } to { opacity: 1; transform: none; } }
+  @keyframes br-toast-out { from { opacity: 1; } to { opacity: 0; transform: translateY(8px); } }
+}

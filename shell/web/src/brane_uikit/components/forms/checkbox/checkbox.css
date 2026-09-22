@@ -1,0 +1,11 @@
+/* UIKit-owned. */
+@layer br.controls {
+  /* Native, schema-generated choices share the skin without changing their events. */
+  .br-native-choice { accent-color: var(--br-accent); width: 1rem; height: 1rem; flex: none; margin: .15rem .4rem .15rem 0; }
+  .br-native-choice:disabled { opacity: .5; }
+  .br-checkbox:focus-within .br-checkbox__control { outline: var(--br-focus-width) solid var(--br-focus); outline-offset: 3px; }
+  .br-checkbox { display: flex; align-items: center; gap: .5rem; color: var(--br-text-secondary); font-size: .75rem; }
+  .br-checkbox__control { width: 1rem; height: 1rem; display: grid; place-items: center; border: 1px solid var(--br-control-border); border-radius: .25rem; background: var(--br-inset); flex: none; cursor: pointer; }
+  .br-checkbox__control[data-checked] { background: var(--br-primary); color: var(--br-on-primary); border-color: transparent; }
+  .br-checkbox__control .br-icon { width: .75rem; height: .75rem; stroke-width: 2.3; }
+}

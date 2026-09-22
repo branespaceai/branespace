@@ -6,6 +6,11 @@ Date: 2026-07-04
 
 Accepted
 
+Amended by ADR-168 on 2026-09-21 to admit provider-local input/output token
+normalization through its optional operation-scoped usage callback. Provider
+wire formats stay plugin-local, missing counts remain unknown, and existing
+model response packages and their empty usage fields remain immutable.
+
 Amended by ADR-121 on 2026-09-15 to admit explicit provider support for
 `model.infer.structured.v1` only for the independently bound Memory retention
 child. Native schema enforcement and closed completion/refusal mapping remain

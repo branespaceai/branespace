@@ -87,6 +87,9 @@ from branespace.kernel.domain.agents.runs.agent_run_artifacts import (
 from branespace.kernel.domain.agents.runs.agent_run_primitives import (
     agent_run_execution_profile_uses_conversation_history,
 )
+from branespace.kernel.domain.agents.sessions.session_run_limits import (
+    SequentialConversationRunLimits,
+)
 from branespace.kernel.domain.agents.sessions.session_turns import (
     AGENT_SESSION_ARCHIVED_EVENT_TYPE,
     AGENT_SESSION_HISTORY_CANDIDATE_FETCH_LIMIT,
@@ -300,7 +303,8 @@ class AgentSessionService:
         sequential_preset_revision: str | None = None,
         run_defaults: Mapping[str, Any] | None = None,
         web_presenter_session_id: str | None = None,
-        web_presenter_preacceptance: Callable[[], None] | None = None,
+        web_presenter_preacceptance: Callable[[SequentialConversationRunLimits], None]
+        | None = None,
         model_id: str | None,
         text_blocks: Sequence[str],
         attachments: Sequence[AgentSessionTurnAttachment] = (),

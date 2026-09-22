@@ -6,7 +6,6 @@ import shutil
 from collections.abc import Iterator, Mapping
 from contextlib import closing, contextmanager, suppress
 from dataclasses import dataclass, replace
-from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING
 from uuid import uuid4
@@ -88,6 +87,10 @@ from branespace.kernel.domain.models.model_inference_contextual import (
     MODEL_INFER_CONTEXTUAL_CONTRACT_ID,
 )
 from branespace.kernel.domain.substrate.json_values import to_json_compatible
+from tests.support.agents.sequential.computer_policy import (
+    configure_computer_policy,
+    delegation_times,
+)
 from tests.support.agents.sequential.execution_preparation import (
     prepare_preconsent_sequential_agent_run_execution_fixture,
 )
@@ -194,6 +197,7 @@ def sequential_runtime_fixture(
     model_output_text: str | None = None,
     model_output_texts: tuple[str, ...] | None = None,
     computer_allowance: int = 1,
+    computer_policy: dict[str, int] | None = None,
     computer_approval_requirement: str = "run_delegated",
     delegation_lifetime_seconds: int = 300,
     computer_response_payload: Mapping[str, object] | None = None,
@@ -247,15 +251,8 @@ def sequential_runtime_fixture(
         raise ValueError("sequential runtime fixture model behavior is ambiguous")
     if model_echo_last_input and (model_output_text is not None or model_output_texts is not None):
         raise ValueError("sequential runtime fixture model behavior is ambiguous")
-    if type(computer_allowance) is not int or not 1 <= computer_allowance <= 16:
-        raise ValueError("sequential runtime fixture computer allowance is invalid")
     if computer_approval_requirement not in {"run_delegated", "per_operation"}:
         raise ValueError("sequential runtime fixture approval requirement is invalid")
-    if (
-        type(delegation_lifetime_seconds) is not int
-        or not 1 <= delegation_lifetime_seconds <= 3_600
-    ):
-        raise ValueError("sequential runtime fixture delegation lifetime is invalid")
     if type(computer_cancel_response_on_signal) is not bool:
         raise TypeError("sequential runtime fixture computer cancellation flag is invalid")
     raw_computer_response = (
@@ -289,6 +286,9 @@ def sequential_runtime_fixture(
         synchronous_memory_handlers=memory_mode == "bound",
         with_retention_settings=memory_mode == "bound",
         memory_observe_calls_retention=memory_observe_calls_retention,
+    )
+    configure_computer_policy(
+        base.app_home, computer_policy, computer_allowance, delegation_lifetime_seconds
     )
     _copy_contract_stewards(base.source_root)
     if with_response_construction_provider:
@@ -386,7 +386,7 @@ def sequential_runtime_fixture(
             resource_reference=matches[0].descriptor.resource_reference,
             durable_quarantined_physical_resource_lock_ids=(),
         )
-        times = _delegation_times(delegation_lifetime_seconds)
+        times = delegation_times(delegation_lifetime_seconds)
         computer_resource = prepare_sequential_run_computer_resource(
             app_home=fixture.app_home,
             catalog=mounted.computer_resources,
@@ -732,19 +732,6 @@ def _binding(
             "runtime_requirement_digest": requirement_digest,
         }
     )
-
-
-def _delegation_times(lifetime_seconds: int = 300) -> tuple[str, str, str, str]:
-    now = datetime.now(UTC).replace(microsecond=0)
-    return tuple(
-        value.isoformat().replace("+00:00", "Z")
-        for value in (
-            now - timedelta(seconds=3),
-            now - timedelta(seconds=2),
-            now - timedelta(seconds=1),
-            now + timedelta(seconds=lifetime_seconds - 1),
-        )
-    )  # type: ignore[return-value]
 
 
 def _copy_contract_stewards(source_root: Path) -> None:

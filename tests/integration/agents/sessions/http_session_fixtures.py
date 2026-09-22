@@ -122,6 +122,7 @@ class _SequentialControl:
         web_presenter_session_id: str,
         shell_origin: str,
         authority_scope: str,
+        delegation_lifetime_seconds: int,
     ) -> str | None:
         self.presenter_resolution_calls.append(
             {

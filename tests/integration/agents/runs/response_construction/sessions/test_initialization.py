@@ -57,6 +57,9 @@ from branespace.data_layer.sqlite.database.manager import (
     connect_existing_database,
     database_path,
 )
+from branespace.data_layer.sqlite.governance.computer_delegation_policy import (
+    SQLiteComputerDelegationPolicyStore,
+)
 from branespace.data_layer.sqlite.governance.permissions.scoped_store import (
     SQLiteScopedPermissionGrantStore,
 )
@@ -68,6 +71,7 @@ from branespace.kernel.domain.agents.construction.sequential_response_constructi
 from branespace.kernel.domain.agents.sequential.admission.sequential_run_challenges import (
     SequentialRunSupervisedChallengeState,
 )
+from branespace.kernel.domain.governance.computer_delegation_policy import ComputerDelegationPolicy
 from tests.integration.agents.runs.response_construction.preparation.test_challenge_store import (
     _v1_challenge,
 )
@@ -90,6 +94,43 @@ from tests.integration.agents.runs.response_construction.preparation.test_prepar
 
 
 class SequentialResponseConstructionSessionInitializationTests(unittest.TestCase):
+    def test_current_policy_fences_consumption_even_with_a_retained_positive_inspection(self):
+        with tempfile.TemporaryDirectory() as temporary, _arranged(Path(temporary)) as arranged:
+            approved = _approved(arranged)
+            before = _lifecycle_counts(arranged.base.app_home)
+            with closing(
+                connect_existing_database(database_path(arranged.base.app_home))
+            ) as connection:
+                SQLiteComputerDelegationPolicyStore(connection).replace_policy(
+                    expected_revision=None,
+                    policy=ComputerDelegationPolicy(maximum_delegation_lifetime_seconds=1),
+                )
+            read_policy = session_service.read_computer_delegation_policy
+            policy_reads = []
+
+            def read_under_write_lock(connection):
+                self.assertTrue(connection.in_transaction)
+                policy_reads.append(True)
+                return read_policy(connection)
+
+            with (
+                patch.object(
+                    type(arranged.currentness),
+                    "inspect_before_consumption",
+                    return_value=session_service.CURRENT_RESPONSE_CONSTRUCTION_INITIAL_RUN,
+                ),
+                patch.object(
+                    session_service,
+                    "read_computer_delegation_policy",
+                    side_effect=read_under_write_lock,
+                ),
+            ):
+                result, handoff = _initialize(approved)
+            self.assertEqual(result.state, "unavailable")
+            self.assertEqual(policy_reads, [True])
+            self.assertTrue(handoff.settle_pre_lifecycle_abandon())
+            self.assertEqual(_lifecycle_counts(arranged.base.app_home), before)
+
     def test_correlated_readback_rejects_extra_missing_ambiguous_and_wrong_actor_events(self):
         with tempfile.TemporaryDirectory() as temporary, _arranged(Path(temporary)) as arranged:
             approved = _approved(arranged)

@@ -42,7 +42,7 @@ export class ResponseConstructionController {
     const actions = document.createElement("div");
     actions.className = "agentic-tool-consent__actions";
     for (const [button, decision] of [[this.#approve, "approve"], [this.#deny, "deny"]] as const) {
-      button.type = "button"; button.className = "agentic-secondary-action";
+      button.type = "button"; button.className = "br-button agentic-secondary-action";
       button.textContent = decision === "approve" ? "Approve filters" : "Deny filters";
       button.addEventListener("click", () => void this.decide(decision)); actions.append(button);
     }

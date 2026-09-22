@@ -1,0 +1,5 @@
+/* UIKit-owned. */
+@layer br.base {
+  .br-inline { display: inline-flex; gap: .5rem; align-items: center; min-width: 0; }
+  .br-between { display: flex; align-items: center; justify-content: space-between; gap: .75rem; }
+}

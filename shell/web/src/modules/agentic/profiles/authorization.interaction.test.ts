@@ -34,12 +34,12 @@ describe("Agentic workspace interaction boundary", () => {
       grantModelOnlyRunAuthority,
     });
 
-    await waitFor(() => queryButton(host, "Authorize this profile")?.hidden === false);
-    const profile = await waitForElement<HTMLSelectElement>(
+    await waitFor(() => queryButton(document.body, "Authorize this profile")?.hidden === false);
+    const profile = await waitForElement<HTMLButtonElement>(
       host,
-      ".agentic-field--profile select",
+      ".agentic-profile-trigger",
     );
-    expect(host.querySelector(".agentic-field--model")).toBeNull();
+    expect(document.body.querySelector(".agentic-field--model")).toBeNull();
     const authorityPrompt = await waitForElement<HTMLDetailsElement>(
       host,
       ".agentic-run-details",
@@ -48,21 +48,18 @@ describe("Agentic workspace interaction boundary", () => {
       host,
       ".agentic-authority-management-action",
     );
-    const authorityDialog = await waitForElement<HTMLDialogElement>(
-      host,
-      ".agentic-authority-dialog",
-    );
+    const authorityDialog = () => document.querySelector<HTMLDivElement>(".agentic-authority-dialog");
     expect(profile.closest(".agentic-session-bar")).toBeNull();
     expect(profile.closest(".agentic-composer")).not.toBeNull();
-    const composerEnd = profile.closest(".agentic-composer-footer__end");
-    expect(composerEnd).not.toBeNull();
-    expect(Array.from(composerEnd?.querySelectorAll("select") ?? [])).toEqual([
+    const composerStart = profile.closest(".agentic-composer-footer__start");
+    expect(composerStart).not.toBeNull();
+    expect(Array.from(composerStart?.querySelectorAll(".agentic-profile-trigger") ?? [])).toEqual([
       profile,
     ]);
     expect(authorityPrompt.hidden).toBe(false);
     expect(authorityPrompt.open).toBe(true);
     expect(manageAuthority.hidden).toBe(true);
-    expect(authorityDialog.open).toBe(false);
+    expect((authorityDialog()?.isConnected ?? false)).toBe(false);
     expect(authorityPrompt.querySelector("summary")?.textContent).toBe(
       "Authorization required",
     );
@@ -72,34 +69,34 @@ describe("Agentic workspace interaction boundary", () => {
     expect(authorityPrompt.textContent).toContain(
       "Each grant persists independently until revoked",
     );
-    expect(host.textContent).not.toContain("Profile & authorization");
+    expect(document.body.textContent).not.toContain("Profile & authorization");
     const goal = await waitForElement<HTMLTextAreaElement>(host, "textarea");
     expect(goal.rows).toBe(2);
     goal.value = "Wait until I explicitly run.";
     goal.dispatchEvent(new Event("input", { bubbles: true }));
-    expect(queryButton(host, "Send")?.disabled).toBe(true);
+    expect(queryButton(document.body, "Send")?.disabled).toBe(true);
 
-    queryButton(host, "Authorize this profile")?.click();
+    queryButton(document.body, "Authorize this profile")?.click();
     await waitFor(() => grantModelOnlyRunAuthority.mock.calls.length === 1);
-    await waitFor(() => queryButton(host, "Send")?.disabled === false);
+    await waitFor(() => queryButton(document.body, "Send")?.disabled === false);
     expect(submitModelOnlyRun).not.toHaveBeenCalled();
-    expect(host.textContent).toContain(
+    expect(document.body.textContent).toContain(
       "Every grant required by this exact autonomous profile is active",
     );
     expect(authorityPrompt.hidden).toBe(true);
     expect(authorityPrompt.open).toBe(false);
     expect(manageAuthority.hidden).toBe(false);
     expect(manageAuthority.getAttribute("aria-haspopup")).toBe("dialog");
-    expect(authorityDialog.open).toBe(false);
+    expect((authorityDialog()?.isConnected ?? false)).toBe(false);
 
     manageAuthority.click();
-    expect(authorityDialog.open).toBe(true);
+    expect((authorityDialog()?.isConnected ?? false)).toBe(true);
     expect(
-      host.querySelector<HTMLButtonElement>(
+      document.body.querySelector<HTMLButtonElement>(
         'button[data-authority-grant-kind="conversation_history"]',
       )?.hidden,
     ).toBe(false);
-    expect(authorityDialog.textContent).toContain(
+    expect(authorityDialog()?.textContent).toContain(
       "Each grant is independent. Revoking one leaves the other grants active.",
     );
   });
@@ -119,21 +116,19 @@ describe("Agentic workspace interaction boundary", () => {
       revokeModelOnlyRunAuthority,
     });
 
-    const revoke = await waitForElement<HTMLButtonElement>(
-      host,
-      'button[data-authority-grant-kind="conversation_history"]',
-    );
+    const openManager = await waitForElement<HTMLButtonElement>(host, ".agentic-authority-management-action");
+    await waitFor(() => !openManager.hidden);
+    openManager.click();
+    const revoke = await waitForElement<HTMLButtonElement>(document.body,
+      'button[data-authority-grant-kind="conversation_history"]');
     const manageAuthority = await waitForElement<HTMLButtonElement>(
       host,
       ".agentic-authority-management-action",
     );
-    const authorityDialog = await waitForElement<HTMLDialogElement>(
-      host,
-      ".agentic-authority-dialog",
-    );
+    const authorityDialog = () => document.querySelector<HTMLDivElement>(".agentic-authority-dialog");
     await waitFor(() => revoke.hidden === false);
     manageAuthority.click();
-    expect(authorityDialog.open).toBe(true);
+    expect((authorityDialog()?.isConnected ?? false)).toBe(true);
     revoke.click();
 
     await waitFor(() => revokeModelOnlyRunAuthority.mock.calls.length === 1);
@@ -141,23 +136,23 @@ describe("Agentic workspace interaction boundary", () => {
       revokeModelOnlyRunAuthority.mock.calls[0]?.[0].selection.executionProfile,
     ).toBe("agent.run.sequential.conversation_tools_trusted_host.v4");
     await waitFor(
-      () => queryButton(host, "Authorize this profile")?.hidden === false,
+      () => queryButton(document.body, "Authorize this profile")?.hidden === false,
     );
     expect(
-      host.querySelector(
+      document.body.querySelector(
         'button[data-authority-grant-kind="conversation_history"]',
       ),
     ).toBeNull();
     expect(manageAuthority.hidden).toBe(false);
-    expect(authorityDialog.open).toBe(false);
+    expect((authorityDialog()?.isConnected ?? false)).toBe(false);
     expect(
-      host.querySelector<HTMLDetailsElement>(".agentic-run-details")?.open,
+      document.body.querySelector<HTMLDetailsElement>(".agentic-run-details")?.open ?? false,
     ).toBe(true);
-    expect(queryButton(host, "Send")?.disabled).toBe(true);
+    expect(queryButton(document.body, "Send")?.disabled).toBe(true);
     expect(submitModelOnlyRun).not.toHaveBeenCalled();
-    expect(host.textContent).toContain("Authorization required");
-    expect(host.textContent).toContain("Leaf model is active");
-    expect(host.textContent).toContain(
+    expect(document.body.textContent).toContain("Authorization required");
+    expect(document.body.textContent).toContain("Leaf model is active");
+    expect(document.body.textContent).toContain(
       "Conversation context is revoked",
     );
   });
@@ -240,25 +235,22 @@ describe("Agentic workspace interaction boundary", () => {
       host,
       ".agentic-authority-management-action",
     );
-    const authorityDialog = await waitForElement<HTMLDialogElement>(
-      host,
-      ".agentic-authority-dialog",
-    );
+    const authorityDialog = () => document.querySelector<HTMLDivElement>(".agentic-authority-dialog");
     expect(authorityPrompt.hidden).toBe(true);
     expect(manageAuthority.hidden).toBe(false);
-    expect(host.textContent).toContain(
+    expect(document.body.textContent).toContain(
       "image-generation requests and results",
     );
-    expect(host.textContent).toContain("bounded Memory processing");
-    expect(host.textContent).toContain("Web-search queries and results");
+    expect(document.body.textContent).toContain("bounded Memory processing");
+    expect(document.body.textContent).toContain("Web-search queries and results");
     manageAuthority.click();
-    expect(authorityDialog.open).toBe(true);
+    expect((authorityDialog()?.isConnected ?? false)).toBe(true);
     expect(
-      authorityDialog.querySelectorAll(".agentic-authority-grant-row"),
+      authorityDialog()!.querySelectorAll(".agentic-authority-grant-row"),
     ).toHaveLength(6);
     expect(
       Array.from(
-        authorityDialog.querySelectorAll<HTMLButtonElement>(
+        authorityDialog()!.querySelectorAll<HTMLButtonElement>(
           "button[data-authority-grant-kind]",
         ),
       ).map((button) => button.dataset.authorityGrantKind),
@@ -269,10 +261,10 @@ describe("Agentic workspace interaction boundary", () => {
       "image_generation",
       "web_search",
     ]);
-    expect(authorityDialog.textContent).toContain("Memory retention");
-    expect(authorityDialog.textContent).toContain("Memory embedding");
+    expect(authorityDialog()?.textContent).toContain("Memory retention");
+    expect(authorityDialog()?.textContent).toContain("Memory embedding");
     expect(
-      queryButton(host, "Revoke conversation-context access")?.hidden,
+      queryButton(document.body, "Revoke conversation-context access")?.hidden,
     ).toBe(true);
   });
 
@@ -329,18 +321,13 @@ describe("Agentic workspace interaction boundary", () => {
       host,
       ".agentic-authority-management-action",
     );
-    const authorityDialog = await waitForElement<HTMLDialogElement>(
-      host,
-      ".agentic-authority-dialog",
-    );
+    const authorityDialog = () => document.querySelector<HTMLDivElement>(".agentic-authority-dialog");
     await waitFor(() => authorize.hidden === false);
     expect(manageAuthority.hidden).toBe(false);
     expect(
-      host.querySelector(".agentic-composer .agentic-authority-grant-list"),
+      document.body.querySelector(".agentic-composer .agentic-authority-grant-list"),
     ).toBeNull();
-    expect(
-      authorityDialog.querySelector(".agentic-authority-grant-list"),
-    ).not.toBeNull();
+    expect(authorityDialog()).toBeNull();
 
     authorize.click();
     await waitFor(() => grantModelOnlyRunAuthority.mock.calls.length === 1);
@@ -357,7 +344,7 @@ describe("Agentic workspace interaction boundary", () => {
 
     manageAuthority.click();
     const revokeMemoryEmbedding = await waitForElement<HTMLButtonElement>(
-      authorityDialog,
+      authorityDialog()!,
       'button[data-authority-grant-kind="memory_embedding"]',
     );
     revokeMemoryEmbedding.click();
@@ -372,8 +359,8 @@ describe("Agentic workspace interaction boundary", () => {
     });
     await waitFor(() => authorize.hidden === false);
     expect(manageAuthority.hidden).toBe(false);
-    expect(authorityDialog.open).toBe(false);
-    expect(queryButton(host, "Send")?.disabled).toBe(true);
+    expect((authorityDialog()?.isConnected ?? false)).toBe(false);
+    expect(queryButton(document.body, "Send")?.disabled).toBe(true);
   });
 
   test("does not retry an ambiguous authority grant when Core is unavailable during reconciliation", async () => {
@@ -403,20 +390,20 @@ describe("Agentic workspace interaction boundary", () => {
     authorize.click();
 
     await waitFor(() =>
-      host.textContent?.includes("Branespace is unavailable or restarting"),
+      document.body.textContent?.includes("Branespace is unavailable or restarting"),
     );
     expect(grantModelOnlyRunAuthority).toHaveBeenCalledTimes(1);
     expect(inspectModelOnlyRunAuthority).toHaveBeenCalledTimes(2);
     expect(submitModelOnlyRun).not.toHaveBeenCalled();
-    expect(queryButton(host, "Send")?.disabled).toBe(true);
+    expect(queryButton(document.body, "Send")?.disabled).toBe(true);
     expect(authorize.hidden).toBe(true);
-    expect(host.textContent).toContain("The command outcome remains unknown");
-    expect(host.textContent).toContain("The command was not retried");
-    expect(host.textContent).toContain(
+    expect(document.body.textContent).toContain("The command outcome remains unknown");
+    expect(document.body.textContent).toContain("The command was not retried");
+    expect(document.body.textContent).toContain(
       "Start or restart Branespace, then open the fresh trusted Shell URL it prints",
     );
-    expect(host.textContent).not.toContain(privateGrantFailure);
-    expect(host.textContent).not.toContain(privateInspectionFailure);
+    expect(document.body.textContent).not.toContain(privateGrantFailure);
+    expect(document.body.textContent).not.toContain(privateInspectionFailure);
   });
 
   test("reconciles one ambiguous history revoke without exposing private failure text", async () => {
@@ -445,20 +432,21 @@ describe("Agentic workspace interaction boundary", () => {
       revokeModelOnlyRunAuthority,
     });
 
-    const revoke = await waitForElement<HTMLButtonElement>(
-      host,
-      'button[data-authority-grant-kind="conversation_history"]',
-    );
+    const openManager = await waitForElement<HTMLButtonElement>(host, ".agentic-authority-management-action");
+    await waitFor(() => !openManager.hidden);
+    openManager.click();
+    const revoke = await waitForElement<HTMLButtonElement>(document.body,
+      'button[data-authority-grant-kind="conversation_history"]');
     await waitFor(() => revoke.hidden === false);
     revoke.click();
 
     await waitFor(() => inspectModelOnlyRunAuthority.mock.calls.length === 2);
     expect(revokeModelOnlyRunAuthority).toHaveBeenCalledTimes(1);
-    expect(host.textContent).toContain(
+    expect(document.body.textContent).toContain(
       "current state was reconciled after an uncertain response",
     );
-    expect(host.textContent).not.toContain(privateFailureText);
-    expect(queryButton(host, "Send")?.disabled).toBe(true);
+    expect(document.body.textContent).not.toContain(privateFailureText);
+    expect(queryButton(document.body, "Send")?.disabled).toBe(true);
   });
 
   test("fails a rejected history revoke visibly without exposing private failure text", async () => {
@@ -468,18 +456,19 @@ describe("Agentic workspace interaction boundary", () => {
       .mockRejectedValueOnce(new ApiClientError(privateFailureText, "http", 409));
     const { host } = await renderAgentic({ revokeModelOnlyRunAuthority });
 
-    const revoke = await waitForElement<HTMLButtonElement>(
-      host,
-      'button[data-authority-grant-kind="conversation_history"]',
-    );
+    const openManager = await waitForElement<HTMLButtonElement>(host, ".agentic-authority-management-action");
+    await waitFor(() => !openManager.hidden);
+    openManager.click();
+    const revoke = await waitForElement<HTMLButtonElement>(document.body,
+      'button[data-authority-grant-kind="conversation_history"]');
     await waitFor(() => revoke.hidden === false);
     revoke.click();
 
-    await waitFor(() => host.textContent?.includes("HTTP 409") === true);
+    await waitFor(() => document.body.textContent?.includes("HTTP 409") === true);
     expect(revokeModelOnlyRunAuthority).toHaveBeenCalledTimes(1);
-    expect(host.textContent).toContain("Core rejected the command");
-    expect(host.textContent).not.toContain(privateFailureText);
-    expect(queryButton(host, "Send")?.disabled).toBe(true);
+    expect(document.body.textContent).toContain("Core rejected the command");
+    expect(document.body.textContent).not.toContain(privateFailureText);
+    expect(queryButton(document.body, "Send")?.disabled).toBe(true);
   });
 
   test("reinspects conjunctive history authority across both attachment-profile transitions", async () => {
@@ -517,17 +506,17 @@ describe("Agentic workspace interaction boundary", () => {
     const goal = await waitForElement<HTMLTextAreaElement>(host, "textarea");
     goal.value = "Use the bounded conversation.";
     goal.dispatchEvent(new Event("input", { bubbles: true }));
-    await waitFor(() => queryButton(host, "Authorize this profile")?.hidden === false);
+    await waitFor(() => queryButton(document.body, "Authorize this profile")?.hidden === false);
     expect(inspectModelOnlyRunAuthority.mock.calls[0]?.[0].selection.executionProfile)
       .toBe("agent.run.sequential.conversation_tools_trusted_host.v4");
-    expect(host.textContent).toContain(
+    expect(document.body.textContent).toContain(
       "complete exact set required by the selected autonomous profile",
     );
-    expect(queryButton(host, "Send")?.disabled).toBe(true);
+    expect(queryButton(document.body, "Send")?.disabled).toBe(true);
 
-    queryButton(host, "Authorize this profile")?.click();
+    queryButton(document.body, "Authorize this profile")?.click();
     await waitFor(() => grantModelOnlyRunAuthority.mock.calls.length === 1);
-    await waitFor(() => queryButton(host, "Send")?.disabled === false);
+    await waitFor(() => queryButton(document.body, "Send")?.disabled === false);
 
     const attachments = await waitForElement<HTMLInputElement>(
       host,
@@ -550,21 +539,21 @@ describe("Agentic workspace interaction boundary", () => {
         "agent.run.sequential.conversation_contextual_tools_trusted_host.v5",
       conversationAuthorityAgentProviderId: AGENT_PROVIDER,
     });
-    expect(queryButton(host, "Send")?.disabled).toBe(true);
-    await waitFor(() => queryButton(host, "Authorize this profile")?.hidden === false);
-    expect(host.textContent).toContain(
+    expect(queryButton(document.body, "Send")?.disabled).toBe(true);
+    await waitFor(() => queryButton(document.body, "Authorize this profile")?.hidden === false);
+    expect(document.body.textContent).toContain(
       "complete exact set required by the selected autonomous profile",
     );
 
-    queryButton(host, "Authorize this profile")?.click();
+    queryButton(document.body, "Authorize this profile")?.click();
     await waitFor(() => grantModelOnlyRunAuthority.mock.calls.length === 2);
-    await waitFor(() => queryButton(host, "Send")?.disabled === false);
+    await waitFor(() => queryButton(document.body, "Send")?.disabled === false);
 
-    host.querySelector<HTMLButtonElement>(".agentic-attachment-remove")?.click();
+    document.body.querySelector<HTMLButtonElement>(".agentic-attachment-remove")?.click();
     await waitFor(() => inspectModelOnlyRunAuthority.mock.calls.length === 3);
     expect(inspectModelOnlyRunAuthority.mock.calls[2]?.[0].selection.executionProfile)
       .toBe("agent.run.sequential.conversation_tools_trusted_host.v4");
-    expect(queryButton(host, "Send")?.disabled).toBe(true);
-    await waitFor(() => queryButton(host, "Authorize this profile")?.hidden === false);
+    expect(queryButton(document.body, "Send")?.disabled).toBe(true);
+    await waitFor(() => queryButton(document.body, "Authorize this profile")?.hidden === false);
   });
 });

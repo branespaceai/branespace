@@ -102,7 +102,7 @@ describe("view-local artifact presentation ownership", () => {
     original.replaceWith(replacement);
     owner.refreshThumbnails();
 
-    elements.closeArtifactDialog.click();
+    elements.artifactDialog.element!.querySelector<HTMLButtonElement>('button[aria-label="Close file preview"]')!.click();
 
     expect(document.activeElement).toBe(replacement);
     expect(elements.artifactDialog.open).toBe(false);
@@ -135,11 +135,7 @@ function fixture(
 ) {
   const elements = buildWorkspace("artifact-owner-test");
   document.body.append(elements.root);
-  elements.artifactDialog.showModal = () => elements.artifactDialog.setAttribute("open", "");
-  elements.artifactDialog.close = () => {
-    elements.artifactDialog.removeAttribute("open");
-    elements.artifactDialog.dispatchEvent(new Event("close"));
-  };
+  disposers.push(() => elements.authorityDialog.dispose(), () => elements.artifactDialog.dispose());
   const view: ConversationArtifactPreviewSource & { readonly hasMore: boolean } = {
     hasMore: false,
     turns: [{

@@ -1,8 +1,9 @@
+import { Button, Icon, type IconName } from "@brane-uikit";
 import { For, Show } from "solid-js";
 import {
   UiAlert,
+  UiKeyValueTable,
   UiLoadingIndicator,
-  UiPopoverMenu,
   UiTooltip,
 } from "../../ui/UiPrimitives";
 import { createRegistryManagerController, type RegistryManagerProps } from "./registryManagerController";
@@ -11,38 +12,56 @@ import {
   RefreshIcon,
   RegistryIcon,
   RegistrySubdialog,
+  RegistryCatalogDialog,
+  RegistryPriorityField,
 } from "./RegistryPresentation";
 
+import { OnboardingRegistryTable } from "./OnboardingRegistryTable";
+
+function RegistryRowAction(props: {
+  readonly label: string;
+  readonly registryName: string;
+  readonly icon: IconName;
+  readonly primary?: boolean;
+  readonly destructive?: boolean;
+  readonly disabled: boolean;
+  readonly onClick: () => void;
+}) {
+  return <UiTooltip label={props.label}>
+    {(descriptionId) => <Button variant={props.primary ? "primary" : "quiet"} size="small"
+      class={`br-icon-button${props.destructive ? " registry-inventory__delete" : ""}`}
+      aria-label={`${props.label}: ${props.registryName}`} aria-describedby={descriptionId}
+      disabled={props.disabled} onClick={props.onClick}>
+      <Icon name={props.icon} />
+    </Button>}
+  </UiTooltip>;
+}
+
 export function RegistryManager(props: RegistryManagerProps) {
+  const manager = createRegistryManagerController(props);
   const {
     listing,
     selection,
     customUrl,
     allowInsecureHttp,
     checked,
-    catalog,
-    catalogSourceId,
-    query,
-    setQuery,
     busy,
     loadingSources,
     checking,
     localOnly,
     error,
     status,
-    deleteConfirmation,
-    editSourceId,
     editDisplayName,
     setEditDisplayName,
     editPriority,
     setEditPriority,
     editEnabled,
     setEditEnabled,
-    systemDialog,
+    dialogKind,
     recommendedUrl,
     candidateUrl,
     sources,
-    systemSource,
+    dialogSource,
     checkedSource,
     refreshSources,
     chooseSelection,
@@ -53,14 +72,12 @@ export function RegistryManager(props: RegistryManagerProps) {
     confirmRegistry,
     toggleSource,
     beginSourceEdit,
-    cancelSourceEdit,
     saveSourceEdit,
     removeSource,
-    browseSource,
-    openSystemDialog,
-    closeSystemDialog,
-    openSystemCatalog,
-  } = createRegistryManagerController(props);
+    openDialog,
+    closeDialog,
+    openCatalog,
+  } = manager;
 
   if (props.context === "system") {
     return (
@@ -71,21 +88,17 @@ export function RegistryManager(props: RegistryManagerProps) {
       >
         <div class="registry-agenda-toolbar">
           <div class="registry-agenda-toolbar__primary">
-            <div class="registry-agenda-summary" aria-label={`${sources().length} registry sources`}>
-              <span>Registry sources</span>
-              <strong>{sources().length}</strong>
-            </div>
             <UiTooltip label="Add an official or private registry. Core performs no network request until you explicitly check the source.">
               {(descriptionId) => (
-                <button
+                <Button variant="primary"
                   class="system-action"
                   type="button"
                   aria-describedby={descriptionId}
                   disabled={props.operations === undefined || busy()}
-                  onClick={() => openSystemDialog("add")}
+                  onClick={() => openDialog("add")}
                 >
                   Add registry
-                </button>
+                </Button>
               )}
             </UiTooltip>
           </div>
@@ -95,20 +108,20 @@ export function RegistryManager(props: RegistryManagerProps) {
                 "Core validates registry identity before saving a source. Catalog browsing never implies plugin acquisition or installation."}
             >
               {(descriptionId) => (
-                <button
-                  class="registry-icon-action"
+                <Button variant="quiet" size="small"
+                  class="br-icon-button"
                   type="button"
                   aria-label="About plugin registries"
                   aria-describedby={descriptionId}
                 >
                   <InfoIcon />
-                </button>
+                </Button>
               )}
             </UiTooltip>
             <UiTooltip label="Reload registry sources from Core">
               {(descriptionId) => (
-                <button
-                  class="registry-icon-action"
+                <Button variant="quiet" size="small"
+                  class="br-icon-button"
                   type="button"
                   aria-label="Refresh registry sources"
                   aria-describedby={descriptionId}
@@ -116,7 +129,7 @@ export function RegistryManager(props: RegistryManagerProps) {
                   onClick={() => void refreshSources()}
                 >
                   <RefreshIcon />
-                </button>
+                </Button>
               )}
             </UiTooltip>
           </div>
@@ -127,10 +140,10 @@ export function RegistryManager(props: RegistryManagerProps) {
             Trusted command authority is required to manage registry sources.
           </UiAlert>
         </Show>
-        <Show when={systemDialog() === undefined && error()}>
+        <Show when={dialogKind() === undefined && error()}>
           {(text) => <UiAlert severity="error" role="alert">{text()}</UiAlert>}
         </Show>
-        <Show when={systemDialog() === undefined && status()}>
+        <Show when={dialogKind() === undefined && status()}>
           {(text) => <UiAlert severity="success" role="status">{text()}</UiAlert>}
         </Show>
 
@@ -177,7 +190,6 @@ export function RegistryManager(props: RegistryManagerProps) {
                       <tr data-registry-source-id={source.sourceId}>
                         <td>
                           <div class="registry-inventory__identity">
-                            <RegistryIcon />
                             <div>
                               <strong title={source.displayName}>{source.displayName}</strong>
                               <code title={source.registryId}>{source.registryId}</code>
@@ -197,46 +209,17 @@ export function RegistryManager(props: RegistryManagerProps) {
                         </td>
                         <td>
                           <div class="registry-inventory__row-actions">
-                            <button
-                              class="system-action system-action--quiet"
-                              type="button"
-                              disabled={busy()}
-                              onClick={() => openSystemDialog("details", source)}
-                            >
-                              Details
-                            </button>
-                            <button
-                              class="system-action system-action--quiet"
-                              type="button"
-                              disabled={busy()}
-                              onClick={() => beginSourceEdit(source)}
-                            >
-                              Edit
-                            </button>
-                            <button
-                              class="system-action system-action--quiet"
-                              type="button"
-                              disabled={busy()}
-                              onClick={() => void toggleSource(source)}
-                            >
-                              {source.enabled ? "Disable" : "Enable"}
-                            </button>
-                            <button
-                              class="system-action system-action--quiet"
-                              type="button"
-                              disabled={busy() || !source.enabled}
-                              onClick={() => openSystemCatalog(source)}
-                            >
-                              Browse
-                            </button>
-                            <button
-                              class="system-action system-action--quiet system-action--danger"
-                              type="button"
-                              disabled={busy()}
-                              onClick={() => openSystemDialog("delete", source)}
-                            >
-                              Delete
-                            </button>
+                            <RegistryRowAction label="Registry details" icon="info" registryName={source.displayName}
+                              disabled={busy()} onClick={() => openDialog("details", source)} />
+                            <RegistryRowAction label="Edit registry" icon="edit" registryName={source.displayName} primary
+                              disabled={busy()} onClick={() => beginSourceEdit(source)} />
+                            <RegistryRowAction label={source.enabled ? "Disable registry" : "Enable registry"}
+                              icon={source.enabled ? "stop" : "play"} registryName={source.displayName}
+                              disabled={busy()} onClick={() => void toggleSource(source)} />
+                            <RegistryRowAction label="Browse catalog" icon="grid" registryName={source.displayName}
+                              disabled={busy() || !source.enabled} onClick={() => openCatalog(source)} />
+                            <RegistryRowAction label="Delete registry" icon="trash" registryName={source.displayName} destructive
+                              disabled={busy()} onClick={() => openDialog("delete", source)} />
                           </div>
                         </td>
                       </tr>
@@ -247,17 +230,21 @@ export function RegistryManager(props: RegistryManagerProps) {
             </div>
           </Show>
         </div>
+        <div class="registry-agenda-summary" aria-label={`${sources().length} registry sources`}>
+          <span>Registry sources:</span>
+          <strong>{sources().length}</strong>
+        </div>
 
-        <Show when={systemDialog() === "add"}>
+        <Show when={dialogKind() === "add"}>
           <RegistrySubdialog
             title="Add plugin registry"
             description="Choose a Core-recommended source or enter a private registry, then verify its exact identity before saving it."
-            onClose={closeSystemDialog}
+            onClose={closeDialog}
           >
             <fieldset class="registry-choice" disabled={busy() || props.operations === undefined}>
               <legend>Registry source</legend>
               <label>
-                <input
+                <input class="br-native-choice"
                   type="radio"
                   name="registry-kind-system-dialog"
                   value="recommended"
@@ -275,7 +262,7 @@ export function RegistryManager(props: RegistryManagerProps) {
                 </span>
               </label>
               <label>
-                <input
+                <input class="br-native-choice"
                   type="radio"
                   name="registry-kind-system-dialog"
                   value="custom"
@@ -293,7 +280,7 @@ export function RegistryManager(props: RegistryManagerProps) {
               <div class="registry-custom-fields">
                 <label>
                   <span>Custom registry base URL</span>
-                  <input
+                  <input class="br-input"
                     type="url"
                     placeholder="https://registry.company.example"
                     value={customUrl()}
@@ -302,7 +289,7 @@ export function RegistryManager(props: RegistryManagerProps) {
                   />
                 </label>
                 <label class="registry-checkbox">
-                  <input
+                  <input class="br-native-choice"
                     type="checkbox"
                     checked={allowInsecureHttp()}
                     disabled={busy()}
@@ -345,29 +332,29 @@ export function RegistryManager(props: RegistryManagerProps) {
             </Show>
 
             <div class="registry-subdialog__actions">
-              <button
+              <Button variant="quiet"
                 class="system-action system-action--quiet"
                 type="button"
                 disabled={busy()}
-                onClick={closeSystemDialog}
+                onClick={closeDialog}
               >
                 Cancel
-              </button>
+              </Button>
               <Show
                 when={checked()}
                 fallback={
-                  <button
+                  <Button variant="secondary"
                     class="system-action"
                     type="button"
                     disabled={props.operations === undefined || busy() || !candidateUrl()}
                     onClick={() => void checkRegistry()}
                   >
                     Check registry
-                  </button>
+                  </Button>
                 }
               >
                 {(candidate) => (
-                  <button
+                  <Button variant="secondary"
                     class="system-action"
                     type="button"
                     disabled={
@@ -382,82 +369,69 @@ export function RegistryManager(props: RegistryManagerProps) {
                       : checkedSource()?.enabled
                         ? "Already added and enabled"
                         : "Enable existing registry"}
-                  </button>
+                  </Button>
                 )}
               </Show>
             </div>
           </RegistrySubdialog>
         </Show>
 
-        <Show when={systemDialog() === "details" && systemSource()}>
+        <Show when={dialogKind() === "details" && dialogSource()}>
           {(source) => (
             <RegistrySubdialog
               title={source().displayName}
               description="Core-owned registry source details."
-              onClose={closeSystemDialog}
+              onClose={closeDialog}
             >
-              <dl class="registry-details-grid">
-                <div><dt>Registry ID</dt><dd><code>{source().registryId}</code></dd></div>
-                <div><dt>Kind</dt><dd>{source().kind}</dd></div>
-                <div><dt>Endpoint</dt><dd><code>{source().baseUrl}</code></dd></div>
-                <div><dt>Catalog API</dt><dd><code>{source().apiBaseUrl}</code></dd></div>
-                <div><dt>Protocol</dt><dd>{source().protocolVersion}</dd></div>
-                <div><dt>Identity digest</dt><dd><code>{source().identityDigest}</code></dd></div>
-                <div><dt>Anonymous catalog</dt><dd>{source().anonymousAccess ? "Allowed" : "Authentication required"}</dd></div>
-                <div><dt>Priority</dt><dd>{source().priority}</dd></div>
-                <div><dt>Revision</dt><dd><code>{source().revision}</code></dd></div>
-                <div><dt>Status</dt><dd>{source().enabled ? "Enabled" : "Disabled"}</dd></div>
-                <div><dt>Acquisition</dt><dd>{source().acquisitionUnavailableReason}</dd></div>
-              </dl>
-              <Show when={source().trustedKeys.length > 0}>
-                <div class="registry-details-keys">
-                  <strong>Presented key fingerprints</strong>
-                  <For each={source().trustedKeys}>
-                    {(key) => (
-                      <code>{key.keyId} · {key.algorithm} · {key.fingerprint}</code>
-                    )}
-                  </For>
-                </div>
-              </Show>
+              <UiKeyValueTable label="Registry source details" compact>
+                <tr><th scope="row">Registry ID</th><td><code>{source().registryId}</code></td></tr>
+                <tr><th scope="row">Kind</th><td>{source().kind}</td></tr>
+                <tr><th scope="row">Endpoint</th><td><code>{source().baseUrl}</code></td></tr>
+                <tr><th scope="row">Catalog API</th><td><code>{source().apiBaseUrl}</code></td></tr>
+                <tr><th scope="row">Protocol</th><td>{source().protocolVersion}</td></tr>
+                <tr><th scope="row">Identity digest</th><td><code>{source().identityDigest}</code></td></tr>
+                <tr><th scope="row">Anonymous catalog</th><td>{source().anonymousAccess ? "Allowed" : "Authentication required"}</td></tr>
+                <tr><th scope="row">Priority</th><td>{source().priority}</td></tr>
+                <tr><th scope="row">Revision</th><td><code>{source().revision}</code></td></tr>
+                <tr><th scope="row">Status</th><td>{source().enabled ? "Enabled" : "Disabled"}</td></tr>
+                <tr><th scope="row">Acquisition</th><td>{source().acquisitionUnavailableReason}</td></tr>
+                <Show when={source().trustedKeys.length > 0}>
+                  <tr><th scope="row">Presented key fingerprints</th><td>
+                    <div class="registry-details-keys">
+                      <For each={source().trustedKeys}>
+                        {(key) => <code>{key.keyId} · {key.algorithm} · {key.fingerprint}</code>}
+                      </For>
+                    </div>
+                  </td></tr>
+                </Show>
+              </UiKeyValueTable>
               <div class="registry-subdialog__actions">
-                <button class="system-action" type="button" onClick={closeSystemDialog}>Close</button>
+                <Button variant="secondary" class="system-action" type="button" onClick={closeDialog}>Close</Button>
               </div>
             </RegistrySubdialog>
           )}
         </Show>
 
-        <Show when={systemDialog() === "edit" && systemSource()}>
+        <Show when={dialogKind() === "edit" && dialogSource()}>
           {(source) => (
             <RegistrySubdialog
               title="Edit registry source"
               description={`Update ${source().displayName} at its current Core revision.`}
-              onClose={closeSystemDialog}
+              onClose={closeDialog}
             >
               <div class="registry-source-edit" aria-label={`Edit ${source().displayName}`}>
                 <label>
                   <span>Display name</span>
-                  <input
+                  <input class="br-input"
                     aria-label="Registry display name"
                     value={editDisplayName()}
                     disabled={busy()}
                     onInput={(event) => setEditDisplayName(event.currentTarget.value)}
                   />
                 </label>
-                <label>
-                  <span>Priority</span>
-                  <input
-                    aria-label="Registry priority"
-                    type="number"
-                    min="0"
-                    max="1000"
-                    step="1"
-                    value={editPriority()}
-                    disabled={busy()}
-                    onInput={(event) => setEditPriority(event.currentTarget.value)}
-                  />
-                </label>
+                <RegistryPriorityField value={editPriority()} onChange={setEditPriority} disabled={busy()} />
                 <label class="registry-checkbox registry-source-edit__wide">
-                  <input
+                  <input class="br-native-choice"
                     aria-label="Registry enabled"
                     type="checkbox"
                     checked={editEnabled()}
@@ -471,20 +445,20 @@ export function RegistryManager(props: RegistryManagerProps) {
                 {(text) => <UiAlert severity="error" role="alert">{text()}</UiAlert>}
               </Show>
               <div class="registry-subdialog__actions">
-                <button class="system-action system-action--quiet" type="button" disabled={busy()} onClick={closeSystemDialog}>Cancel</button>
-                <button class="system-action" type="button" disabled={busy()} onClick={() => void saveSourceEdit(source())}>Save changes</button>
+                <Button variant="quiet" class="system-action system-action--quiet" type="button" disabled={busy()} onClick={closeDialog}>Cancel</Button>
+                <Button variant="secondary" class="system-action" type="button" disabled={busy()} onClick={() => void saveSourceEdit(source())}>Save changes</Button>
               </div>
             </RegistrySubdialog>
           )}
         </Show>
 
-        <Show when={systemDialog() === "delete" && systemSource()}>
+        <Show when={dialogKind() === "delete" && dialogSource()}>
           {(source) => (
             <RegistrySubdialog
               title="Delete registry source?"
               description="This removes the source from active catalog selection. It does not erase previously installed plugins."
               danger
-              onClose={closeSystemDialog}
+              onClose={closeDialog}
             >
               <div class="registry-delete-summary">
                 <RegistryIcon />
@@ -494,76 +468,14 @@ export function RegistryManager(props: RegistryManagerProps) {
                 {(text) => <UiAlert severity="error" role="alert">{text()}</UiAlert>}
               </Show>
               <div class="registry-subdialog__actions">
-                <button class="system-action system-action--quiet" type="button" disabled={busy()} onClick={closeSystemDialog}>Cancel</button>
-                <button class="system-action system-action--danger" type="button" disabled={busy()} onClick={() => void removeSource(source())}>Delete registry</button>
+                <Button variant="quiet" class="system-action system-action--quiet" type="button" disabled={busy()} onClick={closeDialog}>Cancel</Button>
+                <Button variant="danger" class="system-action system-action--danger" type="button" disabled={busy()} onClick={() => void removeSource(source())}>Delete registry</Button>
               </div>
             </RegistrySubdialog>
           )}
         </Show>
 
-        <Show when={systemDialog() === "catalog" && systemSource()}>
-          {(source) => (
-            <RegistrySubdialog
-              title={`${source().displayName} catalog`}
-              description="Descriptive registry metadata only; browsing does not acquire or install plugins."
-              wide
-              onClose={closeSystemDialog}
-            >
-              <div class="registry-catalog-search">
-                <label>
-                  <span>Search catalog</span>
-                  <input value={query()} onInput={(event) => setQuery(event.currentTarget.value)} />
-                </label>
-                <button class="system-action" type="button" disabled={busy()} onClick={() => void browseSource(source())}>Search</button>
-              </div>
-              <Show when={error()}>
-                {(text) => <UiAlert severity="error" role="alert">{text()}</UiAlert>}
-              </Show>
-              <Show when={busy() && catalog() === undefined}>
-                <UiLoadingIndicator
-                  class="registry-catalog__loading"
-                  label="Loading catalog from Core…"
-                  variant="linear"
-                />
-              </Show>
-              <Show when={catalog()}>
-                {(page) => (
-                  <section class="registry-catalog" aria-label="Registry catalog results">
-                    <div class="registry-catalog__summary">
-                      <strong>{page().total} plugins</strong>
-                      <span>Page {page().page} of {page().totalPages}</span>
-                    </div>
-                    <div class="registry-catalog__grid">
-                      <For each={page().items}>
-                        {(plugin) => (
-                          <article>
-                            <header><h4>{plugin.displayName}</h4><span>{plugin.releaseChannel}</span></header>
-                            <code>{plugin.pluginId}</code>
-                            <p>{plugin.summary}</p>
-                            <p>Acquisition unavailable in this release.</p>
-                            <p class="registry-categories">{plugin.categories.join(" · ")}</p>
-                            <details class="registry-source-details">
-                              <summary>Registry metadata</summary>
-                              <dl>
-                                <div><dt>Version</dt><dd>{plugin.currentVersion}</dd></div>
-                                <div><dt>Publisher claim</dt><dd>{plugin.publisherName} · {plugin.publisherVerification}</dd></div>
-                                <div><dt>Trust-mode claim</dt><dd>{plugin.trustMode}</dd></div>
-                                <div><dt>Verification claim</dt><dd>{plugin.verification}</dd></div>
-                              </dl>
-                            </details>
-                          </article>
-                        )}
-                      </For>
-                    </div>
-                  </section>
-                )}
-              </Show>
-              <div class="registry-subdialog__actions">
-                <button class="system-action" type="button" onClick={closeSystemDialog}>Close</button>
-              </div>
-            </RegistrySubdialog>
-          )}
-        </Show>
+        <RegistryCatalogDialog manager={manager} />
       </section>
     );
   }
@@ -584,19 +496,15 @@ export function RegistryManager(props: RegistryManagerProps) {
               ? "Choose a plugin registry"
               : "Plugin registries"}
           </h3>
-          <p>
-            Core checks registry identity and trust metadata before saving a
-            source. No registry is contacted until you select Check registry.
-          </p>
         </div>
-        <button
+        <Button variant="quiet"
           class="system-action system-action--quiet"
           type="button"
           disabled={props.operations === undefined || busy()}
           onClick={() => void refreshSources()}
         >
           Refresh sources
-        </button>
+        </Button>
       </div>
 
       <Show when={props.operations === undefined}>
@@ -616,11 +524,11 @@ export function RegistryManager(props: RegistryManagerProps) {
       <fieldset class="registry-choice" disabled={busy() || props.operations === undefined}>
         <legend>Registry source</legend>
         <label>
-          <input
+          <input class="br-native-choice"
             type="radio"
             name={`registry-kind-${props.context}`}
             value="recommended"
-            checked={selection() === "recommended"}
+            checked={!localOnly() && selection() === "recommended"}
             onChange={() => chooseSelection("recommended")}
           />
           <span>
@@ -634,11 +542,11 @@ export function RegistryManager(props: RegistryManagerProps) {
           </span>
         </label>
         <label>
-          <input
+          <input class="br-native-choice"
             type="radio"
             name={`registry-kind-${props.context}`}
             value="custom"
-            checked={selection() === "custom"}
+            checked={!localOnly() && selection() === "custom"}
             onChange={() => chooseSelection("custom")}
           />
           <span>
@@ -652,7 +560,7 @@ export function RegistryManager(props: RegistryManagerProps) {
         <div class="registry-custom-fields">
           <label>
             <span>Custom registry base URL</span>
-            <input
+            <input class="br-input"
               type="url"
               placeholder="https://registry.company.example"
               value={customUrl()}
@@ -661,7 +569,7 @@ export function RegistryManager(props: RegistryManagerProps) {
             />
           </label>
           <label class="registry-checkbox">
-            <input
+            <input class="br-native-choice"
               type="checkbox"
               checked={allowInsecureHttp()}
               disabled={busy()}
@@ -673,24 +581,30 @@ export function RegistryManager(props: RegistryManagerProps) {
       </Show>
 
       <div class="registry-manager__actions">
-        <button
+        <Show when={props.onContinueActionChange === undefined}>
+        <Button variant="secondary"
           class="system-action"
           type="button"
           disabled={props.operations === undefined || busy() || !candidateUrl()}
           onClick={() => void checkRegistry()}
         >
           Check registry
-        </button>
+        </Button>
+        </Show>
         <Show when={props.context === "onboarding" && !localOnly()}>
-          <button
+          <Button variant="quiet"
             class="system-action system-action--quiet"
             type="button"
             disabled={checking() || (busy() && listing() !== undefined)}
             onClick={continueWithLocalSources}
           >
             Continue with local plugin sources only
-          </button>
+          </Button>
         </Show>
+        <UiTooltip material="glass" label="Next checks the registry you selected. You can review its endpoint and identity before confirming it for catalog browsing. Plugin downloads are not available yet; setup uses plugin files already supplied to this Branespace installation. The local-only option skips registry contact for this session.">
+          {(tooltipId) => <Button variant="quiet" class="br-icon-button"
+            aria-label="About plugin sources" aria-describedby={tooltipId}><InfoIcon /></Button>}
+        </UiTooltip>
       </div>
 
       <Show when={checking()}>
@@ -749,7 +663,8 @@ export function RegistryManager(props: RegistryManagerProps) {
                 authentication.
               </UiAlert>
             </Show>
-            <button
+            <Show when={props.onContinueActionChange === undefined}>
+            <Button variant="secondary"
               class="system-action"
               type="button"
               disabled={
@@ -764,211 +679,26 @@ export function RegistryManager(props: RegistryManagerProps) {
                 : checkedSource()?.enabled
                   ? "Registry already added and enabled"
                   : "Enable existing registry"}
-            </button>
+            </Button>
+            </Show>
           </div>
         )}
       </Show>
 
       <Show when={error()}>
-        {(text) => <UiAlert severity="error" role="alert">{text()}</UiAlert>}
+        {(text) => <UiAlert severity="error" title="Registry could not be prepared" role="alert">
+          <p>{text()}</p>
+          <p>Check that the selected registry is running and its address is correct, then retry.
+            You can also choose another registry or continue with local plugin sources only.</p>
+        </UiAlert>}
       </Show>
       <Show when={status()}>
         {(text) => <UiAlert severity="success" role="status">{text()}</UiAlert>}
       </Show>
-      <Show when={listing()?.acquisitionAvailable === false}>
-        <UiAlert severity="info">
-          {listing()?.acquisitionUnavailableReason ??
-            "Registry catalogs are available for browsing; acquisition remains disabled."}
-        </UiAlert>
-      </Show>
 
-      <div class="registry-source-list">
-        <For each={sources()}>
-          {(source) => (
-            <article class="registry-source-card">
-              <header>
-                <div class="registry-source-card__identity">
-                  <RegistryIcon />
-                  <div><h4>{source.displayName}</h4><code>{source.registryId}</code></div>
-                </div>
-                <div class="registry-source-card__tools">
-                  <span class={`registry-state ${source.enabled ? "is-enabled" : ""}`}>
-                    {source.enabled ? "Enabled" : "Disabled"}
-                  </span>
-                  <UiPopoverMenu
-                    class="registry-card-menu"
-                    panelClass="registry-card-menu__panel"
-                    label={`Actions and details for ${source.displayName}`}
-                    tooltip="Registry actions and details"
-                  >
-                    {(dismiss) => (
-                      <>
-                        <p class="entity-card-menu__heading">Registry details</p>
-                        <dl>
-                          <div><dt>Source</dt><dd><code>{source.baseUrl}</code></dd></div>
-                          <div><dt>Identity</dt><dd><code>{source.identityDigest}</code></dd></div>
-                          <div><dt>Priority</dt><dd>{source.priority}</dd></div>
-                          <div><dt>Revision</dt><dd><code>{source.revision}</code></dd></div>
-                          <div><dt>Acquisition</dt><dd>{source.acquisitionUnavailableReason}</dd></div>
-                        </dl>
-                        <div class="entity-card-menu__divider" />
-                        <p class="entity-card-menu__heading">Actions</p>
-                        <button
-                          role="menuitem"
-                          type="button"
-                          disabled={busy() || editSourceId() === source.sourceId}
-                          onClick={() => {
-                            dismiss();
-                            beginSourceEdit(source);
-                          }}
-                        >
-                          Edit source
-                        </button>
-                        <button
-                          role="menuitem"
-                          type="button"
-                          disabled={busy()}
-                          onClick={() => {
-                            dismiss();
-                            void toggleSource(source);
-                          }}
-                        >
-                          {source.enabled ? "Disable" : "Enable"}
-                        </button>
-                        <button
-                          role="menuitem"
-                          type="button"
-                          disabled={busy() || !source.enabled}
-                          onClick={() => {
-                            dismiss();
-                            void browseSource(source);
-                          }}
-                        >
-                          Browse catalog
-                        </button>
-                        <button
-                          role="menuitem"
-                          type="button"
-                          disabled={busy()}
-                          onClick={() => {
-                            dismiss();
-                            void removeSource(source);
-                          }}
-                        >
-                          {deleteConfirmation() === source.sourceId
-                            ? "Confirm removal"
-                            : "Remove"}
-                        </button>
-                      </>
-                    )}
-                  </UiPopoverMenu>
-                </div>
-              </header>
-              <div class="registry-source-card__primary">
-                <code>{source.baseUrl}</code>
-                <span>Priority {source.priority}</span>
-              </div>
-              <Show when={editSourceId() === source.sourceId}>
-                <div class="registry-source-edit" aria-label={`Edit ${source.displayName}`}>
-                  <label>
-                    <span>Display name</span>
-                    <input
-                      aria-label="Registry display name"
-                      value={editDisplayName()}
-                      disabled={busy()}
-                      onInput={(event) => setEditDisplayName(event.currentTarget.value)}
-                    />
-                  </label>
-                  <label class="registry-checkbox">
-                    <input
-                      aria-label="Registry enabled"
-                      type="checkbox"
-                      checked={editEnabled()}
-                      disabled={busy()}
-                      onChange={(event) => setEditEnabled(event.currentTarget.checked)}
-                    />
-                    Enabled for catalog browsing
-                  </label>
-                  <label>
-                    <span>Priority</span>
-                    <input
-                      aria-label="Registry priority"
-                      type="number"
-                      min="0"
-                      max="1000"
-                      step="1"
-                      value={editPriority()}
-                      disabled={busy()}
-                      onInput={(event) => setEditPriority(event.currentTarget.value)}
-                    />
-                  </label>
-                  <div class="registry-source-edit__actions">
-                    <button class="system-action" type="button" disabled={busy()} onClick={() => void saveSourceEdit(source)}>
-                      Save source revision
-                    </button>
-                    <button class="system-action system-action--quiet" type="button" disabled={busy()} onClick={cancelSourceEdit}>
-                      Cancel edit
-                    </button>
-                  </div>
-                </div>
-              </Show>
-            </article>
-          )}
-        </For>
-      </div>
+      <OnboardingRegistryTable manager={manager} />
 
-      <Show when={catalogSourceId() !== undefined}>
-        <div class="registry-catalog-search">
-          <label><span>Catalog search</span><input value={query()} onInput={(event) => setQuery(event.currentTarget.value)} /></label>
-          <button
-            class="system-action system-action--quiet"
-            type="button"
-            disabled={busy()}
-            onClick={() => {
-              const source = sources().find((item) => item.sourceId === catalogSourceId());
-              if (source !== undefined) void browseSource(source);
-            }}
-          >
-            Search
-          </button>
-        </div>
-      </Show>
-      <Show when={catalog()}>
-        {(page) => (
-          <section class="registry-catalog" aria-label="Registry catalog results">
-            <div class="registry-catalog__summary">
-              <strong>{page().total} plugins</strong>
-              <span>Page {page().page} of {page().totalPages}</span>
-            </div>
-            <div class="registry-catalog__grid">
-              <For each={page().items}>
-                {(plugin) => (
-                  <article>
-                    <header><h4>{plugin.displayName}</h4><span>{plugin.releaseChannel}</span></header>
-                    <code>{plugin.pluginId}</code>
-                    <p>{plugin.summary}</p>
-                    <p>Acquisition unavailable in this release.</p>
-                    <p class="registry-categories">{plugin.categories.join(" · ")}</p>
-                    <details class="registry-source-details">
-                      <summary>Registry metadata</summary>
-                      <dl>
-                        <div><dt>Version</dt><dd>{plugin.currentVersion}</dd></div>
-                        <div><dt>Registry publisher claim</dt><dd>{plugin.publisherName} · {plugin.publisherVerification}</dd></div>
-                        <div><dt>Registry trust-mode claim</dt><dd>{plugin.trustMode}</dd></div>
-                        <div><dt>Registry verification claim</dt><dd>{plugin.verification}</dd></div>
-                      </dl>
-                    </details>
-                  </article>
-                )}
-              </For>
-            </div>
-            <UiAlert severity="warning">
-              Catalog results are descriptive metadata only. This Shell does
-              not offer acquisition or installation from a registry yet.
-            </UiAlert>
-          </section>
-        )}
-      </Show>
+      <RegistryCatalogDialog manager={manager} />
     </section>
   );
 }

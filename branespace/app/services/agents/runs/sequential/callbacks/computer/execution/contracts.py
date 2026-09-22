@@ -9,7 +9,7 @@ or reusable authority to plugin code.
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 from uuid import RFC_4122, UUID
@@ -43,6 +43,9 @@ from branespace.kernel.domain.computer.resources.execution_limits_policies impor
     ComputerExecutionLimits,
 )
 from branespace.kernel.domain.extensions.runtime import Move, MoveState
+from branespace.kernel.domain.governance.computer_delegation_policy import (
+    ComputerDelegationPolicy,
+)
 from branespace.kernel.domain.substrate.branes import Relation, RelationParticipant
 from branespace.kernel.domain.substrate.events import Event
 from branespace.kernel.ports.agents.sequential_computer_executions import (
@@ -274,8 +277,11 @@ class SequentialComputerCallbackPersistence:
     approvals: SequentialComputerOperationApprovalStore = field(repr=False)
     operations: SequentialRunComputerExecutionStore = field(repr=False)
     ledger: SequentialComputerFactsLedger = field(repr=False)
+    read_policy: Callable[[TransactionScope], ComputerDelegationPolicy] = field(repr=False)
 
     def __post_init__(self) -> None:
+        if not callable(self.read_policy):
+            raise TypeError("sequential computer policy reader is incomplete.")
         required = (
             (self.transactions, "transaction"),
             (self.transactions, "require_rolled_back"),

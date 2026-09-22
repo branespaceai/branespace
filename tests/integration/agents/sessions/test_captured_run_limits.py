@@ -10,8 +10,13 @@ from unittest.mock import Mock, patch
 
 from fastapi.testclient import TestClient
 
-from branespace.app.server.features.agents.agent_runs.defaults import AppAgentRunDefaultsEndpoint
 from branespace.app.server.features.agents.agent_sessions import AppAgentSessionEndpoint
+from branespace.app.server.features.agents.response_construction_selection import (
+    AppResponseConstructionSelectionEndpoint,
+)
+from branespace.app.server.features.governance.computer_delegation_policy import (
+    AppComputerDelegationPolicyEndpoint,
+)
 from branespace.app.services.agents.runs.core.context import AgentRunConversationHistorySource
 from branespace.app.services.agents.runs.sequential.execution.foreground.artifact_handoff import (
     SequentialGeneratedArtifactHandoff,
@@ -97,7 +102,12 @@ class CapturedRunLimitsTests(unittest.TestCase):
         )
         self.services = replace(
             route_services(endpoint),
-            agent_run_defaults_endpoint=AppAgentRunDefaultsEndpoint(app_home=self.service.app_home),
+            computer_delegation_policy_endpoint=AppComputerDelegationPolicyEndpoint(
+                app_home=self.service.app_home
+            ),
+            response_construction_selection_endpoint=AppResponseConstructionSelectionEndpoint(
+                app_home=self.service.app_home
+            ),
         )
         self.client = TestClient(create_asgi_app(services=self.services))
         self.addCleanup(self.client.close)
@@ -124,6 +134,23 @@ class CapturedRunLimitsTests(unittest.TestCase):
     def submit(self, **extra):
         return self.client.post(self.url, headers=self.headers, json={**self.body, **extra})
 
+    def set_policy(self, allowance, lifetime):
+        path = "/api/v1/computer-delegation-policy"
+        current = self.client.get(path, headers=AUTHORIZATION)
+        self.assertEqual(current.status_code, 200, current.text)
+        changed = self.client.put(
+            path,
+            headers=AUTHORIZATION,
+            json={
+                "expected_revision": current.json()["revision"],
+                "policy": {
+                    "maximum_computer_allowance": allowance,
+                    "maximum_delegation_lifetime_seconds": lifetime,
+                },
+            },
+        )
+        self.assertEqual(changed.status_code, 200, changed.text)
+
     def claimed_and_event(self):
         claimed = self.service.claim_next_turn(generation_id="00000000-0000-4000-8000-000000000151")
         self.assertIsNotNone(claimed)
@@ -132,8 +159,8 @@ class CapturedRunLimitsTests(unittest.TestCase):
             limits = read_sequential_conversation_run_limits(connection, claimed=claimed)
         return claimed, event, limits
 
-    def test_captured_acceptance_survives_changed_defaults_and_exact_retry(self):
-        path = "/api/v1/agent-run-defaults"
+    def test_captured_acceptance_survives_changed_policy_and_exact_retry(self):
+        path = "/api/v1/computer-delegation-policy"
         initial = self.client.get(path, headers=AUTHORIZATION)
         self.assertEqual(initial.status_code, 200, initial.text)
         saved = self.client.put(
@@ -141,7 +168,10 @@ class CapturedRunLimitsTests(unittest.TestCase):
             headers=AUTHORIZATION,
             json={
                 "expected_revision": initial.json()["revision"],
-                "defaults": DEFAULTS,
+                "policy": {
+                    "maximum_computer_allowance": 42,
+                    "maximum_delegation_lifetime_seconds": 7200,
+                },
             },
         )
         self.assertEqual(saved.status_code, 200, saved.text)
@@ -149,7 +179,7 @@ class CapturedRunLimitsTests(unittest.TestCase):
             create_asgi_app(
                 services=replace(
                     self.services,
-                    agent_run_defaults_endpoint=AppAgentRunDefaultsEndpoint(
+                    computer_delegation_policy_endpoint=AppComputerDelegationPolicyEndpoint(
                         app_home=self.service.app_home
                     ),
                 )
@@ -159,19 +189,23 @@ class CapturedRunLimitsTests(unittest.TestCase):
         reloaded = self.client.get(path, headers=AUTHORIZATION)
         self.assertEqual(reloaded.status_code, 200, reloaded.text)
         self.assertEqual(reloaded.json(), saved.json())
-        captured = reloaded.json()["defaults"]
+        policy = reloaded.json()["policy"]
+        captured = {
+            "computer_allowance": policy["maximum_computer_allowance"],
+            "delegation_lifetime_seconds": policy["maximum_delegation_lifetime_seconds"],
+            "response_operators": None,
+        }
         accepted = self.submit(run_defaults=captured)
         self.assertEqual(accepted.status_code, 202, accepted.text)
-        self.assertEqual(self.control.lifetimes, [900])
+        self.assertEqual(self.control.lifetimes, [7200])
         replaced = self.client.put(
             path,
             headers=AUTHORIZATION,
             json={
                 "expected_revision": reloaded.json()["revision"],
-                "defaults": {
-                    "computer_allowance": 1,
-                    "delegation_lifetime_seconds": 3600,
-                    "response_operators": ["operator.new"],
+                "policy": {
+                    "maximum_computer_allowance": 1,
+                    "maximum_delegation_lifetime_seconds": 3600,
                 },
             },
         )
@@ -180,15 +214,15 @@ class CapturedRunLimitsTests(unittest.TestCase):
         duplicate = self.submit(run_defaults=captured)
         self.assertEqual(duplicate.status_code, 202, duplicate.text)
         self.assertTrue(duplicate.json()["duplicate"])
-        self.assertEqual(self.control.lifetimes, [900])
+        self.assertEqual(self.control.lifetimes, [7200])
         changed = self.submit(run_defaults={**DEFAULTS, "computer_allowance": 3})
         self.assertEqual(changed.status_code, 422, changed.text)
         self.assertIn("idempotency key was already used", changed.text)
         claimed, event, limits = self.claimed_and_event()
         self.assertEqual(event.payload["schema_version"], 2)
         self.assertEqual(dict(event.payload["run_limits"]), limits.payload())
-        self.assertEqual(limits.computer_allowance, 4)
-        self.assertEqual(limits.delegation_lifetime_seconds, 900)
+        self.assertEqual(limits.computer_allowance, 42)
+        self.assertEqual(limits.delegation_lifetime_seconds, 7200)
         self.assertNotIn("run_defaults", event.payload)
         self.assertNotIn("response_operators", event.payload)
         self.assertIsNone(limits.response_operators)
@@ -212,14 +246,14 @@ class CapturedRunLimitsTests(unittest.TestCase):
             accepted = self.submit(run_defaults=defaults)
         self.assertEqual(accepted.status_code, 202, accepted.text)
         self.assertEqual(digest.call_args.kwargs["payload"]["run_defaults"], defaults)
-        path = "/api/v1/agent-run-defaults"
+        path = "/api/v1/response-construction-selection"
         current = self.client.get(path, headers=AUTHORIZATION)
         replaced = self.client.put(
             path,
             headers=AUTHORIZATION,
             json={
                 "expected_revision": current.json()["revision"],
-                "defaults": {**DEFAULTS, "response_operators": ["operator.changed"]},
+                "operator_provider_ids": ["operator.changed"],
             },
         )
         self.assertEqual(replaced.status_code, 200, replaced.text)
@@ -283,49 +317,49 @@ class CapturedRunLimitsTests(unittest.TestCase):
                 _outputs_device=0,
                 _outputs_inode=0,
             )
-            with patch(
-                "branespace.app.services.agents.runs.defaults.inspect_agent_run_defaults",
-                side_effect=AssertionError("Execution must not read mutable defaults"),
-            ):
-                runner.invoke(
+            runner.invoke(
+                claimed=claimed,
+                goal_text_blocks=("Hello.",),
+                artifact_blocks=(),
+                conversation_history=history,
+                workspace=workspace,
+                activity_sink=lambda *_args: None,
+            )
+            preparation.assert_called_once()
+            request = preparation.call_args.args[0]
+            for key, value in limits.payload().items():
+                self.assertEqual(request.payload[key], value)
+            self.assertEqual(
+                presenter.call_args.kwargs["minimum_remaining_seconds"],
+                300 + limits.delegation_lifetime_seconds,
+            )
+            with closing(
+                connect_readonly_database(database_path(self.service.app_home))
+            ) as connection:
+                runner._revalidate_turn(
+                    connection,
                     claimed=claimed,
-                    goal_text_blocks=("Hello.",),
-                    artifact_blocks=(),
+                    prepare_request=request,
                     conversation_history=history,
                     workspace=workspace,
-                    activity_sink=lambda *_args: None,
                 )
-                preparation.assert_called_once()
-                request = preparation.call_args.args[0]
-                for key, value in limits.payload().items():
-                    self.assertEqual(request.payload[key], value)
-                self.assertEqual(presenter.call_args.kwargs["minimum_remaining_seconds"], 1200)
-                with closing(
-                    connect_readonly_database(database_path(self.service.app_home))
-                ) as connection:
+                with self.assertRaisesRegex(
+                    RuntimeError, "durable conversation turn selection changed"
+                ):
                     runner._revalidate_turn(
                         connection,
                         claimed=claimed,
-                        prepare_request=request,
+                        prepare_request=SequentialRunPrepareRequest(
+                            {**request.payload, "computer_allowance": 1}
+                        ),
                         conversation_history=history,
                         workspace=workspace,
                     )
-                    with self.assertRaisesRegex(
-                        RuntimeError, "durable conversation turn selection changed"
-                    ):
-                        runner._revalidate_turn(
-                            connection,
-                            claimed=claimed,
-                            prepare_request=SequentialRunPrepareRequest(
-                                {**request.payload, "computer_allowance": 1}
-                            ),
-                            conversation_history=history,
-                            workspace=workspace,
-                        )
 
-    def test_legacy_omission_preserves_event_and_digest_shape(self):
+    def test_omitted_envelope_captures_policy_without_changing_request_digest(self):
         from branespace.app.services.agents.sessions.lifecycle import submission
 
+        self.set_policy(3, 600)
         with patch.object(
             submission,
             "command_idempotency_request_digest",
@@ -335,6 +369,8 @@ class CapturedRunLimitsTests(unittest.TestCase):
         self.assertEqual(accepted.status_code, 202, accepted.text)
         self.assertNotIn("run_defaults", digest.call_args.kwargs["payload"])
         self.assertNotIn("run_limits", digest.call_args.kwargs["payload"])
+        self.assertEqual(self.control.lifetimes, [600])
+        self.set_policy(1, 300)
         self.control.available = False
         duplicate = self.submit()
         self.assertEqual(duplicate.status_code, 202, duplicate.text)
@@ -343,13 +379,45 @@ class CapturedRunLimitsTests(unittest.TestCase):
             run_defaults={**DEFAULTS, "computer_allowance": 16, "delegation_lifetime_seconds": 1800}
         )
         self.assertEqual(explicit.status_code, 422, explicit.text)
-        _, event, limits = self.claimed_and_event()
-        self.assertEqual(event.payload["schema_version"], 1)
-        self.assertNotIn("run_limits", event.payload)
+        claimed, event, limits = self.claimed_and_event()
+        self.assertEqual(event.payload["schema_version"], 2)
+        self.assertEqual(dict(event.payload["run_limits"]), limits.payload())
         self.assertIsNone(limits.response_operators)
         self.assertEqual(
-            limits.payload(), {"computer_allowance": 16, "delegation_lifetime_seconds": 1800}
+            limits.payload(), {"computer_allowance": 3, "delegation_lifetime_seconds": 600}
         )
+
+        # Historical omission still has its original meaning, independently of
+        # both the present policy and the newly captured envelope.
+        legacy_payload = dict(event.payload)
+        legacy_payload.pop("run_limits")
+        legacy_payload["schema_version"] = 1
+        historical = run_limits_from_accepted_event(
+            replace(event, payload=legacy_payload), claimed=claimed
+        )
+        self.assertEqual(
+            historical.payload(),
+            {
+                "computer_allowance": 16,
+                "delegation_lifetime_seconds": 1800,
+            },
+        )
+
+    def test_explicit_envelope_above_current_policy_is_rejected_before_acceptance(self):
+        self.set_policy(3, 600)
+        for allowance, lifetime in ((4, 600), (3, 601)):
+            with self.subTest(allowance=allowance, lifetime=lifetime):
+                rejected = self.submit(
+                    run_defaults={
+                        "computer_allowance": allowance,
+                        "delegation_lifetime_seconds": lifetime,
+                        "response_operators": None,
+                    }
+                )
+                self.assertEqual(rejected.status_code, 422, rejected.text)
+                self.assertIn("policy", rejected.text.lower())
+        self.assertEqual(self.control.lifetimes, [])
+        self.assertEqual(self.service.get_session(session_id=self.session_id).summary.turn_count, 0)
 
     def test_invalid_filters_and_limits_reject_before_storage(self):
         invalid = [
@@ -363,9 +431,9 @@ class CapturedRunLimitsTests(unittest.TestCase):
             {**DEFAULTS, "response_operators": [True]},
             {**DEFAULTS, "computer_allowance": True},
             {**DEFAULTS, "computer_allowance": 0},
-            {**DEFAULTS, "computer_allowance": 17},
+            {**DEFAULTS, "computer_allowance": 2**53},
             {**DEFAULTS, "delegation_lifetime_seconds": 0},
-            {**DEFAULTS, "delegation_lifetime_seconds": 3601},
+            {**DEFAULTS, "delegation_lifetime_seconds": 2**53},
         ]
         with (
             patch(

@@ -1,5 +1,5 @@
 import type { TrustedRouteClient } from "../transport/trustedRouteClient";
-import type { AgenticRunDefaults } from "../../contracts/agents/agenticRunDefaults";
+import type { RunRequestControls } from "../../contracts/agents/runRequestControls";
 import { ApiClientError } from "../transport/apiClient";
 import type {
   AgentSessionActivity,
@@ -379,7 +379,7 @@ type AgentSessionTurnSubmitOptions = {
   presetRevision: string;
   sequentialPresetId?: string;
   sequentialPresetRevision?: string;
-  runDefaults?: AgenticRunDefaults;
+  runControls?: RunRequestControls;
   modelId?: string;
   goalTextBlocks: readonly string[];
   attachments?: readonly ImportedLocalArtifact[];
@@ -480,8 +480,8 @@ function buildAgentSessionTurnRequest(options: AgentSessionTurnSubmitOptions) {
   if ((sequentialPresetId === undefined) !== (sequentialPresetRevision === undefined)) {
     throw new TypeError("Autonomous profile selection is incomplete.");
   }
-  const runDefaults = options.runDefaults === undefined ? undefined : buildOrdinaryRunDefaults(options.runDefaults);
-  if (runDefaults !== undefined && sequentialPresetId === undefined) {
+  const runControls = options.runControls === undefined ? undefined : buildOrdinaryRunControls(options.runControls);
+  if (runControls !== undefined && sequentialPresetId === undefined) {
     throw new TypeError("Run limits require an Agent profile.");
   }
   const modelId =
@@ -515,18 +515,18 @@ function buildAgentSessionTurnRequest(options: AgentSessionTurnSubmitOptions) {
       sequential_preset_revision: sequentialPresetRevision,
       model_id: modelId,
       goal,
-      ...(runDefaults === undefined ? {} : { run_defaults: runDefaults }),
+      ...(runControls === undefined ? {} : { run_defaults: runControls }),
       ...buildAgentSessionAttachmentRequest(options),
     },
   };
 }
 
-function buildOrdinaryRunDefaults(value: AgenticRunDefaults) {
+function buildOrdinaryRunControls(value: RunRequestControls) {
   const fields = requireExactRecord(value, ["computerAllowance", "delegationLifetimeSeconds", "responseOperators"]);
   const computer = fields.computerAllowance;
   const lifetime = fields.delegationLifetimeSeconds;
-  if (typeof computer !== "number" || !Number.isSafeInteger(computer) || computer < 1 || computer > 16 ||
-    typeof lifetime !== "number" || !Number.isSafeInteger(lifetime) || lifetime < 1 || lifetime > 3600) {
+  if (typeof computer !== "number" || !Number.isSafeInteger(computer) || computer < 1 ||
+    typeof lifetime !== "number" || !Number.isSafeInteger(lifetime) || lifetime < 1) {
     throw new TypeError("Agent run limits are invalid.");
   }
   const providers = fields.responseOperators;

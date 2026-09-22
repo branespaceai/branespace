@@ -1,11 +1,11 @@
 import type { AgentRunAuthorityGrantKind, AgenticViewOperations, ModelOnlyCompositionPreset, ModelOnlyRunAuthority, ProviderAccountModel } from "../../../contracts/agents/agentic";
-import type { AgenticRunDefaults } from "../../../contracts/agents/agenticRunDefaults";
+import type { RunRequestControls } from "../../../contracts/agents/runRequestControls";
 import type { OpenFunctionToolProfileDetails } from "../../../contracts/functionTools/profileNavigation";
 import type { SequentialCompositionPreset } from "../../../contracts/onboarding/onboarding";
 import { FUNCTION_TOOL_FAMILY, type FunctionToolProfile } from "../../../contracts/functionTools/functionTools";
 import { FunctionToolProfileControls, listConversationFunctionToolProfiles } from "../functionTools/functionToolProfiles";
 import type { BoundedRequest } from "../lifecycle/requests";
-import { clearSelect, setLoadingIndicator, type WorkspaceElements } from "../workspace/view";
+import { setLoadingIndicator, type WorkspaceElements } from "../workspace/view";
 import { agentSessionExecutionProfile, authorityInspectionRequiresProfileRepair, authorityIsActiveForExecutionProfile, authoritySelection, renderAuthority, renderAuthorityError, renderAuthorityPending, renderAuthorityProfileRepairRequired, renderModelCatalog, renderModelFallback, renderModelPending, renderProviderAccountCatalog, isToolExecutionProfile } from "./presentation";
 import { commandError, mutationOutcomeMayBeUnknown, queryError } from "../workspace/feedback";
 import { type SelectableSequentialProfile, profileSupportsSequentialRun, selectableSequentialProfiles, renderPresetCatalog, renderSelectedProfile, renderUnavailableProfileGuidance } from "./catalog";
@@ -32,12 +32,12 @@ export interface ProfileSelectionOptions {
   readonly isUncertain: () => boolean;
   readonly hasActiveTurn: () => boolean;
   readonly attachmentCount: () => number;
-  readonly abortDefaultsCheck: () => void;
+  readonly abortControlsCheck: () => void;
   readonly onChange: () => void;
   readonly onLoaded: () => void;
-  readonly getRunDefaults?: () => AgenticRunDefaults | undefined;
+  readonly getRunControls?: () => RunRequestControls | undefined;
   readonly onOpenProfileDetails?: OpenFunctionToolProfileDetails;
-  readonly onOpenSettings?: () => void;
+  readonly onOpenRunControls?: () => void;
 }
 
 /** Owns saved Profile selection, exact model checks, and its authorization state. */
@@ -71,9 +71,9 @@ export class ProfileSelectionController {
       this.#functionToolProfiles = new FunctionToolProfileControls(
         this.#operations.functionTools, elements, this.options.onChange,
         {
-          ...(this.options.getRunDefaults ? { getRunDefaults: this.options.getRunDefaults } : {}),
+          ...(this.options.getRunControls ? { getRunControls: this.options.getRunControls } : {}),
           onOpenProfileDetails: this.options.onOpenProfileDetails,
-          onOpenSettings: this.options.onOpenSettings,
+          onOpenRunControls: this.options.onOpenRunControls,
         },
       );
     }
@@ -100,8 +100,8 @@ export class ProfileSelectionController {
     }
   }
 
-  runDefaultsChanged(): void {
-    void this.#functionToolProfiles?.runDefaultsChanged();
+  runControlsChanged(): void {
+    void this.#functionToolProfiles?.runControlsChanged();
     this.options.onChange();
   }
 
@@ -153,7 +153,7 @@ export class ProfileSelectionController {
     }
     this.#profileLoading = false;
     setLoadingIndicator(elements.profileLoading, "Loading profiles…", false);
-    elements.profileMessage.hidden = false;
+    elements.profileMessage.hidden = !elements.profileMessage.textContent?.trim();
     elements.modelMessage.hidden = elements.modelMessage.dataset.visible !== "true";
     elements.form.removeAttribute("aria-busy");
     this.options.onChange();
@@ -169,7 +169,7 @@ export class ProfileSelectionController {
     const loadingSequence = this.beginProfileLoading("Loading profiles…");
     if (operations === undefined) {
       elements.status.textContent = "Session unavailable";
-      clearSelect(elements.profile, "Trusted Shell session unavailable");
+      elements.profile.update([], "", "Trusted Shell session unavailable");
       renderSelectedProfile(elements, undefined);
       elements.profileMessage.textContent =
         "This page could not reattach its trusted Shell session. Relaunch the Shell from the current Core process.";
@@ -277,7 +277,7 @@ export class ProfileSelectionController {
         this.#selectedModelId = undefined;
         this.#authority = undefined;
         elements.status.textContent = "Unavailable";
-        clearSelect(elements.profile, "Run profiles unavailable");
+        elements.profile.update([], "", "Run profiles unavailable");
         renderSelectedProfile(elements, undefined);
         elements.profileMessage.textContent = queryError(error);
         this.options.onChange();
@@ -292,7 +292,7 @@ export class ProfileSelectionController {
     presetId: string,
     inheritedLoadingSequence?: number,
   ): Promise<void> {
-    this.options.abortDefaultsCheck();
+    this.options.abortControlsCheck();
     const elements = this.#elements;
     if (elements === undefined || this.#disposed) {
       return;
@@ -311,6 +311,7 @@ export class ProfileSelectionController {
         (choice) => choice.preset.presetId === presetId,
       );
       this.#selectedModelId = this.#selectedProfile?.preset.modelId;
+      elements.profile.setValue(this.#selectedProfile?.preset.presetId ?? "");
       elements.modelMessage.textContent = "";
       delete elements.modelMessage.dataset.visible;
       elements.modelMessage.hidden = true;

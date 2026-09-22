@@ -117,7 +117,7 @@ function renderWorkspace(
   };
   activeDisposers.push(dispose);
   return {
-    host,
+    host: document.body,
     dispose,
     requestUtility(command: "toggle-spatial" | "toggle-safe-mode" | "open-archive") {
       utilityRequestId += 1;
@@ -488,21 +488,27 @@ function queryButton(root: ParentNode, label: string) {
   );
 }
 
-function viewMenuSummary(root: ParentNode): HTMLElement | undefined {
-  return Array.from(root.querySelectorAll<HTMLElement>("summary")).find(
-    (summary) => summary.textContent?.replace(/\s+/gu, " ").trim() === "+ View",
-  );
+function viewMenuTrigger(root: ParentNode): HTMLButtonElement | undefined {
+  return root.querySelector<HTMLButtonElement>('button[aria-label="Choose a view type"]') ?? undefined;
+}
+
+function openViewMenu(root: ParentNode): HTMLElement {
+  const trigger = viewMenuTrigger(root);
+  if (trigger === undefined) throw new Error("Missing + View menu.");
+  if (trigger.getAttribute("aria-expanded") !== "true") {
+    trigger.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true }));
+  }
+  const menu = document.getElementById(trigger.getAttribute("aria-controls") ?? "");
+  if (menu === null) throw new Error("Missing portaled + View menu.");
+  return menu;
 }
 
 function chooseViewType(root: ParentNode, title: string): void {
-  const summary = viewMenuSummary(root);
-  if (summary === undefined) throw new Error("Missing + View menu.");
-  summary.click();
   const item = Array.from(
-    root.querySelectorAll<HTMLButtonElement>("[role='menuitem']"),
-  ).find((button) => button.querySelector("strong")?.textContent === title);
+    openViewMenu(root).querySelectorAll<HTMLElement>("[role='menuitem']"),
+  ).find((item) => item.querySelector("strong")?.textContent === title);
   if (item === undefined) throw new Error(`Missing ${title} view type.`);
-  item.click();
+  item.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
 }
 
 function openSessionOptions(
@@ -513,15 +519,15 @@ function openSessionOptions(
     'button[aria-label^="Session options for "]',
   )[index];
   if (trigger === undefined) throw new Error(`Missing session menu ${index}.`);
-  trigger.click();
-  const label = trigger.getAttribute("aria-label");
-  const panel = Array.from(
-    document.body.querySelectorAll<HTMLElement>(
-      ".workspace-tab-menu__items[role='menu']",
-    ),
-  ).find((candidate) => candidate.getAttribute("aria-label") === label);
-  if (panel === undefined) throw new Error(`Missing portaled session menu ${index}.`);
+  trigger.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true }));
+  const panel = document.getElementById(trigger.getAttribute("aria-controls") ?? "");
+  if (panel === null) throw new Error(`Missing portaled session menu ${index}.`);
   return { trigger, panel };
+}
+
+function activateMenuItem(item: HTMLElement | undefined): void {
+  if (item === undefined) throw new Error("Missing menu action.");
+  item.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
 }
 
 async function waitForElement<T extends Element>(
@@ -568,7 +574,9 @@ async function waitUntilAborted(signal: AbortSignal): Promise<void> {
 }
 
 async function waitFor(assertion: () => boolean | undefined): Promise<void> {
-  for (let attempt = 0; attempt < 150; attempt += 1) {
+  // Lazy bundled modules may still be compiling during a fresh multi-file run.
+  const deadline = performance.now() + 2_000;
+  while (performance.now() < deadline) {
     if (assertion()) {
       return;
     }
@@ -586,6 +594,11 @@ async function flushMicrotasks(): Promise<void> {
 export function setupWorkspaceFixtures(): void {
   beforeEach(() => {
     document.body.replaceChildren();
+    vi.stubGlobal("ResizeObserver", class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    });
     window.history.replaceState({}, "", "/");
     vi.stubGlobal("confirm", vi.fn(() => true));
     vi.stubGlobal(
@@ -670,6 +683,7 @@ export {
   MODEL_PROVIDER,
   numberedAgentSession,
   openSessionOptions,
+  activateMenuItem,
   queryButton,
   renderWorkspace,
   runtimeProjection,
@@ -678,7 +692,8 @@ export {
   semanticNeighborhoodForSessions,
   sessionWorkspace,
   spatialAgentSession,
-  viewMenuSummary,
+  viewMenuTrigger,
+  openViewMenu,
   waitFor,
   waitForElement,
   waitUntilAborted,

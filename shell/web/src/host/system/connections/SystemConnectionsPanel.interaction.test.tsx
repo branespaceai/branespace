@@ -1,3 +1,4 @@
+import { chooseConnectionOption, openConnectionDisclosure } from "./connectionTestControls";
 import { createSignal } from "solid-js";
 import { render } from "solid-js/web";
 import { afterEach, describe, expect, test, vi } from "vitest";
@@ -59,7 +60,7 @@ function mount(
       host,
     ),
   );
-  return host;
+  return document.body;
 }
 function fill(host: HTMLElement, label: string, value: string) {
   const element = requiredElement<HTMLInputElement>(
@@ -69,25 +70,17 @@ function fill(host: HTMLElement, label: string, value: string) {
   element.value = value;
   element.dispatchEvent(new Event("input", { bubbles: true }));
 }
-function choose(host: HTMLElement, label: string, value: string) {
-  const element = requiredElement<HTMLSelectElement>(
-    host,
-    `select[aria-label="${label}"]`,
-  );
-  element.value = value;
-  element.dispatchEvent(new Event("change", { bubbles: true }));
-}
 function ariaButton(host: HTMLElement, label: string) {
   return requiredElement<HTMLButtonElement>(
     host,
     `button[aria-label="${label}"]`,
   );
 }
-async function start(host: HTMLElement) {
-  await waitFor(() => !button(host, "Add connection").disabled);
-  button(host, "Add connection").click();
-  choose(host, "Connection service", TYPE_ID);
-  button(host, "Next").click();
+async function start(_host: HTMLElement) {
+  await waitFor(() => !button(document.body, "Add connection").disabled);
+  button(document.body, "Add connection").click();
+  await chooseConnectionOption(document.body, "Connection service", TYPE_ID);
+  button(document.body, "Next").click();
 }
 function source(): RemoteSource {
   return {
@@ -163,19 +156,59 @@ describe("Unified Connections", () => {
       remote,
       true,
     );
-    await waitFor(() => host.querySelectorAll("tbody tr").length === 1);
-    expect(host.querySelectorAll("table").length).toBe(1);
-    expect(host.textContent).not.toContain("plugin.template");
-    expect(host.textContent).not.toContain(CONNECTION_ID);
+    await waitFor(() => document.body.querySelectorAll("tbody tr").length === 1);
+    expect(document.body.querySelectorAll("table").length).toBe(1);
+    expect(document.body.textContent).not.toContain("plugin.template");
+    expect(document.body.textContent).not.toContain(CONNECTION_ID);
     ariaButton(host, "Set up Configured account").click();
     expect(
-      host.querySelector('dialog[open] [aria-label="OAuth sign-in"]'),
+      document.body.querySelector("[role=\"dialog\"][data-expanded] [aria-label=\"OAuth sign-in\"]"),
     ).not.toBeNull();
     expect(remote.createRemoteSource).not.toHaveBeenCalled();
     expect(remote.discoverRemoteCatalog).not.toHaveBeenCalled();
   });
 
-  test("a create wizard preserves drafts between steps and submits only on Finish, clearing secrets", async () => {
+  test("filters saved connections and includes deleted rows only when requested", async () => {
+    const host = mount(connectionOperations({ listConnections: vi.fn().mockResolvedValue(connectionList([
+      connectionRecord(), connectionRecord({ connectionId: "conn_deleted", displayName: "Old account", status: "deleted" }),
+    ])) }));
+    await waitFor(() => host.querySelectorAll("tbody tr").length === 1);
+    const count = () => host.querySelector(".connections-manager__count")?.textContent;
+    expect(count()).toBe("Connections: 1");
+    host.querySelector<HTMLInputElement>('.br-checkbox input')!.click();
+    expect(host.querySelectorAll("tbody tr")).toHaveLength(2);
+    fill(host, "Search connections", "old");
+    expect(host.querySelectorAll("tbody tr")).toHaveLength(1);
+    expect(host.querySelector("tbody tr")?.textContent).toContain("Old account");
+    expect(count()).toBe("Connections: 1");
+    expect(ariaButton(host, "Edit Old account").disabled).toBe(true);
+    fill(host, "Search connections", "unmatched");
+    expect(host.textContent).toContain("No matching connections");
+    expect(count()).toBe("Connections: 0");
+  });
+
+  test("details use keyboard tabs and opening the overview does not start tool setup", async () => {
+    const remote = remoteOperations();
+    remote.listRemoteSources.mockResolvedValue({ sources: [source()], nextAfterSourceId: null });
+    const host = mount(connectionOperations({ listConnections: vi.fn().mockResolvedValue(connectionList([connectionRecord()])) }), remote, true);
+    await waitFor(() => host.querySelectorAll("tbody tr").length === 1);
+    ariaButton(host, "Details for Configured account").click();
+    expect(host.querySelector('table[aria-label="Connection details"]')).not.toBeNull();
+    expect(host.querySelector('[aria-label="OAuth sign-in"]')).toBeNull();
+    expect(remote.inspectRemoteClientSelection).not.toHaveBeenCalled();
+    const overview = host.querySelector<HTMLButtonElement>('[role="tab"][data-key="overview"]')!;
+    overview.focus();
+    overview.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
+    await waitFor(() => host.querySelector('[aria-label="OAuth sign-in"]') !== null);
+    const setup = host.querySelector<HTMLButtonElement>('[role="tab"][data-key="setup"]')!;
+    expect(setup.getAttribute("aria-selected")).toBe("true");
+    expect(host.querySelector('[role="tabpanel"]')?.getAttribute("aria-labelledby")).toBe(setup.id);
+    expect(remote.createRemoteSource).not.toHaveBeenCalled();
+    expect(remote.authorizeRemoteCatalog).not.toHaveBeenCalled();
+    expect(remote.discoverRemoteCatalog).not.toHaveBeenCalled();
+  });
+
+  test("a create wizard preserves drafts between steps and submits only on Save connection, clearing secrets", async () => {
     const mutation = deferred<ConnectionRecord>();
     const createConnection = vi
       .fn<ConnectionOperations["createConnection"]>()
@@ -185,15 +218,15 @@ describe("Unified Connections", () => {
     fill(host, "Connection name", "My account");
     fill(host, "Server URL", "https://example.invalid");
     fill(host, "API key", "transient-test-value");
-    button(host, "Next").click();
+    button(document.body, "Next").click();
     expect(createConnection).not.toHaveBeenCalled();
-    button(host, "Previous").click();
+    button(document.body, "Back").click();
     expect(
       requiredElement<HTMLInputElement>(host, '[aria-label="Connection name"]')
         .value,
     ).toBe("My account");
-    button(host, "Next").click();
-    button(host, "Finish").click();
+    button(document.body, "Next").click();
+    button(document.body, "Save connection").click();
     await waitFor(() => createConnection.mock.calls.length === 1);
     expect(createConnection).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -207,21 +240,58 @@ describe("Unified Connections", () => {
     expect(
       requiredElement<HTMLInputElement>(host, 'input[type="password"]').value,
     ).toBe("");
-    expect(host.textContent).not.toContain("transient-test-value");
+    expect(document.body.textContent).not.toContain("transient-test-value");
+    expect(button(host, "Save connection").getAttribute("aria-busy")).toBe("true");
+    expect(button(host, "Save connection").querySelector<HTMLElement>(".ui-async-button__spinner")?.hidden).toBe(false);
+    expect(button(host, "Back").disabled).toBe(true);
+    expect(ariaButton(host, "Close connection editor").disabled).toBe(true);
+    expect(host.querySelector('.connection-wizard [role="alert"]')).toBeNull();
+    host.querySelector('.connection-wizard')!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    expect(host.querySelector('[role="alertdialog"]')).toBeNull();
     mutation.resolve(connectionRecord());
-    await waitFor(() => host.querySelector(".connection-editor") === null);
+    await waitFor(() => document.body.querySelector(".connection-editor") === null);
   });
 
-  test("invalid details cannot pass review by jumping to the final step", async () => {
+  test("invalid details stay on the current step and display a footer warning", async () => {
     const createConnection = vi.fn<ConnectionOperations["createConnection"]>();
     const host = mount(connectionOperations({ createConnection }));
     await start(host);
-    button(host, "Next").click();
-    expect(requiredElement(host, '[role="alert"]').textContent).toContain(
+    button(document.body, "Next").click();
+    expect(requiredElement(document.body, '[role="alert"]').textContent).toContain(
       "API key is required",
     );
-    ariaButton(host, "Review").click();
-    expect(button(host, "Finish").disabled).toBe(true);
+    expect(document.querySelector('.connection-wizard .br-dialog-window__footer [role="alert"]')).not.toBeNull();
+    expect(document.querySelector('.connection-wizard__intro h3')?.textContent).toBe("Configure your connection");
+    expect(document.querySelector('[aria-label="Review"]')).toBeNull();
+    expect(findButton(host, "Save connection")).toBeUndefined();
+    document.querySelector('.connection-editor')!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    expect(createConnection).not.toHaveBeenCalled();
+  });
+
+  test("invalid settings JSON blocks review and a corrected document updates the form", async () => {
+    const createConnection = vi.fn<ConnectionOperations["createConnection"]>();
+    const host = mount(connectionOperations({ createConnection }));
+    await start(host);
+    fill(host, "API key", "transient-test-value");
+    openConnectionDisclosure(host, "Advanced settings document");
+    const input = requiredElement<HTMLTextAreaElement>(host, 'textarea[aria-label="Connection settings JSON"]');
+    const changeDocument = (value: string) => {
+      input.value = value;
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+      input.dispatchEvent(new FocusEvent("blur"));
+    };
+    changeDocument("[]");
+    expect(input.getAttribute("aria-invalid")).toBe("true");
+    expect(document.getElementById(input.getAttribute("aria-describedby")!)?.textContent).toContain("Enter a JSON object");
+    button(host, "Next").click();
+    expect(button(host, "Next").disabled).toBe(false);
+    expect(host.querySelector('section.connection-editor__fields:not([hidden])')?.contains(input)).toBe(true);
+    expect(createConnection).not.toHaveBeenCalled();
+    changeDocument('{"endpoint":"https://updated.example.test"}');
+    expect(input.getAttribute("aria-invalid")).not.toBe("true");
+    expect(requiredElement<HTMLInputElement>(host, 'input[aria-label="Server URL"]').value).toBe("https://updated.example.test");
+    button(host, "Next").click();
+    expect(button(host, "Save connection").disabled).toBe(false);
     expect(createConnection).not.toHaveBeenCalled();
   });
 
@@ -239,11 +309,11 @@ describe("Unified Connections", () => {
     );
     await start(host);
     fill(host, "Server URL", "https://tools.example.test/mcp");
-    choose(host, "MCP authentication", "oauth_bearer");
-    button(host, "Next").click();
-    button(host, "Finish").click();
-    await waitFor(() => host.textContent?.includes("save result is unknown"));
-    expect(button(host, "Finish").disabled).toBe(true);
+    await chooseConnectionOption(document.body, "MCP authentication", "oauth_bearer");
+    button(document.body, "Next").click();
+    button(document.body, "Save connection").click();
+    await waitFor(() => document.body.textContent?.includes("save result is unknown"));
+    expect(button(document.body, "Save connection").disabled).toBe(true);
     expect(remote.createRemoteSource).not.toHaveBeenCalled();
     expect(createConnection).toHaveBeenCalledTimes(1);
   });
@@ -269,10 +339,10 @@ describe("Unified Connections", () => {
     );
     await start(host);
     fill(host, "Server URL", "https://tools.example.test/mcp");
-    choose(host, "MCP authentication", "oauth_bearer");
-    expect(host.textContent).toContain("register a public OAuth client");
-    button(host, "Next").click();
-    button(host, "Finish").click();
+    await chooseConnectionOption(document.body, "MCP authentication", "oauth_bearer");
+    expect(document.body.textContent).toContain("register a public OAuth client");
+    button(document.body, "Next").click();
+    button(document.body, "Save connection").click();
     await waitFor(() => remote.createRemoteSource.mock.calls.length === 1);
     expect(remote.createRemoteSource).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -281,25 +351,26 @@ describe("Unified Connections", () => {
         endpointSettingField: "endpoint",
       }),
     );
-    await waitFor(() => host.textContent?.includes("Not signed in"));
+    await waitFor(() => document.body.textContent?.includes("Not signed in"));
     expect(prepareOAuthSetup).not.toHaveBeenCalled();
     expect(remote.discoverRemoteCatalog).not.toHaveBeenCalled();
   });
 
   test("an uncertain MCP save reuses its exact request without creating a second connection", async () => {
     const remote = remoteOperations();
+    const retry = deferred<{ source: RemoteSource; duplicate: boolean }>();
     remote.createRemoteSource.mockRejectedValueOnce(
       new RemoteToolMutationError("outcome_unknown"),
-    );
+    ).mockReturnValueOnce(retry.promise);
     const operations = connectionOperations({});
     const host = mount(operations, remote, true);
     await start(host);
     fill(host, "Server URL", "https://tools.example.test/mcp");
-    choose(host, "MCP authentication", "oauth_bearer");
-    button(host, "Next").click();
-    button(host, "Finish").click();
-    await waitFor(() => host.textContent?.includes("Retry MCP setup"));
-    button(host, "Retry MCP setup").click();
+    await chooseConnectionOption(document.body, "MCP authentication", "oauth_bearer");
+    button(document.body, "Next").click();
+    button(document.body, "Save connection").click();
+    await waitFor(() => document.body.textContent?.includes("Retry MCP setup"));
+    button(document.body, "Retry MCP setup").click();
     await waitFor(() => remote.createRemoteSource.mock.calls.length === 2);
     const first = remote.createRemoteSource.mock.calls[0][0];
     const second = remote.createRemoteSource.mock.calls[1][0];
@@ -308,6 +379,11 @@ describe("Unified Connections", () => {
       signal: undefined,
     });
     expect(operations.createConnection).toHaveBeenCalledTimes(1);
+    expect(button(host, "Retry MCP setup").getAttribute("aria-busy")).toBe("true");
+    expect(button(host, "Retry MCP setup").disabled).toBe(true);
+    expect(host.querySelector('.connection-wizard__footer-stack')?.textContent).toContain("Completing tool setup");
+    retry.resolve({ source: source(), duplicate: false });
+    await waitFor(() => host.querySelector('.connection-editor') === null);
   });
 
   test("edit preserves the service and stored credentials", async () => {
@@ -317,11 +393,14 @@ describe("Unified Connections", () => {
         .mockResolvedValue(connectionList([connectionRecord()])),
     });
     const host = mount(operations);
-    await waitFor(() => host.querySelectorAll("tbody tr").length === 1);
+    await waitFor(() => document.body.querySelectorAll("tbody tr").length === 1);
     ariaButton(host, "Edit Configured account").click();
+    expect(host.querySelector('.connection-wizard__intro p')?.textContent).toBe("Step 1 of 2");
+    expect(button(host, "Back").disabled).toBe(true);
+    expect(host.querySelector('table[aria-label="Connection service"]')?.textContent).toContain("Example account");
     fill(host, "Connection name", "Renamed account");
-    button(host, "Next").click();
-    button(host, "Finish").click();
+    button(document.body, "Next").click();
+    button(document.body, "Save changes").click();
     await waitFor(
       () => vi.mocked(operations.updateConnection).mock.calls.length === 1,
     );
@@ -335,6 +414,58 @@ describe("Unified Connections", () => {
     expect(operations.createConnection).not.toHaveBeenCalled();
   });
 
+  test("the creation wizard has three sequential steps and validates before advancing", async () => {
+    const operations = connectionOperations({});
+    const host = mount(operations);
+    await waitFor(() => !button(host, "Add connection").disabled);
+    button(host, "Add connection").click();
+    expect(host.querySelector('.connection-wizard__intro p')?.textContent).toBe("Step 1 of 3");
+    expect(host.querySelector('.profile-wizard__steps')).toBeNull();
+    expect(button(host, "Back").disabled).toBe(true);
+    const next = button(host, "Next: Connection details");
+    expect(next.form).toBe(host.querySelector('.connection-editor'));
+    next.click();
+    expect(host.querySelector('.br-dialog-window__footer [role="alert"]')?.textContent).toContain("Choose the service");
+    await chooseConnectionOption(host, "Connection service", TYPE_ID);
+    next.click();
+    expect(host.querySelector('.connection-wizard__intro p')?.textContent).toBe("Step 2 of 3");
+    expect(button(host, "Next: Review").disabled).toBe(false);
+    expect(host.querySelector('.connection-wizard__footer-stack [role="alert"]')).toBeNull();
+    button(host, "Back").click();
+    expect(ariaButton(host, "Connection service").textContent).toContain("Example account");
+    expect(operations.createConnection).not.toHaveBeenCalled();
+  });
+
+  test.each([false, true])("closing the wizard requires confirmation and keeps the draft when cancelled (editing: %s)", async editing => {
+    const operations = connectionOperations({ listConnections: vi.fn().mockResolvedValue(connectionList(editing ? [connectionRecord()] : [])) });
+    const host = mount(operations);
+    if (editing) {
+      await waitFor(() => host.querySelectorAll("tbody tr").length === 1);
+      ariaButton(host, "Edit Configured account").click();
+    } else await start(host);
+    fill(host, "Connection name", "Unsaved name");
+    if (!editing) fill(host, "API key", "transient-test-value");
+    await new Promise(resolve => setTimeout(resolve, 0));
+    document.querySelector(".br-overlay")!.dispatchEvent(new MouseEvent("pointerdown", { button: 0, bubbles: true }));
+    expect(host.querySelector('.connection-editor')).not.toBeNull();
+    expect(host.querySelector('[role="alertdialog"]')).toBeNull();
+    host.querySelector('.connection-wizard')!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    await waitFor(() => host.querySelector('[role="alertdialog"]') !== null);
+    button(host, "Continue editing").click();
+    await waitFor(() => host.querySelector('[role="alertdialog"]') === null);
+    expect(requiredElement<HTMLInputElement>(host, 'input[aria-label="Connection name"]').value).toBe("Unsaved name");
+    if (!editing) expect(requiredElement<HTMLInputElement>(host, 'input[aria-label="API key"]').value).toBe("transient-test-value");
+    ariaButton(host, "Close connection editor").click();
+    button(host, "Close setup").click();
+    await waitFor(() => host.querySelector('.connection-editor') === null);
+    expect(operations.createConnection).not.toHaveBeenCalled();
+    expect(operations.updateConnection).not.toHaveBeenCalled();
+    if (!editing) {
+      await start(host);
+      expect(requiredElement<HTMLInputElement>(host, 'input[aria-label="API key"]').value).toBe("");
+    }
+  });
+
   test("deleting requires a dialog decision and preserves history visibility", async () => {
     const operations = connectionOperations({
       listConnections: vi
@@ -345,12 +476,12 @@ describe("Unified Connections", () => {
         ),
     });
     const host = mount(operations);
-    await waitFor(() => host.querySelectorAll("tbody tr").length === 1);
+    await waitFor(() => document.body.querySelectorAll("tbody tr").length === 1);
     ariaButton(host, "Delete Configured account").click();
     expect(operations.deleteConnection).not.toHaveBeenCalled();
-    button(host, "Delete connection").click();
-    await waitFor(() => host.textContent?.includes("Connection deleted."));
-    expect(host.querySelectorAll("tbody tr").length).toBe(0);
+    button(document.body, "Delete connection").click();
+    await waitFor(() => document.body.textContent?.includes("Connection deleted."));
+    expect(document.body.querySelectorAll("tbody tr").length).toBe(0);
     expect(operations.deleteConnection).toHaveBeenCalledTimes(1);
   });
 
@@ -369,14 +500,14 @@ describe("Unified Connections", () => {
       duplicate: false,
     });
     const host = mount(operations, remote, true);
-    await waitFor(() => !button(host, "Add connection").disabled);
+    await waitFor(() => !button(document.body, "Add connection").disabled);
     expect(remote.listRemoteSources).toHaveBeenCalledWith(
       expect.objectContaining({ afterSourceId: "next" }),
     );
     ariaButton(host, "Edit Configured account").click();
     fill(host, "Connection name", "Renamed tools");
-    button(host, "Next").click();
-    button(host, "Finish").click();
+    button(document.body, "Next").click();
+    button(document.body, "Save changes").click();
     await waitFor(() => remote.updateRemoteSource.mock.calls.length === 1);
     expect(remote.createRemoteSource).not.toHaveBeenCalled();
   });
@@ -408,8 +539,8 @@ describe("Unified Connections", () => {
     late.resolve(connectionList([connectionRecord()]));
     await Promise.resolve();
     await Promise.resolve();
-    expect(host.textContent).not.toContain("Configured account");
-    expect(button(host, "Add connection").disabled).toBe(true);
+    expect(document.body.textContent).not.toContain("Configured account");
+    expect(button(document.body, "Add connection").disabled).toBe(true);
   });
 });
 function catalog(): ActivatedSettingsCatalog {
@@ -429,7 +560,7 @@ function catalog(): ActivatedSettingsCatalog {
         settingsSchema: {
           type: "object",
           additionalProperties: false,
-          properties: { endpoint: { type: "string" } },
+          properties: { endpoint: { type: "string", title: "Server URL" } },
         },
         secretRequirements: [
           {
@@ -523,7 +654,7 @@ function findButton(
   text: string,
 ): HTMLButtonElement | undefined {
   return Array.from(root.querySelectorAll<HTMLButtonElement>("button")).find(
-    (item) => item.textContent?.trim() === text,
+    (item) => item.textContent?.trim() === text || (text === "Next" && item.textContent?.trim().startsWith("Next:")),
   );
 }
 

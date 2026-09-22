@@ -223,20 +223,11 @@ export function openAuthorityManagement(elements: WorkspaceElements): void {
   ) {
     return;
   }
-  if (typeof elements.authorityDialog.showModal === "function") {
-    elements.authorityDialog.showModal();
-  } else {
-    elements.authorityDialog.setAttribute("open", "");
-  }
+  elements.authorityDialog.show();
 }
 
 export function closeAuthorityManagement(elements: WorkspaceElements): void {
-  if (!elements.authorityDialog.open) return;
-  if (typeof elements.authorityDialog.close === "function") {
-    elements.authorityDialog.close();
-  } else {
-    elements.authorityDialog.removeAttribute("open");
-  }
+  elements.authorityDialog.close();
 }
 
 function placeAuthorityInPrompt(
@@ -293,7 +284,7 @@ function renderToolGrantManagement(
       const revoke = document.createElement("button");
       revoke.type = "button";
       revoke.className =
-        "agentic-secondary-action agentic-authority-grant-row__revoke";
+        "br-button agentic-secondary-action agentic-authority-grant-row__revoke";
       revoke.dataset.authorityGrantKind = grant.kind;
       revoke.textContent = `Revoke ${authorityGrantLabel(grant.kind)}`;
       setUiTooltip(

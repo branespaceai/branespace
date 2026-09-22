@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, test, vi } from "vitest";
-import type { LocalArtifactImportOutcome } from "../../../contracts/agents/agentic";
+import type { AgentSessionView, LocalArtifactImportOutcome } from "../../../contracts/agents/agentic";
+import { emptySession } from "../interactionFixtures/sessions.test.fixture";
 import { buildWorkspace, type WorkspaceElements } from "../workspace/view";
 import { ArtifactCompositionController } from "./composition";
 
@@ -62,9 +63,37 @@ describe("Artifact composition import lifetime", () => {
     setup.controller.dispose();
     expect(revokeObjectURL).toHaveBeenCalledExactlyOnceWith("blob:composition-preview");
   });
+
+  test("removing an unsent file in a selected conversation refreshes its chips", async () => {
+    const setup = fixture(emptySession());
+    const first = completedImport();
+    const second: LocalArtifactImportOutcome = {
+      ...first, artifactId: "second-artifact", artifact: {
+        ...first.artifact!, artifactId: "second-artifact", versionId: "second-version",
+        displayName: "second.png",
+      },
+    };
+    setup.importLocalArtifact.mockResolvedValueOnce(first).mockResolvedValueOnce(second);
+    await setup.controller.importFiles([
+      new File(["image"], "image.png", { type: "image/png" }),
+      new File(["image"], "second.png", { type: "image/png" }),
+    ]);
+    expect(setup.elements.attachmentList.children).toHaveLength(2);
+
+    setup.controller.removeAttachment("second-artifact");
+
+    expect(setup.controller.submissionAttachments().map((item) => item.artifactId)).toEqual(["artifact"]);
+    expect(setup.elements.attachmentList.children).toHaveLength(1);
+    expect(setup.elements.attachmentList.textContent).toContain("image.png");
+    expect(setup.elements.attachmentList.textContent).not.toContain("second.png");
+    expect(setup.elements.attachmentStatus.textContent).toContain("remains in local Branespace storage");
+    expect(revokeObjectURL).toHaveBeenCalledOnce();
+    setup.controller.dispose();
+    expect(revokeObjectURL).toHaveBeenCalledTimes(2);
+  });
 });
 
-function fixture() {
+function fixture(session?: AgentSessionView) {
   class PreviewURL extends URL {
     static createObjectURL = createObjectURL;
     static revokeObjectURL = revokeObjectURL;
@@ -80,7 +109,7 @@ function fixture() {
   const onAttachmentCountChanged = vi.fn();
   const controller = new ArtifactCompositionController({
     operations: { importLocalArtifact }, getElements: () => state.elements,
-    getSession: () => undefined, getSelectedProfile: () => undefined,
+    getSession: () => session, getSelectedProfile: () => undefined,
     isRunning: () => false, isAuthorityChanging: () => false,
     isUncertain: () => false, isDisposed: () => false,
     request: () => ({ signal: new AbortController().signal, abort: vi.fn(), finish }),

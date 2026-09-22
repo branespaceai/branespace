@@ -1,0 +1,9 @@
+/* UIKit-owned. */
+@layer br.controls {
+  .br-notice { display: flex; align-items: flex-start; gap: .65rem; padding: .75rem; border: 1px solid var(--br-border); border-radius: var(--br-radius-control); background: var(--br-inset); color: var(--br-text-muted); font-size: .75rem; line-height: 1.6; }
+  .br-notice .br-icon { width: 1rem; height: 1rem; margin-top: .12rem; }
+  .br-notice[data-tone="error"] { color: var(--br-danger); border-color: color-mix(in srgb, var(--br-danger) 45%, var(--br-border)); }
+  .br-notice[data-tone="warning"] { color: var(--br-warning); border-color: color-mix(in srgb, var(--br-warning) 40%, var(--br-border)); }
+  .br-notice[data-tone="info"] { color: var(--br-text-secondary); }
+  .br-notice[data-tone="success"] { color: var(--br-success); }
+}

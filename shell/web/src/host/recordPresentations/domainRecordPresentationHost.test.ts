@@ -16,11 +16,11 @@ const RETRY_ACTION_ID = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
 const RECORD_ID = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
 const ACCOUNT_ID = "dddddddd-dddd-4ddd-8ddd-dddddddddddd";
 const originalShowModal = Object.getOwnPropertyDescriptor(
-  HTMLDialogElement.prototype,
+  HTMLDivElement.prototype,
   "showModal",
 );
 const originalClose = Object.getOwnPropertyDescriptor(
-  HTMLDialogElement.prototype,
+  HTMLDivElement.prototype,
   "close",
 );
 
@@ -28,15 +28,15 @@ describe("host-owned domain-record presentations", () => {
   beforeEach(() => {
     document.body.replaceChildren();
     vi.stubGlobal("crypto", { randomUUID: () => ACTION_ID });
-    Object.defineProperty(HTMLDialogElement.prototype, "showModal", {
+    Object.defineProperty(HTMLDivElement.prototype, "showModal", {
       configurable: true,
-      value: function showModal(this: HTMLDialogElement) {
+      value: function showModal(this: HTMLDivElement) {
         this.setAttribute("open", "");
       },
     });
-    Object.defineProperty(HTMLDialogElement.prototype, "close", {
+    Object.defineProperty(HTMLDivElement.prototype, "close", {
       configurable: true,
-      value: function close(this: HTMLDialogElement) {
+      value: function close(this: HTMLDivElement) {
         this.removeAttribute("open");
         this.dispatchEvent(new Event("close"));
       },
@@ -46,8 +46,8 @@ describe("host-owned domain-record presentations", () => {
   afterEach(() => {
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
-    restoreDescriptor(HTMLDialogElement.prototype, "showModal", originalShowModal);
-    restoreDescriptor(HTMLDialogElement.prototype, "close", originalClose);
+    restoreDescriptor(HTMLDivElement.prototype, "showModal", originalShowModal);
+    restoreDescriptor(HTMLDivElement.prototype, "close", originalClose);
     document.body.replaceChildren();
   });
 
@@ -62,8 +62,8 @@ describe("host-owned domain-record presentations", () => {
 
     const create = button(toolbar, "Create example");
     create.click();
-    const dialog = document.querySelector<HTMLDialogElement>(".domain-record-dialog");
-    expect(dialog?.open).toBe(true);
+    const dialog = document.querySelector<HTMLDivElement>(".domain-record-dialog");
+    expect(dialog?.isConnected ?? false).toBe(true);
     expect(dialog?.textContent).toContain("Add one record.");
     expect(dialog?.querySelector('input[name="label"]')).not.toBeNull();
     expect(dialog?.querySelector('select[name="status"]')).not.toBeNull();
@@ -97,9 +97,9 @@ describe("host-owned domain-record presentations", () => {
     const { host } = mountedHost(operations);
     const outcome = host.presentCreate(reference());
     await waitFor(() =>
-      document.querySelector<HTMLDialogElement>(".domain-record-dialog")?.open === true
+      document.querySelector<HTMLDivElement>(".domain-record-dialog")?.hasAttribute("data-expanded") === true
     );
-    const dialog = document.querySelector<HTMLDialogElement>(".domain-record-dialog");
+    const dialog = document.querySelector<HTMLDivElement>(".domain-record-dialog");
     input(dialog, "label").value = "Uncertain";
     select(dialog, "status").value = "open";
     submit(dialog);
@@ -132,7 +132,7 @@ describe("host-owned domain-record presentations", () => {
     const { host } = mountedHost(operations, changed);
     await host.refreshCatalog();
     await host.openRecord("example.record.v1", RECORD_ID);
-    const dialog = document.querySelector<HTMLDialogElement>(".domain-record-dialog");
+    const dialog = document.querySelector<HTMLDivElement>(".domain-record-dialog");
 
     button(dialog, "Update example").click();
     input(dialog, "label").value = "Revised";
@@ -158,7 +158,7 @@ describe("host-owned domain-record presentations", () => {
       expect.objectContaining({ recordId: RECORD_ID, expectedRevision: 8 }),
     );
     expect(changed).toHaveBeenCalledTimes(2);
-    expect(dialog?.open).toBe(false);
+    expect(dialog?.isConnected ?? false).toBe(false);
     host.dispose();
   });
 
@@ -168,7 +168,7 @@ describe("host-owned domain-record presentations", () => {
     const { host, toolbar } = mountedHost(operations);
     await host.refreshCatalog();
     button(toolbar, "Create example").click();
-    const dialog = document.querySelector<HTMLDialogElement>(".domain-record-dialog");
+    const dialog = document.querySelector<HTMLDivElement>(".domain-record-dialog");
     input(dialog, "label").value = "Uncertain";
     select(dialog, "status").value = "open";
     submit(dialog);
@@ -199,7 +199,7 @@ describe("host-owned domain-record presentations", () => {
     const { host, toolbar } = mountedHost(operations);
     await host.refreshCatalog();
     button(toolbar, "Create example").click();
-    const dialog = document.querySelector<HTMLDialogElement>(".domain-record-dialog");
+    const dialog = document.querySelector<HTMLDivElement>(".domain-record-dialog");
     input(dialog, "label").value = "Rejected first";
     select(dialog, "status").value = "open";
 
@@ -266,7 +266,7 @@ describe("host-owned domain-record presentations", () => {
 
     button(toolbar, "Create contact").click();
     await waitFor(() => document.querySelector('select[name="account_id"]') !== null);
-    const dialog = document.querySelector<HTMLDialogElement>(".domain-record-dialog");
+    const dialog = document.querySelector<HTMLDivElement>(".domain-record-dialog");
     input(dialog, "name").value = "Ada Lovelace";
     select(dialog, "account_id").value = ACCOUNT_ID;
     input(dialog, "probability").value = "75";
@@ -293,14 +293,14 @@ describe("host-owned domain-record presentations", () => {
     const operations = operationsFixture();
     const { host } = mountedHost(operations);
     const cancelled = host.presentCreate(reference());
-    await waitFor(() => document.querySelector<HTMLDialogElement>(".domain-record-dialog")?.open === true);
-    document.querySelector<HTMLDialogElement>(".domain-record-dialog")?.dispatchEvent(
-      new Event("cancel", { cancelable: true }),
+    await waitFor(() => document.querySelector<HTMLDivElement>(".domain-record-dialog")?.hasAttribute("data-expanded") === true);
+    document.querySelector<HTMLDivElement>(".domain-record-dialog")?.dispatchEvent(
+      new KeyboardEvent("keydown", {key: "Escape", bubbles: true, cancelable: true}),
     );
     await expect(cancelled).resolves.toBe("cancelled");
 
     const unavailable = host.presentCreate(reference());
-    await waitFor(() => document.querySelector<HTMLDialogElement>(".domain-record-dialog")?.open === true);
+    await waitFor(() => document.querySelector<HTMLDivElement>(".domain-record-dialog")?.hasAttribute("data-expanded") === true);
     host.dispose();
     await expect(unavailable).resolves.toBe("unavailable");
 
@@ -314,7 +314,7 @@ describe("host-owned domain-record presentations", () => {
     controller.abort();
     deferred.resolve(catalog());
     await expect(aborted).resolves.toBe("unavailable");
-    expect(document.querySelector<HTMLDialogElement>(".domain-record-dialog")?.open).not.toBe(true);
+    expect(document.querySelector<HTMLDivElement>(".domain-record-dialog")?.hasAttribute("data-expanded") ?? false).not.toBe(true);
     mounted.host.dispose();
   });
 
@@ -338,7 +338,7 @@ describe("host-owned domain-record presentations", () => {
     await waitFor(() => readOperations.readDomainRecord.mock.calls.length === 1);
     controller.abort();
     await expect(pending).resolves.toBe("unavailable");
-    expect(document.querySelector<HTMLDialogElement>(".domain-record-dialog")?.open).not.toBe(true);
+    expect(document.querySelector<HTMLDivElement>(".domain-record-dialog")?.hasAttribute("data-expanded") ?? false).not.toBe(true);
     first.host.dispose();
 
     const tombstoneOperations = operationsFixture({

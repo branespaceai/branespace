@@ -10,39 +10,121 @@ require separate conformance evidence. Existing published packages remain exact.
 
 ## Contract rules
 
-### Saved Agent Request Defaults
+### Explicit Response-Construction Selection (2026-09-21)
 
-The 2026-09-13 saved-defaults amendment fixes one generic Setting coordinate:
-`scope_type=app`, `scope_id=agentic_engine`, `key=run_defaults.v1`. Existing
-`kernel.setting.set` events are canonical; the mutable settings row is a projection.
-The value has exactly `computer_allowance` (integer 1..16),
-`delegation_lifetime_seconds` (integer 1..3600), and `response_operators` (null or
-an ordered array of at most 32 identifiers). Booleans are not integers. Each
-identifier has 1..255 characters drawn only from ASCII letters, digits, `_`, `.`,
-`:`, and `-`. Order, repetitions, null, and an empty selected array remain distinct.
+The former saved-defaults amendment's combined Setting coordinate
+`scope_type=app`, `scope_id=agentic_engine`, `key=run_defaults.v1` is retired from
+live editing and request-default resolution. Its numeric values belong to
+ADR-123's current computer-delegation policy. Its 2026-09-22 amendment removes
+fixed 16-action/3600-second upper bounds in the shared host-private envelopes;
+current user policy and exact numeric/timestamp validation remain authoritative.
+Published plugin package bytes and historical accepted values stay unchanged.
+This companion keeps only explicit generic response-construction selection,
+independent of Engine implementation and capability-policy ceilings.
 
-`GET /api/v1/agent-run-defaults` returns exactly `schema_id=agent.run.defaults.v1`,
-`revision`, and `defaults`. Absence means revision null and values 16, 1800, null.
-Otherwise revision is the positive canonical setting-event sequence, at most
-9,007,199,254,740,991; canonical value and current projection must agree.
-Missing or corrupt evidence is unavailable, never absence. PUT accepts exactly
-`expected_revision` and `defaults`, validates the closed value, and compares
-revision in the same transaction as the event and projection update. Successful
-PUT has a non-null revision, including the first explicit save of initial values.
-Neither operation accepts a query string or Idempotency-Key; GET accepts no body.
-Existing local-operator authority precedes parsing. Conflict is 409; invalid
-values are 422; unavailable custody is 503. An uncertain commit is 503 with
-`agent_run_defaults_outcome_unknown` and requires a successful inspection before
-another write. The Shell never retries a write automatically.
+The new generic Setting coordinate is `scope_type=app`,
+`scope_id=response_construction`, `key=selection.v1`. Its value has exactly
+`operator_provider_ids`: null or an ordered array of at most 32 identifiers.
+Each identifier has 1..255 characters drawn only from ASCII letters, digits, `_`,
+`.`, `:`, and `-`. Order, repetitions, null, and an empty selected array remain
+distinct. Absence has revision null and selection null; it selects no construction.
 
-Apart from the explicit response-operator selection, these settings contain no
-Profile, provider, tool, credential, permission, or Run identity. Before explicit
-Send the Shell reads and owns a value snapshot;
-the existing preparation seals it under ordinary permission rules. Changes
-invalidate only pending reviews and new preparations, never accepted Runs.
-ADR-147 fixes capture and separate signed construction review for ordinary
-sequential turns, including an empty selected array. Defaults do not expand
-operator authority or the function-tool construction identities admitted below.
+`GET /api/v1/response-construction-selection` returns exactly
+`schema_id=response.construction.selection.v1`, `revision`, and
+`operator_provider_ids`. Otherwise revision is the positive canonical
+`kernel.setting.set` event sequence, at most 9,007,199,254,740,991;
+canonical value and current projection must agree. Missing or corrupt evidence
+is unavailable, never absence. PUT accepts exactly `expected_revision` and
+`operator_provider_ids`, validates the closed value, and compares revision in
+the same transaction as the event and projection update. Successful PUT has a
+non-null revision, including the first explicit save of null. Local-operator
+authority precedes parsing. This exact coordinate is reserved to its typed owner;
+the generic Setting mutation API rejects it and cannot bypass value validation,
+canonical-revision CAS or uncertain-write handling. The Shell never retries a
+write automatically; uncertain completion requires inspection before another write.
+
+ADR-123's startup conversion atomically preserves valid legacy numeric policy
+and operator selection through new Setting events. It leaves legacy events
+untouched, preserves existing destination settings, and fails closed on
+inconsistent evidence. GET is read-only and performs no conversion. The former
+combined defaults endpoint and compiled Engine manager are removed; plugin
+configuration remains declaration-driven through the generic module editor.
+
+Before explicit Send the Shell captures displayed policy and response selection;
+the existing preparation seals their values under ordinary permission rules.
+Observed policy or selection revision changes invalidate the Shell's unsubmitted
+draft review of that snapshot, including change-back. This does not bind an
+explicit caller request or retained preparation to the mutable saved selection
+revision. A later saved-selection change cannot replace or invalidate that
+request's exact operator list, consent, accepted intent, grants or deadlines.
+Current computer policy values continue to fence new admissions independently.
+ADR-147 fixes accepted v1/v2/v3 readback and separate signed construction review,
+including an empty selected array. Saved selection does not expand operator
+authority or the function-tool construction identities admitted below. An omitted
+direct caller request never inherits this saved selection; the caller or Shell
+must select construction explicitly.
+
+### Function-Tool Model-Round Policy (2026-09-22)
+
+The typed `agent.run` policy owns only `maximum_model_rounds` for this ADR's
+function-tool execution profiles. Its Setting coordinate is
+`scope_type=capability_policy`, `scope_id=agent.run`, `key=execution.v1`, and its
+authority profile is `agent.run.policy.execution.v1`. The closed policy value has
+exactly `maximum_model_rounds`, a positive exact integer no greater than
+9,007,199,254,740,991. This is an exact-encoding bound, not an operational ceiling;
+booleans, fractional values and unsafe numeric encodings are invalid. Absence has
+revision null and initial value 33. A present revision identifies the positive
+canonical `kernel.setting.set` event sequence; canonical value and projection
+must agree. Missing or inconsistent evidence is unavailable, never absence.
+
+`GET /api/v1/agent-run-policy` returns exactly `schema_id=agent.run.policy.v1`,
+`capability_name=agent.run`, `authority_profile_id=agent.run.policy.execution.v1`,
+`revision`, `policy`, and read-only `policy_schema`. The schema is an object with
+one required integer field, `maximum_model_rounds`, a title and description,
+minimum 1, no artificial maximum, and no additional properties. The owner
+produces this schema for generic Shell presentation; it is not submitted or
+persisted as caller authority. PUT accepts exactly `expected_revision` and
+`policy`. Local-operator authority precedes parsing; validation, canonical CAS,
+event append and projection update share one transaction. The generic Setting
+mutation API rejects this reserved coordinate. Reads perform no mutation; unknown
+write completion is inspected and never automatically retried.
+
+New preparation includes the closed optional host-private plan field
+`agent_run_policy`, with exactly `revision` and `policy` as above. It is always
+present on newly prepared function-tool plans, included in the existing signed
+plan commitment, and displayed for review. It is not a caller-supplied override.
+Historical plans without it mean 33. Initialization copies exactly the prepared
+snapshot into the existing canonical `Job.created` metadata field
+`agent_run_policy` in the same transaction as Job/Run creation, before any
+effect. It never re-reads a larger policy to expand the reviewed plan. No separate
+budget event, durable object or accepted-conversation event variant is added.
+Run inspection joins the exact Run to its Job's canonical creation fact and
+verifies agreement with the Job projection. Historical Jobs without this field
+mean 33; new live execution requires its captured field. Malformed or missing
+required capture fails closed and is never repaired from mutable policy.
+
+For every subsequent model Move, the host checks the next model-call ordinal is
+at most `min(captured maximum_model_rounds, current maximum_model_rounds)` under
+the existing model-admission transaction fence. Policy mutation and admission
+are serialized there. The entire old envelope is not rejected merely because a
+lower current ceiling still permits that next ordinal. Raising never expands
+the immutable captured budget; change-back alone is not revocation. Cancellation,
+settlement and unknown-outcome inspection remain available after tightening.
+Model-call result-release ordinals follow the captured budget, so already
+admitted results can settle even when current policy is reduced. No call is
+replayed or an expired/revoked authority revived.
+
+The worker context may expose read-only `maximum_model_rounds` from the exact
+prepared snapshot. The corresponding host-private worker transport may omit it
+only for legacy compatibility, interpreted as 33; new workers receive it
+explicitly. The value confers no authority and the host independently enforces
+admission. Plugin settings such as stopping preferences remain opaque to Core;
+the Engine chooses its own strategy and can reserve finalization rounds or emit
+an existing public-activity advisory when a preference exceeds its sealed budget.
+No concrete Engine key enters a Core policy or schema. Other execution profiles,
+32 selected definitions, 32 tool proposals/invocations, 64 ordered exchange
+entries, all byte limits and published plugin package bytes remain unchanged.
+No host transcript truncation or new model package is admitted by this amendment.
 
 ### Tools Belong To An Exact Agent Run Profile
 
@@ -4224,7 +4306,9 @@ packages; all reused request/response schema coordinates keep their exact bytes.
 All maxima below are inclusive and enforced before allocation, traversal,
 provider access, argument rendering, or custody. A tighter independently bound
 Run, capability, provider, or host-policy limit wins; no caller may raise a
-maximum. Deadlines use a monotonic remaining-time budget within a process and
+maximum. The model-round rows are the sole policy-bound exception: their former
+fixed 33 becomes the captured/current ceiling defined above, while other package
+and protocol capacities remain fixed. Deadlines use a monotonic remaining-time budget within a process and
 revalidated UTC epoch milliseconds for durable expiry. Clock rollback never
 extends a prepared deadline. Bound time remaining must be positive.
 
@@ -4244,8 +4328,9 @@ extends a prepared deadline. Bound time remaining must be positive.
 | One remote tool id UTF-8 bytes | 255 |
 | Complete model definition array canonical UTF-8 bytes | 524,288 |
 | Ordered exchange entries / canonical UTF-8 bytes | 64 / 262,144 |
-| Tool proposals / tool invocations / model rounds per Run | 32 / 32 / 33 |
-| Result-release ordinals per Run | 33 |
+| Tool proposals / tool invocations per Run | 32 / 32 |
+| Model rounds per Run | Captured/current policy; initial and historical 33 |
+| Result-release ordinals per Run | Captured model-round budget |
 | Materialized Run-delegated request commitments per tool | 32 |
 | Tool-operation approval lifetime / one tool operation | 120 / 60 seconds |
 | Complete trusted argument rendering UTF-8 bytes | 393,216 |

@@ -1,0 +1,7 @@
+/* UIKit-owned. */
+@layer br.controls {
+  .br-badge { display: inline-flex; align-items: center; gap: .35rem; min-height: 1.5rem; padding: .15rem .55rem; border: 1px solid var(--br-border); border-radius: 99rem; color: var(--br-text-secondary); font-size: .65rem; line-height: 1.3; white-space: nowrap; background: var(--br-highlight); }
+  .br-badge[data-tone="success"] { color: var(--br-success); }
+  .br-badge[data-tone="accent"] { color: var(--br-accent); }
+  .br-badge[data-tone="warning"] { color: var(--br-warning); }
+}

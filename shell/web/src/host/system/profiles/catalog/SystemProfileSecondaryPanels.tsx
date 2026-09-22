@@ -1,26 +1,32 @@
+import { Badge, Button, Tabs } from "@brane-uikit";
 import { For, Show, createMemo, createSignal } from "solid-js";
 import { Portal } from "solid-js/web";
 
 import type { EmbeddingTargetPreset } from "../../../../contracts/onboarding/onboarding";
-import type { ContractProfile } from "../../../../contracts/plugins/pluginSystem";
 
 import type {
   SystemProfilesController,
   SystemProfilesControllerProps,
 } from "./systemProfilesController";
 import {
+  ProfileDialog,
   ProfileError,
   ProfileHelpTip,
   ProfileStatus,
-  humanizeCapability,
   providerDisplayName,
 } from "./SystemProfilePresentation";
+import { UiAlert, UiAsyncButton, UiKeyValueTable } from "../../../ui/UiPrimitives";
+import { ProfileDisclosure, ProfileIconAction } from "../configuration/ProfileControls";
 import { EmbeddingProfileEditor } from "../configuration/EmbeddingProfileEditor";
+import type { RunControlsOperations } from "../../../../contracts/agents/runRequestControls";
+import { ContractProfilesPanel } from "./ContractProfilesPanel";
 
 interface SystemProfileSecondaryPanelsProps
   extends SystemProfilesControllerProps {
   controller: SystemProfilesController;
+  readonly query?: string;
   readonly toolbarActionMount: () => HTMLDivElement | undefined;
+  readonly runControlOperations?: RunControlsOperations;
 }
 
 type EmbeddingDialog =
@@ -35,9 +41,7 @@ export function SystemProfileSecondaryPanels(
 ) {
   const [embeddingDialog, setEmbeddingDialog] = createSignal<EmbeddingDialog>();
   const [makeEmbeddingDefault, setMakeEmbeddingDefault] = createSignal(true);
-  const [contractDetails, setContractDetails] = createSignal<ContractProfile>();
   const {
-    agenda,
     agenticProviders,
     busyPresetId,
     clearDefaultEmbeddingPreset,
@@ -96,9 +100,11 @@ export function SystemProfileSecondaryPanels(
     ),
   );
 
+  const matches = (...values: string[]) => values.join(" ").toLowerCase().includes((props.query ?? "").trim().toLowerCase());
+  const embeddings = () => (embeddingPresets()?.presets ?? []).filter(preset => matches(preset.displayName, preset.embeddingModelId, providerDisplayName(preset.embeddingProviderId, preset.embeddingProviderPluginId)));
   return (
     <>
-      <Show when={agenda() === "embedding"}>
+      <Tabs.Content class="profile-category" value="embedding">
         <>
           <Show when={props.toolbarActionMount()}>
             {(mount) => (
@@ -107,7 +113,7 @@ export function SystemProfileSecondaryPanels(
                   ariaLabel="About embedding profiles"
                   label="Embedding profiles are independent from inference. Their Vector target v1 default applies only to future selections; it never mutates existing corpora, mixes vector spaces, or starts revectorization."
                 />
-                <button
+                <Button variant="primary"
                   class="system-action"
                   type="button"
                   disabled={
@@ -122,7 +128,7 @@ export function SystemProfileSecondaryPanels(
                   }}
                 >
                   Create embedding target
-                </button>
+                </Button>
               </Portal>
             )}
           </Show>
@@ -135,12 +141,11 @@ export function SystemProfileSecondaryPanels(
             {(message) => <ProfileError message={message} />}
           </For>
           <Show
-            when={(embeddingPresets()?.presets.length ?? 0) > 0}
+            when={embeddings().length > 0}
             fallback={
               <Show when={!props.controller.presetsLoading()}>
                 <p class="system-empty">
-                  No embedding targets are saved. Create one to define this
-                  family’s reusable default.
+                  {props.query?.trim() ? "No matching embedding profiles. Try another search." : "No embedding profiles yet. Create one to save a reusable model choice."}
                 </p>
               </Show>
             }
@@ -157,17 +162,16 @@ export function SystemProfileSecondaryPanels(
                   <thead>
                     <tr>
                       <th scope="col">Name</th>
-                      <th scope="col">Provider</th>
-                      <th scope="col">Model</th>
-                      <th scope="col">Availability</th>
-                      <th scope="col">Family default</th>
+                      <th scope="col">Provider and model</th>
+                      <th scope="col">Status</th>
+                      <th scope="col">Default</th>
                       <th scope="col" class="profile-inventory__actions-heading">
                         Actions
                       </th>
                     </tr>
                   </thead>
                   <tbody>
-                    <For each={embeddingPresets()?.presets ?? []}>
+                    <For each={embeddings()}>
                       {(preset) => {
                         const isDefault = () =>
                           embeddingPresets()?.defaultPresetId === preset.presetId;
@@ -179,12 +183,8 @@ export function SystemProfileSecondaryPanels(
                               </strong>
                             </th>
                             <td>
-                              {providerDisplayName(
-                                preset.embeddingProviderId,
-                                preset.embeddingProviderPluginId,
-                              )}
+                              <span class="profile-provider-model">{providerDisplayName(preset.embeddingProviderId, preset.embeddingProviderPluginId)} <code>({preset.embeddingModelId})</code></span>
                             </td>
-                            <td>{preset.embeddingModelId}</td>
                             <td>
                               <ProfileStatus
                                 isDefault={false}
@@ -192,35 +192,21 @@ export function SystemProfileSecondaryPanels(
                               />
                             </td>
                             <td>
-                              <span
-                                class={
-                                  isDefault()
-                                    ? "profile-family-default profile-family-default--active"
-                                    : "profile-family-default"
-                                }
-                              >
-                                {isDefault() ? "Family default" : "Not default"}
-                              </span>
+                              <Show when={isDefault()} fallback={<span class="system-muted">—</span>}><Badge class="br-badge">Default</Badge></Show>
                             </td>
                             <td>
                               <div class="profile-inventory__row-actions">
-                                <button
-                                  class="system-action system-action--quiet"
-                                  type="button"
-                                  aria-label={`View details for ${preset.displayName}`}
+                                <ProfileIconAction icon="eye"
+                                  label={`View details for ${preset.displayName}`}
                                   onClick={() =>
                                     openEmbeddingDialog({
                                       kind: "details",
                                       preset,
                                     })
                                   }
-                                >
-                                  Details
-                                </button>
-                                <button
-                                  class="system-action system-action--quiet"
-                                  type="button"
-                                  aria-label={`Edit ${preset.displayName}`}
+                                 />
+                                <ProfileIconAction icon="edit" primary
+                                  label={`Edit ${preset.displayName}`}
                                   disabled={
                                     props.operations === undefined ||
                                     busyPresetId() !== undefined ||
@@ -242,13 +228,9 @@ export function SystemProfileSecondaryPanels(
                                       preset,
                                     });
                                   }}
-                                >
-                                  Edit
-                                </button>
-                                <button
-                                  class="system-action system-action--quiet"
-                                  type="button"
-                                  aria-label={`${isDefault() ? "Clear default for" : "Make default"} ${preset.displayName}`}
+                                 />
+                                <ProfileIconAction icon="star"
+                                  label={`${isDefault() ? "Clear default for" : "Make default"} ${preset.displayName}`}
                                   disabled={
                                     props.operations === undefined ||
                                     busyPresetId() !== undefined
@@ -261,13 +243,9 @@ export function SystemProfileSecondaryPanels(
                                           preset.revision,
                                         ))
                                   }
-                                >
-                                  {isDefault() ? "Clear default" : "Set default"}
-                                </button>
-                                <button
-                                  class="system-action system-action--quiet system-action--danger"
-                                  type="button"
-                                  aria-label={`Delete ${preset.displayName}`}
+                                 />
+                                <ProfileIconAction icon="trash" danger
+                                  label={`Delete ${preset.displayName}`}
                                   disabled={
                                     props.operations === undefined ||
                                     busyPresetId() !== undefined
@@ -278,9 +256,7 @@ export function SystemProfileSecondaryPanels(
                                       preset,
                                     })
                                   }
-                                >
-                                  Delete
-                                </button>
+                                 />
                               </div>
                             </td>
                           </tr>
@@ -292,58 +268,12 @@ export function SystemProfileSecondaryPanels(
             </div>
           </Show>
 
+            <p class="profile-inventory__count">Embedding profiles: {embeddings().length}{props.query?.trim() ? ` of ${embeddingPresets()?.presets.length ?? 0}` : ""}</p>
             <Show when={embeddingDialog()}>
               {(dialog) => (
-                <div
-                  class="profile-subdialog-layer"
-                  role="presentation"
-                  onClick={(event) => {
-                    if (
-                      !embeddingEditorOpen() &&
-                      event.target === event.currentTarget
-                    ) {
-                      dismissEmbeddingDialog();
-                    }
-                  }}
-                >
-                  <section
-                    class="profile-subdialog"
-                    classList={{
-                      "profile-subdialog--wizard": embeddingEditorOpen(),
-                    }}
-                    role="dialog"
-                    aria-modal="true"
-                    aria-busy={busyPresetId() === "embedding-options"}
-                    aria-labelledby={`embedding-${dialog().kind}-title`}
-                    tabIndex={-1}
-                    onKeyDown={(event) => {
-                      if (event.key === "Escape") dismissEmbeddingDialog();
-                    }}
-                  >
-                    <header class="profile-subdialog__header">
-                      <div>
-                        <p class="system-chart__eyebrow">Embedding targets</p>
-                        <h4 id={`embedding-${dialog().kind}-title`}>
-                          {dialog().kind === "create"
-                            ? "Create embedding target"
-                            : dialog().kind === "edit"
-                              ? "Edit embedding target"
-                              : dialog().kind === "delete"
-                                ? "Delete embedding target?"
-                                : "Embedding target details"}
-                        </h4>
-                      </div>
-                      <button
-                        class="profile-subdialog__close"
-                        type="button"
-                        aria-label="Close embedding target dialog"
-                        disabled={busyPresetId() !== undefined}
-                        onClick={dismissEmbeddingDialog}
-                      >
-                        ×
-                      </button>
-                    </header>
-
+                <ProfileDialog wizard={embeddingEditorOpen()}
+                  title={dialog().kind === "create" ? "Create embedding target" : dialog().kind === "edit" ? "Edit embedding target" : dialog().kind === "delete" ? "Delete embedding target?" : "Embedding target details"}
+                  closeLabel="Close embedding target dialog" locked={busyPresetId() !== undefined} onClose={dismissEmbeddingDialog}>
                     <Show
                       when={
                         dialog().kind === "create" || dialog().kind === "edit"
@@ -393,94 +323,63 @@ export function SystemProfileSecondaryPanels(
                         <Show when={embeddingPresetError()}>
                           {(message) => <ProfileError message={message()} />}
                         </Show>
-                        <dl>
-                          <div>
-                            <dt>Name</dt>
-                            <dd>{preset().displayName}</dd>
-                          </div>
-                          <div>
-                            <dt>Provider</dt>
-                            <dd>
+                        <UiKeyValueTable label="Profile information" compact>
+                          <tr><th scope="row">Name</th><td>{preset().displayName}</td></tr>
+                          <tr><th scope="row">Provider</th><td>
                               {providerDisplayName(
                                 preset().embeddingProviderId,
                                 preset().embeddingProviderPluginId,
                               )}
-                            </dd>
-                          </div>
-                          <div>
-                            <dt>Model</dt>
-                            <dd>{preset().embeddingModelId}</dd>
-                          </div>
-                          <div>
-                            <dt>Family default</dt>
-                            <dd>
+                            </td></tr>
+                          <tr><th scope="row">Model</th><td>{preset().embeddingModelId}</td></tr>
+                          <tr><th scope="row">Family default</th><td>
                               {embeddingPresets()?.defaultPresetId ===
                               preset().presetId
                                 ? "Yes"
                                 : "No"}
-                            </dd>
-                          </div>
-                          <div>
-                            <dt>Availability</dt>
-                            <dd>{preset().availability}</dd>
-                          </div>
-                        </dl>
+                            </td></tr>
+                          <tr><th scope="row">Availability</th><td>{preset().availability}</td></tr>
+                        </UiKeyValueTable>
                         <Show when={preset().availabilityReason}>
                           {(reason) => (
-                            <p class="system-note system-note--attention">
+                            <UiAlert severity="warning">
                               {reason()}
-                            </p>
+                            </UiAlert>
                           )}
                         </Show>
-                        <details class="profile-technical-details">
-                          <summary>Technical details</summary>
-                          <dl>
-                            <div>
-                              <dt>Preset ID</dt>
-                              <dd>{preset().presetId}</dd>
-                            </div>
-                            <div>
-                              <dt>Provider ID</dt>
-                              <dd>{preset().embeddingProviderId}</dd>
-                            </div>
-                            <div>
-                              <dt>Provider plugin</dt>
-                              <dd>{preset().embeddingProviderPluginId}</dd>
-                            </div>
-                            <div>
-                              <dt>Revision</dt>
-                              <dd>{preset().revision}</dd>
-                            </div>
+                        <ProfileDisclosure title="Technical details">
+                          <UiKeyValueTable label="Profile information" compact>
+                            <tr><th scope="row">Preset ID</th><td>{preset().presetId}</td></tr>
+                            <tr><th scope="row">Provider ID</th><td>{preset().embeddingProviderId}</td></tr>
+                            <tr><th scope="row">Provider plugin</th><td>{preset().embeddingProviderPluginId}</td></tr>
+                            <tr><th scope="row">Revision</th><td>{preset().revision}</td></tr>
                             <Show when={preset().resolvedVectorSpaceDigest}>
                               {(digest) => (
-                                <div>
-                                  <dt>Vector space</dt>
-                                  <dd>
+                                <tr><th scope="row">Vector space</th><td>
                                     <code>{digest()}</code>
-                                  </dd>
-                                </div>
+                                  </td></tr>
                               )}
                             </Show>
-                          </dl>
-                        </details>
+                          </UiKeyValueTable>
+                        </ProfileDisclosure>
                         <Show when={dialog().kind === "delete"}>
-                          <p class="profile-subdialog__warning">
+                          <UiAlert severity="warning">
                             {embeddingPresets()?.defaultPresetId ===
                             preset().presetId
                               ? "This is the embedding-family default. Deleting it leaves the family without a default until you choose another target."
                               : "This removes the saved target from Core. Existing corpora and vectors are not deleted."}
-                          </p>
+                          </UiAlert>
                           <div class="profile-subdialog__actions">
-                            <button
+                            <Button variant="quiet"
                               class="system-action system-action--quiet"
                               type="button"
                               disabled={busyPresetId() !== undefined}
                               onClick={dismissEmbeddingDialog}
                             >
                               Cancel
-                            </button>
-                            <button
-                              class="system-action system-action--danger"
+                            </Button>
+                            <UiAsyncButton variant="quiet"
+                              class="system-action profile-danger-action"
                               type="button"
                               disabled={
                                 props.operations === undefined ||
@@ -498,224 +397,40 @@ export function SystemProfileSecondaryPanels(
                               }}
                             >
                               Delete target
-                            </button>
+                            </UiAsyncButton>
                           </div>
                         </Show>
                         <Show when={dialog().kind === "details"}>
                           <div class="profile-subdialog__actions">
-                            <button
+                            <Button variant="secondary"
                               class="system-action"
                               type="button"
                               onClick={dismissEmbeddingDialog}
                             >
                               Done
-                            </button>
+                            </Button>
                           </div>
                         </Show>
                       </div>
                     )}
                   </Show>
-                </section>
-              </div>
+              </ProfileDialog>
             )}
           </Show>
           </section>
         </>
-      </Show>
+      </Tabs.Content>
 
-      <Show when={agenda() === "contracts"}>
-        <>
-          <Show when={props.toolbarActionMount()}>
-            {(mount) => (
-              <Portal mount={mount()}>
-                <ProfileHelpTip
-                  ariaLabel="About capability contract profiles"
-                  label="Capability contract profiles are read-only identities published by plugins; they are not user run profiles. Create, edit, default, and delete apply only to run and embedding profiles."
-                />
-              </Portal>
-            )}
-          </Show>
-
-          <section
-            class="profile-inventory"
-            aria-label="Capability contract profiles"
-          >
-          <Show when={props.error}>
-            {(message) => <ProfileError message={message()} />}
-          </Show>
-          <Show when={props.profiles?.structurallyValid === false}>
-            <ProfileError message="Core reports that the capability-contract catalog is structurally invalid." />
-          </Show>
-          <Show when={props.profiles?.allReferencesResolved === false}>
-            <ProfileError message="Core reports unresolved capability-contract references." />
-          </Show>
-          <Show
-            when={(props.profiles?.profiles.length ?? 0) > 0}
-            fallback={
-              <Show when={!props.loading && props.error === undefined}>
-                <p class="system-empty">No capability contract profiles found.</p>
-              </Show>
-            }
-          >
-            <div
-              class="system-inventory__scroll profile-inventory__scroll"
-              aria-label="Capability contract profiles table"
-              tabIndex={0}
-            >
-              <table
-                class="system-inventory__table profile-inventory__table"
-                aria-label="Capability contract profiles"
-              >
-                <thead>
-                  <tr>
-                    <th scope="col">Capability</th>
-                    <th scope="col">Steward</th>
-                    <th scope="col">Media type</th>
-                    <th scope="col" class="profile-inventory__actions-heading">
-                      Actions
-                    </th>
-                  </tr>
-                </thead>
-                <tbody>
-                  <For each={props.profiles?.profiles ?? []}>
-                    {(profile) => (
-                      <tr>
-                        <th scope="row">
-                          {humanizeCapability(profile.capabilityName)}
-                        </th>
-                        <td>
-                          {providerDisplayName(
-                            profile.stewardPluginId,
-                            profile.stewardPluginId,
-                          )}
-                        </td>
-                        <td>{profile.mediaType}</td>
-                        <td>
-                          <div class="profile-inventory__row-actions">
-                            <button
-                              class="system-action system-action--quiet"
-                              type="button"
-                              aria-label={`View details for ${humanizeCapability(profile.capabilityName)}`}
-                              onClick={() => setContractDetails(profile)}
-                            >
-                              Details
-                            </button>
-                          </div>
-                        </td>
-                      </tr>
-                    )}
-                  </For>
-                </tbody>
-              </table>
-            </div>
-          </Show>
-          <Show when={contractDetails()}>
-            {(profile) => (
-              <div
-                class="profile-subdialog-layer"
-                role="presentation"
-                onClick={(event) => {
-                  if (event.target === event.currentTarget) {
-                    setContractDetails(undefined);
-                  }
-                }}
-              >
-                <section
-                  class="profile-subdialog"
-                  role="dialog"
-                  aria-modal="true"
-                  aria-labelledby="contract-profile-details-title"
-                  tabIndex={-1}
-                  onKeyDown={(event) => {
-                    if (event.key === "Escape") setContractDetails(undefined);
-                  }}
-                >
-                  <header class="profile-subdialog__header">
-                    <div>
-                      <p class="system-chart__eyebrow">
-                        Capability contract
-                      </p>
-                      <h4 id="contract-profile-details-title">
-                        {humanizeCapability(profile().capabilityName)}
-                      </h4>
-                    </div>
-                    <button
-                      class="profile-subdialog__close"
-                      type="button"
-                      aria-label="Close capability contract details"
-                      onClick={() => setContractDetails(undefined)}
-                    >
-                      ×
-                    </button>
-                  </header>
-                  <div class="profile-subdialog__details">
-                    <dl>
-                      <div>
-                        <dt>Steward</dt>
-                        <dd>
-                          {providerDisplayName(
-                            profile().stewardPluginId,
-                            profile().stewardPluginId,
-                          )}
-                        </dd>
-                      </div>
-                      <div>
-                        <dt>Media type</dt>
-                        <dd>{profile().mediaType}</dd>
-                      </div>
-                    </dl>
-                    <details class="profile-technical-details" open>
-                      <summary>Technical identities</summary>
-                      <dl>
-                        <div>
-                          <dt>Profile ID</dt>
-                          <dd>{profile().profileId}</dd>
-                        </div>
-                        <div>
-                          <dt>Capability</dt>
-                          <dd>{profile().capabilityName}</dd>
-                        </div>
-                        <div>
-                          <dt>Steward plugin</dt>
-                          <dd>{profile().stewardPluginId}</dd>
-                        </div>
-                        <div>
-                          <dt>Contract ID</dt>
-                          <dd>{profile().contractId}</dd>
-                        </div>
-                        <div>
-                          <dt>Contract digest</dt>
-                          <dd>
-                            <code>{profile().contractDigest}</code>
-                          </dd>
-                        </div>
-                        <div>
-                          <dt>Request schema</dt>
-                          <dd>{profile().requestSchemaId}</dd>
-                        </div>
-                        <div>
-                          <dt>Response schema</dt>
-                          <dd>{profile().responseSchemaId}</dd>
-                        </div>
-                      </dl>
-                    </details>
-                    <div class="profile-subdialog__actions">
-                      <button
-                        class="system-action"
-                        type="button"
-                        onClick={() => setContractDetails(undefined)}
-                      >
-                        Done
-                      </button>
-                    </div>
-                  </div>
-                </section>
-              </div>
-            )}
-          </Show>
-          </section>
-        </>
-      </Show>
+      <Tabs.Content class="profile-category" value="contracts">
+        <Show when={props.toolbarActionMount()}>
+          {mount => <Portal mount={mount()}>
+            <ProfileHelpTip ariaLabel="About capability contract profiles"
+              label="Each capability groups its declared contract variants and versions. Expand a row to compare their identities. Policy defaults are available on the applicable capability; plugin settings remain in Modules." />
+          </Portal>}
+        </Show>
+        <ContractProfilesPanel profiles={props.profiles} loading={props.loading} error={props.error}
+          query={props.query} runControlOperations={props.runControlOperations} />
+      </Tabs.Content>
     </>
   );
 }

@@ -83,11 +83,11 @@ describe("Agentic workspace interaction boundary", () => {
       );
       inputPreview?.focus();
       inputPreview?.click();
-      const dialog = host.querySelector<HTMLDialogElement>(
+      const dialog = document.querySelector<HTMLDivElement>(
         ".agentic-artifact-dialog",
       );
-      await waitFor(() => dialog?.open === true);
-      expect(dialog?.querySelector("h3")?.textContent).toBe("reference.png");
+      await waitFor(() => dialog?.isConnected === true);
+      expect(dialog?.querySelector(".br-dialog-window__title")?.textContent).toBe("reference.png");
       expect(
         dialog?.querySelector<HTMLImageElement>(".agentic-artifact-dialog__image")
           ?.alt,
@@ -98,7 +98,7 @@ describe("Agentic workspace interaction boundary", () => {
       download?.focus();
       await new Promise((resolve) => window.setTimeout(resolve, 0));
       expect(
-        dialog?.querySelector<HTMLElement>('.ui-tooltip[aria-hidden="false"]')
+        document.getElementById(download?.getAttribute("aria-describedby") ?? "")
           ?.textContent,
       ).toBe("Download this exact file");
       download?.click();
@@ -114,8 +114,8 @@ describe("Agentic workspace interaction boundary", () => {
         'button[aria-label="Preview file: reference.png"]',
       );
       expect(inputPreview?.isConnected).toBe(false);
-      queryButton(dialog!, "Close")?.click();
-      expect(dialog?.open).toBe(false);
+      queryButton(dialog!, "Close file preview")?.click();
+      expect(dialog?.isConnected).toBe(false);
       expect(document.activeElement).toBe(replacementPreview);
       expect(getContent).toHaveBeenCalledTimes(2);
     } finally {
@@ -168,9 +168,9 @@ describe("Agentic workspace interaction boundary", () => {
     host.querySelector<HTMLButtonElement>(
       'button[aria-label="Preview file: preview.png"]',
     )?.click();
-    const dialog = await waitForElement<HTMLDialogElement>(
+    const dialog = await waitForElement<HTMLDivElement>(
       host,
-      ".agentic-artifact-dialog[open]",
+      ".agentic-artifact-dialog[data-expanded]",
     );
     const image = dialog.querySelector<HTMLImageElement>(
       ".agentic-artifact-dialog__image",

@@ -145,6 +145,39 @@ otherwise it merely builds on the prior decision.
 
 ## Current Decision Spine
 
+The owner-approved 2026-09-21 ownership amendment coordinates ADR-123/147/159
+and ADR-149/153. It retires the compiled Agentic Engine manager and app-wide
+request-default template. Computer allowance and delegation lifetime are policy
+ceilings for `computer.execute`'s delegated-authority profile, independent of
+Engine implementation; current policy rejects excessive new admission, including
+retained preparation, without rewriting sealed requests or prior grants.
+Plugin declarations own implementation defaults and their user configuration.
+Explicit response-construction selection has separate generic custody and review.
+An atomic eventful conversion preserves valid saved numeric values and operator
+selection while leaving historical events, accepted v1/v2/v3 meanings and public
+packages unchanged. These bounded in-place corrections create no ADR identity.
+ADR-123's 2026-09-22 clarification exposes the policy owner's field schema as
+read-only inspection metadata for generic Shell forms. Backend validation,
+canonical policy revision, grants and admission remain authoritative and unchanged.
+Its owner-approved 2026-09-22 policy-ceiling amendment, coordinated with ADR-147/159,
+removes the fixed 16-action and 3600-second upper limits from host-owned computer
+authority envelopes. Current configured policy provides the operational ceiling;
+positive exact numeric representation and timestamp arithmetic remain checked.
+Initial values 16/1800 and historical accepted v1 readback remain unchanged.
+Published plugin package bytes, digests, predicates and other protocol bounds
+are unchanged; a larger policy never expands an already sealed request or grant.
+
+ADR-159's owner-approved 2026-09-22 model-round policy amendment, coordinated
+with ADR-123/147, replaces only its function-tool profiles' fixed 33 model-round
+ceiling with a configurable `agent.run` policy. Initial/historical 33 remains;
+positive exact representation has no arbitrary operational maximum. Preparation
+captures the displayed snapshot; canonical `Job.created` metadata preserves it
+before effects. Every later model admission obeys both captured and current
+ceilings. Raising cannot enlarge a sealed Run; settlement remains available.
+Plugin declarations own stopping preferences and the Shell renders owner schemas.
+The 32 definition/proposal/invocation and 64 exchange capacities, published package
+bytes, accepted-turn variants and other execution profiles remain unchanged.
+
 ADR-153's owner-approved 2026-09-19 amendment places provider managers in their
 own verified plugin artifacts and derives module settings/credentials from
 activated declarations. Its additive v2 bridge admits finitely declared,
@@ -185,6 +218,20 @@ ADR-159's 2026-09-16 MCP result-normalization correction admits bounded finite
 decimal result values as losslessly rendered untrusted JSON text. Existing
 canonical fields and public packages remain frozen; result-schema requirements,
 credential admission, custody limits and uncertain-effect rules are unchanged.
+
+```text
+Core-native statistics and optional provider reporting
+ADR-002 -> ADR-004 -> ADR-168
+ADR-074 -> ADR-079 -> ADR-081 -> ADR-168
+```
+
+ADR-168 owns the Core-native metric catalog and optional host-attributed
+reporting boundary. Input/output tokens are its first metrics. Canonical events
+feed a normalized, rebuildable definitions/observations/values projection.
+Existing model packages, terminal facts, grants and worker protocols remain
+unchanged. Missing counts stay unknown; no billing or completeness guarantee
+is implied. This primitive serves all conforming providers without special
+Core dependencies on OpenAI, Ollama, Gemini, AWS or Azure.
 
 ADR-121's owner-approved 2026-09-15 structured-retention amendment admits
 ADR-071's additive `model.infer.structured.v1` and ADR-081's explicit provider
@@ -367,12 +414,14 @@ canonical replacement at the same Profile id requires fresh compatibility
 selection and exact new grants; no old package, permission or accepted Run is
 rewritten. ADR-123 retains private artifact custody and existing worker semantics.
 
-Its 2026-09-13 saved-defaults amendment admits one local event-backed host request template, exposed by a
-compiled Agentic Engine System manager. The 2026-09-14 initiation amendment removes only the original
-undelegated/unconstructed accepted Shell turn's redundant outer prompt, preserving independent effect consent.
-Send captures current values before preparation; settings changes
-confer no permission and cannot change accepted Runs. Exact Profile navigation and generic permission refresh
-remain separate from parameter editing. ADR-147 governs captured ordinary sequential-turn limits.
+Its former 2026-09-13 saved-defaults amendment is corrected by the 2026-09-21
+ownership amendment: ADR-123 governs computer-policy ceilings; construction
+selection has separate generic custody; no compiled Engine manager remains.
+The 2026-09-14 initiation amendment removes only the original
+undelegated/unconstructed accepted Shell turn's redundant outer prompt, preserving
+independent effect consent. Send captures the displayed envelope and selection;
+current policy still gates future computer admission. Exact Profile navigation
+and generic permission refresh remain separate. ADR-147 preserves accepted intent.
 Its 2026-09-13 stable-context amendment adds disclosure scope v4, excluding exactly the Run binding's
 top-level host generation and the computer binding's host generation/resource reference from a closed
 semantic digest. All other commitments and exact Run custody remain; v3 grants retain historical inspection
@@ -570,8 +619,9 @@ and Brave managers: activated declarations drive generic settings and credential
 forms, while custom managers belong to their plugin's verified sandboxed view.
 Memory retains typed private custody, host confirmation and provider-private
 idempotency; declarations never grant generic transport or effect authority.
-ADR-159's host-owned Agentic Engine request defaults remain a compiled manager
-with an exact active backend dependency and typed inspect/compare-and-replace operations.
+The 2026-09-21 ownership amendment removes the remaining compiled Agentic Engine
+manager and concrete backend dependency. Plugin declarations own settings;
+ADR-123/159's policy and construction surfaces remain independent generic controls.
 
 ADR-150 admits the inert `domain_record_types` manifest family and one closed
 host-owned create/query/full-replace/logical-tombstone state machine over exact
@@ -623,6 +673,16 @@ pins that origin; conflicts require explicit recovery. Vite validates and
 supplies the protected proxy Host. Development retains manual process ownership
 and no supervised availability claim; ordinary bookmarks and saved onboarding
 state never create browser authority.
+
+ADR-162's owner-directed 2026-09-21 in-place amendment removes the initial
+concurrent-presenter admission cap. Disposable page credentials remain bounded
+by eight-hour expiry and rate-limited proof-based issuance, with eager expiry
+cleanup and replacement of only the same document's presenter. Every document
+has a fresh identity; another live page is never evicted. Repeated opening is
+not a conversation or lifetime-use quota, and durable browser-profile binding
+quotas remain separate. Bookmarks with a retained binding retry transient
+renewal failures when Core is unavailable; this introduces no implicit pairing,
+application-effect replay, or machine-login autostart claim.
 
 ADR-164 admits one supervisor-owned controlled runtime-generation rollover
 after an authenticated plugin lifecycle command has durably succeeded and its
@@ -1024,13 +1084,16 @@ ADR-147 connects the ready standard sequential preset to ordinary durable
 conversations without moving user-goal semantics into Core. The Agentic Engine
 retains its execution packages under the 2026-09-13 captured-limit amendment:
 explicit Send seals computer allowance/lifetime in accepted-event v2, while
-legacy omitted requests retain their exact digest/event shape and 16/1800 limits.
+historical v1 events retain their exact meaning and 16/1800 limits. The
+2026-09-21 ownership amendment makes new omission capture current computer policy
+into v2 after idempotency lookup; request digests and duplicate replay stay exact.
 Its 2026-09-20 response-construction amendment adds accepted-event v3 for selected
 operators, preserving null, empty, order and repetition semantics. A separate
 one-use signed Web review binds the prepared Run, turn, destination and exact
 operators before source dispatch. Provider activity and raw previews are withheld;
-only gated output may become canonical. Settings changes cannot alter accepted
-work; restart cannot reconstruct construction custody. The Agentic Engine
+only gated output may become canonical. Settings changes cannot rewrite accepted
+intent; ADR-123's current computer policy still gates new admissions. Restart
+cannot reconstruct construction custody. The Agentic Engine
 continues to own arbitrary planning, decomposition, tool choice, verification,
 and replanning. A server-owned turn and process-local exact-operation presenter
 survive browser refresh; every actual computer effect remains an exact,
@@ -1157,7 +1220,7 @@ is preserved at annotated tag `adr-baseline-2026-07-12`, commit
 its current anchor where one exists. Current files must not cite removed ADRs;
 historical records available through named baselines may retain old references
 that resolve through the map and baseline. Removed and allocated numbers are
-permanently reserved. The next eligible number is `168`.
+permanently reserved. The next eligible number is `169`.
 
 Do not create redirect stubs, symlink forests, duplicate archive ADRs, or a
 second authoritative register.

@@ -77,6 +77,7 @@ export function renderField(
       control.value = typeof value === "string" ? value : "";
     }
   }
+  control.className = control instanceof HTMLSelectElement ? "br-input br-native-select" : "br-input";
   control.name = presentationField.name;
   control.required = schema.required;
   if (control instanceof HTMLInputElement || control instanceof HTMLTextAreaElement) {

@@ -85,7 +85,7 @@ class ConversationConstructionReviewTests(unittest.TestCase):
                 "response_operators": [],
             },
             web_presenter_session_id=self.presenter.presenter_session_id,
-            web_presenter_preacceptance=lambda: None,
+            web_presenter_preacceptance=lambda _limits: None,
             model_id=None,
             text_blocks=("A private submitted message never belongs in review metadata.",),
             command_origin="local.http",

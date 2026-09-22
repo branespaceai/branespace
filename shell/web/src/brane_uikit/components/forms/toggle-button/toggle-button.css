@@ -1,0 +1,5 @@
+/* UIKit-owned. */
+@layer br.controls {
+  .br-pin[data-pressed] { color: var(--br-accent); background: var(--br-highlight); }
+  .br-pin[data-pressed] .br-icon { fill: var(--br-highlight); }
+}

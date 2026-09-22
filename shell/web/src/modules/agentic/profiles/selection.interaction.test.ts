@@ -101,12 +101,13 @@ function fixture(overrides: Pick<AgenticViewOperations, "functionTools"> = {}) {
     operations,
     request: (deadline) => scope.request(deadline), isActive: () => state.active,
     isRunning: () => false, isUncertain: () => false, hasActiveTurn: () => false,
-    attachmentCount: () => 0, abortDefaultsCheck: vi.fn(), onChange: vi.fn(), onLoaded,
+    attachmentCount: () => 0, abortControlsCheck: vi.fn(), onChange: vi.fn(), onLoaded,
+    getRunControls: () => ({ computerAllowance: 16, delegationLifetimeSeconds: 1800, responseOperators: null }),
   });
   const elements = buildWorkspace("profile-owner");
   document.body.append(elements.root);
   controller.mount(elements);
-  disposers.push(() => { controller.dispose(); scope.abortAll(); });
+  disposers.push(() => { controller.dispose(); elements.profile.dispose(); scope.abortAll(); });
   return { controller, operations, elements, onLoaded, state };
 }
 

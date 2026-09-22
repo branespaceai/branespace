@@ -5,6 +5,7 @@ import unittest
 from branespace.kernel.domain.agents.sequential.admission.sequential_run_delegations import (
     SEQUENTIAL_RUN_ACTOR_ID,
     SequentialRunDelegationScope,
+    clear_sequential_run_delegation_active_operation,
     new_active_sequential_run_delegation,
     reserve_sequential_run_delegation_operation,
 )
@@ -101,20 +102,21 @@ def _delegation(*, expires_at: str = "2026-07-26T12:10:02Z"):
     return new_active_sequential_run_delegation(scope)
 
 
-def _cli_plan():
-    delegation = _delegation()
+def _cli_plan(delegation=None):
+    delegation = delegation or _delegation()
+    ordinal = delegation.next_allowance_ordinal
     return build_sequential_computer_operation_approval_plan(
         delegation=delegation,
         approval_id=_id(12),
         worker_generation_id=_id(13),
-        callback_ordinal=1,
+        callback_ordinal=ordinal,
         predicate_ordinal=1,
         operation_id=_id(10),
         operation_request_commitment=sequential_run_computer_operation_request_commitment(
             challenge_token=_TOKEN,
             operation_id=_id(10),
             delegation_id=_id(11),
-            allowance_ordinal=1,
+            allowance_ordinal=ordinal,
             request=_request(),
         ),
         resource_reference=_id(5),
@@ -169,6 +171,51 @@ def _fixed_web_plan() -> SequentialComputerOperationApprovalPlan:
 
 
 class SequentialComputerOperationApprovalTests(unittest.TestCase):
+    def test_per_operation_approval_accepts_the_42nd_exact_allowance(self) -> None:
+        scope = SequentialRunDelegationScope(
+            {**_delegation().scope.payload, "allowance_total": 42}
+        )
+        delegation = new_active_sequential_run_delegation(scope)
+        for ordinal in range(1, 42):
+            operation_id = _id(1000 + ordinal)
+            delegation = reserve_sequential_run_delegation_operation(
+                delegation,
+                expected_revision=delegation.revision,
+                operation_id=operation_id,
+                transitioned_at="2026-07-26T12:00:03Z",
+            )
+            delegation = clear_sequential_run_delegation_active_operation(
+                delegation,
+                expected_revision=delegation.revision,
+                operation_id=operation_id,
+                transitioned_at="2026-07-26T12:00:03Z",
+            )
+        plan = _cli_plan(delegation)
+        self.assertEqual(plan.payload["prospective_allowance_ordinal"], 42)
+        packet = build_sequential_computer_operation_approval_packet(plan, challenge_token=_TOKEN)
+        prepared = new_prepared_sequential_computer_operation_approval(
+            packet, challenge_token=_TOKEN, delegation=delegation
+        )
+        approved = approve_sequential_computer_operation_approval(
+            prepared,
+            approval_id=prepared.approval_id,
+            approval_plan_commitment=packet.approval_plan_commitment,
+            presenter_nonce=packet.plan.payload["presenter_nonce"],
+            transitioned_at="2026-07-26T12:02:00Z",
+        )
+        validate_sequential_computer_operation_approval_for_t1(
+            approved, packet=packet, delegation=delegation,
+            challenge_token=_TOKEN, observed_at="2026-07-26T12:03:00Z",
+        )
+        consumed = consume_sequential_computer_operation_approval(
+            approved, transitioned_at="2026-07-26T12:03:00Z"
+        )
+        self.assertEqual(consumed.payload["prospective_allowance_ordinal"], 42)
+        self.assertEqual(
+            SequentialComputerOperationApproval(consumed.payload).payload,
+            consumed.payload,
+        )
+
     def test_fixed_approval_plan_commitment_and_fingerprint(self) -> None:
         plan = _fixed_web_plan()
         expected = "hmac-sha256:44d7a34603ab9fb4e824a9bde4b5051e0238a2e56526f0272199b07df623d509"

@@ -1,26 +1,5 @@
-.operational-status {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  white-space: nowrap;
-  color: var(--shell-text);
-}
 
-.operational-status > span:first-child {
-  display: inline-grid;
-  place-items: center;
-  width: 18px;
-  height: 18px;
-  border: 1px solid currentColor;
-  border-radius: 50%;
-  color: var(--shell-warning, var(--shell-accent));
-  font-size: 12px;
-}
-
-.operational-status--normal > span:first-child {
-  color: var(--shell-success, var(--shell-accent));
-}
-
+@layer br.layout {
 .operational-status-panel, .operational-failure {
   display: grid;
   gap: 14px;
@@ -28,8 +7,8 @@
 
 .operational-failure {
   padding: 16px;
-  border: 1px solid var(--shell-border);
-  border-radius: 10px;
+  border: 1px solid var(--br-border);
+  border-radius: var(--br-radius-control);
   overflow-wrap: anywhere;
 }
 
@@ -49,12 +28,12 @@
 .operational-failure__state { font-size: 0.8rem; }
 .operational-failure__details { display: grid; gap: 7px; font-size: 0.8rem; }
 .operational-failure__details > div { display: grid; grid-template-columns: 110px minmax(0, 1fr); gap: 12px; }
-.operational-failure__details dt, .operational-history time { color: var(--shell-muted); }
+.operational-failure__details dt, .operational-history time { color: var(--br-text-muted); }
 .operational-failure__details dd { margin: 0; }
 .operational-actions { display: flex; flex-wrap: wrap; align-items: start; gap: 9px; }
 .operational-action { display: grid; gap: 5px; }
 .operational-action small { max-width: 250px; }
-.operational-history { border-top: 1px solid var(--shell-border); padding-top: 12px; }
+.operational-history { border-top: 1px solid var(--br-border); padding-top: 12px; }
 .operational-history ol { display: grid; gap: 12px; padding-left: 20px; }
 .operational-history time { font-size: 0.75rem; }
 .operational-history li p { margin-top: 4px; }
@@ -62,7 +41,8 @@
 .operational-toast-mount { display: contents; }
 
 @media (max-width: 560px) {
-  .operational-status { font-size: 0.73rem; gap: 4px; }
   .operational-failure { padding: 12px; }
   .operational-failure__details > div { grid-template-columns: 1fr; gap: 2px; }
+}
+
 }

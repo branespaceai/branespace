@@ -34,8 +34,10 @@ function mount(current = operations()) {
   document.body.append(host);
   const navigate = vi.fn();
   const [authority, setAuthority] = createSignal<OperationalFailureOperations | undefined>(current);
-  disposers.push(render(() => <OperationalStatus operations={authority()} onOpenPlugin={navigate} />, host));
-  return { host, current, navigate, setAuthority };
+  disposers.push(render(() => <OperationalStatus operations={authority()} onOpenPlugin={navigate}>
+    {(status) => <button aria-label={`Operational status: ${status.label}`} onClick={status.open}>Open status</button>}
+  </OperationalStatus>, host));
+  return { host: document.body, current, navigate, setAuthority };
 }
 
 function button(host: ParentNode, label: string): HTMLButtonElement {
@@ -48,7 +50,7 @@ async function ready(host: ParentNode, label = "Operational status: Alternate ·
   await vi.waitFor(() => expect(button(host, label)).toBeDefined());
   button(host, label).focus();
   button(host, label).click();
-  await vi.waitFor(() => expect(host.querySelector("dialog[open]")).not.toBeNull());
+  await vi.waitFor(() => expect(host.querySelector('[role="dialog"][data-expanded]')).not.toBeNull());
 }
 
 describe("global operational status", () => {
@@ -66,9 +68,9 @@ describe("global operational status", () => {
     button(host, "View history").click();
     await vi.waitFor(() => expect(current.readOperationalFailureHistory).toHaveBeenCalledOnce());
     button(host, "Continue").click();
-    await vi.waitFor(() => expect(host.querySelector("dialog")).toBeNull());
+    await vi.waitFor(() => expect(host.querySelector('[role="dialog"]')).toBeNull());
     expect(current.requestOperationalRecovery).not.toHaveBeenCalled();
-    expect(document.activeElement).toBe(button(host, "Operational status: Alternate · 1"));
+    await vi.waitFor(() => expect(document.activeElement).toBe(button(host, "Operational status: Alternate · 1")));
   });
 
   test("failed reads show unavailable with the last list, never Normal, and no raw diagnostic", async () => {
@@ -88,8 +90,8 @@ describe("global operational status", () => {
     current.readOperationalStatus.mockRejectedValue(new Error("unavailable"));
     const { host } = mount(current);
     await ready(host, "Operational status: Status unavailable");
-    expect(host.textContent).not.toContain("No unresolved observed failures");
-    expect(host.textContent).not.toContain("Normal");
+    expect(host.querySelector(".br-dialog-window__description")?.textContent)
+      .toBe("Current status could not be confirmed.");
   });
 
   test("duplicate clicks dispatch once and only proved resolution produces one toast", async () => {
@@ -108,7 +110,7 @@ describe("global operational status", () => {
       resolutionEventId: "resolution-1", detail: "Related-item indexing restored." });
     await vi.waitFor(() => expect(button(host, "Operational status: Normal")).toBeDefined());
     expect(host.querySelectorAll(".operational-toast")).toHaveLength(1);
-    expect(host.querySelector("dialog .operational-toast")).not.toBeNull();
+    expect(host.querySelector('[role="dialog"] .operational-toast')).not.toBeNull();
     expect(host.querySelector("[data-operational-failure]")).toBeNull();
     button(host, "Dismiss recovery notification").click();
     button(host, "Continue").click();
@@ -138,7 +140,7 @@ describe("global operational status", () => {
     await ready(host);
     button(host, "Disable plugin…").click();
     await vi.waitFor(() => expect(navigate).toHaveBeenCalledWith(failure.pluginId, "plugin"));
-    expect(host.querySelector("dialog")).toBeNull();
+    expect(host.querySelector('[role="dialog"]')).toBeNull();
     expect(current.requestOperationalRecovery).not.toHaveBeenCalled();
   });
 

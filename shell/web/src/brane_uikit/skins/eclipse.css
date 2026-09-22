@@ -1,0 +1,42 @@
+/* UIKit-owned. */
+@layer br.skin {
+  .br-uikit[data-skin="eclipse"] {
+    color-scheme: dark;
+    --br-scheme: dark;
+    --br-canvas: #101015;
+    --br-surface: #19191f;
+    --br-raised: #27242f;
+    --br-inset: #131218;
+    --br-text: #edeaf3;
+    --br-text-secondary: #b9b2c6;
+    --br-text-muted: #a39bab;
+    --br-border: #35313f;
+    --br-border-strong: #696077;
+    --br-control-border: #635a70;
+    --br-highlight: rgb(203 178 255 / 8%);
+    --br-accent: #c4abf0;
+    --br-on-accent: #241935;
+    --br-primary: #c4abf0;
+    --br-primary-hover: #dac8f7;
+    --br-on-primary: #241935;
+    --br-focus: #cfb3ff;
+    --br-success: #acd8c5;
+    --br-warning: #dbc191;
+    --br-danger: #eda8c1;
+    --br-on-danger: #361e2e;
+    --br-glow: rgb(126 77 200 / 14%);
+    --br-glass: rgb(35 29 45 / 82%);
+    --br-popup: #27222f;
+    --br-scrim: rgb(5 3 10 / 68%);
+    --br-material: linear-gradient(145deg, #615078, #302338 55%, #19151f);
+    --br-panel-sheen: linear-gradient(145deg, rgb(174 119 225 / 4%), transparent 55%);
+    --br-control-sheen: linear-gradient(rgb(192 149 252 / 6%), transparent);
+    --br-shadow-panel: 0 2px 5px rgb(0 0 0 / 10%), inset 0 1px 0 rgb(205 183 237 / 3%);
+    --br-shadow-control: 0 1px 3px rgb(0 0 0 / 25%), inset 0 1px 0 rgb(230 204 255 / 6%);
+    --br-shadow-float: 0 18px 60px rgb(0 0 0 / 50%), inset 0 1px 0 rgb(222 190 255 / 13%);
+    --br-radius-base: .42rem;
+    --br-radius-panel-base: .86rem;
+    --br-glass-blur: 24px;
+    --br-letter-spacing: -.012em;
+  }
+}

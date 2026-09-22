@@ -1,0 +1,6 @@
+/* UIKit-owned. */
+@layer br.controls {
+  .br-combobox { display: flex; align-items: center; padding-inline-start: .7rem; gap: .5rem; }
+  .br-combobox__input { width: 100%; min-width: 0; padding: .45rem 0; border: 0; background: transparent; outline: none; }
+  .br-combobox__trigger { border: 0; background: transparent; padding: .5rem; color: var(--br-text-muted); align-self: stretch; display: flex; align-items: center; }
+}

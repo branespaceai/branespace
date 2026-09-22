@@ -1,6 +1,7 @@
 import { render } from "solid-js/web";
-import type { JSX } from "solid-js";
+import { createSignal, type JSX } from "solid-js";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { DialogWindow } from "@brane-uikit";
 
 import {
   UiAlert,
@@ -195,10 +196,10 @@ describe("shared UI feedback primitives", () => {
     ).toBeNull();
   });
 
-  test("keeps a tooltip inside its modal top-layer owner", async () => {
+  test.each(["dialog", "alertdialog"] as const)("portals a tooltip outside a clipped %s", async (role) => {
     const host = mount(() => (
       <div class="product-shell" data-theme="light">
-        <dialog open>
+        <div role={role} style={{ overflow: "hidden", transform: "translateY(8px)" }}>
           <section class="system-surface">
             <div class="system-panel" style={{ overflow: "auto" }}>
               <article class="system-chart" style={{ overflow: "hidden" }}>
@@ -212,33 +213,66 @@ describe("shared UI feedback primitives", () => {
               </article>
             </div>
           </section>
-        </dialog>
+        </div>
       </div>
     ));
     const trigger = host.querySelector<HTMLButtonElement>("button");
     trigger?.focus();
     await new Promise((resolve) => window.setTimeout(resolve, 0));
 
-    const dialog = host.querySelector("dialog");
+    const dialog = host.querySelector(`[role="${role}"]`);
     const surface = host.querySelector(".system-surface");
     const panel = host.querySelector(".system-panel");
     const chart = host.querySelector(".system-chart");
-    const tooltip = dialog?.querySelector<HTMLElement>('[role="tooltip"]');
+    const tooltip = document.body.querySelector<HTMLElement>('[role="tooltip"]');
     expect(tooltip?.textContent).toBe("About profiles");
-    expect(tooltip?.closest("dialog")).toBe(dialog);
+    expect(tooltip?.parentElement).toBe(document.body);
+    expect(dialog?.contains(tooltip ?? null)).toBe(false);
     expect(surface?.contains(tooltip ?? null)).toBe(false);
     expect(panel?.contains(tooltip ?? null)).toBe(false);
     expect(chart?.contains(tooltip ?? null)).toBe(false);
     expect(tooltip?.getAttribute("aria-hidden")).toBe("false");
-    expect(tooltip?.dataset.theme).toBe("light");
+    expect(tooltip?.classList.contains("br-tooltip")).toBe(true);
 
     const shell = host.querySelector<HTMLElement>(".product-shell");
     if (shell !== null) shell.dataset.theme = "windows98";
     await Promise.resolve();
-    expect(tooltip?.dataset.theme).toBe("windows98");
+    expect(tooltip?.hasAttribute("data-theme")).toBe(false);
 
     document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
     expect(tooltip?.getAttribute("aria-hidden")).toBe("true");
+  });
+
+  test("keeps a portaled header tooltip accessible in a Kobalte modal and removes it on close", async () => {
+    const [open, setOpen] = createSignal(false);
+    const host = mount(() => <>
+      <button type="button" onClick={() => setOpen(true)}>Open settings</button>
+      <DialogWindow open={open()} title="Settings" onClose={() => setOpen(false)}
+        headerActions={<UiTooltip label="Refresh settings">
+          {descriptionId => <button type="button" aria-label="Refresh" aria-describedby={descriptionId}>Refresh</button>}
+        </UiTooltip>}>
+        Settings content
+      </DialogWindow>
+    </>);
+    const openButton = host.querySelector<HTMLButtonElement>("button")!;
+    openButton.focus();
+    openButton.click();
+    await vi.waitFor(() => expect(document.activeElement?.getAttribute("aria-label")).toBe("Close"));
+
+    const refresh = document.querySelector<HTMLButtonElement>('[aria-label="Refresh"]')!;
+    refresh.focus();
+    await vi.waitFor(() => expect(document.querySelector('.ui-tooltip[aria-hidden="false"]')).not.toBeNull());
+
+    const tooltip = document.getElementById(refresh.getAttribute("aria-describedby")!);
+    expect(tooltip?.parentElement).toBe(document.body);
+    expect(tooltip?.textContent).toBe("Refresh settings");
+    expect(tooltip?.closest('[aria-hidden="true"]')).toBeNull();
+    expect(openButton.closest('[aria-hidden="true"]')).not.toBeNull();
+    expect(document.activeElement).toBe(refresh);
+
+    document.querySelector<HTMLButtonElement>('[aria-label="Close"]')!.click();
+    await vi.waitFor(() => expect(document.querySelector('[role="tooltip"]')).toBeNull());
+    await vi.waitFor(() => expect(document.activeElement).toBe(openButton));
   });
 
   test("delegates one tooltip across replaced descendants and disposes cleanly", async () => {
@@ -286,12 +320,12 @@ describe("shared UI feedback primitives", () => {
     expect(second.hasAttribute("aria-describedby")).toBe(false);
   });
 
-  test("keeps a delegated modal tooltip stable inside its observed root", async () => {
+  test("keeps a delegated modal tooltip stable outside its observed root", async () => {
     const root = document.createElement("section");
-    const dialog = document.createElement("dialog");
+    const dialog = document.createElement("div");
     const trigger = document.createElement("button");
     trigger.type = "button";
-    dialog.open = true;
+    dialog.setAttribute("role", "dialog");
     dialog.append(trigger);
     root.append(dialog);
     document.body.append(root);
@@ -302,9 +336,10 @@ describe("shared UI feedback primitives", () => {
     await new Promise((resolve) => window.setTimeout(resolve, 0));
     await Promise.resolve();
 
-    const tooltip = dialog.querySelector<HTMLElement>(
+    const tooltip = document.body.querySelector<HTMLElement>(
       `#${binding.descriptionId}`,
     );
+    expect(root.contains(tooltip)).toBe(false);
     expect(tooltip?.textContent).toBe("Download enlarged image");
     expect(tooltip?.getAttribute("aria-hidden")).toBe("false");
     expect(trigger.getAttribute("aria-describedby")).toBe(
@@ -566,13 +601,13 @@ describe("shared UI feedback primitives", () => {
     const onDialogCancel = vi.fn();
     const host = mount(() => (
       <div class="product-shell" data-theme="light">
-        <dialog open onCancel={onDialogCancel}>
+        <div role="dialog" on:cancel={onDialogCancel}>
           <article class="registry-source-card">
             <UiPopoverMenu label="Registry actions">
               {() => <button type="button">Edit source</button>}
             </UiPopoverMenu>
           </article>
-        </dialog>
+        </div>
       </div>
     ));
     const trigger = host.querySelector<HTMLButtonElement>(
@@ -580,11 +615,11 @@ describe("shared UI feedback primitives", () => {
     );
     trigger?.click();
 
-    const dialog = host.querySelector("dialog");
+    const dialog = host.querySelector('[role="dialog"]');
     const card = host.querySelector(".registry-source-card");
     const menu = dialog?.querySelector<HTMLElement>('[role="menu"]');
-    expect(menu?.dataset.theme).toBe("light");
-    expect(menu?.closest("dialog")).toBe(dialog);
+    expect(menu?.classList.contains("br-popup")).toBe(true);
+    expect(menu?.closest('[role="dialog"]')).toBe(dialog);
     expect(card?.contains(menu ?? null)).toBe(false);
     expect(trigger?.getAttribute("aria-expanded")).toBe("true");
 
@@ -602,7 +637,7 @@ describe("shared UI feedback primitives", () => {
       new Event("cancel", { cancelable: true }),
     );
     expect(dialog?.querySelector('[role="menu"]')).toBeNull();
-    expect(dialog?.hasAttribute("open")).toBe(true);
+    expect(dialog?.isConnected).toBe(true);
     expect(onDialogCancel).not.toHaveBeenCalled();
     expect(cancelHandled).toBe(true);
   });

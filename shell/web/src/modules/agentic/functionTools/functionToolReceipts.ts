@@ -271,7 +271,7 @@ const NEXT_ACTION = {
 function button(text: string): HTMLButtonElement {
   const result = document.createElement("button");
   result.type = "button";
-  result.className = "agentic-secondary-action";
+  result.className = "br-button agentic-secondary-action";
   result.textContent = text;
   return result;
 }

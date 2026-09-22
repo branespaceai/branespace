@@ -1,4 +1,5 @@
-import { For, Show, createEffect, createMemo, createSignal, onCleanup, onMount } from "solid-js";
+import { Button } from "@brane-uikit";
+import { For, Show, createEffect, createMemo, createSignal, onCleanup, onMount, type JSX } from "solid-js";
 import { Portal } from "solid-js/web";
 import type { OperationalAction, OperationalFailure, OperationalFailureOperations, OperationalStatusSnapshot } from "../../bridge/operational/types";
 import { SystemAgendaDialog } from "../ui/SystemAgendaDialog";
@@ -6,9 +7,17 @@ import { FailureRow } from "./FailureRow";
 import { formatObservationTime } from "./FailureHistory";
 import "./operational.css";
 
+export interface OperationalStatusControl {
+  readonly label: string;
+  readonly issueCount: number;
+  readonly unavailable: boolean;
+  open(): void;
+}
+
 export function OperationalStatus(props: {
   operations: OperationalFailureOperations | undefined;
   onOpenPlugin(pluginId: string, target: "plugin" | "settings"): void;
+  children(status: OperationalStatusControl): JSX.Element;
 }) {
   const [snapshot, setSnapshot] = createSignal<OperationalStatusSnapshot>();
   const [open, setOpen] = createSignal(false);
@@ -144,23 +153,18 @@ export function OperationalStatus(props: {
 
   return (
     <>
-      <button
-        type="button"
-        class="product-toolbar__action operational-status"
-        classList={{ "operational-status--normal": !unavailable() && snapshot()?.mode === "normal" }}
-        aria-label={`Operational status: ${label()}`}
-        aria-haspopup="dialog"
-        aria-expanded={open()}
-        onClick={() => { setOpen(true); void refresh(undefined); }}
-      >
-        <span aria-hidden="true">{!unavailable() && snapshot()?.mode === "normal" ? "✓" : "!"}</span>
-        <span>{label()}</span>
-      </button>
+      {props.children({
+        get label() { return label(); },
+        get issueCount() { return snapshot()?.mode === "alternate" ? snapshot()!.unresolvedCount : 0; },
+        get unavailable() { return unavailable(); },
+        open() { setOpen(true); void refresh(undefined); },
+      })}
       <Show when={open()}>
         <SystemAgendaDialog
           title="Operational status"
+          titleInfo="Inspired by Airbus fly-by-wire control laws, this panel shows observed failures and recovery options. Normal means no unresolved observed failures; Alternate means some operations need attention while unaffected features remain available. Local installation checks are shown separately in Settings → Health."
           description={unavailable() ? "Current status could not be confirmed." :
-            snapshot()?.mode === "normal" ? "No unresolved observed failures. Installed plugins have not all been tested." :
+            snapshot()?.mode === "normal" ? "No unresolved observed failures." :
               "Some operations need attention. Unaffected features remain available."}
           closeLabel="Close operational status"
           onClose={() => setOpen(false)}
@@ -180,13 +184,13 @@ export function OperationalStatus(props: {
             )}</For>
             <div class="operational-actions">
               <Show when={cursor() !== undefined}>
-                <button type="button" class="system-action" disabled={loading()} onClick={() => void refresh(undefined)}>First page</button>
+                <Button variant="secondary" type="button" class="system-action" disabled={loading()} onClick={() => void refresh(undefined)}>First page</Button>
               </Show>
               <Show when={snapshot()?.nextCursor}>{(next) => (
-                <button type="button" class="system-action" disabled={loading() || unavailable()} onClick={() => void refresh(next())}>More failures</button>
+                <Button variant="secondary" type="button" class="system-action" disabled={loading() || unavailable()} onClick={() => void refresh(next())}>More failures</Button>
               )}</Show>
-              <button type="button" class="system-action" disabled={loading()} onClick={() => void refresh(cursor())}>Refresh status</button>
-              <button type="button" class="system-action" onClick={() => setOpen(false)}>Continue</button>
+              <Button variant="secondary" type="button" class="system-action" disabled={loading()} onClick={() => void refresh(cursor())}>Refresh status</Button>
+              <Button variant="secondary" type="button" class="system-action" onClick={() => setOpen(false)}>Continue</Button>
             </div>
           </div>
         </SystemAgendaDialog>
@@ -194,9 +198,9 @@ export function OperationalStatus(props: {
       <div class="operational-toast-mount" ref={(element) => { toastMount = element; }} />
       <Show when={toast()}>{(message) => (
         <Portal mount={open() ? dialogToastMount() : toastMount}>
-        <div class="workspace-toast operational-toast" role="status" aria-live="polite">
+        <div class="br-notice workspace-toast operational-toast" data-tone="info" role="status" aria-live="polite">
           <span class="workspace-toast__message">{message()}</span>
-          <button class="workspace-toast__close" type="button" aria-label="Dismiss recovery notification" onClick={() => setToast(undefined)}>×</button>
+          <Button variant="quiet" class="workspace-toast__close" type="button" aria-label="Dismiss recovery notification" onClick={() => setToast(undefined)}>×</Button>
         </div>
         </Portal>
       )}</Show>

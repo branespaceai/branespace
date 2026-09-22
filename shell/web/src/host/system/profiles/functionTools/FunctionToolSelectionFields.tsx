@@ -1,3 +1,6 @@
+import { ProfileCheckbox, ProfileDisclosure, ProfileIconAction, ProfileTextField } from "../configuration/ProfileControls";
+import { UiKeyValueTable } from "../../../ui/UiPrimitives";
+import { Button } from "@brane-uikit";
 import { For, Show, createMemo, createSignal, createUniqueId } from "solid-js";
 import type {
   FunctionToolOption,
@@ -97,11 +100,11 @@ export function FunctionToolSelectionFields(props: {
       <legend><ProfileFieldLabel label="Tools" help="Select up to 32 tools. Selection order is saved with the profile. Permissions and approval still apply when a tool runs." /></legend>
       <div class="function-tool-toolbar">
         <p class="system-muted" role="status">{props.selected.length} selected<Show when={props.options && !needsCheck()}> · {props.options!.options.length} available</Show></p>
-        <button type="button" class="system-action system-action--quiet ui-async-button" aria-busy={props.loading}
+        <Button variant="quiet" type="button" class="system-action system-action--quiet ui-async-button" aria-busy={props.loading}
           disabled={props.disabled || !props.canLoad || props.loading} onClick={props.onLoad}>
-          {props.loading ? "Loading tools…" : props.options ? "Refresh tools" : "Browse installed tools"}
+          {props.options ? "Refresh tools" : "Browse installed tools"}
           <span class="ui-async-button__spinner" aria-hidden="true" hidden={!props.loading} />
-        </button>
+        </Button>
       </div>
       <Show when={!props.options && !props.loading}>
         <p class="system-muted">{props.selected.length ? "Your saved tools are selected. Current availability is checked before saving." : "Choose a connection above to add its tools."}</p>
@@ -111,40 +114,39 @@ export function FunctionToolSelectionFields(props: {
       </Show>
       <Show when={visibleOptions().length > 0 || props.options?.options.length}>
         <div class="function-tool-toolbar">
-          <input class="function-tool-search" type="search" aria-label="Search tools" placeholder="Search tools…"
-            value={search()} onInput={(event) => setSearch(event.currentTarget.value)} />
+          <ProfileTextField label="Search tools" search placeholder="Search tools…" value={search()} onChange={setSearch} disabled={props.disabled} />
           <small class="system-muted">Check rows to include them in this profile.</small>
         </div>
         <div class="function-tool-grid-scroll" role="region" aria-label="Available tools" tabIndex={0}>
           <table class="function-tool-grid" aria-label="Available tools">
-            <thead><tr><th scope="col"><input type="checkbox" aria-label="Select all shown tools"
+            <thead><tr><th scope="col"><ProfileCheckbox hideLabel label="Select all shown tools"
               checked={visibleOptions().length > 0 && visibleOptions().every((option) => props.selected.some((item) => item.current && sameTool(item.option, option)))}
-              disabled={props.loading || visibleOptions().length === 0 || new Set([...props.selected.map((item) => item.option.selectionKey), ...visibleOptions().map((item) => item.selectionKey)]).size > 32}
-              onChange={(event) => { const checked = event.currentTarget.checked; visibleOptions().forEach((option) => choose(option, checked)); }} /></th><th scope="col">Tool</th><th scope="col">Connection / integration</th><th scope="col">Risk</th><th scope="col"><span class="system-visually-hidden">Details</span></th></tr></thead>
+              disabled={props.disabled || props.loading || visibleOptions().length === 0 || new Set([...props.selected.map((item) => item.option.selectionKey), ...visibleOptions().map((item) => item.selectionKey)]).size > 32}
+              onChange={checked => visibleOptions().forEach(option => choose(option, checked))} /></th><th scope="col">Tool</th><th scope="col">Connection / integration</th><th scope="col">Risk</th><th scope="col"><span class="system-visually-hidden">Details</span></th></tr></thead>
             <For each={groups()}>{(group) => <tbody class="function-tool-source-group">
               <For each={group}>{(option) => <>
                 <tr classList={{ "function-tool-grid__selected": props.selected.some((item) => item.current && item.option.bindingId === option.bindingId) }}>
-                  <td><input type="checkbox" aria-label={`Select tool ${selectionLabel(option)}`}
+                  <td><ProfileCheckbox hideLabel label={`Select tool ${selectionLabel(option)}`}
                     checked={props.selected.some((item) => item.current && item.option.bindingId === option.bindingId)}
-                    disabled={props.loading || (props.selected.length >= 32 && !props.selected.some((item) => sameTool(item.option, option)))}
-                    onChange={(event) => choose(option, event.currentTarget.checked)} /></td>
+                    disabled={props.disabled || props.loading || (props.selected.length >= 32 && !props.selected.some((item) => sameTool(item.option, option)))}
+                    onChange={checked => choose(option, checked)} /></td>
                   <th scope="row"><span class="function-tool-cell-text" title={option.publicName}>{option.publicName}</span></th>
                   <td><span class="function-tool-cell-text" title={sourceLabel(option)}>{sourceLabel(option)}</span></td>
                   <td><span class="function-tool-risk" title={`${toolEffectLabel(option)} · ${egressLabel(option)}`}>{option.riskClass}</span></td>
-                  <td><button type="button" class="function-tool-details-button" aria-label={`Details for ${selectionLabel(option)}`}
+                  <td><ProfileIconAction icon="info" label={`Details for ${selectionLabel(option)}`}
                     aria-expanded={expanded() === option.bindingId} aria-controls={`${detailsId}-${option.bindingId}`}
-                    onClick={() => setExpanded(expanded() === option.bindingId ? undefined : option.bindingId)}>Details</button></td>
+                    onClick={() => setExpanded(expanded() === option.bindingId ? undefined : option.bindingId)} /></td>
                 </tr>
                 <Show when={expanded() === option.bindingId}>
                   <tr class="function-tool-details-row"><td colSpan={5}>
                     <section id={`${detailsId}-${option.bindingId}`} aria-label={`Details for ${selectionLabel(option)}`} class="function-tool-details">
                       <p class="function-tool-description">{option.sourceClass === "remote_mcp" ? "Server-provided description: " : ""}{option.publicDescription}</p>
-                      <dl>
-                        <div><dt>Effect</dt><dd>{toolEffectLabel(option)}</dd></div>
-                        <div><dt>Data access</dt><dd>{egressLabel(option)}</dd></div>
-                        <div><dt>Definition</dt><dd class="function-tool-identity">{toolDefinitionLabel(option)}</dd></div>
-                        <Show when={option.connectionId}><div><dt>Connection ID</dt><dd class="function-tool-identity">{option.connectionId}</dd></div></Show>
-                      </dl>
+                      <UiKeyValueTable label="Tool details" compact>
+                        <tr><th scope="row">Effect</th><td>{toolEffectLabel(option)}</td></tr>
+                        <tr><th scope="row">Data access</th><td>{egressLabel(option)}</td></tr>
+                        <tr><th scope="row">Definition</th><td class="function-tool-identity">{toolDefinitionLabel(option)}</td></tr>
+                        <Show when={option.connectionId}><tr><th scope="row">Connection ID</th><td class="function-tool-identity">{option.connectionId}</td></tr></Show>
+                      </UiKeyValueTable>
                     </section>
                   </td></tr>
                 </Show>
@@ -162,22 +164,21 @@ export function FunctionToolSelectionFields(props: {
           ? "Your selections are kept. Load their connection tools above to check current availability, or remove tools you no longer need."
           : "Your selections are kept. Refresh tools to check current availability before saving."}</p></Show>
         <Show when={needsReview()}><p role="status" class="function-tool-needs-review">Some selected tools changed or are unavailable. Select their updated rows to keep them, or remove them below.</p></Show>
-        <details class="function-tool-selected-details" open={needsCheck() || needsReview()}>
-          <summary>Selected tools · {props.selected.length}<span class="system-muted"> · Review order</span></summary>
+        <ProfileDisclosure class="function-tool-selected-details" open={needsCheck() || needsReview()} title={`Selected tools · ${props.selected.length} · Review order`}>
           <ol class="function-tool-selected"><For each={props.selected}>{(item, index) => <li>
             <span class="function-tool-selected-name" title={`${item.option.publicName} · ${sourceLabel(item.option)}`}>
               <strong>{item.option.publicName}</strong><small>{sourceLabel(item.option)}{!item.current ? hasCurrentToolList(item.option) ? " · Needs review" : " · Not checked yet" : ""}</small>
             </span>
             <div class="profile-inventory__row-actions">
-              <button type="button" class="system-action system-action--quiet" aria-label={`Move ${selectedLabel(item.option)} up`}
-                disabled={index() === 0 || props.loading} onClick={() => move(index(), -1)}>↑</button>
-              <button type="button" class="system-action system-action--quiet" aria-label={`Move ${selectedLabel(item.option)} down`}
-                disabled={index() === props.selected.length - 1 || props.loading} onClick={() => move(index(), 1)}>↓</button>
-              <button type="button" class="system-action system-action--quiet" aria-label={`Remove tool ${selectedLabel(item.option)}`}
-                disabled={props.loading} onClick={() => props.onChange(props.selected.filter((other) => other !== item))}>Remove</button>
+              <ProfileIconAction icon="up" label={`Move ${selectedLabel(item.option)} up`}
+                disabled={props.disabled || index() === 0 || props.loading} onClick={() => move(index(), -1)} />
+              <ProfileIconAction icon="chevron" label={`Move ${selectedLabel(item.option)} down`}
+                disabled={props.disabled || index() === props.selected.length - 1 || props.loading} onClick={() => move(index(), 1)} />
+              <ProfileIconAction icon="close" danger label={`Remove tool ${selectedLabel(item.option)}`}
+                disabled={props.disabled || props.loading} onClick={() => props.onChange(props.selected.filter((other) => other !== item))} />
             </div>
           </li>}</For></ol>
-        </details>
+        </ProfileDisclosure>
       </Show>
     </fieldset>
   );

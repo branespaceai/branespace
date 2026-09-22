@@ -5,6 +5,10 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 
+from branespace.kernel.domain.governance.agent_run_policy import (
+    HISTORICAL_MAXIMUM_MODEL_ROUNDS,
+    AgentRunPolicy,
+)
 from branespace.kernel.domain.tools.agent.declarations.definitions import validate_tool_definitions
 from branespace.kernel.domain.tools.agent.execution.worker_values import (
     validate_worker_tool_model_response,
@@ -12,9 +16,16 @@ from branespace.kernel.domain.tools.agent.execution.worker_values import (
     validate_worker_tool_response,
 )
 
+# Retained private callers omit this metadata; explicit values never use a fallback.
+
 
 class FunctionToolProtocolState:
-    def __init__(self, definitions: Any) -> None:
+    def __init__(
+        self, definitions: Any, *, maximum_model_rounds: Any = HISTORICAL_MAXIMUM_MODEL_ROUNDS
+    ) -> None:
+        self._maximum_model_rounds = AgentRunPolicy(
+            maximum_model_rounds=maximum_model_rounds
+        ).maximum_model_rounds
         self.definitions = validate_tool_definitions(definitions)
         self.model_calls = 0
         self.proposals = 0
@@ -23,12 +34,16 @@ class FunctionToolProtocolState:
         self.stopped = False
         self.correlations: set[str] = set()
 
+    @property
+    def maximum_model_rounds(self) -> int:
+        return self._maximum_model_rounds
+
     def admit(self, operation: str, payload: Mapping[str, Any]) -> None:
         if operation in ("tool_model_inference", "tool_model_composed_inference"):
             if (
                 set(payload) != {"layout", "generation", "transcript_ordinal"}
                 or self.pending is not None
-                or self.model_calls >= 33
+                or self.model_calls >= self._maximum_model_rounds
             ):
                 raise ValueError("function tool model ordering is invalid.")
             expected = None if self.model_calls == 0 else 1

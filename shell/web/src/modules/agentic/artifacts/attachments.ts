@@ -252,8 +252,9 @@ export function renderAttachments(
     );
     const remove = document.createElement("button");
     remove.type = "button";
-    remove.className = "agentic-attachment-remove";
-    remove.textContent = "Remove";
+    remove.className = "br-button agentic-attachment-remove";
+    remove.dataset.variant = "quiet";
+    remove.textContent = "×";
     remove.dataset.artifactId = artifact.artifactId;
     setUiTooltip(
       remove,

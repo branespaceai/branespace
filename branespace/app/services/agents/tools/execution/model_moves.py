@@ -55,6 +55,10 @@ from branespace.data_layer.sqlite.agents.delegations.tool_invocations import (
     SQLiteToolInvocationStore,
 )
 from branespace.data_layer.sqlite.extensions.runtime.store import SQLiteRuntimeStore
+from branespace.data_layer.sqlite.governance.agent_run_policy import read_agent_run_policy
+from branespace.data_layer.sqlite.governance.agent_run_policy.run_captures import (
+    read_captured_agent_run_policy,
+)
 from branespace.data_layer.sqlite.substrate.branes.store import SQLiteBraneStore
 from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
 from branespace.data_layer.sqlite.substrate.relations.store import SQLiteRelationStore
@@ -78,6 +82,7 @@ from branespace.kernel.domain.agents.sequential.contracts.sequential_session_met
     SEQUENTIAL_AGENT_RUN_JOB_TYPE,
 )
 from branespace.kernel.domain.extensions.runtime import JobState, Move, MoveState, RunState
+from branespace.kernel.domain.governance.agent_run_policy import AgentRunPolicySnapshot
 from branespace.kernel.domain.models.model_inference_tools import ModelInferenceToolsResponse
 from branespace.kernel.domain.models.model_invocations import (
     MODEL_INVOCATION_COMPLETED_EVENT_TYPE,
@@ -88,7 +93,7 @@ from branespace.kernel.domain.models.model_invocations import (
 )
 from branespace.kernel.domain.tools.agent.execution.operations import TOOL_INVOCATION_MOVE_TYPE
 from branespace.kernel.domain.tools.agent.execution.worker_values import ToolTranscriptHandle
-from branespace.kernel.domain.tools.agent.values.primitives import MAX_MODEL_ROUNDS, tool_timestamp
+from branespace.kernel.domain.tools.agent.values.primitives import tool_timestamp
 from branespace.kernel.ports.substrate.transactions import TransactionOutcomeUnknownError
 from branespace.kernel.services.branes.service import BraneRegistryService
 from branespace.kernel.services.extensions.runtime.service import RuntimeService
@@ -111,6 +116,7 @@ class FunctionToolModelMoves:
         connection: Any,
         bound: _BoundFunctionToolModel,
         deadline: str,
+        model_policy: AgentRunPolicySnapshot | None = None,
         utc_now: Callable[[], datetime] = lambda: datetime.now(UTC).replace(microsecond=0),
         monotonic_now: Callable[[], float] = time.monotonic,
     ):
@@ -119,6 +125,15 @@ class FunctionToolModelMoves:
         ):
             raise ValueError("function_tool_model_session_invalid")
         self._bound, self._transactions = bound, bound.transactions
+        self._connection = connection
+        self._require_policy_capture = model_policy is not None
+        self._model_policy = read_captured_agent_run_policy(
+            connection, run_id=bound.identity.run_id, require_capture=self._require_policy_capture
+        )
+        if model_policy is not None and model_policy != self._model_policy:
+            raise ValueError("function_tool_model_policy_changed")
+        if bound.custody._maximum_model_rounds != self._model_policy.policy.maximum_model_rounds:
+            raise ValueError("function_tool_model_policy_changed")
         bound.admission.require_model_session(
             connection=connection,
             transactions=bound.transactions,
@@ -196,8 +211,7 @@ class FunctionToolModelMoves:
             raise SequentialAgentModelCallbackUnavailable("unavailable")
         self._busy = True
         try:
-            if self._calls >= MAX_MODEL_ROUNDS:
-                raise SequentialAgentModelCallbackUnavailable("unavailable")
+            self._model_policy.policy.require_permits(model_round_ordinal=self._calls + 1)
             self._clock()
             identity = self._bound.identity
             layout, generation = (
@@ -296,6 +310,23 @@ class FunctionToolModelMoves:
                 identity = replace(identity, delegation_revision_at_admission=revision)
                 prefix = self._completed_prefix()
                 parents = self._parents()
+                captured = read_captured_agent_run_policy(
+                    self._connection,
+                    run_id=identity.run_id,
+                    require_capture=self._require_policy_capture,
+                )
+                if captured != self._model_policy:
+                    raise ValueError("function_tool_model_policy_changed")
+                ordinal = 1 + sum(
+                    item.move_type == AGENT_RUN_SEQUENTIAL_MODEL_INFERENCE_MOVE_TYPE
+                    for item in prefix
+                )
+                if ordinal != self._calls + 1:
+                    raise ValueError("function_tool_model_prefix_changed")
+                captured.policy.require_permits(model_round_ordinal=ordinal)
+                read_agent_run_policy(self._connection).policy.require_permits(
+                    model_round_ordinal=ordinal
+                )
                 move = self._runtime.create_move_in_current_transaction(
                     scope=scope,
                     run_id=identity.run_id,

@@ -1,0 +1,9 @@
+/* UIKit-owned. */
+@layer br.controls {
+  .br-number__control { display: grid; grid-template-columns: 1.7rem minmax(0, 1fr) 1.7rem; align-items: center; }
+  .br-number__input { width: 100%; min-width: 0; border: 0; background: transparent; text-align: center; outline: none; font-variant-numeric: tabular-nums; }
+  .br-number__step { display: grid; place-items: center; align-self: stretch; border: 0; border-radius: var(--br-radius-control); background: none; color: var(--br-text-secondary); padding: 0; }
+  .br-number__step .br-icon { width: .75rem; height: .75rem; }
+  .br-number__step:hover { color: var(--br-text); background: var(--br-highlight); }
+  .br-number__step:disabled { opacity: .3; }
+}

@@ -1,3 +1,4 @@
+import { chooseConnectionOption } from "./connectionTestControls";
 import { render } from "solid-js/web";
 import { afterEach, expect, test, vi } from "vitest";
 import type { OAuthClientSetupView } from "../../../contracts/connections/oauthConnections";
@@ -24,27 +25,25 @@ function mount(state: OAuthClientSetupView["state"] = "client_configuration") {
 
 test("prefers the advertised metadata document and explains local sign-in", () => {
   const { host, button, onContinue } = mount();
-  expect((host.querySelector('[aria-label="Client setup method"]') as HTMLSelectElement).value).toBe("metadata_document");
+  expect(host.querySelector('[aria-label="Client setup method"]')?.textContent).toContain("Public client metadata (recommended)");
   expect(host.textContent).toContain("Sign-in returns to Branespace on this computer");
   button("Review client setup").click();
   expect(onContinue).toHaveBeenCalledWith({ method: "metadata_document", client_id: null,
     metadata_uri: "https://branespace.ai/oauth/client-metadata.json", scopes: ["read"] });
 });
 
-test("requires an explicit issuer choice and allows cancellation before another read", () => {
+test("requires an explicit issuer choice and allows cancellation before another read", async () => {
   const { host, button, onContinue } = mount("issuer_selection");
   expect(button("Use this sign-in service").disabled).toBe(true);
-  const select = host.querySelector('[aria-label="Authorization server"]') as HTMLSelectElement;
-  select.value = "https://other.example"; select.dispatchEvent(new Event("change", { bubbles: true }));
+  await chooseConnectionOption(host, "Authorization server", "https://other.example");
   button("Use this sign-in service").click();
   expect(onContinue).toHaveBeenLastCalledWith({ issuer: "https://other.example" });
   button("Cancel setup").click(); expect(onContinue).toHaveBeenLastCalledWith({ cancel: true });
 });
 
-test("manual setup requires a public ID and carries the user-reviewed scopes", () => {
+test("manual setup requires a public ID and carries the user-reviewed scopes", async () => {
   const { host, button, onContinue } = mount();
-  const select = host.querySelector('[aria-label="Client setup method"]') as HTMLSelectElement;
-  select.value = "manual"; select.dispatchEvent(new Event("change", { bubbles: true }));
+  await chooseConnectionOption(host, "Client setup method", "manual");
   expect(button("Review client setup").disabled).toBe(true);
   const input = host.querySelector('[aria-label="Public client ID"]') as HTMLInputElement;
   input.value = "supplied-public-client"; input.dispatchEvent(new Event("input", { bubbles: true }));

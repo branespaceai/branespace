@@ -44,6 +44,24 @@ const mutation = (operation: string) => ({
 });
 
 describe("captured function-tool grants", () => {
+  test("reviews the exact configurable envelope above the former hard ceilings", async () => {
+    const { client, operations } = bridge();
+    const limits = { computerAllowance: 42, delegationLifetimeSeconds: 7200 };
+    client.get.mockResolvedValue(wire({ ...GRANT_REVIEW, ...limits }));
+    await expect(operations.inspectFunctionToolGrants({ ...query, ...limits })).resolves.toMatchObject(limits);
+    const url = new URL(client.get.mock.calls[0]![0], "http://localhost");
+    expect(url.searchParams.get("computer_allowance")).toBe("42");
+    expect(url.searchParams.get("delegation_lifetime_seconds")).toBe("7200");
+    expect(client.post).not.toHaveBeenCalled();
+  });
+  test.each([0, -1, 1.5, Number.MAX_SAFE_INTEGER + 1, Infinity, NaN])(
+    "refuses unrepresentable or nonpositive limits before review: %s", async (value) => {
+      const { client, operations } = bridge();
+      await expect(operations.inspectFunctionToolGrants({ ...query, computerAllowance: value })).rejects.toThrow();
+      await expect(operations.inspectFunctionToolGrants({ ...query, delegationLifetimeSeconds: value })).rejects.toThrow();
+      expect(client.get).not.toHaveBeenCalled();
+    },
+  );
   test("known tool change distinguishes exact409 from ordinary review errors and grant uncertainty", async () => {
     const { client, operations } = bridge();
     client.get.mockRejectedValueOnce(new ApiClientError("fixed", "http", 409, "profile_tools_changed"));

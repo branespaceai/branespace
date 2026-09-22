@@ -134,8 +134,8 @@ export function createFunctionToolGrantOperations(
     ) {
       const presetId = profileId(options.presetId);
       const expected = revision(options.expectedRevision);
-      const allowance = integer(options.computerAllowance, 1, 16);
-      const lifetime = integer(options.delegationLifetimeSeconds, 1, 3600);
+      const allowance = integer(options.computerAllowance, 1, Number.MAX_SAFE_INTEGER);
+      const lifetime = integer(options.delegationLifetimeSeconds, 1, Number.MAX_SAFE_INTEGER);
       const requestHeaders = headers();
       const query = new URLSearchParams({
         expected_revision: expected,

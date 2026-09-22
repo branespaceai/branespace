@@ -8,9 +8,11 @@ from branespace.kernel.domain.agents.sequential.computer.sequential_computer_exe
     SEQUENTIAL_RUN_COMPUTER_WEB_APPROVAL_METHOD,
     SEQUENTIAL_RUN_COMPUTER_WEB_PRESENTER_ID,
 )
+from branespace.kernel.domain.governance.computer_delegation_policy import MAX_EXACT_INTEGER
 from branespace.kernel.domain.substrate.json_values import to_json_compatible
 from branespace.surfaces.http.features.agents.agent_runs.sequential.response_construction_schemas import (
     SequentialRunResponseConstructionChallengePacketSchema,
+    SequentialRunResponseConstructionDisplayedPlanSchema,
     SequentialRunResponseConstructionInitialApprovalHttpRequestSchema,
     SequentialRunResponseConstructionPrepareRequestSchema,
     SequentialRunResponseConstructionPrepareResultResponse,
@@ -25,6 +27,32 @@ from tests.unit.agents.run_contracts.test_sequential_run_challenges import (
 
 
 class SequentialResponseConstructionHttpCeremonySchemaTests(unittest.TestCase):
+    def test_constructed_request_and_plan_keep_exact_large_limits(self):
+        packet, _, result, _ = _http_fixture()
+        for schema, base in (
+            (SequentialRunResponseConstructionPrepareRequestSchema, packet.prepare_request.payload),
+            (SequentialRunResponseConstructionDisplayedPlanSchema, result.plan.payload),
+        ):
+            payload = to_json_compatible(base)
+            for allowance, lifetime in ((17, 3601), (MAX_EXACT_INTEGER, MAX_EXACT_INTEGER)):
+                with self.subTest(schema=schema.__name__, allowance=allowance):
+                    parsed = schema.model_validate(
+                        {
+                            **payload,
+                            "computer_allowance": allowance,
+                            "delegation_lifetime_seconds": lifetime,
+                        }
+                    )
+                    self.assertEqual(parsed.computer_allowance, allowance)
+                    self.assertEqual(parsed.delegation_lifetime_seconds, lifetime)
+            for key in ("computer_allowance", "delegation_lifetime_seconds"):
+                for value in (True, 0, -1, 1.5, "17", MAX_EXACT_INTEGER + 1):
+                    with (
+                        self.subTest(schema=schema.__name__, key=key, value=value),
+                        self.assertRaises(ValidationError),
+                    ):
+                        schema.model_validate({**payload, key: value})
+
     def test_exact_http_v2_prepare_request_packet_and_result_round_trip(self) -> None:
         packet, _, result, _ = _http_fixture()
 

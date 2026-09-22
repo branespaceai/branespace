@@ -1,4 +1,5 @@
-import { For, Show, createMemo, createSignal } from "solid-js";
+import { Button, DialogWindow, RadioGroup } from "@brane-uikit";
+import { Show, createMemo, createSignal } from "solid-js";
 import type { AgenticProviderCatalog } from "../../../../contracts/agents/agentic";
 import type { MemoryRebuildOperations } from "../../../../contracts/memory/memoryRebuild";
 import type { PluginSettingsOperations } from "../../../../contracts/plugins/pluginSettings";
@@ -8,7 +9,8 @@ import {
   SystemMemoryCollectionsPanel,
   type MemoryCollectionChoice,
 } from "../../memory/SystemMemoryCollectionsPanel";
-import { ProfileFieldLabel } from "./ProfileWizard";
+import { ProfileSelect, ProfileTextField } from "./ProfileControls";
+import { UiAlert } from "../../../ui/UiPrimitives";
 import { providerOptionLabel } from "../catalog/SystemProfilePresentation";
 
 export interface ProfileMemoryManagement {
@@ -78,37 +80,22 @@ export function ProfileMemoryFields(props: {
   }
   return (
     <div class="profile-memory-setup">
-      <fieldset class="profile-memory-choice" disabled={props.disabled}>
-        <legend>
-          <ProfileFieldLabel
-            label="Learned Memory"
-            help="Memory can retain useful information from completed work and recall it in later conversations. Conversation history and related-message search are stored separately."
-          />
-        </legend>
-        <label>
-          <input
-            type="radio"
-            name="profile-memory-mode"
-            checked={props.mode === "disabled"}
-            onChange={() => props.onMode("disabled")}
-          />
-          Off
-        </label>
-        <label>
-          <input
-            type="radio"
-            name="profile-memory-mode"
-            checked={props.mode === "bound"}
-            onChange={enable}
-            disabled={props.disabled || recallProviders().length === 0}
-          />
-          Use a Memory collection
-        </label>
-      </fieldset>
+      <RadioGroup class="profile-memory-choice" value={props.mode} disabled={props.disabled}
+        onChange={value => value === "bound" ? enable() : props.onMode("disabled")}>
+        <RadioGroup.Label class="br-label">Learned Memory</RadioGroup.Label>
+        <RadioGroup.Item class="br-radio" value="disabled">
+          <RadioGroup.ItemInput aria-label="Off" /><RadioGroup.ItemControl class="br-radio__control"><RadioGroup.ItemIndicator class="br-radio__indicator" /></RadioGroup.ItemControl>
+          <RadioGroup.ItemLabel>Off</RadioGroup.ItemLabel>
+        </RadioGroup.Item>
+        <RadioGroup.Item class="br-radio" value="bound" disabled={recallProviders().length === 0}>
+          <RadioGroup.ItemInput aria-label="Use a Memory collection" /><RadioGroup.ItemControl class="br-radio__control"><RadioGroup.ItemIndicator class="br-radio__indicator" /></RadioGroup.ItemControl>
+          <RadioGroup.ItemLabel>Use a Memory collection</RadioGroup.ItemLabel>
+        </RadioGroup.Item>
+      </RadioGroup>
       <Show when={recallProviders().length === 0}>
-        <p class="system-callout">
+        <UiAlert severity="info">
           Enable a Memory plugin in Settings → Plugins to use learned Memory.
-        </p>
+        </UiAlert>
       </Show>
       <Show when={props.mode === "disabled"}>
         <p class="profile-wizard__hint">
@@ -118,119 +105,25 @@ export function ProfileMemoryFields(props: {
       </Show>
       <Show when={props.mode === "bound"}>
         <div class="profile-editor-fields">
-          <label class="profile-editor-fields__wide">
-            <ProfileFieldLabel
-              label="Memory provider"
-              help="The installed plugin that learns and recalls memories. Collections belong to this plugin; the same name in a different plugin is a different collection."
-            />
-            <select
-              aria-label="Memory provider"
-              value={props.recallId}
-              disabled={props.disabled}
-              onChange={(event) => chooseProvider(event.currentTarget.value)}
-            >
-              <option value="">Choose a Memory provider</option>
-              <Show when={props.recallId && !selected()}>
-                <option value={props.recallId}>
-                  Saved Memory provider unavailable
-                </option>
-              </Show>
-              <For each={recallProviders()}>
-                {(item) => (
-                  <option value={item.providerId}>
-                    {providerOptionLabel(item, recallProviders())}
-                  </option>
-                )}
-              </For>
-            </select>
-          </label>
-          <Show
-            when={
-              selected() &&
-              (observers().length !== 1 ||
-                props.observeId !== observers()[0]?.providerId)
-            }
-          >
-            <label class="profile-editor-fields__wide">
-              <ProfileFieldLabel
-                label="Memory learning provider"
-                help="Choose the learning capability from the same Memory plugin. Most plugins provide one and it is selected automatically."
-              />
-              <select
-                aria-label="Memory learning provider"
-                value={props.observeId}
-                disabled={props.disabled}
-                onChange={(event) =>
-                  props.onProvider(props.recallId, event.currentTarget.value)
-                }
-              >
-                <option value="">Choose a learning provider</option>
-                <For each={observers()}>
-                  {(item) => (
-                    <option value={item.providerId}>
-                      {providerOptionLabel(item, observers())}
-                    </option>
-                  )}
-                </For>
-              </select>
-            </label>
+          <ProfileSelect label="Memory provider" required value={props.recallId} disabled={props.disabled} onChange={chooseProvider}
+            options={[...(props.recallId && !selected() ? [{ value: props.recallId, label: "Saved Memory provider unavailable", disabled: true }] : []),
+              ...recallProviders().map(item => ({ value: item.providerId, label: providerOptionLabel(item, recallProviders()) }))]} />
+          <Show when={selected() && (observers().length !== 1 || props.observeId !== observers()[0]?.providerId)}>
+            <ProfileSelect label="Memory learning provider" required value={props.observeId} disabled={props.disabled}
+              options={observers().map(item => ({ value: item.providerId, label: providerOptionLabel(item, observers()) }))}
+              onChange={value => props.onProvider(props.recallId, value)} />
           </Show>
-          <label class="profile-editor-fields__wide">
-            <ProfileFieldLabel
-              label="Memory collection"
-              help="A named group of learned memories, also called a scope. Profiles using the same provider and collection share these memories. A separate collection starts empty; choosing it does not move or delete existing memories."
-            />
-            <select
-              aria-label="Choose Memory collection"
-              value={
-                separate() ? "new" : JSON.stringify(props.scope || "default")
-              }
-              disabled={props.disabled || !selected()}
-              onChange={(event) => {
-                const value = event.currentTarget.value;
-                setNewCollection(value === "new");
-                setManage(false);
-                props.onScope(value === "new" ? "" : JSON.parse(value));
-              }}
-            >
-              <For each={names()}>
-                {(name) => (
-                  <option value={JSON.stringify(name)}>
-                    {name === "default" ? "default · Shared collection" : name}
-                  </option>
-                )}
-              </For>
-              <option value="new">Create a separate collection…</option>
-            </select>
-          </label>
+          <ProfileSelect label="Choose Memory collection" required value={separate() ? "new" : JSON.stringify(props.scope || "default")}
+            disabled={props.disabled || !selected()}
+            options={[...names().map(name => ({ value: JSON.stringify(name), label: name === "default" ? "default · Shared collection" : name })), { value: "new", label: "Create a separate collection…" }]}
+            onChange={value => { setNewCollection(value === "new"); setManage(false); props.onScope(value === "new" ? "" : JSON.parse(value)); }} />
           <Show when={separate()}>
-            <label class="profile-editor-fields__wide">
-              <ProfileFieldLabel
-                label="Collection name"
-                help="Choose a recognizable name such as research or work. The collection starts storing memories when this profile first retains something. No database setup is needed."
-              />
-              <input
-                aria-label="Memory collection"
-                value={props.scope}
-                maxLength={255}
-                placeholder="e.g. research"
-                disabled={props.disabled}
-                onInput={(event) => {
-                  props.onScope(event.currentTarget.value);
-                  setManage(false);
-                }}
-              />
-              <small>
-                Created when the first memory is retained. Use the same name in
-                another profile to share it.
-              </small>
-              <Show when={names().includes(props.scope.trim())}>
-                <small>
-                  This name already refers to a shared collection in this
-                  plugin.
-                </small>
-              </Show>
-            </label>
+            <div class="profile-editor-fields__wide">
+              <ProfileTextField label="Memory collection" required value={props.scope} maxLength={255} placeholder="e.g. research" disabled={props.disabled}
+                onChange={value => { props.onScope(value); setManage(false); }} />
+              <p class="profile-wizard__hint">Created when the first memory is retained. Use the same provider and name in another profile to share it.</p>
+              <Show when={names().includes(props.scope.trim())}><p class="profile-wizard__hint">This name already refers to a shared collection in this plugin.</p></Show>
+            </div>
           </Show>
         </div>
         <Show when={!separate()}>
@@ -246,7 +139,7 @@ export function ProfileMemoryFields(props: {
             props.management?.settings
           }
         >
-          <button
+          <Button variant="quiet"
             type="button"
             class="system-action system-action--quiet"
             disabled={props.disabled}
@@ -256,9 +149,9 @@ export function ProfileMemoryFields(props: {
             {manage()
               ? "Hide collection management"
               : "Check or manage this collection"}
-          </button>
+          </Button>
           <Show when={manage()}>
-            <div class="profile-memory-setup__management">
+            <DialogWindow title="Manage Memory collection" closeLabel="Close collection management" onClose={() => setManage(false)}>
               <p class="profile-wizard__hint">
                 Collection changes have their own explicit save or approval and
                 affect every profile using this Memory plugin. Your profile
@@ -271,7 +164,7 @@ export function ProfileMemoryFields(props: {
                 settingsCatalog={props.management?.settingsCatalog}
                 embeddingProfiles={props.management?.embeddingProfiles ?? []}
               />
-            </div>
+            </DialogWindow>
           </Show>
         </Show>
       </Show>

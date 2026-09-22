@@ -26,6 +26,9 @@ from branespace.app.services.extensions.runtime.computer.computer_mounts import 
     MountedComputerResourceCatalog,
     PreparedComputerResource,
 )
+from branespace.app.services.governance.computer_delegation_policy import (
+    inspect_computer_delegation_policy,
+)
 from branespace.app.services.governance.local_access.web_shell_presenter import (
     InMemoryWebShellPresenterRegistry,
     WebShellPresenterSessionBinding,
@@ -514,6 +517,10 @@ def prepare_sequential_run_computer_resource(
     direct = prepared_resource.binding
     if type(direct) is not ComputerExecutionBinding:
         raise TypeError("mounted computer binding is invalid.")
+    inspect_computer_delegation_policy(home=home).policy.require_permits(
+        computer_allowance=computer_allowance,
+        delegation_lifetime_seconds=delegation_lifetime_seconds,
+    )
     descriptor = prepared_resource.mounted_resource.descriptor
     platform_family = "windows" if direct.platform_family == "windows" else "posix"
     limits = sequential_run_computer_limits_from_direct(

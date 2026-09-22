@@ -1,0 +1,6 @@
+/* UIKit-owned. */
+@layer br.controls {
+  .br-tooltip { z-index: var(--br-popup-z); border: 1px solid var(--br-border-strong); background: var(--br-popup); box-shadow: var(--br-shadow-float); border-radius: var(--br-radius-control); color: var(--br-text); }
+  .br-tooltip { padding: .5rem .75rem; max-width: min(19rem, calc(100vw - 2rem)); font-size: .72rem; animation: br-pop-out var(--br-duration-fast) var(--br-ease); }
+  .br-tooltip[data-expanded] { animation: br-pop-in var(--br-duration-fast) var(--br-ease); }
+}

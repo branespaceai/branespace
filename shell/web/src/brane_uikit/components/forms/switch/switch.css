@@ -1,0 +1,10 @@
+/* UIKit-owned. */
+@layer br.controls {
+  .br-switch-row { display: flex; align-items: center; justify-content: space-between; gap: .75rem; }
+  .br-switch-row .br-caption { font-size: .7rem; margin-top: .15rem; }
+  .br-switch { display: inline-flex; align-items: center; width: 2.15rem; height: 1.25rem; padding: 2px; flex: none; background: var(--br-inset); border: 1px solid var(--br-control-border); border-radius: 99rem; transition: background-color var(--br-duration-normal), border-color var(--br-duration-normal); cursor: pointer; }
+  .br-switch__thumb { width: .875rem; height: .875rem; border-radius: 50%; background: var(--br-text-muted); box-shadow: 0 1px 3px rgb(0 0 0 / 25%); transition: transform var(--br-duration-normal) var(--br-ease), background-color var(--br-duration-normal); }
+  .br-switch[data-checked] { background: var(--br-primary); border-color: transparent; }
+  .br-switch[data-checked] .br-switch__thumb { transform: translateX(.875rem); background: var(--br-on-primary); }
+  .br-switch-row:focus-within .br-switch { outline: var(--br-focus-width) solid var(--br-focus); outline-offset: 3px; }
+}

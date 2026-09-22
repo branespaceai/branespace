@@ -41,6 +41,7 @@ from branespace.kernel.domain.computer.resources.computer_resources import (
     ComputerExecutionContractValidationError,
     ComputerExecutionRequest,
 )
+from branespace.kernel.domain.governance.computer_delegation_policy import MAX_EXACT_INTEGER
 
 __all__ = (
     "SEQUENTIAL_COMPUTER_OPERATION_APPROVAL_COMMITMENT_PROTOCOL",
@@ -334,7 +335,7 @@ def validate_sequential_computer_operation_approval_plan_payload(
         "prospective_allowance_ordinal",
         payload["prospective_allowance_ordinal"],
         minimum=1,
-        maximum=16,
+        maximum=MAX_EXACT_INTEGER,
     )
     _require_hmac_sha256(
         "operation_request_commitment",

@@ -56,8 +56,8 @@ class AcceptedMemoryManagerAdrTests(unittest.TestCase):
             "custom managers belong to their plugin's verified sandboxed view",
             register,
         )
-        self.assertIn("The next eligible number is `168`", register)
-        self.assertIn("The next eligible\nnumber is `168`", legacy)
+        self.assertIn("The next eligible number is `169`", register)
+        self.assertIn("The next eligible\nnumber is `169`", legacy)
 
 
 if __name__ == "__main__":

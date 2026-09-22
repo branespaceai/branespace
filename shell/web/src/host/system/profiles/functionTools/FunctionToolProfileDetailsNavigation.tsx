@@ -1,3 +1,4 @@
+import { Button } from "@brane-uikit";
 import { Show, createEffect, createSignal, onCleanup, untrack } from "solid-js";
 
 import { withDeadline } from "../../../../composition/lifecycle";
@@ -7,7 +8,7 @@ import type {
   FunctionToolProfileOperations,
 } from "../../../../contracts/functionTools/functionTools";
 import type { FunctionToolProfileDetailsNavigationRequest } from "../../../../contracts/functionTools/profileNavigation";
-import type { AgenticRunDefaultsSource } from "../../../../contracts/agents/agenticRunDefaults";
+import type { RunRequestControlsSource } from "../../../../contracts/agents/runRequestControls";
 import type { AgenticProviderCatalog } from "../../../../contracts/agents/agentic";
 import type { FunctionToolProfileServices } from "./functionToolProfilesController";
 import type { ProfileMemoryManagement } from "../configuration/ProfileMemoryFields";
@@ -26,8 +27,8 @@ export function FunctionToolProfileDetailsNavigation(props: {
   readonly onSaved?: (profile: FunctionToolProfile) => void;
   readonly onInspectSaved?: () => void;
   readonly defaultPresetId?: string | null;
-  readonly agenticRunDefaults?: AgenticRunDefaultsSource;
-  readonly onOpenAgenticSettings?: () => void;
+  readonly runControls?: RunRequestControlsSource;
+  readonly onOpenRunControls?: () => void;
   readonly onClose: () => void;
 }) {
   const [profile, setProfile] = createSignal<FunctionToolProfile>();
@@ -60,10 +61,10 @@ export function FunctionToolProfileDetailsNavigation(props: {
     }
     const target = navigation.target;
     if (
-      !Number.isInteger(target.computerAllowance) ||
-      target.computerAllowance < 1 || target.computerAllowance > 16 ||
-      !Number.isInteger(target.delegationLifetimeSeconds) ||
-      target.delegationLifetimeSeconds < 1 || target.delegationLifetimeSeconds > 3600
+      !Number.isSafeInteger(target.computerAllowance) ||
+      target.computerAllowance < 1 ||
+      !Number.isSafeInteger(target.delegationLifetimeSeconds) ||
+      target.delegationLifetimeSeconds < 1
     ) {
       setError(
         "The Run limits are invalid. Return to the conversation and check its settings.",
@@ -169,8 +170,8 @@ export function FunctionToolProfileDetailsNavigation(props: {
                   defaultKnown={props.defaultPresetId !== undefined}
                   functionTools={props.operations}
                   grants={props.grants}
-                  agenticRunDefaults={props.agenticRunDefaults}
-                  onOpenAgenticSettings={props.onOpenAgenticSettings}
+                  runControls={props.runControls}
+                  onOpenRunControls={props.onOpenRunControls}
                   onGrantBusyChange={setBusy}
                   onReviewTools={reviewTools}
                 />
@@ -191,7 +192,7 @@ export function FunctionToolProfileDetailsNavigation(props: {
           </Show>
           <Show when={!editingTools()}>
             <div class="profile-subdialog__actions">
-              <button
+              <Button variant="secondary"
                 class="system-action"
                 type="button"
                 disabled={busy()}
@@ -199,7 +200,7 @@ export function FunctionToolProfileDetailsNavigation(props: {
                 onClick={close}
               >
                 Back to conversation
-              </button>
+              </Button>
             </div>
           </Show>
         </ProfileDialog>

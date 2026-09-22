@@ -15,7 +15,7 @@ import {
   type FunctionToolGrantReview,
 } from "../../contracts/functionTools/functionToolGrants";
 import { FunctionToolGrantPanel } from "./FunctionToolGrantPanel";
-import type { AgenticRunDefaults, AgenticRunDefaultsSnapshot, AgenticRunDefaultsSource } from "../../contracts/agents/agenticRunDefaults";
+import type { RunRequestControls, RunRequestControlsSnapshot, RunRequestControlsSource } from "../../contracts/agents/runRequestControls";
 
 const disposers: (() => void)[] = [];
 afterEach(() => {
@@ -53,17 +53,18 @@ function fixture() {
     FunctionToolGrantOperations | undefined
   >(operations);
   const [profile, setProfile] = createSignal(GRANT_PROFILE);
-  let snapshot: AgenticRunDefaultsSnapshot | undefined = {
-    revision: 1, defaults: { computerAllowance: 16, delegationLifetimeSeconds: 1800, responseOperators: null },
+  let snapshot: RunRequestControlsSnapshot | undefined = {
+    revision: 1, policyRevision: 1, selectionRevision: null, controls: { computerAllowance: 16, delegationLifetimeSeconds: 1800, responseOperators: null },
   };
   const listeners = new Set<() => void>();
-  const runDefaults: AgenticRunDefaultsSource = {
+  const runControls: RunRequestControlsSource = {
     getSnapshot: () => snapshot,
     refresh: vi.fn(async () => { if (!snapshot) throw new Error("Fixture settings unavailable"); return snapshot; }),
     subscribe: (listener) => { listeners.add(listener); return { dispose: () => { listeners.delete(listener); } }; },
   };
-  const setRunDefaults = (defaults: AgenticRunDefaults | undefined) => {
-    snapshot = defaults ? { revision: (snapshot?.revision ?? 0) + 1, defaults } : undefined;
+  const setRunControls = (defaults: RunRequestControls | undefined) => {
+    const revision = (snapshot?.revision ?? 0) + 1;
+    snapshot = defaults ? { revision, policyRevision: revision, selectionRevision: null, controls: defaults } : undefined;
     listeners.forEach((listener) => listener());
   };
   const openSettings = vi.fn();
@@ -78,15 +79,15 @@ function fixture() {
           profile={profile()}
           operations={current()}
           onBusyChange={busy}
-          runDefaults={runDefaults}
-          onOpenRunSettings={openSettings}
+          runControls={runControls}
+          onOpenRunControls={openSettings}
           onReviewTools={reviewTools}
         />
       ),
       host,
     ),
   );
-  return { host, operations, setOperations, setProfile, busy, runDefaults, setRunDefaults, openSettings, reviewTools };
+  return { host, operations, setOperations, setProfile, busy, runControls, setRunControls, openSettings, reviewTools };
 }
 function button(host: HTMLElement, name: string) {
   const result = [...host.querySelectorAll<HTMLButtonElement>("button")].find(
@@ -176,8 +177,8 @@ describe("Profile permission review", () => {
       }))),
     ] });
     expect(host.querySelectorAll("input[type=number]")).toHaveLength(0);
-    expect(host.textContent).toContain("Saved Run limits: 16 computer actions · 30 minutes.");
-    button(host, "Run settings").click();
+    expect(host.textContent).toContain("Computer authority limits: 16 computer actions · delegation expires after 30 minutes.");
+    button(host, "Run controls").click();
     expect(openSettings).toHaveBeenCalledOnce();
     expect(operations.inspectFunctionToolGrants).not.toHaveBeenCalled();
     reviewButton(host).click();
@@ -203,20 +204,20 @@ describe("Profile permission review", () => {
   });
 
   test("an unavailable saved snapshot can be reloaded without editing duplicate limit inputs", async () => {
-    const { host, operations, runDefaults, setRunDefaults } = fixture();
-    setRunDefaults(undefined);
-    expect(host.textContent).toContain("Saved Run settings are unavailable");
+    const { host, operations, runControls, setRunControls } = fixture();
+    setRunControls(undefined);
+    expect(host.textContent).toContain("Saved Run controls are unavailable");
     expect(host.querySelectorAll("input[type=number]")).toHaveLength(0);
     expect(reviewButton(host).disabled).toBe(false);
-    vi.mocked(runDefaults.refresh).mockImplementationOnce(async () => {
-      setRunDefaults({ computerAllowance: 6, delegationLifetimeSeconds: 120, responseOperators: null });
-      return runDefaults.getSnapshot()!;
+    vi.mocked(runControls.refresh).mockImplementationOnce(async () => {
+      setRunControls({ computerAllowance: 6, delegationLifetimeSeconds: 120, responseOperators: null });
+      return runControls.getSnapshot()!;
     });
     operations.inspectFunctionToolGrants.mockResolvedValue({ ...GRANT_REVIEW, computerAllowance: 6, delegationLifetimeSeconds: 120 });
     reviewButton(host).click();
     await flush();
-    expect(host.textContent).toContain("Saved Run limits: 6 computer actions · 2 minutes.");
-    expect(host.textContent).not.toContain("Saved Run settings are unavailable");
+    expect(host.textContent).toContain("Computer authority limits: 6 computer actions · delegation expires after 2 minutes.");
+    expect(host.textContent).not.toContain("Saved Run controls are unavailable");
     expect(authorizeButton(host).textContent).toBe("Allow 4 permissions");
     expect(operations.authorizeFunctionToolGrants).not.toHaveBeenCalled();
   });
@@ -228,7 +229,7 @@ describe("Profile permission review", () => {
     operations.refreshFunctionToolCatalogs.mockReturnValueOnce(new Promise<void>((resolve) => { finish = resolve; }));
     expect(operations.refreshFunctionToolCatalogs).not.toHaveBeenCalled();
     reviewButton(host).click();
-    expect(host.textContent).toContain("Checking saved settings…");
+    expect(host.textContent).toContain("Checking run controls…");
     await flush();
     expect(host.textContent).toContain("Checking and refreshing tools…");
     expect(operations.inspectFunctionToolGrants).not.toHaveBeenCalled();
@@ -258,12 +259,12 @@ describe("Profile permission review", () => {
   });
 
   test("changing limits cancels catalog preparation without starting a replacement discovery", async () => {
-    const { host, operations, setRunDefaults } = fixture();
+    const { host, operations, setRunControls } = fixture();
     let finish!: () => void;
     operations.refreshFunctionToolCatalogs.mockReturnValueOnce(new Promise<void>((resolve) => { finish = resolve; }));
     reviewButton(host).click();
     await flush();
-    setRunDefaults({ computerAllowance: 4, delegationLifetimeSeconds: 1800, responseOperators: null });
+    setRunControls({ computerAllowance: 4, delegationLifetimeSeconds: 1800, responseOperators: null });
     expect(operations.refreshFunctionToolCatalogs.mock.calls[0]![0].signal?.aborted).toBe(true);
     finish();
     await flush();
@@ -472,7 +473,7 @@ describe("Profile permission review", () => {
     authorizeButton(host).click();
     await flush();
     expect(operations.authorizeFunctionToolGrants).not.toHaveBeenCalled();
-    expect(host.textContent).toContain("The permissions or saved Run settings changed");
+    expect(host.textContent).toContain("The permissions or saved Run controls changed");
     expect(authorizeButton(host).textContent).toBe("Allow 4 permissions");
     expect(authorizeButton(host).disabled).toBe(false);
     authorizeButton(host).click();
@@ -481,7 +482,7 @@ describe("Profile permission review", () => {
   });
 
   test("invalidates a pending read on policy or Profile changes and ignores late completion", async () => {
-    const { host, operations, setProfile, setRunDefaults } = fixture();
+    const { host, operations, setProfile, setRunControls } = fixture();
     let finish!: (value: FunctionToolGrantReview) => void;
     operations.inspectFunctionToolGrants.mockReturnValueOnce(
       new Promise((resolve) => {
@@ -492,7 +493,7 @@ describe("Profile permission review", () => {
     await flush();
     const signal =
       operations.inspectFunctionToolGrants.mock.calls[0]![0].signal;
-    setRunDefaults({ computerAllowance: 4, delegationLifetimeSeconds: 1800, responseOperators: null });
+    setRunControls({ computerAllowance: 4, delegationLifetimeSeconds: 1800, responseOperators: null });
     expect(signal?.aborted).toBe(true);
     finish(GRANT_REVIEW);
     await flush();
@@ -571,20 +572,20 @@ describe("Profile permission review", () => {
   });
 
   test("reloads saved limits and refuses invalid values or a mismatched tool review", async () => {
-    const { host, operations, setRunDefaults } = fixture();
+    const { host, operations, setRunControls } = fixture();
     expect(host.querySelectorAll("input[type=number]")).toHaveLength(0);
-    setRunDefaults({ computerAllowance: 1.5, delegationLifetimeSeconds: 1800, responseOperators: null });
+    setRunControls({ computerAllowance: 1.5, delegationLifetimeSeconds: 1800, responseOperators: null });
     expect(reviewButton(host).disabled).toBe(false);
     reviewButton(host).click();
     await flush();
-    expect(host.textContent).toContain("Saved Run settings are unavailable");
+    expect(host.textContent).toContain("Saved Run controls are unavailable");
     expect(operations.inspectFunctionToolGrants).not.toHaveBeenCalled();
     expect(operations.refreshFunctionToolCatalogs).not.toHaveBeenCalled();
-    setRunDefaults({ computerAllowance: 16, delegationLifetimeSeconds: 3601, responseOperators: null });
+    setRunControls({ computerAllowance: 16, delegationLifetimeSeconds: Number.MAX_SAFE_INTEGER + 1, responseOperators: null });
     reviewButton(host).click();
     await flush();
     expect(operations.inspectFunctionToolGrants).not.toHaveBeenCalled();
-    setRunDefaults({ computerAllowance: 16, delegationLifetimeSeconds: 1800, responseOperators: null });
+    setRunControls({ computerAllowance: 16, delegationLifetimeSeconds: 1800, responseOperators: null });
     operations.inspectFunctionToolGrants.mockResolvedValueOnce({
       ...GRANT_REVIEW, requirements: GRANT_REVIEW.requirements.slice(0, 2),
     });

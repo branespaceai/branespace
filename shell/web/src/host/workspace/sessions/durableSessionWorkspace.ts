@@ -1,4 +1,5 @@
 import { createSignal, type Accessor } from "solid-js";
+import { requestSessionAction } from "../presentation/sessionActionDialog";
 import type { FrontendViewSnapshot } from "../../../composition/contracts";
 import { withDeadline } from "../../../composition/lifecycle";
 import type {
@@ -76,6 +77,7 @@ export function createDurableSessionWorkspace(
   const [archivedInventoryLoading, setArchivedInventoryLoading] =
     createSignal(false);
   let destroyed = false;
+  let actionDialogController: AbortController | undefined;
   let restorationController: AbortController | undefined;
 
   async function runBoundedSessionOperation<T>(
@@ -571,11 +573,15 @@ export function createDurableSessionWorkspace(
   async function renameSessionView(viewId: string): Promise<void> {
     const summary = sessionSummaryForView(options.projection.snapshots().get(viewId), sessionSummaries());
     const workspace = options.workspace();
-    if (summary === undefined || workspace === undefined || sessionChanging()) {
+    if (destroyed || summary === undefined || workspace === undefined || sessionChanging()) {
       return;
     }
-    const requested = window.prompt("Rename this session", summary.title)?.trim();
-    if (requested === undefined || requested.length === 0 || requested === summary.title) {
+    actionDialogController?.abort();
+    actionDialogController = new AbortController();
+    const requested = await requestSessionAction({ action: "rename", title: summary.title,
+      signal: actionDialogController.signal });
+    if (destroyed || options.workspace() !== workspace || options.authorityState() !== "active" || sessionChanging() ||
+      requested === undefined || requested.length === 0 || requested === summary.title) {
       return;
     }
     setSessionChanging(true);
@@ -604,14 +610,14 @@ export function createDurableSessionWorkspace(
   async function archiveSessionView(viewId: string): Promise<void> {
     const summary = sessionSummaryForView(options.projection.snapshots().get(viewId), sessionSummaries());
     const workspace = options.workspace();
-    if (summary === undefined || workspace === undefined || sessionChanging()) {
+    if (destroyed || summary === undefined || workspace === undefined || sessionChanging()) {
       return;
     }
-    if (
-      !window.confirm(
-        `Archive “${summary.title}”? Its conversation history is preserved and can be restored from Archived sessions.`,
-      )
-    ) {
+    actionDialogController?.abort();
+    actionDialogController = new AbortController();
+    const accepted = await requestSessionAction({ action: "archive", title: summary.title,
+      signal: actionDialogController.signal });
+    if (destroyed || options.workspace() !== workspace || options.authorityState() !== "active" || sessionChanging() || accepted === undefined) {
       return;
     }
     setSessionChanging(true);
@@ -814,6 +820,7 @@ export function createDurableSessionWorkspace(
     deleteArchivedSessionPermanently,
     dispose(): void {
       destroyed = true;
+      actionDialogController?.abort();
       restorationController?.abort();
     },
   };

@@ -138,6 +138,9 @@ from branespace.kernel.domain.governance.commands import (
     LOCAL_CLI_COMMAND_ORIGIN,
     LOCAL_HTTP_COMMAND_ORIGIN,
 )
+from branespace.kernel.domain.governance.computer_delegation_policy import (
+    computer_delegation_deadline,
+)
 from branespace.kernel.ports.substrate.secrets import SecretVault
 
 from .attempt import (
@@ -257,7 +260,7 @@ def _prepare_sequential_run_response_construction(
         )
         issued = _current_utc_second()
         challenge_expires = issued + timedelta(seconds=SEQUENTIAL_RUN_CHALLENGE_LIFETIME_SECONDS)
-        provisional_delegation_expires = issued + timedelta(seconds=delegation_lifetime_seconds)
+        provisional_delegation_expires = computer_delegation_deadline(issued, delegation_lifetime_seconds)
         presenter_session = _resolve_presenter_session(
             exact_surface,
             mounted_runtime=mounted_runtime,

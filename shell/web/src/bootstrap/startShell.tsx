@@ -1,3 +1,5 @@
+import { applyShellAppearance, savedShellAppearance } from "../host/appearance/appearance";
+import { createSignal } from "solid-js";
 import { render } from "solid-js/web";
 
 import type { CapturedLaunchFragment } from "./launchFragment";
@@ -8,14 +10,19 @@ import "../styles/foundation/tokens.css";
 import "../styles/chrome/layout.css";
 import "../styles/setup/registry.css";
 
+const RECONNECT_DELAY_MS = 5_000;
+const RECONNECT_MESSAGE = "Waiting for Branespace… Reconnecting automatically.";
+
 export async function startShell(launch: CapturedLaunchFragment): Promise<void> {
+  applyShellAppearance(savedShellAppearance());
   const root = document.getElementById("root");
 
   if (!(root instanceof HTMLElement)) {
     throw new Error("branespace shell root element was not found.");
   }
 
-  const existingLoading = root.querySelector(
+  const [loadingLabel, setLoadingLabel] = createSignal("Opening your local Branespace…");
+  const existingLoading = root.querySelector<HTMLElement>(
     "[data-shell-bootstrap-loading]",
   );
   const disposeLoading =
@@ -27,7 +34,7 @@ export async function startShell(launch: CapturedLaunchFragment): Promise<void> 
                 <section class="workspace-empty" aria-busy="true">
                   <UiLoadingIndicator
                     class="workspace-empty__loading"
-                    label="Opening your local Branespace…"
+                    label={loadingLabel()}
                     variant="linear"
                   />
                 </section>
@@ -40,6 +47,17 @@ export async function startShell(launch: CapturedLaunchFragment): Promise<void> 
   let bootstrapState: Awaited<ReturnType<typeof bootstrapShellSession>>;
   try {
     bootstrapState = await bootstrapShellSession(launch);
+    while (bootstrapState.state === "temporarily_unavailable") {
+      setLoadingLabel(RECONNECT_MESSAGE);
+      if (existingLoading !== null) {
+        const label = existingLoading.querySelector(".ui-loading-indicator__label") ?? existingLoading;
+        label.textContent = RECONNECT_MESSAGE;
+      }
+      await new Promise<void>((resolve) => window.setTimeout(resolve, RECONNECT_DELAY_MS));
+      // A launch handoff or registration is never replayed. Only stored-binding
+      // renewal can enter this loop; all other bootstrap outcomes stop it.
+      bootstrapState = await bootstrapShellSession({ state: "absent" });
+    }
   } finally {
     disposeLoading?.();
     root.replaceChildren();

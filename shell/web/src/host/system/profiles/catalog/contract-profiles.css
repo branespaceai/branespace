@@ -1,0 +1,19 @@
+@layer br.layout {
+  .contract-profiles__table > thead > tr > th:first-child { width: 65%; }
+  .contract-profiles__table > .contract-profiles__group > tr > td { vertical-align: middle; }
+  .br-button.contract-profiles__trigger { justify-content: flex-start; gap: 10px; padding: 6px 14px 6px 8px; text-align: left; color: var(--br-text); font-size: .82rem; }
+  .contract-profiles__trigger > .br-icon { flex-shrink: 0; }
+  .contract-profiles__trigger > span { display: grid; gap: 3px; }
+  .contract-profiles code { color: var(--br-text-muted); font-size: .72rem; overflow-wrap: anywhere; white-space: normal; }
+  .contract-profiles__expanded[data-closed] { display: none; }
+  .contract-profiles__table > .contract-profiles__group > .contract-profiles__expanded > td { padding: 0 18px 16px 38px; }
+  .contract-profiles__variants { width: 100%; border-collapse: collapse; text-align: left; }
+  .contract-profiles__variants > thead > tr > th { background: transparent; padding: 10px 12px; color: var(--br-text-muted); font-size: .7rem; font-weight: 500; text-transform: none; letter-spacing: normal; }
+  .contract-profiles__variants > tbody > tr > th, .contract-profiles__variants > tbody > tr > td { padding: 10px 12px; border-bottom: 1px solid color-mix(in srgb, var(--br-border) 40%, transparent); font-size: .75rem; vertical-align: top; }
+  .contract-profiles__variants > tbody > tr:last-child > * { border-bottom: 0; }
+  .contract-profiles__variants .profile-inventory__name { margin-bottom: 4px; }
+  @media (max-width: 700px) {
+    .contract-profiles__table { min-width: 570px; }
+    .contract-profiles__table > .contract-profiles__group > .contract-profiles__expanded > td { padding-inline: 8px; }
+  }
+}

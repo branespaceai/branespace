@@ -1,4 +1,5 @@
 import {
+  createEffect,
   createMemo,
   createSignal,
   onCleanup,
@@ -19,6 +20,13 @@ export interface RegistryManagerProps {
   context: "onboarding" | "system";
   onEnabledStateChange?(hasEnabledSource: boolean): void;
   onLocalOnlyChange?(useLocalSourcesOnly: boolean): void;
+  onContinueActionChange?(action: RegistryContinueAction | undefined): void;
+}
+
+export interface RegistryContinueAction {
+  readonly busy: boolean;
+  readonly label: string;
+  advance(): Promise<boolean>;
 }
 
 interface CheckedRegistry {
@@ -30,7 +38,7 @@ interface CheckedRegistry {
 
 type RegistrySelection = "recommended" | "custom";
 
-type SystemRegistryDialog =
+type RegistryDialog =
   | "add"
   | "catalog"
   | "delete"
@@ -44,7 +52,8 @@ export function createRegistryManagerController(props: RegistryManagerProps) {
   const [allowInsecureHttp, setAllowInsecureHttp] = createSignal(false);
   const [checked, setChecked] = createSignal<CheckedRegistry>();
   const [catalog, setCatalog] = createSignal<PluginRegistryCatalogPage>();
-  const [catalogSourceId, setCatalogSourceId] = createSignal<string>();
+  const [catalogLoading, setCatalogLoading] = createSignal(false);
+  const [catalogError, setCatalogError] = createSignal<string>();
   const [query, setQuery] = createSignal("");
   const [busy, setBusy] = createSignal(false);
   const [loadingSources, setLoadingSources] = createSignal(false);
@@ -57,9 +66,10 @@ export function createRegistryManagerController(props: RegistryManagerProps) {
   const [editDisplayName, setEditDisplayName] = createSignal("");
   const [editPriority, setEditPriority] = createSignal("");
   const [editEnabled, setEditEnabled] = createSignal(false);
-  const [systemDialog, setSystemDialog] = createSignal<SystemRegistryDialog>();
-  const [systemSourceId, setSystemSourceId] = createSignal<string>();
+  const [dialogKind, setDialogKind] = createSignal<RegistryDialog>();
+  const [dialogSourceId, setDialogSourceId] = createSignal<string>();
   let controller: AbortController | undefined;
+  let catalogController: AbortController | undefined;
 
   const recommendedUrl = createMemo(
     () => listing()?.recommended.baseUrl ?? "",
@@ -83,8 +93,8 @@ export function createRegistryManagerController(props: RegistryManagerProps) {
       ),
   );
 
-  const systemSource = createMemo(() =>
-    sources().find((source) => source.sourceId === systemSourceId()),
+  const dialogSource = createMemo(() =>
+    sources().find((source) => source.sourceId === dialogSourceId()),
   );
 
   const checkedSource = createMemo(() => {
@@ -94,15 +104,40 @@ export function createRegistryManagerController(props: RegistryManagerProps) {
       : exactConfiguredSource(sources(), candidate);
   });
 
+  const selectedSourceReady = createMemo(() => {
+    if (localOnly() || error() !== undefined) return false;
+    if (checked() !== undefined) return checkedSource()?.enabled === true;
+    return sources().some((source) =>
+      source.enabled && source.baseUrl === candidateUrl().replace(/\/+$/, ""),
+    );
+  });
+
+  createEffect(() => props.onEnabledStateChange?.(
+    props.context === "onboarding"
+      ? selectedSourceReady()
+      : sources().some((source) => source.enabled),
+  ));
+  createEffect(() => props.onLocalOnlyChange?.(localOnly()));
+  createEffect(() => props.onContinueActionChange?.({
+    busy: busy(),
+    label: checking() ? "Checking registry…"
+      : loadingSources() ? "Loading registry…"
+      : busy() ? "Saving registry…"
+      : !localOnly() && !selectedSourceReady() && checked()?.probe.anonymousAccess
+        ? "Confirm registry & continue" : "Next: Inference",
+    advance: advanceOnboarding,
+  }));
+
   onMount(() => void refreshSources());
 
-  onCleanup(() => controller?.abort());
+  onCleanup(() => {
+    controller?.abort();
+    catalogController?.abort();
+    props.onContinueActionChange?.(undefined);
+  });
 
   function applyListing(next: PluginRegistryList): void {
     setListing(next);
-    props.onEnabledStateChange?.(
-      next.sources.some((source) => source.status === "active" && source.enabled),
-    );
   }
 
   async function refreshSources(options: { preserveNotice?: boolean } = {}) {
@@ -124,6 +159,7 @@ export function createRegistryManagerController(props: RegistryManagerProps) {
         await operations.listPluginRegistries({ signal: controller.signal }),
       );
     } catch (caught) {
+      setListing(undefined);
       setError(registryMessage(caught));
       props.onEnabledStateChange?.(false);
     } finally {
@@ -133,6 +169,7 @@ export function createRegistryManagerController(props: RegistryManagerProps) {
   }
 
   function chooseSelection(next: RegistrySelection): void {
+    setLocalOnly(false);
     setSelection(next);
     setChecked(undefined);
     setError(undefined);
@@ -140,6 +177,7 @@ export function createRegistryManagerController(props: RegistryManagerProps) {
   }
 
   function editCustomUrl(value: string): void {
+    setLocalOnly(false);
     setCustomUrl(value);
     setChecked(undefined);
     setError(undefined);
@@ -147,6 +185,7 @@ export function createRegistryManagerController(props: RegistryManagerProps) {
   }
 
   function editInsecure(allowed: boolean): void {
+    setLocalOnly(false);
     setAllowInsecureHttp(allowed);
     setChecked(undefined);
     setError(undefined);
@@ -160,7 +199,14 @@ export function createRegistryManagerController(props: RegistryManagerProps) {
     setStatus(
       "Using Core's local plugin source roots for this Shell session. Continuing this way does not contact a registry and never acquires a plugin.",
     );
-    props.onLocalOnlyChange?.(true);
+  }
+
+  async function advanceOnboarding(): Promise<boolean> {
+    if (busy()) return false;
+    if (localOnly() || selectedSourceReady()) return true;
+    if (checked()?.probe.anonymousAccess) await confirmRegistry();
+    else await checkRegistry();
+    return selectedSourceReady();
   }
 
   async function checkRegistry() {
@@ -227,6 +273,7 @@ export function createRegistryManagerController(props: RegistryManagerProps) {
     const configured = checkedSource();
     if (configured !== undefined) {
       if (configured.enabled) {
+        setError(undefined);
         setStatus(`${configured.displayName} is already added and enabled.`);
         return;
       }
@@ -253,7 +300,7 @@ export function createRegistryManagerController(props: RegistryManagerProps) {
         signal: controller.signal,
       });
       setChecked(undefined);
-      if (props.context === "system") closeSystemDialog();
+      if (props.context === "system") closeDialog();
       setStatus(`${candidate.probe.registryName} was added and enabled.`);
       await refreshSources({ preserveNotice: true });
     } catch (caught) {
@@ -319,8 +366,8 @@ export function createRegistryManagerController(props: RegistryManagerProps) {
     setEditPriority(String(source.priority));
     setEditEnabled(source.enabled);
     if (props.context === "system") {
-      setSystemSourceId(source.sourceId);
-      setSystemDialog("edit");
+      setDialogSourceId(source.sourceId);
+      setDialogKind("edit");
     }
     setError(undefined);
     setStatus(undefined);
@@ -366,7 +413,7 @@ export function createRegistryManagerController(props: RegistryManagerProps) {
         signal: controller.signal,
       });
       cancelSourceEdit();
-      if (props.context === "system") closeSystemDialog();
+      if (props.context === "system") closeDialog();
       setStatus(`${displayName} was saved at a new Core revision.`);
       await refreshSources({ preserveNotice: true });
     } catch (caught) {
@@ -398,8 +445,7 @@ export function createRegistryManagerController(props: RegistryManagerProps) {
         signal: controller.signal,
       });
       setCatalog(undefined);
-      setCatalogSourceId(undefined);
-      if (props.context === "system") closeSystemDialog();
+      if (props.context === "system") closeDialog();
       setStatus(`${source.displayName} was removed.`);
       await refreshSources({ preserveNotice: true });
     } catch (caught) {
@@ -412,54 +458,61 @@ export function createRegistryManagerController(props: RegistryManagerProps) {
   async function browseSource(source: PluginRegistrySource) {
     const operations = props.operations;
     if (operations === undefined || busy()) return;
-    controller?.abort();
-    controller = new AbortController();
-    setBusy(true);
+    catalogController?.abort();
+    const request = new AbortController();
+    catalogController = request;
+    setCatalogLoading(true);
     setCatalog(undefined);
-    setCatalogSourceId(source.sourceId);
-    setError(undefined);
-    setStatus(undefined);
+    setCatalogError(undefined);
     try {
-      setCatalog(
-        await operations.listPluginRegistryCatalog({
-          sourceId: source.sourceId,
-          page: 1,
-          pageSize: 24,
-          query: query(),
-          signal: controller.signal,
-        }),
-      );
+      const page = await operations.listPluginRegistryCatalog({
+        sourceId: source.sourceId,
+        page: 1,
+        pageSize: 24,
+        query: query(),
+        signal: request.signal,
+      });
+      if (!request.signal.aborted && catalogController === request) setCatalog(page);
     } catch (caught) {
-      setError(registryMessage(caught));
+      if (!request.signal.aborted && catalogController === request) setCatalogError(registryMessage(caught));
     } finally {
-      setBusy(false);
+      if (catalogController === request) setCatalogLoading(false);
     }
   }
 
-  function openSystemDialog(
-    dialog: SystemRegistryDialog,
+  function openDialog(
+    dialog: RegistryDialog,
     source?: PluginRegistrySource,
   ): void {
     setError(undefined);
     setStatus(undefined);
     if (dialog === "add") setChecked(undefined);
-    setSystemSourceId(source?.sourceId);
-    setSystemDialog(dialog);
+    setDialogSourceId(source?.sourceId);
+    setDialogKind(dialog);
     if (dialog === "delete" && source !== undefined) {
       setDeleteConfirmation(source.sourceId);
     }
   }
 
-  function closeSystemDialog(): void {
-    if (systemDialog() === "add") setChecked(undefined);
-    setSystemDialog(undefined);
-    setSystemSourceId(undefined);
+  function closeDialog(): void {
+    if (dialogKind() === "add") setChecked(undefined);
+    if (dialogKind() === "edit") cancelSourceEdit();
+    if (dialogKind() === "catalog") {
+      catalogController?.abort();
+      catalogController = undefined;
+      setCatalogLoading(false);
+      setCatalog(undefined);
+      setCatalogError(undefined);
+    }
+    setDialogKind(undefined);
+    setDialogSourceId(undefined);
     setDeleteConfirmation(undefined);
-    if (editSourceId() !== undefined) cancelSourceEdit();
   }
 
-  function openSystemCatalog(source: PluginRegistrySource): void {
-    openSystemDialog("catalog", source);
+  function openCatalog(source: PluginRegistrySource): void {
+    setQuery("");
+    setCatalog(undefined);
+    openDialog("catalog", source);
     void browseSource(source);
   }
 
@@ -496,10 +549,10 @@ export function createRegistryManagerController(props: RegistryManagerProps) {
     if (
       props.context === "system" &&
       sourceId !== undefined &&
-      systemSourceId() === sourceId &&
+      dialogSourceId() === sourceId &&
       !sources().some((source) => source.sourceId === sourceId)
     ) {
-      closeSystemDialog();
+      closeDialog();
     }
   }
 
@@ -510,7 +563,8 @@ export function createRegistryManagerController(props: RegistryManagerProps) {
     allowInsecureHttp,
     checked,
     catalog,
-    catalogSourceId,
+    catalogLoading,
+    catalogError,
     query,
     setQuery,
     busy,
@@ -527,11 +581,11 @@ export function createRegistryManagerController(props: RegistryManagerProps) {
     setEditPriority,
     editEnabled,
     setEditEnabled,
-    systemDialog,
+    dialogKind,
     recommendedUrl,
     candidateUrl,
     sources,
-    systemSource,
+    dialogSource,
     checkedSource,
     refreshSources,
     chooseSelection,
@@ -546,11 +600,13 @@ export function createRegistryManagerController(props: RegistryManagerProps) {
     saveSourceEdit,
     removeSource,
     browseSource,
-    openSystemDialog,
-    closeSystemDialog,
-    openSystemCatalog,
+    openDialog,
+    closeDialog,
+    openCatalog,
   };
 }
+
+export type RegistryManagerController = ReturnType<typeof createRegistryManagerController>;
 
 function exactConfiguredSource(
   sources: readonly PluginRegistrySource[],

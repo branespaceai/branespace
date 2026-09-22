@@ -1,5 +1,5 @@
 import { FunctionToolProfileToolsChangedError } from "../../../contracts/functionTools/functionToolGrants";
-import type { AgenticRunDefaults, AgenticRunDefaultsSource } from "../../../contracts/agents/agenticRunDefaults";
+import type { RunRequestControls, RunRequestControlsSource } from "../../../contracts/agents/runRequestControls";
 import type { AgenticViewOperations, AgentSessionTurn, AgentSessionTurnSubmissionOutcome, AgentSessionView } from "../../../contracts/agents/agentic";
 import { CONTEXTUAL_FUNCTION_TOOLS, TEXT_FUNCTION_TOOLS, FUNCTION_TOOL_FAMILY } from "../../../contracts/functionTools/functionTools";
 import type { ArtifactCompositionController } from "../artifacts/composition";
@@ -26,8 +26,8 @@ interface TurnSubmissionOptions {
   readonly artifacts: ArtifactCompositionController;
   readonly session: SessionController;
   readonly functionToolRun: FunctionToolRunControls | undefined;
-  readonly runDefaults: AgenticRunDefaultsSource | undefined;
-  readonly onOpenSettings: (() => void) | undefined;
+  readonly runControls: RunRequestControlsSource | undefined;
+  readonly onOpenRunControls: (() => void) | undefined;
   readonly onChange: () => void;
   readonly onFollow: () => void;
   readonly onProjectionChanged: (view: AgentSessionView) => void;
@@ -36,7 +36,7 @@ interface TurnSubmissionOptions {
 }
 /** Submission owns acceptance uncertainty and cancellation; it never retries an effect. */
 export class TurnSubmissionController {
-  #defaultsCheck: BoundedRequest | undefined;
+  #controlsCheck: BoundedRequest | undefined;
   #toolPreflight: BoundedRequest | undefined;
   #running = false;
   #cancelling = false;
@@ -55,9 +55,9 @@ export class TurnSubmissionController {
   get running(): boolean { return this.#running; }
   get cancelling(): boolean { return this.#cancelling; }
   get uncertain(): boolean { return this.#uncertainLock; }
-  get checkingDefaults(): boolean { return this.#defaultsCheck !== undefined; }
+  get checkingControls(): boolean { return this.#controlsCheck !== undefined; }
   get checkingTools(): boolean { return this.#toolPreflight !== undefined; }
-  abortDefaultsCheck(): void { this.#defaultsCheck?.abort(); }
+  abortControlsCheck(): void { this.#controlsCheck?.abort(); }
   dispose(): void { this.#pendingSubmission = undefined; }
   reconcileSnapshot(selected: AgentSessionView): void {
     const elements = this.options.getElements();
@@ -150,8 +150,8 @@ export class TurnSubmissionController {
   }
 
   async cancelActiveTurn(): Promise<void> {
-    if (this.#defaultsCheck) {
-      this.#defaultsCheck.abort();
+    if (this.#controlsCheck) {
+      this.#controlsCheck.abort();
       return;
     }
     if (this.#toolPreflight) {
@@ -203,39 +203,43 @@ export class TurnSubmissionController {
   }
 
   async submit(): Promise<void> {
-    if (this.#defaultsCheck) return;
+    if (this.#controlsCheck) return;
     const elements = this.options.getElements();
     const profile = this.options.profiles.selectedProfile;
     if (!elements || !profile || this.#running || this.options.profiles.authorityChanging ||
       this.options.artifacts.importing || this.#uncertainLock || this.options.profiles.loading ||
       this.options.session.selected?.summary.activeTurnId != null || !elements.goal.value.trim()) return;
-    if (!this.options.runDefaults) return this.submitWithDefaults();
-    const checking = (this.#defaultsCheck = this.options.request(SESSION_COMMAND_DEADLINE_MS));
+    if (!this.options.runControls) {
+      this.renderRunControlsNotice("Run controls are unavailable. Your message has not been sent. Open Run controls to check the policy and response selection.");
+      return;
+    }
+    const checking = (this.#controlsCheck = this.options.request(SESSION_COMMAND_DEADLINE_MS));
     this.options.onChange();
-    setRunActionLabel(elements.run, "Checking run settings…");
+    setRunActionLabel(elements.run, "Checking run controls…");
     try {
-      const snapshot = await waitForRunDefaults(this.options.runDefaults, checking.signal);
+      const snapshot = await waitForRunControls(this.options.runControls, checking.signal);
       if (this.options.isDisposed()) return;
-      if (checking.signal.aborted || !this.options.profiles.selectedProfileMatches(profile)) {
-        renderNotice(elements.result, "Settings check stopped. Your message has not been sent.", "warning");
+      if (checking.signal.aborted || !this.options.profiles.selectedProfileMatches(profile) ||
+          JSON.stringify(this.options.runControls.getSnapshot()) !== JSON.stringify(snapshot)) {
+        renderNotice(elements.result, "Run controls check stopped. Your message has not been sent.", "warning");
         return;
       }
-      const defaults: AgenticRunDefaults = {
-        ...snapshot.defaults,
-        responseOperators: snapshot.defaults.responseOperators === null ? null : [...snapshot.defaults.responseOperators],
+      const controls: RunRequestControls = {
+        ...snapshot.controls,
+        responseOperators: snapshot.controls.responseOperators === null ? null : [...snapshot.controls.responseOperators],
       };
-      // Selection is captured only after the authoritative settings read. Once
-      // accepted, the turn keeps this snapshot regardless of later settings edits.
+      // Selection is captured only after the authoritative controls read. Once
+      // accepted, the turn keeps this snapshot regardless of later controls edits.
       checking.finish();
-      this.#defaultsCheck = undefined;
-      await this.submitWithDefaults(defaults);
+      this.#controlsCheck = undefined;
+      await this.submitWithControls(controls);
     } catch {
-      if (!this.options.isDisposed()) this.renderRunSettingsNotice(
-        checking.signal.aborted ? "Settings check stopped. Your message has not been sent."
-          : "Run settings could not be checked. Your message has not been sent. Open Agentic Engine settings and reload them, then send again.");
+      if (!this.options.isDisposed()) this.renderRunControlsNotice(
+        checking.signal.aborted ? "Run controls check stopped. Your message has not been sent."
+          : "Run controls could not be checked. Your message has not been sent. Open Run controls and reload them, then send again.");
     } finally {
       checking.finish();
-      if (this.#defaultsCheck === checking) this.#defaultsCheck = undefined;
+      if (this.#controlsCheck === checking) this.#controlsCheck = undefined;
       if (this.options.getElements()) {
         setRunActionLabel(this.options.getElements()!.run, this.#uncertainLock ? "Locked pending reconciliation" : "Send");
         this.options.getElements()!.cancelTurn.hidden = this.options.session.selected?.summary.activeTurnId == null;
@@ -245,16 +249,16 @@ export class TurnSubmissionController {
     }
   }
 
-  private renderRunSettingsNotice(message: string): void {
+  private renderRunControlsNotice(message: string): void {
     const elements = this.options.getElements();
     if (!elements) return;
     renderNotice(elements.result, message, "warning");
-    if (!this.options.onOpenSettings) return;
+    if (!this.options.onOpenRunControls) return;
     const open = document.createElement("button");
     open.type = "button";
-    open.className = "agentic-secondary-action";
-    open.textContent = "Open Agentic Engine settings";
-    open.addEventListener("click", this.options.onOpenSettings, { signal: this.options.signal });
+    open.className = "br-button agentic-secondary-action";
+    open.textContent = "Open Run controls";
+    open.addEventListener("click", this.options.onOpenRunControls, { signal: this.options.signal });
     elements.result.append(open);
   }
 
@@ -267,7 +271,7 @@ export class TurnSubmissionController {
     this.options.onChange();
   }
 
-  private async submitWithDefaults(runDefaults?: AgenticRunDefaults): Promise<void> {
+  private async submitWithControls(runControls: RunRequestControls): Promise<void> {
     const elements = this.options.getElements();
     const operations = durableSessionOperations(this.options.operations);
     const profile = this.options.profiles.selectedProfile;
@@ -378,7 +382,7 @@ export class TurnSubmissionController {
           goalTextBlocks: [goal],
           attachments: submittedAttachments,
           attachmentEgressConfirmed: submittedAttachments.length > 0,
-          ...(runDefaults ? { runDefaults } : {}),
+          runControls,
           signal: request.signal,
         });
       }
@@ -451,9 +455,9 @@ export function setRunActionLabel(button: HTMLButtonElement, label: string): voi
 }
 
 
-export function waitForRunDefaults(source: AgenticRunDefaultsSource, signal: AbortSignal) {
-  return new Promise<Awaited<ReturnType<AgenticRunDefaultsSource["refresh"]>>>((resolve, reject) => {
-    const abort = () => reject(new DOMException("Settings check stopped.", "AbortError"));
+export function waitForRunControls(source: RunRequestControlsSource, signal: AbortSignal) {
+  return new Promise<Awaited<ReturnType<RunRequestControlsSource["refresh"]>>>((resolve, reject) => {
+    const abort = () => reject(new DOMException("Run controls check stopped.", "AbortError"));
     if (signal.aborted) { abort(); return; }
     signal.addEventListener("abort", abort, { once: true });
     Promise.resolve().then(() => source.refresh({ signal })).then(resolve, reject)

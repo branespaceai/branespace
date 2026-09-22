@@ -11,6 +11,7 @@ const SPATIAL_PERSPECTIVE_LABEL = "Semantic 3D spatial perspective";
 let readerSemanticLayerSequence = 0;
 /** Owns the fixed view chrome and its live status announcements. */
 export class SpatialChrome {
+  #hasPresentedSemanticParticles = false;
   readonly root = element("section", "spatial-enhancement");
   readonly atmosphere = element("div", "spatial-atmosphere");
   readonly toolbar = element("div", "spatial-toolbar");
@@ -119,11 +120,22 @@ export class SpatialChrome {
     canRetry: boolean
   ): void {
     const projectionsAvailable = projection.itemProjectionAvailable && projection.neighborhoodProjectionAvailable;
+    // Wait for real, current results once per conversation. Later refreshes must
+    // not repeatedly move the reader and composer between layouts.
+    if (emptyConversation) this.#hasPresentedSemanticParticles = false;
+    else if (projectionsAvailable && readerSemanticFallbackEligible(projection, false)) {
+      this.#hasPresentedSemanticParticles = true;
+    }
+    this.root.hidden = emptyConversation;
+    this.root.dataset.readerReady = String(this.#hasPresentedSemanticParticles);
+    this.field.hidden = !this.#hasPresentedSemanticParticles;
+    this.atmosphere.hidden = !this.#hasPresentedSemanticParticles;
+    this.mode.hidden = !this.#hasPresentedSemanticParticles;
     const freshness = combinedSemanticFreshness(projection);
     const updating = !emptyConversation && projectionsAvailable && freshness === "refreshing";
     // Keep usable results visible when another source is loading. With no
     // usable cards, the placeholders occupy the actual particles field.
-    this.semanticLoading.hidden = !updating || readerSemanticFallbackEligible(
+    this.semanticLoading.hidden = !this.#hasPresentedSemanticParticles || !updating || readerSemanticFallbackEligible(
       projection,
       fullSpatial
     );
@@ -144,6 +156,7 @@ export class SpatialChrome {
     const permissionNeeded = messageProblem === "permission_needed" ||
       recordProblem === "permission_needed";
     this.relevancePermissions.hidden = emptyConversation || updating || !permissionNeeded;
+    this.toolbar.hidden = !this.#hasPresentedSemanticParticles && this.relevancePermissions.hidden;
     const failure = !projectionsAvailable || messageProblem === "unavailable" ||
       recordProblem === "unavailable";
     const unavailableSources = [

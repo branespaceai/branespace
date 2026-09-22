@@ -1,3 +1,5 @@
+import { ProfileIconAction, ProfileSelect } from "../configuration/ProfileControls";
+import { Button } from "@brane-uikit";
 import {
   For,
   Show,
@@ -322,31 +324,20 @@ export function FunctionToolCatalogPicker(props: {
       <legend><ProfileFieldLabel label="Connections" help="Load tools from a saved MCP connection. Loading a list does not select tools or grant permission to run them." /></legend>
       <Show when={error()}>{(message) => <UiAlert severity="warning">{message()}</UiAlert>}</Show>
       <div class="function-tool-connection-bar">
-        <label>
-          <span class="system-visually-hidden">MCP connection</span>
-          <select aria-label="MCP connection" value={sourceId()} disabled={loading() || locked()}
-            onChange={(event) => changeSource(event.currentTarget.value)}>
-            <option value="">Choose a connection…</option>
-            <For each={selectableSources()}>{(item) => <option value={item.sourceId}>{item.publicName}</option>}</For>
-          </select>
-        </label>
+        <ProfileSelect label="MCP connection" value={sourceId()} disabled={props.disabled || loading() || locked()}
+          placeholder="Choose a connection…" options={selectableSources().map(item => ({ value: item.sourceId, label: item.publicName }))}
+          onChange={changeSource} />
         <Show when={source()?.connectionId === null}>
-          <label>
-            <span class="system-visually-hidden">Connection account</span>
-            <select aria-label="Connection account" disabled={loading() || locked()} value={connectionId()}
-              onChange={(event) => { setConnectionId(event.currentTarget.value); setSetupOpen(false); setOperation(undefined); }}>
-              <option value="">Choose an account…</option>
-              <For each={candidates()}>{(item) => <option value={item.connectionId}>{item.displayName}</option>}</For>
-            </select>
-          </label>
+          <ProfileSelect label="Connection account" value={connectionId()} disabled={props.disabled || loading() || locked()}
+            placeholder="Choose an account…" options={candidates().map(item => ({ value: item.connectionId, label: item.displayName }))}
+            onChange={value => { setConnectionId(value); setSetupOpen(false); setOperation(undefined); }} />
         </Show>
         <UiAsyncButton type="button" class="system-action" disabled={loading() || locked() || !connection()}
           onClick={() => inspectCatalog()}>Load connection tools</UiAsyncButton>
-        <button type="button" class="system-action system-action--quiet function-tool-refresh"
-          aria-label="Refresh connections" title="Refresh connections" disabled={loading() || locked() || !props.services?.remoteTools}
-          onClick={() => void refreshSources()}>↻</button>
-        <Show when={after()}><button type="button" class="system-action system-action--quiet"
-          disabled={loading() || locked()} onClick={() => void refreshSources(true)}>More connections</button></Show>
+        <ProfileIconAction icon="reset" label="Refresh connections" busy={loading()} disabled={props.disabled || loading() || locked() || !props.services?.remoteTools}
+          onClick={() => void refreshSources()} />
+        <Show when={after()}><Button variant="quiet" type="button" class="system-action system-action--quiet"
+          disabled={loading() || locked()} onClick={() => void refreshSources(true)}>More connections</Button></Show>
       </div>
       <Show when={!loading() && selectableSources().length === 0}>
         <p class="system-muted">No active MCP connections. Add one in Settings → Connections, or browse installed tools below.</p>
@@ -354,8 +345,8 @@ export function FunctionToolCatalogPicker(props: {
       <Show when={setupOpen() && source() && connection()}>
         <div class="function-tool-connection-setup">
           <div class="function-tool-toolbar"><strong>Prepare {connection()!.displayName}</strong>
-            <button type="button" class="system-action system-action--quiet" disabled={locked()}
-              onClick={() => setSetupOpen(false)}>Close setup</button></div>
+            <Button variant="quiet" type="button" class="system-action system-action--quiet" disabled={locked()}
+              onClick={() => setSetupOpen(false)}>Close setup</Button></div>
           <p class="system-muted">This connection needs a current tool list. Complete setup, then choose “Use these tools”.</p>
           <RemoteToolSetup oauthOperations={props.services?.connections} source={source()!}
             connections={connections()} fixedConnectionId={connection()!.connectionId}
@@ -367,8 +358,8 @@ export function FunctionToolCatalogPicker(props: {
         <div class="function-tool-loaded" aria-label="Loaded connections">
           <For each={props.selected}>{(item) => <span class="function-tool-loaded-chip">
             {item.label}
-            <button type="button" aria-label={`Remove connection ${item.label}`} title={`Remove ${item.label}`}
-              disabled={locked()} onClick={() => props.onChange(props.selected.filter((other) => other.operationId !== item.operationId))}>×</button>
+            <Button variant="secondary" type="button" aria-label={`Remove connection ${item.label}`} title={`Remove ${item.label}`}
+              disabled={locked()} onClick={() => props.onChange(props.selected.filter((other) => other.operationId !== item.operationId))}>×</Button>
           </span>}</For>
         </div>
       </Show>

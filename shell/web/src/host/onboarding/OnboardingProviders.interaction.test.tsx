@@ -32,7 +32,7 @@ import {
   onboardingOperations,
   onboardingSnapshot,
   pluginProjection,
-  radioByValue,
+  selectInferenceOnly,
   registryOperations,
   setLabeledInput,
   waitFor,
@@ -55,13 +55,14 @@ describe("OnboardingWizard mixed-provider composition", () => {
     document.body.replaceChildren();
   });
 
-  test("shows provider-specific progress while models are being fetched", async () => {
+  test("shows progress only in the fetching provider's button and clears it after success or failure", async () => {
     const discovery = deferred<ModelProviderAccountCatalog>();
     const accountModels = vi
       .fn<AgenticViewOperations["listProviderAccountModels"]>()
       .mockReturnValue(discovery.promise);
-    const host = document.createElement("div");
-    document.body.append(host);
+    const container = document.createElement("div");
+    document.body.append(container);
+    const host = document.body;
     const disposeSolid = render(
       () => (
         <OnboardingWizard
@@ -74,19 +75,22 @@ describe("OnboardingWizard mixed-provider composition", () => {
           registryOperations={registryOperations()}
         />
       ),
-      host,
+      container,
     );
     activeDisposers.push(() => {
       disposeSolid();
-      host.remove();
+      container.remove();
     });
 
     await waitFor(() => host.textContent?.includes("Next: Inference"));
     buttonByLabel(host, "Next: Inference").click();
     await waitFor(() => accountModels.mock.calls.length === 1);
-    expect(
-      host.querySelector<HTMLElement>(".onboarding__activity")?.textContent,
-    ).toBe("Fetching inference models from OpenAI…");
+    const fetchButton = buttonByLabel(host, "Fetch inference models from OpenAI");
+    expect(fetchButton.textContent?.trim()).toBe("Fetch models");
+    expect(fetchButton.getAttribute("aria-busy")).toBe("true");
+    expect(fetchButton.disabled).toBe(true);
+    expect(fetchButton.querySelector(".ui-async-button__spinner")).not.toBeNull();
+    expect(host.querySelector(".onboarding__activity")).toBeNull();
     expect(
       host.querySelector<HTMLElement>(".onboarding__viewport")?.getAttribute(
         "aria-busy",
@@ -114,14 +118,35 @@ describe("OnboardingWizard mixed-provider composition", () => {
       ],
     });
     await waitFor(
-      () => labeledControl(host, "Inference model ID").tagName === "SELECT",
+      () => fetchButton.getAttribute("aria-busy") === "false",
     );
+    expect(fetchButton.querySelector(".ui-async-button__spinner")).toBeNull();
+    expect(fetchButton.disabled).toBe(false);
     expect(host.querySelector(".onboarding__activity")).toBeNull();
     expect(
       host.querySelector<HTMLElement>(".onboarding__viewport")?.getAttribute(
         "aria-busy",
       ),
     ).toBe("false");
+
+    host.querySelector<HTMLInputElement>('input[name="inference-providers"][value="ollama"]')!.click();
+    await waitFor(() => !fetchButton.disabled);
+    const ollamaButton = buttonByLabel(host, "Fetch inference models from Ollama");
+    const retry = deferred<ModelProviderAccountCatalog>();
+    accountModels.mockReturnValueOnce(retry.promise);
+    fetchButton.click();
+    expect(fetchButton.getAttribute("aria-busy")).toBe("true");
+    expect(fetchButton.querySelector(".ui-async-button__spinner")).not.toBeNull();
+    expect(ollamaButton.getAttribute("aria-busy")).toBe("false");
+    expect(ollamaButton.querySelector(".ui-async-button__spinner")).toBeNull();
+    expect(host.querySelector(".onboarding__activity")).toBeNull();
+    fetchButton.click();
+    expect(accountModels).toHaveBeenCalledTimes(2);
+    retry.reject(new Error("Account catalog unavailable."));
+    await waitFor(() => !fetchButton.disabled);
+    expect(host.textContent).toContain("Account catalog unavailable.");
+    expect(fetchButton.getAttribute("aria-busy")).toBe("false");
+    expect(fetchButton.querySelector(".ui-async-button__spinner")).toBeNull();
   });
 
   test("automatically renders provider-backed selectors on their visible steps", async () => {
@@ -181,8 +206,9 @@ describe("OnboardingWizard mixed-provider composition", () => {
         ],
       }),
     );
-    const host = document.createElement("div");
-    document.body.append(host);
+    const container = document.createElement("div");
+    document.body.append(container);
+    const host = document.body;
     const disposeSolid = render(
       () => (
         <OnboardingWizard
@@ -196,47 +222,44 @@ describe("OnboardingWizard mixed-provider composition", () => {
           registryOperations={registryOperations()}
         />
       ),
-      host,
+      container,
     );
     activeDisposers.push(() => {
       disposeSolid();
-      host.remove();
+      container.remove();
     });
 
     await waitFor(() => host.textContent?.includes("Next: Inference"));
     buttonByLabel(host, "Next: Inference").click();
     await waitFor(() => accountModels.mock.calls.length === 1);
     await waitFor(
-      () => labeledControl(host, "Inference model ID").tagName === "SELECT",
+      () => host.querySelector(".onboarding__viewport")?.getAttribute("aria-busy") === "false",
     );
     expect(embeddingModels).not.toHaveBeenCalled();
     buttonByLabel(host, "Next: Embeddings").click();
     await waitFor(() => embeddingModels.mock.calls.length === 1);
-    expect(labeledControl(host, "Inference model ID").tagName).toBe("SELECT");
-    expect(labeledControl(host, "Embedding model ID").tagName).toBe("SELECT");
+    expect(labeledControl(host, "Inference model ID").getAttribute("role")).toBe("combobox");
+    expect(labeledControl(host, "Embedding model ID").getAttribute("role")).toBe("combobox");
     expect(labeledValue(host, "Inference model ID")).toBe("gpt-5.6");
     expect(labeledValue(host, "Embedding model ID")).toBe(
       "pplx-embed-context-v1-4B",
     );
     const embeddingField = labeledControl(host, "Embedding model ID").closest(
-      ".onboarding__model-field",
+      ".onboarding__provider-model",
     );
     const embeddingDiscovery = embeddingField?.querySelector<HTMLButtonElement>(
-      'button[aria-label="Fetch models from the selected provider"]',
+      'button[aria-label="Fetch embedding models from Ollama"]',
     );
     if (embeddingDiscovery === null || embeddingDiscovery === undefined) {
       throw new Error("Missing compact embedding model discovery action.");
     }
-    const descriptionId = embeddingDiscovery.getAttribute("aria-describedby");
-    expect(descriptionId).not.toBeNull();
-    expect(document.getElementById(descriptionId ?? "")?.textContent).toBe(
-      "Fetch models from the selected provider",
-    );
+    expect(embeddingDiscovery.textContent?.trim()).toBe("Fetch models");
     expect(embeddingDiscovery.closest("label")).toBeNull();
-    expect(
-      embeddingField?.querySelector("label")?.nextElementSibling,
-    ).toBe(embeddingDiscovery.closest(".onboarding__model-action"));
+    expect(embeddingField?.contains(embeddingDiscovery)).toBe(true);
+    buttonByLabel(host, "Back").click();
+    buttonByLabel(host, "Show inference models").click();
     expect(host.textContent).toContain("compatibility unconfirmed");
+    expect(host.querySelector('[role="option"][aria-disabled="true"]')).not.toBeNull();
   });
 
   test("does not leak hidden embedding discovery failures into inference", async () => {
@@ -267,8 +290,9 @@ describe("OnboardingWizard mixed-provider composition", () => {
       .mockRejectedValue(
         new Error("The local branespace node returned HTTP 422."),
       );
-    const host = document.createElement("div");
-    document.body.append(host);
+    const container = document.createElement("div");
+    document.body.append(container);
+    const host = document.body;
     const disposeSolid = render(
       () => (
         <OnboardingWizard
@@ -282,11 +306,11 @@ describe("OnboardingWizard mixed-provider composition", () => {
           registryOperations={registryOperations()}
         />
       ),
-      host,
+      container,
     );
     activeDisposers.push(() => {
       disposeSolid();
-      host.remove();
+      container.remove();
     });
 
     await waitFor(() => host.textContent?.includes("Next: Inference"));
@@ -294,7 +318,7 @@ describe("OnboardingWizard mixed-provider composition", () => {
     await waitFor(() => accountModels.mock.calls.length === 1);
 
     expect(embeddingModels).not.toHaveBeenCalled();
-    expect(labeledControl(host, "Inference model ID").tagName).toBe("SELECT");
+    expect(labeledControl(host, "Inference model ID").getAttribute("role")).toBe("combobox");
     expect(host.textContent).not.toContain("HTTP 422");
   });
 
@@ -329,8 +353,9 @@ describe("OnboardingWizard mixed-provider composition", () => {
         options: [{ modelId: "gpt-5.6", availability: "available" }],
       }),
     );
-    const host = document.createElement("div");
-    document.body.append(host);
+    const container = document.createElement("div");
+    document.body.append(container);
+    const host = document.body;
     const disposeSolid = render(
       () => (
         <OnboardingWizard
@@ -344,17 +369,18 @@ describe("OnboardingWizard mixed-provider composition", () => {
           registryOperations={registryOperations()}
         />
       ),
-      host,
+      container,
     );
     activeDisposers.push(() => {
       disposeSolid();
-      host.remove();
+      container.remove();
     });
 
     await waitFor(() => host.textContent?.includes("Next: Inference"));
     buttonByLabel(host, "Next: Inference").click();
     await waitFor(() => staticModels.mock.calls.length === 1);
-    expect(labeledControl(host, "Inference model ID").tagName).toBe("SELECT");
+    expect(labeledControl(host, "Inference model ID").getAttribute("role")).toBe("combobox");
+    buttonByLabel(host, "Show inference models").click();
     expect(host.textContent).toContain(
       "supported by adapter · account availability unconfirmed",
     );
@@ -398,8 +424,9 @@ describe("OnboardingWizard mixed-provider composition", () => {
         ],
       }),
     );
-    const host = document.createElement("div");
-    document.body.append(host);
+    const container = document.createElement("div");
+    document.body.append(container);
+    const host = document.body;
     const disposeSolid = render(
       () => (
         <OnboardingWizard
@@ -413,11 +440,11 @@ describe("OnboardingWizard mixed-provider composition", () => {
           registryOperations={registryOperations()}
         />
       ),
-      host,
+      container,
     );
     activeDisposers.push(() => {
       disposeSolid();
-      host.remove();
+      container.remove();
     });
 
     await waitFor(() => host.querySelector(".onboarding")?.contains(document.activeElement));
@@ -426,34 +453,20 @@ describe("OnboardingWizard mixed-provider composition", () => {
       Array.from(host.querySelectorAll("button")).some(
         (button) =>
           button.getAttribute("aria-label") ===
-          "Fetch models from the selected provider",
+          "Fetch embedding models from Ollama",
       ),
     );
     expect(accountModels).not.toHaveBeenCalled();
-    const discovery = buttonByLabel(
-      host,
-      "Fetch models from the selected provider",
-    );
-    expect(discovery.closest(".onboarding__model-field")).not.toBeNull();
+    const discovery = buttonByLabel(host, "Fetch inference models from OpenAI");
+    expect(discovery.closest(".onboarding__provider-model")).not.toBeNull();
     expect(discovery.closest("label")).toBeNull();
-    expect(
-      discovery.closest(".onboarding__model-field")?.querySelector("label")
-        ?.nextElementSibling,
-    ).toBe(discovery.closest(".onboarding__model-action"));
-    discovery.focus();
-    await waitFor(
-      () =>
-        document.body.querySelector<HTMLElement>(
-          '[role="tooltip"][aria-hidden="false"]',
-        )?.textContent === "Fetch models from the selected provider",
-    );
     setLabeledInput(host, "Inference API key", "not-a-real-key");
     discovery.click();
 
     await waitFor(() => prepareProvider.mock.calls.length === 1);
-    expect(
-      host.querySelector<HTMLElement>(".onboarding__activity")?.textContent,
-    ).toBe("Preparing OpenAI for inference…");
+    expect(discovery.getAttribute("aria-busy")).toBe("true");
+    expect(discovery.querySelector(".ui-async-button__spinner")).not.toBeNull();
+    expect(host.querySelector(".onboarding__activity")).toBeNull();
     expect(buttonByLabel(host, "Close").disabled).toBe(true);
     preparation.resolve({
       state: "prepared",
@@ -470,16 +483,11 @@ describe("OnboardingWizard mixed-provider composition", () => {
     expect(prepareProvider.mock.invocationCallOrder[0]).toBeLessThan(
       accountModels.mock.invocationCallOrder[0] ?? Number.MAX_SAFE_INTEGER,
     );
-    expect(labeledControl(host, "Inference model ID").tagName).toBe("SELECT");
-    await waitFor(
-      () =>
-        buttonByLabel(
-          host,
-          "Fetch models from the selected provider",
-        ).getAttribute(
-          "aria-label",
-        ) === "Fetch models from the selected provider",
-    );
+    expect(labeledControl(host, "Inference model ID").getAttribute("role")).toBe("combobox");
+    await waitFor(() => buttonByLabel(host, "Fetch inference models from OpenAI").getAttribute("aria-busy") === "false");
+    const preparedDiscovery = buttonByLabel(host, "Fetch inference models from OpenAI");
+    expect(preparedDiscovery.textContent?.trim()).toBe("Fetch models");
+    expect(preparedDiscovery.querySelector(".ui-async-button__spinner")).toBeNull();
     expect(host.textContent).not.toContain("not-a-real-key");
   });
 
@@ -503,8 +511,9 @@ describe("OnboardingWizard mixed-provider composition", () => {
         completedSteps: [],
         restartRequired: false,
       });
-    const host = document.createElement("div");
-    document.body.append(host);
+    const container = document.createElement("div");
+    document.body.append(container);
+    const host = document.body;
     const disposeSolid = render(
       () => (
         <OnboardingWizard
@@ -516,11 +525,11 @@ describe("OnboardingWizard mixed-provider composition", () => {
           registryOperations={registryOperations()}
         />
       ),
-      host,
+      container,
     );
     activeDisposers.push(() => {
       disposeSolid();
-      host.remove();
+      container.remove();
     });
 
     await waitFor(() => host.textContent?.includes("Embedding provider"));
@@ -528,15 +537,13 @@ describe("OnboardingWizard mixed-provider composition", () => {
       "http://127.0.0.1:11434",
     );
 
-    radioByValue(host, "provider", "ollama").click();
+    selectInferenceOnly(host, "ollama");
     await waitFor(
       () => labeledValue(host, "Ollama base URL") === "http://127.0.0.1:11434",
     );
-    expect(host.textContent).toContain(
-      "Suggested local endpoint. Saving verifies it and loads available models.",
-    );
+    expect(labeledControl(host, "Ollama base URL").required).toBe(true);
 
-    buttonByLabel(host, "Fetch models from the selected provider").click();
+    buttonByLabel(host, "Fetch inference models from Ollama").click();
 
     await waitFor(() => prepareProvider.mock.calls.length === 1);
     expect(prepareProvider).toHaveBeenCalledWith({
@@ -611,8 +618,9 @@ describe("OnboardingWizard mixed-provider composition", () => {
         options: [{ modelId: "llama3.2", availability: "available" }],
       }),
     );
-    const host = document.createElement("div");
-    document.body.append(host);
+    const container = document.createElement("div");
+    document.body.append(container);
+    const host = document.body;
     const disposeSolid = render(
       () => (
         <OnboardingWizard
@@ -624,18 +632,18 @@ describe("OnboardingWizard mixed-provider composition", () => {
           registryOperations={registryOperations()}
         />
       ),
-      host,
+      container,
     );
     activeDisposers.push(() => {
       disposeSolid();
-      host.remove();
+      container.remove();
     });
 
     await waitFor(() => host.textContent?.includes("Embedding provider"));
-    radioByValue(host, "provider", "ollama").click();
+    selectInferenceOnly(host, "ollama");
     const prepare = buttonByLabel(
       host,
-      "Fetch models from the selected provider",
+      "Fetch inference models from Ollama",
     );
     expect(prepare.disabled).toBe(false);
     prepare.click();
@@ -691,8 +699,9 @@ describe("OnboardingWizard mixed-provider composition", () => {
             : [{ modelId: "gpt-5.6", availability: "available" }],
       }),
     );
-    const host = document.createElement("div");
-    document.body.append(host);
+    const container = document.createElement("div");
+    document.body.append(container);
+    const host = document.body;
     const disposeSolid = render(
       () => (
         <OnboardingWizard
@@ -703,17 +712,17 @@ describe("OnboardingWizard mixed-provider composition", () => {
           registryOperations={registryOperations()}
         />
       ),
-      host,
+      container,
     );
     activeDisposers.push(() => {
       disposeSolid();
-      host.remove();
+      container.remove();
     });
 
     await waitFor(() => host.textContent?.includes("Next: Inference"));
     buttonByLabel(host, "Next: Inference").click();
-    await waitFor(() => labeledControl(host, "Inference model ID").tagName === "SELECT");
-    radioByValue(host, "provider", "ollama").click();
+    await waitFor(() => host.querySelector(".onboarding__viewport")?.getAttribute("aria-busy") === "false");
+    selectInferenceOnly(host, "ollama");
 
     await waitFor(() =>
       host.textContent?.includes(
@@ -723,8 +732,9 @@ describe("OnboardingWizard mixed-provider composition", () => {
   });
 
   test("does not replace an existing Ollama connection with the suggestion", async () => {
-    const host = document.createElement("div");
-    document.body.append(host);
+    const container = document.createElement("div");
+    document.body.append(container);
+    const host = document.body;
     const disposeSolid = render(
       () => (
         <OnboardingWizard
@@ -735,21 +745,21 @@ describe("OnboardingWizard mixed-provider composition", () => {
           registryOperations={registryOperations()}
         />
       ),
-      host,
+      container,
     );
     activeDisposers.push(() => {
       disposeSolid();
-      host.remove();
+      container.remove();
     });
 
     await waitFor(() => host.textContent?.includes("Embedding provider"));
-    radioByValue(host, "provider", "ollama").click();
+    selectInferenceOnly(host, "ollama");
 
     await waitFor(() => host.textContent?.includes("Ollama base URL"));
     expect(labeledValue(host, "Ollama base URL")).toBe("");
     expect(
       labeledControl(host, "Ollama base URL").getAttribute("placeholder"),
-    ).toBe("http://127.0.0.1:11434");
+    ).toBe("Saved endpoint will be reused");
   });
 
   test("shows explicit restart recovery only when bounded expansion is unavailable", async () => {
@@ -783,9 +793,10 @@ describe("OnboardingWizard mixed-provider composition", () => {
     const applyOnboarding = vi
       .fn<OnboardingOperations["applyOnboarding"]>()
       .mockResolvedValue(applyResult);
-    const host = document.createElement("div");
+    const container = document.createElement("div");
     const onConfigured = vi.fn();
-    document.body.append(host);
+    document.body.append(container);
+    const host = document.body;
     const disposeSolid = render(
       () => (
         <OnboardingWizard
@@ -798,11 +809,11 @@ describe("OnboardingWizard mixed-provider composition", () => {
           onConfigured={onConfigured}
         />
       ),
-      host,
+      container,
     );
     activeDisposers.push(() => {
       disposeSolid();
-      host.remove();
+      container.remove();
     });
 
     await waitFor(() => host.textContent?.includes("Embedding provider"));
@@ -828,8 +839,9 @@ describe("OnboardingWizard mixed-provider composition", () => {
         ),
       applyOnboarding,
     });
-    const host = document.createElement("div");
-    document.body.append(host);
+    const container = document.createElement("div");
+    document.body.append(container);
+    const host = document.body;
     const disposeSolid = render(
       () => (
         <OnboardingWizard
@@ -838,11 +850,11 @@ describe("OnboardingWizard mixed-provider composition", () => {
           registryOperations={registryOperations()}
         />
       ),
-      host,
+      container,
     );
     activeDisposers.push(() => {
       disposeSolid();
-      host.remove();
+      container.remove();
     });
 
     await waitFor(() => host.textContent?.includes("Embedding provider"));
@@ -869,8 +881,9 @@ describe("OnboardingWizard mixed-provider composition", () => {
       inspectOnboarding,
       applyOnboarding,
     });
-    const host = document.createElement("div");
-    document.body.append(host);
+    const container = document.createElement("div");
+    document.body.append(container);
+    const host = document.body;
     const disposeSolid = render(
       () => (
         <OnboardingWizard
@@ -879,11 +892,11 @@ describe("OnboardingWizard mixed-provider composition", () => {
           registryOperations={registryOperations()}
         />
       ),
-      host,
+      container,
     );
     activeDisposers.push(() => {
       disposeSolid();
-      host.remove();
+      container.remove();
     });
 
     await waitFor(() => host.textContent?.includes("Embedding provider"));

@@ -1,3 +1,4 @@
+import { Button } from "@brane-uikit";
 import { Show, createSignal, onMount } from "solid-js";
 
 import { ApiClientError } from "../../bridge/transport/apiClient";
@@ -44,7 +45,7 @@ export function PermissionDecisionPanel() {
             <span>{decisionSummary(snapshot(), loading())}</span>
           </div>
         </div>
-        <button
+        <Button variant="secondary"
           class="shell-button"
           type="button"
           disabled={loading()}
@@ -53,7 +54,7 @@ export function PermissionDecisionPanel() {
           }}
         >
           Refresh
-        </button>
+        </Button>
       </div>
 
       <Show when={error()}>

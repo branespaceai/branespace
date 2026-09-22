@@ -29,6 +29,7 @@ from branespace.kernel.domain.agents.sequential.contracts.sequential_contract_pr
 from branespace.kernel.domain.computer.resources.computer_resources import (
     COMPUTER_EXECUTION_PROVIDER_OUTCOMES,
 )
+from branespace.kernel.domain.governance.computer_delegation_policy import MAX_EXACT_INTEGER
 
 SEQUENTIAL_RUN_COMPUTER_OPERATION_INSPECTION_SCHEMA_ID = (
     "computer.execute.operation_inspection.run_delegated.v1"
@@ -206,7 +207,7 @@ def _validate_record(payload: Any) -> Mapping[str, Any]:
     ):
         uuid(field_name, value[field_name])
     integer("move_sequence", value["move_sequence"], minimum=1)
-    integer("allowance_ordinal", value["allowance_ordinal"], minimum=1, maximum=16)
+    integer("allowance_ordinal", value["allowance_ordinal"], minimum=1, maximum=MAX_EXACT_INTEGER)
     for field_name in (
         "delegation_scope_digest",
         "physical_resource_lock_id",

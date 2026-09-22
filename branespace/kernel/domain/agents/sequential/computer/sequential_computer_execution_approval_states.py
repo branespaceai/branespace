@@ -37,6 +37,7 @@ from branespace.kernel.domain.agents.sequential.contracts.sequential_contract_pr
     strict_json_snapshot,
     uuid,
 )
+from branespace.kernel.domain.governance.computer_delegation_policy import MAX_EXACT_INTEGER
 
 __all__ = (
     "SequentialComputerOperationApproval",
@@ -216,7 +217,7 @@ def validate_sequential_computer_operation_approval_payload(value: Any) -> Mappi
         "prospective_allowance_ordinal",
         payload["prospective_allowance_ordinal"],
         minimum=1,
-        maximum=16,
+        maximum=MAX_EXACT_INTEGER,
     )
     _require_hmac_sha256(
         "operation_request_commitment",

@@ -1,0 +1,15 @@
+/* UIKit-owned. */
+@layer br.controls {
+  .br-accordion__item { border-bottom: 1px solid var(--br-border); }
+  .br-accordion__item:last-child { border-bottom: 0; }
+  .br-accordion__heading { margin: 0; font-size: inherit; }
+  .br-accordion__trigger { display: flex; align-items: center; justify-content: space-between; gap: .75rem; text-align: start; min-height: 2.75rem; padding: .6rem 0; width: 100%; color: var(--br-text-secondary); background: none; border: 0; font-size: .78rem; }
+  .br-accordion__trigger:hover, .br-accordion__trigger[data-expanded] { color: var(--br-text); }
+  .br-accordion__trigger .br-icon { width: .8rem; height: .8rem; transition: transform var(--br-duration-normal) var(--br-ease); }
+  .br-accordion__trigger[data-expanded] .br-icon { transform: rotate(45deg); }
+  .br-accordion__content { overflow: hidden; animation: br-accordion-out var(--br-duration-normal) var(--br-ease); }
+  .br-accordion__content[data-expanded] { animation-name: br-accordion-in; }
+  .br-accordion__content p { color: var(--br-text-muted); font-size: .75rem; line-height: 1.65; padding: 0 1.25rem .875rem 0; }
+  @keyframes br-accordion-in { from { height: 0; opacity: 0; } to { height: var(--kb-accordion-content-height); opacity: 1; } }
+  @keyframes br-accordion-out { from { height: var(--kb-accordion-content-height); opacity: 1; } to { height: 0; opacity: 0; } }
+}

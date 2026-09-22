@@ -5,10 +5,10 @@ import { FunctionToolProfileToolsChangedError, FunctionToolCatalogReadinessError
 import { ApiClientError } from "../../../bridge/transport/apiClient";
 import type { AgenticViewOperations, AgentSessionTurn, AgentSessionView } from "../../../contracts/agents/agentic";
 import { emptySession, completedArtifactImport, completedSessionTurn, completedSubmission, sessionWithTurn, SESSION_ID } from "../interactionFixtures/sessions.test.fixture";
-import { queryButton, deferred, waitFor, waitForToolPermissionRead, waitForAbort } from "../interactionFixtures/browser.test.fixture";
+import { profileMenuItems, selectComposerProfile, queryButton, deferred, waitFor, waitForToolPermissionRead, waitForAbort } from "../interactionFixtures/browser.test.fixture";
 import { ACTIVE_GRANT_REVIEW, GRANT_REVIEW } from "../../../../test-support/functionToolGrants";
 import { CONTEXTUAL_FUNCTION_TOOLS, OPTIONAL_CONTEXT_FUNCTION_TOOLS } from "../../../contracts/functionTools/functionTools";
-import { SEQUENTIAL_PRESET_ID, runDefaultsFixture } from "../interactionFixtures/profiles.test.fixture";
+import { SEQUENTIAL_PRESET_ID, runControlsFixture } from "../interactionFixtures/profiles.test.fixture";
 describe("Agentic workspace interaction boundary", () => {
   const { renderAgentic } = createWorkspaceFixture();
 
@@ -96,7 +96,7 @@ describe("Agentic workspace interaction boundary", () => {
     const profile = CONVERSATION_TOOL_PROFILE;
     const { host } = await renderAgentic({ functionTools: tools,
       sequentialCatalog: { defaultPresetId: profile.presetId, presets: [] } });
-    const select = host.querySelector<HTMLSelectElement>(".agentic-field--profile select")!;
+    const select = host.querySelector<HTMLButtonElement>(".agentic-profile-trigger")!;
     expect(select.value).toBe(profile.presetId);
     await waitFor(() => tools.inspectFunctionToolGrants.mock.calls.length > 0);
     expect(tools.inspectFunctionToolGrants).toHaveBeenCalledWith(expect.objectContaining({
@@ -157,9 +157,7 @@ describe("Agentic workspace interaction boundary", () => {
     const imported = completedArtifactImport(file);
     const importLocalArtifact = vi.fn(async () => imported);
     const { host } = await renderAgentic({ functionTools: tools, importLocalArtifact });
-    const select = host.querySelector<HTMLSelectElement>(".agentic-field--profile select")!;
-    select.value = profile.presetId;
-    select.dispatchEvent(new Event("change", { bubbles: true }));
+    selectComposerProfile(host, profile.presetId);
     await waitForToolPermissionRead(tools);
     const goal = host.querySelector<HTMLTextAreaElement>(".agentic-field--goal textarea")!;
     goal.value = "Read the attached context.";
@@ -211,13 +209,12 @@ describe("Agentic workspace interaction boundary", () => {
         await waitForAbort(signal);
       }),
     });
-    const select = host.querySelector<HTMLSelectElement>(".agentic-field--profile select")!;
+    const select = host.querySelector<HTMLButtonElement>(".agentic-profile-trigger")!;
     expect(select.value).toBe(SEQUENTIAL_PRESET_ID);
-    expect([...select.options].find(item => item.value === profile.presetId)?.textContent).not.toContain("Check permissions");
+    expect(profileMenuItems(host).find(item => item.dataset.profileId === profile.presetId)?.textContent).not.toContain("Check permissions");
     const legacyQueries = vi.mocked(operations.inspectModelOnlyRunAuthority).mock.calls.length;
     const accountQueries = vi.mocked(operations.listProviderAccountModels!).mock.calls.length;
-    select.value = profile.presetId;
-    select.dispatchEvent(new Event("change", {bubbles: true}));
+    selectComposerProfile(host, profile.presetId);
     await waitForToolPermissionRead(tools);
     expect(host.querySelector<HTMLInputElement>('input[type="file"]')!.disabled).toBe(true);
     expect(tools.inspectFunctionToolGrants).toHaveBeenCalledWith(expect.objectContaining({
@@ -263,12 +260,10 @@ describe("Agentic workspace interaction boundary", () => {
       functionToolBindings: CONVERSATION_TOOL_PROFILE.functionToolBindings.map((tool) => ({ ...tool, sourceClass: "typed_capability", effectClass: "read_only" })),
     }], limit: 50, returnedCount: 1, nextAfterPresetId: null });
     tools.inspectFunctionToolGrants.mockResolvedValue(GRANT_REVIEW);
-    const defaults = runDefaultsFixture({ computerAllowance: 16, delegationLifetimeSeconds: 1800, responseOperators: null });
-    const { host, operations } = await renderAgentic({ functionTools: tools, runDefaults: defaults.source,
+    const defaults = runControlsFixture({ computerAllowance: 16, delegationLifetimeSeconds: 1800, responseOperators: null });
+    const { host, operations } = await renderAgentic({ functionTools: tools, runControls: defaults.source,
       onOpenFunctionToolProfileDetails: vi.fn(async () => "closed" as const) });
-    const select = host.querySelector<HTMLSelectElement>(".agentic-field--profile select")!;
-    select.value = CONVERSATION_TOOL_PROFILE.presetId;
-    select.dispatchEvent(new Event("change", {bubbles: true}));
+    selectComposerProfile(host, CONVERSATION_TOOL_PROFILE.presetId);
     await waitFor(() => host.textContent?.includes("4 permissions need review"));
     const send = host.querySelector<HTMLButtonElement>(".agentic-run-action")!;
     const goal = host.querySelector<HTMLTextAreaElement>(".agentic-field--goal textarea")!;
@@ -295,9 +290,7 @@ describe("Agentic workspace interaction boundary", () => {
     const tools = functionToolOperations();
     tools.inspectFunctionToolGrants.mockRejectedValueOnce(new Error("Expired catalog"));
     const { host, operations } = await renderAgentic({ functionTools: tools });
-    const select = host.querySelector<HTMLSelectElement>(".agentic-field--profile select")!;
-    select.value = CONVERSATION_TOOL_PROFILE.presetId;
-    select.dispatchEvent(new Event("change", { bubbles: true }));
+    selectComposerProfile(host, CONVERSATION_TOOL_PROFILE.presetId);
     await waitForToolPermissionRead(tools);
     const goal = host.querySelector<HTMLTextAreaElement>(".agentic-field--goal textarea")!;
     goal.value = "Keep this message until accepted.";
@@ -313,8 +306,9 @@ describe("Agentic workspace interaction boundary", () => {
     vi.useFakeTimers();
     send.click();
     expect(goal.disabled).toBe(true);
-    expect(select.disabled).toBe(true);
+    expect(host.querySelector<HTMLButtonElement>(".agentic-profile-trigger")?.disabled).toBe(true);
     host.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    await vi.advanceTimersByTimeAsync(0);
     expect(tools.refreshFunctionToolCatalogs).toHaveBeenCalledOnce();
     await vi.advanceTimersByTimeAsync(50_000);
     expect(tools.submit).not.toHaveBeenCalled();
@@ -336,14 +330,12 @@ describe("Agentic workspace interaction boundary", () => {
 
   test("a tool permission block exposes only the exact profile review action", async () => {
     const tools = functionToolOperations();
-    const defaults = runDefaultsFixture({ computerAllowance: 8, delegationLifetimeSeconds: 600, responseOperators: ["fixture.filter"] });
+    const defaults = runControlsFixture({ computerAllowance: 8, delegationLifetimeSeconds: 600, responseOperators: ["fixture.filter"] });
     tools.inspectFunctionToolGrants.mockResolvedValue({ ...GRANT_REVIEW, computerAllowance: 8, delegationLifetimeSeconds: 600 });
     const openProfile = vi.fn(), openSettings = vi.fn();
-    const { host } = await renderAgentic({ functionTools: tools, runDefaults: defaults.source,
-      onOpenFunctionToolProfileDetails: openProfile, onOpenAgenticSettings: openSettings });
-    const select = host.querySelector<HTMLSelectElement>(".agentic-field--profile select")!;
-    select.value = CONVERSATION_TOOL_PROFILE.presetId;
-    select.dispatchEvent(new Event("change", { bubbles: true }));
+    const { host } = await renderAgentic({ functionTools: tools, runControls: defaults.source,
+      onOpenFunctionToolProfileDetails: openProfile, onOpenRunControls: openSettings });
+    selectComposerProfile(host, CONVERSATION_TOOL_PROFILE.presetId);
     await waitFor(() => host.textContent?.includes("4 permissions need review"));
     const permissionArea = host.querySelector(".agentic-function-profile")!;
     expect(permissionArea.querySelectorAll("input, textarea")).toHaveLength(0);
@@ -352,7 +344,7 @@ describe("Agentic workspace interaction boundary", () => {
     queryButton(host, "Review permissions")!.click();
     expect(openProfile).toHaveBeenCalledExactlyOnceWith({ presetId: CONVERSATION_TOOL_PROFILE.presetId,
       expectedRevision: CONVERSATION_TOOL_PROFILE.revision, computerAllowance: 8, delegationLifetimeSeconds: 600 });
-    expect(queryButton(host, "Run settings")!.hidden).toBe(true);
+    expect(queryButton(host, "Run controls")!.hidden).toBe(true);
     expect(openSettings).not.toHaveBeenCalled();
     expect(defaults.refresh).not.toHaveBeenCalled();
     expect(tools.refreshFunctionToolCatalogs).not.toHaveBeenCalled();
@@ -365,10 +357,11 @@ describe("Agentic workspace interaction boundary", () => {
       functionToolBindings: CONVERSATION_TOOL_PROFILE.functionToolBindings.map((tool) => ({ ...tool, sourceClass: "typed_capability", effectClass: "read_only" })),
     }], limit: 50, returnedCount: 1, nextAfterPresetId: null });
     tools.inspectFunctionToolGrants.mockRejectedValueOnce(new Error("Expired catalog"));
-    const { host, operations } = await renderAgentic({ functionTools: tools });
-    const select = host.querySelector<HTMLSelectElement>(".agentic-field--profile select")!;
-    select.value = CONVERSATION_TOOL_PROFILE.presetId;
-    select.dispatchEvent(new Event("change", { bubbles: true }));
+    let invalidate!: (preferred?: string) => void;
+    const { host, operations } = await renderAgentic({ functionTools: tools,
+      subscribeCoreConfigurationInvalidation(listener) { invalidate = listener; return { dispose() {} }; },
+    });
+    selectComposerProfile(host, CONVERSATION_TOOL_PROFILE.presetId);
     await waitForToolPermissionRead(tools);
     const goal = host.querySelector<HTMLTextAreaElement>(".agentic-field--goal textarea")!;
     goal.value = "Preserve this goal.";
@@ -379,10 +372,10 @@ describe("Agentic workspace interaction boundary", () => {
     else tools.refreshFunctionToolCatalogs.mockReturnValueOnce(new Promise<void>((resolve) => { finish = resolve; }));
     const send = host.querySelector<HTMLButtonElement>(".agentic-run-action")!;
     send.click();
+    await waitFor(() => tools.refreshFunctionToolCatalogs.mock.calls.length === 1);
     if (failure === "cancel") queryButton(host, "Cancel tool check")!.click();
     if (failure === "profile") {
-      select.value = SEQUENTIAL_PRESET_ID;
-      select.dispatchEvent(new Event("change", { bubbles: true }));
+      invalidate(SEQUENTIAL_PRESET_ID);
     }
     await waitFor(() => host.textContent?.includes("Your message has not been sent"));
     if (finish) { finish(); await Promise.resolve(); await Promise.resolve(); }
@@ -406,9 +399,7 @@ describe("Agentic workspace interaction boundary", () => {
     const imported = completedArtifactImport(file);
     const importLocalArtifact = vi.fn(async () => imported);
     const { host } = await renderAgentic({ functionTools: tools, importLocalArtifact });
-    const select = host.querySelector<HTMLSelectElement>(".agentic-field--profile select")!;
-    select.value = profile.presetId;
-    select.dispatchEvent(new Event("change", { bubbles: true }));
+    selectComposerProfile(host, profile.presetId);
     await waitForToolPermissionRead(tools);
     const goal = host.querySelector<HTMLTextAreaElement>(".agentic-field--goal textarea")!;
     goal.value = "Read the attached context.";

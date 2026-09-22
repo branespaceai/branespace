@@ -43,7 +43,7 @@ import {
   input,
   loadConnection,
   loadTools,
-  select,
+  select, profileOptions, profileValue,
 } from "./functionToolProfileEditor.test.fixture";
 
 vi.mock("../../../../bridge/agents/agenticClient", async (importOriginal) => {
@@ -102,14 +102,14 @@ describe("function-tool Profile editor", () => {
     }, context.host));
     const { host } = context;
     await vi.waitFor(() => expect(button(host, "Tools & connections").disabled).toBe(false));
-    button(host, "Tools & connections").click();
-    await vi.waitFor(() => expect(select(host, "MCP connection").options.length).toBe(2));
+    button(host, "Tools & connections").dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    await vi.waitFor(() => expect(profileOptions(select(host, "MCP connection")).length).toBe(1));
     change(select(host, "MCP connection"), SOURCE);
     button(host, "Load connection tools").click();
     await vi.waitFor(() => expect(input(host, "Select tool docs")).not.toBeNull());
     for (const name of ["docs", "execute", "search"]) input(host, `Select tool ${name}`).click();
     button(host, "Next").click();
-    expect(host.querySelector('[aria-current="step"]')?.getAttribute("aria-label")).toBe("Review");
+    expect(host.querySelector('.profile-wizard__progress small')?.textContent).toBe("Review");
     expect(submit).not.toHaveBeenCalled();
 
     await vi.advanceTimersByTimeAsync(61_000);
@@ -136,7 +136,7 @@ describe("function-tool Profile editor", () => {
       agentProviderId={DRAFT.agentProviderId} modelProviderId={DRAFT.modelProviderId} modelId={DRAFT.modelId}
       disabled={false} onChange={draft} onBusyChange={vi.fn()} />, context.host));
     const { host, profiles, remote } = context;
-    await vi.waitFor(() => expect(select(host, "MCP connection").options.length).toBe(2));
+    await vi.waitFor(() => expect(profileOptions(select(host, "MCP connection")).length).toBe(1));
     change(select(host, "MCP connection"), SOURCE);
     expect(select(host, "Connection account")).toBeNull();
     await loadConnection(host);
@@ -193,7 +193,7 @@ describe("function-tool Profile editor", () => {
     input(host, "Select tool Tool 2").click();
     expect(selected()).toHaveLength(32);
     expect(selected()[0]).toEqual({ option: available()[1], current: true });
-    expect(host.querySelector<HTMLDetailsElement>('.function-tool-selected-details')?.open).toBe(true);
+    expect(host.querySelector('.function-tool-selected-details .br-accordion__trigger')?.getAttribute('aria-expanded')).toBe('true');
   });
 
   test("an empty loaded account does not imply another saved account was checked", () => {
@@ -261,7 +261,7 @@ describe("function-tool Profile editor", () => {
     connections.inspectOAuthAuthorization.mockImplementationOnce(() => new Promise((done) => { resolve = done; }));
     remote.inspectLatestRemoteCatalog.mockResolvedValue({ sourceId: SOURCE, connectionId: CONNECTION, operation: null } as never);
     await chooseComposition(host);
-    await vi.waitFor(() => expect(select(host, "MCP connection").options.length).toBe(2));
+    await vi.waitFor(() => expect(profileOptions(select(host, "MCP connection")).length).toBe(1));
     change(select(host, "MCP connection"), SOURCE);
     button(host, "Load connection tools").click();
     await vi.waitFor(() => expect(remote.inspectRemoteClientSelection).toHaveBeenCalledOnce());
@@ -305,12 +305,12 @@ describe("function-tool Profile editor", () => {
     });
     button(host, "Refresh connections").click();
     await vi.waitFor(() => expect(button(host, "Refresh connections").disabled).toBe(false));
-    expect([...select(host, "MCP connection").options].map((option) => option.value)).toEqual([
-      "", SOURCE, "declared",
+    expect(profileOptions(select(host, "MCP connection")).map(option => option.dataset.value)).toEqual([
+      SOURCE, "declared",
     ]);
     change(select(host, "MCP connection"), "declared");
-    expect([...select(host, "Connection account").options].map((option) => option.value)).toEqual([
-      "", CONNECTION,
+    expect(profileOptions(select(host, "Connection account")).map(option => option.dataset.value)).toEqual([
+      CONNECTION,
     ]);
     expect(select(host, "Connection account").disabled).toBe(false);
     change(select(host, "Connection account"), CONNECTION);
@@ -322,7 +322,7 @@ describe("function-tool Profile editor", () => {
     async (unavailable) => {
       const { host, remote, connections } = fixture();
       await chooseComposition(host);
-      await vi.waitFor(() => expect(select(host, "MCP connection").options.length).toBe(2));
+      await vi.waitFor(() => expect(profileOptions(select(host, "MCP connection")).length).toBe(1));
       change(select(host, "MCP connection"), SOURCE);
       await loadConnection(host);
       if (unavailable.endsWith("connection")) {
@@ -343,8 +343,8 @@ describe("function-tool Profile editor", () => {
       }
       button(host, "Refresh connections").click();
       await vi.waitFor(() => expect(button(host, "Refresh connections").disabled).toBe(false));
-      expect(select(host, "MCP connection").options.length).toBe(1);
-      expect(select(host, "MCP connection").value).toBe("");
+      expect(profileOptions(select(host, "MCP connection")).length).toBe(0);
+      expect(profileValue(select(host, "MCP connection"))).toBe("");
       expect(select(host, "Connection account")).toBeNull();
       expect(button(host, "Load connection tools").disabled).toBe(true);
     },
@@ -354,7 +354,7 @@ describe("function-tool Profile editor", () => {
     const { host, connections, remote } = fixture(undefined, true);
     remote.inspectLatestRemoteCatalog.mockResolvedValue({ sourceId: SOURCE, connectionId: CONNECTION, operation: null } as never);
     await chooseComposition(host);
-    await vi.waitFor(() => expect(select(host, "MCP connection").options.length).toBe(2));
+    await vi.waitFor(() => expect(profileOptions(select(host, "MCP connection")).length).toBe(1));
     change(select(host, "MCP connection"), SOURCE);
     button(host, "Load connection tools").click();
     await vi.waitFor(() => expect(connections.inspectOAuthAuthorization).toHaveBeenCalledWith(
@@ -380,7 +380,7 @@ describe("function-tool Profile editor", () => {
       })),
     });
     await vi.waitFor(() =>
-      expect(select(host, "MCP connection").options.length).toBe(2),
+      expect(profileOptions(select(host, "MCP connection")).length).toBe(1),
     );
     button(host, "Refresh connections").click();
     await vi.waitFor(() => {
@@ -394,8 +394,8 @@ describe("function-tool Profile editor", () => {
     await vi.waitFor(() =>
       expect(button(host, "Discover tools").disabled).toBe(false),
     );
-    expect(host.querySelectorAll('select[aria-label="MCP connection"]')).toHaveLength(1);
-    expect(select(host, "Connection account").selectedOptions[0]!.textContent).toBe("Fixture connection");
+    expect(host.querySelectorAll('[aria-haspopup="listbox"][aria-label="MCP connection"]')).toHaveLength(1);
+    expect(select(host, "Connection account").textContent).toBe("Fixture connection");
     await vi.waitFor(() =>
       expect(button(host, "Discover tools").disabled).toBe(false),
     );
@@ -439,7 +439,7 @@ describe("function-tool Profile editor", () => {
     const { host, profiles, remote, busy } = fixture();
     await chooseComposition(host);
     await vi.waitFor(() =>
-      expect(select(host, "MCP connection").options.length).toBe(2),
+      expect(profileOptions(select(host, "MCP connection")).length).toBe(1),
     );
     change(select(host, "MCP connection"), SOURCE);
     await loadConnection(host);
@@ -526,13 +526,13 @@ describe("function-tool Profile editor", () => {
 
   test("loads a connection in one action and requires explicit ordered tool selection before a mixed save", async () => {
     const { host, profiles, remote, saved } = fixture();
-    expect(select(host, "Function-tool input support").value).toBe("");
+    expect(profileValue(select(host, "Function-tool input support"))).toBe("");
     expect(profiles.listFunctionToolCompositionOptions).not.toHaveBeenCalled();
     await chooseComposition(host);
     await vi.waitFor(() =>
-      expect(select(host, "MCP connection").options.length).toBe(2),
+      expect(profileOptions(select(host, "MCP connection")).length).toBe(1),
     );
-    expect(select(host, "MCP connection").value).toBe("");
+    expect(profileValue(select(host, "MCP connection"))).toBe("");
     expect(remote.inspectLatestRemoteCatalog).not.toHaveBeenCalled();
     change(select(host, "MCP connection"), SOURCE);
     await loadConnection(host);
@@ -599,10 +599,10 @@ describe("function-tool Profile editor", () => {
     });
     const { host, profiles } = fixture(preset);
     await vi.waitFor(() =>
-      expect(select(host, "Agent provider").options.length).toBe(2),
+      expect(profileOptions(select(host, "Agent provider")).length).toBe(1),
     );
     const expectedProfile = executionProfile === CONTEXTUAL_FUNCTION_TOOLS ? OPTIONAL_CONTEXT_FUNCTION_TOOLS : executionProfile;
-    expect(select(host, "Function-tool input support").value).toBe(expectedProfile);
+    expect(profileValue(select(host, "Function-tool input support"))).toBe(expectedProfile);
     expect(profiles.replaceFunctionToolProfile).not.toHaveBeenCalled();
     await loadTools(host);
     expect(profiles.listFunctionToolOptions).toHaveBeenLastCalledWith(expect.objectContaining({ executionProfile: expectedProfile }));
@@ -693,7 +693,7 @@ describe("function-tool Profile editor", () => {
       3,
     );
     expect(host.textContent).toContain("Fixture MCP · Work");
-    const details = [...host.querySelectorAll<HTMLButtonElement>('.function-tool-details-button')];
+    const details = [...host.querySelectorAll<HTMLButtonElement>('.function-tool-grid button[aria-label^="Details for"]')];
     details[1]!.click();
     expect(host.textContent).toContain("fixture.notes.read.recent");
     details[3]!.click();
@@ -712,7 +712,7 @@ describe("function-tool Profile editor", () => {
     const { host, profiles, remote } = fixture();
     await chooseComposition(host);
     await vi.waitFor(() =>
-      expect(select(host, "MCP connection").options.length).toBe(2),
+      expect(profileOptions(select(host, "MCP connection")).length).toBe(1),
     );
     change(select(host, "MCP connection"), SOURCE);
     profiles.listFunctionToolOptions.mockResolvedValueOnce({
@@ -732,6 +732,7 @@ describe("function-tool Profile editor", () => {
 
   test("a model-contract change fences a late choices response and never selects its only provider", async () => {
     const { host, profiles } = fixture();
+    await vi.waitFor(() => expect(button(host, "Purpose").disabled).toBe(false));
     let resolve!: (value: unknown) => void;
     profiles.listFunctionToolCompositionOptions.mockImplementationOnce(
       () =>
@@ -758,8 +759,8 @@ describe("function-tool Profile editor", () => {
     resolve(CHOICES);
     await Promise.resolve();
     await Promise.resolve();
-    expect(select(host, "Agent provider").options.length).toBe(1);
-    expect(select(host, "Agent provider").value).toBe("");
+    expect(profileOptions(select(host, "Agent provider")).length).toBe(0);
+    expect(profileValue(select(host, "Agent provider"))).toBe("");
     expect(finishButton(host).disabled).toBe(true);
   });
 

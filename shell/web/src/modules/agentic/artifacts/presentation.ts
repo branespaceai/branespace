@@ -1,3 +1,4 @@
+import type { DialogController } from "@brane-uikit";
 import type {
   AgenticViewOperations,
   ImportedLocalArtifact,
@@ -32,7 +33,6 @@ export type ArtifactPresentationElements = Pick<
   WorkspaceElements,
   | "history"
   | "reader"
-  | "closeArtifactDialog"
   | Extract<keyof WorkspaceElements, `artifactDialog${string}`>
 >;
 
@@ -128,19 +128,7 @@ export class ArtifactPresentationController implements Disposable {
   }
 
   private bindDialog(elements: ArtifactPresentationElements): void {
-    elements.closeArtifactDialog.addEventListener(
-      "click",
-      () => this.closeArtifactDialog(),
-      { signal: this.#lifecycle.signal },
-    );
-    elements.artifactDialog.addEventListener(
-      "click",
-      (event) => {
-        if (event.target === elements.artifactDialog) this.closeArtifactDialog();
-      },
-      { signal: this.#lifecycle.signal },
-    );
-    elements.artifactDialog.addEventListener(
+    elements.artifactDialog.events.addEventListener(
       "close",
       () => {
         this.#artifactDialogSequence += 1;
@@ -357,8 +345,8 @@ export class ArtifactPresentationController implements Disposable {
     elements.artifactDialogBody.dataset.previewKind = previewKind;
     elements.artifactDialogBody.setAttribute("aria-busy", "true");
     elements.artifactDialogTitle.textContent = artifact.displayName;
-    elements.artifactDialogMeta.textContent =
-      `${artifact.mediaType} · ${humanFileSize(artifact.contentSizeBytes)}`;
+    elements.artifactDialog.setDescription(
+      `${artifact.mediaType} · ${humanFileSize(artifact.contentSizeBytes)}`);
     elements.artifactDialogFallbackType.textContent =
       attachmentTypeLabel(artifact);
     elements.artifactDialogStatus.textContent =
@@ -442,7 +430,7 @@ export class ArtifactPresentationController implements Disposable {
           elements.artifactDialogTextFrame.dataset.syntaxHighlighted = "true";
           elements.artifactDialogTextFrame.dataset.syntaxLanguage =
             sourceLanguage.id;
-          elements.artifactDialogMeta.textContent += ` · ${sourceLanguage.label}`;
+          elements.artifactDialog.setDescription(`${elements.artifactDialog.description} · ${sourceLanguage.label}`);
         }
         elements.artifactDialogTextFrame.hidden = false;
         this.prepareArtifactDialogCopy(artifact, preview);
@@ -511,7 +499,7 @@ export class ArtifactPresentationController implements Disposable {
     elements.artifactDialogFilePrevious.disabled = currentIndex <= 0;
     elements.artifactDialogFileNext.disabled =
       currentIndex < 0 || currentIndex >= sequence.length - 1;
-    const focused = elements.artifactDialog.ownerDocument.activeElement;
+    const focused = elements.artifactDialog.body.ownerDocument.activeElement;
     if (
       focused === elements.artifactDialogFilePrevious &&
       elements.artifactDialogFilePrevious.disabled &&
@@ -564,7 +552,7 @@ export class ArtifactPresentationController implements Disposable {
     elements.artifactDialogCopy.dataset.state = "working";
     elements.artifactDialogCopyStatus.textContent = "";
     try {
-      await writeClipboardText(preview.text, elements.artifactDialog);
+      await writeClipboardText(preview.text, elements.artifactDialog.body);
       if (sequence !== this.#artifactDialogSequence || this.#disposed) return;
       setMessageActionState(elements.artifactDialogCopy, "done");
       elements.artifactDialogCopyStatus.textContent = preview.truncated
@@ -744,21 +732,6 @@ export class ArtifactPresentationController implements Disposable {
     elements.artifactDialogStatus.hidden = false;
   }
 
-  private closeArtifactDialog(): void {
-    const dialog = this.#elements?.artifactDialog;
-    if (dialog === undefined || !dialog.open) return;
-    this.#artifactDialogSequence += 1;
-    this.#artifactDialogContent = undefined;
-    this.#artifactDialogCurrentIdentity = undefined;
-    if (typeof dialog.close === "function") {
-      dialog.close();
-    } else {
-      dialog.removeAttribute("open");
-      this.resetArtifactDialogRenderers();
-      this.restoreArtifactDialogFocus();
-    }
-  }
-
   private restoreArtifactDialogFocus(): void {
     const trigger = this.#artifactDialogTrigger;
     const identity = this.#artifactDialogTriggerIdentity;
@@ -812,13 +785,8 @@ function markArtifactPreviewUnavailable(preview: HTMLButtonElement): void {
   preview.dataset.previewState = "unavailable";
 }
 
-function openDialog(dialog: HTMLDialogElement): void {
-  if (dialog.open) return;
-  if (typeof dialog.showModal === "function") {
-    dialog.showModal();
-  } else {
-    dialog.setAttribute("open", "");
-  }
+function openDialog(dialog: DialogController): void {
+  dialog.show();
 }
 
 function artifactPreviewTriggerOccurrence(

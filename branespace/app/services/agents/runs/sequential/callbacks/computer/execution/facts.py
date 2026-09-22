@@ -219,6 +219,13 @@ class SequentialComputerMoveFacts:
     ) -> SequentialMoveIntentEvidence:
         self._t1_attempted = True
         self._persistence.ledger.require_active(scope)
+        # The same write transaction serializes current policy with approval
+        # consumption and the irreversible allowance reservation below.
+        policy = self._preparation.policy.payload
+        self._persistence.read_policy(scope).require_permits(
+            computer_allowance=policy["computer_allowance"],
+            delegation_lifetime_seconds=policy["delegation_lifetime_seconds"],
+        )
         t1_recorded_at = _require_timestamp(self._timestamp_now())
         self._t1_recorded_at = t1_recorded_at
         if (

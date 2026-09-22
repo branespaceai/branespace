@@ -755,11 +755,10 @@ function submission(
   const selection: FunctionToolRunSelection = {
     presetId,
     presetRevision: revision,
-    computerAllowance: sequence(options.computerAllowance, 1, 16),
+    computerAllowance: sequence(options.computerAllowance, 1),
     delegationLifetimeSeconds: sequence(
       options.delegationLifetimeSeconds,
       1,
-      3600,
     ),
   };
   if (

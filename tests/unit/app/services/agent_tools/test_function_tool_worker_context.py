@@ -3,6 +3,7 @@ from __future__ import annotations
 import unittest
 from contextlib import contextmanager
 from types import SimpleNamespace
+from unittest.mock import patch
 from uuid import uuid4
 
 from branespace.app.runtime.agent_worker.context import (
@@ -22,6 +23,11 @@ from branespace.app.services.agents.tools.execution.protocol import FunctionTool
 from branespace.app.services.agents.tools.execution.worker_context import (
     _build_function_tool_worker_context,
 )
+from branespace.kernel.domain.governance.agent_run_policy import (
+    HISTORICAL_MAXIMUM_MODEL_ROUNDS,
+    AgentRunPolicy,
+)
+from branespace.kernel.domain.governance.computer_delegation_policy import MAX_EXACT_INTEGER
 from branespace.kernel.domain.models.model_inference_tools import ModelAssistantOutput
 from branespace.kernel.domain.tools.agent.authority.scopes import FUNCTION_TOOLS_PROFILE
 from branespace.kernel.domain.tools.agent.declarations.bindings import (
@@ -68,7 +74,7 @@ def observation(call, *, settlement="failed", confirmed=False):
     }
 
 
-def worker_fixture():
+def worker_fixture(**policy):
     bindings = SavedToolBindingSet((SavedToolBinding(typed_binding_payload()),))
     exchange = _Exchange()
     call = str(uuid4())
@@ -99,6 +105,7 @@ def worker_fixture():
         web_search_available=True,
         tool_definitions=[item.definition.payload for item in bindings.bindings],
         tool_binding_set_digest=bindings.digest,
+        **policy,
     )
     layout = context.seal_base_blocks(request["goal"])
     return context, exchange, layout, call
@@ -140,38 +147,174 @@ class FunctionToolWorkerContextTests(unittest.TestCase):
         self.assertIs(type(final.result), ModelAssistantOutput)
         self.assertEqual(context._model_call_count, 2)
 
-    def test_flat_and_composed_callbacks_share_child_and_parent_round_budget(self):
-        context, exchange, layout, _ = worker_fixture()
-        assistant = model_response(
-            response_kind="assistant", assistant_text="Continue.", stop_reason="complete"
+    def test_flat_and_composed_callbacks_share_the_captured_round_budget(self):
+        for supplied in ({}, {"maximum_model_rounds": 42}):
+            with self.subTest(supplied=supplied):
+                context, exchange, layout, _ = worker_fixture(**supplied)
+                maximum = supplied.get("maximum_model_rounds", HISTORICAL_MAXIMUM_MODEL_ROUNDS)
+                assistant = model_response(
+                    response_kind="assistant", assistant_text="Continue.", stop_reason="complete"
+                )
+                names = ("tool_model_inference", "tool_model_composed_inference")
+                exchange.responses.update({name: assistant for name in names})
+                state = FunctionToolProtocolState(
+                    [item.definition.payload for item in context.tool_definitions], **supplied
+                )
+                transcript = None
+                for index in range(maximum):
+                    operation = names[index % 2]
+                    callback = (
+                        context.invoke_bound_tool_model_inference
+                        if index % 2 == 0
+                        else context.invoke_bound_composed_tool_model_inference
+                    )
+                    response = callback(layout=layout, generation={}, transcript=transcript)
+                    state.admit(operation, exchange.calls[-1][1])
+                    state.observe(operation, assistant)
+                    transcript = response.transcript
+                self.assertEqual((context._model_call_count, state.model_calls), (maximum, maximum))
+                before = len(exchange.calls)
+                with self.assertRaises(RuntimeError):
+                    context.invoke_bound_composed_tool_model_inference(
+                        layout=layout, generation={}, transcript=transcript
+                    )
+                self.assertEqual(len(exchange.calls), before)
+                for operation in names:
+                    with self.assertRaisesRegex(ValueError, "model ordering"):
+                        state.admit(operation, exchange.calls[-1][1])
+
+    def test_captured_round_budget_is_immutable_and_accepts_exact_integers(self):
+        for maximum in (1, 42, MAX_EXACT_INTEGER):
+            with self.subTest(maximum=maximum):
+                context, _, _, _ = worker_fixture(maximum_model_rounds=maximum)
+                state = FunctionToolProtocolState(
+                    [item.definition.payload for item in context.tool_definitions],
+                    maximum_model_rounds=maximum,
+                )
+                self.assertEqual(context.maximum_model_rounds, maximum)
+                self.assertEqual(state.maximum_model_rounds, maximum)
+                with self.assertRaises(AttributeError):
+                    context.maximum_model_rounds = maximum + 1
+                with self.assertRaises(AttributeError):
+                    context._maximum_model_rounds = maximum + 1
+                with self.assertRaises(AttributeError):
+                    state.maximum_model_rounds = maximum + 1
+
+    def test_explicit_invalid_round_budget_does_not_use_the_legacy_default(self):
+        definitions = [SavedToolBinding(typed_binding_payload()).definition.payload]
+        for invalid in (None, True, False, 0, -1, 1.5, 42.0, "42", MAX_EXACT_INTEGER + 1):
+            with self.subTest(invalid=invalid):
+                with self.assertRaises(ValueError):
+                    worker_fixture(maximum_model_rounds=invalid)
+                with self.assertRaises(ValueError):
+                    FunctionToolProtocolState(definitions, maximum_model_rounds=invalid)
+        context, _, _, _ = worker_fixture()
+        self.assertEqual(context.maximum_model_rounds, HISTORICAL_MAXIMUM_MODEL_ROUNDS)
+        self.assertEqual(
+            FunctionToolProtocolState(definitions).maximum_model_rounds,
+            HISTORICAL_MAXIMUM_MODEL_ROUNDS,
         )
-        names = ("tool_model_inference", "tool_model_composed_inference")
-        exchange.responses.update({name: assistant for name in names})
+
+    def test_legacy_round_limit_does_not_follow_a_new_initial_policy_default(self):
+        with patch.object(AgentRunPolicy.__init__, "__defaults__", (99,)):
+            self.assertEqual(AgentRunPolicy().maximum_model_rounds, 99)
+            context, _, _, _ = worker_fixture()
+            definitions = [item.definition.payload for item in context.tool_definitions]
+            self.assertEqual(context.maximum_model_rounds, HISTORICAL_MAXIMUM_MODEL_ROUNDS)
+            self.assertEqual(
+                FunctionToolProtocolState(definitions).maximum_model_rounds,
+                HISTORICAL_MAXIMUM_MODEL_ROUNDS,
+            )
+            state = _AgentRunSequentialWorkerOperationState()
+            state.base_count = 1
+            _admit_operation_request(
+                _AgentRunSequentialWorkerOperationRequest(
+                    "tool_model_inference",
+                    2,
+                    {
+                        "layout": [{"kind": "base", "handle_ordinal": 0}],
+                        "generation": {},
+                        "transcript_ordinal": None,
+                    },
+                ),
+                semantic_input=SimpleNamespace(
+                    provider_context={
+                        "execution_profile": FUNCTION_TOOLS_PROFILE,
+                        "tool_definitions": definitions,
+                        "maximum_model_rounds": context.maximum_model_rounds,
+                    }
+                ),
+                state=state,
+            )
+            self.assertEqual(
+                state.function_tools.maximum_model_rounds, HISTORICAL_MAXIMUM_MODEL_ROUNDS
+            )
+
+    def test_parent_admission_requires_normalized_round_budget_metadata(self):
+        context, _, _, _ = worker_fixture()
+        metadata = {
+            "execution_profile": FUNCTION_TOOLS_PROFILE,
+            "tool_definitions": [item.definition.payload for item in context.tool_definitions],
+        }
+        request = _AgentRunSequentialWorkerOperationRequest(
+            "tool_model_inference",
+            2,
+            {
+                "layout": [{"kind": "base", "handle_ordinal": 0}],
+                "generation": {},
+                "transcript_ordinal": None,
+            },
+        )
+        for supplied, error in (({}, KeyError), ({"maximum_model_rounds": None}, ValueError)):
+            with self.subTest(supplied=supplied), self.assertRaises(error):
+                state = _AgentRunSequentialWorkerOperationState()
+                state.base_count = 1
+                _admit_operation_request(
+                    request,
+                    semantic_input=SimpleNamespace(provider_context=metadata | supplied),
+                    state=state,
+                )
+
+    def test_larger_round_budget_keeps_the_thirty_two_proposal_limit(self):
+        context, exchange, layout, _ = worker_fixture(maximum_model_rounds=42)
         state = FunctionToolProtocolState(
-            [item.definition.payload for item in context.tool_definitions]
+            [item.definition.payload for item in context.tool_definitions], maximum_model_rounds=42
         )
         transcript = None
-        for index in range(33):
-            operation = names[index % 2]
-            callback = (
-                context.invoke_bound_tool_model_inference
-                if index % 2 == 0
-                else context.invoke_bound_composed_tool_model_inference
+        for ordinal in range(1, 33):
+            rejected = model_response(
+                response_kind="rejected",
+                proposal_ordinal=ordinal,
+                observation=observation(str(uuid4()))
+                | {
+                    "failure_kind": "rejected",
+                    "stage": "proposal",
+                    "recovery": "tool_disabled_for_run",
+                    "diagnostic_code": "tool_unavailable",
+                },
             )
-            response = callback(layout=layout, generation={}, transcript=transcript)
-            state.admit(operation, exchange.calls[-1][1])
-            state.observe(operation, assistant)
+            exchange.responses["tool_model_inference"] = rejected
+            response = self.model(context, layout, transcript)
+            state.admit("tool_model_inference", exchange.calls[-1][1])
+            state.observe("tool_model_inference", rejected)
             transcript = response.transcript
-        self.assertEqual((context._model_call_count, state.model_calls), (33, 33))
-        before = len(exchange.calls)
+        too_many = model_response(
+            response_kind="rejected",
+            proposal_ordinal=33,
+            observation=observation(str(uuid4()))
+            | {
+                "failure_kind": "rejected",
+                "stage": "proposal",
+                "recovery": "tool_disabled_for_run",
+                "diagnostic_code": "tool_unavailable",
+            },
+        )
+        exchange.responses["tool_model_inference"] = too_many
         with self.assertRaises(RuntimeError):
-            context.invoke_bound_composed_tool_model_inference(
-                layout=layout, generation={}, transcript=transcript
-            )
-        self.assertEqual(len(exchange.calls), before)
-        for operation in names:
-            with self.assertRaisesRegex(ValueError, "model ordering"):
-                state.admit(operation, exchange.calls[-1][1])
+            self.model(context, layout, transcript)
+        with self.assertRaises(ValueError):
+            state.observe("tool_model_inference", too_many)
+        self.assertEqual(state.proposals, 32)
 
     def test_composed_callback_rejects_foreign_duplicate_and_invented_handles(self):
         for mode in ("foreign", "duplicate", "invented", "foreign_transcript", "pending"):
@@ -202,6 +345,7 @@ class FunctionToolWorkerContextTests(unittest.TestCase):
             provider_context={
                 "execution_profile": FUNCTION_TOOLS_PROFILE,
                 "tool_definitions": [item.definition.payload for item in context.tool_definitions],
+                "maximum_model_rounds": 42,
             }
         )
         valid = {
@@ -233,6 +377,7 @@ class FunctionToolWorkerContextTests(unittest.TestCase):
                 if mode == "valid":
                     _admit_operation_request(request, semantic_input=current, state=state)
                     self.assertEqual(state.function_tools.model_calls, 0)
+                    self.assertEqual(state.function_tools.maximum_model_rounds, 42)
                 else:
                     with self.assertRaises(ValueError):
                         _admit_operation_request(request, semantic_input=current, state=state)
@@ -245,6 +390,7 @@ class FunctionToolWorkerContextTests(unittest.TestCase):
             provider_context={
                 "execution_profile": FUNCTION_TOOLS_PROFILE,
                 "tool_definitions": [item.definition.payload for item in context.tool_definitions],
+                "maximum_model_rounds": 42,
             }
         )
         request = _AgentRunSequentialWorkerOperationRequest(

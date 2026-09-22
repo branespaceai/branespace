@@ -75,25 +75,21 @@ describe("OnboardingWizard mixed-provider composition", () => {
       ), host));
 
       await waitFor(() => inspectOnboarding.mock.calls.length === 1);
-      const dialog = host.querySelector<HTMLDialogElement>(".onboarding")!;
-      expect(dialog.hidden).toBe(true);
-      expect(dialog.open).toBe(false);
+      expect(document.querySelector(".onboarding")).toBeNull();
 
       if (state === "unavailable") {
         inspection.reject(new Error("Setup status is unavailable."));
-        await waitFor(() => host.querySelector("[data-onboarding-status-unavailable]") !== null);
-        expect(dialog.hidden).toBe(true);
-        expect(dialog.open).toBe(false);
-        buttonByLabel(host, "Retry setup check").click();
+        await waitFor(() => document.body.querySelector("[data-onboarding-status-unavailable]") !== null);
+        expect(document.querySelector(".onboarding")).toBeNull();
+        buttonByLabel(document.body, "Retry setup check").click();
         await waitFor(() => inspectOnboarding.mock.calls.length === 2);
-        await waitFor(() => host.querySelector("[data-onboarding-status-unavailable]") === null);
-        expect(dialog.hidden).toBe(true);
+        await waitFor(() => document.body.querySelector("[data-onboarding-status-unavailable]") === null);
+        expect(document.querySelector(".onboarding")).toBeNull();
       } else {
         inspection.resolve(state === "configured" ? configured : onboardingSnapshot());
         await inspection.promise;
-        await waitFor(() => host.querySelector(".onboarding__activity") === null);
-        expect(dialog.hidden).toBe(state === "configured");
-        expect(dialog.open).toBe(state === "needs_setup");
+        await waitFor(() => document.body.querySelector(".onboarding__activity") === null);
+        expect(document.querySelector(".onboarding") !== null).toBe(state === "needs_setup");
       }
     },
   );
@@ -122,29 +118,29 @@ describe("OnboardingWizard mixed-provider composition", () => {
 
     await waitFor(
       () =>
-        host.querySelector<HTMLElement>(".onboarding__activity")?.textContent ===
+        document.body.querySelector<HTMLElement>(".onboarding__activity")?.textContent ===
         "Loading onboarding state from Core…",
     );
     expect(
-      host
+      document.body
         .querySelector<HTMLElement>(".onboarding__activity")
         ?.classList.contains("ui-loading-indicator--linear"),
     ).toBe(true);
     expect(
-      host.querySelector<HTMLElement>(".onboarding__viewport")?.getAttribute(
+      document.body.querySelector<HTMLElement>(".onboarding__viewport")?.getAttribute(
         "aria-busy",
       ),
     ).toBe("true");
 
     inspection.resolve({ ...onboardingSnapshot(), state, readinessState: "ready" });
-    await waitFor(() => host.textContent?.includes("Next: Inference"));
-    expect(host.querySelector(".onboarding__activity")).toBeNull();
+    await waitFor(() => document.body.textContent?.includes("Next: Inference"));
+    expect(document.body.querySelector(".onboarding__activity")).toBeNull();
     expect(
-      host.querySelector<HTMLElement>(".onboarding__viewport")?.getAttribute(
+      document.body.querySelector<HTMLElement>(".onboarding__viewport")?.getAttribute(
         "aria-busy",
       ),
     ).toBe("false");
-    expect(host.querySelector<HTMLDialogElement>(".onboarding")?.open).toBe(true);
+    expect(document.body.querySelector<HTMLDivElement>(".onboarding")?.hasAttribute("data-expanded") ?? false).toBe(true);
   });
 
   test("gates provider setup, then permits an explicit session-only local-source path", async () => {
@@ -188,30 +184,32 @@ describe("OnboardingWizard mixed-provider composition", () => {
       host.remove();
     });
 
-    await waitFor(() => host.textContent?.includes("Choose a plugin registry"));
+    await waitFor(() => document.body.textContent?.includes("Choose a plugin registry"));
     await waitFor(() => registries.listPluginRegistries.mock.calls.length === 1);
-    expect(host.textContent).toContain("Add or enable at least one checked");
-    expect(host.textContent).not.toContain("Inference provider");
+    expect(document.body.textContent).not.toContain("Add or enable at least one checked");
+    expect(document.body.textContent).not.toContain("Inference provider");
     expect(registries.probePluginRegistry).not.toHaveBeenCalled();
 
-    buttonByLabel(host, "Continue with local plugin sources only").click();
-    await waitFor(() => host.textContent?.includes("Inference provider"));
-    expect(host.textContent).toContain("Initial default only");
-    expect(host.textContent).toContain("switch providers later");
-    expect(host.textContent).toContain("does not contact a registry");
-    expect(host.textContent).toContain("never acquires a plugin");
+    buttonByLabel(document.body, "Continue with local plugin sources only").click();
+    await waitFor(() => document.body.textContent?.includes("Inference provider"));
+    expect(document.body.textContent).toContain("choose an initial default");
+    expect(document.body.textContent).toContain("switch providers later");
+    expect(document.body.textContent).toContain("does not contact a registry");
+    expect(document.body.textContent).toContain("never acquires a plugin");
     expect(registries.probePluginRegistry).not.toHaveBeenCalled();
 
     resolveRegistryList?.(emptyRegistryList);
-    await waitFor(() => host.textContent?.includes("https://registry.branespace.ai"));
-    expect(host.textContent).toContain("Inference provider");
+    await waitFor(() => document.body.textContent?.includes("https://registry.branespace.ai"));
+    expect(document.body.textContent).toContain("Inference provider");
     expect(registries.probePluginRegistry).not.toHaveBeenCalled();
   });
 
   test("compiles OpenAI inference and Ollama embeddings as independent defaults", async () => {
+    const reinspection = deferred<OnboardingSnapshot>();
     const inspectOnboarding = vi
       .fn<OnboardingOperations["inspectOnboarding"]>()
-      .mockResolvedValue(onboardingSnapshot());
+      .mockResolvedValueOnce(onboardingSnapshot())
+      .mockReturnValueOnce(reinspection.promise);
     const applyResult: OnboardingApplyResult = {
       state: "configured",
       completedSteps: [
@@ -251,15 +249,22 @@ describe("OnboardingWizard mixed-provider composition", () => {
       host.remove();
     });
 
-    await waitFor(() => host.textContent?.includes("Embedding provider"));
-    setLabeledInput(host, "Embedding model ID", "pplx-embed-context-v1-4B");
-    advanceWizard(host); buttonByLabel(host, "Finish setup").click();
+    await waitFor(() => document.body.textContent?.includes("Embedding provider"));
+    setLabeledInput(document.body, "Embedding model ID", "pplx-embed-context-v1-4B");
+    advanceWizard(document.body);
+    const finishButton = buttonByLabel(document.body, "Finish setup");
+    finishButton.click();
 
     await waitFor(() => applyOnboarding.mock.calls.length === 1);
-    expect(
-      host.querySelector<HTMLElement>(".onboarding__activity")?.textContent,
-    ).toBe("Core is validating and applying the onboarding plan…");
-    expect(buttonByLabel(host, "Close").disabled).toBe(true);
+    expect(finishButton.textContent?.trim()).toBe("Finish setup");
+    expect(finishButton.getAttribute("aria-busy")).toBe("true");
+    expect(finishButton.disabled).toBe(true);
+    expect(finishButton.querySelector<HTMLElement>(".ui-async-button__spinner")?.hidden).toBe(false);
+    expect(document.body.querySelector(".onboarding__activity")).toBeNull();
+    expect(document.body.querySelector(".onboarding__viewport")?.getAttribute("aria-busy")).toBe("true");
+    expect(buttonByLabel(document.body, "Close").disabled).toBe(true);
+    finishButton.click();
+    expect(applyOnboarding).toHaveBeenCalledOnce();
     expect(applyOnboarding).toHaveBeenCalledWith({
       inference: {
         providerKey: "openai",
@@ -276,16 +281,25 @@ describe("OnboardingWizard mixed-provider composition", () => {
       signal: expect.any(AbortSignal),
     });
     application.resolve(applyResult);
+    await waitFor(() => inspectOnboarding.mock.calls.length === 2);
+    expect(finishButton.getAttribute("aria-busy")).toBe("true");
+    expect(finishButton.disabled).toBe(true);
+    expect(finishButton.querySelector<HTMLElement>(".ui-async-button__spinner")?.hidden).toBe(false);
+    expect(document.body.querySelector(".onboarding__activity")).toBeNull();
+    reinspection.resolve(onboardingSnapshot());
     await waitFor(() =>
-      host.textContent?.includes(
-        "Inference and embedding defaults are compiled and ready",
+      document.body.textContent?.includes(
+        "Selected providers and model profiles are ready",
       ),
     );
-    expect(host.querySelector(".onboarding__activity")).toBeNull();
-    expect(host.textContent).toContain(
-      "Inference and embedding defaults are compiled and ready",
+    expect(document.body.querySelector(".onboarding__activity")).toBeNull();
+    expect(document.body.textContent).toContain(
+      "Selected providers and model profiles are ready",
     );
     await waitFor(() => onConfigured.mock.calls.length === 1);
+    await waitFor(() => finishButton.getAttribute("aria-busy") === "false");
+    expect(finishButton.querySelector<HTMLElement>(".ui-async-button__spinner")?.hidden).toBe(true);
+    expect(document.body.querySelector(".onboarding__viewport")?.getAttribute("aria-busy")).toBe("false");
     expect(onConfigured).toHaveBeenCalledOnce();
     expect(onConfigured).toHaveBeenCalledWith(applyResult);
   });
@@ -302,13 +316,10 @@ describe("OnboardingWizard mixed-provider composition", () => {
       .fn<OnboardingOperations["inspectOnboarding"]>()
       .mockResolvedValueOnce(onboardingSnapshot())
       .mockResolvedValueOnce(configured);
+    const application = deferred<OnboardingApplyResult>();
     const applyOnboarding = vi
       .fn<OnboardingOperations["applyOnboarding"]>()
-      .mockRejectedValue(
-        new OnboardingCommandRejectedError("runtime_composition_unavailable", [
-          "inference_preset:preset_00000000000000000000000000000001",
-        ]),
-      );
+      .mockReturnValue(application.promise);
     const host = document.createElement("div");
     document.body.append(host);
     const disposeSolid = render(
@@ -329,30 +340,39 @@ describe("OnboardingWizard mixed-provider composition", () => {
       host.remove();
     });
 
-    await waitFor(() => host.textContent?.includes("Embedding provider"));
-    const onboardingDialog = host.querySelector<HTMLDialogElement>(
-      "dialog.onboarding",
+    await waitFor(() => document.body.textContent?.includes("Embedding provider"));
+    const onboardingDialog = document.body.querySelector<HTMLDivElement>(
+      '[role="dialog"].onboarding',
     );
     if (onboardingDialog === null) throw new Error("Missing onboarding dialog.");
-    onboardingDialog.close = vi.fn(() => {
-      onboardingDialog.removeAttribute("open");
-      queueMicrotask(() => onboardingDialog.dispatchEvent(new Event("close")));
-    });
-    setLabeledInput(host, "Embedding model ID", "pplx-embed-context-v1-4B");
-    advanceWizard(host);
-    buttonByLabel(host, "Finish setup").click();
+    setLabeledInput(document.body, "Embedding model ID", "pplx-embed-context-v1-4B");
+    advanceWizard(document.body);
+    const finishButton = buttonByLabel(document.body, "Finish setup");
+    finishButton.click();
+    await waitFor(() => applyOnboarding.mock.calls.length === 1);
+    expect(finishButton.getAttribute("aria-busy")).toBe("true");
+    expect(finishButton.querySelector<HTMLElement>(".ui-async-button__spinner")?.hidden).toBe(false);
+    expect(document.body.querySelector(".onboarding__activity")).toBeNull();
+    application.reject(new OnboardingCommandRejectedError("runtime_composition_unavailable", [
+      "inference_preset:preset_00000000000000000000000000000001",
+    ]));
 
     await waitFor(() => inspectOnboarding.mock.calls.length === 2);
     await waitFor(() =>
-      host.textContent?.includes(
+      document.body.textContent?.includes(
         "Core could not assemble the default Agent profile",
       ),
     );
     await Promise.resolve();
+    await waitFor(() => finishButton.getAttribute("aria-busy") === "false");
+    expect(finishButton.disabled).toBe(false);
+    expect(finishButton.querySelector<HTMLElement>(".ui-async-button__spinner")?.hidden).toBe(true);
+    expect(document.body.querySelector(".onboarding__activity")).toBeNull();
+    expect(document.body.querySelector(".onboarding__viewport")?.getAttribute("aria-busy")).toBe("false");
     expect(applyOnboarding).toHaveBeenCalledOnce();
-    expect(onboardingDialog.hidden).toBe(false);
-    expect(onboardingDialog.open).toBe(true);
-    expect(host.textContent).not.toContain("inference_preset:preset_");
+    expect(onboardingDialog.isConnected).toBe(true);
+    expect(onboardingDialog.isConnected).toBe(true);
+    expect(document.body.textContent).not.toContain("inference_preset:preset_");
   });
 
   test("presents a discovered agentic engine as included in setup, not as an unresolved prerequisite", async () => {
@@ -390,18 +410,24 @@ describe("OnboardingWizard mixed-provider composition", () => {
       host.remove();
     });
 
-    await waitFor(() => host.textContent?.includes("Embedding provider"));
-    setLabeledInput(host, "Embedding model ID", "pplx-embed-context-v1-4B");
-    advanceWizard(host);
+    await waitFor(() => document.body.textContent?.includes("Embedding provider"));
+    setLabeledInput(document.body, "Embedding model ID", "pplx-embed-context-v1-4B");
+    advanceWizard(document.body);
 
     const status = Array.from(
-      host.querySelectorAll<HTMLElement>(".onboarding__status"),
+      document.body.querySelectorAll<HTMLElement>(".onboarding__status"),
     ).find((candidate) => candidate.textContent?.includes("Agentic engine"));
-    expect(status?.textContent).toContain("Agentic engine: included in setup");
+    expect(status?.textContent).toBe("Agentic engine");
+    const tooltip = document.getElementById(status!.getAttribute("aria-describedby")!);
+    expect(tooltip?.textContent).toBe("Agentic engine: included in setup");
+    expect(tooltip?.dataset.glass).toBe("true");
+    await waitFor(() => document.activeElement?.id === "onboarding-title");
+    status!.focus();
+    await waitFor(() => tooltip?.getAttribute("aria-hidden") === "false");
     expect(status?.classList.contains("is-planned")).toBe(true);
     expect(status?.classList.contains("is-ready")).toBe(false);
-    expect(host.textContent).not.toContain("Agentic engine: setup required");
-    expect(buttonByLabel(host, "Finish setup").disabled).toBe(false);
+    expect(document.body.textContent).not.toContain("Agentic engine: setup required");
+    expect(buttonByLabel(document.body, "Finish setup").disabled).toBe(false);
   });
 
   test("keeps a genuinely missing agentic engine source visually distinct", async () => {
@@ -440,20 +466,22 @@ describe("OnboardingWizard mixed-provider composition", () => {
       host.remove();
     });
 
-    await waitFor(() => host.textContent?.includes("Embedding provider"));
-    setLabeledInput(host, "Embedding model ID", "pplx-embed-context-v1-4B");
-    advanceWizard(host, 2);
+    await waitFor(() => document.body.textContent?.includes("Embedding provider"));
+    setLabeledInput(document.body, "Embedding model ID", "pplx-embed-context-v1-4B");
+    advanceWizard(document.body, 2);
 
     await waitFor(() =>
-      host.textContent?.includes(
+      document.body.textContent?.includes(
         "Add the missing plugin source before continuing: ai.branespace.core.agentic_engine.",
       ),
     );
 
     const status = Array.from(
-      host.querySelectorAll<HTMLElement>(".onboarding__status"),
+      document.body.querySelectorAll<HTMLElement>(".onboarding__status"),
     ).find((candidate) => candidate.textContent?.includes("Agentic engine"));
-    expect(status?.textContent).toContain("Agentic engine: source missing");
+    expect(status?.textContent).toBe("Agentic engine");
+    expect(document.getElementById(status!.getAttribute("aria-describedby")!)?.textContent)
+      .toBe("Agentic engine: source missing");
     expect(status?.classList.contains("is-missing")).toBe(true);
     expect(status?.classList.contains("is-planned")).toBe(false);
   });
@@ -501,14 +529,14 @@ describe("OnboardingWizard mixed-provider composition", () => {
       host.remove();
     });
 
-    await waitFor(() => host.querySelector<HTMLElement>(".onboarding")?.hidden === true);
+    await waitFor(() => document.body.querySelector(".onboarding") === null);
     setOpenRequest(1);
-    await waitFor(() => host.textContent?.includes("Embedding model ID"));
-    expect(host.querySelector<HTMLElement>(".onboarding")?.hidden).toBe(false);
-    expect(host.textContent).toContain("Onboarding Wizard");
+    await waitFor(() => document.body.textContent?.includes("Embedding model ID"));
+    expect(document.body.querySelector(".onboarding")).not.toBeNull();
+    expect(document.body.textContent).toContain("branespace.ai setup - onboarding Wizard");
 
-    expect(labeledValue(host, "Inference model ID")).toBe("gpt-5.5");
-    expect(labeledValue(host, "Embedding model ID")).toBe(
+    expect(labeledValue(document.body, "Inference model ID")).toBe("gpt-5.5");
+    expect(labeledValue(document.body, "Embedding model ID")).toBe(
       "pplx-embed-context-v1-4B",
     );
   });
@@ -548,8 +576,8 @@ describe("OnboardingWizard mixed-provider composition", () => {
       host.remove();
     });
 
-    await waitFor(() => host.textContent?.includes("new plugin release"));
-    expect(host.querySelector<HTMLElement>(".onboarding")?.hidden).toBe(false);
-    expect(host.textContent).toContain("restarting or reauthorizing cannot repair");
+    await waitFor(() => document.body.textContent?.includes("new plugin release"));
+    expect(document.body.querySelector(".onboarding")).not.toBeNull();
+    expect(document.body.textContent).toContain("restarting or reauthorizing cannot repair");
   });
 });

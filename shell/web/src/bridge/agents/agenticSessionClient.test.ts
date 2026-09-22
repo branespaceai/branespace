@@ -210,14 +210,14 @@ describe("Agentic Core HTTP adapter", () => {
     const get = vi.fn<TrustedRouteClient["get"]>();
     const host = createAgenticHostOperations(routeClient(get, post), currentPresenterAuthority());
     const operations = host.operations.bindAgenticView({ moduleId: "ai.branespace.shell.agentic", viewId: "captured-limits" });
-    const runDefaults = { computerAllowance: 4, delegationLifetimeSeconds: 600, responseOperators: null };
+    const runControls = { computerAllowance: 42, delegationLifetimeSeconds: 7200, responseOperators: null };
     const submitted = operations.submitAgentSessionTurn!({ sessionId: SESSION_ID, presetId: PRESET_ID,
       presetRevision: PRESET_REVISION, sequentialPresetId: SEQUENTIAL_PRESET_ID,
-      sequentialPresetRevision: SEQUENTIAL_PRESET_REVISION, goalTextBlocks: ["Use captured limits."], runDefaults });
-    runDefaults.computerAllowance = 16; runDefaults.delegationLifetimeSeconds = 1800;
+      sequentialPresetRevision: SEQUENTIAL_PRESET_REVISION, goalTextBlocks: ["Use captured limits."], runControls });
+    runControls.computerAllowance = 16; runControls.delegationLifetimeSeconds = 1800;
     expect(post).toHaveBeenCalledTimes(1); expect(get).not.toHaveBeenCalled();
     expect(post.mock.calls[0]![1].body).toMatchObject({ run_defaults: {
-      computer_allowance: 4, delegation_lifetime_seconds: 600, response_operators: null,
+      computer_allowance: 42, delegation_lifetime_seconds: 7200, response_operators: null,
     } });
     finish({ turn: sessionTurnResponse(), duplicate: false });
     await expect(submitted).resolves.toMatchObject({ duplicate: false }); host.clear();
@@ -228,18 +228,20 @@ describe("Agentic Core HTTP adapter", () => {
     { computerAllowance: 4, delegationLifetimeSeconds: 600, responseOperators: ["bad filter"] },
     { computerAllowance: 4, delegationLifetimeSeconds: 600, responseOperators: Array(33).fill("fixture.filter") },
     { computerAllowance: true, delegationLifetimeSeconds: 600, responseOperators: null },
-    { computerAllowance: 17, delegationLifetimeSeconds: 600, responseOperators: null },
-    { computerAllowance: 4, delegationLifetimeSeconds: 3601, responseOperators: null },
+    ...[0, -1, 1.5, Number.MAX_SAFE_INTEGER + 1, Number.POSITIVE_INFINITY].flatMap(value => [
+      { computerAllowance: value, delegationLifetimeSeconds: 600, responseOperators: null },
+      { computerAllowance: 4, delegationLifetimeSeconds: value, responseOperators: null },
+    ]),
     { computerAllowance: 4, delegationLifetimeSeconds: 600 },
     { computerAllowance: 4, delegationLifetimeSeconds: 600, responseOperators: null, extra: true },
-  ])("rejects unsupported or malformed ordinary run defaults before dispatch", async (runDefaults) => {
+  ])("rejects unsupported or malformed ordinary run controls before dispatch", async (runControls) => {
     const post = vi.fn<TrustedRouteClient["post"]>();
     const host = createAgenticHostOperations(routeClient(vi.fn(), post), currentPresenterAuthority());
     const operations = host.operations.bindAgenticView({ moduleId: "ai.branespace.shell.agentic", viewId: "invalid-limits" });
     await expect(operations.submitAgentSessionTurn!({ sessionId: SESSION_ID, presetId: PRESET_ID,
       presetRevision: PRESET_REVISION, sequentialPresetId: SEQUENTIAL_PRESET_ID,
       sequentialPresetRevision: SEQUENTIAL_PRESET_REVISION, goalTextBlocks: ["Do not dispatch."],
-      runDefaults: runDefaults as unknown as import("../../contracts/agents/agenticRunDefaults").AgenticRunDefaults,
+      runControls: runControls as unknown as import("../../contracts/agents/runRequestControls").RunRequestControls,
     })).rejects.toMatchObject({ kind: "invalid_request" });
     expect(post).not.toHaveBeenCalled(); host.clear();
   });
@@ -250,7 +252,7 @@ describe("Agentic Core HTTP adapter", () => {
     const operations = host.operations.bindAgenticView({ moduleId: "ai.branespace.shell.agentic", viewId: "wrong-profile-limits" });
     await expect(operations.submitAgentSessionTurn!({ sessionId: SESSION_ID, presetId: PRESET_ID,
       presetRevision: PRESET_REVISION, goalTextBlocks: ["Do not dispatch."],
-      runDefaults: { computerAllowance: 4, delegationLifetimeSeconds: 600, responseOperators: null },
+      runControls: { computerAllowance: 4, delegationLifetimeSeconds: 600, responseOperators: null },
     })).rejects.toMatchObject({ kind: "invalid_request" });
     expect(post).not.toHaveBeenCalled(); host.clear();
   });
@@ -957,7 +959,7 @@ describe("ordinary conversation response-filter approval", () => {
     const ops = host.operations.bindAgenticView({ moduleId: "ai.branespace.shell.agentic", viewId: "ordinary-filters" });
     await ops.submitAgentSessionTurn!({ sessionId: SESSION_ID, presetId: PRESET_ID, presetRevision: PRESET_REVISION,
       sequentialPresetId: SEQUENTIAL_PRESET_ID, sequentialPresetRevision: SEQUENTIAL_PRESET_REVISION,
-      goalTextBlocks: ["Filter this ordinary turn."], runDefaults: { computerAllowance: 4, delegationLifetimeSeconds: 600, responseOperators: providers } });
+      goalTextBlocks: ["Filter this ordinary turn."], runControls: { computerAllowance: 4, delegationLifetimeSeconds: 600, responseOperators: providers } });
     expect(post.mock.calls[0]![1].body).toMatchObject({ run_defaults: { response_operators: [...providers] } });
     providers.push("fixture.later");
     expect((post.mock.calls[0]![1].body as { run_defaults: { response_operators: string[] } }).run_defaults.response_operators).not.toContain("fixture.later");

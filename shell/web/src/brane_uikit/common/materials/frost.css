@@ -1,0 +1,58 @@
+/* UIKit-owned. */
+@layer br.materials {
+  :where(.br-frosted, .br-solid) {
+    --_br-material-base: var(--br-surface);
+    --_br-material-shadow: var(--br-shadow-panel);
+    --_br-frost-opacity: var(--br-frost-opacity);
+  }
+  :where(.br-popup, .br-tooltip, .br-dialog, .br-toast):where(.br-frosted, .br-solid) {
+    --_br-material-base: var(--br-popup);
+    --_br-material-shadow: var(--br-shadow-float);
+  }
+  .br-composer:where(.br-frosted, .br-solid) { --_br-material-base: var(--br-composer-surface); }
+  .br-frosted {
+    /* Opaque first: usable without backdrop-filter support. Never fade the text. */
+    background: var(--_br-material-base);
+    border-color: var(--br-frost-edge);
+    box-shadow: var(--_br-material-shadow);
+  }
+  .br-frosted.br-frosted--dense { --_br-frost-opacity: var(--br-frost-opacity-dense); }
+  @supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+    .br-frosted {
+      background: linear-gradient(155deg, color-mix(in srgb, var(--br-text) 3%, transparent), transparent 68%),
+        color-mix(in srgb, var(--_br-material-base) var(--_br-frost-opacity), transparent);
+      -webkit-backdrop-filter: blur(var(--br-frost-blur));
+      backdrop-filter: blur(var(--br-frost-blur));
+    }
+  }
+  .br-solid {
+    background: var(--_br-material-base);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+}
+@layer br.preferences {
+  /* Explicit material choices can opt in locally; accessibility always wins. */
+  .br-uikit[data-glass="false"] .br-frosted:not([data-glass="true"]) {
+    background: var(--_br-material-base);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+  @media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
+    .br-uikit :is(.br-frosted, .br-popup, .br-tooltip, .br-dialog, .br-toast) {
+      background: var(--_br-material-base, var(--br-popup));
+      -webkit-backdrop-filter: none;
+      backdrop-filter: none;
+    }
+  }
+  @media (forced-colors: active) {
+    .br-uikit :is(.br-frosted, .br-solid, .br-chat-message__bubble, .br-composer, .br-chat-file, .br-composer__attachment) {
+      background: Canvas;
+      color: CanvasText;
+      border: 1px solid CanvasText;
+      -webkit-backdrop-filter: none;
+      backdrop-filter: none;
+    }
+    .br-chat-message__text { color: CanvasText; }
+  }
+}

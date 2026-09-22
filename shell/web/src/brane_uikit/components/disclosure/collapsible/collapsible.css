@@ -1,0 +1,10 @@
+/* UIKit-owned. */
+@layer br.controls {
+  .br-collapsible { margin-top: auto; }
+  .br-collapsible [data-expanded] > .br-icon { transform: rotate(180deg); }
+  .br-button.br-collapsible__trigger { gap: .35rem; padding-inline-end: .875rem; color: var(--br-text-muted); font-size: .7rem; }
+  .br-collapsible__trigger .br-icon { width: 14px; height: 14px; transform: rotate(-90deg); }
+  .br-collapsible__trigger[data-expanded] .br-icon { transform: none; }
+  .br-collapsible__content { overflow: hidden; }
+  .br-collapsible__content p { padding-top: .5rem; }
+}

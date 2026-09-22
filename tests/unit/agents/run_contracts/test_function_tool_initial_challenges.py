@@ -134,6 +134,29 @@ def turn_run_binding_payload(profile=FUNCTION_TOOLS_PROFILE):
 
 
 class FunctionToolInitialChallengeTests(unittest.TestCase):
+    def test_model_round_snapshot_is_signed_rendered_and_not_a_request_override(self):
+        original = prepared()
+        value = to_json_compatible(original.plan.payload)
+        value["agent_run_policy"] = {"revision": 7, "policy": {"maximum_model_rounds": 42}}
+        captured = build_sequential_run_prepare_result(
+            original.challenge_packet, SequentialRunDisplayedPlan(value)
+        )
+        self.assertNotEqual(captured.plan_commitment, original.plan_commitment)
+        self.assertEqual(
+            parse_sequential_run_prepare_result(captured.to_transport_payload()), captured
+        )
+        rendering, _ = render_sequential_run_initial_challenge(captured)
+        self.assertIn(b"plan.agent_run_policy.policy.maximum_model_rounds", rendering)
+        self.assertIn(b"42", rendering)
+        substituted = to_json_compatible(captured.to_transport_payload())
+        substituted["plan"]["agent_run_policy"]["policy"]["maximum_model_rounds"] = 43
+        with self.assertRaises(ValueError):
+            parse_sequential_run_prepare_result(substituted)
+        request = to_json_compatible(original.challenge_packet.prepare_request.payload)
+        request["agent_run_policy"] = value["agent_run_policy"]
+        with self.assertRaises(ValueError):
+            SequentialRunPrepareRequest(request)
+
     def test_finite_typed_read_variant_binds_complete_requests_and_preserves_old_variant(self):
         descriptor, request, plan = payloads()
         typed = typed_binding_payload()

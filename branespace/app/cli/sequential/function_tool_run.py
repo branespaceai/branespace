@@ -55,6 +55,7 @@ from branespace.app.services.governance.connections.catalog.discovery import Rem
 from branespace.bootstrap.adapters.secrets.registry import default_secret_vault_registry
 from branespace.bootstrap.home.paths import resolve_home
 from branespace.kernel.domain.agents.sessions.session_turns import AgentSessionTurnAttachment
+from branespace.kernel.domain.governance.computer_delegation_policy import MAX_EXACT_INTEGER
 from branespace.kernel.domain.substrate.json_values import FrozenJsonArray
 from branespace.kernel.domain.tools.agent.values.json_values import parse_bounded_json
 
@@ -137,10 +138,10 @@ def run(args):
         construction = sequential_agent_run_response_construction_selection_from_args(args)
         predicates = _sequential_computer_predicates_from_args(args)
         allowance = parse_positive_cli_int(
-            "computer allowance", args.computer_allowance, max_value=16
+            "computer allowance", args.computer_allowance, max_value=MAX_EXACT_INTEGER
         )
         lifetime = parse_positive_cli_int(
-            "delegation lifetime", args.delegation_lifetime_seconds, max_value=3600
+            "delegation lifetime", args.delegation_lifetime_seconds, max_value=MAX_EXACT_INTEGER
         )
         home, roots = resolve_home(args.home), plugin_source_roots_from_args(args)
         with ExitStack() as resources:

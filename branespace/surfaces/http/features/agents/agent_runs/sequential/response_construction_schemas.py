@@ -21,6 +21,7 @@ from branespace.kernel.domain.agents.construction.sequential_response_constructi
     parse_sequential_run_response_construction_prepare_request,
     parse_sequential_run_response_construction_prepare_result,
 )
+from branespace.kernel.domain.governance.computer_delegation_policy import MAX_EXACT_INTEGER
 from branespace.surfaces.http.features.agents.agent_runs.sequential.schema_primitives import (
     MAX_CHALLENGE_PACKET_BYTES,
     MAX_INITIAL_DECISION_BYTES,
@@ -159,8 +160,8 @@ class SequentialRunResponseConstructionPrepareRequestSchema(StrictSchema):
     resource_reference: CanonicalUuid
     computer_cwd: str = Field(min_length=1)
     computer_predicates: list[ComputerPredicateSchema] = Field(min_length=1, max_length=16)
-    computer_allowance: Annotated[int, Field(strict=True, ge=1, le=16)]
-    delegation_lifetime_seconds: Annotated[int, Field(strict=True, ge=1, le=3_600)]
+    computer_allowance: Annotated[int, Field(strict=True, ge=1, le=MAX_EXACT_INTEGER)]
+    delegation_lifetime_seconds: Annotated[int, Field(strict=True, ge=1, le=MAX_EXACT_INTEGER)]
     request: AgentRunRequestSchema
     response_construction_selection: SequentialRunResponseConstructionSelectionSchema
 
@@ -247,8 +248,8 @@ class SequentialRunResponseConstructionDisplayedPlanSchema(StrictSchema):
     principal_class: Literal["current_user"]
     computer_cwd: str = Field(min_length=1)
     computer_predicates: list[ComputerPredicateSchema] = Field(min_length=1, max_length=16)
-    computer_allowance: Annotated[int, Field(strict=True, ge=1, le=16)]
-    delegation_lifetime_seconds: Annotated[int, Field(strict=True, ge=1, le=3_600)]
+    computer_allowance: Annotated[int, Field(strict=True, ge=1, le=MAX_EXACT_INTEGER)]
+    delegation_lifetime_seconds: Annotated[int, Field(strict=True, ge=1, le=MAX_EXACT_INTEGER)]
     concurrency: ExactOne
     agent_binding_digest: CanonicalSha256
     computer_binding_digest: CanonicalSha256

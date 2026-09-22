@@ -13,6 +13,7 @@ from branespace.kernel.domain.agents.runs.agent_run_contracts import AgentRunReq
 from branespace.kernel.domain.computer.resources.computer_resources import (
     validate_computer_execution_response_payload,
 )
+from branespace.kernel.domain.governance.computer_delegation_policy import MAX_EXACT_INTEGER
 from branespace.kernel.domain.substrate.json_values import to_json_compatible
 from branespace.kernel.domain.tools.capabilities.image_generation_v2 import (
     IMAGE_GENERATE_MAX_CONTENT_BYTES,
@@ -133,7 +134,10 @@ def _freeze_computer_plan(value: Any) -> MappingProxyType:
         raise ValueError("sequential worker computer predicates are invalid.")
     for predicate in predicates:
         _require_mapping(predicate)
-    if type(frozen["allowance_total"]) is not int or not 1 <= frozen["allowance_total"] <= 16:
+    if (
+        type(frozen["allowance_total"]) is not int
+        or not 1 <= frozen["allowance_total"] <= MAX_EXACT_INTEGER
+    ):
         raise ValueError("sequential worker computer allowance is invalid.")
     for field in ("approved_cwd", "delegation_expires_at", "computer_output_flow_id"):
         _require_nonempty_text(frozen[field])

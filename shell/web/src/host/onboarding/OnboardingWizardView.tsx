@@ -1,6 +1,6 @@
-import { For, Show, type Accessor, type JSX } from "solid-js";
+import { Button, Collapsible, DialogWindow, Icon } from "@brane-uikit";
+import { For, Show, type Accessor } from "solid-js";
 
-import type { ModelOption } from "../../contracts/agents/agentic";
 import type {
   OnboardingProviderStatus,
   OnboardingSnapshot,
@@ -8,9 +8,14 @@ import type {
 import type { PluginRegistryOperations } from "../../contracts/plugins/pluginRegistry";
 import { SetupStatus } from "./OnboardingStatus";
 import { RegistryManager } from "../system/plugins/RegistryManager";
-import { UiLoadingIndicator, UiTooltip } from "../ui/UiPrimitives";
+import type { RegistryContinueAction } from "../system/plugins/registryManagerController";
+import { InfoIcon } from "../system/plugins/RegistryPresentation";
+import { UiAlert, UiAsyncButton, UiKeyValueTable, UiLoadingIndicator, UiTooltip } from "../ui/UiPrimitives";
+import { ProviderSetupTable } from "./ProviderSetupTable";
+import type { ProviderRole, ProviderSelection } from "./providerSelection";
+import { MissingPluginSources } from "./OnboardingNotices";
 
-export type DiscoveryRole = "inference" | "embedding";
+export type DiscoveryRole = ProviderRole;
 export type OnboardingStepIndex = 0 | 1 | 2 | 3;
 
 export interface OnboardingActivity {
@@ -20,25 +25,8 @@ export interface OnboardingActivity {
     | "inspecting_onboarding"
     | "preparing_provider";
   readonly label: string;
-}
-
-export interface EmbeddingSelectionOption extends ModelOption {
-  readonly vectorSpaceDigest: string | null;
-  readonly dimensions: number | null;
-}
-
-interface ProviderStepViewModel {
-  readonly providerKey: Accessor<string>;
-  readonly provider: Accessor<OnboardingProviderStatus | undefined>;
-  readonly apiKey: Accessor<string>;
-  readonly organizationId: Accessor<string>;
-  readonly baseUrl: Accessor<string>;
-  readonly modelId: Accessor<string>;
-  readonly chooseProvider: (providerKey: string) => void;
-  readonly setApiKey: (value: string) => void;
-  readonly setOrganizationId: (value: string) => void;
-  readonly setBaseUrl: (value: string) => void;
-  readonly setModelId: (value: string) => void;
+  readonly role?: ProviderRole;
+  readonly providerKey?: string;
 }
 
 export interface OnboardingWizardViewModel {
@@ -47,23 +35,23 @@ export interface OnboardingWizardViewModel {
   readonly registryOperations: PluginRegistryOperations | undefined;
   readonly expanded: Accessor<boolean>;
   readonly activeStep: Accessor<OnboardingStepIndex>;
-  readonly furthestStep: Accessor<OnboardingStepIndex>;
   readonly busy: Accessor<boolean>;
   readonly registryStepReady: Accessor<boolean>;
-  readonly missingSource: Accessor<readonly { readonly pluginId: string }[]>;
+  readonly missingSource: Accessor<readonly { readonly pluginId: string; readonly label: string }[]>;
+  readonly registryAction: Accessor<RegistryContinueAction | undefined>;
+  readonly setRegistryAction: (action: RegistryContinueAction | undefined) => void;
+  readonly refreshSources: () => Promise<void>;
   readonly error: Accessor<string | undefined>;
   readonly progress: Accessor<string | undefined>;
   readonly activity: Accessor<OnboardingActivity | undefined>;
-  readonly inference: ProviderStepViewModel & {
-    readonly modelOptions: Accessor<readonly ModelOption[]>;
-  };
-  readonly embedding: ProviderStepViewModel & {
-    readonly modelOptions: Accessor<readonly EmbeddingSelectionOption[]>;
-  };
+  readonly inference: ProviderSelection;
+  readonly embedding: ProviderSelection;
   readonly setRegistryReady: (ready: boolean) => void;
   readonly setLocalSourcesOnly: (enabled: boolean) => void;
   readonly close: () => void;
-  readonly goToStep: (step: OnboardingStepIndex) => void;
+  readonly closeRequested: Accessor<boolean>;
+  readonly cancelClose: () => void;
+  readonly confirmClose: () => void;
   readonly goBack: () => void;
   readonly goNext: () => void;
   readonly stepIssue: (step: OnboardingStepIndex) => string | undefined;
@@ -71,93 +59,63 @@ export interface OnboardingWizardViewModel {
     role: DiscoveryRole,
     provider: OnboardingProviderStatus,
   ) => boolean;
-  readonly discoveryButtonLabel: (
-    role: DiscoveryRole,
-    provider: OnboardingProviderStatus,
-  ) => string;
-  readonly configureAndDiscover: (role: DiscoveryRole) => Promise<void>;
+  readonly configureAndDiscover: (role: DiscoveryRole, providerKey: string) => Promise<void>;
   readonly finish: () => Promise<void>;
 }
 
 interface OnboardingWizardViewProps {
   readonly model: OnboardingWizardViewModel;
-  readonly dialogRef: (element: HTMLDialogElement) => void;
 }
 
-const ONBOARDING_STEPS = [
-  {
-    label: "Plugin source",
-    shortLabel: "Registry",
-    description: "Choose where Branespace discovers trusted plugin metadata.",
-  },
-  {
-    label: "Inference",
-    shortLabel: "Inference",
-    description: "Connect the model provider used for Agent responses.",
-  },
-  {
-    label: "Embeddings",
-    shortLabel: "Embeddings",
-    description: "Choose an independent provider for semantic indexing.",
-  },
-  {
-    label: "Review & finish",
-    shortLabel: "Review",
-    description: "Review the exact defaults before Core applies the plan.",
-  },
-] as const;
+const ONBOARDING_STEPS = ["Registry", "Inference", "Embeddings", "Review"] as const;
 
 export function OnboardingWizardView(props: OnboardingWizardViewProps) {
   const model = props.model;
   return (
-    <dialog
-      class="onboarding"
-      classList={{
-        "onboarding--configured": model.snapshot()?.state === "configured",
-      }}
-      aria-labelledby="onboarding-title"
-      aria-describedby="onboarding-description"
-      aria-modal="true"
-      hidden={!model.expanded()}
-      ref={props.dialogRef}
-      onCancel={(event) => {
-        event.preventDefault();
-        model.close();
-      }}
-      onClose={() => {
-        if (model.expanded()) model.close();
-      }}
-      onClick={(event) => {
-        if (event.target === event.currentTarget) model.close();
-      }}
-    >
-      <Show when={model.expanded()}>
-      <div class="onboarding__shell">
-        <header class="onboarding__header">
-          <div>
-            <p class="system-eyebrow">Branespace setup</p>
-            <h2 id="onboarding-title">Onboarding Wizard</h2>
-            <p id="onboarding-description">
-              Connect your plugin source and choose independent model defaults.
-            </p>
-          </div>
-          <button
-            class="onboarding__close"
-            type="button"
-            disabled={model.busy()}
-            onClick={model.close}
+    <DialogWindow class="onboarding" open={model.expanded()} size="wide" fill
+      title="branespace.ai setup - onboarding Wizard" titleId="onboarding-title"
+      closeLabel="Close" closeDisabled={model.busy()} dismissOnOutside={false} onClose={model.close}
+      initialFocus={() => document.getElementById("onboarding-title") ?? undefined}
+      titleAccessory={<UiTooltip material="glass" label="Set up Branespace in four steps: choose where to discover plugins, connect a provider and model for Agent responses, choose a separate provider and model for semantic search, then review and save your defaults. Next checks your chosen registry and lets you confirm its identity before it is saved. Registry catalogs currently provide metadata; required plugins must be available locally. You can change model defaults later in Settings.">
+        {id => <Button variant="quiet" class="br-icon-button" aria-label="About onboarding" aria-describedby={id}><InfoIcon /></Button>}
+      </UiTooltip>}
+      footer={
+        <div class="onboarding__footer-stack">
+          <Show when={model.error()}>
+            {(text) => (
+              <UiAlert severity="error" title="Setup could not continue" class="onboarding__notice">
+                {text()}
+              </UiAlert>
+            )}
+          </Show>
+          <Show when={model.progress()}>
+            {(text) => (
+              <UiAlert severity="info" role="status" class="onboarding__notice">
+                {text()}
+              </UiAlert>
+            )}
+          </Show>
+          <Show
+            when={
+              !model.error() && !model.progress() &&
+              model.snapshot()?.state === "configured" &&
+              model.snapshot()?.readinessState !== "ready"
+            }
           >
-            Close
-          </button>
-        </header>
-
+            <UiAlert severity="warning" class="onboarding__notice" title="Setup needs attention">
+              {onboardingReadinessMessage(model.snapshot()!)}
+            </UiAlert>
+          </Show>
+          <WizardFooter model={model} />
+        </div>
+      }>
+      <Show when={model.expanded()}>
         <div class="onboarding__layout">
-          <WizardProgress model={model} />
           <div
             class="onboarding__viewport"
             aria-busy={model.activity() !== undefined}
           >
-            <Show when={model.activity()}>
+            <Show when={model.activity()?.providerKey === undefined && model.activity()?.kind !== "applying_onboarding" && model.activity()}>
               {(activity) => (
                 <UiLoadingIndicator
                   class="onboarding__activity"
@@ -167,19 +125,9 @@ export function OnboardingWizardView(props: OnboardingWizardViewProps) {
               )}
             </Show>
             <Show when={!model.operationsAvailable()}>
-              <p class="system-callout system-callout--error" role="alert">
+              <UiAlert severity="error" class="onboarding__notice">
                 Trusted command authority is required to run onboarding.
-              </p>
-            </Show>
-            <Show
-              when={
-                model.snapshot()?.state === "configured" &&
-                model.snapshot()?.readinessState !== "ready"
-              }
-            >
-              <p class="system-callout system-callout--warning" role="alert">
-                {onboardingReadinessMessage(model.snapshot()!)}
-              </p>
+              </UiAlert>
             </Show>
             <RegistryStep model={model} />
             <Show when={model.registryStepReady() && model.snapshot()}>
@@ -191,33 +139,28 @@ export function OnboardingWizardView(props: OnboardingWizardViewProps) {
                 </>
               )}
             </Show>
-            <Show when={model.missingSource().length > 0}>
-              <p class="system-callout system-callout--warning">
-                Missing plugin source:{" "}
-                {model.missingSource().map((plugin) => plugin.pluginId).join(", ")}.
-              </p>
-            </Show>
-            <Show when={model.error()}>
-              {(text) => (
-                <p class="system-callout system-callout--error" role="alert">
-                  {text()}
-                </p>
-              )}
-            </Show>
-            <Show when={model.progress()}>
-              {(text) => (
-                <p class="system-callout" aria-live="polite">
-                  {text()}
-                </p>
-              )}
-            </Show>
+            <MissingPluginSources model={model} />
           </div>
         </div>
-        <WizardFooter model={model} />
-      </div>
+      <Show when={model.closeRequested()}>
+        <OnboardingCloseConfirmation model={model} />
       </Show>
-    </dialog>
+      </Show>
+    </DialogWindow>
   );
+}
+
+function OnboardingCloseConfirmation(props: { model: OnboardingWizardViewModel }) {
+  let continueButton: HTMLButtonElement | undefined;
+  return <DialogWindow class="onboarding__close-confirmation" role="alertdialog" size="small"
+    title="Close setup?" description="You can reopen setup from System → Settings. Unsaved API keys will be cleared. Changes already saved will remain."
+    closeLabel="Cancel closing setup" onClose={props.model.cancelClose} dismissOnOutside={false}
+    initialFocus={() => continueButton} closeDisabled={props.model.busy()}>
+    <div class="br-dialog__actions">
+      <Button ref={continueButton} variant="secondary" onClick={props.model.cancelClose}>Continue setup</Button>
+      <Button variant="primary" disabled={props.model.busy()} onClick={props.model.confirmClose}>Close setup</Button>
+    </div>
+  </DialogWindow>;
 }
 
 function onboardingReadinessMessage(snapshot: OnboardingSnapshot): string {
@@ -234,63 +177,12 @@ function onboardingReadinessMessage(snapshot: OnboardingSnapshot): string {
   return "Setup is saved, but one or more required plugin runtimes need repair before Branespace is ready.";
 }
 
-function WizardProgress(props: { model: OnboardingWizardViewModel }) {
-  const model = props.model;
-  return (
-    <nav class="onboarding__progress" aria-label="Onboarding progress">
-      <p class="onboarding__progress-label">Setup progress</p>
-      <ol>
-        <For each={ONBOARDING_STEPS}>
-          {(step, index) => {
-            const stepIndex = () => index() as OnboardingStepIndex;
-            const complete = () => model.stepIssue(stepIndex()) === undefined;
-            return (
-              <li>
-                <button
-                  class="onboarding__step"
-                  classList={{
-                    "is-current": model.activeStep() === stepIndex(),
-                    "is-complete": complete(),
-                  }}
-                  type="button"
-                  aria-current={
-                    model.activeStep() === stepIndex() ? "step" : undefined
-                  }
-                  disabled={
-                    model.busy() || stepIndex() > model.furthestStep()
-                  }
-                  onClick={() => model.goToStep(stepIndex())}
-                >
-                  <span class="onboarding__step-index" aria-hidden="true">
-                    {complete() ? "✓" : index() + 1}
-                  </span>
-                  <span class="onboarding__step-copy">
-                    <strong>{step.label}</strong>
-                    <small>{step.description}</small>
-                  </span>
-                </button>
-              </li>
-            );
-          }}
-        </For>
-      </ol>
-      <div class="onboarding__trust-note">
-        <span aria-hidden="true">⌂</span>
-        <p>
-          Core validates every change. Credentials remain secret references and
-          are never stored in this browser view.
-        </p>
-      </div>
-    </nav>
-  );
-}
-
 function RegistryStep(props: { model: OnboardingWizardViewModel }) {
   const model = props.model;
   return (
     <section
       class="onboarding__panel"
-      role="tabpanel"
+      role="region"
       aria-labelledby="onboarding-step-registry"
       hidden={model.activeStep() !== 0}
     >
@@ -306,13 +198,8 @@ function RegistryStep(props: { model: OnboardingWizardViewModel }) {
           context="onboarding"
           onEnabledStateChange={model.setRegistryReady}
           onLocalOnlyChange={model.setLocalSourcesOnly}
+          onContinueActionChange={model.setRegistryAction}
         />
-      </Show>
-      <Show when={!model.registryStepReady()}>
-        <p class="system-callout system-callout--warning">
-          Add or enable at least one checked registry, or choose the local-source
-          path before continuing.
-        </p>
       </Show>
     </section>
   );
@@ -327,7 +214,7 @@ function InferenceStep(props: {
   return (
     <section
       class="onboarding__panel"
-      role="tabpanel"
+      role="region"
       aria-labelledby="onboarding-step-inference"
       hidden={model.activeStep() !== 1}
     >
@@ -335,107 +222,12 @@ function InferenceStep(props: {
         id="onboarding-step-inference"
         step="Step 2 of 4"
         title="Choose inference"
-        description="Select the provider and exact model Branespace should use for Agent responses."
-        note="Initial default only — add or switch providers later in Branespace Settings, and choose a different profile or model for any run."
+        description="Select the providers and exact models Branespace should use for Agent responses, and choose an initial default. You can add or switch providers later in Branespace Settings, and choose a different profile or model for any run."
       />
-      <ProviderChoices
-        legend="Inference provider"
-        name="provider"
-        providers={props.snapshot.providers}
-        selectedKey={selection.providerKey()}
-        role="inference"
-        busy={model.busy()}
-        onChoose={selection.chooseProvider}
-      />
-      <Show when={selection.provider()}>
-        {(provider) => (
-          <div class="onboarding__configuration">
-            <ConfigurationHeading
-              provider={provider()}
-              localLabel="Local runtime"
-              cloudLabel="Cloud connection"
-            />
-            <div class="onboarding__fields">
-              <Show when={provider().requiredSecretNames.includes("api_key")}>
-                <label>
-                  <span>Inference API key</span>
-                  <small>
-                    {provider().defaultConnectionAvailable
-                      ? "Existing default can be reused"
-                      : "Required for this provider"}
-                  </small>
-                  <input
-                    type="password"
-                    autocomplete="off"
-                    value={selection.apiKey()}
-                    onInput={(event) =>
-                      selection.setApiKey(event.currentTarget.value)
-                    }
-                  />
-                </label>
-              </Show>
-              <Show when={provider().providerKey === "openai"}>
-                <label>
-                  <span>Organization ID</span>
-                  <small>Optional</small>
-                  <input
-                    value={selection.organizationId()}
-                    onInput={(event) =>
-                      selection.setOrganizationId(event.currentTarget.value)
-                    }
-                  />
-                </label>
-              </Show>
-              <Show when={provider().providerKey === "ollama"}>
-                <label>
-                  <span>Ollama base URL</span>
-                  <small>Local endpoint</small>
-                  <input
-                    placeholder={provider().suggestedBaseUrl ?? undefined}
-                    value={selection.baseUrl()}
-                    onInput={(event) =>
-                      selection.setBaseUrl(event.currentTarget.value)
-                    }
-                  />
-                </label>
-                <p class="onboarding__field-note">
-                  Suggested local endpoint. Saving verifies it and loads
-                  available models.{" "}
-                  {props.snapshot.ollamaCliAvailable ? (
-                    "Ollama is installed. Keep its service running and install at least one inference model."
-                  ) : (
-                    <>
-                      <a
-                        href={props.snapshot.ollamaDownloadUrl}
-                        target="_blank"
-                        rel="noreferrer"
-                      >
-                        Download Ollama
-                      </a>
-                      , start it, and install an inference model.
-                    </>
-                  )}
-                </p>
-              </Show>
-              <ModelField
-                label="Inference model ID"
-                help="Exact provider model"
-                value={selection.modelId()}
-                options={selection.modelOptions()}
-                optionLabel={inferenceOptionLabel}
-                onChange={selection.setModelId}
-                action={
-                  <DiscoveryButton
-                    model={model}
-                    role="inference"
-                    provider={provider()}
-                  />
-                }
-              />
-            </div>
-          </div>
-        )}
-      </Show>
+      <ProviderSetupTable selection={selection} snapshot={props.snapshot} busy={model.busy()}
+        discoveringProviderKey={model.activity()?.role === "inference" ? model.activity()?.providerKey : undefined}
+        discoveryDisabled={(provider) => model.discoveryButtonDisabled("inference", provider)}
+        discover={(key) => void model.configureAndDiscover("inference", key)} />
     </section>
   );
 }
@@ -449,7 +241,7 @@ function EmbeddingStep(props: {
   return (
     <section
       class="onboarding__panel"
-      role="tabpanel"
+      role="region"
       aria-labelledby="onboarding-step-embedding"
       hidden={model.activeStep() !== 2}
     >
@@ -457,135 +249,12 @@ function EmbeddingStep(props: {
         id="onboarding-step-embedding"
         step="Step 3 of 4"
         title="Choose embeddings"
-        description="Use the same provider or keep semantic indexing local with an independent embedding model."
+        description="Select the providers and exact models for semantic search, and choose an initial default. Reuse your inference connections or keep embeddings local. You can add or switch embedding profiles later in Branespace Settings."
       />
-      <ProviderChoices
-        legend="Embedding provider"
-        name="embedding-provider"
-        providers={props.snapshot.providers}
-        selectedKey={selection.providerKey()}
-        role="embedding"
-        busy={model.busy()}
-        onChoose={selection.chooseProvider}
-      />
-      <Show when={selection.provider()}>
-        {(provider) => (
-          <div class="onboarding__configuration">
-            <ConfigurationHeading
-              provider={provider()}
-              localLabel="Local embeddings"
-              cloudLabel="Cloud embeddings"
-            />
-            <div class="onboarding__fields">
-              <Show
-                when={
-                  provider().requiredSecretNames.includes("api_key") &&
-                  provider().providerKey !== model.inference.providerKey()
-                }
-              >
-                <label>
-                  <span>Embedding API key</span>
-                  <small>
-                    {provider().defaultConnectionAvailable
-                      ? "Existing default can be reused"
-                      : "Required for this provider"}
-                  </small>
-                  <input
-                    type="password"
-                    autocomplete="off"
-                    value={selection.apiKey()}
-                    onInput={(event) =>
-                      selection.setApiKey(event.currentTarget.value)
-                    }
-                  />
-                </label>
-              </Show>
-              <Show
-                when={
-                  provider().providerKey === "openai" &&
-                  provider().providerKey !== model.inference.providerKey()
-                }
-              >
-                <label>
-                  <span>Organization ID</span>
-                  <small>Optional</small>
-                  <input
-                    value={selection.organizationId()}
-                    onInput={(event) =>
-                      selection.setOrganizationId(event.currentTarget.value)
-                    }
-                  />
-                </label>
-              </Show>
-              <Show
-                when={
-                  provider().providerKey === "ollama" &&
-                  provider().providerKey !== model.inference.providerKey()
-                }
-              >
-                <label>
-                  <span>Embedding Ollama base URL</span>
-                  <small>Local endpoint</small>
-                  <input
-                    placeholder={provider().suggestedBaseUrl ?? undefined}
-                    value={selection.baseUrl()}
-                    onInput={(event) =>
-                      selection.setBaseUrl(event.currentTarget.value)
-                    }
-                  />
-                </label>
-              </Show>
-              <Show when={provider().providerKey === "ollama"}>
-                <p class="onboarding__field-note">
-                  {props.snapshot.ollamaCliAvailable ? (
-                    "Only installed Ollama models that advertise embedding capability are eligible."
-                  ) : (
-                    <>
-                      <a
-                        href={props.snapshot.ollamaDownloadUrl}
-                        target="_blank"
-                        rel="noreferrer"
-                      >
-                        Download Ollama
-                      </a>
-                      , start it, and install an embedding model.
-                    </>
-                  )}
-                </p>
-              </Show>
-              <ModelField
-                label="Embedding model ID"
-                help="Exact vector model"
-                value={selection.modelId()}
-                options={selection.modelOptions()}
-                optionLabel={embeddingOptionLabel}
-                onChange={selection.setModelId}
-                action={
-                  <DiscoveryButton
-                    model={model}
-                    role="embedding"
-                    provider={provider()}
-                  />
-                }
-              />
-            </div>
-            <Show
-              when={
-                selection
-                  .modelOptions()
-                  .find((option) => option.modelId === selection.modelId())
-                  ?.vectorSpaceDigest
-              }
-            >
-              {(digest) => (
-                <p class="onboarding__vector-space">
-                  Vector space <code>{digest()}</code>
-                </p>
-              )}
-            </Show>
-          </div>
-        )}
-      </Show>
+      <ProviderSetupTable selection={selection} snapshot={props.snapshot} busy={model.busy()}
+        discoveringProviderKey={model.activity()?.role === "embedding" ? model.activity()?.providerKey : undefined}
+        discoveryDisabled={(provider) => model.discoveryButtonDisabled("embedding", provider)}
+        discover={(key) => void model.configureAndDiscover("embedding", key)} />
     </section>
   );
 }
@@ -598,7 +267,7 @@ function ReviewStep(props: {
   return (
     <section
       class="onboarding__panel"
-      role="tabpanel"
+      role="region"
       aria-labelledby="onboarding-step-review"
       hidden={model.activeStep() !== 3}
     >
@@ -608,30 +277,48 @@ function ReviewStep(props: {
         title="Review your setup"
         description="Core will validate, install, configure, and compile these exact defaults."
       />
-      <div class="onboarding__review-grid">
-        <ReviewCard
-          eyebrow="Inference"
-          title={model.inference.provider()?.label ?? "Not selected"}
-          model={model.inference.modelId() || "No model selected"}
-          local={model.inference.provider()?.kind === "local"}
-        />
-        <ReviewCard
-          eyebrow="Embeddings"
-          title={model.embedding.provider()?.label ?? "Not selected"}
-          model={model.embedding.modelId() || "No model selected"}
-          local={model.embedding.provider()?.kind === "local"}
-        />
-      </div>
+      <UiKeyValueTable class="onboarding__review-table" label="Default models">
+          <Show when={model.inference.provider(model.inference.defaultKey())}>{(provider) => (
+            <ReviewRow
+              label="Default inference model"
+              provider={provider().label}
+              model={model.inference.draft(provider().providerKey).modelId || "No model selected"}
+              local={provider().kind === "local"}
+            />
+          )}</Show>
+          <Show when={model.embedding.provider(model.embedding.defaultKey())}>{(provider) => (
+            <ReviewRow
+              label="Default embedding model"
+              provider={provider().label}
+              model={model.embedding.draft(provider().providerKey).modelId || "No model selected"}
+              local={provider().kind === "local"}
+            />
+          )}</Show>
+      </UiKeyValueTable>
+      <Collapsible class="onboarding__review-providers">
+        <Collapsible.Trigger class="br-button br-collapsible__trigger" data-variant="quiet" data-size="small">
+          <Icon name="chevron" />All selected providers
+        </Collapsible.Trigger>
+        <Collapsible.Content class="br-collapsible__content">
+          <UiKeyValueTable compact class="onboarding__review-table onboarding__review-table--compact" label="All selected providers">
+              <For each={model.inference.providers()}>{(provider) => (
+                <ReviewRow label="Inference" provider={provider.label}
+                  model={model.inference.draft(provider.providerKey).modelId || "No model selected"}
+                  local={provider.kind === "local"} />
+              )}</For>
+              <For each={model.embedding.providers()}>{(provider) => (
+                <ReviewRow label="Embeddings" provider={provider.label}
+                  model={model.embedding.draft(provider.providerKey).modelId || "No model selected"}
+                  local={provider.kind === "local"} />
+              )}</For>
+          </UiKeyValueTable>
+        </Collapsible.Content>
+      </Collapsible>
       <section
         class="onboarding__foundation-summary"
         aria-labelledby="onboarding-foundations-title"
       >
-        <div>
-          <span>Core components</span>
-          <strong id="onboarding-foundations-title">
-            Foundation readiness
-          </strong>
-        </div>
+        <h4 id="onboarding-foundations-title">Core components</h4>
         <div class="onboarding__checklist">
           <For each={props.snapshot.foundations}>
             {(plugin) => (
@@ -661,49 +348,46 @@ function ReviewStep(props: {
 function WizardFooter(props: { model: OnboardingWizardViewModel }) {
   const model = props.model;
   return (
-    <footer class="onboarding__footer">
+    <div class="onboarding__footer">
       <span>
         Step {model.activeStep() + 1} of {ONBOARDING_STEPS.length}
-        <small>{ONBOARDING_STEPS[model.activeStep()].shortLabel}</small>
+        <small>{ONBOARDING_STEPS[model.activeStep()]}</small>
       </span>
       <div>
-        <button
+        <Button variant="secondary"
           class="shell-button"
           type="button"
           disabled={model.busy() || model.activeStep() === 0}
           onClick={model.goBack}
         >
           Back
-        </button>
+        </Button>
         <Show
           when={model.activeStep() === 3}
           fallback={
-            <button
+            <Button variant="primary"
               class="shell-button shell-button--primary"
               type="button"
               disabled={model.busy()}
               onClick={model.goNext}
             >
-              Next:{" "}
-              {
-                ONBOARDING_STEPS[
-                  (model.activeStep() + 1) as OnboardingStepIndex
-                ].shortLabel
-              }
-            </button>
+              {model.activeStep() === 0
+                ? model.registryAction()?.label ?? "Next: Inference"
+                : `Next: ${ONBOARDING_STEPS[(model.activeStep() + 1) as OnboardingStepIndex]}`}
+            </Button>
           }
         >
-          <button
-            class="shell-button shell-button--primary"
+          <UiAsyncButton variant="primary"
+            class="system-action shell-button shell-button--primary"
             type="button"
             disabled={model.busy() || model.stepIssue(3) !== undefined}
-            onClick={() => void model.finish()}
+            onClick={model.finish}
           >
-            {model.busy() ? "Applying…" : "Finish setup"}
-          </button>
+            Finish setup
+          </UiAsyncButton>
         </Show>
       </div>
-    </footer>
+    </div>
   );
 }
 
@@ -712,263 +396,36 @@ function StepHeading(props: {
   step: string;
   title: string;
   description: string;
-  note?: string;
 }) {
   return (
     <header class="onboarding__panel-heading">
       <p>{props.step}</p>
       <h3 id={props.id}>{props.title}</h3>
       <span>{props.description}</span>
-      <Show when={props.note}>
-        {(note) => (
-          <span class="onboarding__choice-note" role="note">
-            <span aria-hidden="true">↔</span>
-            {note()}
-          </span>
-        )}
-      </Show>
+
     </header>
   );
 }
 
-function ProviderChoices(props: {
-  legend: string;
-  name: string;
-  providers: readonly OnboardingProviderStatus[];
-  selectedKey: string;
-  role: DiscoveryRole;
-  busy: boolean;
-  onChoose(providerKey: string): void;
-}) {
-  return (
-    <fieldset class="onboarding__providers" disabled={props.busy}>
-      <legend>{props.legend}</legend>
-      <For each={props.providers}>
-        {(provider) => {
-          const supported = () =>
-            provider.supportState === "supported" &&
-            (props.role === "inference" || provider.embeddingProviderId !== null);
-          const summary = () => {
-            if (!supported()) {
-              return props.role === "embedding"
-                ? "No shipped embedding runtime"
-                : "Runtime not shipped";
-            }
-            if (provider.kind === "local") {
-              return props.role === "embedding"
-                ? "Local embeddings"
-                : "Local runtime";
-            }
-            return props.role === "embedding" ? "Cloud embeddings" : "Cloud API";
-          };
-          return (
-            <label
-              class="onboarding__provider"
-              classList={{
-                "is-disabled": !supported(),
-                "is-selected": props.selectedKey === provider.providerKey,
-              }}
-            >
-              <input
-                type="radio"
-                name={props.name}
-                value={provider.providerKey}
-                checked={props.selectedKey === provider.providerKey}
-                disabled={!supported()}
-                onChange={() => props.onChoose(provider.providerKey)}
-              />
-              <span class="onboarding__provider-mark" aria-hidden="true">
-                {provider.label.slice(0, 2).toUpperCase()}
-              </span>
-              <span class="onboarding__provider-copy">
-                <strong>{provider.label}</strong>
-                <small>{summary()}</small>
-              </span>
-              <span class="onboarding__provider-check" aria-hidden="true">
-                ✓
-              </span>
-            </label>
-          );
-        }}
-      </For>
-    </fieldset>
-  );
-}
-
-function ConfigurationHeading(props: {
-  provider: OnboardingProviderStatus;
-  localLabel: string;
-  cloudLabel: string;
-}) {
-  return (
-    <div class="onboarding__configuration-title">
-      <div>
-        <span>
-          {props.provider.kind === "local" ? props.localLabel : props.cloudLabel}
-        </span>
-        <strong>{props.provider.label}</strong>
-      </div>
-      <ConnectionState provider={props.provider} />
-    </div>
-  );
-}
-
-function ConnectionState(props: { provider: OnboardingProviderStatus }) {
-  return (
-    <span
-      class="onboarding__connection-state"
-      classList={{ "is-ready": props.provider.defaultConnectionAvailable }}
-    >
-      <span aria-hidden="true" />
-      {props.provider.defaultConnectionAvailable ? "Connected" : "Setup needed"}
-    </span>
-  );
-}
-
-function ModelField<T extends ModelOption>(props: {
+function ReviewRow(props: {
   label: string;
-  help: string;
-  value: string;
-  options: readonly T[];
-  optionLabel: (option: T) => string;
-  onChange: (value: string) => void;
-  action?: JSX.Element;
-}) {
-  return (
-    <div class="onboarding__model-field">
-      <label>
-        <span>{props.label}</span>
-        <small>{props.help}</small>
-        <Show
-          when={props.options.length > 0}
-          fallback={
-            <input
-              value={props.value}
-              onInput={(event) => props.onChange(event.currentTarget.value)}
-            />
-          }
-        >
-          <select
-            value={props.value}
-            onChange={(event) => props.onChange(event.currentTarget.value)}
-          >
-            <For each={props.options}>
-              {(option) => (
-                <option
-                  value={option.modelId}
-                  disabled={!isSelectableModel(option)}
-                >
-                  {props.optionLabel(option)}
-                </option>
-              )}
-            </For>
-          </select>
-        </Show>
-      </label>
-      <Show when={props.action}>
-        {(action) => <span class="onboarding__model-action">{action()}</span>}
-      </Show>
-    </div>
-  );
-}
-
-function DiscoveryButton(props: {
-  model: OnboardingWizardViewModel;
-  role: DiscoveryRole;
-  provider: OnboardingProviderStatus;
-}) {
-  const label = () =>
-    props.model.discoveryButtonLabel(props.role, props.provider);
-  const disabled = () =>
-    props.model.discoveryButtonDisabled(props.role, props.provider);
-  return (
-    <UiTooltip label={label()}>
-      {(descriptionId) => (
-        <button
-          class="onboarding__discovery"
-          type="button"
-          aria-label={label()}
-          aria-describedby={descriptionId}
-          aria-disabled={disabled()}
-          onClick={() => {
-            if (!disabled()) {
-              void props.model.configureAndDiscover(props.role);
-            }
-          }}
-        >
-          <svg viewBox="0 0 20 20" aria-hidden="true">
-            <path d="M15.6 6.8A6 6 0 1 0 16 12" />
-            <path d="M15.7 2.9v4.4h-4.4" />
-          </svg>
-        </button>
-      )}
-    </UiTooltip>
-  );
-}
-
-function ReviewCard(props: {
-  eyebrow: string;
-  title: string;
+  provider: string;
   model: string;
   local: boolean | undefined;
 }) {
   return (
-    <article class="onboarding__review-card">
-      <div class="onboarding__review-icon" aria-hidden="true">
-        {props.eyebrow === "Inference" ? "AI" : "⌁"}
-      </div>
-      <div>
-        <span>{props.eyebrow}</span>
-        <h4>{props.title}</h4>
-        <code>{props.model}</code>
-      </div>
-      <span
-        class="onboarding__review-path"
-        classList={{ "is-local": props.local === true }}
-      >
-        {props.local === undefined
-          ? "Incomplete"
-          : props.local
-            ? "Local path"
-            : "Cloud egress"}
-      </span>
-    </article>
+    <tr>
+      <th scope="row">{props.label}</th>
+      <td>
+        <div class="onboarding__review-value">
+          <span>
+            <span class="onboarding__review-provider">{props.provider}</span>{" "}<code>({props.model})</code>
+          </span>
+          <span class="onboarding__review-path" classList={{ "is-local": props.local === true }}>
+            {props.local === undefined ? "Incomplete" : props.local ? "Local path" : "Cloud egress"}
+          </span>
+        </div>
+      </td>
+    </tr>
   );
-}
-
-export function isSelectableModel(option: ModelOption): boolean {
-  return (
-    option.availability === "available" ||
-    option.availability === "recommended" ||
-    option.availability === "adapter_supported" ||
-    option.availability === "adapter_supported_unconfirmed"
-  );
-}
-
-function inferenceOptionLabel(option: ModelOption): string {
-  if (option.availability === "recommended") {
-    return `${option.modelId} · recommended`;
-  }
-  if (option.availability === "adapter_supported") {
-    return `${option.modelId} · supported by adapter`;
-  }
-  if (option.availability === "account_available") {
-    return `${option.modelId} · compatibility unconfirmed`;
-  }
-  if (option.availability === "adapter_supported_unconfirmed") {
-    return `${option.modelId} · supported by adapter · account availability unconfirmed`;
-  }
-  if (option.availability === "saved_unavailable") {
-    return `${option.modelId} · saved model unavailable`;
-  }
-  return option.availability === "available"
-    ? option.modelId
-    : `${option.modelId} · unavailable`;
-}
-
-function embeddingOptionLabel(option: EmbeddingSelectionOption): string {
-  if (option.dimensions === null) {
-    return `${option.modelId} · saved model unavailable`;
-  }
-  return `${option.modelId} · ${option.dimensions}d`;
 }

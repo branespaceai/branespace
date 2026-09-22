@@ -1,0 +1,14 @@
+/* UIKit-owned. */
+@layer br.layout {
+  .br-card { min-width: 0; background: var(--br-panel-sheen), var(--br-surface); border: 1px solid var(--br-border); border-radius: var(--br-radius-panel); box-shadow: var(--br-shadow-panel); container: card / inline-size; }
+  .br-card__header { display: flex; align-items: center; gap: .5rem; padding: var(--br-card-padding) var(--br-card-padding) 0; }
+  .br-card__title { display: flex; align-items: center; gap: .55rem; min-width: 0; }
+  .br-card__title > .br-icon { color: var(--br-text-muted); width: .95rem; height: .95rem; }
+  .br-card h2 { font-size: .875rem; letter-spacing: -.02em; }
+  .br-card__note { font-size: .625rem; color: var(--br-text-muted); margin-inline-start: auto; white-space: nowrap; }
+  .br-card__body { display: flex; flex-direction: column; gap: var(--br-row-gap); padding: 1.125rem var(--br-card-padding) var(--br-card-padding); }
+  @container card (max-width: 310px) {
+    .br-card__header { flex-wrap: wrap; }
+    .br-card__note { display: none; }
+  }
+}

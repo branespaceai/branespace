@@ -1,0 +1,61 @@
+/* UIKit-owned. */
+@layer br.controls {
+    .br-popup {
+        z-index: var(--br-popup-z);
+        border: 1px solid var(--br-border-strong);
+        background: var(--br-popup);
+        box-shadow: var(--br-shadow-float);
+        border-radius: var(--br-radius-control);
+        color: var(--br-text);
+    }
+
+    .br-popup {
+        animation: br-pop-out var(--br-duration-fast) var(--br-ease);
+        max-width: calc(100vw - 2rem);
+    }
+
+    .br-popup[data-expanded] {
+        animation: br-pop-in var(--br-duration-normal) var(--br-ease);
+    }
+
+    .br-select-popup {
+        min-width: var(--kb-popper-anchor-width, 12rem);
+        transform-origin: var(--kb-select-content-transform-origin, top);
+    }
+
+    .br-listbox {
+        padding: .35rem;
+        margin: 0;
+        list-style: none;
+        max-height: min(18rem, var(--kb-popper-content-available-height, 60vh));
+        overflow: auto;
+        outline: none;
+    }
+
+    @supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+        .br-uikit[data-glass="true"] :is(.br-popup, .br-tooltip, .br-dialog, .br-toast) {
+            background: var(--br-glass);
+            -webkit-backdrop-filter: blur(var(--br-glass-blur));
+            backdrop-filter: blur(var(--br-glass-blur));
+        }
+    }
+    @keyframes br-pop-in {
+        from {
+            opacity: 0;
+            transform: translateY(4px) scale(.985);
+        }
+        to {
+            opacity: 1;
+            transform: none;
+        }
+    }
+    @keyframes br-pop-out {
+        from {
+            opacity: 1;
+        }
+        to {
+            opacity: 0;
+            transform: translateY(3px);
+        }
+    }
+}

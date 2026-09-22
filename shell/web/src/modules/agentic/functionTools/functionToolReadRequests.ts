@@ -36,6 +36,7 @@ export class FunctionToolReadRequestControls {
     for (const child of [...this.root.querySelectorAll("label")]) child.remove();
     this.#fields = tools.map(tool => {
       const argumentsInput = document.createElement("textarea");
+      argumentsInput.className = "br-input";
       argumentsInput.rows = 3;
       argumentsInput.maxLength = 131_072;
       argumentsInput.placeholder = '[{"document_id":"…"}]';
@@ -43,6 +44,7 @@ export class FunctionToolReadRequestControls {
       requestLabel.textContent = `${tool.publicName}: exact read arguments (JSON array)`;
       requestLabel.append(argumentsInput);
       const count = document.createElement("input");
+      count.className = "br-input";
       count.type = "number";
       count.min = "1";
       count.max = "32";

@@ -1,3 +1,4 @@
+import { chooseConnectionOption, openConnectionDisclosure } from "./connectionTestControls";
 import { createSignal } from "solid-js";
 import { render } from "solid-js/web";
 import { afterEach, describe, expect, test, vi } from "vitest";
@@ -41,7 +42,7 @@ function view(step: OAuthSetupView["step"], phase: OAuthReview["phase"] = "metad
 
 function button(element: HTMLElement, text: string): HTMLButtonElement {
   const found = Array.from(element.querySelectorAll("button")).find((item) => item.textContent === text &&
-    item.closest("details:not([open])") === null);
+    item.closest(".br-accordion__content:not([data-expanded])") === null);
   if (found === undefined) throw new Error("Missing action: " + text);
   return found;
 }
@@ -157,11 +158,11 @@ describe("OAuth sign-in status", () => {
     const exact = { ...review, display_text: "Review this connection.\n\n" + JSON.stringify(document, null, 2) + "\n\nType CONNECT in the terminal." };
     const element = host();
     dispose.push(render(() => <OAuthApprovalContent review={exact} />, element));
-    expect(element.querySelector("dl")?.textContent).toContain("https://issuer.example/authorize");
-    expect(element.querySelector("dl")?.textContent).toContain("Choose permissions on the service’s sign-in page.");
-    expect(element.querySelector("dl")?.textContent).toContain("Automatic refreshOff");
-    expect(element.querySelector("details")?.open).toBe(false);
-    expect(element.querySelector("details pre")?.textContent).toBe(exact.display_text);
+    expect(element.querySelector("table")?.textContent).toContain("https://issuer.example/authorize");
+    expect(element.querySelector("table")?.textContent).toContain("Choose permissions on the service’s sign-in page.");
+    expect(element.querySelector("table")?.textContent).toContain("Automatic refreshOff");
+    expect(element.querySelector(".br-accordion__trigger")?.getAttribute("aria-expanded")).toBe("false");
+    expect(element.querySelector(".br-accordion__content pre")?.textContent).toBe(exact.display_text);
     expect(element.textContent).toContain("replaces the previous sign-in");
   });
   test("presents registration reviews and requires account sign-in after registering", async () => {
@@ -200,7 +201,7 @@ describe("OAuth sign-in status", () => {
     await vi.waitFor(() => expect(button(element, "Connect").disabled).toBe(false));
     button(element, "Connect").click();
     await vi.waitFor(() => expect(element.textContent).toContain("Sign-in cannot start yet"));
-    expect(element.querySelector('select[aria-label="OAuth client registration"]')).toBeNull();
+    expect(element.querySelector('button[aria-label="OAuth client registration"]')).toBeNull();
     expect(prepare).toHaveBeenCalledTimes(1); expect(select).not.toHaveBeenCalled();
     expect(element.textContent).toContain("Not signed in");
     expect(button(element, "Check registration again").disabled).toBe(false);
@@ -233,9 +234,8 @@ describe("OAuth sign-in status", () => {
     await vi.waitFor(() => expect(button(element, "Use this client").disabled).toBe(true));
     expect(prepare.mock.calls[0][0].expectedSourceRevision).toBeNull();
     expect(select).not.toHaveBeenCalled();
-    const picker = element.querySelector('select[aria-label="OAuth client registration"]') as HTMLSelectElement;
-    expect(picker.value).toBe("");
-    picker.value = id; picker.dispatchEvent(new Event("change", { bubbles: true }));
+    expect(element.querySelector('[aria-label="OAuth client registration"]')?.textContent).toContain("Choose a client");
+    await chooseConnectionOption(element, "OAuth client registration", id);
     button(element, "Use this client").click();
     await vi.waitFor(() => expect(button(element, "Review connection").disabled).toBe(false));
     expect(select).toHaveBeenCalledTimes(1);
@@ -293,7 +293,7 @@ describe("OAuth sign-in status", () => {
     dispose.push(render(() => <OAuthConnectionSetup connectionId={CONNECTION}
       operations={{ inspectOAuthAuthorization: vi.fn().mockResolvedValue(current), disconnectOAuth: disconnect }}
       refreshRevision={0} nowEpochMs={Date.now()} />, element));
-    element.querySelector("details")!.open = true;
+    openConnectionDisclosure(element, "Sign-in options");
     await vi.waitFor(() => expect(button(element, "Disconnect").disabled).toBe(false));
     expect(disconnect).not.toHaveBeenCalled();
     button(element, "Disconnect").click();
@@ -380,7 +380,7 @@ describe("OAuth sign-in status", () => {
     await vi.advanceTimersByTimeAsync(10000);
     expect(inspect).toHaveBeenCalledTimes(1);
     expect(element.textContent).toContain("Sign-in needs recovery");
-    element.querySelector("details")!.open = true;
+    openConnectionDisclosure(element, "Sign-in options");
     button(element, "Refresh sign-in status").click();
     await Promise.resolve();
     expect(inspect).toHaveBeenCalledTimes(2);

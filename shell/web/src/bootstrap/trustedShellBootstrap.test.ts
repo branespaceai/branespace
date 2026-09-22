@@ -260,9 +260,79 @@ describe("trusted Web Shell bootstrap", () => {
     await Promise.resolve();
     await vi.advanceTimersByTimeAsync(10_000);
 
-    await expect(bootstrap).resolves.toEqual({ state: "failed" });
+    await expect(bootstrap).resolves.toEqual({ state: "temporarily_unavailable" });
     expect(fetchImpl).toHaveBeenCalledOnce();
     expect(renewalSignal?.aborted).toBe(true);
+    expect(browserBinding.current()).toBe(active);
+  });
+
+  test.each([
+    ["challenge_unknown", 404, "The browser-binding challenge is unknown."],
+    ["challenge_consumed", 409, "The browser-binding challenge was already consumed."],
+    ["expired", 410, "The browser-binding challenge expired."],
+    ["quota_exceeded", 429, "The browser-binding quota was exceeded."],
+  ] as const)("allows a later renewal after %s while preserving the key and runtime hold", async (code, status, message) => {
+    const browserBinding = memoryBrowserBindingStore();
+    const active = await activeBrowserBinding();
+    browserBinding.set(active);
+    await browserBinding.store.armManagedRuntimeHold(active, SUPERVISOR_LIFETIME_A, RUNTIME_GENERATION_A, managedRuntimeSubject());
+    const hold = browserBinding.managedRuntimeHold();
+    const fetchImpl = vi.fn<typeof fetch>(async (input, init) => {
+      if (String(input).endsWith("/renewal-challenges")) {
+        const request = JSON.parse(String(init?.body));
+        return jsonResponse(browserChallengeResponse("renewal", active.bindingId, request.renewal_request_id), 201);
+      }
+      expect(String(input)).toMatch(/\/renewals$/);
+      return jsonResponse({
+        schema: "shell.browser_binding.error.v2", version: 2,
+        code, message, retryable: false,
+      }, status);
+    });
+    const result = await bootstrapShellSession({ state: "absent" }, {
+      fetchImpl, shellOrigin: SHELL_ORIGIN, browserBindingStore: browserBinding.store,
+    });
+    expect(result).toEqual({ state: "temporarily_unavailable" });
+    expect(browserBinding.current()).toBe(active);
+    expect(browserBinding.current()?.privateKey).toBe(active.privateKey);
+    expect(browserBinding.managedRuntimeHold()).toBe(hold);
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+  });
+
+  test("recovers from a temporarily stopped Core using only the retained binding", async () => {
+    const browserBinding = memoryBrowserBindingStore();
+    const active = await activeBrowserBinding();
+    browserBinding.set(active);
+    const renewal = renewalOnlyFetch(active.bindingId, RUNTIME_GENERATION_A, SUPERVISOR_LIFETIME_A);
+    const fetchImpl = vi.fn<typeof fetch>().mockRejectedValueOnce(new TypeError("Connection refused")).mockImplementation(renewal);
+    const options = { fetchImpl, shellOrigin: SHELL_ORIGIN, browserBindingStore: browserBinding.store };
+    expect(await bootstrapShellSession({ state: "absent" }, options)).toEqual({ state: "temporarily_unavailable" });
+    expect(browserBinding.current()).toBe(active);
+    const recovered = await bootstrapShellSession({ state: "absent" }, options);
+    expect(recovered.state).toBe("redeemed");
+    expect(browserBinding.current()).toBe(active);
+    expect(fetchImpl.mock.calls.every(([path]) => /\/(renewal-challenges|renewals)$/.test(String(path)))).toBe(true);
+    const pageIds = fetchImpl.mock.calls.filter(([path]) => String(path).endsWith("/renewal-challenges"))
+      .map(([, init]) => JSON.parse(String(init?.body)).page_instance_id);
+    expect(new Set(pageIds).size).toBe(1);
+    if (recovered.state === "redeemed") recovered.session.invalidate();
+  });
+
+  test.each([
+    ["proof_invalid", 401, "The browser-binding proof is invalid."],
+    ["origin_mismatch", 403, "The trusted Shell origin is required."],
+    ["coordinator_unavailable", 503, "Browser-binding authority is unavailable."],
+  ] as const)("does not automatically retry %s or discard the retained key", async (code, status, message) => {
+    const browserBinding = memoryBrowserBindingStore();
+    const active = await activeBrowserBinding();
+    browserBinding.set(active);
+    const fetchImpl = vi.fn<typeof fetch>(async () => jsonResponse({
+      schema: "shell.browser_binding.error.v2", version: 2, code, message, retryable: false,
+    }, status));
+    expect(await bootstrapShellSession({ state: "absent" }, {
+      fetchImpl, shellOrigin: SHELL_ORIGIN, browserBindingStore: browserBinding.store,
+    })).toEqual({ state: "failed" });
+    expect(browserBinding.current()).toBe(active);
+    expect(fetchImpl).toHaveBeenCalledOnce();
   });
 
   test("reattaches a bare development reload with a one-use v1 proof", async () => {

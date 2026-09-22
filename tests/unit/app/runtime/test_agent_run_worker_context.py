@@ -12,6 +12,7 @@ from uuid import uuid4
 from branespace.app.runtime.agent_worker.context import (
     _build_agent_run_sequential_worker_context,
 )
+from branespace.kernel.domain.governance.computer_delegation_policy import MAX_EXACT_INTEGER
 
 _DIGEST = "sha256:" + "a" * 64
 _POSIX_CONTRACT = "computer.execute.trusted_host.posix_argv.v1"
@@ -142,6 +143,7 @@ def _build(
     exchange: Any = None,
     native_tools: tuple[bool, bool] = (False, False),
     execution_profile: str | None = None,
+    computer_plan: dict[str, Any] | None = None,
 ):
     selected_exchange = _Exchange() if exchange is None else exchange
     request, context = _build_agent_run_sequential_worker_context(
@@ -157,7 +159,7 @@ def _build(
         binding_digest=_DIGEST,
         memory_mode=memory_mode,
         plugin_settings=_settings(),
-        computer_plan=_computer_plan(),
+        computer_plan=_computer_plan() if computer_plan is None else computer_plan,
         exchange=selected_exchange,
         image_generation_available=native_tools[0],
         web_search_available=native_tools[1],
@@ -183,6 +185,36 @@ class AgentRunSequentialWorkerContextTests(unittest.TestCase):
             request["goal"] = ()
         with self.assertRaises(AttributeError):
             context.memory_mode = "disabled"
+
+    def test_computer_allowance_accepts_positive_exact_integers_above_sixteen(self) -> None:
+        for allowance in (1, 16, 17, MAX_EXACT_INTEGER):
+            with self.subTest(allowance=allowance):
+                plan = {**_computer_plan(), "allowance_total": allowance}
+                _, context, exchange = _build(computer_plan=plan)
+
+                self.assertEqual(context.computer_plan["allowance_total"], allowance)
+                self.assertIs(type(context.computer_plan["allowance_total"]), int)
+                self.assertEqual(exchange.calls, [])
+
+    def test_computer_allowance_rejects_nonpositive_noninteger_and_inexact_values(self) -> None:
+        for allowance in (True, False, 0, -1, 1.5, 17.0, MAX_EXACT_INTEGER + 1, "17", None):
+            with self.subTest(allowance=allowance):
+                plan = {**_computer_plan(), "allowance_total": allowance}
+                with self.assertRaisesRegex(ValueError, "computer allowance is invalid"):
+                    _build(computer_plan=plan)
+
+    def test_larger_computer_allowance_does_not_expand_the_predicate_limit(self) -> None:
+        plan = {
+            **_computer_plan(),
+            "allowance_total": MAX_EXACT_INTEGER,
+            "approved_predicates": [{"predicate": ordinal} for ordinal in range(16)],
+        }
+        _, context, _ = _build(computer_plan=plan)
+        self.assertEqual(len(context.computer_plan["approved_predicates"]), 16)
+
+        plan["approved_predicates"].append({"predicate": 16})
+        with self.assertRaisesRegex(ValueError, "computer predicates are invalid"):
+            _build(computer_plan=plan)
 
     def test_request_freeze_accepts_bounded_conversation_metadata(self) -> None:
         request = _request()

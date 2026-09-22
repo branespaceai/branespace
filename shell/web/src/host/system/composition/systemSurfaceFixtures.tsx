@@ -1,3 +1,4 @@
+import { profileButton } from "../profiles/configuration/profileTestControls";
 
 import { render } from "solid-js/web";
 
@@ -61,7 +62,7 @@ function renderSystem(
     host.remove();
   };
   activeDisposers.push(dispose);
-  return { host, dispose };
+  return { host: document.body, dispose };
 }
 
 function authorityOperations(
@@ -461,30 +462,23 @@ function clickButton(root: ParentNode, label: string): void {
   buttonByLabel(root, label).click();
 }
 
-function profileCategorySelect(root: ParentNode): HTMLSelectElement {
-  const select = root.querySelector<HTMLSelectElement>(
-    'select[aria-label="Profile category"]',
-  );
-  if (select === null) throw new Error("Missing profile category selector");
-  return select;
+function profileCategoryTabs(root: ParentNode): HTMLElement {
+  const tabs = root.querySelector<HTMLElement>('[role="tablist"][aria-label="Profile category"]');
+  if (!tabs) throw new Error("Missing profile category tabs");
+  return tabs;
 }
 
 function selectProfileCategory(root: ParentNode, value: string): void {
-  const select = profileCategorySelect(root);
-  select.value = value;
-  select.dispatchEvent(new Event("change", { bubbles: true }));
+  const labels: Record<string, string> = { run: "Run profiles", embedding: "Embedding profiles", memory: "Memory collections", contracts: "Capability contracts" };
+  const tab = [...profileCategoryTabs(root).querySelectorAll<HTMLButtonElement>('[role="tab"]')].find(item => item.textContent === labels[value]);
+  if (!tab) throw new Error(`Missing profile category: ${value}`);
+  tab.click();
 }
 
 function buttonByLabel(root: ParentNode, label: string): HTMLButtonElement {
-  const button = Array.from(root.querySelectorAll("button")).find(
-    (candidate) =>
-      candidate.textContent?.trim() === label ||
-      candidate.getAttribute("aria-label") === label,
-  );
-  if (button === undefined) {
-    throw new Error(`Missing button: ${label}`);
-  }
-  return button;
+  const button = Array.from(root.querySelectorAll("button")).find(candidate =>
+    candidate.textContent?.trim() === label || candidate.getAttribute("aria-label") === label);
+  return button ?? profileButton(root, label);
 }
 
 function describedTooltip(
@@ -615,11 +609,11 @@ async function waitForElement<T extends Element>(
 async function waitForRunProviderSelection(root: ParentNode): Promise<void> {
   await waitFor(
     () =>
-      root.querySelector<HTMLSelectElement>('select[aria-label="Agent provider"]')
-        ?.value === "ai.branespace.core.agentic_engine.agent_run" &&
-      root.querySelector<HTMLSelectElement>(
-        'select[aria-label="Inference provider"]',
-      )?.value === "ai.branespace.provider.openai.default",
+      root.querySelector<HTMLElement>('[aria-label="Agent provider"]')
+        ?.dataset.value === "ai.branespace.core.agentic_engine.agent_run" &&
+      root.querySelector<HTMLElement>(
+        '[aria-label="Inference provider"]',
+      )?.dataset.value === "ai.branespace.provider.openai.default",
   );
 }
 
@@ -642,7 +636,7 @@ function deferred<T>() {
 }
 
 function finishProfileWizard(host: HTMLElement) {
-  buttonByLabel(host, "Review").click();
+  buttonByLabel(host, "Review").dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
   return buttonByLabel(host, "Finish");
 }
 
@@ -654,6 +648,11 @@ export function setupSystemSurfaceFixtures(): void {
       return 1;
     });
     vi.stubGlobal("cancelAnimationFrame", vi.fn());
+    vi.stubGlobal("ResizeObserver", class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    });
     fetchMock = vi.fn<typeof fetch>(async (input) =>
       jsonResponse(readProjection(String(input))),
     );
@@ -690,7 +689,7 @@ export {
   nativeToolSequentialCompositionPreset,
   onboardingOperations,
   PLUGIN_ID,
-  profileCategorySelect,
+  profileCategoryTabs,
   readProjection,
   renderSystem,
   selectProfileCategory,

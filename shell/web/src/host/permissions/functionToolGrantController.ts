@@ -8,28 +8,28 @@ import {
   type FunctionToolGrantReview,
 } from "../../contracts/functionTools/functionToolGrants";
 import type {
-  AgenticRunDefaultsSnapshot,
-  AgenticRunDefaultsSource,
-} from "../../contracts/agents/agenticRunDefaults";
+  RunRequestControlsSnapshot,
+  RunRequestControlsSource,
+} from "../../contracts/agents/runRequestControls";
 import type { FunctionToolProfile } from "../../contracts/functionTools/functionTools";
 import { functionToolGrantReviewMatchesProfile } from "../../presenter/functionToolGrantReview";
 
 const UNKNOWN =
   "The permission change could not be confirmed. Review current permissions before taking another action; the command has not been retried.";
 const CHANGED =
-  "The permissions or saved Run settings changed. Review the current permissions below, then choose Allow again.";
+  "The permissions or saved Run controls changed. Review the current permissions below, then choose Allow again.";
 
 export function createFunctionToolGrantController(props: {
   readonly profile: FunctionToolProfile;
   readonly operations: FunctionToolGrantOperations | undefined;
   readonly onBusyChange?: (busy: boolean) => void;
-  readonly runDefaults?: AgenticRunDefaultsSource;
+  readonly runControls?: RunRequestControlsSource;
 }) {
-  const [defaults, setDefaults] = createSignal(props.runDefaults?.getSnapshot());
+  const [controls, setControls] = createSignal(props.runControls?.getSnapshot());
   const [review, setReview] = createSignal<FunctionToolGrantReview>();
   const [expired, setExpired] = createSignal(false);
   const [reading, setReading] = createSignal(false);
-  const [checkingDefaults, setCheckingDefaults] = createSignal(false);
+  const [checkingControls, setCheckingDefaults] = createSignal(false);
   const [checkingTools, setCheckingTools] = createSignal(false);
   const [toolsChanged, setToolsChanged] = createSignal(false);
   const [mutating, setMutating] = createSignal(false);
@@ -42,19 +42,19 @@ export function createFunctionToolGrantController(props: {
   let settingsRequest: AbortController | undefined;
   let expiryTimer: number | undefined;
   let expiresAt = 0;
-  let reviewedDefaults: string | undefined;
+  let reviewedControls: string | undefined;
   let uncertain = false;
   let postingRequest: AbortController | undefined;
 
-  const allowance = () => defaults()?.defaults.computerAllowance;
-  const lifetime = () => defaults()?.defaults.delegationLifetimeSeconds;
-  const validPolicy = () => validDefaults(defaults());
+  const allowance = () => controls()?.controls.computerAllowance;
+  const lifetime = () => controls()?.controls.delegationLifetimeSeconds;
+  const validPolicy = () => validControls(controls());
 
   function clearReview() {
     window.clearTimeout(expiryTimer);
     expiryTimer = undefined;
     expiresAt = 0;
-    reviewedDefaults = undefined;
+    reviewedControls = undefined;
     setReview(undefined);
     setExpired(false);
   }
@@ -77,16 +77,16 @@ export function createFunctionToolGrantController(props: {
     setNotice(uncertain ? { severity: "warning", text: UNKNOWN } : undefined);
   }
   createEffect(on(
-    () => [props.operations, props.profile, props.runDefaults],
+    () => [props.operations, props.profile, props.runControls],
     () => {
       invalidate();
-      const source = props.runDefaults;
-      setDefaults(source?.getSnapshot());
+      const source = props.runControls;
+      setControls(source?.getSnapshot());
       const subscription = source?.subscribe(() => {
         const next = source.getSnapshot();
-        if (defaultsKey(next) === defaultsKey(defaults())) return;
-        setDefaults(next);
-        // A refresh may publish its own newly read defaults. Its caller must
+        if (controlsKey(next) === controlsKey(controls())) return;
+        setControls(next);
+        // A refresh may publish its own newly read controls. Its caller must
         // compare them with the displayed consent before issuing any command.
         if (request && settingsRequest === request) clearReview();
         else invalidate();
@@ -102,7 +102,7 @@ export function createFunctionToolGrantController(props: {
   });
 
   const writable = () => Boolean(
-    props.operations && props.runDefaults && review() && validPolicy() &&
+    props.operations && props.runControls && review() && validPolicy() &&
     !reading() && !mutating() && !uncertain,
   );
   const revocable = () => writable() && !expired() && Date.now() < expiresAt;
@@ -110,8 +110,8 @@ export function createFunctionToolGrantController(props: {
   function current(expected: number, active: AbortController) {
     return generation === expected && request === active && !active.signal.aborted;
   }
-  async function readDefaults(
-    source: AgenticRunDefaultsSource,
+  async function readControls(
+    source: RunRequestControlsSource,
     expected: number,
     active: AbortController,
   ) {
@@ -120,9 +120,9 @@ export function createFunctionToolGrantController(props: {
     try {
       const result = await source.refresh({ signal: active.signal });
       if (!current(expected, active)) return;
-      if (!validDefaults(result) || defaultsKey(source.getSnapshot()) !== defaultsKey(result))
-        throw new Error("Saved Run settings are unavailable.");
-      setDefaults(result);
+      if (!validControls(result) || controlsKey(source.getSnapshot()) !== controlsKey(result))
+        throw new Error("Saved Run controls are unavailable.");
+      setControls(result);
       return result;
     } finally {
       if (settingsRequest === active) settingsRequest = undefined;
@@ -132,7 +132,7 @@ export function createFunctionToolGrantController(props: {
   async function readReview(
     operations: FunctionToolGrantOperations,
     profile: FunctionToolProfile,
-    capturedDefaults: AgenticRunDefaultsSnapshot,
+    capturedControls: RunRequestControlsSnapshot,
     expected: number,
     active: AbortController,
   ) {
@@ -148,20 +148,20 @@ export function createFunctionToolGrantController(props: {
     const result = await operations.inspectFunctionToolGrants({
       presetId: profile.presetId,
       expectedRevision: profile.revision,
-      computerAllowance: capturedDefaults.defaults.computerAllowance,
-      delegationLifetimeSeconds: capturedDefaults.defaults.delegationLifetimeSeconds,
+      computerAllowance: capturedControls.controls.computerAllowance,
+      delegationLifetimeSeconds: capturedControls.controls.delegationLifetimeSeconds,
       signal: active.signal,
     });
     if (!current(expected, active)) return;
     if (!functionToolGrantReviewMatchesProfile(result, profile,
-      capturedDefaults.defaults.computerAllowance,
-      capturedDefaults.defaults.delegationLifetimeSeconds))
+      capturedControls.controls.computerAllowance,
+      capturedControls.controls.delegationLifetimeSeconds))
       throw new Error("Profile permission selection changed.");
     window.clearTimeout(expiryTimer);
     expiresAt = started + result.expiresInSeconds * 1000;
     setExpired(Date.now() >= expiresAt);
     expiryTimer = window.setTimeout(() => setExpired(true), Math.max(0, expiresAt - Date.now()));
-    reviewedDefaults = defaultsKey(capturedDefaults);
+    reviewedControls = controlsKey(capturedControls);
     setReview(result);
     return result;
   }
@@ -170,13 +170,13 @@ export function createFunctionToolGrantController(props: {
     if (error instanceof FunctionToolProfileToolsChangedError) setToolsChanged(true);
     const message = error instanceof FunctionToolProfileToolsChangedError ||
       error instanceof FunctionToolCatalogReadinessError ? error.message
-      : "Permissions could not be reviewed. Check the saved Run settings, selected providers and connections, then try reviewing again.";
+      : "Permissions could not be reviewed. Check the saved Run controls, selected providers and connections, then try reviewing again.";
     setNotice({ severity: "warning", text: uncertain ? `${UNKNOWN} ${message}` : message });
   }
 
   async function inspect() {
     const operations = props.operations;
-    const source = props.runDefaults;
+    const source = props.runControls;
     if (!operations || !source || reading() || mutating()) return;
     const profile = props.profile;
     const expected = ++generation;
@@ -186,7 +186,7 @@ export function createFunctionToolGrantController(props: {
     setReading(true);
     if (!uncertain) setNotice(undefined);
     try {
-      const saved = await readDefaults(source, expected, active);
+      const saved = await readControls(source, expected, active);
       if (!saved || !current(expected, active)) return;
       const result = await readReview(operations, profile, saved, expected, active);
       if (!result || !current(expected, active)) return;
@@ -207,9 +207,9 @@ export function createFunctionToolGrantController(props: {
 
   async function change(requirement?: FunctionToolGrantRequirement) {
     const operations = props.operations;
-    const source = props.runDefaults;
+    const source = props.runControls;
     const captured = review();
-    const capturedDefaults = reviewedDefaults;
+    const capturedControls = reviewedControls;
     if (!operations || !source || !captured || !writable()) return;
     if (requirement && (!revocable() || !captured.requirements.includes(requirement) ||
       requirement.grantStatus !== "active" || requirement.grantRevision === null)) return;
@@ -224,9 +224,9 @@ export function createFunctionToolGrantController(props: {
       let selected = captured;
       if (!requirement) {
         setReading(true);
-        const saved = await readDefaults(source, expected, active);
+        const saved = await readControls(source, expected, active);
         if (!saved || !current(expected, active)) return;
-        const changedDefaults = capturedDefaults !== defaultsKey(saved);
+        const changedControls = capturedControls !== controlsKey(saved);
         const fresh = await readReview(operations, profile, saved, expected, active);
         if (!fresh || !current(expected, active)) return;
         selected = fresh;
@@ -234,7 +234,7 @@ export function createFunctionToolGrantController(props: {
           setNotice({ severity: "info", text: "These permissions are already allowed." });
           return;
         }
-        if (changedDefaults || consentTarget(captured) !== consentTarget(selected)) {
+        if (changedControls || consentTarget(captured) !== consentTarget(selected)) {
           setNotice({ severity: "warning", text: CHANGED });
           return;
         }
@@ -299,20 +299,20 @@ export function createFunctionToolGrantController(props: {
     }
   }
   return {
-    allowance, lifetime, review, expired, reading, checkingDefaults, checkingTools,
+    allowance, lifetime, review, expired, reading, checkingControls, checkingTools,
     mutating, notice, toolsChanged, validPolicy, writable, revocable, inspect,
     authorize: () => change(), revoke: change,
   };
 }
 
-function validDefaults(value: AgenticRunDefaultsSnapshot | undefined): value is AgenticRunDefaultsSnapshot {
-  const policy = value?.defaults;
-  return Boolean(policy && Number.isInteger(policy.computerAllowance) &&
-    policy.computerAllowance >= 1 && policy.computerAllowance <= 16 &&
-    Number.isInteger(policy.delegationLifetimeSeconds) &&
-    policy.delegationLifetimeSeconds >= 1 && policy.delegationLifetimeSeconds <= 3600);
+function validControls(value: RunRequestControlsSnapshot | undefined): value is RunRequestControlsSnapshot {
+  const policy = value?.controls;
+  return Boolean(policy && Number.isSafeInteger(policy.computerAllowance) &&
+    policy.computerAllowance >= 1 &&
+    Number.isSafeInteger(policy.delegationLifetimeSeconds) &&
+    policy.delegationLifetimeSeconds >= 1);
 }
-function defaultsKey(value: AgenticRunDefaultsSnapshot | undefined) {
+function controlsKey(value: RunRequestControlsSnapshot | undefined) {
   return JSON.stringify(value);
 }
 function consentTarget(value: FunctionToolGrantReview) {

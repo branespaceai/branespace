@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from contextlib import closing
 from dataclasses import dataclass, replace
-from datetime import datetime, timedelta
+from datetime import datetime
 from pathlib import Path
 from threading import get_ident
 from typing import Any
@@ -61,6 +61,9 @@ from branespace.kernel.domain.extensions.plugins import (
     PLUGIN_ACTIVATION_SUCCEEDED_EVENT_TYPE,
     PluginLifecycleRecord,
     PluginLifecycleState,
+)
+from branespace.kernel.domain.governance.computer_delegation_policy import (
+    computer_delegation_deadline,
 )
 from branespace.kernel.domain.governance.scoped_permissions import (
     ScopedPermissionGrant,
@@ -757,7 +760,7 @@ def _seed_at_authoritative_consumption(
     lifetime_seconds: int,
 ) -> SequentialRunDelegationScopeSeed:
     consumed = datetime.strptime(consumed_at, "%Y-%m-%dT%H:%M:%SZ")
-    expires = consumed + timedelta(seconds=lifetime_seconds)
+    expires = computer_delegation_deadline(consumed, lifetime_seconds)
     return replace(
         seed,
         consumed_at=consumed_at,

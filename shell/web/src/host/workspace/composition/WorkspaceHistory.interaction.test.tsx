@@ -54,28 +54,28 @@ describe("Shell contribution workspace", () => {
     });
 
     const { host, requestUtility } = renderWorkspace(agenticHost());
-    await waitFor(() => host.querySelectorAll("[role='tab']").length === 1);
+    await waitFor(() => document.body.querySelectorAll("[role='tab']").length === 1);
     await waitFor(() => bindAgenticView.mock.calls.length === 1);
     const archive = Array.from(
-      openSessionOptions(host).panel.querySelectorAll<HTMLButtonElement>("button"),
+      openSessionOptions(host).panel.querySelectorAll<HTMLElement>('[role="menuitem"]'),
     ).find((button) => button.textContent?.trim() === "Archive");
 
     expect(archive?.getAttribute("aria-label")).toContain("preserve its history");
-    expect(host.textContent).not.toContain("Delete");
-    archive?.click();
+    expect(document.body.textContent).not.toContain("Delete");
+    archive?.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+
+    const archiveConfirmation = await waitForElement<HTMLElement>(document.body, '.workspace-session-action-dialog[role="alertdialog"]');
+    expect(archiveConfirmation.textContent).toContain("conversation history is preserved and can be restored");
+    expect(sessionWorkspace.archiveAgentSession).not.toHaveBeenCalled();
+    queryButton(archiveConfirmation, "Archive conversation")?.click();
 
     await waitFor(() =>
       document.body
         .querySelector(".workspace-toast")
         ?.textContent?.includes("Session archived."),
     );
-    expect(window.confirm).toHaveBeenCalledWith(
-      expect.stringContaining(
-        "conversation history is preserved and can be restored",
-      ),
-    );
-    expect(host.querySelectorAll("[role='tab']")).toHaveLength(0);
-    expect(host.querySelector(".workspace-archived-sessions")).toBeNull();
+    expect(document.body.querySelectorAll("[role='tab']")).toHaveLength(0);
+    expect(document.body.querySelector(".workspace-archived-sessions")).toBeNull();
     expect(sessionWorkspace.archiveAgentSession).toHaveBeenCalledTimes(1);
     expect(sessionWorkspace.archiveAgentSession).toHaveBeenCalledWith({
       sessionId: active.sessionId,
@@ -83,9 +83,9 @@ describe("Shell contribution workspace", () => {
     });
 
     requestUtility("open-archive");
-    const archiveDialog = await waitForElement<HTMLDialogElement>(
+    const archiveDialog = await waitForElement<HTMLDivElement>(
       host,
-      ".workspace-archive-dialog[open]",
+      ".workspace-archive-dialog[data-expanded]",
     );
     await waitFor(
       () =>
@@ -104,15 +104,15 @@ describe("Shell contribution workspace", () => {
     ).toHaveLength(1);
     expect(restore?.type).toBe("button");
     expect(restore?.textContent?.trim()).toBe("Restore and open");
-    expect(host.querySelectorAll(".agentic-workspace")).toHaveLength(0);
-    expect(host.querySelectorAll("[role='tab']")).toHaveLength(0);
+    expect(document.body.querySelectorAll(".agentic-workspace")).toHaveLength(0);
+    expect(document.body.querySelectorAll("[role='tab']")).toHaveLength(0);
     expect(bindAgenticView).toHaveBeenCalledTimes(1);
     expect(new URL(window.location.href).searchParams.has("session")).toBe(false);
     restore?.focus();
     expect(document.activeElement).toBe(restore);
     restore?.click();
 
-    await waitFor(() => host.querySelectorAll("[role='tab']").length === 1);
+    await waitFor(() => document.body.querySelectorAll("[role='tab']").length === 1);
     await waitFor(() =>
       document.body
         .querySelector(".workspace-toast")
@@ -123,19 +123,19 @@ describe("Shell contribution workspace", () => {
       sessionId: active.sessionId,
       signal: expect.any(AbortSignal),
     });
-    expect(host.querySelector("[role='tab']")?.textContent).toContain(
+    expect(document.body.querySelector("[role='tab']")?.textContent).toContain(
       active.title,
     );
-    expect(document.activeElement).toBe(host.querySelector("[role='tab']"));
+    expect(document.activeElement).toBe(document.body.querySelector("[role='tab']"));
     expect(new URL(window.location.href).searchParams.get("session")).toBe(
       active.sessionId,
     );
 
     const closeRestoredView = Array.from(
-      openSessionOptions(host).panel.querySelectorAll<HTMLButtonElement>("button"),
+      openSessionOptions(host).panel.querySelectorAll<HTMLElement>('[role="menuitem"]'),
     ).find((button) => button.textContent?.trim() === "Close");
-    closeRestoredView?.click();
-    await waitFor(() => host.querySelectorAll("[role='tab']").length === 0);
+    closeRestoredView?.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+    await waitFor(() => document.body.querySelectorAll("[role='tab']").length === 0);
     expect(sessionWorkspace.restoreAgentSession).toHaveBeenCalledTimes(1);
     expect(sessionWorkspace.archiveAgentSession).toHaveBeenCalledTimes(1);
     await waitFor(() =>
@@ -168,14 +168,14 @@ describe("Shell contribution workspace", () => {
     const { host, requestUtility } = renderWorkspace(agenticHost(), {
       onArchiveDialogClose,
     });
-    await waitFor(() => host.querySelectorAll("[role='tab']").length === 1);
+    await waitFor(() => document.body.querySelectorAll("[role='tab']").length === 1);
 
-    expect(host.querySelector(".workspace-archived-sessions")).toBeNull();
+    expect(document.body.querySelector(".workspace-archived-sessions")).toBeNull();
     requestUtility("open-archive");
 
-    const dialog = await waitForElement<HTMLDialogElement>(
+    const dialog = await waitForElement<HTMLDivElement>(
       host,
-      ".workspace-archive-dialog[open]",
+      ".workspace-archive-dialog[data-expanded]",
     );
     expect(dialog.getAttribute("aria-modal")).toBe("true");
     expect(dialog.textContent).toContain("Archived conversations");
@@ -211,7 +211,7 @@ describe("Shell contribution workspace", () => {
         "button[aria-label='Close archived conversations']",
       )
       ?.click();
-    await waitFor(() => dialog.open === false);
+    await waitFor(() => dialog.isConnected === false);
     expect(onArchiveDialogClose).toHaveBeenCalledTimes(1);
     expect(sessionWorkspace.restoreAgentSession).not.toHaveBeenCalled();
     expect(sessionWorkspace.archiveAgentSession).not.toHaveBeenCalled();
@@ -243,11 +243,11 @@ describe("Shell contribution workspace", () => {
     );
 
     const { host, requestUtility } = renderWorkspace(agenticHost());
-    await waitFor(() => host.querySelectorAll("[role='tab']").length === 1);
+    await waitFor(() => document.body.querySelectorAll("[role='tab']").length === 1);
     requestUtility("open-archive");
-    const dialog = await waitForElement<HTMLDialogElement>(
+    const dialog = await waitForElement<HTMLDivElement>(
       host,
-      ".workspace-archive-dialog[open]",
+      ".workspace-archive-dialog[data-expanded]",
     );
     const requestDelete = await waitForElement<HTMLButtonElement>(
       dialog,
@@ -262,7 +262,7 @@ describe("Shell contribution workspace", () => {
     requestDelete.click();
 
     const confirmation = await waitForElement<HTMLElement>(
-      dialog,
+      document.body,
       ".workspace-archive-dialog__confirmation[role='alertdialog']",
     );
     expect(confirmation.textContent).toContain(
@@ -275,12 +275,12 @@ describe("Shell contribution workspace", () => {
     expect(sessionWorkspace.deleteAgentSessionPermanently).not.toHaveBeenCalled();
 
     queryButton(confirmation, "Cancel")?.click();
-    expect(dialog.querySelector("[role='alertdialog']")).toBeNull();
+    expect(document.querySelector(".workspace-archive-dialog__confirmation")).toBeNull();
     expect(sessionWorkspace.deleteAgentSessionPermanently).not.toHaveBeenCalled();
 
     requestDelete.click();
     const confirmed = await waitForElement<HTMLElement>(
-      dialog,
+      document.body,
       ".workspace-archive-dialog__confirmation[role='alertdialog']",
     );
     const confirmDelete = queryButton(confirmed, "Delete permanently");
@@ -327,11 +327,11 @@ describe("Shell contribution workspace", () => {
     });
 
     const { host, requestUtility } = renderWorkspace(agenticHost());
-    await waitFor(() => host.querySelectorAll("[role='tab']").length === 1);
+    await waitFor(() => document.body.querySelectorAll("[role='tab']").length === 1);
     requestUtility("open-archive");
-    const archiveDialog = await waitForElement<HTMLDialogElement>(
+    const archiveDialog = await waitForElement<HTMLDivElement>(
       host,
-      ".workspace-archive-dialog[open]",
+      ".workspace-archive-dialog[data-expanded]",
     );
     await waitFor(
       () =>
@@ -385,11 +385,11 @@ describe("Shell contribution workspace", () => {
     );
 
     const { host, requestUtility } = renderWorkspace(agenticHost());
-    await waitFor(() => host.querySelectorAll("[role='tab']").length === 1);
+    await waitFor(() => document.body.querySelectorAll("[role='tab']").length === 1);
     requestUtility("open-archive");
-    const archiveDialog = await waitForElement<HTMLDialogElement>(
+    const archiveDialog = await waitForElement<HTMLDivElement>(
       host,
-      ".workspace-archive-dialog[open]",
+      ".workspace-archive-dialog[data-expanded]",
     );
     await waitFor(
       () =>
@@ -418,11 +418,11 @@ describe("Shell contribution workspace", () => {
       signal: expect.any(AbortSignal),
     });
     expect(sessionWorkspace.archiveAgentSession).not.toHaveBeenCalled();
-    expect(host.querySelectorAll("[role='tab']")).toHaveLength(1);
-    expect(host.querySelector("[role='tab']")?.textContent).toContain(
+    expect(document.body.querySelectorAll("[role='tab']")).toHaveLength(1);
+    expect(document.body.querySelector("[role='tab']")?.textContent).toContain(
       active.summary.title,
     );
-    expect(archiveDialog.open).toBe(true);
+    expect(archiveDialog.isConnected).toBe(true);
     expect(document.activeElement).toBe(
       archiveDialog.querySelector(
         "button[aria-label^='Restore and open archived session Spatial durable session, ID ']",
@@ -450,16 +450,16 @@ describe("Shell contribution workspace", () => {
       `/?session=${encodeURIComponent(archivedSummary.sessionId)}`,
     );
 
-    const { host } = renderWorkspace(agenticHost());
-    await waitFor(() => host.querySelectorAll("[role='tab']").length === 1);
+    const { host: _host } = renderWorkspace(agenticHost());
+    await waitFor(() => document.body.querySelectorAll("[role='tab']").length === 1);
 
     await waitFor(() => bindAgenticView.mock.calls.length === 1);
     expect(bindAgenticView).toHaveBeenCalledTimes(1);
     expect(sessionWorkspace.createAgentSession).not.toHaveBeenCalled();
-    expect(host.querySelector("[role='tab']")?.textContent).toContain(
+    expect(document.body.querySelector("[role='tab']")?.textContent).toContain(
       active.summary.title,
     );
-    expect(host.textContent).not.toContain("Restoring session…");
+    expect(document.body.textContent).not.toContain("Restoring session…");
     expect(new URL(window.location.href).searchParams.get("session")).toBe(
       active.summary.sessionId,
     );
@@ -477,7 +477,7 @@ describe("Shell contribution workspace", () => {
     await waitFor(
       () => vi.mocked(sessionWorkspace.createAgentSession).mock.calls.length === 1,
     );
-    await waitFor(() => host.querySelectorAll("[role='tab']").length === 2);
+    await waitFor(() => document.body.querySelectorAll("[role='tab']").length === 2);
     const activeComposer = await waitForElement<HTMLTextAreaElement>(
       host,
       "[role='tabpanel']:not([hidden]) textarea",

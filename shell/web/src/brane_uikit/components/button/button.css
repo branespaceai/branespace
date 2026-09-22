@@ -1,0 +1,26 @@
+/* UIKit-owned. */
+@layer br.controls {
+  .br-button, .br-icon-button, .br-page {
+    appearance: none; display: inline-flex; align-items: center; justify-content: center; gap: .5rem;
+    flex: none; min-height: var(--br-control-height); padding: .45rem .875rem;
+    border: 1px solid var(--br-border); border-radius: var(--br-radius-control);
+    background: var(--br-control-sheen), var(--br-raised); color: var(--br-text);
+    box-shadow: var(--br-shadow-control); font-size: .78rem; line-height: 1.25; font-weight: 500;
+    transition: background-color var(--br-duration-fast), border-color var(--br-duration-fast), transform var(--br-duration-fast) var(--br-ease), box-shadow var(--br-duration-fast);
+  }
+  .br-button:not(:disabled):hover, .br-icon-button:not(:disabled):hover, .br-page:not(:disabled):hover { border-color: var(--br-border-strong); background-color: var(--br-highlight); }
+  .br-button:not(:disabled):active, .br-icon-button:not(:disabled):active { transform: translateY(1px) scale(.985); }
+  .br-button[data-variant="primary"] { background: var(--br-primary); color: var(--br-on-primary); border-color: transparent; box-shadow: 0 1px 3px rgb(0 0 0 / 12%); }
+  .br-button[data-variant="primary"]:not(:disabled):hover { background: var(--br-primary-hover); border-color: transparent; }
+  .br-button[data-variant="quiet"], .br-icon-button { background: transparent; box-shadow: none; border-color: transparent; color: var(--br-text-secondary); }
+  .br-button[data-variant="quiet"]:hover, .br-icon-button:hover { color: var(--br-text); }
+  .br-button[data-variant="danger"] { color: var(--br-on-danger); background: var(--br-danger); border-color: transparent; }
+  .br-button[data-variant="danger"]:not(:disabled):hover { background: var(--br-danger); filter: brightness(1.07); }
+  .br-button[data-size="small"] { min-height: 1.875rem; font-size: .75rem; padding: .35rem .65rem; }
+  .br-button:disabled, .br-button[data-disabled], .br-icon-button:disabled { opacity: .4; box-shadow: none; }
+  .br-icon-button, .br-button.br-icon-button { --br-icon-button-size: var(--br-control-height); width: var(--br-icon-button-size); height: var(--br-icon-button-size); min-width: var(--br-icon-button-size); min-height: var(--br-icon-button-size); max-width: var(--br-icon-button-size); max-height: var(--br-icon-button-size); padding: 0; border-radius: 50%; aspect-ratio: 1; }
+  .br-button.br-icon-button[data-size="small"] { --br-icon-button-size: 1.875rem; }
+  .br-button--full { width: 100%; justify-content: space-between; }
+  .br-text-button { display: inline-flex; align-items: center; gap: .5rem; padding: .25rem 0; border: 0; background: none; color: var(--br-text-secondary); font-size: .75rem; }
+  .br-text-button:hover { color: var(--br-text); }
+}

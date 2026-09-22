@@ -1,3 +1,4 @@
+import { chooseProfileOption, profileValue } from "../profiles/configuration/profileTestControls";
 import {
   describe,
   expect,
@@ -63,7 +64,7 @@ describe("SystemSurface Core projection boundary", () => {
 
     await waitFor(() => listCompositionPresets.mock.calls.length === 1);
     clickButton(host, "Profiles");
-    await waitFor(() => !buttonByLabel(host, "Create profile").disabled);
+    await waitFor(() => !buttonByLabel(document.body, "Create profile").disabled);
     clickButton(host, "Create profile");
     await waitForRunProviderSelection(host);
     const modelInput = await waitForElement<HTMLInputElement>(
@@ -81,7 +82,7 @@ describe("SystemSurface Core projection boundary", () => {
     );
     expect(
       Array.from(
-        familyPicker.form?.querySelectorAll(
+        familyPicker.closest("form")?.querySelectorAll(
           'input[aria-label="Profile name"], .profile-type-cards',
         ) ?? [],
       ),
@@ -92,13 +93,13 @@ describe("SystemSurface Core projection boundary", () => {
 
     await waitFor(() => setDefaultCompositionPreset.mock.calls.length === 1);
     await waitFor(() => listCompositionPresets.mock.calls.length === 2);
-    await waitFor(() => host.textContent?.includes(refreshMessage));
+    await waitFor(() => document.body.textContent?.includes(refreshMessage));
     const refreshAlerts = Array.from(
-      host.querySelectorAll<HTMLElement>('[role="alert"]'),
+      document.body.querySelectorAll<HTMLElement>('[role="alert"]'),
     ).filter((candidate) => candidate.textContent === refreshMessage);
     expect(refreshAlerts).toHaveLength(1);
     expect(refreshAlerts[0]?.closest('[role="dialog"]')).toBeNull();
-    expect(host.querySelector('[role="dialog"]')).toBeNull();
+    expect(document.body.querySelector('[role="dialog"]')).toBeNull();
     expect(createCompositionPreset).toHaveBeenCalledWith({
       displayName: "Research preset",
       agentProviderId: "ai.branespace.core.agentic_engine.agent_run",
@@ -148,7 +149,7 @@ describe("SystemSurface Core projection boundary", () => {
 
     await waitFor(() => listCompositionPresets.mock.calls.length === 1);
     clickButton(host, "Profiles");
-    await waitFor(() => !buttonByLabel(host, "Create profile").disabled);
+    await waitFor(() => !buttonByLabel(document.body, "Create profile").disabled);
     clickButton(host, "Create profile");
     await waitForRunProviderSelection(host);
     setInputValue(
@@ -173,7 +174,7 @@ describe("SystemSurface Core projection boundary", () => {
     expect(alert.textContent).toBe(validationMessage);
     expect(alert.closest('[role="dialog"]')).toBe(editor);
     expect(
-      Array.from(host.querySelectorAll('[role="alert"]')).filter(
+      Array.from(document.body.querySelectorAll('[role="alert"]')).filter(
         (candidate) => candidate.textContent === validationMessage,
       ),
     ).toEqual([alert]);
@@ -231,7 +232,7 @@ describe("SystemSurface Core projection boundary", () => {
 
       await waitFor(() => listCompositionPresets.mock.calls.length === 1);
       clickButton(host, "Profiles");
-      await waitFor(() => !buttonByLabel(host, "Create profile").disabled);
+      await waitFor(() => !buttonByLabel(document.body, "Create profile").disabled);
       clickButton(host, "Create profile");
       await waitForRunProviderSelection(host);
       const modelInput = await waitForElement<HTMLInputElement>(
@@ -255,8 +256,8 @@ describe("SystemSurface Core projection boundary", () => {
         presets: [created],
       });
       await waitFor(() => onRunProfilesChanged.mock.calls.length === 1);
-      await waitFor(() => host.textContent?.includes(failureMessage));
-      expect(host.textContent).toContain("OpenAI research");
+      await waitFor(() => document.body.textContent?.includes(failureMessage));
+      expect(document.body.textContent).toContain("OpenAI research");
       expect(createCompositionPreset).toHaveBeenCalledTimes(1);
       expect(setDefaultCompositionPreset).toHaveBeenCalledTimes(1);
       expect(onRunProfilesChanged).toHaveBeenCalledTimes(1);
@@ -318,13 +319,13 @@ describe("SystemSurface Core projection boundary", () => {
       `[data-profile-id="${broken.presetId}"]`,
     );
     expect(healthyRow?.textContent).toContain("OpenAI research");
-    expect(healthyRow?.textContent).toContain("Default for Basic Inference");
+    expect(healthyRow?.querySelector(".profile-default-badge")?.textContent).toBe("Default");
     expect(brokenRow?.textContent).toContain("Old broken profile");
     expect(brokenRow?.textContent).toContain("Unavailable");
 
     clickButton(host, "Delete Old broken profile");
-    expect(host.textContent).toContain("Delete Old broken profile?");
-    expect(host.textContent).toContain("Durable history is preserved");
+    expect(document.body.textContent).toContain("Delete Old broken profile?");
+    expect(document.body.textContent).toContain("Durable history is preserved");
     clickButton(host, "Cancel");
     expect(deleteCompositionPreset).not.toHaveBeenCalled();
 
@@ -340,10 +341,10 @@ describe("SystemSurface Core projection boundary", () => {
     await waitFor(() => listCompositionPresets.mock.calls.length === 2);
     await waitFor(
       () =>
-        host.querySelector(`[data-profile-id="${broken.presetId}"]`) === null,
+        document.body.querySelector(`[data-profile-id="${broken.presetId}"]`) === null,
     );
     expect(
-      host.querySelector(`[data-profile-id="${healthy.presetId}"]`),
+      document.body.querySelector(`[data-profile-id="${healthy.presetId}"]`),
     ).not.toBeNull();
   });
 
@@ -413,7 +414,7 @@ describe("SystemSurface Core projection boundary", () => {
       signal: expect.any(AbortSignal),
     });
     await waitFor(() => listCompositionPresets.mock.calls.length === 2);
-    await waitFor(() => host.textContent?.includes("Primary research"));
+    await waitFor(() => document.body.textContent?.includes("Primary research"));
   });
 
   test("creates a durable autonomous profile from Core-compatible capability options", async () => {
@@ -486,23 +487,22 @@ describe("SystemSurface Core projection boundary", () => {
     );
 
     clickButton(host, "Profiles");
-    await waitFor(() => !buttonByLabel(host, "Create profile").disabled);
+    await waitFor(() => !buttonByLabel(document.body, "Create profile").disabled);
     expect(listSequentialCompositionOptions).not.toHaveBeenCalled();
     clickButton(host, "Create profile");
     const sequentialFamily = await waitForElement<HTMLInputElement>(
       host,
-      'input[name="run-profile-family"][value="sequential"]',
+      'input[aria-label="Agent"]',
     );
     sequentialFamily.click();
     expect(listSequentialCompositionOptions).not.toHaveBeenCalled();
-    const agentProvider = await waitForElement<HTMLSelectElement>(
+    const agentProvider = await waitForElement<HTMLButtonElement>(
       host,
-      'select[aria-label="Agent provider"]',
+      'button[aria-label="Agent provider"]',
     );
-    agentProvider.value = SEQUENTIAL_AGENT_PROVIDER_ID;
-    agentProvider.dispatchEvent(new Event("change", { bubbles: true }));
+    chooseProfileOption(agentProvider, SEQUENTIAL_AGENT_PROVIDER_ID);
     await waitFor(() => listSequentialCompositionOptions.mock.calls.length === 1);
-    expect(host.textContent).toContain("This Mac");
+    expect(document.body.textContent).toContain("This Mac");
     const name = await waitForElement<HTMLInputElement>(
       host,
       'input[aria-label="Profile name"]',
@@ -521,17 +521,14 @@ describe("SystemSurface Core projection boundary", () => {
     expect(onRunProfilesChanged.mock.invocationCallOrder[0]!).toBeGreaterThan(
       setDefaultSequentialCompositionPreset.mock.invocationCallOrder[0]!,
     );
-    const indicator = editor.querySelector<HTMLElement>(
-      '.ui-loading-indicator[role="status"]',
-    );
-    expect(indicator?.textContent).toBe(
-      "Saving profile…",
-    );
+    expect(buttonByLabel(editor, "Finish").getAttribute("aria-busy")).toBe("true");
+    expect(buttonByLabel(editor, "Finish").querySelector<HTMLElement>(".ui-async-button__spinner")?.hidden).toBe(false);
+    expect(editor.querySelector(".ui-loading-indicator")).toBeNull();
     expect(editor.querySelector(".profile-editor-form")?.getAttribute(
       "aria-busy",
     )).toBe("true");
     expect(
-      host.querySelector(
+      document.body.querySelector(
         '#system-panel-profiles:not([hidden]) .profiles-agenda > .ui-loading-indicator',
       ),
     ).toBeNull();
@@ -560,8 +557,8 @@ describe("SystemSurface Core projection boundary", () => {
       defaultPresetId: created.presetId,
       presets: [created],
     });
-    await waitFor(() => host.querySelector('[role="dialog"]') === null);
-    expect(host.textContent).toContain("Research workstation");
+    await waitFor(() => document.body.querySelector('[role="dialog"]') === null);
+    expect(document.body.textContent).toContain("Research workstation");
     expect(onRunProfilesChanged).toHaveBeenCalledTimes(1);
   });
 
@@ -665,15 +662,14 @@ describe("SystemSurface Core projection boundary", () => {
     ).toBeNull();
     clickButton(row, `Edit ${preset.displayName}`);
     const editor = await waitForElement<HTMLElement>(host, '[role="dialog"]');
-    const computer = await waitForElement<HTMLSelectElement>(
+    const computer = await waitForElement<HTMLButtonElement>(
       editor,
-      'select[aria-label="Computer resource"]',
+      'button[aria-label="Computer resource"]',
     );
-    expect(computer.value).toBe("");
+    expect(profileValue(computer)).toBe("");
     expect(finishProfileWizard(editor).disabled).toBe(true);
 
-    computer.value = alternateSelectionId;
-    computer.dispatchEvent(new Event("change", { bubbles: true }));
+    chooseProfileOption(computer, alternateSelectionId);
     expect(finishProfileWizard(editor).disabled).toBe(false);
     finishProfileWizard(editor).click();
 

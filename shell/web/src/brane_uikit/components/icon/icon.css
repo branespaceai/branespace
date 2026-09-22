@@ -1,0 +1,5 @@
+/* UIKit-owned. */
+@layer br.base {
+  .br-icon { width: 1.05rem; height: 1.05rem; }
+  .brane-mark { display: block; width: 1.75rem; height: 1.75rem; flex: none; object-fit: contain; border-radius: var(--br-radius-control); }
+}

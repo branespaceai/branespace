@@ -12,6 +12,8 @@ export class FunctionToolConstructionControls {
     legend.textContent = "Response filters";
     const toggle = document.createElement("label");
     this.#enabled.type = "checkbox";
+    this.#enabled.className = "br-native-choice";
+    this.#providers.className = "br-input";
     toggle.append(this.#enabled, " Filter this response before saving it to the conversation");
     const label = document.createElement("label");
     label.textContent = "Filter providers, in execution order";

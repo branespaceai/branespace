@@ -5,6 +5,7 @@ from __future__ import annotations
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from unittest.mock import patch
 from uuid import uuid4
 
 from branespace.app.runtime.agent_worker.recipe import AgentRunSequentialWorkerLaunchRecipe
@@ -167,6 +168,65 @@ def launch_fixture(root, source=SOURCE):
 
 
 class FunctionToolWorkerCustodyProtocolTests(unittest.TestCase):
+    def test_real_worker_uses_captured_round_limit_above_thirty_three(self):
+        source = """
+def handle(request, context):
+    if context.maximum_model_rounds != 42:
+        raise RuntimeError('captured model budget was not propagated')
+    try:
+        context.maximum_model_rounds = 100
+    except AttributeError:
+        pass
+    else:
+        raise RuntimeError('captured model budget is mutable')
+    base = context.seal_base_blocks(tuple(request['goal']))
+    transcript = None
+    for index in range(ROUND_COUNT):
+        result = context.invoke_bound_tool_model_inference(
+            layout=base, generation={}, transcript=transcript)
+        transcript = result.transcript
+    return {'schema_version': 1, 'output': [{'type': 'text', 'text': result.result.text}]}
+"""
+        for rounds in (42, 43):
+            with self.subTest(rounds=rounds), TemporaryDirectory() as temporary:
+                session, host, initial = launch_fixture(
+                    Path(temporary), source.replace("ROUND_COUNT", str(rounds))
+                )
+                semantic = AgentRunSequentialWorkerSemanticInput(
+                    request=initial.request,
+                    provider_context=to_json_compatible(initial.provider_context)
+                    | {"maximum_model_rounds": 42},
+                    run_id=initial.run_id,
+                    session_id=initial.session_id,
+                )
+
+                def assistant_only(*, operation_ordinal, payload, recording_host=host):
+                    recording_host._record("tool_model_inference", operation_ordinal, payload)
+                    recording_host.model_count += 1
+                    return model_response(
+                        response_kind="assistant",
+                        assistant_text="Round completed.",
+                        stop_reason="complete",
+                    )
+
+                try:
+                    with patch.object(
+                        host, "invoke_bound_tool_model_inference", side_effect=assistant_only
+                    ):
+                        if rounds == 42:
+                            result = session.execute(semantic_input=semantic, host_callbacks=host)
+                            self.assertEqual(result.text_outputs, ("Round completed.",))
+                            session.close()
+                        else:
+                            with self.assertRaises(RuntimeError):
+                                session.execute(semantic_input=semantic, host_callbacks=host)
+                    self.assertEqual(host.model_count, 42)
+                    self.assertEqual(len(host.operations), 43)  # One seal, then 42 model calls.
+                    self.assertIsNotNone(session.termination_evidence)
+                finally:
+                    session.terminate()
+                    host.custody.close()
+
     def test_v2_launch_rejects_v1_context_before_any_host_callback(self):
         with TemporaryDirectory() as temporary:
             session, host, _ = launch_fixture(Path(temporary))

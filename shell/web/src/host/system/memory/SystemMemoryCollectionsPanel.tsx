@@ -1,5 +1,6 @@
+import { UiAlert, UiAsyncButton, UiKeyValueTable } from "../../ui/UiPrimitives";
+import { ProfileSelect } from "../profiles/configuration/ProfileControls";
 import {
-  For,
   Show,
   createEffect,
   createMemo,
@@ -277,45 +278,20 @@ export function SystemMemoryCollectionsPanel(props: {
           </p>
         }
       >
-        <label>
-          <span>Collection</span>
-          <select
-            class="profile-agenda-select"
-            aria-label="Memory collection"
-            value={key(collection()!)}
-            disabled={busy() || uncertain()}
-            onChange={(event) => {
-              setSelection(event.currentTarget.value);
-              setEmbeddingProfile("");
-            }}
-          >
-            <For each={props.collections}>
-              {(item) => (
-                <option value={key(item)}>
-                  {item.scopeId}{item.profileNames.length > 0 ? ` · ${item.profileNames.join(", ")}` : ""}
-                </option>
-              )}
-            </For>
-          </select>
-        </label>
-        <button
-          class="system-action system-action--quiet"
-          type="button"
-          disabled={busy()}
-          onClick={() => void refresh()}
-        >
-          {busy() ? "Checking…" : "Refresh collection"}
-        </button>
+        <ProfileSelect label="Memory collection" value={key(collection()!)} disabled={busy() || uncertain()}
+          options={props.collections.map(item => ({ value: key(item), label: `${item.scopeId}${item.profileNames.length ? ` · ${item.profileNames.join(", ")}` : ""}` }))}
+          onChange={value => { setSelection(value); setEmbeddingProfile(""); }} />
+        <UiAsyncButton variant="secondary" class="system-action" type="button" disabled={busy()} onClick={refresh}>Refresh collection</UiAsyncButton>
         <Show when={preview()}>
           {(value) => (
             <>
-              <p role="status">{rebuildMessage(value().resultState)}</p>
+              <UiAlert severity={value().resultState === "unavailable" ? "warning" : "info"} role="status">{rebuildMessage(value().resultState)}</UiAlert>
               <Show when={value().targetModelId}>
-                <p>
-                  Index: {value().sourceModelId}. Selected embedding model:{" "}
-                  <strong>{value().targetModelId}</strong> (
-                  {value().targetProviderId}).
-                </p>
+                <UiKeyValueTable label="Collection models" compact>
+                  <tr><th scope="row">Current index</th><td>{value().sourceModelId || "Not created"}</td></tr>
+                  <tr><th scope="row">Selected model</th><td>{value().targetModelId}</td></tr>
+                  <tr><th scope="row">Provider</th><td>{value().targetProviderId}</td></tr>
+                </UiKeyValueTable>
               </Show>
             </>
           )}
@@ -325,55 +301,34 @@ export function SystemMemoryCollectionsPanel(props: {
             snapshot() && selectorPath() && props.embeddingProfiles.length > 0
           }
         >
-          <label>
-            <span>Embedding profile for Memory</span>
-            <select
-              class="profile-agenda-select"
-              aria-label="Embedding profile for Memory"
-              value={embeddingProfile()}
-              disabled={busy() || live() || uncertain()}
-              onChange={(event) =>
-                setEmbeddingProfile(event.currentTarget.value)
-              }
-            >
-              <option value="">Keep current embedding model</option>
-              <For each={props.embeddingProfiles}>
-                {(profile) => (
-                  <option
-                    value={profile.presetId}
-                    disabled={profile.availability !== "available"}
-                  >
-                    {profile.displayName} · {profile.embeddingModelId}
-                  </option>
-                )}
-              </For>
-            </select>
-          </label>
+          <ProfileSelect label="Embedding profile for Memory" value={embeddingProfile()} disabled={busy() || live() || uncertain()}
+            options={[{ value: "", label: "Keep current embedding model" }, ...props.embeddingProfiles.map(profile => ({ value: profile.presetId, label: `${profile.displayName} (${profile.embeddingModelId})`, disabled: profile.availability !== "available" }))]}
+            onChange={setEmbeddingProfile} />
           <Show when={embeddingProfile()}>
             <p>
               This changes the embedding setting for every collection in this
               Memory plugin. Each existing index is preserved until its
               collection is rebuilt.
             </p>
-            <button
+            <UiAsyncButton variant="primary"
               class="system-action"
               type="button"
               disabled={busy() || live() || uncertain()}
-              onClick={() => void useEmbeddingProfile()}
+              onClick={useEmbeddingProfile}
             >
               Use embedding profile for Memory
-            </button>
+            </UiAsyncButton>
           </Show>
         </Show>
         <Show when={uncertain()}>
-          <button
+          <UiAsyncButton variant="primary"
             class="system-action"
             type="button"
             disabled={busy()}
-            onClick={() => void start(true)}
+            onClick={() => start(true)}
           >
             Check the previous start
-          </button>
+          </UiAsyncButton>
         </Show>
         <Show when={status()}>
           {(job) => (
@@ -387,14 +342,14 @@ export function SystemMemoryCollectionsPanel(props: {
           )}
         </Show>
         <Show when={live()}>
-          <button
-            class="system-action"
+          <UiAsyncButton variant="quiet"
+            class="system-action profile-danger-action"
             type="button"
             disabled={busy() || status()?.authorizationState !== "active"}
-            onClick={() => void cancel()}
+            onClick={cancel}
           >
             Cancel rebuild
-          </button>
+          </UiAsyncButton>
         </Show>
         <Show
           when={preview()?.resultState === "ready" && !live() && !uncertain()}
@@ -409,20 +364,18 @@ export function SystemMemoryCollectionsPanel(props: {
             You approve one rebuild, without per-batch prompts, and allow the
             Memory plugin to use this exact embedding model.
           </p>
-          <button
+          <UiAsyncButton variant="primary"
             class="system-action"
             type="button"
             disabled={busy() || !props.operations}
-            onClick={() => void start()}
+            onClick={() => start()}
           >
             Approve and rebuild collection
-          </button>
+          </UiAsyncButton>
         </Show>
       </Show>
       <Show when={error()}>
-        <p class="system-callout system-callout--warning" role="alert">
-          {error()}
-        </p>
+        <UiAlert severity="warning" role="alert">{error()}</UiAlert>
       </Show>
     </section>
   );

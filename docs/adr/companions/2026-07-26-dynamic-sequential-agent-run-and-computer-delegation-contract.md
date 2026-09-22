@@ -427,7 +427,11 @@ authority-verified private path. Inspection is a query.
 ## 3. Fixed Limits
 
 All counts and byte limits are checked before copying across the relevant
-trust boundary. Integers are non-Boolean signed 64-bit values.
+trust boundary. Integers are non-Boolean signed 64-bit values. The 2026-09-22
+amendment removes the fixed operation-allowance and delegation-lifetime ceilings;
+those two quantities use current user-configured policy within the exact shared
+representation described in Section 5.2. Other cardinality and byte bounds,
+including the independent 16 computer predicates, are unchanged.
 
 ```text
 selected agent providers                                      exactly 1
@@ -440,8 +444,8 @@ Core semantic Move-count ceiling                                   none
 Memory recall callback attempts                                at most 1
 simultaneous computer operations per delegation                at most 1
 computer predicate entries                                      1..16
-computer operation allowance                                    1..16
-delegation lifetime seconds                                   1..3600
+computer operation allowance                      positive; current policy
+delegation lifetime seconds                       positive; current policy
 challenge lifetime seconds                                        300
 challenge token entropy bytes                                      32
 challenge token ASCII characters                                  43
@@ -502,8 +506,11 @@ copies the exact ADR-122 provider-declared deadline, stream, argument,
 command-line, and concurrency values and adds no request override. Concurrency
 must equal one.
 
-There is no default computer allowance or delegation lifetime. Trusted surface
-input must supply both explicitly. There is no Core field for `max_moves`,
+There is no Engine-default computer allowance or delegation lifetime in Core.
+Direct preparation input supplies both explicitly. New ordinary conversation
+submissions without an explicit envelope capture current computer policy at
+acceptance as described in Section 5.2; they do not reuse historical v1 fallback.
+There is no Core field for `max_moves`,
 tokens, monetary cost, inference cost, or agent time. Generic plugin-settings
 custody may carry an opaque validated agent-plugin document; Core does not
 interpret its keys. Move sequence uses the existing positive signed-64-bit
@@ -959,15 +966,105 @@ filesystem access, or make cwd a sandbox.
 
 ### 5.2 Transport DTOs
 
+#### Computer-delegation policy ceilings (2026-09-21)
+
+The fixed policy target is capability `computer.execute`, authority profile
+`computer.execute.policy.run_delegated.v1`. It is independent of the Agent plugin
+and bounds computer-delegation authority, not Agent execution duration or strategy.
+The generic Setting coordinate is `scope_type=capability_policy`,
+`scope_id=computer.execute`, `key=run_delegated.v1`. Its closed value has exactly
+`maximum_computer_allowance` and `maximum_delegation_lifetime_seconds`, both
+positive exact integers. The 2026-09-22 amendment removes their artificial 16/3600
+upper bounds. Current configured values, not an additional compiled constant,
+provide the operational ceiling. Absent configuration has a null revision and
+initial policy values 16/1800; an explicit larger policy remains a user decision.
+
+Booleans, zero, negative values, fractions, non-finite values and lossy numeric
+representations reject. The shared JSON/Web representation admits integers only
+through 9,007,199,254,740,991 (`2^53 - 1`), which also fit SQLite signed integers;
+this is an exact-encoding bound, not a substitute operational policy. Calculated
+deadlines must fit the existing timestamp representation. Overflow or insufficient
+presenter runway rejects before lifecycle creation or effect admission; values
+are never truncated, rounded or clamped. A configured duration is not a promise
+that existing presenter custody will remain available for it.
+
+This relaxation applies only to host-owned policy values, explicit request
+limits, challenge/plan/delegation records, operation allowance ordinals and
+captured accepted-event v2/v3 numeric values. No published ADR-117 plugin package
+bytes, schema identities, digests or fixed vectors are modified. Historical v1
+accepted-event readback remains exactly 16/1800; old explicit accepted values,
+grants, deadlines and meanings remain unchanged. Predicate count/ordinal bounds
+and every other unrelated protocol limit stay exact.
+
+Inspection and successful replacement snapshots include a required
+`policy_schema` read-only projection from the policy owner's field definition.
+It is a closed object schema with `type=object`, a plain-text `title` and
+`description`, `properties`, `required`, and `additionalProperties=false`.
+Each of the two properties contains exactly `type=integer`, plain-text `title`
+and `description`, and `minimum=1`. There is no artificial `maximum`; exact numeric
+representation is validated at every boundary independently of editable policy.
+Both properties are required. The schema contains no default values, executable
+content or permission-granting instructions. The
+Shell uses the actual snapshot values rather than fabricating an editable draft
+from metadata. The replacement body remains exactly `expected_revision` and
+`policy`; caller-supplied schema or policy identity fields reject. Schema
+projection adds no stored fact, mutation authority or admission mechanism.
+
+Canonical `kernel.setting.set` events are truth; the current row must match the
+latest event, including coordinate and value. Missing or inconsistent evidence
+is unavailable, never absence. Replacement compares the canonical revision in
+the same transaction as its new event and projection update. Read-only inspection
+performs no migration, grant, preparation or dispatch. Local-operator authority
+precedes mutation. This exact coordinate is reserved to its typed policy owner;
+the generic Setting mutation API rejects it and cannot bypass canonical-revision
+CAS, closed-value validation or admission serialization. An uncertain commit
+requires inspection, never automatic retry.
+
+Preparation and authority consumption reject any requested field above current
+policy. A retained preparation or delegation whose sealed envelope exceeds a
+current ceiling cannot admit a new computer operation; values are never silently
+clamped or rewritten. Every computer T1 checks current policy using the same
+transaction as approval consumption and permanent allowance reservation. Policy
+replacement serializes with authority admission through those existing fences.
+If tightening wins, admission rejects before new Move, reservation, intent or
+provider effect; if admission wins, the already admitted effect retains its
+settlement owner. Raising a ceiling does not enlarge a sealed request, grant,
+allowance or deadline. Cancellation, revocation, settlement and uncertain-outcome
+inspection remain available; no replay or rollback is implied.
+
+Admission compares the unchanged requested envelope with current numeric policy,
+not with the policy revision seen when it was prepared. A policy change or
+change-back is not itself revocation: for example, after a ceiling changes from
+4 to 2 and back to 4, an unchanged request for 3 can fit again only if all its
+original lifecycle, expiry, consent and other authority requirements still hold.
+This cannot revive a revoked, expired or terminalized request or replay an effect.
+The Shell separately discards an unsubmitted draft review whose displayed policy
+revision changed; that UI rule introduces no backend revision dependency.
+
+Startup may atomically convert a validated legacy
+`scope_type=app`, `scope_id=agentic_engine`, `key=run_defaults.v1` fact into this
+policy and ADR-159's separate response-construction selection. Numeric legacy
+values become exactly the two maximum values; its ordered response selection
+retains null, empty, repetition and order. New canonical Setting events record
+conversion; legacy events are not rewritten. Existing valid destination settings
+win and are never overwritten by legacy values. Inconsistent source or destination
+custody aborts conversion, without a partial destination update or read-time repair.
+No conversion changes a historical accepted event, grant or public package.
+
 #### Ordinary conversation captured limits and construction (ADR-147)
 
 The ordinary conversation submission may include one `run_defaults` object
-containing exactly `computer_allowance` (integer 1–16),
-`delegation_lifetime_seconds` (integer 1–3600), and `response_operators` (null or
+containing exactly `computer_allowance` and `delegation_lifetime_seconds`
+(positive exact representable integers under current policy), and
+`response_operators` (null or
 an ordered list of at most 32 bounded provider identifiers). All fields are
 required when the object is present; booleans and an explicit null object are
-invalid. Omission preserves the legacy request and its fixed 16/1800 behavior.
-Malformed values reject before input-content storage, idempotency reservation or acceptance.
+invalid. Explicit values must also fit current computer policy. New omission
+captures the current policy's numeric envelope at acceptance, with no construction
+selection, into accepted-event v2. It never silently applies the saved operator
+selection. The Shell explicitly submits its displayed policy and selected
+construction values. Malformed explicit values reject before input-content storage,
+idempotency reservation or acceptance.
 Null selects no construction; `[]` explicitly selects its mandatory gate and sink.
 Order and repetition are preserved. The request value is captured for explicit
 Send, not resolved from mutable settings during later execution. It confers no
@@ -981,8 +1078,9 @@ An explicitly captured ordinary submission without construction appends
 `schema_version=2`. The payload retains all current accepted-event identity,
 selection, attachment and origin fields and adds exactly `run_limits`, an object
 containing the two numeric fields above. It adds no `schema_id` or operator
-selection. Legacy submissions and their accepted-event version 1 remain byte-shape compatible;
-other lifecycle event versions do not change.
+selection. Historical accepted-event version 1 remains byte-shape compatible;
+new ordinary sequential acceptance uses version 2 or 3, including omission.
+Other lifecycle event versions do not change.
 
 The owner-requested 2026-09-20 amendment admits a selected operator array through
 `schema_version=3`. It retains every version-2 field, including the unchanged
@@ -993,9 +1091,12 @@ accepted fact or projection is rewritten.
 
 The idempotency digest includes `run_defaults` only when explicitly supplied;
 legacy omission never inserts default-valued keys into the existing digest.
-The same explicit snapshot replays the existing acceptance before new presenter
-preacceptance; changed values under the same key conflict. Defaults-setting
-revisions are neither Run authority nor mutable references retained by a turn.
+Idempotency reservation and lookup precede policy resolution for a new omitted
+envelope: duplicate omission replays its original acceptance even after policy
+changes, while a genuinely new request captures current policy. The same explicit
+snapshot replays existing acceptance before new presenter preacceptance; changed
+explicit values under the same key conflict. Setting revisions are neither Run
+authority nor mutable references retained by a turn.
 
 Execution reads the snapshot through the turn's exact accepted event id and
 sequence, verifying event source/type, turn/conversation, profile and sealed
@@ -1007,7 +1108,11 @@ closed. No projection migration or historical backfill is required. Initial pres
 preacceptance, later presenter resolution, preparation and transactional turn
 revalidation use the same captured lifetime and allowance. The presenter must
 retain the existing strict challenge-expiry-plus-delegation runway. Changing
-defaults never changes queued intent, prepared deadlines or an active Run.
+policy or selection never rewrites queued intent, prepared deadlines or an active
+Run. Current computer policy nevertheless gates every new authority admission,
+including retained preparations and historical v1 envelopes. Excessive authority
+rejects; cancellation and settlement remain possible. Historical v1 readback alone
+supplies fixed 16/1800, never the constructor of a new request.
 
 This surrounds the unchanged current text-v4/contextual-v5 Agent packages and
 preparation envelope. It changes no sole current-turn goal, Profile, model
@@ -3948,10 +4053,18 @@ other state are metadata-only.
   initialization is one launch fence and that no losing request imports or
   starts a worker. A loser maps exactly to lifecycle-present
   `already_running` or `already_terminal`.
-- Allowance values 1 and 16 pass; zero, 17, omission, Boolean, and `None`
-  reject before lifecycle.
-- Delegation lifetimes 1 and 3,600 pass; zero, 3,601, omission, Boolean, and
-  `None` reject.
+- Allowances above the former ceiling of 16 and lifetimes above the former
+  ceiling of 3,600 pass when they fit explicitly configured current policy,
+  exact representation and presenter/deadline requirements. Under-policy and
+  exact-policy requests pass; over-policy requests reject without clamping.
+- Zero, negative, fractional, Boolean, `None`, non-finite and lossy values
+  reject before lifecycle. Direct preparation still requires both fields;
+  ordinary omission follows Section 5.2's captured-current-policy rule.
+- Numeric and timestamp overflow reject before lifecycle/effects, with no SQL
+  constraint surprise or rounded authority. Historical v1 readback remains
+  16/1800, old explicit snapshots keep their exact values, and changing policy
+  never expands an already sealed grant or request. Predicate count 17 remains
+  invalid independently of a computer allowance greater than 16.
 - Every executable/shell/cwd predicate bypass, descriptor drift, shell
   misclassification, duplicate executable admission key, multiple match, and
   Unicode/path ambiguity fails before T0 or T1.

@@ -1,71 +1,20 @@
-import { Show, type JSX } from "solid-js";
+import { Badge, Button, DialogWindow } from "@brane-uikit";
+import { Show, createContext, createSignal, useContext, type JSX } from "solid-js";
 
-import { UiTooltip } from "../../../ui/UiPrimitives";
+import { UiAlert } from "../../../ui/UiPrimitives";
+import { ProfileIconAction } from "../configuration/ProfileControls";
 
 export function ProfileHelpTip(props: { ariaLabel: string; label: string }) {
-  return (
-    <UiTooltip label={props.label} enterDelayMs={180}>
-      {(descriptionId) => (
-        <button
-          class="profile-help-tip"
-          type="button"
-          aria-label={props.ariaLabel}
-          aria-describedby={descriptionId}
-        >
-          <svg viewBox="0 0 20 20" aria-hidden="true">
-            <circle cx="10" cy="10" r="7.25" />
-            <path d="M10 8.4v5.1M10 6.35h.01" />
-          </svg>
-        </button>
-      )}
-    </UiTooltip>
-  );
-}
-
-export function ProfileSummaryDatum(props: {
-  label: string;
-  value: number | undefined;
-  active: boolean;
-}) {
-  return (
-    <div class="profile-summary__datum">
-      <span class={props.active ? "is-active" : ""} aria-hidden="true" />
-      <strong>{props.value ?? "—"}</strong>
-      <small>{props.label}</small>
-    </div>
-  );
+  return <ProfileIconAction icon="info" label={props.ariaLabel} tooltip={props.label} />;
 }
 
 export function ProfileStatus(props: {
   isDefault: boolean;
   availability: "available" | "unavailable" | "indeterminate";
 }) {
-  return (
-    <span
-      class={`profile-status ${
-        props.isDefault ? "profile-status--default" : ""
-      }`}
-      data-availability={props.availability}
-    >
-      {props.isDefault ? "Default" : props.availability}
-    </span>
-  );
-}
-
-export function ProfileRole(props: {
-  code: string;
-  label: string;
-  detail: string;
-}) {
-  return (
-    <div class="profile-role">
-      <span>{props.code}</span>
-      <div>
-        <strong>{props.label}</strong>
-        <small>{props.detail}</small>
-      </div>
-    </div>
-  );
+  return <Badge class="br-badge profile-availability" data-status={props.availability} data-tone={props.availability === "available" ? "success" : props.availability === "unavailable" ? "danger" : "warning"}>
+    {props.availability === "available" ? "Active" : props.availability === "unavailable" ? "Unavailable" : "Unknown"}
+  </Badge>;
 }
 
 export function sequentialModelKey(
@@ -150,11 +99,7 @@ export function humanizeCapability(value: string): string {
 }
 
 export function ProfileError(props: { message: string }): JSX.Element {
-  return (
-    <p class="system-error" role="alert">
-      {props.message}
-    </p>
-  );
+  return <UiAlert severity="warning" role="alert">{props.message}</UiAlert>;
 }
 
 export function profileErrorMessage(error: unknown): string {
@@ -167,9 +112,12 @@ export function shortIdentity(value: string): string {
   return `${value.slice(0, 8)}…${value.slice(-4)}`;
 }
 
+const ProfileDialogContext = createContext<{ requestClose: () => void; notice: () => string | undefined }>();
+export const useProfileDialog = () => useContext(ProfileDialogContext);
+
 export function ProfileDialog(props: {
   readonly title: string;
-  readonly description: string;
+  readonly description?: string;
   readonly alertMessage?: string;
   readonly closeLabel: string;
   readonly danger?: boolean;
@@ -178,74 +126,30 @@ export function ProfileDialog(props: {
   readonly onClose: () => void;
   readonly children: JSX.Element;
 }) {
-  return (
-    <div
-      class="profile-subdialog-layer"
-      onMouseDown={(event) => {
-        if (
-          !props.locked &&
-          !props.wizard &&
-          event.target === event.currentTarget
-        )
-          props.onClose();
-      }}
-    >
-      <section
-        class="profile-subdialog"
-        classList={{
-          "profile-subdialog--danger": props.danger === true,
-          "profile-subdialog--wizard": props.wizard === true,
-        }}
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="run-profile-dialog-title"
-        aria-describedby="run-profile-dialog-description"
-        onKeyDown={(event) => {
-          if (event.key === "Tab") {
-            const items = [
-              ...event.currentTarget.querySelectorAll<HTMLElement>(
-                'button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), a[href], [tabindex="0"]',
-              ),
-            ].filter((item) => !item.closest("[hidden]"));
-            const next = event.shiftKey ? items.at(-1) : items[0];
-            const edge = event.shiftKey ? items[0] : items.at(-1);
-            if (
-              next &&
-              (document.activeElement === edge ||
-                !items.includes(document.activeElement as HTMLElement))
-            ) {
-              event.preventDefault();
-              next.focus();
-            }
-          }
-          if (event.key !== "Escape") return;
-          event.preventDefault();
-          event.stopPropagation();
-          if (!props.locked) props.onClose();
-        }}
-      >
-        <header class="profile-subdialog__header">
-          <div>
-            <h4 id="run-profile-dialog-title">{props.title}</h4>
-            <p id="run-profile-dialog-description">{props.description}</p>
-          </div>
-          <button
-            type="button"
-            class="profile-subdialog__close"
-            aria-label={props.closeLabel}
-            disabled={props.locked}
-            onClick={props.onClose}
-          >
-            ×
-          </button>
-        </header>
-        <div class="profile-subdialog__details">
-          <Show when={props.alertMessage}>
-            {(message) => <ProfileError message={message()} />}
-          </Show>
-          {props.children}
+  const [closeRequested, setCloseRequested] = createSignal(false);
+  const requestClose = () => {
+    if (props.locked) return;
+    if (props.wizard) setCloseRequested(true);
+    else props.onClose();
+  };
+  return <ProfileDialogContext.Provider value={{ requestClose, notice: () => props.alertMessage }}>
+    <DialogWindow class={`profile-subdialog ${props.wizard ? "profile-subdialog--wizard" : ""}`} title={props.title}
+      description={props.wizard ? undefined : props.description} closeLabel={props.closeLabel}
+      titleAccessory={props.wizard && props.description ? <ProfileHelpTip ariaLabel="About profile setup" label={props.description} /> : undefined}
+      closeDisabled={props.locked} dismissOnOutside={!props.wizard}
+      size={props.wizard ? "wide" : "medium"} fill={props.wizard} onClose={requestClose}>
+      <Show when={!props.wizard && props.alertMessage}>{message => <ProfileError message={message()} />}</Show>
+      {props.children}
+    </DialogWindow>
+    <Show when={closeRequested()}>
+      <DialogWindow role="alertdialog" size="small" title="Close profile setup?"
+        description="Your unsaved profile changes will be discarded. Changes already saved will remain."
+        closeLabel="Continue editing" dismissOnOutside={false} closeDisabled={props.locked} onClose={() => setCloseRequested(false)}>
+        <div class="br-dialog__actions">
+          <Button variant="secondary" onClick={() => setCloseRequested(false)}>Continue editing</Button>
+          <Button variant="primary" disabled={props.locked} onClick={props.onClose}>Close setup</Button>
         </div>
-      </section>
-    </div>
-  );
+      </DialogWindow>
+    </Show>
+  </ProfileDialogContext.Provider>;
 }

@@ -33,6 +33,7 @@ from branespace.kernel.domain.agents.sequential.computer.sequential_computer_ope
 from branespace.kernel.domain.computer.resources.computer_resources import (
     COMPUTER_EXECUTE_TRUSTED_HOST_POSIX_ARGV_CONTRACT_ID,
 )
+from branespace.kernel.domain.governance.computer_delegation_policy import MAX_EXACT_INTEGER
 from branespace.kernel.domain.substrate.json_values import to_json_compatible
 from branespace.surfaces.http.features.agents.agent_runs.sequential.contracts import (
     ProfileAwareAgentRunInspectionKind,
@@ -51,10 +52,12 @@ from branespace.surfaces.http.features.agents.agent_runs.sequential.schemas impo
     SequentialComputerOperationApprovalDecisionResultResponse,
     SequentialComputerOperationApprovalDecisionSchema,
     SequentialComputerOperationApprovalHttpRequestSchema,
+    SequentialComputerOperationApprovalPlanResponse,
     SequentialComputerOperationApprovalQueryResponse,
     SequentialRunCancellationRequestSchema,
     SequentialRunCancellationResultResponse,
     SequentialRunCompositionOptionsResponse,
+    SequentialRunDisplayedPlanSchema,
     SequentialRunInitialApprovalDecisionResultResponse,
     SequentialRunInitialApprovalDecisionSchema,
     SequentialRunInitialApprovalHttpRequestSchema,
@@ -65,6 +68,15 @@ from branespace.surfaces.http.features.agents.agent_runs.sequential.schemas impo
     SequentialRunStartRequestSchema,
     SequentialRunStartResultResponse,
     profile_aware_agent_run_inspection_response,
+)
+from branespace.surfaces.http.features.agents.agent_sessions.function_tool_schemas import (
+    FunctionToolTurnSubmitRequest,
+)
+from branespace.surfaces.http.features.agents.agent_sessions.schemas import (
+    AgentSessionRunDefaultsRequest,
+)
+from branespace.surfaces.http.features.agents.sequential_presets.function_tool_grant_schemas import (
+    FunctionToolGrantReviewQuery,
 )
 from tests.support.computer.resources.descriptors import _descriptor
 
@@ -302,6 +314,70 @@ def _command_payload(*, namespace: AgentRunSequentialCommandNamespace) -> dict[s
 
 
 class SequentialHttpContractSchemaTests(unittest.TestCase):
+    def test_numeric_request_limits_use_exact_representation_not_operational_ceilings(self):
+        limits = {"computer_allowance": 17, "delegation_lifetime_seconds": 3601}
+        schemas = (
+            (SequentialRunPrepareRequestSchema, _prepare_request_payload()),
+            (
+                SequentialRunDisplayedPlanSchema,
+                _plan_payload(web=False, descriptor_digest=_descriptor().descriptor_digest),
+            ),
+            (AgentSessionRunDefaultsRequest, {"response_operators": None}),
+            (FunctionToolGrantReviewQuery, {"expected_revision": "rev_" + "a" * 32}),
+            (
+                FunctionToolTurnSubmitRequest,
+                {
+                    "preset_id": "preset_" + "a" * 32,
+                    "expected_revision": "rev_" + "a" * 32,
+                    "goal": [{"type": "text", "text": "Boundary validation"}],
+                },
+            ),
+        )
+        for schema, base in schemas:
+            for values in (limits, dict.fromkeys(limits, MAX_EXACT_INTEGER)):
+                with self.subTest(schema=schema.__name__, values=values):
+                    parsed = schema.model_validate({**base, **values})
+                    for key, value in values.items():
+                        self.assertEqual(getattr(parsed, key), value)
+            for key in limits:
+                for value in (True, 0, -1, 1.5, "17", MAX_EXACT_INTEGER + 1):
+                    with (
+                        self.subTest(schema=schema.__name__, key=key, value=value),
+                        self.assertRaises(ValidationError),
+                    ):
+                        schema.model_validate({**base, **limits, key: value})
+
+    def test_larger_allowance_does_not_relax_the_predicate_count_limit(self):
+        payload = {**_prepare_request_payload(), "computer_allowance": 100}
+        payload["computer_predicates"] = [
+            {**_predicates(web=False)[0], "predicate_ordinal": index} for index in range(1, 18)
+        ]
+        with self.assertRaises(ValidationError):
+            SequentialRunPrepareRequestSchema.model_validate(payload)
+
+    def test_operation_allowance_ordinal_is_independent_of_predicate_ordinal(self):
+        payload = to_json_compatible(_operation_packet().plan.payload)
+        for value in (17, MAX_EXACT_INTEGER):
+            parsed = SequentialComputerOperationApprovalPlanResponse.model_validate(
+                {
+                    **payload,
+                    "prospective_allowance_ordinal": value,
+                }
+            )
+            self.assertEqual(parsed.prospective_allowance_ordinal, value)
+        for key, invalid_values in (
+            ("prospective_allowance_ordinal", (True, 0, -1, 1.5, MAX_EXACT_INTEGER + 1)),
+            ("predicate_ordinal", (17,)),
+        ):
+            for value in invalid_values:
+                with self.subTest(key=key, value=value), self.assertRaises(ValidationError):
+                    SequentialComputerOperationApprovalPlanResponse.model_validate(
+                        {
+                            **payload,
+                            key: value,
+                        }
+                    )
+
     def test_numeric_literals_are_strict_and_non_boolean(self) -> None:
         cancel_payload = {
             "schema_id": "agent.run.cancel_request.sequential_trusted_host.v1",

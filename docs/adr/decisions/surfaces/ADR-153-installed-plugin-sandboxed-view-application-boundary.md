@@ -6,6 +6,11 @@ Date: 2026-08-29
 
 Accepted
 
+Amended in place on 2026-09-21 with owner approval, coordinated with ADR-149/159:
+remove the remaining compiled Agentic Engine settings exception. Every plugin's
+configuration uses its declarations or verified custom view; generic contract
+policy and response-construction controls remain separate Shell surfaces.
+
 Accepted on 2026-08-29 after the owner required installed plugins to declare
 their own application view types and have those views appear in the Shell's
 `+ View` picker without making plugin-authored code part of the trusted Shell.
@@ -268,7 +273,7 @@ facade. The iframe cannot register methods or request a broader bridge.
 
 ### Plugin-Owned Module Views And Declared Operations (2026-09-19)
 
-Settings -> Modules derives names, ordinary settings, and credential forms from
+System -> Modules derives names, ordinary settings, and credential forms from
 activated plugin inventory and declarations. It has no concrete-provider switch.
 Settings use the existing schema and compare-and-swap service; credentials use
 ADR-074's host-owned forms and vault ceremony. Plugin code receives neither raw
@@ -315,10 +320,15 @@ preserve `outcome_unknown`; closing a view or timing out does not undo an effect
 and never causes automatic replay. Streaming, cross-plugin dispatch and secret
 operations are outside this profile.
 
-This replaces the compiled provider-manager rule in ADR-149. Generic AI/kernel
-contract touchpoints and host-owned Agent request defaults remain legitimate
-Shell components. The tradeoff is bounded bridge validation and lifecycle
-fencing, in exchange for independently owned and released plugin managers.
+This replaces the compiled provider-manager rule in ADR-149. The 2026-09-21
+ownership amendment also removes the remaining compiled Agentic Engine exception.
+Generic contract policy and explicit response-construction controls remain Shell
+components without a concrete-plugin dependency. Implementation defaults and user
+configuration belong to the declaring plugin; the Shell does not define or
+interpret Engine-specific settings. System Modules uses one generic editor for
+ordinary plugin settings rather than a duplicate all-settings tab. The tradeoff
+is bounded bridge validation and lifecycle fencing, in exchange for independently
+owned and released plugin managers.
 
 ### View-Scoped Consent And Trust Limit
 

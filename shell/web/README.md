@@ -49,12 +49,22 @@ its trusted computing base. They are not sandboxed. There is no public
 frontend-package manifest, arbitrary dynamic module URL, marketplace, stable
 frontend SDK, remote-Core topology, or supported CORS topology.
 
-**System → Modules** lists audited, bundled-trusted companion managers only
-when their exact backend plugin has a preserved installed lifecycle record.
-Each manager remains disabled until that backend release is enabled, activated,
-and loaded in the current Core runtime. Installing a plugin does not inject or
-execute arbitrary frontend code; adding a new companion still requires an
-audited Shell-bundled module.
+**System → Modules** discovers settings, credentials, and optional manager views
+from ready, activated plugin declarations. The shared forms render the declared
+schema; implementation defaults and strategy remain plugin-owned. Standard
+capability-model selectors use the declared capability and Core's model catalog,
+without provider-specific fields in the Shell. Custom plugin managers use the
+separate verified sandboxed-view lane. Existing audited bundled companions keep
+their exact backend dependencies; installing a plugin does not inject arbitrary
+code into the Shell's trusted JavaScript realm.
+
+**System → Settings → Profiles → Capability contracts** exposes owner-described
+kernel policies on their matching capability rows. Computer Execute controls
+delegated action allowance and validity. Agent Run controls model rounds for
+profiles using native function tools; its initial value of 33 is editable, not
+a fixed maximum. A prepared run retains its reviewed limits, while a tighter
+current policy can refuse later work. Plugin settings and recommendations never
+raise these policies or grant permission.
 
 The System surface reports backend lifecycle phases separately:
 
@@ -76,6 +86,43 @@ selection intent, not credentials or vector-space authority. Capability-contract
 profile identities remain read-only semantics.
 
 ## Development
+
+### Brand assets
+
+The official 256×256 purple/cyan icon is bundled with UIKit at
+[`src/brane_uikit/components/icon/branespace-mark.png`](src/brane_uikit/components/icon/branespace-mark.png).
+Use `BraneMark` in Solid views or `createBraneMarkElement()` in imperative DOM
+views so headers and conversation marks stay consistent. The browser's
+[`public/favicon.png`](public/favicon.png) is an identical copy; update both
+files together when the icon changes. Keep the original colors in every skin.
+
+The full 1502×848 logo is preserved in
+[`public/branespace-logo.png`](public/branespace-logo.png) for About and the
+repository README. Both assets are exact copies of the supplied artwork.
+
+System → About opens a compact modal with the full logo, release version,
+license, source links, and the upcoming website, documentation, and plugin
+registry. Vite reads the version from
+[`branespace/release_identity/__init__.py`](../../branespace/release_identity/__init__.py)
+at startup/build time, so it identifies this build rather than polling a
+connected Core. Restart the development server after changing that version.
+
+### Dialog windows
+
+Use `DialogWindow` from `@brane-uikit` for every Shell-owned modal. Kobalte
+owns the portal, focus trap, Escape handling and scroll lock; the shared UIKit
+recipe owns the header, typography, spacing, surface, circular close button,
+scrolling body and optional footer. Choose a size preset instead of adding
+feature-specific window chrome. DOM-based views use `createDialogController`,
+which renders the same component and must be disposed with the view.
+
+Callers keep their existing save, authorization and cancellation decisions.
+Onboarding requires its explicit close confirmation, and busy operations can
+lock dismissal. Nested windows return focus to their opener. Settings retains
+its content owner across closure so background inventory and drafts survive.
+Native file selection and printing remain browser-owned.
+
+### Local startup
 
 From the Core repository, initialize a stable development home and install
 dependencies once:
@@ -130,8 +177,8 @@ bootstrap erases the complete fragment before rendering or network access,
 redeems command authority first and presenter material second, and never places
 the resulting bearer or key in browser storage or contribution contexts.
 
-For a clean home, **System → Onboarding Wizard** owns the complete setup. On
-**Finish setup**, Core installs, enables, activates, and mounts the Agentic
+For a clean home, **System → Settings → Onboarding Wizard** owns the complete
+setup. On **Finish setup**, Core installs, enables, activates, and mounts the Agentic
 engine, the selected Ollama or OpenAI provider, and the local lexical spatial
 runtime, then compiles the independent inference and embedding defaults. Do
 not manually run lifecycle commands first. Core can expand the live runtime

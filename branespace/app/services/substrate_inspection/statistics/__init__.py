@@ -1,0 +1,1 @@
+"""Native statistics inspection composition."""

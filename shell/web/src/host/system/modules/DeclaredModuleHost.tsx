@@ -1,5 +1,5 @@
-import { For, Show, createEffect, createMemo, createSignal, onCleanup, onMount, untrack } from "solid-js";
-import { Portal } from "solid-js/web";
+import { Button, DropdownMenu } from "@brane-uikit";
+import { type JSX, For, Show, createEffect, createMemo, createSignal, onCleanup, onMount, untrack } from "solid-js";
 import { fetchActivatedSettingsCatalog } from "../../../bridge/plugins/pluginSystemClient";
 import type { DefaultConnectionCredentialOperations } from "../../../contracts/connections/defaultConnectionCredential";
 import type { JsonValue, PluginSettingsOperations } from "../../../contracts/plugins/pluginSettings";
@@ -8,10 +8,15 @@ import type { DomainRecordOperations } from "../../../contracts/records/domainRe
 import { createInstalledViewLifecycle } from "../../pluginViews/installedViewLifecycle";
 import { PluginWorkspaceViewPane } from "../../pluginViews/PluginWorkspaceView";
 import type { ActivatedSettingsCatalog, PluginInventory, PluginLifecycleProjection } from "../../../contracts/plugins/pluginSystem";
-import { ModuleCredentialForm } from "./ModuleCredentialForm";
-import { ModuleSettingsForm } from "./ModuleSettingsForm";
+import { ModuleSettingsDialog } from "./ModuleSettingsDialog";
+import type { CapabilityModelOptionsOperations } from "../../ui/CapabilityModelSelector";
 import { moduleDeadline } from "./moduleDeadline";
 import "./module-settings.css";
+
+export interface DeclaredModuleOpenRequest {
+  readonly id: number;
+  readonly pluginId: string;
+}
 
 interface OpenModule {
   readonly plugin: PluginLifecycleProjection;
@@ -20,11 +25,16 @@ interface OpenModule {
 }
 
 export function DeclaredModuleHost(props: {
+  /** Render only the menu entries inside the dropdown's disposable portal. */
+  renderMenu: (items: () => JSX.Element, empty: () => boolean) => JSX.Element;
+  moduleRequest?: DeclaredModuleOpenRequest;
+  onModuleRequestUnavailable?: (pluginId: string) => void;
   inventory: PluginInventory | undefined;
   inventoryError?: string;
   inventoryLoading: boolean;
   safeMode: boolean;
   settings: PluginSettingsOperations | undefined;
+  modelOptions?: CapabilityModelOptionsOperations;
   credentials: DefaultConnectionCredentialOperations | undefined;
   pluginViews?: PluginViewOperations;
   domainRecords?: DomainRecordOperations;
@@ -36,6 +46,7 @@ export function DeclaredModuleHost(props: {
   const [catalogError, setCatalogError] = createSignal<string>();
   const [loading, setLoading] = createSignal(false);
   const [opened, setOpened] = createSignal<OpenModule>();
+  let previousModuleRequestId = 0;
   const installedViews = createInstalledViewLifecycle({
     pluginViews: () => props.pluginViews, domainRecords: () => props.domainRecords,
     safeMode: () => props.safeMode, onRecordsChanged: () => {},
@@ -47,7 +58,6 @@ export function DeclaredModuleHost(props: {
     untrack(() => { installedViews.operationsChanged(); void installedViews.refreshCatalog(); });
   });
   onCleanup(() => installedViews.dispose());
-  let dialog: HTMLDialogElement | undefined;
   const inventoryCoordinate = createMemo(() => JSON.stringify([
     props.inventory?.runtimeGenerationId,
     props.inventory?.activatedRuntimeIdentities,
@@ -87,21 +97,33 @@ export function DeclaredModuleHost(props: {
     // A new authority object is a new session; retained forms never cross it.
     const settings = props.settings;
     const credentials = props.credentials;
+    const modelOptions = props.modelOptions;
     if (!selected) return;
     if (props.safeMode || !current() || selected.coordinate !== inventoryCoordinate() ||
       !entries().some((entry) => entry.pluginId === selected.plugin.pluginId)) close(false);
     onCleanup(() => {
-      if (settings !== props.settings || credentials !== props.credentials) close(false);
+      if (settings !== props.settings || credentials !== props.credentials || modelOptions !== props.modelOptions) close(false);
     });
   });
   onCleanup(() => { opened()?.controller.abort(); });
+
+  createEffect(() => {
+    const request = props.moduleRequest;
+    if (!request || request.id === previousModuleRequestId || props.inventoryLoading ||
+        loading() || installedViews.catalogLoading()) return;
+    previousModuleRequestId = request.id;
+    const plugin = entries().find((entry) => entry.pluginId === request.pluginId);
+    if (!plugin || props.safeMode || (!props.settings && !props.credentials && !props.pluginViews)) {
+      props.onModuleRequestUnavailable?.(request.pluginId);
+      return;
+    }
+    untrack(() => open(plugin));
+  });
 
   function close(restoreFocus = true) {
     installedViews.closeAll();
     opened()?.controller.abort();
     setOpened(undefined);
-    if (dialog?.open && typeof dialog.close === "function") dialog.close();
-    else dialog?.removeAttribute("open");
     if (restoreFocus) props.onRequestRestoreFocus();
   }
   function open(plugin: PluginLifecycleProjection) {
@@ -109,60 +131,40 @@ export function DeclaredModuleHost(props: {
     close(false);
     setOpened({ plugin, coordinate: inventoryCoordinate(), controller: new AbortController() });
     props.onRequestCloseMenu();
-    if (typeof dialog?.showModal === "function") dialog.showModal();
-    else dialog?.setAttribute("open", "");
   }
 
   return <>
+    {props.renderMenu(() => <>
     <Show when={loading()}><p class="system-menu__module-status">Reading module settings…</p></Show>
     <Show when={catalogError()}>{(error) => <p class="system-menu__module-status" role="status">{error()}</p>}</Show>
-    <For each={entries()}>{(plugin) => <div class="system-menu__module-entry">
-      <button type="button" aria-haspopup="dialog" disabled={props.safeMode || props.inventoryLoading || (!props.settings && !props.credentials && !props.pluginViews)} onClick={() => open(plugin)}>{plugin.name}</button>
-    </div>}</For>
-    <Portal mount={document.body}>
-      <dialog class="system-module-dialog" aria-label={opened()?.plugin.name ?? "Module settings"} ref={dialog}
-        onCancel={(event) => { event.preventDefault(); close(); }}
-        onClick={(event) => { if (event.target === event.currentTarget) close(); }}>
-        <div class="system-module-dialog__surface">
-          <header class="system-module-dialog__header"><h2>{opened()?.plugin.name}</h2>
-            <button class="system-module-dialog__close" type="button" aria-label="Close module settings" autofocus onClick={() => close()}>×</button>
-          </header>
-          <div class="system-module-dialog__body">
-            <Show when={opened()} keyed>{(selected) => {
-              const schema = () => catalog()?.schemas.find((item) => item.pluginId === selected.plugin.pluginId && hasSettings(item.schema));
-              const connections = () => catalog()?.connectionTypes.filter((item) => item.pluginId === selected.plugin.pluginId) ?? [];
-              return <div class="module-settings">
-                <For each={installedViews.catalog().filter((view) => view.declaringPluginId === selected.plugin.pluginId && view.placement === "system.module")}>
-                  {(view) => <button class="ui-action" type="button" onClick={() => {
-                    installedViews.closeAll(); installedViews.openConsent(view);
-                  }}>Open {view.title}</button>}
-                </For>
-                <For each={[...installedViews.instances().keys()]}>{(id) => {
-                  const instance = () => installedViews.instances().get(id)!;
-                  return <PluginWorkspaceViewPane
-                    instance={instance()} active={true} pending={installedViews.pending(instance().view)}
-                    onRetry={(key) => void installedViews.retry(id, key)}
-                    onAuthorize={() => void installedViews.authorize(id)}
-                    onClose={() => installedViews.close(id)}
-                    onMountTarget={(target) => installedViews.setMountTarget(id, target)}
-                  />;
-                }}</For>
-                <Show when={schema() && props.settings}>{(operations) => <ModuleSettingsForm
-                  pluginId={selected.plugin.pluginId} schema={schema()!.schema} operations={operations()} signal={selected.controller.signal} />}</Show>
-                <For each={connections()}>{(connection) => <>
-                  <Show when={props.credentials}><For each={connection.secretRequirements.filter((item) => item.required)}>{(requirement) =>
-                    <ModuleCredentialForm connection={connection} requirement={requirement} operations={props.credentials!} signal={selected.controller.signal} />
-                  }</For></Show>
-                </>}</For>
-                <Show when={connections().length > 0}><button class="ui-action" type="button" onClick={() => {
-                  close(false); props.onOpenConnections();
-                }}>Manage connections and required fields</button></Show>
-              </div>;
-            }}</Show>
-          </div>
-        </div>
-      </dialog>
-    </Portal>
+    <For each={entries()}>{(plugin) => <DropdownMenu.Item class="br-menu-item" aria-haspopup="dialog"
+      disabled={props.safeMode || props.inventoryLoading || (!props.settings && !props.credentials && !props.pluginViews)}
+      onSelect={() => open(plugin)}>{plugin.name}</DropdownMenu.Item>}</For>
+    </>, () => !loading() && !catalogError() && entries().length === 0)}
+    <Show when={opened()} keyed>{(selected) => {
+      const schema = () => catalog()?.schemas.find((item) => item.pluginId === selected.plugin.pluginId && hasSettings(item.schema));
+      const connections = () => catalog()?.connectionTypes.filter((item) => item.pluginId === selected.plugin.pluginId) ?? [];
+      return <ModuleSettingsDialog title={selected.plugin.name} pluginId={selected.plugin.pluginId}
+        schema={schema()?.schema} connections={connections()} settings={props.settings} credentials={props.credentials}
+        modelOptions={props.modelOptions} signal={selected.controller.signal} onClose={() => close()}
+        onOpenConnections={() => { close(false); props.onOpenConnections(); }}>
+        <For each={installedViews.catalog().filter((view) => view.declaringPluginId === selected.plugin.pluginId && view.placement === "system.module")}>
+          {(view) => <Button variant="secondary" class="ui-action" type="button" onClick={() => {
+            installedViews.closeAll(); installedViews.openConsent(view);
+          }}>Open {view.title}</Button>}
+        </For>
+        <For each={[...installedViews.instances().keys()]}>{(id) => {
+          const instance = () => installedViews.instances().get(id)!;
+          return <PluginWorkspaceViewPane
+            instance={instance()} active={true} pending={installedViews.pending(instance().view)}
+            onRetry={(key) => void installedViews.retry(id, key)}
+            onAuthorize={() => void installedViews.authorize(id)}
+            onClose={() => installedViews.close(id)}
+            onMountTarget={(target) => installedViews.setMountTarget(id, target)}
+          />;
+        }}</For>
+      </ModuleSettingsDialog>;
+    }}</Show>
   </>;
 }
 

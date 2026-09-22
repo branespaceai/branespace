@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from datetime import timedelta
 
+from branespace.kernel.domain.governance.computer_delegation_policy import (
+    computer_delegation_deadline,
+)
 from branespace.kernel.domain.tools.agent.declarations.bindings import SavedToolBindingSet
 from branespace.kernel.domain.tools.agent.values.json_values import (
     bounded_json_value,
@@ -108,5 +110,9 @@ def delegated_request_rendering_digest(binding, destination, request):
 def require_tool_delegation_deadline(plan):
     issued = tool_timestamp(plan["issued_at"])
     deadline = tool_timestamp(plan["function_tool_delegation_deadline"])
-    if not issued < deadline <= issued + timedelta(seconds=plan["delegation_lifetime_seconds"]):
+    try:
+        latest = computer_delegation_deadline(issued, plan["delegation_lifetime_seconds"])
+    except ValueError:
+        raise AgentToolContractValidationError(_INVALID) from None
+    if not issued < deadline <= latest:
         raise AgentToolContractValidationError(_INVALID)

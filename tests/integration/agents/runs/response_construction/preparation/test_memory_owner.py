@@ -73,6 +73,9 @@ from branespace.kernel.domain.agents.sequential.contracts.sequential_session_met
 )
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
 from branespace.kernel.domain.substrate.json_values import to_json_compatible
+from tests.support.agents.sequential.computer_policy import (
+    delegation_times as _delegation_times,
+)
 from tests.support.agents.sequential.memory_runtime import (
     SequentialBoundMemoryAdmission,
     SequentialBoundMemoryCoordination,
@@ -83,7 +86,6 @@ from tests.support.agents.sequential.runtime import (
     AGENT_PLUGIN_ID,
     AGENT_PROVIDER_ID,
     _binding,
-    _delegation_times,
     sequential_runtime_fixture,
 )
 from tests.support.secrets.recording_vault import RecordingReadWriteVault

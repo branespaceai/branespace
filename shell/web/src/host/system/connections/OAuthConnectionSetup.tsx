@@ -1,4 +1,5 @@
-import { For, Show, createEffect, createMemo, createSignal, onCleanup, onMount, untrack } from "solid-js";
+import { ConnectionDisclosure, ConnectionSelect, ConnectionCheckbox } from "./ConnectionControls";
+import { Show, createEffect, createMemo, createSignal, onCleanup, onMount, untrack } from "solid-js";
 import type { OAuthAuthorizationStatus, OAuthClientSetupInput, OAuthConnectionOperations, OAuthSetupView } from "../../../contracts/connections/oauthConnections";
 import { UiAlert, UiAsyncButton } from "../../ui/UiPrimitives";
 import { OAuthApprovalContent } from "./OAuthApprovalContent";
@@ -263,7 +264,7 @@ export function OAuthConnectionSetup(props: Props) {
       <p>Finish signing in in the browser, then return here.</p>
     </Show>
     <Show when={canStart() && !signedIn()}>
-      <UiAsyncButton class="system-action" type="button" disabled={locked()} onClick={() => prepare()}>
+      <UiAsyncButton variant="primary" class="system-action" type="button" disabled={locked()} onClick={() => prepare()}>
         {setup()?.clientSetup?.state === "ready" ? "Continue to sign-in" : setup()?.step === "registration_required" ? "Check registration again" : status()?.lifecycleState === "absent" ? "Connect" : "Sign in again"}
       </UiAsyncButton>
     </Show>
@@ -282,10 +283,10 @@ export function OAuthConnectionSetup(props: Props) {
         <h5>{client().state === "metadata_review" ? "Find this server’s sign-in settings" : "Review Branespace’s client identity"}</h5>
         <pre class="remote-tools__review-text">{client().display_text}</pre>
         <div class="remote-tools__actions">
-          <UiAsyncButton class="system-action" type="button" disabled={locked() || props.nowEpochMs >= client().expires_at_epoch_ms || props.operations?.decideOAuthSetup === undefined} onClick={() => decide("approve")}>
+          <UiAsyncButton variant="primary" class="system-action" type="button" disabled={locked() || props.nowEpochMs >= client().expires_at_epoch_ms || props.operations?.decideOAuthSetup === undefined} onClick={() => decide("approve")}>
             {client().state === "metadata_review" ? "Read sign-in settings" : "Confirm client setup"}
           </UiAsyncButton>
-          <UiAsyncButton class="system-action system-action--quiet" type="button" disabled={locked() || props.nowEpochMs >= client().expires_at_epoch_ms || props.operations?.decideOAuthSetup === undefined} onClick={() => decide("deny")}>Cancel setup</UiAsyncButton>
+          <UiAsyncButton variant="quiet" class="system-action system-action--quiet" type="button" disabled={locked() || props.nowEpochMs >= client().expires_at_epoch_ms || props.operations?.decideOAuthSetup === undefined} onClick={() => decide("deny")}>Cancel setup</UiAsyncButton>
         </div>
         <Show when={props.nowEpochMs >= client().expires_at_epoch_ms}><p>This review expired. Refresh sign-in status to start a fresh review.</p></Show>
       </Show>
@@ -300,33 +301,22 @@ export function OAuthConnectionSetup(props: Props) {
       <Show when={client().state === "reading_metadata" || client().state === "registering"}><p>OAuth setup is in progress. Refresh sign-in status to inspect the result.</p></Show>
     </div>}</Show>
     <Show when={setup()?.registrationOptions}>{(options) => <div>
-      <label>OAuth client
-        <select aria-label="OAuth client registration" disabled={locked()} value={optionId()}
-          onChange={(event) => setOptionId(event.currentTarget.value)}>
-          <option value="">Choose a client</option>
-          <For each={options().items}>{(item) => <option value={item.optionId}>
-            {item.clientId} ({item.issuer})
-          </option>}</For>
-        </select>
-      </label>
-      <UiAsyncButton class="system-action" type="button" onClick={select}
+      <ConnectionSelect label="OAuth client" ariaLabel="OAuth client registration" value={optionId()} disabled={locked()}
+        onChange={setOptionId} placeholder="Choose a client"
+        options={options().items.map(item => ({ value: item.optionId, label: `${item.clientId} (${item.issuer})` }))} />
+      <UiAsyncButton variant="primary" class="system-action" type="button" onClick={select}
         disabled={locked() || optionId() === "" || props.nowEpochMs >= options().expiresAtEpochMs}>
         Use this client
       </UiAsyncButton>
     </div>}</Show>
     <Show when={setup()?.options}>{(options) => <div>
       <Show when={options().items.length !== 1}>
-      <label>Metadata adapter
-        <select aria-label="OAuth metadata adapter" disabled={locked()} value={optionId()}
-          onChange={(event) => setOptionId(event.currentTarget.value)}>
-          <option value="">Choose an adapter</option>
-          <For each={options().items}>{(item) => <option value={item.optionId}>{item.adapterId}</option>}</For>
-        </select>
-      </label>
+      <ConnectionSelect label="Metadata adapter" ariaLabel="OAuth metadata adapter" value={optionId()} disabled={locked()}
+        onChange={setOptionId} placeholder="Choose an adapter"
+        options={options().items.map(item => ({ value: item.optionId, label: item.adapterId }))} />
       </Show>
-      <label class="remote-tools__checkbox"><input type="checkbox" checked={allowRefresh()} disabled={locked()}
-        onChange={(event) => setAllowRefresh(event.currentTarget.checked)} /><span>Allow automatic credential refresh after sign-in</span></label>
-      <UiAsyncButton class="system-action" type="button" onClick={select}
+      <ConnectionCheckbox label="Allow automatic credential refresh after sign-in" checked={allowRefresh()} disabled={locked()} onChange={setAllowRefresh} />
+      <UiAsyncButton variant="primary" class="system-action" type="button" onClick={select}
         disabled={locked() || optionId() === "" || props.nowEpochMs >= options().expiresAtEpochMs}>
         Review connection
       </UiAsyncButton>
@@ -334,52 +324,52 @@ export function OAuthConnectionSetup(props: Props) {
     <Show when={setup()?.review}>{(review) => <div aria-label="OAuth approval review">
       <h5>{review().phase === "metadata_discovery" ? "Review metadata lookup" : "Review browser sign-in"}</h5>
       <OAuthApprovalContent review={review()} />
-      <details><summary>Verification fingerprint</summary><code>{review().fingerprint}</code></details>
+      <ConnectionDisclosure title="Verification fingerprint"><code>{review().fingerprint}</code></ConnectionDisclosure>
       <Show when={props.nowEpochMs >= review().expires_at_epoch_ms}>
         <p>This review expired. Refresh sign-in status before continuing.</p>
       </Show>
-      <UiAsyncButton class="system-action" type="button" onClick={() => decide("approve")}
+      <UiAsyncButton variant="primary" class="system-action" type="button" onClick={() => decide("approve")}
         disabled={locked() || props.nowEpochMs >= review().expires_at_epoch_ms || props.operations?.decideOAuthSetup === undefined}>
         {review().phase === "metadata_discovery" ? "Allow metadata lookup" : "Open sign-in page"}
       </UiAsyncButton>
-      <UiAsyncButton class="system-action system-action--quiet" type="button" onClick={() => decide("deny")}
+      <UiAsyncButton variant="quiet" class="system-action system-action--quiet" type="button" onClick={() => decide("deny")}
         disabled={locked() || props.nowEpochMs >= review().expires_at_epoch_ms || props.operations?.decideOAuthSetup === undefined}>Decline</UiAsyncButton>
     </div>}</Show>
     <Show when={busy()}><p role="status">Saving this step…</p></Show>
     <Show when={status()?.operationStage === "pending_callback" && props.operations?.cancelOAuth !== undefined}>
-      <UiAsyncButton class="system-action system-action--quiet" type="button" disabled={locked()}
+      <UiAsyncButton variant="quiet" class="system-action system-action--quiet" type="button" disabled={locked()}
         onClick={() => act("cancel")}>Cancel sign-in</UiAsyncButton>
     </Show>
     <Show when={status()?.operationId != null && !status()?.disconnectPending &&
       needsRecovery() && !recoveryChecked() &&
       props.operations?.reconcileOAuth !== undefined}>
-      <UiAsyncButton class="system-action" type="button" disabled={busy() || loading()}
+      <UiAsyncButton variant="primary" class="system-action" type="button" disabled={busy() || loading()}
         onClick={() => act("reconcile")}>Check sign-in result</UiAsyncButton>
     </Show>
     <Show when={error() || unconfirmed()}>
-      <UiAsyncButton class="system-action system-action--quiet" type="button"
+      <UiAsyncButton variant="quiet" class="system-action system-action--quiet" type="button"
         disabled={busy() || loading() || props.operations?.inspectOAuthAuthorization === undefined}
         onClick={() => refresh()}>Refresh sign-in status</UiAsyncButton>
     </Show>
-    <details class="remote-tools__advanced"><summary>Sign-in options</summary>
+    <ConnectionDisclosure title="Sign-in options">
       <div class="remote-tools__advanced-body">
       <Show when={canStart() && signedIn()}>
-        <UiAsyncButton class="system-action system-action--quiet" type="button" disabled={locked()} onClick={() => prepare()}>Sign in again</UiAsyncButton>
+        <UiAsyncButton variant="quiet" class="system-action system-action--quiet" type="button" disabled={locked()} onClick={() => prepare()}>Sign in again</UiAsyncButton>
       </Show>
       <Show when={canStart() && (props.consumerClass ?? "remote_mcp") === "remote_mcp"}>
         <p>Change the client identity or permissions if this service requires different sign-in settings.</p>
-        <UiAsyncButton class="system-action system-action--quiet" type="button" disabled={locked()} onClick={() => prepare(true)}>Change client setup</UiAsyncButton>
+        <UiAsyncButton variant="quiet" class="system-action system-action--quiet" type="button" disabled={locked()} onClick={() => prepare(true)}>Change client setup</UiAsyncButton>
       </Show>
       <Show when={status()?.authorizationId != null && props.operations?.disconnectOAuth !== undefined &&
       (status()?.disconnectPending || ["ready", "action_required", "revoked", "outcome_unknown"].includes(status()?.lifecycleState ?? ""))}>
       <p>Disconnect removes credentials from this device. Manage remote access with your provider.</p>
-      <UiAsyncButton class="system-action system-action--quiet" type="button" disabled={locked()}
+      <UiAsyncButton variant="quiet" class="system-action system-action--quiet" type="button" disabled={locked()}
         onClick={() => act("disconnect")}>{status()?.disconnectPending ? "Finish disconnecting" : "Disconnect"}</UiAsyncButton>
     </Show>
-      <Show when={!error() && !unconfirmed()}><UiAsyncButton class="system-action system-action--quiet" type="button"
+      <Show when={!error() && !unconfirmed()}><UiAsyncButton variant="quiet" class="system-action system-action--quiet" type="button"
       disabled={busy() || loading() || props.operations?.inspectOAuthAuthorization === undefined}
       onClick={() => refresh()}>Refresh sign-in status</UiAsyncButton></Show>
       </div>
-    </details>
+    </ConnectionDisclosure>
   </section>;
 }

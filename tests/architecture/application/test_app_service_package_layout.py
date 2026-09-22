@@ -41,6 +41,16 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             },
         }
         specialized_public_modules_by_package = {
+            # Small typed settings owners retain their cohesive service modules;
+            # these exact inventories still reject unrelated package growth.
+            Path("app/services/agents/construction"): {
+                "__init__.py",
+                "response_selection.py",
+            },
+            Path("app/services/governance/computer_delegation_policy"): {
+                "__init__.py",
+                "service.py",
+            },
             Path("app/services/extensions/registry"): {
                 "__init__.py",
                 "client.py",
@@ -53,6 +63,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 "__init__.py",
                 "assets.py",
                 "catalog.py",
+                "operations.py",
             },
         }
         allowed_modules_by_package = {
@@ -494,6 +505,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
 
         session_root = service_root / "agents/sessions"
         session_leaves = {
+            "construction": {"execution.py", "preparation.py", "review.py"},
             "contracts": {"dtos.py", "errors.py"},
             "lifecycle": {
                 "commands.py",

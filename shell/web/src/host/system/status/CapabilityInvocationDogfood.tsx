@@ -1,3 +1,4 @@
+import { Button } from "@brane-uikit";
 import { Show, createEffect, createMemo, createSignal } from "solid-js";
 
 import { ApiClientError } from "../../../bridge/transport/apiClient";
@@ -102,7 +103,7 @@ export function CapabilityInvocationDogfood(
             <span>{probeStateLabel(probeState())}</span>
           </div>
         </div>
-        <button
+        <Button variant="secondary"
           class="shell-button"
           type="button"
           disabled={
@@ -116,7 +117,7 @@ export function CapabilityInvocationDogfood(
           }}
         >
           Invoke
-        </button>
+        </Button>
       </div>
 
       <Show when={preflightLoading()}>

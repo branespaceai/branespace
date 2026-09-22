@@ -230,8 +230,8 @@ export function parseFunctionToolGrantReview(
     computerSelectionId: digest(r.computer_selection_id),
     computerResourceReference: opaque(r.computer_resource_reference),
     computerDisplayLabel: string(r.computer_display_label),
-    computerAllowance: integer(r.computer_allowance, 1, 16),
-    delegationLifetimeSeconds: integer(r.delegation_lifetime_seconds, 1, 3600),
+    computerAllowance: integer(r.computer_allowance, 1, Number.MAX_SAFE_INTEGER),
+    delegationLifetimeSeconds: integer(r.delegation_lifetime_seconds, 1, Number.MAX_SAFE_INTEGER),
     predicateCount: 1,
     computerApprovalClass: oneOf(r.computer_approval_class, ["per_operation"]),
   };

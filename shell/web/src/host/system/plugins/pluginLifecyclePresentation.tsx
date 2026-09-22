@@ -1,9 +1,79 @@
-import { Show } from "solid-js";
+import { Button, DropdownMenu, Icon } from "@brane-uikit";
+import { For, Show, createSignal, createUniqueId, onMount, type JSX } from "solid-js";
 
 import type { PluginLifecycleOperation } from "../../../contracts/plugins/pluginLifecycle";
 import type { PluginLifecycleProjection } from "../../../contracts/plugins/pluginSystem";
 import { UiAlert } from "../../ui/UiPrimitives";
 import { hasLocalPluginReleaseDifference } from "./pluginReleasePresentation";
+
+export interface PluginCardAction {
+  readonly label: string;
+  readonly disabled: boolean;
+  readonly onSelect: () => void;
+}
+
+/** Shared inventory/catalog presentation. Artwork remains a host-owned rendering slot. */
+export function PluginCard(props: {
+  readonly pluginId: string;
+  readonly name: string;
+  readonly summary: string;
+  readonly release: JSX.Element;
+  readonly icon?: JSX.Element;
+  readonly actions?: readonly PluginCardAction[];
+  readonly actionNote?: string;
+  readonly children?: JSX.Element;
+  readonly onOpen: (origin: HTMLButtonElement) => void;
+}) {
+  const summaryId = `plugin-summary-${createUniqueId()}`;
+  const [owner, setOwner] = createSignal<HTMLElement>();
+  const [menuOpen, setMenuOpen] = createSignal(false);
+  let detailsButton!: HTMLButtonElement;
+  let openingDetails = false;
+  onMount(() => setOwner(detailsButton.closest<HTMLElement>('[role="dialog"], [role="alertdialog"]') ?? document.body));
+  function openFromMenu() {
+    openingDetails = true;
+    setMenuOpen(false);
+    detailsButton.focus();
+    props.onOpen(detailsButton);
+  }
+  return <article class="plugin-card">
+    <button class="plugin-card__open" type="button" ref={detailsButton}
+      aria-label={`Open details for ${props.name}`} aria-haspopup="dialog" aria-describedby={summaryId}
+      onClick={(event) => props.onOpen(event.currentTarget)} />
+    <header class="plugin-card__header">
+      <div class="plugin-card__identity">
+        {props.icon ?? <PluginIcon pluginId={props.pluginId} />}
+        <div><h4>{props.name}</h4><div class="plugin-card__releases">{props.release}</div></div>
+      </div>
+      <Show when={props.actions !== undefined}>
+        <div class="plugin-card__tools">
+          <DropdownMenu open={menuOpen()} onOpenChange={setMenuOpen} modal={false} placement="bottom-end" gutter={6} fitViewport>
+            <DropdownMenu.Trigger as={Button} variant="quiet" size="small" class="br-icon-button"
+              aria-label={`Actions and details for ${props.name}`}><Icon name="more" /></DropdownMenu.Trigger>
+            <DropdownMenu.Portal mount={owner()}>
+              <DropdownMenu.Content class="br-popup br-menu plugin-card-menu__panel" aria-label={`Actions for ${props.name}`}
+                onCloseAutoFocus={(event) => { if (openingDetails) { event.preventDefault(); openingDetails = false; } }}>
+                <DropdownMenu.Item class="br-menu-item" onSelect={openFromMenu}>Open details</DropdownMenu.Item>
+                <Show when={(props.actions?.length ?? 0) > 0}>
+                  <DropdownMenu.Separator class="br-menu-separator" />
+                  <DropdownMenu.Group aria-label="Lifecycle actions">
+                    <For each={props.actions}>{(action) =>
+                      <DropdownMenu.Item class="br-menu-item" disabled={action.disabled}
+                        onSelect={action.onSelect}>{action.label}</DropdownMenu.Item>
+                    }</For>
+                  </DropdownMenu.Group>
+                  <Show when={props.actionNote}><p class="plugin-menu-note">{props.actionNote}</p></Show>
+                </Show>
+              </DropdownMenu.Content>
+            </DropdownMenu.Portal>
+          </DropdownMenu>
+        </div>
+      </Show>
+    </header>
+    <p id={summaryId} class="plugin-card__summary">{props.summary}</p>
+    {props.children}
+  </article>;
+}
 
 export function PluginIcon(props: { pluginId: string }) {
   const kind = () => {
@@ -122,10 +192,5 @@ export function SystemError(props: { message: string }) {
 }
 
 export function InfoIcon() {
-  return (
-    <svg viewBox="0 0 20 20" aria-hidden="true">
-      <circle cx="10" cy="10" r="7" />
-      <path d="M10 9v4M10 6.5h.01" />
-    </svg>
-  );
+  return <Icon name="info" />;
 }

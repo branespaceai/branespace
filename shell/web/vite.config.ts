@@ -1,10 +1,17 @@
 import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 
 import { defineConfig, loadEnv, type ViteDevServer } from "vite";
 import solid from "vite-plugin-solid";
 import { validateDevelopmentShellProxy } from "./serving/devShellProxy";
 
 const PLUGIN_VIEW_HOST_PATH = "/plugin-view-host.html";
+const BRANESPACE_VERSION = readFileSync(
+  new URL("../../branespace/release_identity/__init__.py", import.meta.url), "utf8",
+).match(/^__version__\s*=\s*"([^"\r\n]+)"$/m)?.[1];
+if (BRANESPACE_VERSION === undefined) {
+  throw new Error("Could not read Branespace's canonical release version.");
+}
 const PLUGIN_VIEW_HOST_BYTES = readFileSync(
   new URL("./public/plugin-view-host.html", import.meta.url),
 );
@@ -54,6 +61,9 @@ export default defineConfig(({ mode }) => {
   const apiTarget = env.BRANESPACE_API_TARGET || "http://127.0.0.1:8774";
 
   return {
+    define: {
+      "import.meta.env.BRANESPACE_VERSION": JSON.stringify(BRANESPACE_VERSION),
+    },
     plugins: [
       {
         name: "branespace-trusted-development-proxy",
@@ -64,6 +74,13 @@ export default defineConfig(({ mode }) => {
       fixedPluginViewHost(),
       solid(),
     ],
+    resolve: {
+      dedupe: ["solid-js"],
+      alias: [
+        { find: /^@brane-uikit$/, replacement: fileURLToPath(new URL("./src/brane_uikit/entry/index.ts", import.meta.url)) },
+        { find: /^@brane-uikit\/styles\.css$/, replacement: fileURLToPath(new URL("./src/brane_uikit/entry/styles.css", import.meta.url)) },
+      ],
+    },
     build: {
       // Production CSP admits local font files, not data-URL font payloads.
       assetsInlineLimit: 0,
@@ -76,6 +93,21 @@ export default defineConfig(({ mode }) => {
         "/api": {
           target: apiTarget,
           changeOrigin: false,
+          configure(proxy) {
+            proxy.on("error", (_error, _request, response) => {
+              if (!("setHeader" in response) || response.writableEnded) return;
+              if (response.headersSent) {
+                response.destroy();
+                return;
+              }
+              // Match the installed Shell's transport-outage response. Real
+              // Core responses (including authority failures) pass unchanged.
+              response.statusCode = 502;
+              response.setHeader("Cache-Control", "no-store");
+              response.setHeader("Content-Type", "text/plain; charset=utf-8");
+              response.end("Core is unavailable.");
+            });
+          },
         },
       },
     },

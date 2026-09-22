@@ -1,3 +1,4 @@
+import { profileButton, profileControl, changeProfileControl, profileValue } from "../configuration/profileTestControls";
 import { createRoot, createSignal } from "solid-js";
 import { render } from "solid-js/web";
 import { afterEach, describe, expect, test, vi } from "vitest";
@@ -169,10 +170,10 @@ function fixture(initial: readonly FunctionToolProfile[] = [], initialAgents: re
     revokeFunctionToolGrant: vi.fn(),
   };
   const changed = vi.fn();
-  const defaultsSnapshot = { revision: 1, defaults: {
+  const defaultsSnapshot = { revision: 1, policyRevision: 1, selectionRevision: 1, controls: {
     ...savedLimits, responseOperators: null,
   } };
-  const runDefaults = { getSnapshot: () => defaultsSnapshot,
+  const runControls = { getSnapshot: () => defaultsSnapshot,
     refresh: vi.fn().mockResolvedValue(defaultsSnapshot), subscribe: () => ({ dispose() {} }) };
   const openSettings = vi.fn();
   const closeDetails = vi.fn();
@@ -190,8 +191,8 @@ function fixture(initial: readonly FunctionToolProfile[] = [], initialAgents: re
           onRunProfilesChanged={changed}
           profileDetailsRequest={profileDetailsRequest}
           onProfileDetailsClose={closeDetails}
-          agenticRunDefaults={runDefaults}
-          onOpenAgenticSettings={openSettings}
+          runControls={runControls}
+          onOpenRunControls={openSettings}
           functionTools={{
             profiles,
             remoteTools: undefined,
@@ -203,39 +204,42 @@ function fixture(initial: readonly FunctionToolProfile[] = [], initialAgents: re
       host,
     ),
   );
-  return { host, old, profiles, changed, grants, runDefaults, openSettings, closeDetails };
+  return { host: document.body, old, profiles, changed, grants, runControls, openSettings, closeDetails };
 }
-function button(host: HTMLElement, name: string) {
-  const item = [...host.querySelectorAll<HTMLButtonElement>("button")].find(
-    (item) =>
-      (item.getAttribute("aria-label") ?? item.textContent?.trim()) === name,
-  );
-  if (!item) throw new Error(`Button missing: ${name}`);
-  return item;
-}
-function change(host: HTMLElement, label: string, value: string) {
-  const item = host.querySelector<HTMLInputElement | HTMLSelectElement>(
-    `[aria-label="${label}"]`,
-  )!;
-  item.value = value;
-  item.dispatchEvent(
-    new Event(item.tagName === "INPUT" ? "input" : "change", { bubbles: true }),
-  );
+const button = profileButton;
+function change(_host: HTMLElement, label: string, value: string) {
+  changeProfileControl(profileControl(document.body, label), value);
 }
 
 describe("function-tool profiles in Settings", () => {
+  test("searches profile names and models without changing saved profiles", async () => {
+    const { host, profiles, old } = fixture([GRANT_PROFILE]);
+    await vi.waitFor(() => expect(host.querySelectorAll("[data-profile-id]")).toHaveLength(1));
+    change(host, "Search profiles", "nothing matches this");
+    expect(host.querySelectorAll("[data-profile-id]")).toHaveLength(0);
+    expect(host.textContent).toContain("No matching profiles");
+    expect(host.querySelector(".profile-inventory__count")?.textContent).toBe("Run profiles: 0 of 1");
+    change(host, "Search profiles", GRANT_PROFILE.modelId);
+    expect(host.querySelectorAll("[data-profile-id]")).toHaveLength(1);
+    expect(host.querySelector(".profile-provider-model code")?.textContent).toBe(`(${GRANT_PROFILE.modelId})`);
+    expect(button(host, `Edit ${GRANT_PROFILE.displayName}`).getAttribute("data-variant")).toBe("primary");
+    expect(button(host, `Delete ${GRANT_PROFILE.displayName}`).getAttribute("data-variant")).toBe("quiet");
+    expect(profiles.replaceFunctionToolProfile).not.toHaveBeenCalled();
+    expect(old.setDefaultSequentialCompositionPreset).not.toHaveBeenCalled();
+  });
+
   test("a tools-changed warning in grid Details opens the same existing profile at Tools", async () => {
-    const { host, profiles, grants, changed } = fixture([GRANT_PROFILE]);
-    await vi.waitFor(() => expect(host.querySelector(`[data-profile-id="${PRESET_ID}"]`)).not.toBeNull());
-    button(host, `View details for ${GRANT_PROFILE.displayName}`).click();
+    const { host: _host, profiles, grants, changed } = fixture([GRANT_PROFILE]);
+    await vi.waitFor(() => expect(document.body.querySelector(`[data-profile-id="${PRESET_ID}"]`)).not.toBeNull());
+    button(document.body, `View details for ${GRANT_PROFILE.displayName}`).click();
     grants.inspectFunctionToolGrants.mockRejectedValueOnce(new FunctionToolProfileToolsChangedError());
-    button(host, "Review current permissions").click();
-    await vi.waitFor(() => expect(host.textContent).toContain("Tools changed."));
-    button(host, "Review profile tools").click();
-    await vi.waitFor(() => expect(host.querySelector('[aria-current="step"]')?.textContent).toContain("Tools & connections"));
-    expect(host.querySelector<HTMLInputElement>('input[aria-label="Profile name"]')?.value).toBe(GRANT_PROFILE.displayName);
-    expect(host.querySelector(".profile-details")).toBeNull();
-    expect(host.querySelectorAll(".function-tool-selected > li")).toHaveLength(1);
+    button(document.body, "Review current permissions").click();
+    await vi.waitFor(() => expect(document.body.textContent).toContain("Tools changed."));
+    button(document.body, "Review profile tools").click();
+    await vi.waitFor(() => expect(document.body.querySelector('.profile-wizard__progress')?.textContent).toContain("Tools & connections"));
+    expect(document.body.querySelector<HTMLInputElement>('input[aria-label="Profile name"]')?.value).toBe(GRANT_PROFILE.displayName);
+    expect(document.body.querySelector(".profile-details")).toBeNull();
+    expect(document.body.querySelectorAll(".function-tool-selected > li")).toHaveLength(1);
     expect(profiles.createFunctionToolProfile).not.toHaveBeenCalled();
     expect(profiles.replaceFunctionToolProfile).not.toHaveBeenCalled();
     expect(grants.authorizeFunctionToolGrants).not.toHaveBeenCalled();
@@ -288,20 +292,20 @@ describe("function-tool profiles in Settings", () => {
     ["unavailable", "function_tool_run_review_required", "Unavailable", "unavailable"],
     ["indeterminate", "inspection_failed", "Unknown", "unknown"],
   ] as const)("presents %s / %s consistently as %s without exposing status codes", async (availability, availabilityReason, label, state) => {
-    const { host, grants } = fixture([fixtureProfile({ availability, availabilityReason })]);
-    await vi.waitFor(() => expect(host.querySelector(`[data-profile-id="${PRESET_ID}"]`)).not.toBeNull());
-    const badge = host.querySelector('.profile-availability')!;
+    const { host: _host, grants } = fixture([fixtureProfile({ availability, availabilityReason })]);
+    await vi.waitFor(() => expect(document.body.querySelector(`[data-profile-id="${PRESET_ID}"]`)).not.toBeNull());
+    const badge = document.body.querySelector('.profile-availability')!;
     expect(badge.textContent).toBe(label);
     expect(badge.getAttribute('data-status')).toBe(state);
     expect(badge.getAttribute('title') ?? '').not.toContain(availabilityReason ?? "function_tool_run_review_required");
-    button(host, `View details for ${DRAFT.displayName}`).click();
-    const details = host.querySelector('.profile-details')!;
-    const statusTerm = [...details.querySelectorAll('dt')].find((term) => term.textContent === 'Status')!;
+    button(document.body, `View details for ${DRAFT.displayName}`).click();
+    const details = document.body.querySelector('.profile-details')!;
+    const statusTerm = [...details.querySelectorAll('th')].find((term) => term.textContent === 'Status')!;
     expect(statusTerm.nextElementSibling?.textContent).toBe(label);
     expect(details.querySelector('.system-callout')?.textContent ?? '').not.toContain(availabilityReason ?? "function_tool_run_review_required");
-    expect(host.textContent).not.toContain('Checked before each run');
-    const diagnostic = details.querySelector<HTMLDetailsElement>('.profile-technical-details')!;
-    expect(diagnostic.open).toBe(false);
+    expect(document.body.textContent).not.toContain('Checked before each run');
+    const diagnostic = details.querySelector<HTMLElement>('.profile-technical-details')!;
+    expect(diagnostic.querySelector(".br-accordion__trigger")?.getAttribute("aria-expanded")).toBe("false");
     if (availabilityReason) expect(diagnostic.textContent).toContain(availabilityReason);
     expect(grants.inspectFunctionToolGrants).not.toHaveBeenCalled();
     expect(grants.authorizeFunctionToolGrants).not.toHaveBeenCalled();
@@ -310,27 +314,27 @@ describe("function-tool profiles in Settings", () => {
   test("shows one Agent row and count when refreshes overlap an in-place tool upgrade", async () => {
     const original = plainAgent();
     const upgraded = fixtureProfile({ revision: `rev_${"3".repeat(32)}` });
-    const { host, old, profiles } = fixture([], [original]);
-    await vi.waitFor(() => expect(host.querySelector('[data-profile-id]')).not.toBeNull());
-    await vi.waitFor(() => expect(button(host, "Refresh profiles").disabled).toBe(false));
+    const { host: _host, old, profiles } = fixture([], [original]);
+    await vi.waitFor(() => expect(document.body.querySelector('[data-profile-id]')).not.toBeNull());
+    await vi.waitFor(() => expect(button(document.body, "Refresh profiles").disabled).toBe(false));
     let finish!: (value: { defaultPresetId: string; presets: [] }) => void;
     old.listSequentialCompositionPresets.mockImplementationOnce(
       () => new Promise((resolve) => { finish = resolve; }),
     );
     profiles.listFunctionToolProfiles.mockResolvedValue({ presets: [upgraded], nextAfterPresetId: null });
-    button(host, "Refresh profiles").click();
-    await vi.waitFor(() => expect(host.textContent).toContain("selected tools"));
-    expect(button(host, "Refresh profiles").disabled).toBe(true);
-    expect(host.querySelectorAll(`[data-profile-id="${PRESET_ID}"]`)).toHaveLength(1);
-    expect(host.querySelector('select[aria-label="Profile category"]')?.textContent).toContain("Run profiles · 1");
+    button(document.body, "Refresh profiles").click();
+    await vi.waitFor(() => expect(profiles.listFunctionToolProfiles).toHaveBeenCalledTimes(2));
+    expect(button(document.body, "Refresh profiles").disabled).toBe(true);
+    expect(document.body.querySelectorAll(`[data-profile-id="${PRESET_ID}"]`)).toHaveLength(1);
+    expect(document.body.querySelector('.profile-inventory__count')?.textContent).toContain("Run profiles: 1");
     finish({ defaultPresetId: PRESET_ID, presets: [] });
-    await vi.waitFor(() => expect(button(host, "Refresh profiles").disabled).toBe(false));
-    expect(host.querySelectorAll(`[data-profile-id="${PRESET_ID}"]`)).toHaveLength(1);
-    expect(host.querySelector('select[aria-label="Profile category"]')?.textContent).toContain("Run profiles · 1");
-    expect(host.querySelector('[role="alert"]')).toBeNull();
+    await vi.waitFor(() => expect(button(document.body, "Refresh profiles").disabled).toBe(false));
+    expect(document.body.querySelectorAll(`[data-profile-id="${PRESET_ID}"]`)).toHaveLength(1);
+    expect(document.body.querySelector('.profile-inventory__count')?.textContent).toContain("Run profiles: 1");
+    expect(document.body.querySelector('[role="alert"]')).toBeNull();
   });
   test("keeps saved provider selections visible after asynchronous choices arrive", async () => {
-    const { host, profiles } = fixture([GRANT_PROFILE]);
+    const { host: _host, profiles } = fixture([GRANT_PROFILE]);
     let finish!: (value: typeof CHOICES) => void;
     profiles.listFunctionToolCompositionOptions.mockReturnValueOnce(
       new Promise((resolve) => {
@@ -339,10 +343,10 @@ describe("function-tool profiles in Settings", () => {
     );
     await vi.waitFor(() =>
       expect(
-        host.querySelector(`[data-profile-id="${PRESET_ID}"]`),
+        document.body.querySelector(`[data-profile-id="${PRESET_ID}"]`),
       ).not.toBeNull(),
     );
-    button(host, `Edit ${DRAFT.displayName}`).click();
+    button(document.body, `Edit ${DRAFT.displayName}`).click();
     await vi.waitFor(() =>
       expect(
         profiles.listFunctionToolCompositionOptions,
@@ -351,8 +355,7 @@ describe("function-tool profiles in Settings", () => {
     finish(CHOICES);
     await vi.waitFor(() => {
       const value = (label: string) =>
-        host.querySelector<HTMLSelectElement>(`select[aria-label="${label}"]`)!
-          .selectedOptions[0]!.value;
+        profileValue(profileControl(document.body, label));
       expect(value("Agent provider")).toBe(DRAFT.agentProviderId);
       expect(value("Function-tool model")).toContain(DRAFT.modelId);
       expect(value("Function-tool computer")).toBe(
@@ -363,25 +366,25 @@ describe("function-tool profiles in Settings", () => {
   });
 
   test("puts access first, uses saved module limits, and keeps tool identities behind details", async () => {
-    const { host, grants, runDefaults, openSettings } = fixture([GRANT_PROFILE], [],
+    const { host: _host, grants, runControls, openSettings } = fixture([GRANT_PROFILE], [],
       { computerAllowance: 8, delegationLifetimeSeconds: 600 });
-    await vi.waitFor(() => expect(host.querySelector(`[data-profile-id="${PRESET_ID}"]`)).not.toBeNull());
-    button(host, `View details for ${DRAFT.displayName}`).click();
-    const details = host.querySelector('.profile-details')!;
+    await vi.waitFor(() => expect(document.body.querySelector(`[data-profile-id="${PRESET_ID}"]`)).not.toBeNull());
+    button(document.body, `View details for ${DRAFT.displayName}`).click();
+    const details = document.body.querySelector('.profile-details')!;
     expect(details.firstElementChild?.getAttribute('aria-label')).toBe('Profile permissions');
     expect(details.querySelectorAll('input[type="number"]')).toHaveLength(0);
-    const tools = details.querySelector<HTMLDetailsElement>('.profile-selected-tools')!;
-    expect(tools.open).toBe(false);
+    const tools = details.querySelector<HTMLElement>('.profile-selected-tools')!;
+    expect(tools.querySelector(".br-accordion__trigger")?.getAttribute("aria-expanded")).toBe("false");
     expect(tools.querySelector('table')?.getAttribute('aria-label')).toBe('Selected profile tools');
     expect(tools.textContent).not.toContain(GRANT_PROFILE.functionToolBindings[0]!.sourceId);
-    tools.querySelector('summary')!.click();
-    button(host, `Details for ${GRANT_PROFILE.functionToolBindings[0]!.publicName}`).click();
+    tools.querySelector<HTMLButtonElement>('.br-accordion__trigger')!.click();
+    button(document.body, `Details for ${GRANT_PROFILE.functionToolBindings[0]!.publicName}`).click();
     expect(tools.textContent).toContain(GRANT_PROFILE.functionToolBindings[0]!.sourceId);
-    button(host, 'Run settings').click();
+    button(document.body, 'Run controls').click();
     expect(openSettings).toHaveBeenCalledOnce();
-    button(host, 'Review current permissions').click();
+    button(document.body, 'Review current permissions').click();
     await vi.waitFor(() => expect(grants.inspectFunctionToolGrants).toHaveBeenCalledOnce());
-    expect(runDefaults.refresh).toHaveBeenCalled();
+    expect(runControls.refresh).toHaveBeenCalled();
     expect(grants.inspectFunctionToolGrants).toHaveBeenCalledWith(expect.objectContaining({
       computerAllowance: 8, delegationLifetimeSeconds: 600,
     }));
@@ -389,7 +392,7 @@ describe("function-tool profiles in Settings", () => {
   });
 
   test("keeps Profile details open until an in-flight permission command settles", async () => {
-    const { host, grants } = fixture([GRANT_PROFILE]);
+    const { host: _host, grants } = fixture([GRANT_PROFILE]);
     let finish!: () => void;
     grants.authorizeFunctionToolGrants.mockImplementationOnce(
       () =>
@@ -399,37 +402,37 @@ describe("function-tool profiles in Settings", () => {
     );
     await vi.waitFor(() =>
       expect(
-        host.querySelector(`[data-profile-id="${PRESET_ID}"]`),
+        document.body.querySelector(`[data-profile-id="${PRESET_ID}"]`),
       ).not.toBeNull(),
     );
-    button(host, `View details for ${DRAFT.displayName}`).click();
-    button(host, "Review current permissions").click();
+    button(document.body, `View details for ${DRAFT.displayName}`).click();
+    button(document.body, "Review current permissions").click();
     await vi.waitFor(() =>
-      expect(host.textContent).toContain("Allow 4 permissions"),
+      expect(document.body.textContent).toContain("Allow 4 permissions"),
     );
-    button(host, "Allow 4 permissions").click();
+    button(document.body, "Allow 4 permissions").click();
     await vi.waitFor(() => expect(grants.authorizeFunctionToolGrants).toHaveBeenCalledOnce());
-    expect(button(host, "Close profile details").disabled).toBe(true);
-    expect(button(host, "Done").disabled).toBe(true);
-    const dialog = host.querySelector('[role="dialog"]')!;
+    expect(button(document.body, "Close profile details").disabled).toBe(true);
+    expect(button(document.body, "Done").disabled).toBe(true);
+    const dialog = document.body.querySelector('[role="dialog"]')!;
     dialog.dispatchEvent(
       new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
     );
-    expect(host.querySelector('[role="dialog"]')).toBe(dialog);
+    expect(document.body.querySelector('[role="dialog"]')).toBe(dialog);
     finish();
-    await vi.waitFor(() => expect(button(host, "Done").disabled).toBe(false));
-    button(host, "Done").click();
-    expect(host.querySelector('[role="dialog"]')).toBeNull();
+    await vi.waitFor(() => expect(button(document.body, "Done").disabled).toBe(false));
+    button(document.body, "Done").click();
+    expect(document.body.querySelector('[role="dialog"]')).toBeNull();
   });
 
   test("reads shared MCP dependencies only on request and follows a page with no matches", async () => {
-    const { host, profiles } = fixture([fixtureProfile()]);
+    const { host: _host, profiles } = fixture([fixtureProfile()]);
     await vi.waitFor(() =>
       expect(
-        host.querySelector(`[data-profile-id="${PRESET_ID}"]`),
+        document.body.querySelector(`[data-profile-id="${PRESET_ID}"]`),
       ).not.toBeNull(),
     );
-    button(host, `View details for ${DRAFT.displayName}`).click();
+    button(document.body, `View details for ${DRAFT.displayName}`).click();
     expect(profiles.listFunctionToolLeafDependents).not.toHaveBeenCalled();
     const after = `preset_${"4".repeat(32)}`;
     profiles.listFunctionToolLeafDependents.mockResolvedValueOnce({
@@ -438,11 +441,11 @@ describe("function-tool profiles in Settings", () => {
       examinedProfileCount: 50,
       nextAfterPresetId: after,
     });
-    host.querySelector('.profile-selected-tools > summary')!.dispatchEvent(new MouseEvent('click', { bubbles: true }));
-    button(host, "Details for Remote lookup").click();
-    button(host, "Show profiles sharing permission for Remote lookup").click();
+    document.body.querySelector('.profile-selected-tools .br-accordion__trigger')!.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    button(document.body, "Details for Remote lookup").click();
+    button(document.body, "Show profiles sharing permission for Remote lookup").click();
     await vi.waitFor(() =>
-      expect(host.textContent).toContain("No matching profiles on this page"),
+      expect(document.body.textContent).toContain("No matching profiles on this page"),
     );
     expect(profiles.listFunctionToolLeafDependents).toHaveBeenLastCalledWith(
       expect.objectContaining({
@@ -462,15 +465,15 @@ describe("function-tool profiles in Settings", () => {
         },
       ],
     });
-    button(host, "Next dependency page").click();
+    button(document.body, "Next dependency page").click();
     await vi.waitFor(() =>
-      expect(host.textContent).toContain("<script>Shared profile</script>"),
+      expect(document.body.textContent).toContain("<script>Shared profile</script>"),
     );
-    expect(host.querySelector("script")).toBeNull();
+    expect(document.body.querySelector("script")).toBeNull();
     expect(profiles.listFunctionToolLeafDependents).toHaveBeenLastCalledWith(
       expect.objectContaining({ afterPresetId: after }),
     );
-    expect(host.textContent).toContain(
+    expect(document.body.textContent).toContain(
       "Running work and direct tool use may also depend on this permission",
     );
     expect(profiles.createFunctionToolProfile).not.toHaveBeenCalled();
@@ -505,15 +508,15 @@ describe("function-tool profiles in Settings", () => {
         host,
       ),
     );
-    button(host, "Show profiles sharing permission for Remote lookup").click();
+    button(document.body, "Show profiles sharing permission for Remote lookup").click();
     expect(read).toHaveBeenCalledTimes(1);
     setOperations(undefined);
     resolve(DEPENDENCIES);
     await Promise.resolve();
     expect(read.mock.calls[0]![0].signal.aborted).toBe(true);
-    expect(host.querySelector("section")).toBeNull();
+    expect(document.body.querySelector("section")).toBeNull();
     expect(
-      button(host, "Show profiles sharing permission for Remote lookup")
+      button(document.body, "Show profiles sharing permission for Remote lookup")
         .disabled,
     ).toBe(true);
   });
@@ -569,26 +572,26 @@ describe("function-tool profiles in Settings", () => {
   test.each([false, true])("creates an Agent with optional tools (%s) and the shared default", async (withTools) => {
     const { host, old, profiles } = fixture();
     profiles.listFunctionToolOptions.mockResolvedValue({ ...OPTIONS, options: [TOOL_OPTIONS[0]!] });
-    await vi.waitFor(() => expect(button(host, "Create profile").disabled).toBe(false));
-    button(host, "Create profile").click();
+    await vi.waitFor(() => expect(button(document.body, "Create profile").disabled).toBe(false));
+    button(document.body, "Create profile").click();
     expect([...host.querySelectorAll(".profile-type-cards strong")].map((item) => item.textContent))
       .toEqual(["Basic Inference", "Agent"]);
-    host.querySelector<HTMLInputElement>('input[value="sequential"]')!.click();
+    document.body.querySelector<HTMLInputElement>('input[value="sequential"]')!.click();
     change(host, "Profile name", DRAFT.displayName);
     change(host, "Agent provider", DRAFT.agentProviderId);
-    await vi.waitFor(() => expect(button(host, "Tools & connections").disabled).toBe(false));
-    button(host, "Tools & connections").click();
+    await vi.waitFor(() => expect(button(document.body, "Tools & connections").disabled).toBe(false));
+    button(document.body, "Tools & connections").dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
     if (withTools) {
-      button(host, "Browse installed tools").click();
-      await vi.waitFor(() => expect(host.querySelector('[aria-label="Select tool Read notes"]')).not.toBeNull());
-      host.querySelector<HTMLInputElement>('[aria-label="Select tool Read notes"]')!.click();
+      button(document.body, "Browse installed tools").click();
+      await vi.waitFor(() => expect(document.body.querySelector('[aria-label="Select tool Read notes"]')).not.toBeNull());
+      document.body.querySelector<HTMLInputElement>('[aria-label="Select tool Read notes"]')!.click();
     }
-    button(host, "Review").click();
-    expect(button(host, "Finish").disabled).toBe(false);
-    button(host, "Finish").click();
-    await vi.waitFor(() => expect(host.querySelector('[role="dialog"]')).toBeNull());
-    expect(host.textContent).toContain("Default for Agent runs");
-    expect(host.querySelectorAll(`[data-profile-id="${PRESET_ID}"]`)).toHaveLength(1);
+    button(document.body, "Review").dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    expect(button(document.body, "Finish").disabled).toBe(false);
+    button(document.body, "Finish").click();
+    await vi.waitFor(() => expect(document.body.querySelector('[role="dialog"]')).toBeNull());
+    expect(document.body.querySelector('[data-profile-id="' + PRESET_ID + '"] .profile-default-badge')?.textContent).toBe("Default");
+    expect(document.body.querySelectorAll(`[data-profile-id="${PRESET_ID}"]`)).toHaveLength(1);
     expect(old.setDefaultSequentialCompositionPreset).toHaveBeenCalledWith(expect.objectContaining({ presetId: PRESET_ID }));
     expect(profiles.createFunctionToolProfile).toHaveBeenCalledTimes(withTools ? 1 : 0);
     expect(old.createSequentialCompositionPreset).toHaveBeenCalledTimes(withTools ? 0 : 1);
@@ -599,19 +602,19 @@ describe("function-tool profiles in Settings", () => {
 
   test("adds tools to an existing Agent without losing its identity, native selections or default", async () => {
     const original = plainAgent({ webSearchProviderId: "fixture.web", webSearchProviderPluginId: "fixture.model", webSearchModelId: "web-model" });
-    const { host, old, profiles } = fixture([], [original]);
+    const { host: _host, old, profiles } = fixture([], [original]);
     profiles.listFunctionToolOptions.mockResolvedValue({ ...OPTIONS, presetId: PRESET_ID, presetRevision: REVISION, options: [TOOL_OPTIONS[0]!] });
-    await vi.waitFor(() => expect(button(host, `Edit ${DRAFT.displayName}`).disabled).toBe(false));
-    button(host, `Edit ${DRAFT.displayName}`).click();
-    await vi.waitFor(() => expect(button(host, "Tools & connections").disabled).toBe(false));
-    button(host, "Tools & connections").click();
-    button(host, "Browse installed tools").click();
-    await vi.waitFor(() => expect(host.querySelector('[aria-label="Select tool Read notes"]')).not.toBeNull());
-    host.querySelector<HTMLInputElement>('[aria-label="Select tool Read notes"]')!.click();
-    button(host, "Review").click();
-    expect(button(host, "Finish").disabled).toBe(false);
-    button(host, "Finish").click();
-    await vi.waitFor(() => expect(host.querySelector('[role="dialog"]')).toBeNull());
+    await vi.waitFor(() => expect(button(document.body, `Edit ${DRAFT.displayName}`).disabled).toBe(false));
+    button(document.body, `Edit ${DRAFT.displayName}`).click();
+    await vi.waitFor(() => expect(button(document.body, "Tools & connections").disabled).toBe(false));
+    button(document.body, "Tools & connections").dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    button(document.body, "Browse installed tools").click();
+    await vi.waitFor(() => expect(document.body.querySelector('[aria-label="Select tool Read notes"]')).not.toBeNull());
+    document.body.querySelector<HTMLInputElement>('[aria-label="Select tool Read notes"]')!.click();
+    button(document.body, "Review").dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    expect(button(document.body, "Finish").disabled).toBe(false);
+    button(document.body, "Finish").click();
+    await vi.waitFor(() => expect(document.body.querySelector('[role="dialog"]')).toBeNull());
     expect(profiles.replaceFunctionToolProfile).toHaveBeenCalledWith(expect.objectContaining({
       presetId: PRESET_ID, expectedRevision: REVISION, displayName: original.displayName,
       agentProviderId: original.agentProviderId, modelId: original.modelId,
@@ -622,96 +625,96 @@ describe("function-tool profiles in Settings", () => {
     expect(profiles.listFunctionToolOptions).toHaveBeenCalledWith(expect.objectContaining({ presetId: PRESET_ID, presetRevision: REVISION }));
     expect(old.replaceSequentialCompositionPreset).not.toHaveBeenCalled();
     expect(profiles.createFunctionToolProfile).not.toHaveBeenCalled();
-    expect(host.textContent).not.toContain("default correlation");
-    expect(host.querySelectorAll(`[data-profile-id="${PRESET_ID}"]`)).toHaveLength(1);
-    expect(host.querySelector('select[aria-label="Profile category"]')?.textContent).toContain("Run profiles · 1");
-    expect(host.textContent).toContain("Default for Agent runs");
-    button(host, "Refresh profiles").click();
-    await vi.waitFor(() => expect(button(host, "Refresh profiles").disabled).toBe(false));
-    expect(host.textContent).not.toContain("default correlation");
-    expect(host.querySelectorAll(`[data-profile-id="${PRESET_ID}"]`)).toHaveLength(1);
-    button(host, `Edit ${DRAFT.displayName}`).click();
-    await vi.waitFor(() => expect(host.querySelector('[role="dialog"]')).not.toBeNull());
-    expect(host.textContent).toContain("Read notes");
+    expect(document.body.textContent).not.toContain("default correlation");
+    expect(document.body.querySelectorAll(`[data-profile-id="${PRESET_ID}"]`)).toHaveLength(1);
+    expect(document.body.querySelector('.profile-inventory__count')?.textContent).toContain("Run profiles: 1");
+    expect(document.body.querySelector('[data-profile-id="' + PRESET_ID + '"] .profile-default-badge')?.textContent).toBe("Default");
+    button(document.body, "Refresh profiles").click();
+    await vi.waitFor(() => expect(button(document.body, "Refresh profiles").disabled).toBe(false));
+    expect(document.body.textContent).not.toContain("default correlation");
+    expect(document.body.querySelectorAll(`[data-profile-id="${PRESET_ID}"]`)).toHaveLength(1);
+    button(document.body, `Edit ${DRAFT.displayName}`).click();
+    await vi.waitFor(() => expect(document.body.querySelector('[role="dialog"]')).not.toBeNull());
+    expect(document.body.textContent).toContain("Read notes");
   });
 
   test("reports a confirmed edit separately from a failed profile refresh and does not repeat the save", async () => {
-    const { host, old, profiles } = fixture([], [plainAgent()]);
+    const { host: _host, old, profiles } = fixture([], [plainAgent()]);
     profiles.listFunctionToolOptions.mockResolvedValue({ ...OPTIONS, presetId: PRESET_ID, presetRevision: REVISION, options: [TOOL_OPTIONS[0]!] });
-    await vi.waitFor(() => expect(button(host, `Edit ${DRAFT.displayName}`).disabled).toBe(false));
-    button(host, `Edit ${DRAFT.displayName}`).click();
-    await vi.waitFor(() => expect(button(host, "Tools & connections").disabled).toBe(false));
-    button(host, "Tools & connections").click();
-    button(host, "Browse installed tools").click();
-    await vi.waitFor(() => expect(host.querySelector('[aria-label="Select tool Read notes"]')).not.toBeNull());
-    host.querySelector<HTMLInputElement>('[aria-label="Select tool Read notes"]')!.click();
-    button(host, "Review").click();
+    await vi.waitFor(() => expect(button(document.body, `Edit ${DRAFT.displayName}`).disabled).toBe(false));
+    button(document.body, `Edit ${DRAFT.displayName}`).click();
+    await vi.waitFor(() => expect(button(document.body, "Tools & connections").disabled).toBe(false));
+    button(document.body, "Tools & connections").dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    button(document.body, "Browse installed tools").click();
+    await vi.waitFor(() => expect(document.body.querySelector('[aria-label="Select tool Read notes"]')).not.toBeNull());
+    document.body.querySelector<HTMLInputElement>('[aria-label="Select tool Read notes"]')!.click();
+    button(document.body, "Review").dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
     old.listSequentialCompositionPresets.mockRejectedValueOnce(new Error("Fixture read unavailable"));
-    button(host, "Finish").click();
-    await vi.waitFor(() => expect(host.querySelector('[role="dialog"]')).toBeNull());
-    expect(host.textContent).toContain("Change saved, but profiles could not be refreshed.");
-    expect(host.querySelectorAll('[role="alert"]')).toHaveLength(1);
-    expect(host.textContent).not.toContain("Fixture read unavailable");
-    expect(host.querySelectorAll(`[data-profile-id="${PRESET_ID}"]`)).toHaveLength(1);
-    expect(host.querySelector('select[aria-label="Profile category"]')?.textContent).toContain("Run profiles · 1");
+    button(document.body, "Finish").click();
+    await vi.waitFor(() => expect(document.body.querySelector('[role="dialog"]')).toBeNull());
+    expect(document.body.textContent).toContain("Change saved, but profiles could not be refreshed.");
+    expect(document.body.querySelectorAll('[role="alert"]')).toHaveLength(1);
+    expect(document.body.textContent).not.toContain("Fixture read unavailable");
+    expect(document.body.querySelectorAll(`[data-profile-id="${PRESET_ID}"]`)).toHaveLength(1);
+    expect(document.body.querySelector('.profile-inventory__count')?.textContent).toContain("Run profiles: 1");
     expect(profiles.replaceFunctionToolProfile).toHaveBeenCalledOnce();
     expect(profiles.createFunctionToolProfile).not.toHaveBeenCalled();
-    button(host, "Refresh profiles").click();
-    await vi.waitFor(() => expect(button(host, "Refresh profiles").disabled).toBe(false));
-    expect(host.textContent).not.toContain("could not be refreshed");
-    expect(host.textContent).toContain("Default for Agent runs");
+    button(document.body, "Refresh profiles").click();
+    await vi.waitFor(() => expect(button(document.body, "Refresh profiles").disabled).toBe(false));
+    expect(document.body.textContent).not.toContain("could not be refreshed");
+    expect(document.body.querySelector('[data-profile-id="' + PRESET_ID + '"] .profile-default-badge')?.textContent).toBe("Default");
     expect(profiles.replaceFunctionToolProfile).toHaveBeenCalledOnce();
   });
 
   test("changing conversation inputs requires selected tools to be reviewed again", async () => {
     const { host, profiles } = fixture([], [plainAgent()]);
     profiles.listFunctionToolOptions.mockResolvedValue({ ...OPTIONS, options: [TOOL_OPTIONS[0]!] });
-    await vi.waitFor(() => expect(button(host, `Edit ${DRAFT.displayName}`).disabled).toBe(false));
-    button(host, `Edit ${DRAFT.displayName}`).click();
-    await vi.waitFor(() => expect(button(host, "Tools & connections").disabled).toBe(false));
-    button(host, "Tools & connections").click();
-    button(host, "Browse installed tools").click();
-    await vi.waitFor(() => expect(host.querySelector('[aria-label="Select tool Read notes"]')).not.toBeNull());
-    host.querySelector<HTMLInputElement>('[aria-label="Select tool Read notes"]')!.click();
+    await vi.waitFor(() => expect(button(document.body, `Edit ${DRAFT.displayName}`).disabled).toBe(false));
+    button(document.body, `Edit ${DRAFT.displayName}`).click();
+    await vi.waitFor(() => expect(button(document.body, "Tools & connections").disabled).toBe(false));
+    button(document.body, "Tools & connections").dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    button(document.body, "Browse installed tools").click();
+    await vi.waitFor(() => expect(document.body.querySelector('[aria-label="Select tool Read notes"]')).not.toBeNull());
+    document.body.querySelector<HTMLInputElement>('[aria-label="Select tool Read notes"]')!.click();
     change(host, "Conversation inputs for tools", OPTIONAL_CONTEXT_FUNCTION_TOOLS);
-    button(host, "Review").click();
-    expect(button(host, "Finish").disabled).toBe(true);
+    button(document.body, "Review").dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    expect(button(document.body, "Finish").disabled).toBe(true);
     expect(profiles.replaceFunctionToolProfile).not.toHaveBeenCalled();
-    button(host, "Tools & connections").click();
-    button(host, "Remove tool Read notes").click();
-    button(host, "Review").click();
-    expect(button(host, "Finish").disabled).toBe(false);
+    button(document.body, "Tools & connections").dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    button(document.body, "Remove tool Read notes").click();
+    button(document.body, "Review").dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    expect(button(document.body, "Finish").disabled).toBe(false);
   });
 
   test("an existing Agent with tools can become the default and clear it", async () => {
-    const { host, old } = fixture([fixtureProfile()]);
-    await vi.waitFor(() => expect(button(host, `Make default ${DRAFT.displayName}`).disabled).toBe(false));
-    button(host, `Make default ${DRAFT.displayName}`).click();
-    await vi.waitFor(() => expect(button(host, `Clear default for ${DRAFT.displayName}`).disabled).toBe(false));
+    const { host: _host, old } = fixture([fixtureProfile()]);
+    await vi.waitFor(() => expect(button(document.body, `Make default ${DRAFT.displayName}`).disabled).toBe(false));
+    button(document.body, `Make default ${DRAFT.displayName}`).click();
+    await vi.waitFor(() => expect(button(document.body, `Clear default for ${DRAFT.displayName}`).disabled).toBe(false));
     expect(old.setDefaultSequentialCompositionPreset).toHaveBeenCalledWith(expect.objectContaining({ presetId: PRESET_ID, expectedRevision: REVISION }));
-    button(host, `Clear default for ${DRAFT.displayName}`).click();
-    await vi.waitFor(() => expect(host.textContent).toContain("Not default"));
+    button(document.body, `Clear default for ${DRAFT.displayName}`).click();
+    await vi.waitFor(() => expect(button(document.body, `Make default ${DRAFT.displayName}`).disabled).toBe(false));
     expect(old.clearDefaultSequentialCompositionPreset).toHaveBeenCalledOnce();
   });
 
   test("inspects ordered saved tools and deletes only the new family with explicit revision-fenced confirmation", async () => {
-    const { host, profiles, old, changed } = fixture([fixtureProfile()]);
+    const { host: _host, profiles, old, changed } = fixture([fixtureProfile()]);
     await vi.waitFor(() =>
       expect(
-        host.querySelector(`[data-profile-id="${PRESET_ID}"]`),
+        document.body.querySelector(`[data-profile-id="${PRESET_ID}"]`),
       ).not.toBeNull(),
     );
-    button(host, `View details for ${DRAFT.displayName}`).click();
-    expect(host.textContent).toContain("Selected tools · 2");
-    expect(host.textContent).toContain(
+    button(document.body, `View details for ${DRAFT.displayName}`).click();
+    expect(document.body.textContent).toContain("Selected tools · 2");
+    expect(document.body.textContent).toContain(
       "This profile is unavailable. Review its settings, plugins and connections.",
     );
-    button(host, "Done").click();
-    button(host, `Delete ${DRAFT.displayName}`).click();
+    button(document.body, "Done").click();
+    button(document.body, `Delete ${DRAFT.displayName}`).click();
     expect(profiles.deleteFunctionToolProfile).not.toHaveBeenCalled();
-    button(host, "Delete profile").click();
+    button(document.body, "Delete profile").click();
     await vi.waitFor(() =>
-      expect(host.querySelector(`[data-profile-id="${PRESET_ID}"]`)).toBeNull(),
+      expect(document.body.querySelector(`[data-profile-id="${PRESET_ID}"]`)).toBeNull(),
     );
     expect(profiles.deleteFunctionToolProfile).toHaveBeenCalledWith(
       expect.objectContaining({

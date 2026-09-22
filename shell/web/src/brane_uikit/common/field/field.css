@@ -1,0 +1,15 @@
+/* UIKit-owned. */
+@layer br.controls {
+  .br-field { display: flex; flex-direction: column; gap: .375rem; min-width: 0; }
+  .br-input, .br-select, .br-combobox, .br-number__control {
+    width: 100%; min-width: 0; min-height: var(--br-control-height); border: 1px solid var(--br-control-border);
+    border-radius: var(--br-radius-control); background: var(--br-inset); color: var(--br-text);
+    transition: border-color var(--br-duration-fast), box-shadow var(--br-duration-fast);
+  }
+  .br-input::placeholder, .br-combobox__input::placeholder { color: var(--br-text-muted); opacity: 1; }
+  .br-input:hover, .br-select:hover, .br-combobox:hover, .br-number__control:hover { border-color: var(--br-border-strong); }
+  .br-input:focus-visible, .br-select:focus-visible { outline-offset: 2px; }
+  .br-combobox:focus-within, .br-number__control:focus-within { outline: var(--br-focus-width) solid var(--br-focus); outline-offset: 2px; }
+  .br-error { color: var(--br-danger); font-size: .75rem; }
+  .br-select .br-icon, .br-combobox > .br-icon { color: var(--br-text-muted); width: .95rem; height: .95rem; }
+}
