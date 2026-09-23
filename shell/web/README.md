@@ -87,6 +87,10 @@ profile identities remain read-only semantics.
 
 ## Development
 
+For presentation changes, follow the
+[Web Shell UX conventions](src/brane_uikit/docs/web-shell-ux.md). They collect
+the shared UIKit patterns and intentional exceptions agreed during the redesign.
+
 ### Brand assets
 
 The official 256×256 purple/cyan icon is bundled with UIKit at

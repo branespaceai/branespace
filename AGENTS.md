@@ -16,7 +16,8 @@ work being done:
 1. Inspect the working tree and the source, tests, and configuration directly
    relevant to the task.
 2. For product direction, architecture, terminology, or experience design, read
-   `docs/vision/VISION.md`.
+   `docs/vision/VISION.md`. For Web Shell presentation work, also read
+   `shell/web/src/brane_uikit/docs/web-shell-ux.md`.
 3. Before changing architecture, read `docs/adr/README.md`, then only the
    governing Current Decision Spine anchors, their current amendments or
    supersession metadata, and any exact normative companion required by the

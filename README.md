@@ -400,6 +400,8 @@ Memory content, raw computer output, or live handoff tokens in reports.
   recovery, and versioned operator contracts.
 - [Web Shell development](shell/web/README.md) — the separate local frontend
   development loop.
+- [Web Shell UX conventions](shell/web/src/brane_uikit/docs/web-shell-ux.md) —
+  shared UIKit patterns, product copy, interaction rules, and scoped exceptions.
 
 ## License
 

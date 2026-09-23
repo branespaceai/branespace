@@ -1,5 +1,10 @@
 # UIKit integration (R&D)
 
+For current presentation conventions, read the
+[Web Shell UX guide](../../shell/web/src/brane_uikit/docs/web-shell-ux.md).
+This migration log retains historical implementation notes and checks; those
+checks are not fresh verification or release qualification of the current tree.
+
 Canonical source: `shell/web/src/brane_uikit`, adopted from the supplied branespace UIKit
 0.2.0 source project. Its `entry/index.ts` and ordered `entry/styles.css` are
 available as `@brane-uikit` and `@brane-uikit/styles.css`. Internal imports stay
