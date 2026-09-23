@@ -9,6 +9,10 @@ Accepted
 Accepted on 2026-09-17 after the owner approved the revised global kernel
 envelope and explicitly authorized implementation.
 
+In-place amended on 2026-09-22, with ADR-161, after the owner authorized explicit
+retirement and rebuilding of an unfinished index while preserving failed-attempt
+history and disclosing possible repeated embedding calls.
+
 Amends: ADR-004, ADR-161
 
 Builds on ADR-001, ADR-002, ADR-010, ADR-016, ADR-023, ADR-034, ADR-040,
@@ -109,6 +113,19 @@ closure, or a replacement index cannot settle an older unknown external effect.
 Unknown effects permit only admitted inspection or reconciliation, never blind
 retry. Generic MCP may have no available settlement proof and remain unresolved.
 ADR-159/160's Run, Move, custody, token, and no-replay rules remain unchanged.
+
+For host-local relevance only, the explicit abandonment proof defined by ADR-161
+may resolve the exact indexing-availability incident. It records the operator's
+decision and confirmed retirement of the unfinished generation; it does not
+settle or rewrite the historical model-effect outcome. Resolution retains that
+history and is conditional on the captured failure revision. A replacement
+index's success alone remains insufficient. Rebuilding uses a separately admitted
+successor and current grants, never replay of the old operation.
+
+An owner implementation may update the recovery options of the same active
+failure through a canonical metadata event. This changes neither its original
+evidence nor its observation revision or uncertain outcome. Repeated unchanged
+options are idempotent, and stale options cannot supply execution authority.
 
 ### Exact Amendments
 

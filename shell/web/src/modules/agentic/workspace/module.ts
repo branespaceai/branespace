@@ -239,7 +239,8 @@ class AgenticWorkspaceController implements FrontendViewController {
     if (this.#disposed || this.context.abortSignal.aborted) {
       throw new Error("Agentic workspace was closed before mount.");
     }
-    const elements = buildWorkspace(this.context.view.id, (value) => void this.#profiles.selectProfile(value));
+    const elements = buildWorkspace(this.context.view.id,
+      (value) => void this.#profiles.selectProfile(value), () => this.#profiles.retryProfiles());
     this.#elements = elements;
     this.#artifactPresentation = new ArtifactPresentationController({
       elements,
@@ -294,7 +295,8 @@ class AgenticWorkspaceController implements FrontendViewController {
     elements.goal.value = this.#initialDraftText;
     container.append(elements.root);
     this.#resizeComposer = bindComposerSizing(elements.goal, this.#lifecycle.signal);
-    this.#tooltipBindings = [elements.root, elements.artifactDialog.body, elements.authorityDialog.body]
+    this.#tooltipBindings = [elements.root, elements.artifactDialog.body,
+      elements.artifactDialogHeaderActions, elements.authorityDialog.body]
       .map(root => bindUiTooltips(root));
     this.context.extensions.createOutlet<AgenticSpatialSurfaceV3>({
       target: AGENTIC_SPATIAL_EXTENSION_TARGET,
@@ -499,6 +501,7 @@ class AgenticWorkspaceController implements FrontendViewController {
     this.#spatialSurface.dispose();
     this.#artifacts.dispose();
     this.#elements?.profile.dispose();
+    this.#elements?.profileLoadNotice.dispose();
     this.#elements?.authorityDialog.dispose();
     this.#elements?.artifactDialog.dispose();
     this.#elements?.root.remove();

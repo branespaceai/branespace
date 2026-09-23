@@ -123,8 +123,10 @@ class AcceptedPluginDomainRecordAdrTests(unittest.TestCase):
         )
 
         self.assertTrue({"150", "151", "152", "154", "158"} <= spine_numbers)
-        self.assertIn("The next eligible number is `168`", " ".join(register.split()))
-        self.assertIn("The next eligible number is `168`", " ".join(legacy_map.split()))
+        next_number = max(int(number) for number, _, _ in adr_records()) + 1
+        expected = f"The next eligible number is `{next_number}`"
+        self.assertIn(expected, " ".join(register.split()))
+        self.assertIn(expected, " ".join(legacy_map.split()))
 
     def test_manifest_families_are_exact_inert_and_domain_neutral(self) -> None:
         decisions = {number: _normalized_decision(number) for number in ADR_FILES}
@@ -204,6 +206,8 @@ class AcceptedPluginDomainRecordAdrTests(unittest.TestCase):
                 "capability invoker, plugin runtime object, database handle",
             ),
             "154": (
+                "version-only contract update",
+                "an old external grant never authorizes the new release.",
                 "It does not persist a remote record document",
                 "no local/remote sync",
                 "it receives no provider, connection, secret, grant, cursor interior",

@@ -38,9 +38,12 @@ from .schemas import (
     RelevanceEmbeddingAuthorizationGrantRequest,
     RelevanceFederationQueryRequest,
     RelevanceFederationResponse,
+    RelevanceIndexListResponse,
+    RelevanceIndexResponse,
     RelevanceMaintenanceAuthorizationGrantRequest,
     RelevanceMaintenanceAuthorizationListResponse,
     RelevanceMaintenanceAuthorizationRevokeRequest,
+    RelevanceReindexRequest,
 )
 
 router = APIRouter(
@@ -51,6 +54,49 @@ router = APIRouter(
 NO_STORE_HEADERS = {"Cache-Control": "no-store"}
 MAX_RELEVANCE_FEDERATION_QUERY_REQUEST_BYTES = 1_024
 MAX_RELEVANCE_AUTHORIZATION_REQUEST_BYTES = 2_048
+
+
+@router.get("/indexes", response_model=RelevanceIndexListResponse)
+def inspect_indexes(
+    services: Annotated[HttpServices, Depends(get_http_services)],
+    authorization: Annotated[list[str] | None, Header(alias="Authorization")] = None,
+) -> JSONResponse:
+    caller = require_authority(services, authorization)
+    result = _call_authorization(
+        services, lambda endpoint: endpoint.inspect_indexes(caller_coordinate=caller)
+    )
+    return _index_response(RelevanceIndexListResponse, result)
+
+
+@router.post("/indexes/reindex", response_model=RelevanceIndexResponse)
+async def start_reindex(
+    request: Request,
+    services: Annotated[HttpServices, Depends(get_http_services)],
+    authorization: Annotated[list[str] | None, Header(alias="Authorization")] = None,
+) -> JSONResponse:
+    caller = require_authority(services, authorization)
+    body = await _parse_authorization_request(request, RelevanceReindexRequest)
+    result = await run_in_threadpool(
+        _call_authorization,
+        services,
+        lambda endpoint: endpoint.start_reindex(
+            source_plugin_id=body.source_plugin_id,
+            confirmation_digest=body.confirmation_digest,
+            confirmed=body.confirmed,
+            caller_coordinate=caller,
+        ),
+    )
+    return _index_response(RelevanceIndexResponse, result)
+
+
+def _index_response(model, result):
+    try:
+        content = model.model_validate(result).model_dump(mode="json")
+        if len(canonical_json_bytes(content)) > MAX_RELEVANCE_FEDERATION_HTTP_RESPONSE_BYTES:
+            raise ValueError
+    except TypeError, ValueError:
+        raise_http_error(503, "Index status is unavailable.")
+    return JSONResponse(content=content, headers=NO_STORE_HEADERS)
 
 
 @router.get(
@@ -312,6 +358,7 @@ async def _parse_authorization_request(
     | RelevanceMaintenanceAuthorizationGrantRequest
     | RelevanceMaintenanceAuthorizationRevokeRequest
     | RelevanceEmbeddingAuthorizationGrantRequest
+    | RelevanceReindexRequest
 ):
     payload = await parse_bounded_json_body(
         request,
@@ -328,6 +375,7 @@ async def _parse_authorization_request(
             headers=NO_STORE_HEADERS,
         ) from exc
     if type(parsed) not in {
+        RelevanceReindexRequest,
         RelevanceAuthorizationGrantRequest,
         RelevanceAuthorizationRevokeRequest,
         RelevanceMaintenanceAuthorizationGrantRequest,

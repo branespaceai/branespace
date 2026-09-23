@@ -46,8 +46,30 @@ describe("System relevance permissions panel", () => {
     expect(api.grantRelevanceAuthorization).not.toHaveBeenCalled();
   });
 
-  test("reviews and confirms missing embedding access separately from indexing", async () => {
-    const embeddingPermission = { callerPluginId: "example.vector", providerId: "example.embedding", modelId: "example-model",
+  test("stale indexing settings open the responsible module without granting permission", async () => {
+    const onOpenModuleSettings = vi.fn();
+    const api = operations({ inspectRelevanceMaintenanceAuthorizations: vi.fn().mockResolvedValue({ routes: [{
+      sourcePluginId: SOURCE_PLUGIN_ID, state: "unavailable", reasonCode: "relevance.maintenance.settings_release_stale",
+      settingsReview: { pluginId: "example.vector", savedVersion: "1.0.0", currentVersion: "1.1.0" },
+    }] }) });
+    const host = mount(api, undefined, false, { onOpenModuleSettings,
+      moduleName: id => id === "example.vector" ? "Example Vector" : undefined });
+    await waitFor(() => host.textContent?.includes("Unavailable"));
+    buttonByLabel(host, "Review permission").click();
+    expect(host.textContent).toContain("Example Vector has saved settings for version 1.0.0");
+    expect(host.textContent).toContain("active plugin is version 1.1.0");
+    expect(host.textContent).not.toContain("Check its plugin and data-location setup");
+    expect(host.textContent).not.toContain("Authorize host-managed indexing");
+    const action = button(host, "Open module settings");
+    expect(action.dataset.variant).toBe("primary");
+    action.click();
+    expect(onOpenModuleSettings).toHaveBeenCalledExactlyOnceWith("example.vector");
+    expect(api.grantRelevanceMaintenanceAuthorization).not.toHaveBeenCalled();
+    expect(api.grantRelevanceEmbeddingAuthorization).not.toHaveBeenCalled();
+  });
+
+  test.each([false, true])("reviews and confirms embedding access separately from indexing (images: %s)", async (includesImages) => {
+    const embeddingPermission = { includesImages, callerPluginId: "example.vector", providerId: "example.embedding", modelId: "example-model",
       dataEgressClass: "local_process", authorityScopeDigest: `sha256:${"b".repeat(64)}`, bindingDigest: `sha256:${"c".repeat(64)}` };
     const inspect = vi.fn().mockResolvedValueOnce({ routes: [{ sourcePluginId: SOURCE_PLUGIN_ID, state: "unavailable",
       reasonCode: "relevance.maintenance.embedding_permission_needed", embeddingPermission }] }).mockResolvedValue(maintenanceInspection("permission_needed"));
@@ -58,10 +80,12 @@ describe("System relevance permissions panel", () => {
     buttonByLabel(host, "Review permission").click();
     expect(host.textContent).toContain("example-model");
     expect(host.textContent).toContain("This device");
+    expect(host.textContent).toContain(includesImages ? "Text and generated images" : "Embedding inputsText");
     expect(host.textContent).not.toContain("Authorize host-managed indexing");
     button(host, "Authorize embedding model").click();
     expect(api.grantRelevanceEmbeddingAuthorization).not.toHaveBeenCalled();
     expect(host.textContent).toContain("does not authorize source indexing");
+    expect(host.textContent).toContain(includesImages ? "send text and generated image content" : "send text to this exact embedding model");
     button(host, "Confirm model access").click();
     await waitFor(() => vi.mocked(api.grantRelevanceEmbeddingAuthorization).mock.calls.length === 1);
     expect(api.grantRelevanceEmbeddingAuthorization).toHaveBeenCalledWith({ sourcePluginId: SOURCE_PLUGIN_ID,

@@ -1,0 +1,154 @@
+"""Sealed embedding child values shared by text and multimodal execution."""
+
+from dataclasses import dataclass, field
+from enum import StrEnum
+
+from branespace.app.services.extensions.runtime import PluginRuntimeLoadingResult
+from branespace.app.services.extensions.runtime.mounted.mounted_currentness import (
+    _PublishedRuntimeParticipant,
+)
+from branespace.kernel.domain.governance.commands import (
+    INTERNAL_RELEVANCE_PROJECTION_MAINTENANCE_COMMAND_ORIGIN,
+    INTERNAL_RELEVANCE_QUERY_COMMAND_ORIGIN,
+    LOCAL_CLI_COMMAND_ORIGIN,
+    LOCAL_HTTP_COMMAND_ORIGIN,
+)
+from branespace.kernel.domain.models.model_embedding import (
+    MODEL_EMBED_CAPABILITY_NAME,
+    MODEL_EMBED_DOCUMENT_PURPOSE,
+    MODEL_EMBED_QUERY_PURPOSE,
+    MODEL_EMBED_REQUIRED_RISK_CLASS,
+    ModelEmbeddingResponse,
+)
+from branespace.kernel.domain.models.model_embedding_authority import (
+    ModelEmbeddingAuthorityScope,
+    ModelMultimodalProjectionAuthorityScope,
+)
+from branespace.kernel.domain.models.model_embedding_multimodal import (
+    ModelMultimodalEmbeddingResponse,
+)
+
+from .binding_evidence import ModelEmbeddingOperationBindingContext
+from .multimodal_binding import MultimodalEmbeddingTargetBinding
+
+_BOUND_EMBEDDING_SUCCEEDED_REASON = "Bound model embedding succeeded."
+_BOUND_EMBEDDING_AUTHORITY_DENIED_REASON = "Bound model embedding authority denied."
+_BOUND_EMBEDDING_UNAVAILABLE_REASON = "Bound model embedding unavailable."
+_BOUND_EMBEDDING_REQUEST_INVALID_REASON = "Bound model embedding request invalid."
+_BOUND_EMBEDDING_PROVIDER_FAILED_REASON = "Bound model embedding provider failed."
+_BOUND_EMBEDDING_RESPONSE_INVALID_REASON = "Bound model embedding response invalid."
+_BOUND_EMBEDDING_OUTCOME_UNKNOWN_REASON = "Bound model embedding outcome is unknown."
+
+_BOUND_RESULT_REASONS = {
+    "succeeded": _BOUND_EMBEDDING_SUCCEEDED_REASON,
+    "authority_denied": _BOUND_EMBEDDING_AUTHORITY_DENIED_REASON,
+    "unavailable": _BOUND_EMBEDDING_UNAVAILABLE_REASON,
+    "request_invalid": _BOUND_EMBEDDING_REQUEST_INVALID_REASON,
+    "provider_failed": _BOUND_EMBEDDING_PROVIDER_FAILED_REASON,
+    "response_invalid": _BOUND_EMBEDDING_RESPONSE_INVALID_REASON,
+    "outcome_unknown": _BOUND_EMBEDDING_OUTCOME_UNKNOWN_REASON,
+}
+_BOUND_COMMAND_ORIGINS = (
+    LOCAL_CLI_COMMAND_ORIGIN,
+    LOCAL_HTTP_COMMAND_ORIGIN,
+    INTERNAL_RELEVANCE_QUERY_COMMAND_ORIGIN,
+    INTERNAL_RELEVANCE_PROJECTION_MAINTENANCE_COMMAND_ORIGIN,
+)
+_BOUND_PURPOSES = (MODEL_EMBED_QUERY_PURPOSE, MODEL_EMBED_DOCUMENT_PURPOSE)
+
+
+class _CurrentEmbeddingChildState(StrEnum):
+    READY = "ready"
+    DENIED = "denied"
+    UNAVAILABLE = "unavailable"
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class _PresealedModelEmbeddingChild:
+    """Exact content-free model-native child evidence for one parent operation."""
+
+    binding: ModelEmbeddingOperationBindingContext | MultimodalEmbeddingTargetBinding = field(
+        repr=False
+    )
+    authority_scope: ModelEmbeddingAuthorityScope | ModelMultimodalProjectionAuthorityScope = field(
+        repr=False
+    )
+    purpose: str
+
+    def __post_init__(self) -> None:
+        try:
+            if (
+                type(self.binding)
+                not in (ModelEmbeddingOperationBindingContext, MultimodalEmbeddingTargetBinding)
+                or type(self.authority_scope)
+                not in (ModelEmbeddingAuthorityScope, ModelMultimodalProjectionAuthorityScope)
+                or type(self.purpose) is not str
+                or self.purpose not in _BOUND_PURPOSES
+                or self.binding.capability_name != MODEL_EMBED_CAPABILITY_NAME
+                or self.binding.risk_class != MODEL_EMBED_REQUIRED_RISK_CLASS.value
+                or _scope_from_binding(self.binding) != self.authority_scope
+            ):
+                raise ValueError
+        except Exception:
+            raise ValueError(_BOUND_EMBEDDING_UNAVAILABLE_REASON) from None
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class _BoundModelEmbeddingInvocationResult:
+    invocation_state: str
+    invocation_reason: str
+    response: ModelEmbeddingResponse | ModelMultimodalEmbeddingResponse | None = field(repr=False)
+
+    def __post_init__(self) -> None:
+        expected_reason = (
+            _BOUND_RESULT_REASONS.get(self.invocation_state)
+            if type(self.invocation_state) is str
+            else None
+        )
+        if (
+            expected_reason is None
+            or type(self.invocation_reason) is not str
+            or self.invocation_reason != expected_reason
+            or (
+                self.invocation_state == "succeeded"
+                and type(self.response)
+                not in (ModelEmbeddingResponse, ModelMultimodalEmbeddingResponse)
+            )
+            or (self.invocation_state != "succeeded" and self.response is not None)
+        ):
+            raise ValueError(_BOUND_EMBEDDING_UNAVAILABLE_REASON)
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class _CurrentEmbeddingChild:
+    state: _CurrentEmbeddingChildState
+    runtime: PluginRuntimeLoadingResult | None = field(default=None, repr=False)
+    _publication: _PublishedRuntimeParticipant | None = field(default=None, repr=False)
+    _child: object | None = field(default=None, repr=False)
+
+    def __post_init__(self) -> None:
+        if (
+            type(self.state) is not _CurrentEmbeddingChildState
+            or (
+                self.state is _CurrentEmbeddingChildState.READY
+                and type(self.runtime) is not PluginRuntimeLoadingResult
+            )
+            or (self.state is not _CurrentEmbeddingChildState.READY and self.runtime is not None)
+        ):
+            raise ValueError(_BOUND_EMBEDDING_UNAVAILABLE_REASON)
+
+
+def _scope_from_binding(
+    binding: ModelEmbeddingOperationBindingContext | MultimodalEmbeddingTargetBinding,
+) -> ModelEmbeddingAuthorityScope | ModelMultimodalProjectionAuthorityScope:
+    if type(binding) is MultimodalEmbeddingTargetBinding:
+        return ModelMultimodalProjectionAuthorityScope.from_binding_payload(binding.payload)
+    return ModelEmbeddingAuthorityScope.from_parts(
+        provider_id=binding.provider_id,
+        provider_plugin_id=binding.provider_plugin_id,
+        provider_class=binding.provider_class,
+        model_id=binding.model_id,
+        vector_space_digest=binding.vector_space_digest,
+        data_egress_class=binding.data_egress_class,
+        connection_type_id=binding.connection_type_id,
+    )

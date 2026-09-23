@@ -264,6 +264,12 @@ retrieval and the existing durable maintenance workflow. The active message
 surface supersedes ADR-140/155's lexical path; ADR-133/140's corresponding
 onboarding amendment selects the local vector provider and inert message source.
 
+ADR-161/167's owner-approved 2026-09-22 amendment admits explicit retirement of
+an unfinished host-local index and separately authorized rebuilding. A durable
+provider retirement receipt and Core abandonment event release the exact source
+quarantine while retaining the old uncertain effect and failure history. Ordinary
+reads, automatic retries, and later independent success cannot clear uncertainty.
+
 ```text
 contextual assessment facts
 ADR-004 -> ADR-156 -> ADR-166
@@ -722,6 +728,10 @@ spatial candidates use bounded in-memory authority snapshots and a composite
 watermark rather than a fabricated global sequence. The ADR-153 bridge remains
 unchanged and receives no provider, connection, secret, direct mutation, or
 network authority.
+ADR-154's 2026-09-23 clarification permits an explicit settings re-save across
+a version-only manifest contract update, proved against the saved digest.
+Current-schema validation, revision checks, dataset-switch admission and exact
+new-release permissions remain required; changed contracts are not migrated.
 
 ADR-117 and ADR-118 govern inert source contract packages, verified activated
 runtime artifacts, and provider-contract sidecars. Those identities do not by
@@ -1015,6 +1025,12 @@ route. Exact recipes, content versions, custody, egress, alignment, projection
 generation, and deletion fencing remain explicit; a relevance claim still
 grants no media read, presentation, or Agent disclosure.
 
+Its owner-approved 2026-09-23 amendment uses exact provider model metadata to
+select optional raster facets. Text-only spaces retain text-only indexing;
+multimodal projection authority is separate from text grants and remains
+conjunctive with ADR-161 source and maintenance authority. Missing metadata or
+an unsuccessful image invocation is never silently treated as unsupported.
+
 ADR-158 adds `plugin_local_provider` as a connectionless canonical record
 authority. The same plugin owns logical truth while the host custodies its
 migration-current private database through a future narrow operation context;
@@ -1036,7 +1052,10 @@ ordinary writes never wait for indexing, and no client backfills or mirrors a
 remote corpus. One exact host-private pure planner lets the selected host-local
 provider choose an embedding target and ranking descriptor in two construction
 stages, while Core seals and revalidates the result without owning provider-
-specific model-selection, ANN, settings-policy, or ranking rules.
+specific model-selection, ANN, settings-policy, or ranking rules. Its owner-approved
+2026-09-23 amendment admits target-fenced operator reindex requests using those
+same Jobs and provider facets; saved target changes require explicit rebuild
+confirmation, while read-only progress and deferred attention are projections.
 
 ADR-143 adds one explicitly confirmed permanent deletion for an exact archived
 conversation. Core removes that session's active graph projection and retries

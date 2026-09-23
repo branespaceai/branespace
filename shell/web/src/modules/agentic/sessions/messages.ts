@@ -93,32 +93,14 @@ export function renderSessionMessage(
   card.tabIndex = -1;
   card.setAttribute("aria-label", isUser ? "You" : "Assistant");
   const content = element("div", "br-chat-message__bubble agentic-session-message__content");
-  let turnState: HTMLElement | undefined;
   if (!isUser) {
-    turnState = element(
-      "span",
-      `agentic-session-turn-state agentic-session-turn-state--${turn.state}`,
-    );
-    turnState.dataset.state = turn.state;
-    turnState.setAttribute("aria-label", `Turn state: ${turn.state}`);
-    turnState.append(
-      element("span", "agentic-session-turn-state__label", "State"),
-      element("strong", "agentic-session-turn-state__value", turn.state),
-    );
-  }
-  if (!isUser && liveActivity !== undefined && liveActivity.items.length > 0) {
-    content.append(
-      renderLiveActivity(
-        turn.turnId,
-        turnState!,
-        liveActivity.items,
-        turnActive,
-        activityDisclosure?.open ?? turnActive,
-        onActivityDisclosureToggle,
-      ),
-    );
-  } else if (turnState !== undefined) {
-    content.append(turnState);
+    content.append(renderLiveActivity(
+      turn,
+      liveActivity?.items ?? [],
+      turnActive,
+      activityDisclosure?.open ?? turnActive,
+      onActivityDisclosureToggle,
+    ));
   }
   if (!isUser && toolReceipts !== undefined) content.append(toolReceipts);
   if (blocks.length > 0) {
@@ -187,7 +169,7 @@ export function renderSessionMessage(
   body.append(content);
   const footer = element("footer", "agentic-session-message__footer");
   const time = document.createElement("time");
-  time.dateTime = isUser ? turn.createdAt : turn.updatedAt;
+  time.dateTime = isUser ? turn.createdAt : turn.terminalAt ?? turn.updatedAt;
   time.textContent = formatMessageTime(time.dateTime);
   const actions = element("div", "br-chat-message__actions agentic-session-message__actions");
   if (!isUser && blocks.length > 0) {
@@ -210,15 +192,17 @@ export function renderSessionMessage(
       ),
     );
   }
-  footer.append(time, actions);
+  const model = element("span", "agentic-session-message__model", turn.selection.modelId);
+  setUiTooltip(model, `Profile: ${turn.selection.presetDisplayName}\nModel: ${turn.selection.modelId}`);
+  setUiTooltip(time, new Date(time.dateTime).toLocaleString());
+  footer.append(model, time, actions);
   body.append(footer);
   card.append(body);
   return card;
 }
 
 function renderLiveActivity(
-  turnId: string,
-  turnState: HTMLElement,
+  turn: AgentSessionTurn,
   items: readonly AgentSessionLiveActivityItem[],
   active: boolean,
   open: boolean,
@@ -229,19 +213,29 @@ function renderLiveActivity(
     `agentic-live-activity${active ? "" : " agentic-live-activity--settled"}`,
   );
   region.open = open;
-  region.dataset.turnId = turnId;
-  region.setAttribute("aria-label", "Agent progress");
+  region.dataset.turnId = turn.turnId;
+  region.setAttribute("aria-label", "Agent activity");
   const summary = element("summary", "agentic-live-activity__summary");
   const heading = element("span", "agentic-live-activity__heading");
   const pulse = element("span", "agentic-live-activity__pulse");
   pulse.setAttribute("aria-hidden", "true");
-  turnState.classList.add("agentic-session-turn-state--summary");
+  const turnState = element("span", `agentic-session-turn-state agentic-session-turn-state--${turn.state} agentic-session-turn-state--summary`);
+  turnState.dataset.state = turn.state;
+  const duration = turnDuration(turn);
+  const stateLabels = {
+    queued: "Queued", running: "Working…", cancellation_requested: "Stopping…",
+    cancelled: "Stopped", failed: "Failed", outcome_unknown: "Outcome unknown",
+    completed: duration === undefined ? "View activity" : `Worked for ${duration}`,
+  };
+  turnState.append(element("span", "agentic-session-turn-state__value", stateLabels[turn.state]));
   const itemCount = element(
     "span",
     "agentic-live-activity__count",
     `${items.length} ${items.length === 1 ? "update" : "updates"}`,
   );
-  heading.append(pulse, turnState, itemCount);
+  if (active) heading.append(pulse);
+  heading.append(turnState);
+  if (active && items.length > 0) heading.append(itemCount);
   summary.append(heading);
   const list = element("ol", "agentic-session-activity");
   for (const item of items) {
@@ -253,16 +247,36 @@ function renderLiveActivity(
     const icon = element("span", "agentic-session-activity__icon");
     icon.setAttribute("aria-hidden", "true");
     const body = element("span", "agentic-session-activity__body");
+    const timestamp = element("time", "agentic-session-activity__time", formatMessageTime(item.timestamp));
+    timestamp.dateTime = item.timestamp;
+    setUiTooltip(timestamp, new Date(item.timestamp).toLocaleString());
     body.append(
+      timestamp,
       element("span", "agentic-session-activity__label", liveActivityLabel(item)),
       element("span", "agentic-session-activity__text", item.text),
     );
     row.append(icon, body);
     list.append(row);
   }
-  region.append(summary, list);
+  region.append(summary);
+  if (items.length === 0) {
+    region.append(element("p", "agentic-session-activity__empty", active
+      ? "Waiting for activity…" : "No detailed activity is available for this turn."));
+  } else {
+    region.append(list);
+  }
+  if (!active) {
+    const timing = element("p", "agentic-session-activity__timing");
+    for (const [label, value] of [["Started", turn.startedAt], ["Finished", turn.terminalAt]] as const) {
+      if (value === null || !Number.isFinite(Date.parse(value))) continue;
+      const time = element("time", "", `${label} ${new Date(value).toLocaleString()}`);
+      time.dateTime = value;
+      timing.append(time);
+    }
+    if (timing.childElementCount > 0) region.append(timing);
+  }
   if (onToggle !== undefined) {
-    region.addEventListener("toggle", () => onToggle(turnId, region.open));
+    region.addEventListener("toggle", () => onToggle(turn.turnId, region.open));
   }
   return region;
 }
@@ -518,7 +532,7 @@ function messageActionButton(
 ): HTMLButtonElement {
   const button = document.createElement("button");
   button.type = "button";
-  button.className = "br-button agentic-message-action";
+  button.className = "br-chat-action agentic-message-action";
   button.dataset.messageAction = action;
   button.dataset.turnId = turnId;
   button.dataset.messageRole = role;
@@ -555,6 +569,19 @@ function messageActionIcon(action: "copy" | "fork"): SVGSVGElement {
     icon.append(path);
   }
   return icon;
+}
+
+/** Execution time excludes queueing; missing or invalid timestamps are not estimates. */
+function turnDuration(turn: AgentSessionTurn): string | undefined {
+  if (!turn.startedAt || !turn.terminalAt) return undefined;
+  const milliseconds = Date.parse(turn.terminalAt) - Date.parse(turn.startedAt);
+  if (!Number.isFinite(milliseconds) || milliseconds < 0) return undefined;
+  if (milliseconds < 1000) return "<1s";
+  const seconds = Math.floor(milliseconds / 1000);
+  const hours = Math.floor(seconds / 3600);
+  const minutes = Math.floor((seconds % 3600) / 60);
+  return [hours > 0 ? `${hours}h` : "", minutes > 0 ? `${minutes}m` : "",
+    seconds % 60 > 0 ? `${seconds % 60}s` : ""].filter(Boolean).join(" ");
 }
 
 function formatMessageTime(timestamp: string): string {

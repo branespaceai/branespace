@@ -55,9 +55,15 @@ export interface RelevanceMaintenanceAuthorizationRoute {
   readonly embeddingTargetDigest?: string;
   readonly embeddingBindingDigest?: string;
   readonly embeddingPermission?: RelevanceEmbeddingPermission;
+  readonly settingsReview?: {
+    readonly pluginId: string;
+    readonly savedVersion: string;
+    readonly currentVersion: string;
+  };
 }
 
 export interface RelevanceEmbeddingPermission {
+  readonly includesImages?: boolean;
   readonly callerPluginId: string;
   readonly providerId: string;
   readonly modelId: string;

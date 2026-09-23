@@ -86,7 +86,8 @@ class RelevanceMaintenanceAuthorizationRouteProjection:
     embedding_data_egress_class: str | None
     embedding_target_digest: str | None
     embedding_binding_digest: str | None
-    embedding_permission: Mapping[str, str] | None = field(default=None, repr=False)
+    embedding_permission: Mapping[str, str | bool] | None = field(default=None, repr=False)
+    settings_review: Mapping[str, str] | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -95,6 +96,17 @@ class RelevanceMaintenanceAuthorizationListProjection:
 
 
 class RelevanceFederationEndpoint(Protocol):
+    def inspect_indexes(self, *, caller_coordinate: str) -> Mapping[str, Any]: ...
+
+    def start_reindex(
+        self,
+        *,
+        source_plugin_id: str,
+        confirmation_digest: str,
+        confirmed: bool,
+        caller_coordinate: str,
+    ) -> Mapping[str, Any]: ...
+
     def query(
         self,
         *,

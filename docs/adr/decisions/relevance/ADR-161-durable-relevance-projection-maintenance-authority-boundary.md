@@ -11,12 +11,18 @@ exact-target work to the existing host-local maintenance owner. The worker facet
 stays private; ordinary Shell traffic and status reads cannot acquire work, and
 existing authority and uncertainty fences remain unchanged.
 
-Accepted on 2026-09-04 after the owner required the accepted relevance routes
-to become restart-safe and fast without turning every Branespace host into a
-backfill client for remote data or giving a plugin ambient database and worker
-authority. In-place amended on 2026-09-04 so host-local target and ranking selection
-moves from application-composed provider policy to one exact provider-owned pure
-planner while Core retains sealing, authorization, generation, currentness, and validation.
+In-place amended on 2026-09-22, with ADR-167, after the owner authorized an
+explicit discard-and-rebuild action that preserves uncertain attempt history.
+
+Clarified with ADR-157 on 2026-09-23: model-declared modalities select material
+facets. Images require separate model authority alongside source and Job authority,
+with unchanged generation, dispatch, uncertainty, and recovery rules. Amended on
+2026-09-23 with owner approval for explicit, target-fenced operator reindexing.
+
+Accepted on 2026-09-04 for restart-safe relevance without per-client remote
+backfill or ambient plugin database/worker authority. Amended the same day to
+place target/ranking selection in the provider's pure planner, retaining Core
+sealing, authorization, generation, currentness, and validation.
 
 Amends: ADR-013, ADR-156, ADR-158
 
@@ -30,21 +36,14 @@ and physical index maintenance, including bounded model-free compaction.
 
 ## Context
 
-ADR-156 requires durable, restart-safe projection work but leaves the phrase
-"durable idempotent jobs or an authority-owned equivalent" deliberately open.
-ADR-158 therefore keeps persistent plugin-local authority-local relevance unavailable
-until a separate path assigns its worker, transaction, and durable work authority.
-
-That ambiguity now blocks concrete consumers. Core-local conversations and records need
-one host-maintained projection, while a shared CRM or ERP database must index once beside
-its canonical authority. A plugin-local database needs the same authority-local behavior
-without inventing a connection or allowing the plugin to retain a raw host database handle.
-
-The admission gate is met. The choice governs durable Job truth, private projection
-custody, restart ownership, database transactions, route readiness, and cross-host
-coordination. One Core scheduler, per-client backfill, provider-owned work, synchronous
-writes, and deferral have materially different failure and authority semantics. The
-decision is independent of HNSW, pgvector, one model, one plugin, or one endpoint.
+ADR-156 requires durable relevance work without assigning its exact owner;
+ADR-158 defers persistent plugin-local relevance pending that boundary.
+Core-local messages and records need one host projection, while shared CRM/ERP
+and plugin-local sources must index beside canonical authority without ambient
+host database custody. The admission gate is met: Job truth, restart ownership,
+transactions, readiness, and coordination differ materially between Core-owned,
+provider-owned, per-client, synchronous, and deferred work. This choice is
+independent of an index algorithm, model, plugin, datastore, or endpoint.
 
 ## Decision
 
@@ -57,16 +56,11 @@ references; it does not select a scoring algorithm or own another vector index.
 
 Relevance projection maintenance follows the effective ADR-156 placement. It has exactly two ownership regimes:
 
-```text
-host_local_projection
-  Core owns durable maintenance Job, target generation, source checkpoint,
-  attempt fencing, and promotion authority.
-
-authority_local_provider
-  The selected canonical authority/provider owns durable work, claim or lease,
-  retries, target generation, checkpoint, and promotion. Core owns none of
-  those records and observes only bounded readiness and watermarks.
-```
+- `host_local_projection`: Core owns durable maintenance Job, target generation,
+  source checkpoint, attempt fencing, and promotion authority.
+- `authority_local_provider`: The selected canonical authority/provider owns durable
+  work, claims/leases, retries, generation, checkpoint, and promotion. Core owns none
+  of those records and observes only bounded readiness and watermarks.
 
 The selected relevance provider continues to own features, embeddings, index representation,
 ANN or other ranking implementation, private projection state, and score meaning in both
@@ -99,7 +93,7 @@ Plugin activation, route selection, and a generic or exact `model.embed` grant d
 
 An application worker may acquire an exact nonterminal Job for new work only after proving the current route, active exact maintenance grant, persisted Job authorization, provider handler, source authority, separately required model grant, and target generation.
 Core revalidates the maintenance grant before each source materialization, embedding/model dispatch, ordinary provider execution, checkpoint advance, reservation or promotion, and query-result release. Revocation or an unreadable grant registry fails closed at each boundary; it does not rely on a process-local decision made when the Job was created.
-The worker, not plugin code, chooses bounded batches, materializes the declared facet through its authorized source surface, and coordinates any separately authorized embedding call. Installation, activation, runtime loading, source writes, Shell traffic, and `relevance.query.v1` never start or acquire maintenance work.
+The worker, not plugin code, chooses bounded batches, materializes the declared facet through its authorized source surface, and coordinates any separately authorized embedding call. Installation, activation, runtime loading, source writes, ordinary Shell traffic, and `relevance.query.v1` never acquire maintenance work. A separately confirmed local-owner reindex command may create one exact durable maintenance Job; only the worker acquires it. Read-only inspection reports the provider-selected target, affected source, saved Job and source-revision progress without invoking maintenance. A changed target/binding or route for an existing index requires this confirmation before a full rebuild; saving settings, inspecting status, or choosing Later does not supply consent. Initial authorized indexing and incremental source updates retain their existing worker admission. Confirmation is fenced to the inspected target and latest generation, retains the promoted index until replacement, and cannot bypass grants or an unresolved effect. Shells project this same owner-scoped operation beside declared module settings and after saved changes, without interpreting plugin-specific fields.
 
 The worker facet selects one dedicated context-accepting maintenance callable
 owned by the same exact relevance provider release and runtime as the route. It
@@ -122,6 +116,24 @@ Before dispatch, Core durably opens exactly one `seed`, `apply`, or `finalize` o
 Core advances the checkpoint only after validating the receipt against every fence. A provider commit followed by a lost Core update is recovered through the same operation identity and durable provider receipt, never a rebuilt changed payload or a second logical application.
 A recovery-only terminal `not_committed`/`aborted` proof bound to the exact recovery-request and operation digests permits invalidation only when the provider proves the entire building generation never crossed model dispatch; Core persists its code and digest, never advances the checkpoint, and never redispatches that operation.
 Any current or prior model dispatch whose effect cannot be proved instead returns `outcome_unknown`/`effect_unresolved`; Core durably freezes the exact generation as `outcome_unknown`, retains the operation and proof, and blocks automatic recovery, successors, or re-embedding for that source authority, corpus, and plugin across route or provider drift until explicit operator resolution exists.
+
+Explicit registered operator recovery may retire the exact unfinished generation
+only after disclosing that rebuilding may repeat an embedding call. Abandonment
+never resolves the prior effect's uncertainty. Core preserves the frozen Job,
+operation, outcome, and failure history; an append-only abandonment fact binds the
+target and provider retirement receipt. The provider retires only its private
+unfinished index, preserving canonical data, the promoted base, and uncertainty.
+The content-free retirement context has no source or model authority. An activated
+replacement release may retire its predecessor only through this explicit recovery,
+with old target and current runtime fenced; ordinary recovery retains the original release.
+
+Only the confirmed receipt and Core fact release quarantine. Lost replies recover
+that receipt without materialization or embedding. Successors need new Job,
+generation, and operation identities and current model/maintenance authorization.
+Abandonment grants none. Query/status reads cannot start abandonment or rebuilding.
+Dispatch bookkeeping occurs after preflight and the started fact, at the admitted
+model boundary; proven pre-dispatch failure must not impersonate a model call.
+
 If an in-flight operation loses its exact recovery route before provider proof, Core applies the same conservative model-effect freeze. Transient exact receipt lookup remains nonterminal. No source read, model or network call, provider-private write, and Core Job write share one transaction.
 
 Revocation has one narrow recovery exception for an operation already durably opened under the sealed Job authorization. Core may reacquire only that exact in-flight operation and issue a content-free receipt-recovery request.
@@ -270,31 +282,19 @@ automatic fallback.
 
 ## Alternatives Considered
 
-- **One Core Job for every route.** Rejected because a client Job cannot be
-  canonical for shared remote work and would duplicate backfill across hosts.
-- **Let every provider own every Job.** Rejected because host-local source
-  disclosure, embedding authority, restart recovery, and generation promotion
-  require a host-owned durable fence.
-- **Index synchronously with canonical writes.** Rejected because model,
-  network, ANN, and rebuild failure must not disable or delay CRUD.
-- **Use `relevance.query.v1` as a repair call.** Rejected because a read-only
-  query grant cannot authorize durable mutation, scheduling, or paid effects.
-- **Expose a generic plugin worker or database handle.** Rejected because it
-  would create ambient execution and storage authority outside exact routes.
-- **Keep plugin-local authority-local maintenance deferred.** Rejected because
-  its accepted route has a concrete same-host authority and can be supported
-  without making Core the Job owner.
+- **One Core Job per route:** duplicates shared backfill; client Jobs cannot be canonical for remote work.
+- **Provider-owned Jobs everywhere:** loses host fences for disclosure, model authority, restart, and promotion.
+- **Synchronous indexing:** couples CRUD availability to model, network, ANN, and rebuild failures.
+- **Repair through `relevance.query.v1`:** read permission cannot authorize mutation, scheduling, or paid effects.
+- **Generic workers/database handles:** create ambient authority outside exact routes.
+- **Defer plugin-local maintenance:** unnecessarily blocks its concrete same-host consumer.
 
 ## Consequences
 
-Host-local sources get restart-safe projection maintenance with Core-owned
-fences, while shared remote authorities index once and plugin-local authorities
-can maintain durable local indexes without inventing a connection. Every query
-can report honest readiness and indexed-through coverage without copying remote
-truth.
+Host-local maintenance gets restart-safe Core fences; shared authorities index
+once, and plugin-local sources index without inventing connections. Queries report
+readiness and indexed-through coverage without copying remote truth.
 
-The cost is two recovery models, idempotent cross-database reconciliation for
-host-local providers, a narrow plugin-local worker/database context, explicit
-status validation, and provider-specific operational work. Performance remains
-an empirical property of each provider and deployment, not an architectural
-claim.
+Costs include two recovery models, cross-database idempotency, narrow plugin-local
+contexts, status validation, and provider-specific operations. Performance remains
+an empirical property of each implementation, not an architectural guarantee.

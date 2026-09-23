@@ -246,3 +246,78 @@ def _require_sha256_digest(value: Any, field_name: str) -> None:
         or any(character not in _LOWER_HEX for character in value[7:])
     ):
         raise ModelEmbeddingAuthorityValidationError(f"{field_name} is invalid.")
+
+
+MODEL_EMBED_MULTIMODAL_PROJECTION_BINDING_SCHEMA_ID = "model.embed.multimodal.projection_binding.v1"
+MODEL_EMBED_MULTIMODAL_PROJECTION_SCOPE_SCHEMA_ID = "model.embed.multimodal.projection_scope.v1"
+
+
+@dataclass(frozen=True, repr=False)
+class ModelMultimodalProjectionAuthorityScope:
+    """Repeatable projection authority, separate from one-operation multimodal v1.
+
+    The binding digest commits caller/release, provider/release, connection and
+    exact aligned space. Source reads and each fenced parent remain conjunctive.
+    """
+
+    payload: Mapping[str, Any]
+
+    def __post_init__(self) -> None:
+        from .model_embedding_multimodal import MODEL_EMBED_MULTIMODAL_VECTOR_SPACE_SCHEMA_ID
+
+        value = _json_object(self.payload, "multimodal projection authority")
+        _require_exact_fields(
+            value,
+            _SCOPE_FIELDS | {"caller_plugin_id", "binding_digest", "permitted_input"},
+            "multimodal projection authority",
+        )
+        _require_schema_version(value["schema_version"])
+        _require_unpadded_string(value["caller_plugin_id"], "caller_plugin_id")
+        _require_sha256_digest(value["binding_digest"], "binding_digest")
+        provider_class = _validate_provider(value["provider"])
+        _validate_model(value["model"])
+        vector = _json_object(value["vector_space"], "vector space")
+        _require_exact_fields(vector, _VECTOR_SPACE_FIELDS, "vector space")
+        if vector["schema_id"] != MODEL_EMBED_MULTIMODAL_VECTOR_SPACE_SCHEMA_ID:
+            raise ModelEmbeddingAuthorityValidationError("multimodal vector space required")
+        _require_sha256_digest(vector["digest"], "vector digest")
+        _validate_provider_data_egress(provider_class, _validate_data_egress(value["data_egress"]))
+        _validate_connection(value["connection"])
+        if value["permitted_input"] != {
+            "modalities": ["text", "raster_image"],
+            "purposes": ["retrieval_query", "retrieval_document"],
+        }:
+            raise ModelEmbeddingAuthorityValidationError("invalid projection input authority")
+        object.__setattr__(self, "payload", freeze_json_like(value))
+
+    @classmethod
+    def from_binding_payload(cls, binding: Mapping[str, Any]):
+        from .model_embedding_multimodal import MODEL_EMBED_MULTIMODAL_VECTOR_SPACE_SCHEMA_ID
+
+        return cls(
+            {
+                "schema_version": 1,
+                "caller_plugin_id": binding["caller"]["plugin_id"],
+                "binding_digest": scoped_authority_scope_digest(binding),
+                "provider": {name: binding["provider"][name] for name in _PROVIDER_FIELDS},
+                "model": dict(binding["model"]),
+                "vector_space": {
+                    "schema_id": MODEL_EMBED_MULTIMODAL_VECTOR_SPACE_SCHEMA_ID,
+                    "digest": binding["vector_space"]["digest"],
+                },
+                "data_egress": {"class": binding["provider"]["data_egress_class"]},
+                "connection": {"connection_type_id": binding["provider"]["connection_type_id"]},
+                "permitted_input": {
+                    "modalities": ["text", "raster_image"],
+                    "purposes": ["retrieval_query", "retrieval_document"],
+                },
+            }
+        )
+
+    @property
+    def schema_id(self) -> str:
+        return MODEL_EMBED_MULTIMODAL_PROJECTION_SCOPE_SCHEMA_ID
+
+    @property
+    def digest(self) -> str:
+        return scoped_authority_scope_digest(self.payload)

@@ -617,3 +617,108 @@ def _validate_event_payload(payload: Mapping[str, Any]) -> None:
         raise ModelEmbeddingInvocationValidationError(
             "model-embedding fact payload is invalid."
         ) from exc
+
+
+def model_multimodal_projection_fact_payload(*, terminal: bool = False, **metadata):
+    """Closed, content-free facts for the independent projection contract."""
+    from .model_embedding_authority import (
+        MODEL_EMBED_MULTIMODAL_PROJECTION_BINDING_SCHEMA_ID,
+        MODEL_EMBED_MULTIMODAL_PROJECTION_SCOPE_SCHEMA_ID,
+        ModelMultimodalProjectionAuthorityScope,
+    )
+    from .model_embedding_multimodal import (
+        MODEL_EMBED_MULTIMODAL_CONTRACT_DIGEST,
+        MODEL_EMBED_MULTIMODAL_CONTRACT_ID,
+        MODEL_EMBED_MULTIMODAL_REQUEST_SCHEMA_ID,
+        MODEL_EMBED_MULTIMODAL_RESPONSE_SCHEMA_ID,
+        MODEL_EMBED_MULTIMODAL_VECTOR_SPACE_SCHEMA_ID,
+    )
+
+    fields = (
+        MODEL_EMBEDDING_TERMINAL_PAYLOAD_FIELDS
+        if terminal
+        else MODEL_EMBEDDING_STARTED_PAYLOAD_FIELDS
+    )
+    if set(metadata) != fields - {"schema_version"}:
+        raise ModelEmbeddingInvocationValidationError("multimodal fact fields are invalid")
+    identities = {
+        "capability_name": MODEL_EMBED_CAPABILITY_NAME,
+        "contract_steward_plugin_id": MODEL_EMBED_CONTRACT_STEWARD_PLUGIN_ID,
+        "contract_id": MODEL_EMBED_MULTIMODAL_CONTRACT_ID,
+        "contract_digest": MODEL_EMBED_MULTIMODAL_CONTRACT_DIGEST,
+        "request_schema_id": MODEL_EMBED_MULTIMODAL_REQUEST_SCHEMA_ID,
+        "response_schema_id": MODEL_EMBED_MULTIMODAL_RESPONSE_SCHEMA_ID,
+        "vector_space_schema_id": MODEL_EMBED_MULTIMODAL_VECTOR_SPACE_SCHEMA_ID,
+        "binding_schema_id": MODEL_EMBED_MULTIMODAL_PROJECTION_BINDING_SCHEMA_ID,
+        "authority_scope_schema_id": MODEL_EMBED_MULTIMODAL_PROJECTION_SCOPE_SCHEMA_ID,
+    }
+    if any(metadata[key] != actual for key, actual in identities.items()):
+        raise ModelEmbeddingInvocationValidationError("multimodal fact identity is invalid")
+    scalar_fields = MODEL_EMBEDDING_STARTED_PAYLOAD_FIELDS - {
+        "schema_version",
+        "payload_persisted",
+        "response_data_persisted",
+        "command_name",
+        "command_origin",
+    }
+    payload = _identity_payload(**{key: metadata[key] for key in scalar_fields})
+    payload["schema_version"] = MODEL_EMBEDDING_SCHEMA_VERSION
+    for key in ("payload_persisted", "response_data_persisted"):
+        _require_not_persisted(key, metadata[key])
+        payload[key] = False
+    for key in (
+        "contract_digest",
+        "activated_manifest_digest",
+        "runtime_artifact_revision",
+        "binding_digest",
+        "vector_space_digest",
+        "authority_scope_digest",
+    ):
+        _require_sha256_digest(key, payload[key])
+    scope = ModelMultimodalProjectionAuthorityScope(
+        {
+            "schema_version": 1,
+            "caller_plugin_id": payload["caller_plugin_id"],
+            "binding_digest": payload["binding_digest"],
+            "provider": {
+                "provider_id": payload["selected_provider_id"],
+                "provider_plugin_id": payload["selected_provider_plugin_id"],
+                "provider_class": payload["provider_class"],
+            },
+            "model": {"model_id": payload["selected_model_id"]},
+            "vector_space": {
+                "schema_id": MODEL_EMBED_MULTIMODAL_VECTOR_SPACE_SCHEMA_ID,
+                "digest": payload["vector_space_digest"],
+            },
+            "data_egress": {"class": payload["data_egress_class"]},
+            "connection": {"connection_type_id": payload["connection_type_id"]},
+            "permitted_input": {
+                "modalities": ["text", "raster_image"],
+                "purposes": ["retrieval_query", "retrieval_document"],
+            },
+        }
+    )
+    if scope.digest != payload["authority_scope_digest"]:
+        raise ModelEmbeddingInvocationValidationError("multimodal authority identity is invalid")
+    if terminal:
+        keys = (
+            "terminal_state",
+            "terminal_reason",
+            "provider_error_type",
+            "provider_error_reason",
+            "response_error",
+        )
+        if tuple(metadata[key] for key in keys) not in MODEL_EMBEDDING_TERMINAL_METADATA:
+            raise ModelEmbeddingInvocationValidationError("multimodal terminal metadata is invalid")
+        payload.update({key: metadata[key] for key in keys})
+        for key in ("usage_summary", "provider_trace_summary"):
+            _require_empty_summary(key, metadata[key])
+            payload[key] = {}
+    else:
+        if metadata["command_name"] != MODEL_EMBED_INVOKE_COMMAND_NAME:
+            raise ModelEmbeddingInvocationValidationError("multimodal command is invalid")
+        for key in ("command_name", "command_origin"):
+            payload[key] = _required_text(key, metadata[key])
+    _validate_safe_metadata(payload)
+    _validate_event_payload(payload)
+    return freeze_json_like(payload)

@@ -2,6 +2,7 @@ import { createDialogController, type DialogController } from "@brane-uikit";
 import { createIconElement } from "@brane-uikit";
 import { setUiTooltip } from "../../../host/ui/tooltipOverlay";
 import { createProfileMenu, type ProfileMenuControl } from "../profiles/ProfileMenu";
+import { createProfileLoadNotice, type ProfileLoadNoticeControl } from "../profiles/ProfileLoadNotice";
 
 export interface WorkspaceElements {
   readonly root: HTMLElement;
@@ -13,6 +14,7 @@ export interface WorkspaceElements {
   readonly sessionStatus: HTMLElement;
   readonly profileLoading: HTMLElement;
   readonly profileMessage: HTMLElement;
+  readonly profileLoadNotice: ProfileLoadNoticeControl;
   readonly profile: ProfileMenuControl;
   readonly modelMessage: HTMLElement;
   readonly profileName: HTMLElement;
@@ -30,10 +32,13 @@ export interface WorkspaceElements {
   readonly authorityGrantList: HTMLElement;
   readonly artifactDialog: DialogController;
   readonly artifactDialogTitle: HTMLElement;
+  readonly artifactDialogHeaderActions: HTMLElement;
+  readonly artifactDialogInfo: HTMLButtonElement;
   readonly artifactDialogStatus: HTMLElement;
   readonly artifactDialogBody: HTMLElement;
   readonly artifactDialogImage: HTMLImageElement;
   readonly artifactDialogPdf: HTMLElement;
+  readonly artifactDialogPdfControls: HTMLElement;
   readonly artifactDialogPdfViewport: HTMLElement;
   readonly artifactDialogPdfCanvas: HTMLCanvasElement;
   readonly artifactDialogPdfPrevious: HTMLButtonElement;
@@ -86,7 +91,8 @@ export interface WorkspaceElements {
   readonly form: HTMLFormElement;
 }
 
-export function buildWorkspace(viewId: string, onProfileSelect: (value: string) => void = () => {}): WorkspaceElements {
+export function buildWorkspace(viewId: string, onProfileSelect: (value: string) => void = () => {},
+  onProfilesRetry: () => Promise<void> = async () => undefined): WorkspaceElements {
   const suffix = viewId.replace(/[^a-zA-Z0-9_-]/g, "-");
   const root = element("section", "agentic-workspace");
   root.setAttribute("aria-labelledby", `agentic-title-${suffix}`);
@@ -285,7 +291,8 @@ export function buildWorkspace(viewId: string, onProfileSelect: (value: string) 
   );
   modelMessage.setAttribute("role", "status");
   modelMessage.hidden = true;
-  form.append(profileLoading, profileMessage, modelMessage);
+  const profileLoadNotice = createProfileLoadNotice(onProfilesRetry);
+  form.append(profileLoadNotice.element, profileLoading, profileMessage, modelMessage);
 
   const profileSummary = element(
     "section",
@@ -393,11 +400,16 @@ export function buildWorkspace(viewId: string, onProfileSelect: (value: string) 
     element("span", "agentic-visually-hidden", "Manage model data access"),
   );
 
+  const artifactDialogHeaderActions = element("div", "agentic-artifact-dialog__header-actions");
   const artifactDialog = createDialogController({
     id: `agentic-artifact-dialog-${suffix}`, class: "agentic-artifact-dialog",
     title: "File preview", closeLabel: "Close file preview", size: "large", restoreFocus: false,
+    headerActions: artifactDialogHeaderActions,
   });
   const artifactDialogTitle = artifactDialog.title;
+  const artifactDialogInfo = button("", "br-icon-button agentic-artifact-dialog__info");
+  artifactDialogInfo.setAttribute("aria-label", "File information");
+  artifactDialogInfo.append(createIconElement("info"));
   const artifactDialogStatus = element(
     "p",
     "agentic-artifact-dialog__status",
@@ -427,13 +439,17 @@ export function buildWorkspace(viewId: string, onProfileSelect: (value: string) 
   artifactDialogPdfCanvas.setAttribute("aria-label", "Rendered PDF page");
   artifactDialogPdfViewport.append(artifactDialogPdfCanvas);
   const artifactDialogPdfPrevious = button(
-    "Previous",
-    "ui-action agentic-artifact-dialog__pdf-navigation",
+    "",
+    "br-icon-button agentic-artifact-dialog__pdf-navigation",
   );
   const artifactDialogPdfNext = button(
-    "Next",
-    "ui-action agentic-artifact-dialog__pdf-navigation",
+    "",
+    "br-icon-button agentic-artifact-dialog__pdf-navigation",
   );
+  artifactDialogPdfPrevious.setAttribute("aria-label", "Previous page");
+  artifactDialogPdfNext.setAttribute("aria-label", "Next page");
+  artifactDialogPdfPrevious.append(createIconElement("left"));
+  artifactDialogPdfNext.append(createIconElement("right"));
   const artifactDialogPdfPage = element(
     "output",
     "agentic-artifact-dialog__pdf-page",
@@ -447,15 +463,13 @@ export function buildWorkspace(viewId: string, onProfileSelect: (value: string) 
     "agentic-artifact-dialog__pdf-controls",
   );
   artifactDialogPdfControls.setAttribute("aria-label", "PDF page navigation");
+  artifactDialogPdfControls.hidden = true;
   artifactDialogPdfControls.append(
     artifactDialogPdfPrevious,
     artifactDialogPdfPage,
     artifactDialogPdfNext,
   );
-  artifactDialogPdf.append(
-    artifactDialogPdfViewport,
-    artifactDialogPdfControls,
-  );
+  artifactDialogPdf.append(artifactDialogPdfViewport);
   const artifactDialogTextFrame = element(
     "div",
     "agentic-artifact-dialog__text-frame",
@@ -474,20 +488,17 @@ export function buildWorkspace(viewId: string, onProfileSelect: (value: string) 
   artifactDialogText.className = "agentic-artifact-dialog__text";
   const artifactDialogCopy = button(
     "",
-    "ui-action agentic-artifact-dialog__copy",
+    "br-icon-button agentic-artifact-dialog__copy",
   );
   artifactDialogCopy.hidden = true;
   artifactDialogCopy.setAttribute("aria-label", "Copy preview text");
   setUiTooltip(artifactDialogCopy, "Copy preview text");
   artifactDialogCopy.append(
-    copyIcon(),
+    createIconElement("copy"),
     element("span", "agentic-visually-hidden", "Copy preview text"),
   );
   artifactDialogTextViewport.append(artifactDialogText);
-  artifactDialogTextFrame.append(
-    artifactDialogTextViewport,
-    artifactDialogCopy,
-  );
+  artifactDialogTextFrame.append(artifactDialogTextViewport);
   const artifactDialogFallback = element(
     "div",
     "agentic-artifact-dialog__fallback",
@@ -509,24 +520,28 @@ export function buildWorkspace(viewId: string, onProfileSelect: (value: string) 
     artifactDialogFallback,
   );
   const artifactDialogDownload = button(
-    "Download",
-    "ui-action ui-action--primary agentic-artifact-dialog__download",
+    "",
+    "br-icon-button agentic-artifact-dialog__download",
   );
+  artifactDialogDownload.setAttribute("aria-label", "Download");
+  artifactDialogDownload.append(createIconElement("download"));
   artifactDialogDownload.disabled = true;
   setUiTooltip(artifactDialogDownload, "Download this exact file");
   const artifactDialogFilePrevious = button(
-    "Previous",
-    "ui-action agentic-artifact-dialog__file-navigation-action",
+    "",
+    "br-icon-button agentic-artifact-dialog__file-navigation-action",
   );
+  artifactDialogFilePrevious.append(createIconElement("left"));
   artifactDialogFilePrevious.setAttribute("aria-label", "Previous file");
   setUiTooltip(
     artifactDialogFilePrevious,
     "Show the previous file in this conversation",
   );
   const artifactDialogFileNext = button(
-    "Next",
-    "ui-action agentic-artifact-dialog__file-navigation-action",
+    "",
+    "br-icon-button agentic-artifact-dialog__file-navigation-action",
   );
+  artifactDialogFileNext.append(createIconElement("right"));
   artifactDialogFileNext.setAttribute("aria-label", "Next file");
   setUiTooltip(
     artifactDialogFileNext,
@@ -559,28 +574,15 @@ export function buildWorkspace(viewId: string, onProfileSelect: (value: string) 
   artifactDialogCopyStatus.setAttribute("role", "status");
   artifactDialogCopyStatus.setAttribute("aria-live", "polite");
   artifactDialogCopyStatus.setAttribute("aria-atomic", "true");
-  const artifactDialogPrimaryActions = element(
-    "div",
-    "agentic-artifact-dialog__primary-actions",
-  );
-  artifactDialogPrimaryActions.append(
+  artifactDialogHeaderActions.append(
+    artifactDialogFileNavigation,
+    artifactDialogPdfControls,
+    artifactDialogInfo,
+    artifactDialogCopy,
     artifactDialogDownload,
     artifactDialogCopyStatus,
   );
-  const artifactDialogActions = element(
-    "footer",
-    "agentic-artifact-dialog__actions",
-  );
-  artifactDialogActions.append(
-    artifactDialogFileNavigation,
-    artifactDialogPrimaryActions,
-  );
-  const artifactDialogFrame = element("div", "agentic-artifact-dialog__frame");
-  artifactDialogFrame.append(
-    artifactDialogBody,
-    artifactDialogActions,
-  );
-  artifactDialog.body.append(artifactDialogFrame);
+  artifactDialog.body.append(artifactDialogBody);
 
   const goal = document.createElement("textarea");
   goal.rows = 2;
@@ -684,6 +686,7 @@ export function buildWorkspace(viewId: string, onProfileSelect: (value: string) 
     sessionStatus,
     profileLoading,
     profileMessage,
+    profileLoadNotice,
     profile,
     modelMessage,
     profileName,
@@ -701,10 +704,13 @@ export function buildWorkspace(viewId: string, onProfileSelect: (value: string) 
     authorityGrantList,
     artifactDialog,
     artifactDialogTitle,
+    artifactDialogHeaderActions,
+    artifactDialogInfo,
     artifactDialogStatus,
     artifactDialogBody,
     artifactDialogImage,
     artifactDialogPdf,
+    artifactDialogPdfControls,
     artifactDialogPdfViewport,
     artifactDialogPdfCanvas,
     artifactDialogPdfPrevious,
@@ -860,31 +866,5 @@ function authorityShieldIcon(): SVGSVGElement {
   const check = document.createElementNS(namespace, "path");
   check.setAttribute("d", "m7.2 10 1.8 1.8 3.8-4");
   icon.append(shield, check);
-  return icon;
-}
-
-function copyIcon(): SVGSVGElement {
-  const namespace = "http://www.w3.org/2000/svg";
-  const icon = document.createElementNS(namespace, "svg");
-  icon.setAttribute("viewBox", "0 0 24 24");
-  icon.setAttribute("aria-hidden", "true");
-  icon.setAttribute("focusable", "false");
-  icon.setAttribute("fill", "none");
-  icon.setAttribute("stroke", "currentColor");
-  icon.setAttribute("stroke-linecap", "round");
-  icon.setAttribute("stroke-linejoin", "round");
-  icon.setAttribute("stroke-width", "1.8");
-  const back = document.createElementNS(namespace, "rect");
-  back.setAttribute("x", "8");
-  back.setAttribute("y", "8");
-  back.setAttribute("width", "11");
-  back.setAttribute("height", "11");
-  back.setAttribute("rx", "2");
-  const front = document.createElementNS(namespace, "path");
-  front.setAttribute(
-    "d",
-    "M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2",
-  );
-  icon.append(back, front);
   return icon;
 }

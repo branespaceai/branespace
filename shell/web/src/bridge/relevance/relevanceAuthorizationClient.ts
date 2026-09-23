@@ -59,6 +59,7 @@ const MAINTENANCE_ROUTE_KEYS = Object.freeze([
   "embedding_target_digest",
   "embedding_binding_digest",
   "embedding_permission",
+  "settings_review",
 ] as const);
 const ROUTE_KEYS = Object.freeze([
   "source_plugin_id",
@@ -475,6 +476,11 @@ function parseMaintenanceRoute(value: unknown): RelevanceMaintenanceAuthorizatio
   const embeddingTargetDigest = optionalDigest(record.embedding_target_digest);
   const embeddingBindingDigest = optionalDigest(record.embedding_binding_digest);
   const embeddingPermission = record.embedding_permission === undefined ? undefined : parseEmbeddingPermission(record.embedding_permission);
+  const settingsReview = record.settings_review === undefined ? undefined : parseSettingsReview(record.settings_review);
+  if ((settingsReview !== undefined) !==
+    (state === "unavailable" && reasonCode === "relevance.maintenance.settings_release_stale")) {
+    throw new TypeError("Settings review prerequisite is inconsistent.");
+  }
   if ((embeddingPermission !== undefined) !==
     (state === "unavailable" && reasonCode === "relevance.maintenance.embedding_permission_needed")) {
     throw new TypeError("Embedding permission prerequisite is inconsistent.");
@@ -517,13 +523,29 @@ function parseMaintenanceRoute(value: unknown): RelevanceMaintenanceAuthorizatio
     ...(embeddingTargetDigest === undefined ? {} : { embeddingTargetDigest }),
     ...(embeddingBindingDigest === undefined ? {} : { embeddingBindingDigest }),
     ...(embeddingPermission === undefined ? {} : { embeddingPermission }),
+    ...(settingsReview === undefined ? {} : { settingsReview }),
+  });
+}
+
+function parseSettingsReview(value: unknown) {
+  const keys = ["plugin_id", "saved_version", "current_version"] as const;
+  const record = allowedRecord(value, keys, keys, "Settings review prerequisite is invalid.");
+  return Object.freeze({
+    pluginId: requireIdentifier(record.plugin_id, "Relevance module"),
+    savedVersion: boundedString(record.saved_version, 1, 128, "Saved settings version"),
+    currentVersion: boundedString(record.current_version, 1, 128, "Active plugin version"),
   });
 }
 
 function parseEmbeddingPermission(value: unknown) {
-  const record = exactRecord(value, ["caller_plugin_id", "provider_id", "model_id", "data_egress_class", "authority_scope_digest", "binding_digest"],
+  const record = allowedRecord(value, ["caller_plugin_id", "provider_id", "model_id", "data_egress_class", "authority_scope_digest", "binding_digest", "includes_images"],
+    ["caller_plugin_id", "provider_id", "model_id", "data_egress_class", "authority_scope_digest", "binding_digest"],
     "Embedding permission prerequisite is invalid.");
+  if (record.includes_images !== undefined && typeof record.includes_images !== "boolean") {
+    throw new TypeError("Embedding input modalities are invalid.");
+  }
   return Object.freeze({
+    ...(record.includes_images === undefined ? {} : { includesImages: record.includes_images as boolean }),
     callerPluginId: requireIdentifier(record.caller_plugin_id, "Embedding caller"),
     providerId: requireIdentifier(record.provider_id, "Embedding provider"),
     modelId: boundedString(record.model_id, 1, 255, "Embedding model"),

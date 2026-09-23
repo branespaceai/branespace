@@ -12,6 +12,9 @@ from typing import Any
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
 from branespace.kernel.domain.extensions.plugins import validate_version
 from branespace.kernel.domain.models.model_embedding import ModelEmbeddingVectorSpace
+from branespace.kernel.domain.models.model_embedding_multimodal import (
+    ModelMultimodalEmbeddingVectorSpace,
+)
 from branespace.kernel.domain.relevance.host_projection_jobs import (
     MAX_RELEVANCE_HOST_PROJECTION_REVISION,
     RelevanceHostProjectionRankingDescriptor,
@@ -271,7 +274,7 @@ class RelevanceHostProjectionPlannerRequest:
         vector_space = self.vector_space
         if (
             type(target) is not RelevanceHostProjectionEmbeddingTarget
-            or type(vector_space) is not ModelEmbeddingVectorSpace
+            or type(vector_space) not in (ModelEmbeddingVectorSpace, ModelMultimodalEmbeddingVectorSpace)
         ):
             raise RelevanceHostProjectionPlannerValidationError(
                 "ranking planner request requires an exact embedding target and space."
@@ -537,7 +540,7 @@ def _require_descriptor_matches_request(
     vector = request.vector_space
     if (
         type(descriptor) is not RelevanceHostProjectionRankingDescriptor
-        or type(vector) is not ModelEmbeddingVectorSpace
+        or type(vector) not in (ModelEmbeddingVectorSpace, ModelMultimodalEmbeddingVectorSpace)
         or descriptor.index_generation != request.generation
         or descriptor.projection_space_kind is not RelevanceHostProjectionSpaceKind.VECTOR
         or descriptor.vector_space_digest != vector.digest

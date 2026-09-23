@@ -1,0 +1,159 @@
+import { render } from "solid-js/web";
+import { createSignal } from "solid-js";
+import { afterEach, expect, test, vi } from "vitest";
+import { createIndexingController, type IndexingController } from "./controller";
+import { IndexingDialog } from "./IndexingDialog";
+import type { RelevanceIndex } from "../../contracts/relevance/reindex";
+import { ApiClientError } from "../../bridge/transport/apiClient";
+
+const D = (value: string) => `sha256:${value.repeat(64)}`;
+const ready: RelevanceIndex = { sourcePluginId: "example.conversations", ownerPluginId: "example.relevance",
+  embeddingProviderId: "example.models", embeddingModelId: "model-a", externalEgress: false,
+  state: "ready", needsReindex: false, targetKey: D("a"), confirmationDigest: D("b"),
+  jobId: "old-job", completedRevisions: null, totalRevisions: null, canReindex: true };
+const changed: RelevanceIndex = { ...ready, state: "needs_reindex", needsReindex: true,
+  targetKey: D("c"), confirmationDigest: D("d"), embeddingModelId: "model-b", externalEgress: true };
+let dispose: (() => void) | undefined;
+afterEach(() => { dispose?.(); document.body.replaceChildren(); vi.restoreAllMocks(); });
+
+async function mount(initial = ready) {
+  let reply = initial;
+  const ops = { inspectRelevanceIndexes: vi.fn(async () => [reply]),
+    startRelevanceReindex: vi.fn(async () => {
+      reply = { ...reply, state: "preparing", jobId: "new-job", needsReindex: false, canReindex: false,
+        completedRevisions: 0, totalRevisions: 10 };
+      return reply;
+    }) };
+  let controller!: IndexingController;
+  let setEnabled!: (value: boolean) => boolean;
+  const permissions = vi.fn(), recovery = vi.fn();
+  const root = document.createElement("div"); document.body.append(root);
+  dispose = render(() => {
+    const [enabled, update] = createSignal(true); setEnabled = update;
+    controller = createIndexingController({ relevance: () => ops, memory: () => undefined,
+      settings: () => undefined, profiles: () => undefined, providers: async () => [], enabled });
+    return <IndexingDialog controller={controller} name={value => value} onPermissions={permissions} onOperationalStatus={recovery} />;
+  }, root);
+  await vi.waitFor(() => expect(controller.entries().length).toBe(1));
+  return { ops, controller, permissions, recovery, setEnabled, reply: (value: RelevanceIndex) => { reply = value; } };
+}
+const button = (label: string) => [...document.querySelectorAll<HTMLButtonElement>("button")].find(item => item.textContent === label)!;
+
+test("saved target changes offer reindex; Later remains visible without starting or reopening", async () => {
+  const state = await mount();
+  expect(state.controller.opened()).toBe(false);
+  await state.controller.refresh(); // Reading an unchanged/inference-only change does nothing.
+  expect(state.controller.opened()).toBe(false);
+  state.reply(changed);
+  await state.controller.refresh();
+  expect(state.controller.opened()).toBe(true);
+  expect(document.body.textContent).toContain("Provider usage charges may apply");
+  button("Later").click();
+  await state.controller.refresh();
+  expect(state.controller.opened()).toBe(false);
+  expect(state.controller.needed()).toHaveLength(1);
+  expect(state.ops.startRelevanceReindex).not.toHaveBeenCalled();
+  state.reply({ ...changed, targetKey: D("e") });
+  await state.controller.refresh();
+  expect(state.controller.opened()).toBe(true);
+});
+
+test("module action uses the same confirmation and genuine progress; completion stays visible", async () => {
+  const state = await mount();
+  state.controller.open("example.relevance");
+  button("Reindex now").click();
+  await vi.waitFor(() => expect(state.ops.startRelevanceReindex).toHaveBeenCalledOnce());
+  expect(state.ops.startRelevanceReindex).toHaveBeenCalledWith({ sourcePluginId: ready.sourcePluginId,
+    confirmationDigest: ready.confirmationDigest, confirmed: true });
+  await vi.waitFor(() => expect(document.querySelector('[role="progressbar"]')).not.toBeNull());
+  expect(document.body.textContent).toContain("0 of 10 source updates");
+  button("Close").click();
+  state.reply({ ...ready, jobId: "new-job", state: "indexing", canReindex: false, completedRevisions: 6, totalRevisions: 10 });
+  await state.controller.refresh();
+  state.controller.open("example.relevance");
+  expect(document.body.textContent).toContain("6 of 10 source updates");
+  state.reply({ ...ready, jobId: "new-job" });
+  await state.controller.refresh();
+  expect(document.body.textContent).toContain("Complete");
+  expect(button("Later")).toBeUndefined();
+  button("Close").click();
+  expect(state.controller.opened()).toBe(false);
+});
+
+test("permission and frozen outcomes link to their owners and never offer a rebuild", async () => {
+  const state = await mount({ ...changed, state: "permission_needed", canReindex: false });
+  state.controller.open("example.relevance");
+  expect(button("Reindex now")).toBeUndefined();
+  button("Open permissions").click(); expect(state.permissions).toHaveBeenCalledOnce();
+  state.reply({ ...changed, state: "outcome_unknown", canReindex: false });
+  await state.controller.refresh();
+  expect(button("Reindex now")).toBeUndefined();
+  button("Operational status").click(); expect(state.recovery).toHaveBeenCalledOnce();
+});
+
+test("conversation review includes blocked sources even when no reindex flag or owner is available", async () => {
+  const state = await mount({ ...ready, state: "permission_needed", canReindex: false });
+  state.controller.openRelevance();
+  expect(button("Reindex now")).toBeUndefined();
+  button("Open permissions").click();
+  expect(state.permissions).toHaveBeenCalledOnce();
+  state.reply({ ...ready, state: "unavailable", ownerPluginId: null, canReindex: false });
+  await state.controller.refresh();
+  expect(document.body.textContent).toContain("Indexing setup is unavailable");
+  button("Review indexing setup").click();
+  expect(state.permissions).toHaveBeenCalledTimes(2);
+  expect(state.ops.startRelevanceReindex).not.toHaveBeenCalled();
+});
+
+test("readiness changes invalidate relevance reads but unchanged status and progress polls do not", async () => {
+  const state = await mount(changed);
+  const initial = state.controller.relevanceRevision();
+  await state.controller.refresh();
+  expect(state.controller.relevanceRevision()).toBe(initial);
+  state.reply({ ...changed, state: "indexing", jobId: "new-job", canReindex: false,
+    needsReindex: false, completedRevisions: 1, totalRevisions: 10 });
+  await state.controller.refresh();
+  const running = state.controller.relevanceRevision();
+  expect(running).toBeGreaterThan(initial);
+  state.reply({ ...changed, state: "indexing", jobId: "new-job", canReindex: false,
+    needsReindex: false, completedRevisions: 8, totalRevisions: 10 });
+  await state.controller.refresh();
+  expect(state.controller.relevanceRevision()).toBe(running);
+  state.reply({ ...ready, jobId: "new-job" });
+  await state.controller.refresh();
+  expect(state.controller.relevanceRevision()).toBeGreaterThan(running);
+});
+
+test("a changed target waits for the previous job with indeterminate progress", async () => {
+  const state = await mount({ ...changed, state: "settling", canReindex: false });
+  state.controller.open("example.relevance");
+  expect(document.body.textContent).toContain("Waiting for the previous job");
+  expect(document.querySelector('[role="progressbar"]')!.hasAttribute("aria-valuenow")).toBe(false);
+  expect(button("Reindex now")).toBeUndefined();
+});
+
+test("a lost start reply is reconciled with its original confirmation, never a new target", async () => {
+  const state = await mount(changed);
+  state.ops.startRelevanceReindex.mockRejectedValueOnce(new Error("lost reply"));
+  state.controller.open("example.relevance");
+  button("Reindex now").click();
+  await vi.waitFor(() => expect(button("Check previous start")).toBeDefined());
+  expect(button("Reindex now")).toBeUndefined();
+  state.reply({ ...changed, confirmationDigest: D("e") });
+  await state.controller.refresh();
+  button("Check previous start").click();
+  await vi.waitFor(() => expect(state.ops.startRelevanceReindex).toHaveBeenCalledTimes(2));
+  expect(state.ops.startRelevanceReindex.mock.calls[1]).toEqual(state.ops.startRelevanceReindex.mock.calls[0]);
+});
+
+test("a stale confirmation requires fresh review; losing browser authority closes the dialog", async () => {
+  const state = await mount(changed);
+  state.ops.startRelevanceReindex.mockRejectedValueOnce(new ApiClientError("changed", "http", 409));
+  state.controller.open("example.relevance");
+  button("Reindex now").click();
+  await vi.waitFor(() => expect(state.controller.error()).toContain("Review the current details"));
+  expect(state.controller.uncertain()).toEqual([]);
+  state.setEnabled(false);
+  expect(state.controller.opened()).toBe(false);
+  expect(state.controller.entries()).toEqual([]);
+});

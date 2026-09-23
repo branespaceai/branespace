@@ -1,3 +1,4 @@
+import type { IndexingController } from "../../indexing/controller";
 import { Button, DropdownMenu } from "@brane-uikit";
 import { type JSX, For, Show, createEffect, createMemo, createSignal, onCleanup, onMount, untrack } from "solid-js";
 import { fetchActivatedSettingsCatalog } from "../../../bridge/plugins/pluginSystemClient";
@@ -25,6 +26,7 @@ interface OpenModule {
 }
 
 export function DeclaredModuleHost(props: {
+  indexing?: IndexingController;
   /** Render only the menu entries inside the dropdown's disposable portal. */
   renderMenu: (items: () => JSX.Element, empty: () => boolean) => JSX.Element;
   moduleRequest?: DeclaredModuleOpenRequest;
@@ -70,6 +72,7 @@ export function DeclaredModuleHost(props: {
   const entries = createMemo(() => current() && catalog()?.lifecycleError === null && catalog()?.activationError === null
     ? props.inventory!.entries.filter((entry) => ready(entry) && (
       catalog()!.schemas.some((schema) => schema.pluginId === entry.pluginId && hasSettings(schema.schema)) ||
+      (props.indexing?.forOwner(entry.pluginId).length ?? 0) > 0 ||
       catalog()!.connectionTypes.some((type) => type.pluginId === entry.pluginId) ||
       installedViews.catalog().some((view) => view.declaringPluginId === entry.pluginId && view.placement === "system.module")
     )) : []);
@@ -145,9 +148,15 @@ export function DeclaredModuleHost(props: {
       const schema = () => catalog()?.schemas.find((item) => item.pluginId === selected.plugin.pluginId && hasSettings(item.schema));
       const connections = () => catalog()?.connectionTypes.filter((item) => item.pluginId === selected.plugin.pluginId) ?? [];
       return <ModuleSettingsDialog title={selected.plugin.name} pluginId={selected.plugin.pluginId}
+        activeManifestDigest={props.inventory?.activatedRuntimeIdentities.find(item => item.pluginId === selected.plugin.pluginId)?.manifestDigest}
         schema={schema()?.schema} connections={connections()} settings={props.settings} credentials={props.credentials}
         modelOptions={props.modelOptions} signal={selected.controller.signal} onClose={() => close()}
         onOpenConnections={() => { close(false); props.onOpenConnections(); }}>
+        <Show when={props.indexing?.forOwner(selected.plugin.pluginId).length}>
+          <Button variant="secondary" onClick={() => props.indexing?.open(selected.plugin.pluginId)}>
+            {props.indexing?.forOwner(selected.plugin.pluginId).some(item => item.needsReindex) ? "Reindexing needed" : "Reindex"}
+          </Button>
+        </Show>
         <For each={installedViews.catalog().filter((view) => view.declaringPluginId === selected.plugin.pluginId && view.placement === "system.module")}>
           {(view) => <Button variant="secondary" class="ui-action" type="button" onClick={() => {
             installedViews.closeAll(); installedViews.openConsent(view);

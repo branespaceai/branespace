@@ -16,6 +16,8 @@ from branespace.app.services.relevance.maintenance.authorization_ceremony import
 )
 from branespace.app.services.relevance.maintenance.contracts import (
     RelevanceHostProjectionMaintenanceUnavailable,
+    RelevanceSettingsReview,
+    RelevanceSettingsReviewNeeded,
 )
 from branespace.app.services.relevance.maintenance.planning import (
     RelevanceHostProjectionPlanner,
@@ -43,6 +45,20 @@ from tests.unit.relevance.test_host_projection_maintenance_authority import _sco
 
 
 class RelevanceMaintenanceAuthorizationCeremonyTests(unittest.TestCase):
+    def test_stale_settings_identify_the_relevance_plugin_without_offering_a_grant(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            home = ensure_home(Path(temporary))
+            initialize_database_with_result(home)
+            ceremony = _ceremony(home, _scope())
+            review = RelevanceSettingsReview("example.vector", "1.0.0", "1.1.0")
+            ceremony._planner.prepare_authorization_route.side_effect = RelevanceSettingsReviewNeeded(review)
+            route = ceremony.inspect().routes[0]
+            self.assertEqual(route.reason_code, "relevance.maintenance.settings_release_stale")
+            self.assertEqual(route.settings_review, review)
+            self.assertIsNone(route.authority_scope)
+            self.assertIsNone(route.embedding_permission)
+            self.assertEqual(read_scoped_permission_grants(database_path(home)), ())
+
     def test_missing_model_permission_is_actionable_and_grants_only_exact_model(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             home = ensure_home(Path(temporary))

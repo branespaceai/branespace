@@ -15,6 +15,7 @@ dependencies = []
 [project.optional-dependencies]
 dev = [
     "PyYAML>=6.0.2,<7",
+    "Pillow>=12.3,<13",
     "build>=1.5.0,<1.6.0",
     "cryptography>=46,<47",
     "fastapi>=0.136.3,<0.137.0",
@@ -28,6 +29,7 @@ dev = [
 ]
 server = [
     "PyYAML>=6.0.2,<7",
+    "Pillow>=12.3,<13",
     "cryptography>=46,<47",
     "fastapi>=0.136.3,<0.137.0",
     "pydantic>=2.13.4,<2.14.0",

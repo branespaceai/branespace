@@ -114,6 +114,19 @@ describe("Agentic Core HTTP adapter", () => {
     );
   });
 
+  test("accepts provider-declared multimodal embedding options and rejects unknown spaces", async () => {
+    const catalog = embeddingModelOptions();
+    catalog.options[0]!.vector_space.schema_id = "model.embed.multimodal.vector_space.v1";
+    const get = vi.fn<TrustedRouteClient["get"]>().mockResolvedValue(catalog);
+    const host = createAgenticHostOperations(routeClient(get, vi.fn()));
+    const operations = host.operations.bindAgenticView({ moduleId: "ai.branespace.shell.agentic",
+      viewId: "2aaaaaaa-0000-0000-8000-000000000002" });
+    expect((await operations.listEmbeddingModelOptions(EMBEDDING_PROVIDER)).options[0]?.modelId).toBe(EMBEDDING_MODEL_ID);
+    catalog.options[0]!.vector_space.schema_id = "unknown.space";
+    await expect(operations.listEmbeddingModelOptions(EMBEDDING_PROVIDER)).rejects.toThrow();
+    host.clear();
+  });
+
   test("binds view attribution and submits the exact model-only command once", async () => {
     const get = vi.fn<TrustedRouteClient["get"]>(async (path) => {
       if (path.startsWith("/api/v1/model-provider-options/")) {

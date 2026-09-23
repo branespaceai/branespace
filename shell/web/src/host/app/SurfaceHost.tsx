@@ -1,3 +1,6 @@
+import type { RelevanceIndexOperations } from "../../contracts/relevance/reindex";
+import { createIndexingController } from "../indexing/controller";
+import { IndexingDialog } from "../indexing/IndexingDialog";
 import type { NativeStatsOperations } from "../../contracts/statistics/tokenUsage";
 import { BraneMark, Button, DialogWindow } from "@brane-uikit";
 import { SystemMenu } from "./SystemMenu";
@@ -65,6 +68,7 @@ import { OperationalStatus } from "../operational/OperationalStatus";
 import type { OperationalFailureOperations } from "../../bridge/operational/types";
 
 interface SurfaceHostProps {
+  relevanceIndexes?: RelevanceIndexOperations;
   nativeStats?: NativeStatsOperations;
   defaultConnectionCredentials?: DefaultConnectionCredentialOperations;
   pluginSettings: PluginSettingsOperations | undefined;
@@ -142,6 +146,16 @@ export function ProductSurfaceHost(props: SurfaceHostProps) {
       error: undefined,
       loading: true,
     });
+  const indexing = createIndexingController({
+    relevance: () => props.relevanceIndexes,
+    memory: () => props.memoryRebuilds,
+    settings: () => props.pluginSettings,
+    profiles: () => props.onboarding,
+    providers: async () => (await agenticRuntimeOperations.listProviders()).memoryRevectorizeProviders ?? [],
+    enabled: () => props.relevanceIndexes !== undefined && props.workspaceAuthorityState !== "suspended" &&
+      props.workspaceAuthorityState !== "locked" && !workspaceState().safeMode,
+  });
+  const indexingName = (id: string) => moduleInventoryState().inventory?.entries.find(item => item.pluginId === id)?.name ?? id;
   const localReleaseDifferenceCount = createMemo(
     () =>
       moduleInventoryState().inventory?.entries.filter(
@@ -352,6 +366,7 @@ export function ProductSurfaceHost(props: SurfaceHostProps) {
 
         <div class="product-toolbar__actions">
           <DeclaredModuleHost
+            indexing={indexing}
             moduleRequest={declaredModuleRequest()}
             onModuleRequestUnavailable={() => setModuleNavigationUnavailable(true)}
             inventory={moduleInventoryState().inventory}
@@ -421,6 +436,14 @@ export function ProductSurfaceHost(props: SurfaceHostProps) {
           />
         </div>
       </header>
+      <Show when={indexing.needed().length > 0}>
+        <aside class="indexing-notice" role="status">Reindexing needed ({indexing.needed().length})
+          <Button variant="secondary" onClick={() => indexing.open()}>Review affected indexes</Button>
+        </aside>
+      </Show>
+      <IndexingDialog controller={indexing} name={indexingName}
+        onPermissions={() => { indexing.close(); openSystemSection("permissions", "maintenance"); }}
+        onOperationalStatus={() => { indexing.close(); operationalStatus.open(); }} />
 
       <Show when={aboutOpen()}>
         <AboutDialog onClose={() => setAboutOpen(false)} />
@@ -446,6 +469,8 @@ export function ProductSurfaceHost(props: SurfaceHostProps) {
             onArchiveDialogClose={() =>
               window.setTimeout(() => systemSummary?.focus(), 0)
             }
+            onOpenOperationalStatus={() => operationalStatus.open()}
+            onOpenIndexing={() => indexing.openRelevance()}
             onOpenRelevancePermissions={(category = "query") =>
               openSystemSection("permissions", category)
             }
@@ -458,7 +483,7 @@ export function ProductSurfaceHost(props: SurfaceHostProps) {
             tabMount={workspaceTabsMount()}
             utilityRequest={workspaceRequest()}
             coreConfigurationRevision={coreConfigurationRevision()}
-            relevanceAuthorizationRevision={relevanceAuthorizationRevision()}
+            relevanceAuthorizationRevision={relevanceAuthorizationRevision() + indexing.relevanceRevision()}
             preferredInferencePresetId={preferredInferencePresetId()}
           />
         </section>

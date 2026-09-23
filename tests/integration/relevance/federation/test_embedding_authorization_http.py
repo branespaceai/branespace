@@ -14,7 +14,10 @@ from branespace.app.services.relevance.maintenance.authorization_ceremony import
     RelevanceMaintenanceAuthorizationRouteInspection,
     RelevanceMaintenanceAuthorizationState,
 )
-from branespace.app.services.relevance.maintenance.contracts import RelevanceEmbeddingPermission
+from branespace.app.services.relevance.maintenance.contracts import (
+    RelevanceEmbeddingPermission,
+    RelevanceSettingsReview,
+)
 from branespace.kernel.domain.models.model_embedding_authority import ModelEmbeddingAuthorityScope
 from tests.integration.relevance.federation.test_http import AUTHORIZATION, _route_app
 
@@ -73,6 +76,7 @@ class RelevanceEmbeddingAuthorizationHttpTests(unittest.TestCase):
         self.assertEqual(
             permission,
             {
+                "includes_images": False,
                 "caller_plugin_id": "example.vector",
                 "provider_id": "example.embedding",
                 "model_id": "local-model",
@@ -81,6 +85,27 @@ class RelevanceEmbeddingAuthorizationHttpTests(unittest.TestCase):
                 "binding_digest": BINDING,
             },
         )
+        self.ceremony.grant_embedding.assert_not_called()
+
+    def test_inspection_presents_only_release_coordinates_for_settings_review(self) -> None:
+        self.ceremony.inspect.return_value = RelevanceMaintenanceAuthorizationInspection(routes=(
+            RelevanceMaintenanceAuthorizationRouteInspection(
+                source_plugin_id="example.records",
+                state=RelevanceMaintenanceAuthorizationState.UNAVAILABLE,
+                reason_code="relevance.maintenance.settings_release_stale",
+                settings_review=RelevanceSettingsReview("example.vector", "1.0.0", "1.1.0"),
+            ),
+        ))
+        response = self.client.get(INSPECT, headers=AUTHORIZATION)
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()["routes"], [{
+            "source_plugin_id": "example.records",
+            "state": "unavailable",
+            "reason_code": "relevance.maintenance.settings_release_stale",
+            "settings_review": {
+                "plugin_id": "example.vector", "saved_version": "1.0.0", "current_version": "1.1.0",
+            },
+        }])
         self.ceremony.grant_embedding.assert_not_called()
 
     def test_grant_requires_trusted_authority_exact_confirmation_and_closed_body(self) -> None:

@@ -105,6 +105,16 @@ drifted setting fails closed. Selection is evaluated only from the current
 validated settings projection. It is never accepted from an HTTP request,
 iframe, record body, provider result, cursor, or connection setting.
 
+2026-09-23 clarification: after a version-only contract update, an explicit
+settings save may revalidate the saved document against the current release
+when the saved manifest digest equals the current manifest contract with only
+its version replaced by the saved version. This proves the authority declaration,
+selector, schema and governed record set are unchanged. The normal revision
+check and dataset-switch ceremony still apply; reads remain unavailable until
+the save commits. This is neither automatic configuration migration nor grant
+carryover. A changed contract still requires a separately admitted migration;
+an old external grant never authorizes the new release.
+
 The declaration has one normalized digest. Activation identity also commits
 the complete ordered set of same-manifest domain-record declaration digests.
 Changing a mode's meaning, provider, connection type, or governed record set

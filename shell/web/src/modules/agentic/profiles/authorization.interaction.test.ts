@@ -400,7 +400,7 @@ describe("Agentic workspace interaction boundary", () => {
     expect(document.body.textContent).toContain("The command outcome remains unknown");
     expect(document.body.textContent).toContain("The command was not retried");
     expect(document.body.textContent).toContain(
-      "Start or restart Branespace, then open the fresh trusted Shell URL it prints",
+      "Once it is running, try again",
     );
     expect(document.body.textContent).not.toContain(privateGrantFailure);
     expect(document.body.textContent).not.toContain(privateInspectionFailure);

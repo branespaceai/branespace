@@ -80,7 +80,7 @@ export class SpatialNeighborhoodController {
 
   invalidate(): void {
     this.#queryKey = undefined;
-    this.#problem = undefined;
+    if (this.#problem !== "indexing_needs_attention") this.#problem = undefined;
     if (!this.options.isActive() || this.isDisposed()) return;
     if (this.#projection !== null) {
       // The retained projection is no longer known to describe Core's bounded
@@ -142,7 +142,7 @@ export class SpatialNeighborhoodController {
         typeof query === "function" && this.options.isActive() && !this.isDisposed() &&
         view.turns.length > 0
       ) {
-        this.#problem = undefined;
+        if (this.#problem !== "indexing_needs_attention") this.#problem = undefined;
         this.#freshness = "refreshing";
         this.options.onChange();
       }
@@ -182,7 +182,7 @@ export class SpatialNeighborhoodController {
       return;
     }
     this.#queryKey = queryKey;
-    this.#problem = undefined;
+    if (this.#problem !== "indexing_needs_attention") this.#problem = undefined;
     this.#freshness = "refreshing";
     this.options.onChange();
     const sequence = ++this.#sequence;
@@ -215,11 +215,14 @@ export class SpatialNeighborhoodController {
           return;
         }
         this.#projection = projection;
+        this.#problem = undefined;
         this.#freshness = "current";
         this.options.onChange();
       })
       .catch((error: unknown) => {
         if (isEligible() && error instanceof SpatialRelevanceIndexingPending) {
+          this.#problem = undefined;
+          this.options.onChange();
           window.setTimeout(() => {
             const selected = this.options.getSession();
             if (!isEligible() || selected === undefined) return;

@@ -116,10 +116,10 @@ describe("Agentic workspace interaction boundary", () => {
           signal: expect.any(AbortSignal),
         }),
       );
-      expect(pdf?.querySelector(".agentic-artifact-dialog__pdf-page")?.textContent)
+      expect(dialog?.querySelector(".agentic-artifact-dialog__pdf-page")?.textContent)
         .toBe("Page 1 / 2");
-      const previous = queryButton(pdf!, "Previous");
-      const next = queryButton(pdf!, "Next");
+      const previous = queryButton(dialog!, "Previous page");
+      const next = queryButton(dialog!, "Next page");
       expect(previous?.disabled).toBe(true);
       expect(next?.disabled).toBe(false);
       next?.click();
@@ -127,7 +127,7 @@ describe("Agentic workspace interaction boundary", () => {
       expect(renderPdfPage.mock.calls[1]?.[0]).toEqual(
         expect.objectContaining({ pageNumber: 2 }),
       );
-      expect(pdf?.querySelector(".agentic-artifact-dialog__pdf-page")?.textContent)
+      expect(dialog?.querySelector(".agentic-artifact-dialog__pdf-page")?.textContent)
         .toBe("Page 2 / 2");
       const canvas = pdf?.querySelector<HTMLCanvasElement>(
         ".agentic-artifact-dialog__pdf-canvas",
@@ -222,6 +222,11 @@ describe("Agentic workspace interaction boundary", () => {
         goalTextBlocks: ["Make the background black and the text white."],
         attachments: [artifactSelector],
         attachmentEgressConfirmed: true,
+        runControls: {
+          computerAllowance: 16,
+          delegationLifetimeSeconds: 1800,
+          responseOperators: null,
+        },
         signal: expect.any(AbortSignal),
       });
     } finally {

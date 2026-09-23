@@ -4,7 +4,7 @@ import hashlib
 import json
 from collections.abc import Callable
 from contextlib import closing
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from pathlib import Path
 
 from branespace.app.services.governance.capabilities.invocations.dtos import (
@@ -100,7 +100,11 @@ def capture_operational_failure(
         # The sealed binding includes contract, authority, vector-space, caller
         # manifest and provider manifest/runtime identities; it contains no input.
         metadata = (
-            MODEL_EMBED_REQUEST_SCHEMA_ID,
+            (
+                "model.embed.request.multimodal.v1"
+                if prepared.operation_binding_context.contract_id == "model.embed.multimodal.v1"
+                else MODEL_EMBED_REQUEST_SCHEMA_ID
+            ),
             purpose,
             prepared.operation_binding_context.digest,
         )
@@ -129,10 +133,15 @@ def record_model_embedding_started_event(
     app_home: Path,
     context: ModelEmbeddingInvocationEventContext,
 ) -> Event:
-    payload = _started_payload(context)
+    multimodal = context.contract_id == "model.embed.multimodal.v1"
+    payload = _multimodal_payload(context) if multimodal else _started_payload(context)
     return _append_and_confirm_event(
         app_home=app_home,
-        event_type=MODEL_EMBEDDING_STARTED_EVENT_TYPE,
+        event_type=(
+            "kernel.model.embedding.multimodal.started"
+            if multimodal
+            else MODEL_EMBEDDING_STARTED_EVENT_TYPE
+        ),
         actor_id=context.caller_plugin_id,
         payload=payload,
         readback_error="model-embedding started fact readback is uncertain.",
@@ -149,7 +158,9 @@ def record_model_embedding_terminal_event(
     provider_error_reason: str | None,
     response_error: str | None,
 ) -> Event:
-    payload = _terminal_payload(
+    multimodal = context.contract_id == "model.embed.multimodal.v1"
+    payload_factory = _multimodal_payload if multimodal else _terminal_payload
+    payload = payload_factory(
         context=context,
         terminal_state=terminal_state,
         terminal_reason=terminal_reason,
@@ -159,7 +170,11 @@ def record_model_embedding_terminal_event(
     )
     return _append_and_confirm_event(
         app_home=app_home,
-        event_type=_TERMINAL_EVENT_TYPES[terminal_state],
+        event_type=(
+            f"kernel.model.embedding.multimodal.{terminal_state}"
+            if multimodal
+            else _TERMINAL_EVENT_TYPES[terminal_state]
+        ),
         actor_id=context.caller_plugin_id,
         payload=payload,
         readback_error="model-embedding terminal fact readback is uncertain.",
@@ -267,3 +282,26 @@ def _terminal_payload(
         payload_persisted=False,
         response_data_persisted=False,
     )
+
+
+def _multimodal_payload(context, **terminal):
+    from branespace.kernel.domain.models.model_embedding_invocations import (
+        model_multimodal_projection_fact_payload,
+    )
+    from branespace.kernel.domain.models.model_embedding_multimodal import (
+        MODEL_EMBED_MULTIMODAL_REQUEST_SCHEMA_ID,
+        MODEL_EMBED_MULTIMODAL_RESPONSE_SCHEMA_ID,
+    )
+
+    values = asdict(context)
+    if terminal:
+        values.pop("command_name")
+        values.pop("command_origin")
+        values.update(terminal, usage_summary={}, provider_trace_summary={})
+    values.update(
+        request_schema_id=MODEL_EMBED_MULTIMODAL_REQUEST_SCHEMA_ID,
+        response_schema_id=MODEL_EMBED_MULTIMODAL_RESPONSE_SCHEMA_ID,
+        payload_persisted=False,
+        response_data_persisted=False,
+    )
+    return model_multimodal_projection_fact_payload(terminal=bool(terminal), **values)

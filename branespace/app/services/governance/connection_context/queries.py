@@ -16,6 +16,7 @@ from branespace.app.services.governance.connections.lifecycle.contract_resolutio
     resolve_activated_connection_type,
 )
 from branespace.kernel.domain.substrate.json_values import (
+    FrozenJsonArray,
     freeze_json_like,
     to_json_compatible,
 )
@@ -431,6 +432,8 @@ def require_immutable_operation_binding_context(value: Any | None) -> Any | None
 def is_immutable_operation_binding_value(value: Any) -> bool:
     if value is None or type(value) in {str, bool, int}:
         return True
+    if type(value) is FrozenJsonArray:
+        return all(is_immutable_operation_binding_value(item) for item in value)
     if isinstance(value, MappingProxyType):
         return all(
             type(key) is str and is_immutable_operation_binding_value(item)
@@ -452,6 +455,11 @@ def is_immutable_operation_binding_value(value: Any) -> bool:
 def _snapshot_immutable_operation_binding_value(value: Any) -> Any:
     if value is None or type(value) in {str, bool, int}:
         return value
+    if type(value) is FrozenJsonArray:
+        # Canonical arrays have a private backing tuple. Always copy the
+        # wrapper as well as its children; provider-owned data must not alias
+        # the host's sealed model metadata.
+        return FrozenJsonArray(_snapshot_immutable_operation_binding_value(item) for item in value)
     if isinstance(value, MappingProxyType):
         return MappingProxyType(
             {key: _snapshot_immutable_operation_binding_value(item) for key, item in value.items()}

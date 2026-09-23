@@ -339,21 +339,41 @@ describe("Spatial semantic surface interaction", () => {
     expect(loading.hidden).toBe(true);
   });
 
-  test("explains a frozen index without offering an ineffective retry", async () => {
-    const { setProblem, refreshSemanticNeighborhood } =
+  test("keeps a frozen index visible during refresh and opens its operational recovery", async () => {
+    const { setProblem, setFreshness, refreshSemanticNeighborhood, onOpenOperationalStatus, onOpenIndexing, onOpenRelevancePermissions } =
       await mountNeighborhoodSurface(null);
     const status = document.body.querySelector<HTMLElement>(".spatial-status")!;
     setProblem("indexing_needs_attention");
     expect(status.hidden).toBe(false);
     expect(status.textContent).toContain("Semantic indexing needs attention.");
     expect(status.querySelector(".spatial-recovery-limitation[role=status]")?.textContent)
-      .toContain("check operational status for recovery options.");
-    expect(status.querySelector(".agentic-notice--warning .spatial-relevance-permissions")?.getAttribute("data-permission-category"))
-      .toBe("maintenance");
+      .toContain("Review indexing to see the current status and next step.");
+    const recovery = status.querySelector<HTMLButtonElement>(".agentic-notice--warning .spatial-relevance-permissions")!;
+    expect(recovery.textContent).toBe("Operational status");
+    recovery.click();
+    expect(onOpenOperationalStatus).toHaveBeenCalledTimes(1);
+    expect(onOpenRelevancePermissions).not.toHaveBeenCalled();
+    const setup = status.querySelector<HTMLButtonElement>(".spatial-indexing-setup")!;
+    expect(setup.textContent).toBe("Review indexing");
+    expect(setup.dataset.variant).toBe("primary");
+    setup.click();
+    expect(onOpenIndexing).toHaveBeenCalledOnce();
+    expect(onOpenRelevancePermissions).not.toHaveBeenCalled();
     expect(status.querySelector(".spatial-retrieval-retry")).toBeNull();
     expect(refreshSemanticNeighborhood).not.toHaveBeenCalled();
+    setFreshness("refreshing");
+    expect(status.hidden).toBe(false);
+    expect(recovery.hidden).toBe(false);
+    expect(setup.hidden).toBe(false);
     setProblem(undefined);
     expect(status.hidden).toBe(true);
+    setFreshness("unavailable");
+    setProblem("permission_needed");
+    expect(recovery.textContent).toBe("Open permissions");
+    expect(setup.hidden).toBe(true);
+    recovery.click();
+    expect(onOpenRelevancePermissions).toHaveBeenCalledWith("query");
+    expect(onOpenOperationalStatus).toHaveBeenCalledTimes(1);
   });
 
   test("keeps an empty conversation quiet even when a previous read failed", async () => {

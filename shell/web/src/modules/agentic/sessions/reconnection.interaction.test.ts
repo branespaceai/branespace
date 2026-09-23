@@ -203,11 +203,12 @@ describe("Agentic workspace interaction boundary", () => {
 
     await waitFor(() =>
       host.textContent?.includes(
-        "Core uses a newer run-profile format than this Shell supports",
+        "This browser does not support the current run-profile format",
       ),
     );
-    expect(host.textContent).toContain("Restart Branespace");
-    expect(host.textContent).toContain("open a fresh Shell URL");
+    expect(host.textContent).toContain("Refresh the page");
+    expect(host.textContent).toContain("update Branespace");
+    expect(host.querySelector(".agentic-profile-load-notice .ui-alert--warning")).not.toBeNull();
     expect(queryButton(host, "Send")?.disabled).toBe(true);
   });
 

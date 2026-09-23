@@ -6,6 +6,9 @@ Date: 2026-09-04
 
 Accepted
 
+In-place amended on 2026-09-23 after the owner requested capability-driven
+image indexing with the existing text-only behavior preserved.
+
 Accepted on 2026-09-04 after the owner required image-bearing branes to
 participate in relevance through standard plugin rails without forcing one
 data location, vector store, or relevance algorithm.
@@ -17,28 +20,17 @@ ADR-097, ADR-117, ADR-118, ADR-128, ADR-136, ADR-148, ADR-150, ADR-152, ADR-154,
 
 ## Context
 
-ADR-156 admits authority-affine relevance over exact semantic facets, but
-deliberately does not define media materialization or multimodal embedding.
-The existing `model.embed.v1` contract accepts text only. ADR-140 may show a
-safe raster thumbnail only after a text-and-identity result has already been
-ranked, while ADR-155 expressly defers image-only semantic discovery.
+ADR-156 admits exact semantic facets but leaves media materialization open.
+`model.embed.v1` accepts text only; ADR-140's thumbnail enrichment follows text
+ranking, and ADR-155 defers image-only discovery. Local image artifacts, scanned
+documents, and shared CRM/ERP media need semantic retrieval beside their canonical
+authority, without each client downloading and re-embedding a shared corpus.
+Storage selection cannot authorize decoding, model use, or downstream disclosure.
 
-That leaves a concrete product gap. An ERP plugin may relate a product brane
-to an image artifact, a local application may own a scanned document, and a
-remote CRM or ERP may keep shared media beside a LAN or cloud database. Those
-exact versions must be able to contribute semantic facets without downloading
-and re-embedding a shared corpus on every client. Conversely, a storage-mode
-selection cannot silently authorize media decoding, background model use, or
-disclosure to another provider.
-
-Widening the existing text contract would let an old grant authorize a new
-content class and would make historical vector spaces ambiguous. Accepting raw
-plugin vectors would lose production provenance and permit incomparable or
-poisoned values to enter a shared projection. The admission gate is met because
-local artifacts, remote-authoritative application records, embedding providers,
-and the relevance federation are concrete consumers, while material custody,
-model authority, vector identity, deletion, and presentation cross durable
-plugin and provider boundaries.
+Widening the text contract would reinterpret existing grants and vector spaces.
+Raw plugin vectors cannot prove source provenance or comparability. These concrete
+consumers satisfy the admission gate: material custody, authority, vector identity,
+deletion, and presentation cross durable plugin and provider boundaries.
 
 ## Decision
 
@@ -56,16 +48,9 @@ permission is reinterpreted as multimodal.
 
 An ADR-156 `semantic_facets` declaration may select one closed material kind:
 
-```text
-text
-  exact bounded canonical text selection and representation recipe
-
-raster_image
-  exact immutable image content/version and representation recipe
-
-raster_region
-  raster_image material plus one bounded intrinsic-pixel rectangle
-```
+- `text`: exact bounded canonical text selection and representation recipe.
+- `raster_image`: exact immutable image content/version and representation recipe.
+- `raster_region`: raster-image material plus a bounded intrinsic-pixel rectangle.
 
 Every facet has one plugin-owned stable `facet_id`, exact eligible target
 brane/version pattern, material kind and selector, versioned representation
@@ -97,6 +82,23 @@ ADR-156. Remote media without an already-admitted immutable version and digest
 is ineligible; this decision creates no remote artifact store.
 
 ### Additive Multimodal Embedding Contract
+
+Provider-declared model options govern input modalities and retrieval alignment.
+Raster projection requires the exact selected space to support both text-to-text
+and text-to-raster retrieval. Text-only models select text facets without image
+calls. Invalid evidence, denied authority, and failed or uncertain calls remain
+explicit failures; none proves that the model simply lacks image support.
+
+Projection use has a separate `model.embed.multimodal.projection_scope.v1` grant
+and `model.embed.multimodal.projection_binding.v1` binding, conjunctive with source
+and maintenance grants and each current parent operation. It seals caller/release,
+provider/release, model, space, modalities, purposes, and connection identity.
+It reinterprets neither the operation-specific multimodal scope nor text grants.
+Space or material-declaration changes create new generations, never relabel vectors.
+Providers own metadata/preprocessing; relevance plugins own indexing/ranking;
+source adapters own bounded canonical materialization; Shells project these facts.
+Text queries use query preprocessing in the exact image/document aligned space.
+The separate `kernel.model.embedding.multimodal.*` facts persist no input bytes.
 
 `ai.branespace.core.models` stewards one additional ADR-117 package under the
 existing high-risk capability family:
@@ -293,7 +295,6 @@ retaining domain meaning and canonical data location. The common path gains
 host-managed multimodal embedding, while remote and exotic providers retain
 ADR-156's authority-local and non-vector options.
 
-The cost is one additive model contract and plugin facade, separate grants and
-vector spaces, bounded media materialization, multimodal provider conformance,
-projection-generation lifecycle, and strict provenance and deletion fencing.
-Other media modalities and Agent-context disclosure remain future decisions.
+Costs include the additive contract/facade, separate grants and spaces, bounded
+materialization, provider conformance, generation lifecycle, provenance, and deletion
+fences. Other media and Agent-context disclosure remain future decisions.

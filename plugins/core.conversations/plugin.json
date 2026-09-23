@@ -1,7 +1,7 @@
 {
   "id": "ai.branespace.core.conversations",
   "name": "Core Conversations",
-  "version": "0.2.3",
+  "version": "0.2.4",
   "type": "feature",
   "entrypoints": {},
   "capabilities": {
@@ -64,9 +64,52 @@
       "material_selector": "/text",
       "representation_recipe_id": "message.text.v1",
       "presentable_source_relation_type": "core.conversation.has_message"
+    },
+    {
+      "facet_id": "message.generated_image_1",
+      "stable_brane_type": "core.message",
+      "version_brane_type": "core.message",
+      "has_version_relation_type": null,
+      "material_kind": "raster_image",
+      "material_selector": "/output_artifacts/0",
+      "representation_recipe_id": "message.generated_image.original_static.v1",
+      "presentable_source_relation_type": "core.conversation.has_message"
+    },
+    {
+      "facet_id": "message.generated_image_2",
+      "stable_brane_type": "core.message",
+      "version_brane_type": "core.message",
+      "has_version_relation_type": null,
+      "material_kind": "raster_image",
+      "material_selector": "/output_artifacts/1",
+      "representation_recipe_id": "message.generated_image.original_static.v1",
+      "presentable_source_relation_type": "core.conversation.has_message"
+    },
+    {
+      "facet_id": "message.generated_image_3",
+      "stable_brane_type": "core.message",
+      "version_brane_type": "core.message",
+      "has_version_relation_type": null,
+      "material_kind": "raster_image",
+      "material_selector": "/output_artifacts/2",
+      "representation_recipe_id": "message.generated_image.original_static.v1",
+      "presentable_source_relation_type": "core.conversation.has_message"
+    },
+    {
+      "facet_id": "message.generated_image_4",
+      "stable_brane_type": "core.message",
+      "version_brane_type": "core.message",
+      "has_version_relation_type": null,
+      "material_kind": "raster_image",
+      "material_selector": "/output_artifacts/3",
+      "representation_recipe_id": "message.generated_image.original_static.v1",
+      "presentable_source_relation_type": "core.conversation.has_message"
     }
   ],
   "relevance_routes": [
-    {"authority_mode_id": "local", "kind": "host_local_projection"}
+    {
+      "authority_mode_id": "local",
+      "kind": "host_local_projection"
+    }
   ]
 }

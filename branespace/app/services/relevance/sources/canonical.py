@@ -40,6 +40,7 @@ from branespace.kernel.ports.relevance.relevance_projections import (
     RelevanceHostProjectionCoordinationRecord,
 )
 
+from .message_images import generated_image_position
 from .routes import ActivatedRelevanceSource
 
 
@@ -62,7 +63,7 @@ def resolve_canonical_source_authority(
                 facet.stable_brane_type != "core.message"
                 or facet.version_brane_type != "core.message"
                 or facet.has_version_relation_type is not None
-                or facet.material_selector != "/text"
+                or (facet.material_selector != "/text" and generated_image_position(facet) is None)
                 for facet in source.semantic_facets
             )
         ):

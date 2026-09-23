@@ -218,7 +218,7 @@ describe("Agentic workspace interaction boundary", () => {
     expect(
       activeProgress?.querySelector(".agentic-session-turn-state__value")
         ?.textContent,
-    ).toBe("running");
+    ).toBe("Working…");
     expect(activeProgress?.querySelector("summary")?.textContent).toContain(
       "4 updates",
     );
@@ -325,7 +325,7 @@ describe("Agentic workspace interaction boundary", () => {
     expect(
       settledProgress.querySelector(".agentic-session-turn-state__value")
         ?.textContent,
-    ).toBe("completed");
+    ).toBe("Worked for 1s");
     expect(rendered.host.textContent).not.toContain("A real streamed fragment.");
     expect(rendered.host.textContent).toContain(
       "Keep working while this projection reconnects.",

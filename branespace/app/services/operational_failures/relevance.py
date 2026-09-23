@@ -88,18 +88,22 @@ def capture_active_failure(owner, record):
         return None
 
 
-def _recovery_action(record, *, unknown):
-    label = "check_indexing_outcome" if unknown else "retry_indexing"
+def _recovery_action(record, *, unknown, rebuild=False):
+    label = (
+        "rebuild_index" if rebuild else "check_indexing_outcome" if unknown else "retry_indexing"
+    )
     return RecoveryAction(
         action_id=label,
         capability_id=(
-            "operational.recovery.inspect.v1" if unknown else "operational.recovery.indexing.v1"
+            "operational.recovery.inspect.v1"
+            if unknown and not rebuild
+            else "operational.recovery.indexing.v1"
         ),
         plugin_id=record.authorization.payload["provider_plugin_id"],
         binding_id=record.authorization_digest,
         target_id=record.job_id,
         label_key=label,
-        mode="reconcile" if unknown else "retry",
+        mode="abandon" if rebuild else "reconcile" if unknown else "retry",
         expected_revision=record.acquisition_generation,
     )
 
@@ -118,6 +122,8 @@ def _observation(record, reason_code, *, preserve_unknown=False):
         Lifecycle.OUTCOME_UNKNOWN,
     }:
         actions = (_recovery_action(record, unknown=unknown),)
+        if record.lifecycle_state is Lifecycle.OUTCOME_UNKNOWN:
+            actions += (_recovery_action(record, unknown=True, rebuild=True),)
     key = problem_key(record)
     return FailureObservation(
         problem_key=key,
@@ -154,6 +160,15 @@ def current_promotion_proves_resolution(owner, record, failure):
 
 def indexing_resolution_is_current(connection, action, evidence):
     record = read_recovery_record(connection, action.target_id)
+    if action.action_id == "rebuild_index":
+        from branespace.data_layer.sqlite.relevance.projections.abandonments import read_abandonment
+
+        event = None if record is None else read_abandonment(connection, record)
+        return (
+            event is not None
+            and record.authorization_digest == action.binding_id
+            and evidence == _abandonment_evidence(event)
+        )
     return (
         record is not None
         and record.authorization_digest == action.binding_id
@@ -190,6 +205,11 @@ def report_maintenance_attempt(owner, attempt, *, captured=None):
                 mark_reporting_unavailable(owner.app_home)
             return
         record = owner.read_recovery_record(attempt.job_id)
+        if record.lifecycle_state is Lifecycle.OUTCOME_UNKNOWN:
+            from branespace.app.services.relevance.maintenance.abandonment import retirement_proof
+
+            if retirement_proof(owner, record) is not None:
+                return
         if attempt.state is AttemptState.PROMOTED:
             if captured is not None and current_promotion_proves_resolution(
                 owner, record, captured
@@ -232,8 +252,13 @@ def preflight_indexing_action(owner, action):
     expected = _observation(
         record, "indexing_failed", preserve_unknown=action.mode == "reconcile"
     ).actions
-    if len(expected) != 1 or expected[0] != action:
+    if action not in expected:
         raise ValueError("indexing recovery action changed")
+    if action.action_id == "rebuild_index":
+        from branespace.app.services.relevance.maintenance.abandonment import prepare_retirement
+
+        prepare_retirement(owner, record)
+        return record
     owner.require_current_recovery_target(record)
     return record
 
@@ -243,6 +268,11 @@ def execute_indexing_action(owner, failure, action):
     record = preflight_indexing_action(owner, action)
     if problem_key(record) != failure.problem_key:
         raise ValueError("indexing recovery belongs to another failure")
+    if action.action_id == "rebuild_index":
+        from branespace.app.services.relevance.maintenance.abandonment import abandon_frozen_index
+
+        event = abandon_frozen_index(owner, record, failure=failure)
+        return "succeeded", True, _abandonment_evidence(event)
     if record.lifecycle_state is Lifecycle.PROMOTED:
         resolved = current_promotion_proves_resolution(owner, record, failure)
         return ("succeeded" if resolved else "inconclusive"), resolved, evidence_for_record(record)
@@ -287,7 +317,16 @@ def inspect_indexing_recovery(owner, failure, action):
         or problem_key(record) != failure.problem_key
     ):
         raise ValueError("indexing recovery evidence changed")
+    if action.action_id == "rebuild_index":
+        from branespace.app.services.relevance.maintenance.abandonment import abandon_frozen_index
+
+        event = abandon_frozen_index(owner, record, failure=failure, lookup_only=True)
+        return True, _abandonment_evidence(event)
     return current_promotion_proves_resolution(owner, record, failure), evidence_for_record(record)
+
+
+def _abandonment_evidence(event):
+    return (FailureEvidence(RelationTargetType.EVENT, event.id, _canonical_digest(event.payload)),)
 
 
 def reconcile_existing_indexing_failures(owner):

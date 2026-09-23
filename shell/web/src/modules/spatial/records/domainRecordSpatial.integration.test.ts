@@ -473,9 +473,20 @@ describe("generic record spatial projection", () => {
     await waitFor(() => document.body.querySelector<HTMLElement>(".spatial-enhancement")?.dataset
       .domainRecordRelevanceState === "indexing_needs_attention");
     expect(document.body.querySelector(".spatial-status")?.textContent)
-      .toContain("check operational status for recovery options.");
+      .toContain("Check operational status for recovery options.");
     expect(document.body.querySelector(".spatial-retrieval-retry")).toBeNull();
     expect(semanticRecords.queryPagedSpatialSemanticRecordNeighborhood).toHaveBeenCalledTimes(10);
+
+    let finishRead: ((value: ReturnType<typeof relevanceProjection>) => void) | undefined;
+    semanticRecords.queryPagedSpatialSemanticRecordNeighborhood.mockImplementationOnce(() =>
+      new Promise(resolve => { finishRead = resolve; }));
+    turnId = "turn-8";
+    notifySpatialChange?.();
+    expect(document.body.querySelector<HTMLElement>(".spatial-status")?.hidden).toBe(false);
+    expect(document.body.querySelector(".spatial-relevance-permissions")?.textContent)
+      .toBe("Operational status");
+    finishRead!(relevanceProjection("complete"));
+    await waitFor(() => document.body.querySelector<HTMLElement>(".spatial-status")?.hidden === true);
 
     if (originalShowModal === undefined) {
       Reflect.deleteProperty(HTMLDivElement.prototype, "showModal");

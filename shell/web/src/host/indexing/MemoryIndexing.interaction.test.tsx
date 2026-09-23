@@ -1,0 +1,142 @@
+import { render } from "solid-js/web";
+import { afterEach, expect, test, vi } from "vitest";
+import type { MemoryRebuildPreview } from "../../contracts/memory/memoryRebuild";
+import type { SequentialCompositionPresetV1 } from "../../contracts/onboarding/onboarding";
+import { createIndexingController, type IndexingController } from "./controller";
+import { IndexingDialog } from "./IndexingDialog";
+
+const digest = `sha256:${"a".repeat(64)}`;
+const profile: SequentialCompositionPresetV1 = {
+  family: "agent.run.composition_preset.sequential_trusted_host.v1",
+  executionProfile: "agent.run.sequential.trusted_host.v1",
+  presetId: "p1", displayName: "Agent", revision: "p1-r1", availability: "available", availabilityReason: null,
+  agentProviderId: "engine", agentProviderPluginId: "example.engine",
+  modelProviderId: "inference", modelProviderPluginId: "example.models", modelId: "chat-a",
+  memoryMode: "bound", memoryPluginId: "example.memory", memoryRecallProviderId: "recall",
+  memoryObserveProviderId: "observe", memoryScopeId: "personal", computerResourceReference: "computer",
+  imageGenerationProviderId: null, imageGenerationProviderPluginId: null, imageGenerationModelId: null,
+  webSearchProviderId: null, webSearchProviderPluginId: null, webSearchModelId: null,
+};
+const compatible: MemoryRebuildPreview = { resultState: "compatible", approvalDigest: digest,
+  sourceModelId: "embed-a", targetProviderId: "example.embed", targetModelId: "embed-a",
+  externalEgress: true, latestJobId: null, jobId: null, jobState: null };
+let dispose: (() => void) | undefined;
+afterEach(() => { dispose?.(); document.body.replaceChildren(); vi.restoreAllMocks(); });
+
+async function setup() {
+  let preview = compatible, revision = "settings-1";
+  const memory = {
+    previewMemoryRebuild: vi.fn(async (_request: { memoryScopeId: string }) => preview),
+    startMemoryRebuild: vi.fn(async () => {
+      preview = { ...preview, resultState: "in_progress", jobId: "memory-job", jobState: "running" };
+      return preview;
+    }),
+    memoryRebuildStatus: vi.fn(async () => ({ jobId: "memory-job", jobState: "running", authorizationState: "active" })),
+    cancelMemoryRebuild: vi.fn(async () => {}),
+  };
+  const profiles = { listSequentialCompositionPresets: vi.fn(async () => ({ defaultPresetId: profile.presetId,
+    presets: [profile, { ...profile, presetId: "p2", modelId: "chat-b" }] })) };
+  const settings = { listPluginSettings: vi.fn(async () => ({ limit: 100, returnedCount: 1,
+    snapshots: [{ pluginId: "example.memory", pluginVersion: "1", manifestDigest: digest, revision,
+      createdAt: "now", updatedAt: "now", settings: { opaque_plugin_owned_value: "not interpreted" } }] })) };
+  const relevance = { inspectRelevanceIndexes: vi.fn(async () => []), startRelevanceReindex: vi.fn() };
+  let controller!: IndexingController;
+  const container = document.createElement("div"); document.body.append(container);
+  dispose = render(() => {
+    controller = createIndexingController({ relevance: () => relevance, memory: () => memory,
+      settings: () => settings, profiles: () => profiles, enabled: () => true,
+      providers: async () => [{ providerId: "example.revectorize", providerPluginId: "example.memory",
+        capabilityName: "memory.revectorize", riskClass: "local_mutation" }] });
+    return <IndexingDialog controller={controller} name={value => value} onPermissions={() => {}} onOperationalStatus={() => {}} />;
+  }, container);
+  await vi.waitFor(() => expect(controller.entries()).toHaveLength(1));
+  return { controller, memory, relevance, profiles,
+    saved(value: MemoryRebuildPreview, version = revision) { preview = value; revision = version; } };
+}
+
+test("Memory owners determine compatibility; profiles sharing a collection produce one reindex", async () => {
+  const state = await setup();
+  expect(state.memory.previewMemoryRebuild).toHaveBeenCalledTimes(1);
+  expect(state.controller.opened()).toBe(false);
+  const needed = { ...compatible, resultState: "ready", targetModelId: "embed-b" };
+  state.saved(needed, "settings-2");
+  await state.controller.refresh();
+  expect(state.controller.opened()).toBe(true);
+  expect(state.controller.needed()).toHaveLength(1);
+  expect(state.memory.startMemoryRebuild).not.toHaveBeenCalled();
+  state.controller.close();
+  // Unrelated plugin settings and inference-only profile edits do not repeat the offer.
+  state.saved(needed, "settings-3");
+  state.profiles.listSequentialCompositionPresets.mockResolvedValue({ defaultPresetId: "p1",
+    presets: [{ ...profile, modelId: "chat-c" }] });
+  await state.controller.refresh();
+  expect(state.controller.opened()).toBe(false);
+  state.controller.open("example.memory");
+  await state.controller.start(state.controller.selected()[0]!);
+  expect(state.memory.startMemoryRebuild).toHaveBeenCalledWith({ memoryProviderId: "example.revectorize",
+    memoryScopeId: "personal", expectedSettingsRevision: "settings-3", approvalDigest: digest,
+    actionId: expect.any(String) });
+  expect(state.relevance.startRelevanceReindex).not.toHaveBeenCalled();
+  const progress = document.querySelector('[role="progressbar"]');
+  expect(progress).not.toBeNull();
+  expect(progress!.hasAttribute("aria-valuenow")).toBe(false);
+});
+
+test("an owner-reported compatibility change offers a rebuild even with the same model name", async () => {
+  const state = await setup();
+  state.saved({ ...compatible, resultState: "ready" }, "settings-2");
+  await state.controller.refresh();
+  expect(state.controller.opened()).toBe(true);
+  expect(state.controller.needed()).toHaveLength(1);
+});
+
+test("a Memory inspection failure disables stale actions without blocking relevance inspection", async () => {
+  const state = await setup();
+  state.memory.previewMemoryRebuild.mockRejectedValueOnce(new Error("owner unavailable"));
+  await state.controller.refresh();
+  expect(state.relevance.inspectRelevanceIndexes).toHaveBeenCalledTimes(2);
+  expect(state.controller.entries()[0]!.canStart).toBe(false);
+  expect(state.controller.entries()[0]!.state).toBe("unavailable");
+  expect(state.controller.error()).toContain("could not be inspected");
+  await state.controller.refresh();
+  expect(state.controller.error()).toBeUndefined();
+  expect(state.controller.entries()[0]!.state).toBe("ready");
+});
+
+test("a failed collection preserves healthy peers and recovers independently", async () => {
+  const state = await setup();
+  state.profiles.listSequentialCompositionPresets.mockResolvedValue({ defaultPresetId: profile.presetId,
+    presets: [profile, { ...profile, presetId: "p2", memoryScopeId: "work" }] });
+  const needed = { ...compatible, resultState: "ready", targetModelId: "embed-b" };
+  state.memory.previewMemoryRebuild.mockResolvedValue(needed);
+  await state.controller.refresh();
+  expect(state.controller.entries().filter(item => item.canStart)).toHaveLength(2);
+  state.memory.previewMemoryRebuild.mockImplementation(async (request) => {
+    if (request.memoryScopeId === "work") throw new Error("work collection unavailable");
+    return needed;
+  });
+  await state.controller.refresh();
+  const entries = state.controller.entries();
+  expect(entries.find(item => item.source === "Memory · personal")?.canStart).toBe(true);
+  const failed = entries.find(item => item.source === "Memory · work")!;
+  expect(failed.canStart).toBe(false);
+  expect(failed.state).toBe("unavailable");
+  expect(failed.model).toBe("embed-b");
+  state.memory.previewMemoryRebuild.mockResolvedValue(needed);
+  await state.controller.refresh();
+  expect(state.controller.entries().filter(item => item.canStart)).toHaveLength(2);
+  expect(state.controller.error()).toBeUndefined();
+});
+
+test("an unavailable collection remains identifiable on its first inspection", async () => {
+  const state = await setup();
+  state.profiles.listSequentialCompositionPresets.mockResolvedValue({ defaultPresetId: profile.presetId,
+    presets: [{ ...profile, memoryScopeId: "new-collection" }] });
+  state.memory.previewMemoryRebuild.mockRejectedValueOnce(new Error("unavailable"));
+  await state.controller.refresh();
+  expect(state.controller.forOwner("example.memory")).toHaveLength(1);
+  const entry = state.controller.entries()[0]!;
+  expect(entry.source).toBe("Memory · new-collection");
+  expect(entry.state).toBe("unavailable");
+  expect(entry.canStart).toBe(false);
+});

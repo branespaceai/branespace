@@ -51,6 +51,7 @@ _DETAILS = {
 }
 _LABELS = {
     "retry_indexing": "Retry indexing",
+    "rebuild_index": "Discard unfinished index and rebuild…",
     "check_indexing_outcome": "Check indexing outcome",
     "check_request_outcome": "Check request outcome",
     "finish_connection_setup": "Finish connection setup",
@@ -74,7 +75,7 @@ def _binding_unavailable(action, connection, runtime):
                 if item.plugin_id == action.plugin_id
             )
             available = current == (binding,)
-        elif action.action_id in ("retry_indexing", "check_indexing_outcome"):
+        elif action.action_id in ("retry_indexing", "check_indexing_outcome", "rebuild_index"):
             from branespace.data_layer.sqlite.relevance.projections.store import (
                 SQLiteRelevanceHostProjectionCoordinationStore,
             )
@@ -88,8 +89,11 @@ def _binding_unavailable(action, connection, runtime):
                 available = any(
                     facet.provider_id == payload["provider_id"]
                     and facet.provider_plugin_id == action.plugin_id
-                    and facet.provider_artifact_digest
-                    == payload["provider_runtime_artifact_digest"]
+                    and (
+                        action.action_id == "rebuild_index"
+                        or facet.provider_artifact_digest
+                        == payload["provider_runtime_artifact_digest"]
+                    )
                     for facet in runtime.relevance_provider_runtime_facets
                 )
         else:
@@ -143,14 +147,14 @@ def _failure_view(failure, *, connection, mounted_runtime):
                 "kind": "command",
                 "available": action_unavailable is None
                 and not pending
-                and (not unknown or action.mode == "reconcile"),
+                and (not unknown or action.mode in {"reconcile", "abandon"}),
                 "unavailable_reason": action_unavailable
                 or (
                     "Recovery is already in progress."
                     if pending
                     else (
                         "Check the unconfirmed outcome before retrying."
-                        if unknown and action.mode != "reconcile"
+                        if unknown and action.mode not in {"reconcile", "abandon"}
                         else None
                     )
                 ),
@@ -206,6 +210,8 @@ def _history_item(event):
         detail = "The problem was resolved with evidence from the affected operation."
     elif kind == "recovery_requested":
         detail = _LABELS[request["action"]["label_key"]] + " requested."
+    elif kind == "recovery_options_updated":
+        detail = "Available recovery actions were updated. The original outcome is unchanged."
     else:
         detail = {
             "failed": "Recovery failed. The original problem remains active.",

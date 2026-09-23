@@ -9,6 +9,8 @@ import { PermissionPromptabilityPanel } from "./PermissionPromptabilityPanel";
 const fetchPromptability = vi.fn<TrustedCommandOperations["fetchPermissionPromptability"]>();
 const recoverGate = vi.fn<TrustedCommandOperations["recoverPermissionGate"]>();
 const commands: TrustedCommandOperations = {
+  inspectRelevanceIndexes: vi.fn(),
+  startRelevanceReindex: vi.fn(),
   readOperationalStatus: vi.fn(),
   readOperationalFailureHistory: vi.fn(),
   requestOperationalRecovery: vi.fn(),

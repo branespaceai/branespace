@@ -45,6 +45,7 @@ from .contracts import (
     PreparedRelevanceHostProjection,
     RelevanceHostProjectionMaintenanceUnavailable,
     RelevanceHostProjectionPermissionUnavailable,
+    RelevanceReindexConflict,
 )
 
 
@@ -66,6 +67,8 @@ class RelevanceHostProjectionJobCustody:
         route: PreparedRelevanceHostProjection,
         promoted: RelevanceHostProjectionCoordinationRecord | None,
         now: str,
+        operator_requested: bool = False,
+        expected_previous_job_id: str | None = None,
     ) -> RelevanceHostProjectionCoordinationRecord:
         generation = route.provider_plan.ranking_descriptor.index_generation
         maintenance_route_digest = route.source_coordinate.maintenance_route_digest(
@@ -124,6 +127,16 @@ class RelevanceHostProjectionJobCustody:
                 transactions=transactions,
             )
             with transactions.transaction() as scope:
+                if operator_requested:
+                    previous = store.get_latest_for_source(
+                        source_plugin_id=route.source.source_plugin_id,
+                        source_authority_id=route.source_coordinate.source_authority_id,
+                        source_corpus_id=route.source_coordinate.source_corpus_id,
+                    )
+                    if (None if previous is None else previous.job_id) != expected_previous_job_id:
+                        raise RelevanceReindexConflict(
+                            "relevance index changed before confirmed Job creation"
+                        )
                 latest = store.get_latest_for_source_provider(
                     source_authority_id=route.source_coordinate.source_authority_id,
                     source_corpus_id=route.source_coordinate.source_corpus_id,
@@ -159,7 +172,11 @@ class RelevanceHostProjectionJobCustody:
                     scope=scope,
                     job_type=RELEVANCE_HOST_PROJECTION_JOB_TYPE,
                     payload=metadata.payload,
-                    actor_id=RELEVANCE_HOST_PROJECTION_ACTOR_ID,
+                    actor_id=(
+                        "ai.branespace.core.relevance.operator"
+                        if operator_requested
+                        else RELEVANCE_HOST_PROJECTION_ACTOR_ID
+                    ),
                 )
                 authorization = RelevanceHostProjectionJobAuthorization.from_metadata(
                     job_id=job.id,

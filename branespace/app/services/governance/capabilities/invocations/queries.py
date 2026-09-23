@@ -51,11 +51,9 @@ from branespace.kernel.domain.governance.commands import (
 )
 from branespace.kernel.domain.governance.permissions import RiskClass
 from branespace.kernel.domain.models.model_embedding import (
-    MODEL_EMBED_BINDING_SCHEMA_ID,
     MODEL_EMBED_CAPABILITY_NAME,
     MODEL_EMBED_INVOKE_COMMAND_NAME,
     MODEL_EMBED_REQUIRED_RISK_CLASS,
-    ModelEmbeddingRequest,
 )
 from branespace.kernel.domain.models.model_inference import (
     MODEL_INFER_CAPABILITY_NAME,
@@ -644,6 +642,7 @@ def _invoke_typed_model_embedding_provider(
     *,
     expected_command_origin: str,
     operation_authority_guard: Callable[[], bool] | None = None,
+    before_provider_dispatch: Callable[[], str | None] | None = None,
 ) -> CapabilityProviderInvocationResult:
     """Invoke one fully bound embedding provider through the shared membrane.
 
@@ -654,9 +653,7 @@ def _invoke_typed_model_embedding_provider(
     request_envelope = prepared.request_envelope
     preparation = prepared.preparation
     try:
-        from branespace.app.services.models.embedding.bindings import (
-            ModelEmbeddingOperationBindingContext,
-        )
+        from branespace.app.services.models.embedding.contract_dispatch import request_for_binding
 
         binding = prepared.operation_binding_context
         runtime = prepared.runtime_loading_result
@@ -664,9 +661,7 @@ def _invoke_typed_model_embedding_provider(
             raise ValueError
         if type(runtime) is not PluginRuntimeLoadingResult:
             raise ValueError
-        if type(binding) is not ModelEmbeddingOperationBindingContext:
-            raise ValueError
-        typed_request = ModelEmbeddingRequest.from_payload(request_envelope.payload)
+        typed_request = request_for_binding(binding, request_envelope.payload)
         if (
             type(expected_command_origin) is not str
             or expected_command_origin
@@ -690,7 +685,10 @@ def _invoke_typed_model_embedding_provider(
             or request_envelope.selected_capability_name != MODEL_EMBED_CAPABILITY_NAME
             or getattr(preparation, "capability_name", None) != MODEL_EMBED_CAPABILITY_NAME
             or request_envelope.selected_risk_class != MODEL_EMBED_REQUIRED_RISK_CLASS.value
-            or binding.schema_id != MODEL_EMBED_BINDING_SCHEMA_ID
+            or (
+                binding.contract_id == "model.embed.multimodal.v1"
+                and not callable(operation_authority_guard)
+            )
             or binding.capability_name != MODEL_EMBED_CAPABILITY_NAME
             or binding.risk_class != MODEL_EMBED_REQUIRED_RISK_CLASS.value
             or binding.caller_plugin_id != request_envelope.caller_plugin_id
@@ -722,6 +720,11 @@ def _invoke_typed_model_embedding_provider(
     except AttributeError, TypeError, ValueError:
         return _typed_model_embedding_denied_result(prepared)
 
+    def prepare_dispatch() -> str | None:
+        if operation_authority_guard is not None and not operation_authority_guard():
+            return "authority_denied"
+        return None if before_provider_dispatch is None else before_provider_dispatch()
+
     return _invoke_provider_handler_membrane(
         preparation=preparation,
         request_envelope=request_envelope,
@@ -733,6 +736,7 @@ def _invoke_typed_model_embedding_provider(
         bound_connection_type_id=binding.connection_type_id,
         provider_exception_is_outcome_unknown=True,
         operation_authority_guard=operation_authority_guard,
+        pre_handler_check=prepare_dispatch if before_provider_dispatch is not None else None,
     )
 
 

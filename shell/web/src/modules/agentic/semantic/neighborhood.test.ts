@@ -2,6 +2,7 @@ import { afterEach, describe, expect, test, vi } from "vitest";
 import type { AgenticViewOperations } from "../../../contracts/agents/agentic";
 import {
   SpatialRelevanceIndexingPending,
+  SpatialRelevanceQueryError,
   type SpatialSemanticNeighborhood,
 } from "../../../contracts/relevance/spatial";
 import { SpatialCandidateGeneration, SpatialNeighborhoodQueryLane } from "./candidates";
@@ -81,6 +82,25 @@ describe("view-owned semantic neighborhoods", () => {
     expect(owner.problem).toBe("unavailable");
     expect(await owner.loadMore()).toBe(false);
     expect(changes).toHaveBeenCalled();
+  });
+
+  test("keeps an indexing failure visible until a refresh proves it resolved", async () => {
+    const nextRead = deferred<SpatialSemanticNeighborhood>();
+    const query = vi.fn<Query>()
+      .mockRejectedValueOnce(new SpatialRelevanceQueryError("indexing_needs_attention", "Indexing paused"))
+      .mockImplementationOnce(() => nextRead.promise);
+    const { owner, session } = fixture(query);
+    owner.refresh(session);
+    await flushPromises();
+    expect(owner.problem).toBe("indexing_needs_attention");
+    owner.invalidate();
+    expect(owner.freshness).toBe("refreshing");
+    expect(owner.problem).toBe("indexing_needs_attention");
+    await flushPromises();
+    nextRead.resolve(neighborhoodFixture());
+    await flushPromises();
+    expect(owner.problem).toBeUndefined();
+    expect(owner.freshness).toBe("current");
   });
 
   test("merges exact pages, but rejects identity drift and discards continuation", async () => {

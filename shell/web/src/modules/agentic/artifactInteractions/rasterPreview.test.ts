@@ -93,8 +93,20 @@ describe("Agentic workspace interaction boundary", () => {
           ?.alt,
       ).toBe("reference.png");
       expect(dialog?.textContent).toContain("image/png");
+      expect(dialog?.querySelector("footer")).toBeNull();
+      const header = dialog?.querySelector(".br-dialog-window__header");
+      const info = queryButton(header!, "File information")!;
+      const image = dialog?.querySelector<HTMLImageElement>(".agentic-artifact-dialog__image")!;
+      Object.defineProperties(image, { naturalWidth: { value: 1024 }, naturalHeight: { value: 768 } });
+      image.dispatchEvent(new Event("load"));
+      info.focus();
+      await new Promise((resolve) => window.setTimeout(resolve, 0));
+      const infoTooltip = document.getElementById(info.getAttribute("aria-describedby") ?? "");
+      expect(infoTooltip?.textContent).toContain("reference.png · image/png · 5 bytes · 1024 × 768 px");
+      expect(infoTooltip?.closest(".agentic-artifact-dialog")).toBeNull();
 
       const download = queryButton(dialog!, "Download");
+      expect(download?.closest(".br-dialog-window__header")).toBe(header);
       download?.focus();
       await new Promise((resolve) => window.setTimeout(resolve, 0));
       expect(

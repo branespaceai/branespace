@@ -713,6 +713,9 @@ def create_server_app(
             mounted_runtime=mounted_runtime,
         ),
         relevance_federation_endpoint=AppRelevanceFederationEndpoint(
+            maintenance_runtime=(
+                None if production_relevance is None else production_relevance.maintenance_runtime
+            ),
             query_service=(
                 relevance_federation_query_service
                 if production_relevance is None

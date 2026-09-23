@@ -243,6 +243,7 @@ class _ReconciliationHarness(_MaintenanceHarness):
                 embedding_binding_digest=embedding_binding_digest,
             ),
         )
+        self._route.embedding_preplan = self._route.provider_plan
         self.created_routes: list[object] = []
         self._job_custody = self
 
@@ -802,7 +803,7 @@ class HostProjectionMaintenanceServiceTests(unittest.TestCase):
         )
         self.assertIs(self._job(record.job_id).state, JobState.FAILED)
 
-    def test_reconciliation_rebuilds_for_same_space_target_or_binding_drift(
+    def test_reconciliation_defers_changed_target_or_binding_until_explicit_reindex(
         self,
     ) -> None:
         self._create(_metadata(1), target=1)
@@ -851,8 +852,9 @@ class HostProjectionMaintenanceServiceTests(unittest.TestCase):
                     descriptor=candidate_descriptor,
                     **values,
                 )
-                self.assertEqual(drifted.reconcile().created, 1)
-                self.assertEqual(drifted.created_routes, [drifted._route])
+                self.assertEqual(drifted.reconcile().created, 0)
+                self.assertEqual(drifted.created_routes, [])
+                self.assertEqual(self._promoted().job_id, promoted.job_id)
 
     def test_generic_invalidation_cannot_erase_an_inflight_operation(self) -> None:
         record = self._create(_metadata(1), target=1)

@@ -93,6 +93,11 @@ export class ProfileSelectionController {
     this.startRequestedRefresh();
   }
 
+  async retryProfiles(): Promise<void> {
+    if (this.#disposed || this.#profileLoading || !this.options.isActive()) return;
+    await this.refreshPresets(this.#selectedProfile?.preset.presetId);
+  }
+
   refreshDeferredAuthorityWhenIdle(): void {
     if (this.#authorityRefreshDeferred && !this.options.hasActiveTurn()) {
       this.#authorityRefreshDeferred = false;
@@ -141,6 +146,7 @@ export class ProfileSelectionController {
       return;
     }
     setLoadingIndicator(elements.profileLoading, label, true);
+    elements.profileLoadNotice.setLoading(true);
     elements.profileMessage.hidden = true;
     elements.modelMessage.hidden = true;
     elements.form.setAttribute("aria-busy", "true");
@@ -152,6 +158,7 @@ export class ProfileSelectionController {
       return;
     }
     this.#profileLoading = false;
+    elements.profileLoadNotice.setLoading(false);
     setLoadingIndicator(elements.profileLoading, "Loading profiles…", false);
     elements.profileMessage.hidden = !elements.profileMessage.textContent?.trim();
     elements.modelMessage.hidden = elements.modelMessage.dataset.visible !== "true";
@@ -269,6 +276,11 @@ export class ProfileSelectionController {
         !this.#disposed
       ) {
         elements.status.textContent = failures.length > 0 ? "Some profiles unavailable" : "Ready";
+        if (failures.length > 0) {
+          elements.profileLoadNotice.show("Some run profiles could not be loaded", queryError(failures[0]!.reason));
+        } else {
+          elements.profileLoadNotice.clear();
+        }
       }
     } catch (error) {
       if (sequence === this.#presetSequence && !this.#disposed) {
@@ -279,7 +291,8 @@ export class ProfileSelectionController {
         elements.status.textContent = "Unavailable";
         elements.profile.update([], "", "Run profiles unavailable");
         renderSelectedProfile(elements, undefined);
-        elements.profileMessage.textContent = queryError(error);
+        elements.profileMessage.textContent = "";
+        elements.profileLoadNotice.show("Run profiles unavailable", queryError(error));
         this.options.onChange();
       }
     } finally {

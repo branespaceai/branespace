@@ -1,0 +1,109 @@
+"""Append-only projection of explicit, provider-confirmed index retirement."""
+
+from branespace.data_layer.sqlite.database.manager import DatabaseConnection
+from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
+from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
+from branespace.kernel.domain.relevance.host_projection_jobs import (
+    RelevanceHostProjectionLifecycleState,
+)
+from branespace.kernel.domain.substrate.events import Event
+from branespace.kernel.ports.relevance.relevance_projections import (
+    RelevanceHostProjectionCoordinationRecord,
+)
+from branespace.kernel.ports.substrate.transactions import TransactionScope
+
+from .store import SQLiteRelevanceHostProjectionCoordinationStore
+
+ABANDONED = "kernel.relevance.projection.abandoned"
+SOURCE = "kernel.relevance.projection_maintenance"
+
+
+def read_abandonment(
+    connection: DatabaseConnection, record: RelevanceHostProjectionCoordinationRecord
+) -> Event | None:
+    row = connection.execute(
+        "SELECT event_id, request_digest, provider_receipt_digest, "
+        "provider_runtime_artifact_digest FROM relevance_host_projection_abandonments "
+        "WHERE job_id = ?",
+        (record.job_id,),
+    ).fetchone()
+    if row is None:
+        return None
+    event = SQLiteEventStore(connection).get_event(row[0])
+    if (
+        event is None
+        or event.event_type != ABANDONED
+        or event.source != SOURCE
+        or record.inflight_operation is None
+        or event.payload["job_id"] != record.job_id
+        or event.payload["authorization_digest"] != record.authorization_digest
+        or event.payload["operation_digest"] != record.inflight_operation.digest
+        or event.payload["target_generation_digest"] != record.target_generation_digest
+        or tuple(
+            event.payload[key]
+            for key in (
+                "request_digest",
+                "provider_receipt_digest",
+                "provider_runtime_artifact_digest",
+            )
+        )
+        != tuple(row[1:])
+    ):
+        raise ValueError("index retirement proof is unavailable")
+    return event
+
+
+def append_abandonment(
+    connection: DatabaseConnection,
+    *,
+    transactions: SQLiteUnitOfWork,
+    scope: TransactionScope,
+    record: RelevanceHostProjectionCoordinationRecord,
+    failure_id: str,
+    failure_revision: int,
+    request_digest: str,
+    provider_receipt_digest: str,
+    provider_runtime_artifact_digest: str,
+) -> Event:
+    transactions.require_active_for_connection(scope, connection=connection)
+    if (
+        record.lifecycle_state is not RelevanceHostProjectionLifecycleState.OUTCOME_UNKNOWN
+        or record.inflight_operation is None
+        or SQLiteRelevanceHostProjectionCoordinationStore(connection).get(record.job_id) != record
+    ):
+        raise ValueError("index retirement target changed")
+    previous = read_abandonment(connection, record)
+    if previous is not None:
+        return previous
+    event = SQLiteEventStore(connection).append(
+        event_type=ABANDONED,
+        actor_id="kernel.operational.operator",
+        source=SOURCE,
+        payload={
+            "schema_version": 1,
+            "job_id": record.job_id,
+            "authorization_digest": record.authorization_digest,
+            "operation_id": record.inflight_operation.operation_id,
+            "operation_digest": record.inflight_operation.digest,
+            "target_generation_digest": record.target_generation_digest,
+            "failure_id": failure_id,
+            "failure_revision": failure_revision,
+            "request_digest": request_digest,
+            "provider_receipt_digest": provider_receipt_digest,
+            "provider_runtime_artifact_digest": provider_runtime_artifact_digest,
+            "previous_effect_outcome": "outcome_unknown",
+        },
+    )
+    connection.execute(
+        "INSERT INTO relevance_host_projection_abandonments "
+        "(job_id, event_id, request_digest, provider_receipt_digest, "
+        "provider_runtime_artifact_digest) VALUES (?, ?, ?, ?, ?)",
+        (
+            record.job_id,
+            event.id,
+            request_digest,
+            provider_receipt_digest,
+            provider_runtime_artifact_digest,
+        ),
+    )
+    return event

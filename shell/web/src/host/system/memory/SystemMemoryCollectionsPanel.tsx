@@ -1,3 +1,4 @@
+import { IndexProgress } from "../../indexing/IndexingDialog";
 import { UiAlert, UiAsyncButton, UiKeyValueTable } from "../../ui/UiPrimitives";
 import { ProfileSelect } from "../profiles/configuration/ProfileControls";
 import {
@@ -6,6 +7,7 @@ import {
   createMemo,
   createSignal,
   onCleanup,
+  type JSX,
 } from "solid-js";
 import type {
   MemoryRebuildOperations,
@@ -35,6 +37,7 @@ export function SystemMemoryCollectionsPanel(props: {
   readonly settingsCatalog?: ActivatedSettingsCatalog;
   readonly embeddingProfiles: readonly EmbeddingTargetPreset[];
   readonly onChanged?: () => void;
+  readonly headerActions?: () => JSX.Element;
 }) {
   const [selection, setSelection] = createSignal("");
   const [snapshot, setSnapshot] = createSignal<PluginSettingsSnapshot>();
@@ -260,12 +263,15 @@ export function SystemMemoryCollectionsPanel(props: {
   }
 
   return (
-    <section
-      class="profile-details memory-collections"
-      aria-label="Memory collections"
-    >
-      <h3>Memory collections</h3>
-      <p>
+      <section
+       class="profile-details memory-collections"
+       aria-label="Memory collections"
+      >
+         <header class="memory-collections__header">
+            <h3>Memory collections</h3>
+            <div class="memory-collections__actions">{props.headerActions?.()}</div>
+          </header>
+        <p>
         A collection holds learned memories shared by profiles that use the same
         Memory plugin and collection name. “default” is the shared collection.
         Your conversation history is stored separately.
@@ -342,6 +348,7 @@ export function SystemMemoryCollectionsPanel(props: {
           )}
         </Show>
         <Show when={live()}>
+          <IndexProgress entry={{ state: "indexing", jobId: status()?.jobId ?? null, completed: null, total: null }} />
           <UiAsyncButton variant="quiet"
             class="system-action profile-danger-action"
             type="button"
@@ -358,7 +365,7 @@ export function SystemMemoryCollectionsPanel(props: {
             {preview()?.externalEgress
               ? "Rebuilding sends the learned memories in this collection to the selected embedding provider using your saved connection. Provider usage charges may apply."
               : "Rebuilding processes this collection with the selected local embedding provider."}{" "}
-            The current index stays intact until its replacement is ready.
+            Rebuilding may take substantial time. The current index stays intact until its replacement is ready.
           </p>
           <p>
             You approve one rebuild, without per-batch prompts, and allow the

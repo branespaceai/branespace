@@ -21,6 +21,7 @@ import type {
 } from "../../contracts/functionTools/profileNavigation";
 import type { OnboardingApplyResult } from "../../contracts/onboarding/onboarding";
 import type { PluginInventory } from "../../contracts/plugins/pluginSystem";
+import type { RelevanceIndex } from "../../contracts/relevance/reindex";
 import type { OperationalFailureOperations, OperationalStatusSnapshot } from "../../bridge/operational/types";
 import { ProductSurfaceHost } from "./SurfaceHost";
 
@@ -206,6 +207,14 @@ describe("Shell application surface composition", () => {
     expect(captured.onboardingProps?.openRequest).toBe(1);
     expect(document.querySelector(".system-modal")).toBeNull();
     expect(workspace.hidden).toBe(false);
+
+    (captured.workspaceProps?.onOpenOperationalStatus as () => void)();
+    await waitFor(() => document.querySelector(".system-agenda-dialog-layer[data-expanded]") !== null);
+    const statusDialog = document.querySelector<HTMLDivElement>(".system-agenda-dialog-layer")!;
+    expect(document.getElementById(statusDialog.getAttribute("aria-labelledby")!)?.textContent).toBe("Operational status");
+    button(statusDialog, "Close operational status").click();
+    await waitFor(() => document.querySelector(".system-agenda-dialog-layer") === null);
+    expect(document.querySelector(".system-modal")).toBeNull();
 
     (captured.workspaceProps?.onOpenRelevancePermissions as () => void)();
     expect(document.querySelector(".system-modal")).not.toBeNull();
@@ -458,6 +467,26 @@ describe("Shell application surface composition", () => {
     (onRelevanceAuthorizationChanged as () => void)();
     await Promise.resolve();
     expect(captured.workspaceProps?.relevanceAuthorizationRevision).toBe(1);
+  });
+
+  test("routes conversation indexing review to the rebuild dialog and publishes completed index changes", async () => {
+    let index: RelevanceIndex = { sourcePluginId: "example.conversations", ownerPluginId: "example.relevance",
+      embeddingProviderId: "example.embedding", embeddingModelId: "model-b", externalEgress: false,
+      state: "needs_reindex", needsReindex: true, targetKey: "target", confirmationDigest: "confirmation",
+      jobId: "old-job", completedRevisions: null, totalRevisions: null, canReindex: true };
+    const relevanceIndexes = { inspectRelevanceIndexes: vi.fn(async () => [index]), startRelevanceReindex: vi.fn() };
+    const host = document.createElement("div"); document.body.append(host);
+    activeDisposers.push(render(() => ProductSurfaceHost({ ...emptyOperations, relevanceIndexes }), host));
+    await waitFor(() => host.textContent?.includes("Reindexing needed") === true);
+    const before = captured.workspaceProps?.relevanceAuthorizationRevision as number;
+    (captured.workspaceProps?.onOpenIndexing as () => void)();
+    expect(document.body.textContent).toContain("The model or plugin setup has changed.");
+    expect(document.querySelector(".system-modal")?.getAttribute("aria-hidden")).not.toBe("false");
+    expect(relevanceIndexes.startRelevanceReindex).not.toHaveBeenCalled();
+    index = { ...index, state: "ready", needsReindex: false, jobId: "new-job" };
+    [...document.querySelectorAll<HTMLButtonElement>("button")].find(item => item.textContent === "Refresh status")!.click();
+    await waitFor(() => (captured.workspaceProps?.relevanceAuthorizationRevision as number) > before);
+    expect(host.querySelector(".indexing-notice")).toBeNull();
   });
 
   test("light-dismisses System, restores keyboard focus, and closes other shell popups", async () => {

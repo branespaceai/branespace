@@ -31,6 +31,7 @@ export class SpatialChrome {
     "Open permissions",
     "spatial-control spatial-relevance-permissions"
   );
+  readonly indexingSetup = button("Review indexing", "spatial-control spatial-indexing-setup");
   readonly status = element("div", "spatial-status");
   readonly field = element("div", "spatial-field");
   readonly readerSemanticLayer = element("div", "spatial-reader-semantic-layer");
@@ -65,6 +66,8 @@ export class SpatialChrome {
     this.zoomIn.hidden = true;
     this.relevancePermissions.hidden = true;
     this.relevancePermissions.dataset.variant = "primary";
+    this.indexingSetup.hidden = true;
+    this.indexingSetup.dataset.variant = "primary";
     this.toolbar.append(
       this.heading,
       this.mode,
@@ -156,17 +159,22 @@ export class SpatialChrome {
     }
     this.status.dataset.semanticState = projectionsAvailable ? freshness : "unavailable";
     this.status.dataset.rendererState = rendererState;
-    if (projection.neighborhoodFreshness === "refreshing")
+    if (projection.neighborhoodFreshness === "refreshing" && messageProblem !== "indexing_needs_attention")
       messageProblem = undefined;
-    const recordProblem = projection.domainRecordFreshness === "refreshing"
+    const recordProblem = projection.domainRecordFreshness === "refreshing" &&
+      projection.domainRecordRelevanceState !== "indexing_needs_attention"
       ? "idle"
       : projection.domainRecordRelevanceState;
     const indexingNeedsAttention = messageProblem === "indexing_needs_attention" ||
       recordProblem === "indexing_needs_attention";
     const permissionNeeded = messageProblem === "permission_needed" ||
       recordProblem === "permission_needed";
-    this.relevancePermissions.hidden = emptyConversation || updating || !(permissionNeeded || indexingNeedsAttention);
+    this.relevancePermissions.hidden = emptyConversation || (updating && !indexingNeedsAttention) || !(permissionNeeded || indexingNeedsAttention);
     this.relevancePermissions.dataset.permissionCategory = permissionNeeded ? "query" : "maintenance";
+    this.relevancePermissions.dataset.recoveryTarget = indexingNeedsAttention ? "operational" : "permissions";
+    this.relevancePermissions.textContent = indexingNeedsAttention ? "Operational status" : "Open permissions";
+    this.relevancePermissions.dataset.variant = indexingNeedsAttention ? "secondary" : "primary";
+    this.indexingSetup.hidden = emptyConversation || !indexingNeedsAttention;
     this.toolbar.hidden = !this.#hasPresentedSemanticParticles;
     const failure = !projectionsAvailable || messageProblem === "unavailable" ||
       recordProblem === "unavailable";
@@ -174,10 +182,10 @@ export class SpatialChrome {
       ...(messageProblem === "unavailable" ? ["Related conversations"] : []),
       ...(recordProblem === "unavailable" ? ["Related records"] : []),
     ];
-    const message = emptyConversation || updating
+    const message = emptyConversation || (updating && !indexingNeedsAttention)
       ? ""
       : indexingNeedsAttention
-        ? "Semantic indexing needs attention. Review indexing permissions, or check operational status for recovery options."
+        ? "Semantic indexing needs attention. You can continue chatting. Review indexing to see the current status and next step."
         : failure
           ? unavailableSources.length > 0
             ? `${unavailableSources.join(" and ")} could not be checked.`
@@ -211,6 +219,9 @@ export class SpatialChrome {
       }
     }
     const actions = this.status.querySelector(".spatial-status__actions");
+    if (!this.indexingSetup.hidden && actions && this.indexingSetup.parentElement !== actions) {
+      actions.prepend(this.indexingSetup);
+    }
     if (!this.relevancePermissions.hidden && actions && this.relevancePermissions.parentElement !== actions) {
       actions.append(this.relevancePermissions);
     }

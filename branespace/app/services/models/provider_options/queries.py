@@ -30,7 +30,6 @@ from branespace.bootstrap.home.paths import resolve_home
 from branespace.kernel.domain.models.model_embedding import (
     MODEL_EMBED_CAPABILITY_NAME,
     ModelEmbeddingContractValidationError,
-    ModelEmbeddingVectorSpace,
 )
 from branespace.kernel.domain.models.model_inference import MODEL_INFER_CAPABILITY_NAME
 from branespace.kernel.services.capabilities.registry import (
@@ -55,6 +54,7 @@ from .dtos import (
     ModelProviderOptionsQuery,
     ModelProviderOptionsResult,
 )
+from .embedding_metadata import resolve_embedding_vector_space
 
 _MODEL_PROVIDER_OPTION_FIELDS = frozenset(("model_id", "availability", "resolved_target"))
 _MODEL_PROVIDER_OPTIONS_ENVELOPE_FIELDS = frozenset(
@@ -566,6 +566,7 @@ def _query_selected_model_provider_options(
             provider_artifact_digest=artifact_digest,
             requested_model_id=requested_model_id,
             max_options=max_options,
+            sidecars=selected.sidecars,
         )
     except _RequestedModelOptionSubstitutedError:
         raise
@@ -599,6 +600,7 @@ def _validated_options(
     provider_artifact_digest: str,
     requested_model_id: str | None,
     max_options: int,
+    sidecars: tuple[ProviderContractSidecarResult, ...],
 ) -> tuple[ModelProviderOption, ...]:
     if (
         type(raw_result) is not dict
@@ -652,12 +654,12 @@ def _validated_options(
             if type(resolved_target) is not dict:
                 raise ModelProviderOptionsError(MODEL_PROVIDER_OPTIONS_UNAVAILABLE_REASON)
             try:
-                vector_space = ModelEmbeddingVectorSpace.from_resolved_target(
-                    provider_id=provider.provider_id,
-                    provider_plugin_id=provider.provider_plugin_id,
-                    provider_artifact_digest=provider_artifact_digest,
+                vector_space = resolve_embedding_vector_space(
+                    provider=provider,
+                    artifact_digest=provider_artifact_digest,
                     model_id=model_id,
-                    resolved_target=resolved_target,
+                    target=resolved_target,
+                    sidecars=sidecars,
                 )
             except ModelEmbeddingContractValidationError:
                 raise ModelProviderOptionsError(MODEL_PROVIDER_OPTIONS_UNAVAILABLE_REASON) from None

@@ -60,6 +60,27 @@ describe("global operational status", () => {
     vi.useRealTimers();
   });
 
+  test("rebuilding an uncertain index requires explicit confirmation and warns about repeated usage", async () => {
+    const current = operations(snapshot([{ ...failure, status: "outcome_unknown", actions: [{
+      id: "rebuild_index", kind: "command", label: "Discard unfinished index and rebuild…",
+      available: true, unavailableReason: null,
+    }] }]));
+    const { host } = mount(current);
+    await ready(host);
+    button(host, "Discard unfinished index and rebuild…").click();
+    expect(current.requestOperationalRecovery).not.toHaveBeenCalled();
+    expect(host.textContent).toContain("Rebuilding may repeat an embedding request");
+    expect(host.textContent).toContain("failed attempt stays in history");
+    button(host, "Cancel").click();
+    expect(current.requestOperationalRecovery).not.toHaveBeenCalled();
+    button(host, "Discard unfinished index and rebuild…").click();
+    button(host, "Discard unfinished index and rebuild").click();
+    await vi.waitFor(() => expect(current.requestOperationalRecovery).toHaveBeenCalledOnce());
+    expect(current.requestOperationalRecovery).toHaveBeenCalledWith(expect.objectContaining({
+      failureId: failure.id, actionId: "rebuild_index", expectedRevision: failure.revision,
+    }));
+  });
+
   test("reads, opens history, and continues without dispatching recovery; restores focus", async () => {
     const { host, current } = mount();
     await ready(host);

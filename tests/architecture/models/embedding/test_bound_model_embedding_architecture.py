@@ -15,6 +15,7 @@ from branespace.kernel.domain.governance.commands import (
 from tools.repository.repository_paths import REPOSITORY_ROOT as PROJECT_ROOT
 
 BOUND_MODULE = PROJECT_ROOT / "branespace/app/services/models/embedding/bound_invocations.py"
+BOUND_TYPES = BOUND_MODULE.with_name("bound_types.py")
 MODEL_EMBEDDING_INIT = BOUND_MODULE.parent / "__init__.py"
 CAPABILITY_INVOCATIONS = (
     PROJECT_ROOT / "branespace/app/services/governance/capabilities/invocations/queries.py"
@@ -86,27 +87,41 @@ class BoundModelEmbeddingArchitectureTests(unittest.TestCase):
                 ("plugin_source_roots", "tuple[Path, ...]"),
                 ("child", "_PresealedModelEmbeddingChild"),
                 ("text_inputs", "tuple[str, ...]"),
+                ("material_inputs", "tuple | None"),
                 ("command_origin", "str"),
                 ("vault", "SecretVault | None"),
                 ("pre_provider_revalidation", "Callable[[], str | None]"),
+                ("before_provider_dispatch", "Callable[[], str | None] | None"),
             ),
         )
-        self.assertEqual(function.args.kw_defaults, [None] * 7)
+        self.assertEqual(
+            tuple(
+                None if value is None else ast.unparse(value) for value in function.args.kw_defaults
+            ),
+            (None, None, None, "()", "None", None, None, None, "None"),
+        )
         self.assertIsNotNone(function.returns)
         assert function.returns is not None
         self.assertEqual(ast.unparse(function.returns), "_BoundModelEmbeddingInvocationResult")
 
-        classes = {node.name: node for node in tree.body if isinstance(node, ast.ClassDef)}
+        types_tree = ast.parse(BOUND_TYPES.read_text(encoding="utf-8"))
+        classes = {node.name: node for node in types_tree.body if isinstance(node, ast.ClassDef)}
         expected_fields = {
             "_PresealedModelEmbeddingChild": (
-                ("binding", "ModelEmbeddingOperationBindingContext"),
-                ("authority_scope", "ModelEmbeddingAuthorityScope"),
+                (
+                    "binding",
+                    "ModelEmbeddingOperationBindingContext | MultimodalEmbeddingTargetBinding",
+                ),
+                (
+                    "authority_scope",
+                    "ModelEmbeddingAuthorityScope | ModelMultimodalProjectionAuthorityScope",
+                ),
                 ("purpose", "str"),
             ),
             "_BoundModelEmbeddingInvocationResult": (
                 ("invocation_state", "str"),
                 ("invocation_reason", "str"),
-                ("response", "ModelEmbeddingResponse | None"),
+                ("response", "ModelEmbeddingResponse | ModelMultimodalEmbeddingResponse | None"),
             ),
         }
         for class_name, expected in expected_fields.items():
@@ -163,13 +178,13 @@ class BoundModelEmbeddingArchitectureTests(unittest.TestCase):
         )
         self.assertEqual(
             tuple(argument.arg for argument in function.args.kwonlyargs),
-            ("expected_command_origin", "operation_authority_guard"),
+            ("expected_command_origin", "operation_authority_guard", "before_provider_dispatch"),
         )
         self.assertEqual(
             tuple(
                 None if value is None else ast.unparse(value) for value in function.args.kw_defaults
             ),
-            (None, "None"),
+            (None, "None", "None"),
         )
 
 

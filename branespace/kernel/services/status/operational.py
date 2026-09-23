@@ -12,6 +12,7 @@ from branespace.kernel.domain.substrate.operational_failures import (
     OPERATIONAL_FAILURE_BRANE_TYPE,
     OPERATIONAL_FAILURE_EVENT_TYPES,
     OPERATIONAL_FAILURE_SOURCE,
+    RECOVERY_OPTIONS_UPDATED,
     RECOVERY_REQUESTED,
     RECOVERY_RESULT,
     RESOLVED,
@@ -66,6 +67,20 @@ class OperationalFailureService:
         self.store.require_ready()
         receipt = self.store.observation_receipt(observation.receipt_id)
         if receipt is not None:
+            current = self.store.get_active(observation.problem_key)
+            # A new owner implementation can add explicit recovery without
+            # manufacturing a new failure or changing its uncertain outcome.
+            if (
+                current is not None
+                and current.failure_id == receipt.failure_id
+                and current.evidence == observation.evidence
+                and current.actions != observation.actions
+            ):
+                return self._record(
+                    RECOVERY_OPTIONS_UPDATED,
+                    current,
+                    observation=replace(current.observation, actions=observation.actions),
+                )
             return receipt
         current = self.store.get_active(observation.problem_key)
         previous = self.store.latest(observation.problem_key) if current is None else None
@@ -117,7 +132,7 @@ class OperationalFailureService:
             raise OperationalFailureConflict("recovery action is unavailable")
         if current.last_request is not None and current.last_request.status == "pending":
             raise OperationalFailureConflict("recovery request is already pending")
-        if current.outcome == "outcome_unknown" and action.mode != "reconcile":
+        if current.outcome == "outcome_unknown" and action.mode not in {"reconcile", "abandon"}:
             raise OperationalFailureConflict("unknown outcomes cannot be retried")
         request = RecoveryRequest(
             request_id=request_id,
@@ -305,6 +320,14 @@ def failure_from_event(event: Event, current: OperationalFailure | None) -> Oper
             raise ValueError("operational observation event is invalid")
     elif payload["receipt_id"] is not None:
         raise ValueError("operational receipt is invalid")
+    if event.event_type == RECOVERY_OPTIONS_UPDATED and (
+        request is not None
+        or proof
+        or current is None
+        or observation == current.observation
+        or replace(observation, actions=current.actions) != current.observation
+    ):
+        raise ValueError("operational recovery options event is invalid")
     if event.event_type in (RECOVERY_REQUESTED, RECOVERY_RESULT):
         if request is None or request.failure_id != payload["failure_id"]:
             raise ValueError("operational request event is invalid")
@@ -314,7 +337,10 @@ def failure_from_event(event: Event, current: OperationalFailure | None) -> Oper
             or request.observation_revision != current.observation_revision
             or request.action not in current.actions
             or (current.last_request is not None and current.last_request.status == "pending")
-            or (current.outcome == "outcome_unknown" and request.action.mode != "reconcile")
+            or (
+                current.outcome == "outcome_unknown"
+                and request.action.mode not in {"reconcile", "abandon"}
+            )
         ):
             raise ValueError("operational recovery admission history is invalid")
         if event.event_type == RECOVERY_RESULT and (

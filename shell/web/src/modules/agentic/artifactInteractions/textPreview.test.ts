@@ -203,11 +203,11 @@ describe("Agentic workspace interaction boundary", () => {
       expect(copy?.hidden).toBe(false);
       expect(textViewport?.parentElement).toBe(textFrame);
       expect(sourceCode?.parentElement).toBe(textViewport);
-      expect(copy?.parentElement).toBe(textFrame);
+      expect(copy?.closest(".br-dialog-window__header")).not.toBeNull();
       expect(
         copy?.closest(".agentic-artifact-dialog__text-viewport"),
       ).toBeNull();
-      expect(copy?.classList.contains("ui-action")).toBe(true);
+      expect(copy?.classList.contains("br-icon-button")).toBe(true);
       expect(copy?.dataset.uiTooltip).toBe(
         "Copy text preview from HELLO.CPP",
       );

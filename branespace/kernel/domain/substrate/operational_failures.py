@@ -18,7 +18,14 @@ OBSERVED = "core.operational_failure.observed"
 RECOVERY_REQUESTED = "core.operational_failure.recovery_requested"
 RECOVERY_RESULT = "core.operational_failure.recovery_result"
 RESOLVED = "core.operational_failure.resolved"
-OPERATIONAL_FAILURE_EVENT_TYPES = (OBSERVED, RECOVERY_REQUESTED, RECOVERY_RESULT, RESOLVED)
+RECOVERY_OPTIONS_UPDATED = "core.operational_failure.recovery_options_updated"
+OPERATIONAL_FAILURE_EVENT_TYPES = (
+    OBSERVED,
+    RECOVERY_REQUESTED,
+    RECOVERY_RESULT,
+    RESOLVED,
+    RECOVERY_OPTIONS_UPDATED,
+)
 DIAGNOSTIC_CODES = CAPABILITY_PROVIDER_FAILURE_CODES | {
     "operation_failed",
     "response_invalid",
@@ -34,6 +41,7 @@ DIAGNOSTIC_CODES = CAPABILITY_PROVIDER_FAILURE_CODES | {
 RECOVERY_LABEL_KEYS = frozenset(
     {
         "retry_indexing",
+        "rebuild_index",
         "check_indexing_outcome",
         "check_request_outcome",
         "finish_connection_setup",
@@ -104,7 +112,11 @@ class RecoveryAction:
             self.target_id,
         ):
             identity(value)
-        if self.label_key not in RECOVERY_LABEL_KEYS or self.mode not in ("retry", "reconcile"):
+        if self.label_key not in RECOVERY_LABEL_KEYS or self.mode not in (
+            "retry",
+            "reconcile",
+            "abandon",
+        ):
             raise ValueError("operational recovery action is invalid")
         revision(self.expected_revision)
 

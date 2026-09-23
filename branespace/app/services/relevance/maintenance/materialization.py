@@ -13,6 +13,9 @@ from branespace.app.services.extensions.domain_records.queries import (
     DomainRecordQueryUnavailable,
     read_domain_record_relevance_source,
 )
+from branespace.app.services.models.provider_options.embedding_metadata import (
+    supports_image_documents,
+)
 from branespace.bootstrap.adapters.object_store.local.store import LocalObjectStore
 from branespace.bootstrap.home.paths import resolve_home
 from branespace.data_layer.sqlite.relevance.projections.domain_record_changes import (
@@ -23,6 +26,11 @@ from branespace.kernel.domain.extensions.relevance_declarations import (
     SemanticFacetDeclaration,
     semantic_facet_declaration_digest,
 )
+from branespace.kernel.domain.models.model_embedding_multimodal import (
+    MODEL_EMBED_MULTIMODAL_MAX_INPUT_COUNT,
+    MODEL_EMBED_MULTIMODAL_MAX_RASTER_AGGREGATE_AREA_PIXELS,
+    MODEL_EMBED_MULTIMODAL_MAX_RASTER_AGGREGATE_BYTES,
+)
 from branespace.kernel.domain.substrate.json_values import freeze_json_like
 from branespace.kernel.domain.substrate.message_content import message_content_payload_from_bytes
 from branespace.kernel.domain.substrate.objects import ObjectId
@@ -32,6 +40,7 @@ from ..sources.materialization import (
     RelevanceMaterializationState,
     materialize_domain_record_text_facet,
 )
+from ..sources.message_images import generated_image_position, read_message_image
 from .contracts import (
     MAX_RELEVANCE_HOST_PROJECTION_BATCH_ITEMS,
     MAX_RELEVANCE_HOST_PROJECTION_BATCH_TOMBSTONES,
@@ -94,10 +103,20 @@ def materialize_relevance_host_projection_batch(
         )
     home = resolve_home(app_home)
     roots = tuple(Path(root).expanduser().resolve() for root in plugin_source_roots)
+    multimodal = supports_image_documents(
+        prepared.provider_plan.document_embedding_child.binding.vector_space
+    )
+    max_items = (
+        MODEL_EMBED_MULTIMODAL_MAX_INPUT_COUNT
+        if multimodal
+        else MAX_RELEVANCE_HOST_PROJECTION_BATCH_ITEMS
+    )
+    max_bytes = MAX_RELEVANCE_HOST_PROJECTION_BATCH_UTF8_BYTES
     expected = changes[0].corpus_revision
     items: list[Mapping[str, Any]] = []
     tombstones: list[Mapping[str, Any]] = []
     aggregate_bytes = 0
+    aggregate_raster_bytes = aggregate_pixels = 0
     through_revision = expected - 1
     for change in changes:
         require_current()
@@ -113,11 +132,17 @@ def materialize_relevance_host_projection_batch(
             change=change,
             require_current=require_current,
         )
+        rasters = [item["document_material"] for item in event_items if "document_material" in item]
+        raster_bytes = sum(block["size_bytes"] for block in rasters)
+        pixels = sum(block["width_pixels"] * block["height_pixels"] for block in rasters)
         exceeds = (
-            len(items) + len(event_items) > MAX_RELEVANCE_HOST_PROJECTION_BATCH_ITEMS
+            len(items) + len(event_items) > max_items
             or len(tombstones) + len(event_tombstones)
             > MAX_RELEVANCE_HOST_PROJECTION_BATCH_TOMBSTONES
-            or aggregate_bytes + event_bytes > MAX_RELEVANCE_HOST_PROJECTION_BATCH_UTF8_BYTES
+            or aggregate_bytes + event_bytes > max_bytes
+            or aggregate_raster_bytes + raster_bytes
+            > MODEL_EMBED_MULTIMODAL_MAX_RASTER_AGGREGATE_BYTES
+            or aggregate_pixels + pixels > MODEL_EMBED_MULTIMODAL_MAX_RASTER_AGGREGATE_AREA_PIXELS
         )
         if exceeds:
             if through_revision < changes[0].corpus_revision:
@@ -128,6 +153,8 @@ def materialize_relevance_host_projection_batch(
         items.extend(event_items)
         tombstones.extend(event_tombstones)
         aggregate_bytes += event_bytes
+        aggregate_raster_bytes += raster_bytes
+        aggregate_pixels += pixels
         through_revision = change.corpus_revision
     if through_revision < changes[0].corpus_revision:
         raise RelevanceHostProjectionMaintenanceUnavailable(
@@ -303,6 +330,9 @@ def _materialize_message(
         text = "\n\n".join(block["text"] for block in content["blocks"])
         if len(text) > MAX_RELEVANCE_HOST_PROJECTION_ITEM_CHARACTERS:
             raise RelevanceHostProjectionMaintenanceUnavailable("message exceeds embedding bounds")
+    multimodal = supports_image_documents(
+        prepared.provider_plan.document_embedding_child.binding.vector_space
+    )
     for facet in prepared.source.semantic_facets:
         facet_value = {
             "source_plugin_id": prepared.source.source_plugin_id,
@@ -311,6 +341,41 @@ def _materialize_message(
                 prepared.source.source_plugin_id, facet
             ),
         }
+        position = generated_image_position(facet)
+        if position is not None:
+            image = (
+                read_message_image(app_home=app_home, source=source, position=position)
+                if multimodal and source.eligible
+                else None
+            )
+            if image is None:
+                tombstones.append(
+                    freeze_json_like({"target": source.reference, "facet": facet_value})
+                )
+                continue
+            block, provenance = image
+            items.append(
+                freeze_json_like(
+                    {
+                        "document_material": block,
+                        "target": source.reference,
+                        "facet": facet_value,
+                        "presentable_parent": source.reference,
+                        "source_lineage": [],
+                        "evidence": {
+                            "evidence_type_id": "relevance.material.raster_image.v1",
+                            "evidence_digest": _canonical_digest(
+                                {
+                                    "target": source.reference,
+                                    "facet": facet_value,
+                                    **provenance,
+                                }
+                            ),
+                        },
+                    }
+                )
+            )
+            continue
         if source.eligible and text:
             items.append(
                 freeze_json_like(
@@ -335,7 +400,13 @@ def _materialize_message(
             )
         else:
             tombstones.append(freeze_json_like({"target": source.reference, "facet": facet_value}))
-    return tuple(items), tuple(tombstones), len(text.encode("utf-8")) * len(items)
+    return (
+        tuple(items),
+        tuple(tombstones),
+        sum(
+            len(item["document_text"].encode("utf-8")) for item in items if "document_text" in item
+        ),
+    )
 
 
 def _event_payload(change: DomainRecordRelevanceChange) -> dict[str, Any]:

@@ -1,3 +1,5 @@
+import { createSignal } from "solid-js";
+import { render } from "solid-js/web";
 import {
   describe,
   expect,
@@ -5,8 +7,14 @@ import {
   vi,
 } from "vitest";
 import type { AgentSessionView, AgenticViewOperations } from "../../../contracts/agents/agentic";
+import { SpatialRelevanceQueryError } from "../../../contracts/relevance/spatial";
+import { ShellCompositionWorkspace } from "./ShellCompositionWorkspace";
+import { createIndexingController, type IndexingController } from "../../indexing/controller";
+import { IndexingDialog } from "../../indexing/IndexingDialog";
+import type { RelevanceIndex } from "../../../contracts/relevance/reindex";
 import {
   SEMANTIC_NAVIGATION_TEST_DEADLINE_MS,
+  activeDisposers,
   agenticHost,
   agenticViewOperationsForSessions,
   bindAgenticView,
@@ -25,6 +33,97 @@ import {
 
 describe("Shell contribution workspace", () => {
   setupWorkspaceFixtures();
+
+  test("reviews an authorized index needing rebuild and clears the warning after completion without reloading", async () => {
+    const focus = spatialAgentSession(), target = secondaryAgentSession();
+    let index: RelevanceIndex = {
+      sourcePluginId: "example.conversations", ownerPluginId: "example.relevance",
+      embeddingProviderId: "example.embedding", embeddingModelId: "model-b", externalEgress: false,
+      state: "needs_reindex", needsReindex: true, targetKey: "new-target", confirmationDigest: "confirmation",
+      jobId: "old-job", completedRevisions: null, totalRevisions: null, canReindex: true,
+    };
+    const operations = agenticViewOperationsForSessions([focus, target]);
+    operations.querySpatialSemanticNeighborhood = vi.fn(async ({ focusSessionId, focusTurnId }) => {
+      if (index.state !== "ready") throw new SpatialRelevanceQueryError("indexing_needs_attention", "Index unavailable");
+      return semanticNeighborhoodForSessions(focus, target, focusSessionId, focusTurnId);
+    });
+    bindAgenticView.mockImplementation(() => operations);
+    const indexingOperations = {
+      inspectRelevanceIndexes: vi.fn(async () => [index]),
+      startRelevanceReindex: vi.fn(async () => {
+        index = { ...index, state: "indexing", jobId: "new-job", canReindex: false,
+          needsReindex: false, completedRevisions: 0, totalRevisions: 10 };
+        return index;
+      }),
+    };
+    const permissions = vi.fn();
+    let indexing!: IndexingController;
+    const host = document.createElement("div"); document.body.append(host);
+    const dispose = render(() => {
+      indexing = createIndexingController({ relevance: () => indexingOperations, memory: () => undefined,
+        settings: () => undefined, profiles: () => undefined, providers: async () => [], enabled: () => true });
+      return <>
+        <ShellCompositionWorkspace agenticHost={agenticHost()} spatialEnabledByDefault
+          relevanceAuthorizationRevision={indexing.relevanceRevision()} onOpenIndexing={indexing.openRelevance}
+          onOpenRelevancePermissions={permissions} />
+        <IndexingDialog controller={indexing} name={value => value} onPermissions={permissions} onOperationalStatus={() => {}} />
+      </>;
+    }, host);
+    activeDisposers.push(() => { dispose(); host.remove(); });
+    await waitFor(() => host.querySelector(".spatial-indexing-setup") !== null);
+    host.querySelector<HTMLButtonElement>(".spatial-indexing-setup")!.click();
+    await waitFor(() => document.body.textContent?.includes("The model or plugin setup has changed.") === true);
+    expect(permissions).not.toHaveBeenCalled();
+    expect(indexingOperations.startRelevanceReindex).not.toHaveBeenCalled();
+    [...document.querySelectorAll<HTMLButtonElement>("button")].find(item => item.textContent === "Reindex now")!.click();
+    await waitFor(() => document.querySelector('[role="progressbar"]') !== null);
+    expect(indexingOperations.startRelevanceReindex).toHaveBeenCalledExactlyOnceWith({
+      sourcePluginId: "example.conversations", confirmationDigest: "confirmation", confirmed: true,
+    });
+    indexing.close();
+    index = { ...index, state: "ready", canReindex: true, completedRevisions: 10 };
+    await indexing.refresh();
+    await waitFor(() => host.querySelector('button[aria-label="Open related session: Related answer"]') !== null);
+    expect(host.querySelector(".spatial-status .agentic-notice__message")).toBeNull();
+    expect(host.querySelectorAll(".agentic-workspace")).toHaveLength(1);
+  });
+
+  test("refreshes conversation relevance after a permission change without reloading the workspace", async () => {
+    const focusSession = spatialAgentSession();
+    const targetSession = secondaryAgentSession();
+    let authorized = false;
+    const operations = agenticViewOperationsForSessions([focusSession, targetSession]);
+    const query = vi.fn<NonNullable<AgenticViewOperations["querySpatialSemanticNeighborhood"]>>(
+      async ({ focusSessionId, focusTurnId }) => {
+        if (!authorized) throw new SpatialRelevanceQueryError("permission_needed", "Permission required");
+        return semanticNeighborhoodForSessions(focusSession, targetSession, focusSessionId, focusTurnId);
+      },
+    );
+    operations.querySpatialSemanticNeighborhood = query;
+    bindAgenticView.mockImplementation(() => operations);
+    const [authorizationRevision, setAuthorizationRevision] = createSignal(0);
+    const host = document.createElement("div");
+    document.body.append(host);
+    const dispose = render(() => <ShellCompositionWorkspace agenticHost={agenticHost()}
+      spatialEnabledByDefault relevanceAuthorizationRevision={authorizationRevision()} />, host);
+    activeDisposers.push(() => { dispose(); host.remove(); });
+    const permissionWarning = () => host.querySelector<HTMLElement>(".spatial-status .agentic-notice__message");
+    await waitFor(() => permissionWarning()?.textContent?.includes("Allow access to your selected sources") === true);
+    const readsBeforeGrant = query.mock.calls.length;
+
+    authorized = true;
+    setAuthorizationRevision(1);
+    await waitFor(() => host.querySelector('button[aria-label="Open related session: Related answer"]') !== null);
+    expect(permissionWarning()).toBeNull();
+    expect(query).toHaveBeenCalledTimes(readsBeforeGrant + 1);
+
+    authorized = false;
+    setAuthorizationRevision(2);
+    await waitFor(() => permissionWarning()?.textContent?.includes("Allow access to your selected sources") === true);
+    expect(host.querySelector<HTMLButtonElement>('button[aria-label="Open related session: Related answer"]')?.disabled).toBe(true);
+    expect(query).toHaveBeenCalledTimes(readsBeforeGrant + 2);
+    expect(host.querySelectorAll(".agentic-workspace")).toHaveLength(1);
+  });
 
   test("degrades retained semantic navigation on corpus-monitor loss and recovers only after a catalog fence", async () => {
     const focusSession = spatialAgentSession();

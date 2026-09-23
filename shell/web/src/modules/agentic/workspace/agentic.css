@@ -73,10 +73,24 @@
   animation: agentic-activity-pulse 1.8s ease-out infinite;
 }
 
-.agentic-live-activity--settled .agentic-live-activity__pulse {
-  background: var(--br-success);
-  box-shadow: none;
-  animation: none;
+.agentic-session-activity__time {
+  float: right;
+  margin-inline-start: 0.75rem;
+  font-size: 0.65rem;
+  color: var(--br-text-muted);
+}
+
+.agentic-session-activity__empty,
+.agentic-session-activity__timing {
+  font-size: 0.72rem;
+  color: var(--br-text-muted);
+  margin-block: 0.6rem;
+}
+
+.agentic-session-activity__timing {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem 1rem;
 }
 
 .agentic-session-turn-state--summary {

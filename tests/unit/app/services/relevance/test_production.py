@@ -4,13 +4,20 @@ import tempfile
 import unittest
 from dataclasses import replace
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 from branespace.app.services.extensions.domain_records.catalog import ActivatedDomainRecordType
+from branespace.app.services.extensions.management.settings import (
+    PluginSettingsInspectResult,
+    PluginSettingsSnapshotResult,
+)
 from branespace.app.services.relevance.maintenance.contracts import (
     PreparedRelevanceHostProjectionRecovery,
     RelevanceEmbeddingPermissionNeeded,
     RelevanceHostProjectionMaintenanceUnavailable,
+    RelevanceHostProjectionRouteDrifted,
+    RelevanceSettingsReviewNeeded,
 )
 from branespace.app.services.relevance.maintenance.planning import (
     RelevanceHostProjectionPlanner,
@@ -34,6 +41,7 @@ from branespace.kernel.domain.extensions.domain_records import (
     DomainRecordTypeDeclaration,
     domain_record_declaration_digest,
 )
+from branespace.kernel.domain.extensions.plugin_settings import PluginSettingsSchemaArtifact
 from branespace.kernel.domain.governance.scoped_permissions import (
     ScopedPermissionGrantRecord,
     ScopedPermissionGrantStatus,
@@ -56,6 +64,92 @@ def _digest(character: str) -> str:
 
 
 class ProductionRelevanceCompositionTests(unittest.TestCase):
+    def test_old_job_is_retired_before_requiring_new_target_maintenance_permission(self):
+        planner = object.__new__(RelevanceHostProjectionPlanner)
+        item = SimpleNamespace(source_plugin_id="example.records")
+        planner.source_catalogs = MagicMock(return_value=((item,), {}))
+        planner.prepare_authorization_route = MagicMock(
+            return_value=SimpleNamespace(
+                maintenance_authority_scope=SimpleNamespace(digest=_digest("b")),
+            )
+        )
+        planner.complete_authorization_route = MagicMock(
+            side_effect=AssertionError("obsolete work must not need a new grant or source reads")
+        )
+        record = SimpleNamespace(
+            authorization=SimpleNamespace(
+                payload={
+                    "source_plugin_id": item.source_plugin_id,
+                    "maintenance_authority_scope_digest": _digest("a"),
+                },
+                target_generation=SimpleNamespace(generation=1),
+            )
+        )
+        with self.assertRaises(RelevanceHostProjectionRouteDrifted):
+            planner.prepare_for_record(record, require_maintenance_authorization=MagicMock())
+        planner.complete_authorization_route.assert_not_called()
+
+    def test_stale_settings_are_actionable_without_weakening_active_release_matching(self) -> None:
+        home = Path("/tmp/relevance-settings-review")
+        runtime = mounted_runtime(app_home=home)
+        resolver = object.__new__(_ProductionRelevanceResolver)
+        resolver._app_home = home
+        resolver._plugin_source_roots = ()
+        resolver._mounted_runtime = runtime
+        artifact = PluginSettingsSchemaArtifact(
+            plugin_id="example.vector",
+            plugin_version="1.2.3",
+            manifest_digest=_digest("a"),
+            schema={
+                "type": "object",
+                "additionalProperties": False,
+                "required": ["mode"],
+                "properties": {"mode": {"type": "string", "minLength": 1, "maxLength": 32}},
+            },
+        )
+        resolver._activated_provider = MagicMock(
+            return_value=SimpleNamespace(
+                plugin_id=artifact.plugin_id,
+                version=artifact.plugin_version,
+                manifest_digest=artifact.manifest_digest,
+            )
+        )
+        resolver._planner_facet = MagicMock()
+        resolver._eligible_embedding_targets = MagicMock(return_value=())
+        current = PluginSettingsSnapshotResult(
+            plugin_id=artifact.plugin_id,
+            plugin_version=artifact.plugin_version,
+            manifest_digest=artifact.manifest_digest,
+            revision="saved-revision",
+            settings={"mode": "unchanged"},
+            created_at="",
+            updated_at="",
+        )
+        prefix = "branespace.app.services.relevance.runtime.production."
+        with (
+            patch(
+                prefix + "resolve_activated_plugin_settings_schema", return_value=artifact
+            ) as schema,
+            patch(prefix + "get_plugin_settings") as settings,
+        ):
+            for stale in (
+                replace(current, plugin_version="1.2.2"),
+                replace(current, manifest_digest=_digest("b")),
+            ):
+                with self.subTest(stale_version=stale.plugin_version):
+                    settings.return_value = PluginSettingsInspectResult(home, stale)
+                    with self.assertRaises(RelevanceSettingsReviewNeeded) as raised:
+                        resolver._current_planner_facts(MagicMock())
+                    self.assertEqual(raised.exception.review.plugin_id, artifact.plugin_id)
+                    self.assertEqual(raised.exception.review.saved_version, stale.plugin_version)
+                    resolver._eligible_embedding_targets.assert_not_called()
+            settings.return_value = PluginSettingsInspectResult(home, current)
+            facts = resolver._current_planner_facts(MagicMock())
+            self.assertEqual(facts.validated_settings, current.settings)
+            schema.return_value = replace(artifact, manifest_digest=_digest("c"))
+            with self.assertRaises(ValueError):
+                resolver._current_planner_facts(MagicMock())
+
     def test_only_missing_or_revoked_model_grants_allow_a_new_authorization(self) -> None:
         scope = ModelEmbeddingAuthorityScope.from_parts(
             provider_id="example.embedding",

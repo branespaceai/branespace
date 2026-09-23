@@ -10,6 +10,9 @@ from branespace.data_layer.sqlite.relevance.projections._records import (
     QUALIFIED_COLUMNS,
     record_from_row,
 )
+from branespace.data_layer.sqlite.relevance.projections._records import (
+    promotion_fences_match as _promotion_fences_match,
+)
 from branespace.data_layer.sqlite.serialization.json_codec import (
     JsonCodecError,
     decode_json,
@@ -26,7 +29,6 @@ from branespace.kernel.domain.relevance.host_projection_jobs import (
     RelevanceHostProjectionLifecycleState,
     RelevanceHostProjectionOperation,
     RelevanceHostProjectionOperationKind,
-    RelevanceHostProjectionPromotionMetadata,
     RelevanceHostProjectionRankingDescriptor,
     RelevanceHostProjectionReadinessState,
     RelevanceHostProjectionValidationError,
@@ -161,7 +163,8 @@ class SQLiteRelevanceHostProjectionCoordinationStore:
         self,
         maintenance_route_digest: str,
     ) -> RelevanceHostProjectionCoordinationRecord | None:
-        return self._one_route_record(
+        return _operations.get_route_record(
+            self._connection,
             maintenance_route_digest,
             states=("active", "promotion_reserved", "outcome_unknown"),
         )
@@ -205,6 +208,20 @@ class SQLiteRelevanceHostProjectionCoordinationStore:
             maintenance_route_digest=maintenance_route_digest,
         )
 
+    def get_latest_for_source(
+        self,
+        *,
+        source_plugin_id: str,
+        source_authority_id: str | None = None,
+        source_corpus_id: str | None = None,
+    ) -> RelevanceHostProjectionCoordinationRecord | None:
+        return _operations.get_latest_source_generation(
+            self._connection,
+            source_plugin_id=source_plugin_id,
+            source_authority_id=source_authority_id,
+            source_corpus_id=source_corpus_id,
+        )
+
     def get_latest_for_source_provider(
         self,
         *,
@@ -227,7 +244,8 @@ class SQLiteRelevanceHostProjectionCoordinationStore:
         self,
         maintenance_route_digest: str,
     ) -> RelevanceHostProjectionCoordinationRecord | None:
-        return self._one_route_record(
+        return _operations.get_route_record(
+            self._connection,
             maintenance_route_digest,
             states=("promoted",),
         )
@@ -246,9 +264,17 @@ class SQLiteRelevanceHostProjectionCoordinationStore:
             WHERE jobs.job_type = ?
                 AND jobs.state IN (?, ?)
                 AND NOT EXISTS (
+                    SELECT 1 FROM relevance_host_projection_abandonments AS abandoned
+                    WHERE abandoned.job_id = jobs.id
+                )
+                AND NOT EXISTS (
                     SELECT 1
                     FROM relevance_host_projection_coordination AS frozen
                     WHERE frozen.lifecycle_state = 'outcome_unknown'
+                        AND NOT EXISTS (
+                            SELECT 1 FROM relevance_host_projection_abandonments AS abandoned
+                            WHERE abandoned.job_id = frozen.job_id
+                        )
                         AND frozen.source_authority_id = coordination.source_authority_id
                         AND frozen.source_corpus_id = coordination.source_corpus_id
                         AND json_extract(frozen.authorization_json, '$.source_plugin_id')
@@ -323,6 +349,10 @@ class SQLiteRelevanceHostProjectionCoordinationStore:
                     SELECT 1
                     FROM relevance_host_projection_coordination AS frozen
                     WHERE frozen.lifecycle_state = 'outcome_unknown'
+                        AND NOT EXISTS (
+                            SELECT 1 FROM relevance_host_projection_abandonments AS abandoned
+                            WHERE abandoned.job_id = frozen.job_id
+                        )
                         AND frozen.source_authority_id =
                             relevance_host_projection_coordination.source_authority_id
                         AND frozen.source_corpus_id =
@@ -805,31 +835,6 @@ class SQLiteRelevanceHostProjectionCoordinationStore:
             now=now,
         )
 
-    def _one_route_record(
-        self,
-        maintenance_route_digest: str,
-        *,
-        states: tuple[str, ...],
-    ) -> RelevanceHostProjectionCoordinationRecord | None:
-        exact_route = _digest("maintenance_route_digest", maintenance_route_digest)
-        placeholders = ", ".join("?" for _ in states)
-        rows = self._connection.execute(
-            f"""
-            SELECT {COLUMNS}
-            FROM relevance_host_projection_coordination
-            WHERE maintenance_route_digest = ?
-                AND lifecycle_state IN ({placeholders})
-            ORDER BY job_id
-            LIMIT 2
-            """,
-            (exact_route, *states),
-        ).fetchall()
-        if len(rows) > 1:
-            raise RelevanceHostProjectionValidationError(
-                "host relevance projection route has ambiguous durable coordination."
-            )
-        return None if not rows else record_from_row(rows[0])
-
     def _exact_record(
         self,
         job_id: str,
@@ -923,31 +928,6 @@ class SQLiteRelevanceHostProjectionCoordinationStore:
             raise RelevanceHostProjectionValidationError(
                 "base relevance generation does not match the successor authorization."
             )
-
-
-def _promotion_fences_match(
-    record: RelevanceHostProjectionCoordinationRecord,
-    *,
-    acquisition: int,
-    checkpoint: int,
-    target: int,
-) -> bool:
-    promotion = record.promotion
-    return (
-        record.acquisition_generation == acquisition
-        and record.checkpoint.revision == checkpoint
-        and record.checkpoint.target_revision == target
-        and promotion is not None
-        and promotion
-        == RelevanceHostProjectionPromotionMetadata(
-            target_generation_digest=record.target_generation_digest,
-            ranking_descriptor_digest=record.ranking_descriptor.digest,
-            checkpoint_digest=record.checkpoint.digest,
-            corpus_revision=record.checkpoint.target_corpus_revision,
-            reserved_at=promotion.reserved_at,
-            promoted_at=promotion.promoted_at,
-        )
-    )
 
 
 def _authorization(value: object) -> RelevanceHostProjectionJobAuthorization:

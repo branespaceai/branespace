@@ -102,6 +102,8 @@ interface ShellCompositionWorkspaceProps {
   preferredInferencePresetId?: string;
   onActivate?: () => void;
   onArchiveDialogClose?: () => void;
+  onOpenOperationalStatus?: () => void;
+  onOpenIndexing?: () => void;
   onOpenRelevancePermissions?: (category: "query" | "maintenance") => void;
   onOpenFunctionToolProfileDetails?: OpenFunctionToolProfileDetails;
   onOpenRunControls?: () => void;
@@ -183,6 +185,8 @@ export function ShellCompositionWorkspace(
           onFeedbackChanged: () => spatialCandidateCorpus.invalidate(),
           catalogRevision: () => props.coreConfigurationRevision ?? 0,
           onOpenRelevancePermissions: props.onOpenRelevancePermissions,
+          onOpenOperationalStatus: props.onOpenOperationalStatus,
+          onOpenIndexing: props.onOpenIndexing,
           subscribeRelevanceAuthorizationInvalidation: (listener) => {
             relevanceAuthorizationListeners.add(listener);
             return {
@@ -617,6 +621,7 @@ export function ShellCompositionWorkspace(
   createEffect(() => {
     const revision = props.relevanceAuthorizationRevision ?? 0;
     if (revision !== previousRelevanceAuthorizationRevision) {
+      spatialCandidateCorpus.invalidate();
       for (const listener of [...relevanceAuthorizationListeners]) listener();
     }
     previousRelevanceAuthorizationRevision = revision;

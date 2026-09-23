@@ -1,0 +1,293 @@
+"""Operator admission over real durable jobs, grants and the normal maintenance loop."""
+
+from __future__ import annotations
+
+import tempfile
+import unittest
+from dataclasses import replace
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import MagicMock
+
+from fastapi.testclient import TestClient
+
+from branespace.app.server.features.relevance_federation.composition import (
+    AppRelevanceFederationEndpoint,
+)
+from branespace.app.services.relevance.maintenance.contracts import RelevanceReindexConflict
+from branespace.data_layer.sqlite.database.manager import database_path, initialize_database
+from branespace.data_layer.sqlite.relevance.projections.store import (
+    SQLiteRelevanceHostProjectionCoordinationStore,
+)
+from branespace.kernel.domain.extensions.relevance_declarations import RelevanceRouteKind
+from tests.integration.relevance.federation.test_http import AUTHORIZATION, _route_app
+from tests.integration.relevance.maintenance import test_authorization as authority_fixture
+from tests.integration.relevance.maintenance._fixtures import metadata
+from tests.integration.relevance.maintenance.test_service import _MaintenanceHarness
+from tests.unit.relevance.test_host_projection_maintenance_authority import _scope
+
+ROOT = "/api/v1/relevance-federations/indexes"
+
+
+class ReindexTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        # Migrate once; each scenario has independent disposable state.
+        from branespace.data_layer.sqlite.database.manager import connect_database
+
+        cls.temp = tempfile.TemporaryDirectory()
+        cls.baseline_home = Path(cls.temp.name) / "baseline"
+        initialize_database(cls.baseline_home)
+        cls.baseline = connect_database(database_path(cls.baseline_home))
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.baseline.close()
+        cls.temp.cleanup()
+
+    def setUp(self):
+        from branespace.data_layer.sqlite.database.manager import connect_database
+
+        self.directory = tempfile.TemporaryDirectory()
+        self.addCleanup(self.directory.cleanup)
+        self.home = Path(self.directory.name)
+        database_path(self.home).parent.mkdir(parents=True)
+        connection = connect_database(database_path(self.home))
+        self.baseline.backup(connection)
+        connection.close()
+        self.scope = _scope()
+        self.service = authority_fixture._AuthorizationOnlyService(self.home)
+        self.source = SimpleNamespace(
+            source_plugin_id=self.scope.source_plugin_id,
+            relevance_routes=(SimpleNamespace(kind=RelevanceRouteKind.HOST_LOCAL_PROJECTION),),
+        )
+        self.service._planner = SimpleNamespace(
+            source_catalogs=lambda: ((self.source,), {}),
+            prepare_authorization_route=self.prepare,
+            complete_authorization_route=lambda authorization, require_maintenance_authorization: (
+                require_maintenance_authorization(self.scope) or authorization
+            ),
+        )
+        self.runtime = SimpleNamespace(service=self.service, wake=MagicMock())
+        self.client = TestClient(
+            _route_app(
+                AppRelevanceFederationEndpoint(query_service=None, maintenance_runtime=self.runtime)
+            )
+        )
+
+    def grant(self):
+        helper = authority_fixture.HostProjectionMaintenanceAuthorizationTests()
+        helper.home, helper.scope = self.home, self.scope
+        helper._grant()
+
+    def prepare(self, **_):
+        with self.service._database_sessions.readonly() as connection:
+            previous = SQLiteRelevanceHostProjectionCoordinationStore(
+                connection
+            ).get_latest_for_source(source_plugin_id=self.source.source_plugin_id)
+        generation = (
+            1 if previous is None else previous.authorization.target_generation.generation + 1
+        )
+        meta = metadata(
+            generation,
+            source_plugin_id=self.scope.source_plugin_id,
+            provider_id=self.scope.provider_id,
+            provider_plugin_id=self.scope.provider_plugin_id,
+            maintenance_authority_scope_digest=self.scope.digest,
+        )
+        p = meta.payload
+        coordinate = SimpleNamespace(
+            **{
+                key: p[key]
+                for key in (
+                    "source_authority_id",
+                    "source_corpus_id",
+                    "privacy_scope_digest",
+                    "tenant_scope_digest",
+                )
+            },
+            facet_set=meta.facet_set,
+            corpus_revision=1,
+            maintenance_authority_scope_digest=self.scope.digest,
+            maintenance_route_digest=lambda _: p["maintenance_route_digest"],
+        )
+        plan = SimpleNamespace(
+            ranking_descriptor=meta.ranking_descriptor,
+            embedding_target_digest=self.scope.embedding_target_digest,
+            embedding_binding_digest=self.scope.embedding_binding_digest,
+            selected_embedding_target=SimpleNamespace(
+                provider_id=self.scope.embedding_provider_id, model_id=self.scope.embedding_model_id
+            ),
+            document_embedding_child=SimpleNamespace(
+                binding=SimpleNamespace(data_egress_class="local_process")
+            ),
+        )
+        return SimpleNamespace(
+            source=self.source,
+            source_coordinate=coordinate,
+            generation=generation,
+            maintenance_authority_scope=self.scope,
+            embedding_preplan=plan,
+            provider_plan=plan,
+            sealed_route=SimpleNamespace(
+                operation_route_digest=p["operation_route_digest"],
+                provider=SimpleNamespace(
+                    provider_id=self.scope.provider_id,
+                    provider_plugin_id=self.scope.provider_plugin_id,
+                    provider_runtime_artifact_digest=p["provider_runtime_artifact_digest"],
+                ),
+            ),
+        )
+
+    def inspect(self):
+        result = self.client.get(ROOT, headers=AUTHORIZATION)
+        self.assertEqual(result.status_code, 200, result.text)
+        self.assertEqual(result.headers["cache-control"], "no-store")
+        return result.json()["indexes"][0]
+
+    def request(self, value):
+        return dict(
+            source_plugin_id=value["source_plugin_id"],
+            confirmation_digest=value["confirmation_digest"],
+            confirmed=True,
+        )
+
+    def test_http_requires_authority_current_consent_and_existing_grants(self):
+        self.assertEqual(self.client.get(ROOT).status_code, 401)
+        preview = self.inspect()
+        self.assertEqual(preview["state"], "permission_needed")
+        self.assertFalse(preview["can_reindex"])
+        body = self.request(preview)
+        self.assertEqual(
+            self.client.post(ROOT + "/reindex", headers=AUTHORIZATION, json=body).status_code, 409
+        )
+        self.grant()
+        for invalid in (
+            {**body, "confirmed": False},
+            {**body, "confirmed": 1},
+            {**body, "provider_id": "override"},
+        ):
+            self.assertEqual(
+                self.client.post(
+                    ROOT + "/reindex", headers=AUTHORIZATION, json=invalid
+                ).status_code,
+                422,
+            )
+        self.assertIsNone(self.inspect()["job_id"])
+        self.runtime.wake.assert_not_called()
+
+    def test_rebuild_survives_refresh_and_lost_start_reply_without_repeating(self):
+        self.grant()
+        before = self.inspect()
+        body = self.request(before)
+        result = self.client.post(ROOT + "/reindex", headers=AUTHORIZATION, json=body)
+        self.assertEqual(result.status_code, 200, result.text)
+        first_job = result.json()["job_id"]
+        self.assertEqual(result.json()["total_revisions"], 1)
+        self.assertEqual(self.inspect()["job_id"], first_job)
+        self.assertEqual(
+            self.client.post(ROOT + "/reindex", headers=AUTHORIZATION, json=body).status_code, 409
+        )
+        # A fresh worker instance resumes only the saved job.
+        worker = _MaintenanceHarness(home=self.home, current_revision=1)
+        for _ in range(4):
+            worker.run_once()
+        self.assertEqual(self.inspect()["state"], "ready")
+        self.assertEqual(self.inspect()["job_id"], first_job)
+        self.assertEqual(
+            self.client.post(ROOT + "/reindex", headers=AUTHORIZATION, json=body).status_code, 409
+        )
+        # A new explicit rebuild creates a separate generation without seeding vectors.
+        second = self.client.post(
+            ROOT + "/reindex", headers=AUTHORIZATION, json=self.request(self.inspect())
+        )
+        self.assertEqual(second.status_code, 200, second.text)
+        with self.service._database_sessions.readonly() as connection:
+            store = SQLiteRelevanceHostProjectionCoordinationStore(connection)
+            self.assertEqual(store.get(first_job).lifecycle_state.value, "promoted")
+            next_job = store.get(second.json()["job_id"])
+            self.assertIsNone(next_job.base_generation)
+            self.assertEqual(next_job.authorization.target_generation.generation, 2)
+
+    def test_changed_target_invalidates_review_without_starting_any_work(self):
+        self.grant()
+        body = self.request(self.inspect())
+        self.scope = replace(self.scope, embedding_target_digest="sha256:" + "e" * 64)
+        self.grant()
+        with self.assertRaises(RelevanceReindexConflict):
+            self.service.start_reindex(**body)
+        self.assertIsNone(self.inspect()["job_id"])
+
+    def test_changed_target_waits_for_the_previous_job_to_settle(self):
+        self.grant()
+        first = self.client.post(
+            ROOT + "/reindex", headers=AUTHORIZATION, json=self.request(self.inspect())
+        ).json()
+        self.scope = replace(self.scope, embedding_target_digest="sha256:" + "e" * 64)
+        self.grant()
+        current = self.inspect()
+        self.assertEqual(current["job_id"], first["job_id"])
+        self.assertEqual(current["state"], "settling")
+        self.assertTrue(current["needs_reindex"])
+        self.assertFalse(current["can_reindex"])
+        self.assertIsNone(current["completed_revisions"])
+        self.assertIsNone(current["total_revisions"])
+
+    def test_changed_target_with_unfinished_job_exposes_missing_maintenance_permission(self):
+        self.grant()
+        first = self.client.post(
+            ROOT + "/reindex", headers=AUTHORIZATION, json=self.request(self.inspect())
+        ).json()
+        self.scope = replace(self.scope, embedding_target_digest="sha256:" + "e" * 64)
+        current = self.inspect()
+        self.assertEqual(current["state"], "permission_needed")
+        self.assertEqual(current["job_id"], first["job_id"])
+        self.assertTrue(current["needs_reindex"])
+        self.assertFalse(current["can_reindex"])
+        self.assertEqual(
+            self.client.post(
+                ROOT + "/reindex", headers=AUTHORIZATION, json=self.request(current)
+            ).status_code,
+            409,
+        )
+
+    def test_competing_job_after_inspection_requires_fresh_review(self):
+        self.grant()
+        body = self.request(self.inspect())
+        competing = []
+
+        def complete(authorization, require_maintenance_authorization):
+            require_maintenance_authorization(self.scope)
+            competing.append(
+                self.service._job_custody.create_job(
+                    route=authorization, promoted=None, now=self.service._now()
+                )
+            )
+            return authorization
+
+        self.service._planner.complete_authorization_route = complete
+        result = self.client.post(ROOT + "/reindex", headers=AUTHORIZATION, json=body)
+        self.assertEqual(result.status_code, 409, result.text)
+        self.assertEqual(self.inspect()["job_id"], competing[0].job_id)
+        self.runtime.wake.assert_not_called()
+
+    def test_unknown_effect_is_visible_and_blocks_reindex(self):
+        self.grant()
+        started = self.client.post(
+            ROOT + "/reindex", headers=AUTHORIZATION, json=self.request(self.inspect())
+        ).json()
+        worker = _MaintenanceHarness(home=self.home, current_revision=1)
+        worker.fail_next_execute = True
+        worker.run_once()
+        worker.unknown_on_recovery = True
+        worker.run_once()
+        frozen = self.inspect()
+        self.assertEqual(frozen["state"], "outcome_unknown")
+        self.assertFalse(frozen["can_reindex"])
+        self.assertEqual(frozen["job_id"], started["job_id"])
+        self.assertEqual(
+            self.client.post(
+                ROOT + "/reindex", headers=AUTHORIZATION, json=self.request(frozen)
+            ).status_code,
+            409,
+        )

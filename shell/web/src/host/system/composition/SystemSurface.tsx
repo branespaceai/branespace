@@ -710,6 +710,7 @@ export function SystemSurface(props: SystemSurfaceProps) {
             ? { id: props.sectionRequest.id, category: props.sectionRequest.permissionCategory } : undefined}
           moduleName={moduleName}
           onAuthorizationChanged={props.onRelevanceAuthorizationChanged}
+          onOpenModuleSettings={props.onOpenModuleSettings}
           onOpenDataAuthority={() => setSection("data-authority")}
           onOpenPlugins={() => setSection("plugins")}
         />

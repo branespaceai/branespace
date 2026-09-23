@@ -1,3 +1,5 @@
+import { createRelevanceIndexOperations } from "../relevance/reindexClient";
+import type { RelevanceIndexOperations } from "../../contracts/relevance/reindex";
 import { createNativeStatsOperations } from "../models/tokenUsageClient";
 import type { NativeStatsOperations } from "../../contracts/statistics/tokenUsage";
 import {
@@ -118,6 +120,7 @@ export interface TrustedCommandOperations
     FunctionToolGrantOperations,
     DomainRecordAuthorityOperations,
     RelevanceAuthorizationOperations,
+    RelevanceIndexOperations,
     FeedbackOperations,
     OperationalFailureOperations,
     Partial<BrowserBindingOperations> {
@@ -531,6 +534,7 @@ export function createTrustedShellSession(
     ...functionToolGrants,
     ...domainRecordAuthorities,
     ...createRelevanceAuthorizationOperations(routeClient),
+    ...createRelevanceIndexOperations(routeClient),
     ...createFeedbackOperations(routeClient),
     ...createOperationalFailureOperations(routeClient),
     ...domainRecords,

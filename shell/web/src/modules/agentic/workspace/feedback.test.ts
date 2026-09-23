@@ -113,7 +113,7 @@ describe("agentic conversation feedback", () => {
 
   test("gives bounded recovery guidance when Core is unavailable", () => {
     const expected =
-      "Branespace is unavailable or restarting. Start or restart Branespace, then open the fresh trusted Shell URL it prints.";
+      "Branespace is unavailable or restarting. Once it is running, try again.";
     const unavailableErrors = [
       new ApiClientError("private network detail", "network"),
       new ApiClientError("private proxy detail", "http", 502),
@@ -125,8 +125,18 @@ describe("agentic conversation feedback", () => {
       expect(queryError(error)).toBe(expected);
     }
     expect(queryError(new ApiClientError("other failure", "http", 500))).toBe(
-      "The Core projection is unavailable or invalid.",
+      "This information could not be loaded. Try again.",
     );
+  });
+
+  test("recognizes browser cancellation without claiming that Core data is invalid", () => {
+    for (const error of [
+      new DOMException("private detail", "AbortError"),
+      new DOMException("private detail", "TimeoutError"),
+      new ApiClientError("private detail", "aborted"),
+    ]) {
+      expect(queryError(error)).toBe("The request took too long or was interrupted. Try again.");
+    }
   });
 
   test("renders a durable failed turn as a non-live historical error note", () => {

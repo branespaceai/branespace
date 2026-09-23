@@ -41,6 +41,10 @@ from branespace.kernel.domain.models.model_embedding import (
     MODEL_EMBED_CONTRACT_STEWARD_PLUGIN_ID,
     MODEL_EMBED_REQUIRED_RISK_CLASS,
 )
+from branespace.kernel.domain.models.model_embedding_multimodal import (
+    MODEL_EMBED_MULTIMODAL_CONTRACT_DIGEST,
+    MODEL_EMBED_MULTIMODAL_CONTRACT_ID,
+)
 from branespace.kernel.domain.models.model_inference_composites import (
     ModelInferenceDownstreamProviderRequirementDescriptor,
 )
@@ -777,18 +781,23 @@ def validate_model_embedding_runtime_contract(
             and sidecar.provider_plugin_id == activated.plugin_id
             and sidecar.capability_name == MODEL_EMBED_CAPABILITY_NAME
             and sidecar.steward_plugin_id == MODEL_EMBED_CONTRACT_STEWARD_PLUGIN_ID
-            and sidecar.contract_id == MODEL_EMBED_CONTRACT_ID
-            and sidecar.contract_digest == MODEL_EMBED_CONTRACT_DIGEST
+            and (sidecar.contract_id, sidecar.contract_digest)
+            in {
+                (MODEL_EMBED_CONTRACT_ID, MODEL_EMBED_CONTRACT_DIGEST),
+                (MODEL_EMBED_MULTIMODAL_CONTRACT_ID, MODEL_EMBED_MULTIMODAL_CONTRACT_DIGEST),
+            }
         )
-        if len(matching_sidecars) != 1:
+        if not matching_sidecars or len({item.contract_id for item in matching_sidecars}) != len(
+            matching_sidecars
+        ):
             return (
-                "model embedding provider requires exactly one exact model.embed.v1 "
+                "model embedding provider requires an exact supported embedding "
                 f"contract sidecar: {provider.provider_id}."
             )
-        sidecar = matching_sidecars[0]
-        if (
+        if any(
             sidecar.activated_manifest_digest != activated.manifest_digest
             or sidecar.runtime_artifact_revision != activated.runtime_artifact_revision
+            for sidecar in matching_sidecars
         ):
             return (
                 "model embedding provider contract sidecar does not match the activated "

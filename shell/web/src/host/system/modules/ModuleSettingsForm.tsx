@@ -11,6 +11,7 @@ import { ModuleFormActions, type ModuleActionTargets } from "./ModuleFormActions
 
 export function ModuleSettingsForm(props: ModuleActionTargets & {
   pluginId: string;
+  activeManifestDigest?: string;
   schema: JsonValue;
   operations: PluginSettingsOperations;
   modelOptions?: CapabilityModelOptionsOperations;
@@ -87,6 +88,11 @@ export function ModuleSettingsForm(props: ModuleActionTargets & {
   }
 
   return <form id={formId} class="module-settings__form" aria-label="Module settings" onSubmit={save}>
+    <Show when={snapshot()?.manifestDigest && props.activeManifestDigest && snapshot()!.manifestDigest !== props.activeManifestDigest}>
+      <UiAlert severity="warning" title="Review settings after the plugin update">
+        These settings were saved for a different plugin release. Review and save them to apply them to the active release.
+      </UiAlert>
+    </Show>
     <div class="module-settings__fields">
       <SchemaFields schema={props.schema} values={values()} modelOptions={props.modelOptions} disabled={typedEditsDisabled()}
         onChange={(value) => {

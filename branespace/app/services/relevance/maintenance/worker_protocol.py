@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -16,6 +16,7 @@ from branespace.data_layer.sqlite.database.manager import (
     DatabaseSessionFactory,
 )
 from branespace.data_layer.sqlite.extensions.runtime.store import SQLiteRuntimeStore
+from branespace.data_layer.sqlite.relevance.projections.abandonments import read_abandonment
 from branespace.data_layer.sqlite.relevance.projections.provider_database import (
     RelevanceProviderDatabaseMode,
 )
@@ -162,9 +163,13 @@ class RelevanceHostProjectionWorkerInvoker:
         operation: RelevanceHostProjectionOperation,
         request: RelevanceHostProjectionWorkerRequest,
         require_exact_target: bool,
+        retirement_lookup: bool = False,
     ) -> ValidatedRelevanceHostProjectionReceipt | ValidatedRelevanceHostProjectionRecoveryOutcome:
         recovery = type(prepared) is PreparedRelevanceHostProjectionRecovery
-        if recovery != (request.payload["phase"] == "recover_receipt"):
+        retirement = request.payload["phase"] == "abandon_generation"
+        if retirement_lookup and not retirement:
+            raise ValueError("retirement lookup requires an abandonment request")
+        if recovery != (request.payload["phase"] in {"recover_receipt", "abandon_generation"}):
             raise RelevanceHostProjectionMaintenanceUnavailable(
                 "relevance projection worker phase is unavailable"
             )
@@ -173,6 +178,7 @@ class RelevanceHostProjectionWorkerInvoker:
             prepared=prepared,
             operation=operation,
             require_exact_target=require_exact_target,
+            retirement=retirement,
         )
         activated_provider = (
             prepared.activated_provider if recovery else prepared.provider_plan.activated_provider
@@ -182,11 +188,17 @@ class RelevanceHostProjectionWorkerInvoker:
             activated_provider=activated_provider,
             provider_id=record.authorization.payload["provider_id"],
             provider_plugin_id=record.authorization.payload["provider_plugin_id"],
-            provider_runtime_artifact_digest=record.authorization.payload[
-                "provider_runtime_artifact_digest"
-            ],
+            provider_runtime_artifact_digest=(
+                prepared.sealed_route.provider.provider_runtime_artifact_digest
+                if retirement
+                else record.authorization.payload["provider_runtime_artifact_digest"]
+            ),
             operation_binding_digest=request.digest,
-            mode=RelevanceProviderDatabaseMode.MAINTENANCE,
+            mode=(
+                RelevanceProviderDatabaseMode.READ
+                if retirement_lookup
+                else RelevanceProviderDatabaseMode.MAINTENANCE
+            ),
         )
 
         def require_current() -> None:
@@ -195,6 +207,7 @@ class RelevanceHostProjectionWorkerInvoker:
                 prepared=prepared,
                 operation=operation,
                 require_exact_target=require_exact_target,
+                retirement=retirement,
             )
 
         def require_database_effect_current() -> None:
@@ -207,6 +220,7 @@ class RelevanceHostProjectionWorkerInvoker:
                 record=record,
                 prepared=prepared,
                 operation=operation,
+                retirement=retirement,
             )
 
         database = open_relevance_provider_database_controller(
@@ -249,17 +263,44 @@ class RelevanceHostProjectionWorkerInvoker:
             batch_digest=operation.batch_digest,
         )
 
-        def embed_documents(*, text_inputs: tuple[str, ...]) -> Any:
+        def embed_documents(
+            *,
+            text_inputs: tuple[str, ...] = (),
+            material_inputs: tuple | None = None,
+            before_dispatch: Callable[[], None] | None = None,
+        ) -> Any:
             if recovery or type(prepared) is not PreparedRelevanceHostProjection:
                 raise RelevanceHostProjectionMaintenanceUnavailable(
                     "relevance document embedding is unavailable"
                 )
             require_current()
+            if material_inputs is not None:
+                expected = tuple(
+                    item.get(
+                        "document_material", {"type": "text", "text": item.get("document_text")}
+                    )
+                    for item in request.payload.get("items", ())
+                )
+                if (
+                    not expected
+                    or text_inputs
+                    or _canonical_digest({"input": list(material_inputs)})
+                    != _canonical_digest({"input": list(expected)})
+                ):
+                    raise RelevanceHostProjectionMaintenanceUnavailable("material batch changed")
+
+            def prepare_dispatch() -> None:
+                require_database_effect_current()
+                if before_dispatch is not None:
+                    before_dispatch()
+                require_database_effect_current()
+
             result = _invoke_presealed_model_embedding(
                 app_home=self._app_home,
                 plugin_source_roots=self._plugin_source_roots,
                 child=prepared.provider_plan.document_embedding_child,
                 text_inputs=text_inputs,
+                material_inputs=material_inputs,
                 command_origin=INTERNAL_RELEVANCE_PROJECTION_MAINTENANCE_COMMAND_ORIGIN,
                 vault=self._vault,
                 # Full outer-plan currentness was checked immediately before
@@ -270,6 +311,7 @@ class RelevanceHostProjectionWorkerInvoker:
                 pre_provider_revalidation=lambda: embedding_revalidation(
                     require_database_effect_current
                 ),
+                before_provider_dispatch=prepare_dispatch,
             )
             if result.invocation_state != "succeeded" or result.response is None:
                 raise RelevanceHostProjectionMaintenanceUnavailable(
@@ -296,6 +338,10 @@ class RelevanceHostProjectionWorkerInvoker:
         scope = self._mounted_runtime.open_operation_scope()
         try:
             raw = scope._run_while_active(invoke_current_worker)
+            if retirement:
+                result = validate_retirement_receipt(raw, request=request, record=record)
+                require_current()
+                return result
             result = (
                 validate_relevance_host_projection_worker_recovery(
                     raw,
@@ -323,14 +369,19 @@ class RelevanceHostProjectionWorkerInvoker:
         prepared: PreparedRelevanceHostProjectionOperation,
         operation: RelevanceHostProjectionOperation,
         require_exact_target: bool,
+        retirement: bool = False,
     ) -> None:
         self._require_operation_authority_current(
             record=record,
             prepared=prepared,
             operation=operation,
+            retirement=retirement,
         )
         if type(prepared) is PreparedRelevanceHostProjectionRecovery:
-            self._planner.revalidate_recovery(record=record, prepared=prepared)
+            if retirement:
+                self._planner.revalidate_recovery(record=record, prepared=prepared, retirement=True)
+            else:
+                self._planner.revalidate_recovery(record=record, prepared=prepared)
             return
 
         def require_authorized(authority_scope) -> None:
@@ -358,6 +409,7 @@ class RelevanceHostProjectionWorkerInvoker:
         record: RelevanceHostProjectionCoordinationRecord,
         prepared: PreparedRelevanceHostProjectionOperation,
         operation: RelevanceHostProjectionOperation,
+        retirement: bool = False,
     ) -> None:
         """Fence one private database effect without reconstructing the full plan."""
 
@@ -370,6 +422,21 @@ class RelevanceHostProjectionWorkerInvoker:
                 source_plugin_id=record.authorization.payload["source_plugin_id"],
             )
             job = SQLiteRuntimeStore(connection).get_job(record.job_id)
+            abandoned = read_abandonment(connection, record) if retirement else None
+        if retirement:
+            if (
+                type(prepared) is not PreparedRelevanceHostProjectionRecovery
+                or record.lifecycle_state
+                is not RelevanceHostProjectionLifecycleState.OUTCOME_UNKNOWN
+                or durable != record
+                or frozen != record
+                or abandoned is not None
+                or job is None
+                or job.state is not JobState.RUNNING
+                or record.inflight_operation != operation
+            ):
+                raise RelevanceHostProjectionRouteDrifted("index retirement target changed")
+            return
         if (
             durable is None
             or frozen is not None
@@ -403,7 +470,7 @@ class RelevanceHostProjectionWorkerRequest:
             if (
                 frozen["schema_id"] != RELEVANCE_HOST_PROJECTION_WORKER_REQUEST_SCHEMA_ID
                 or frozen["schema_version"] != 1
-                or frozen["phase"] not in {"execute", "recover_receipt"}
+                or frozen["phase"] not in {"execute", "recover_receipt", "abandon_generation"}
                 or frozen["operation_kind"] not in {"seed", "apply", "finalize"}
             ):
                 raise ValueError
@@ -499,11 +566,30 @@ def build_relevance_host_projection_worker_request(
         fields |= frozenset({"batch_digest", "indexed_through_revision"})
         if phase == "execute":
             fields |= frozenset({"items", "tombstones"})
-    if phase not in {"execute", "recover_receipt"} or frozenset(payload) != fields:
+    if (
+        phase not in {"execute", "recover_receipt", "abandon_generation"}
+        or frozenset(payload) != fields
+    ):
         raise RelevanceHostProjectionMaintenanceUnavailable(
             "relevance projection worker request is unavailable"
         )
     return RelevanceHostProjectionWorkerRequest(payload)
+
+
+def validate_retirement_receipt(value, *, request, record):
+    """Retirement acknowledges uncertainty; it never claims the model had no effect."""
+    expected = {
+        "schema_id": "branespace.relevance_projection.host_local.retirement_receipt.v1",
+        "schema_version": 1,
+        "request_digest": request.digest,
+        "operation_digest": record.inflight_operation.digest,
+        "target_generation_digest": record.target_generation_digest,
+        "outcome": "abandoned",
+        "previous_effect_outcome": "outcome_unknown",
+    }
+    if not isinstance(value, Mapping) or dict(value) != expected:
+        raise RelevanceHostProjectionWorkerProofInvalid("index retirement receipt is invalid")
+    return ValidatedRelevanceHostProjectionRecoveryOutcome(freeze_json_like(expected))
 
 
 def core_effect_unresolved_digest(

@@ -345,7 +345,7 @@ export class ArtifactPresentationController implements Disposable {
     elements.artifactDialogBody.dataset.previewKind = previewKind;
     elements.artifactDialogBody.setAttribute("aria-busy", "true");
     elements.artifactDialogTitle.textContent = artifact.displayName;
-    elements.artifactDialog.setDescription(
+    this.setArtifactDialogInformation(
       `${artifact.mediaType} · ${humanFileSize(artifact.contentSizeBytes)}`);
     elements.artifactDialogFallbackType.textContent =
       attachmentTypeLabel(artifact);
@@ -367,6 +367,14 @@ export class ArtifactPresentationController implements Disposable {
       elements.artifactDialogDownload.disabled = false;
       if (previewKind === "image") {
         this.hydrateConnectedArtifactPreviews(versionId, cached.url);
+        elements.artifactDialogImage.onload = () => {
+          const image = elements.artifactDialogImage;
+          if (sequence !== this.#artifactDialogSequence || this.#disposed ||
+              !elements.artifactDialog.open || image.src !== cached.url) return;
+          if (image.naturalWidth > 0 && image.naturalHeight > 0) {
+            this.setArtifactDialogInformation(`${artifact.mediaType} · ${humanFileSize(artifact.contentSizeBytes)} · ${image.naturalWidth} × ${image.naturalHeight} px`);
+          }
+        };
         elements.artifactDialogImage.onerror = () => {
           if (
             sequence !== this.#artifactDialogSequence ||
@@ -413,6 +421,7 @@ export class ArtifactPresentationController implements Disposable {
         this.#artifactPdfPreview = preview;
         this.#artifactPdfPage = 1;
         elements.artifactDialogPdf.hidden = false;
+        elements.artifactDialogPdfControls.hidden = false;
         await this.renderArtifactPdfPage(sequence);
       } else if (previewKind === "text") {
         elements.artifactDialogStatus.textContent = "Preparing text preview…";
@@ -430,7 +439,7 @@ export class ArtifactPresentationController implements Disposable {
           elements.artifactDialogTextFrame.dataset.syntaxHighlighted = "true";
           elements.artifactDialogTextFrame.dataset.syntaxLanguage =
             sourceLanguage.id;
-          elements.artifactDialog.setDescription(`${elements.artifactDialog.description} · ${sourceLanguage.label}`);
+          this.setArtifactDialogInformation(`${elements.artifactDialog.description} · ${sourceLanguage.label}`);
         }
         elements.artifactDialogTextFrame.hidden = false;
         this.prepareArtifactDialogCopy(artifact, preview);
@@ -444,7 +453,7 @@ export class ArtifactPresentationController implements Disposable {
         }
       } else {
         this.showArtifactDialogFallback(
-          "No inline preview is available for this format. Download the exact file below.",
+          "No inline preview is available for this format. Use Download to save the exact file.",
         );
       }
     } catch {
@@ -473,6 +482,13 @@ export class ArtifactPresentationController implements Disposable {
         elements.artifactDialogBody.removeAttribute("aria-busy");
       }
     }
+  }
+
+  private setArtifactDialogInformation(description: string): void {
+    const elements = this.#elements;
+    if (elements === undefined) return;
+    elements.artifactDialog.setDescription(description);
+    setUiTooltip(elements.artifactDialogInfo, `${elements.artifactDialogTitle.textContent} · ${description}`);
   }
 
   private updateArtifactDialogFileNavigation(): void {
@@ -677,9 +693,11 @@ export class ArtifactPresentationController implements Disposable {
     elements.artifactDialogBody.removeAttribute("data-preview-kind");
     elements.artifactDialogImage.hidden = true;
     elements.artifactDialogImage.onerror = null;
+    elements.artifactDialogImage.onload = null;
     elements.artifactDialogImage.removeAttribute("src");
     elements.artifactDialogImage.alt = "";
     elements.artifactDialogPdf.hidden = true;
+    elements.artifactDialogPdfControls.hidden = true;
     elements.artifactDialogPdfCanvas.width = 0;
     elements.artifactDialogPdfCanvas.height = 0;
     elements.artifactDialogPdfCanvas.removeAttribute("style");
@@ -713,8 +731,10 @@ export class ArtifactPresentationController implements Disposable {
     elements.artifactDialogBody.removeAttribute("aria-busy");
     elements.artifactDialogImage.hidden = true;
     elements.artifactDialogImage.onerror = null;
+    elements.artifactDialogImage.onload = null;
     elements.artifactDialogImage.removeAttribute("src");
     elements.artifactDialogPdf.hidden = true;
+    elements.artifactDialogPdfControls.hidden = true;
     this.releaseArtifactPdfPreview();
     elements.artifactDialogPdfPrevious.disabled = true;
     elements.artifactDialogPdfNext.disabled = true;

@@ -14,6 +14,23 @@ const SOURCE_PLUGIN_ID = "ai.example.records";
 const SCOPE_DIGEST = `sha256:${"a".repeat(64)}`;
 
 describe("trusted relevance-authorization bridge", () => {
+  test("preserves bounded settings review coordinates only for the matching unavailable reason", () => {
+    const review = { plugin_id: "example.vector", saved_version: "1.0.0", current_version: "1.1.0" };
+    const route = { source_plugin_id: SOURCE_PLUGIN_ID, state: "unavailable",
+      reason_code: "relevance.maintenance.settings_release_stale", settings_review: review };
+    expect(parseRelevanceMaintenanceAuthorizationInspection({ routes: [route] }).routes[0]?.settingsReview).toEqual({
+      pluginId: review.plugin_id, savedVersion: review.saved_version, currentVersion: review.current_version,
+    });
+    for (const invalid of [
+      { ...route, settings_review: undefined },
+      { ...route, reason_code: "relevance.maintenance.route_unavailable" },
+      { ...route, settings_review: { ...review, settings: {} } },
+      { ...route, settings_review: { ...review, plugin_id: "not a plugin id" } },
+      { ...route, settings_review: { ...review, current_version: "x".repeat(129) } },
+      { ...maintenanceInspection("authorized").routes[0], settings_review: review },
+    ]) expect(() => parseRelevanceMaintenanceAuthorizationInspection({ routes: [invalid] })).toThrow();
+  });
+
   test("preserves the exact missing embedding prerequisite and uses its separate confirmed command", async () => {
     const permission = { caller_plugin_id: "example.vector", provider_id: "example.embedding", model_id: "example-model",
       data_egress_class: "local_process", authority_scope_digest: SCOPE_DIGEST, binding_digest: `sha256:${"c".repeat(64)}` };
@@ -22,6 +39,10 @@ describe("trusted relevance-authorization bridge", () => {
     expect(parseRelevanceMaintenanceAuthorizationInspection(input).routes[0]?.embeddingPermission).toMatchObject({
       callerPluginId: "example.vector", modelId: "example-model", bindingDigest: permission.binding_digest,
     });
+    const imageInput = { routes: [{ ...input.routes[0], embedding_permission: { ...permission, includes_images: true } }] };
+    expect(parseRelevanceMaintenanceAuthorizationInspection(imageInput).routes[0]?.embeddingPermission?.includesImages).toBe(true);
+    expect(() => parseRelevanceMaintenanceAuthorizationInspection({ routes: [{ ...input.routes[0],
+      embedding_permission: { ...permission, includes_images: "yes" } }] })).toThrow();
     const response = maintenanceInspection("permission_needed");
     response.routes[0]!.embedding_binding_digest = permission.binding_digest;
     const post = vi.fn().mockResolvedValue(response);

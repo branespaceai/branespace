@@ -43,6 +43,30 @@ describe("module settings draft integrity", () => {
     }));
   });
 
+  test("reviews settings after a release change and clears the warning only after saving", async () => {
+    const settings = { mode: "saved", nested: { keep: true } };
+    const activeManifestDigest = `sha256:${"a".repeat(64)}`;
+    const operations: PluginSettingsOperations = {
+      listPluginSettings: vi.fn().mockResolvedValue({ snapshots: [{ pluginId, pluginVersion: "1.0.0",
+        manifestDigest: `sha256:${"b".repeat(64)}`, revision: "revision-1", settings }] }),
+      replacePluginSettings: vi.fn().mockImplementation(async request => ({ pluginId, pluginVersion: "1.1.0",
+        manifestDigest: activeManifestDigest, revision: "revision-2", settings: request.settings })),
+    };
+    const host = document.createElement("div");
+    document.body.append(host);
+    disposers.push(render(() => <ModuleSettingsForm pluginId={pluginId} operations={operations}
+      activeManifestDigest={activeManifestDigest} schema={{ type: "object", properties: {} }}
+      signal={new AbortController().signal} />, host));
+    await waitFor(() => host.textContent!.includes("Review settings after the plugin update"));
+    expect(operations.replacePluginSettings).not.toHaveBeenCalled();
+    host.querySelector<HTMLButtonElement>('button[type="submit"]')!.click();
+    await waitFor(() => host.textContent!.includes("Settings saved."));
+    expect(host.textContent).not.toContain("Review settings after the plugin update");
+    expect(operations.replacePluginSettings).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      pluginId, expectedRevision: "revision-1", settings,
+    }));
+  });
+
   test.each([
     ["malformed JSON", '{"mode":"fast","nested":{"keep":true},', "not valid JSON"],
     ["a non-object document", '[{"mode":"fast"}]', "must be one JSON object"],

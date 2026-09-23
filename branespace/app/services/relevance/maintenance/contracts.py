@@ -19,9 +19,15 @@ from branespace.app.services.models.embedding.bound_invocations import (
     _PresealedModelEmbeddingChild,
 )
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
-from branespace.kernel.domain.extensions.plugin_settings import validate_plugin_settings_plugin_id
+from branespace.kernel.domain.extensions.plugin_settings import (
+    validate_plugin_settings_plugin_id,
+    validate_plugin_settings_plugin_version,
+)
 from branespace.kernel.domain.models.model_embedding import MODEL_EMBED_DOCUMENT_PURPOSE
-from branespace.kernel.domain.models.model_embedding_authority import ModelEmbeddingAuthorityScope
+from branespace.kernel.domain.models.model_embedding_authority import (
+    ModelEmbeddingAuthorityScope,
+    ModelMultimodalProjectionAuthorityScope,
+)
 from branespace.kernel.domain.relevance.host_projection_jobs import (
     RelevanceHostProjectionRankingDescriptor,
 )
@@ -64,6 +70,30 @@ class RelevanceHostProjectionMaintenanceUnavailable(RuntimeError):
     """Raised when an exact maintenance fact or durable operation is unavailable."""
 
 
+@dataclass(frozen=True, slots=True)
+class RelevanceSettingsReview:
+    """Release coordinates only; never settings values or provider credentials."""
+
+    plugin_id: str
+    saved_version: str
+    current_version: str
+
+    def __post_init__(self) -> None:
+        validate_plugin_settings_plugin_id(self.plugin_id)
+        validate_plugin_settings_plugin_version(self.saved_version)
+        validate_plugin_settings_plugin_version(self.current_version)
+
+
+class RelevanceSettingsReviewNeeded(RelevanceHostProjectionMaintenanceUnavailable):
+    def __init__(self, review: RelevanceSettingsReview) -> None:
+        super().__init__("Saved relevance settings require review for the active plugin release.")
+        self.review = review
+
+
+class RelevanceReindexConflict(RelevanceHostProjectionMaintenanceUnavailable):
+    """The displayed target/job changed; a new review is required."""
+
+
 class RelevanceHostProjectionRouteDrifted(RelevanceHostProjectionMaintenanceUnavailable):
     """Raised when a previously authorized route can be proven no longer current."""
 
@@ -77,12 +107,15 @@ class RelevanceEmbeddingPermission:
     """Content-free model prerequisite derived from the exact selected binding."""
 
     caller_plugin_id: str
-    authority_scope: ModelEmbeddingAuthorityScope
+    authority_scope: ModelEmbeddingAuthorityScope | ModelMultimodalProjectionAuthorityScope
     binding_digest: str
 
     def __post_init__(self) -> None:
         validate_plugin_settings_plugin_id(self.caller_plugin_id)
-        if type(self.authority_scope) is not ModelEmbeddingAuthorityScope or not _is_digest(self.binding_digest):
+        if type(self.authority_scope) not in (
+            ModelEmbeddingAuthorityScope,
+            ModelMultimodalProjectionAuthorityScope,
+        ) or not _is_digest(self.binding_digest):
             raise ValueError("relevance embedding permission is invalid")
 
 

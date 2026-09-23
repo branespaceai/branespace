@@ -11,6 +11,7 @@ import { ModuleCredentialForm } from "./ModuleCredentialForm";
 export function ModuleSettingsDialog(props: {
   title: string;
   pluginId: string;
+  activeManifestDigest?: string;
   schema?: JsonValue;
   connections: readonly ActivatedPluginConnectionType[];
   settings?: PluginSettingsOperations;
@@ -50,6 +51,7 @@ export function ModuleSettingsDialog(props: {
         <Show when={hasSettings()}>
           <Tabs.Content class="br-tab-panel module-settings__panel" value="settings" forceMount hidden={active() !== "settings"}>
             <ModuleSettingsForm pluginId={props.pluginId} schema={props.schema!} operations={props.settings!}
+              activeManifestDigest={props.activeManifestDigest}
               modelOptions={props.modelOptions} signal={props.signal} header={header()} footer={footer()}
               active={active() === "settings"} />
           </Tabs.Content>

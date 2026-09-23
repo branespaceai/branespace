@@ -58,6 +58,8 @@ from .contracts import (
     RelevanceEmbeddingPermission,
     RelevanceEmbeddingPermissionNeeded,
     RelevanceHostProjectionMaintenanceUnavailable,
+    RelevanceSettingsReview,
+    RelevanceSettingsReviewNeeded,
 )
 from .planning import RelevanceHostProjectionPlanner
 
@@ -84,6 +86,7 @@ class RelevanceMaintenanceAuthorizationRouteInspection:
         repr=False,
     )
     embedding_permission: RelevanceEmbeddingPermission | None = field(default=None, repr=False)
+    settings_review: RelevanceSettingsReview | None = None
 
     def __post_init__(self) -> None:
         if (
@@ -93,6 +96,10 @@ class RelevanceMaintenanceAuthorizationRouteInspection:
         ):
             raise ValueError("relevance maintenance authorization route is invalid")
         if self.state is RelevanceMaintenanceAuthorizationState.UNAVAILABLE:
+            if (self.settings_review is not None) != (
+                self.reason_code == "relevance.maintenance.settings_release_stale"
+            ):
+                raise ValueError("settings review prerequisite is inconsistent")
             if (self.embedding_permission is not None) != (
                 self.reason_code == "relevance.maintenance.embedding_permission_needed"
             ):
@@ -108,8 +115,8 @@ class RelevanceMaintenanceAuthorizationRouteInspection:
             ):
                 raise ValueError("unavailable maintenance authorization is invalid")
             return
-        if self.embedding_permission is not None:
-            raise ValueError("ready maintenance route cannot have a missing model grant")
+        if self.embedding_permission is not None or self.settings_review is not None:
+            raise ValueError("ready maintenance route cannot have a missing prerequisite")
         scope = self.authority_scope
         if (
             self.reason_code is not None
@@ -240,6 +247,15 @@ class RelevanceMaintenanceAuthorizationCeremony:
                         state=RelevanceMaintenanceAuthorizationState.UNAVAILABLE,
                         reason_code="relevance.maintenance.embedding_permission_needed",
                         embedding_permission=exc.permission,
+                    )
+                )
+            except RelevanceSettingsReviewNeeded as exc:
+                routes.append(
+                    RelevanceMaintenanceAuthorizationRouteInspection(
+                        source_plugin_id=source.source_plugin_id,
+                        state=RelevanceMaintenanceAuthorizationState.UNAVAILABLE,
+                        reason_code="relevance.maintenance.settings_release_stale",
+                        settings_review=exc.review,
                     )
                 )
             except RelevanceHostProjectionMaintenanceUnavailable:

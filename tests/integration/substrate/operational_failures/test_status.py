@@ -112,6 +112,28 @@ class OperationalStatusTests(unittest.TestCase):
                 resolves=resolves,
             )
 
+    def test_new_recovery_options_preserve_the_old_unknown_fact_and_replay(self):
+        original = replace(self.observation, outcome="outcome_unknown", actions=())
+        first = self.observe(original)
+        rebuild = replace(
+            self.action, action_id="rebuild_index", label_key="rebuild_index", mode="abandon"
+        )
+        refreshed = replace(original, actions=(rebuild,))
+        updated = self.observe(refreshed)
+        self.assertEqual(updated.failure_id, first.failure_id)
+        self.assertEqual(updated.outcome, "outcome_unknown")
+        self.assertEqual(updated.evidence, first.evidence)
+        self.assertEqual(updated.observation_revision, first.observation_revision)
+        self.assertEqual(updated.revision, first.revision + 1)
+        self.observe(refreshed)
+        self.assertEqual(self.store.get(first.failure_id), updated)
+        history = self.endpoint().history(failure_id=first.failure_id)
+        self.assertEqual(len(history["items"]), 2)
+        self.assertEqual(history["items"][-1]["kind"], "recovery_options_updated")
+        with self.transactions.transaction():
+            self.store.rebuild()
+        self.assertEqual(self.store.get(first.failure_id), updated)
+
     def test_empty_status_and_paginated_active_counts_use_current_canonical_facts(self):
         endpoint = self.endpoint()
         empty = endpoint.status()

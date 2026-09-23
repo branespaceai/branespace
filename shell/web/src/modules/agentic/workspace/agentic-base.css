@@ -470,9 +470,11 @@
 }
 
 .agentic-session-message__footer {
-  min-height: 28px;
-  gap: 7px;
-  padding-top: 5px;
+  min-height: 24px;
+  gap: 0.45rem;
+  padding-top: 0.15rem;
+  font-size: 0.69rem;
+  flex-wrap: wrap;
   color: var(--br-text-muted);
 }
 
@@ -480,8 +482,33 @@
   justify-content: flex-end;
 }
 
-.agentic-session-message--assistant .agentic-session-message__footer time {
-  display: none;
+.agentic-session-message__model {
+  max-inline-size: min(24rem, 65%);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.agentic-session-message__footer > time::before {
+  content: "·";
+  margin-inline-end: 0.45rem;
+}
+
+@media (hover: hover) and (pointer: fine) and (min-width: 641px) {
+  .agentic-session-message__footer {
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 120ms ease;
+  }
+  .agentic-session-message:is(:hover, :focus-within) .agentic-session-message__footer,
+  .agentic-session-message__footer:has(button[data-state]) {
+    opacity: 1;
+    pointer-events: auto;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .agentic-session-message__footer { transition: none; }
 }
 
 .agentic-session-message time {
@@ -502,19 +529,26 @@
 
 .agentic-session-message__actions {
   gap: 2px;
+  margin: 0;
+  min-block-size: 0;
 }
 
 .agentic-message-action {
   display: inline-grid;
-  width: 28px;
-  height: 28px;
+  width: 24px;
+  height: 24px;
+  min-height: 24px;
+  flex: none;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
   padding: 0;
   place-items: center;
 }
 
 .agentic-message-action svg {
-  width: 17px;
-  height: 17px;
+  width: 14px;
+  height: 14px;
   pointer-events: none;
 }
 
@@ -541,19 +575,15 @@
   letter-spacing: 0.04em;
 }
 
-.agentic-session-turn-state__label {
-  text-transform: uppercase;
-}
-
 .agentic-session-turn-state__value {
-  color: var(--br-text);
-  font-family: var(--br-font-mono);
-  font-weight: 550;
+  color: inherit;
+  font-family: inherit;
+  font-weight: 400;
   letter-spacing: 0;
 }
 
-.agentic-session-turn-state--completed .agentic-session-turn-state__value {
-  color: var(--br-success);
+@media (pointer: coarse) {
+  .agentic-message-action { width: 44px; height: 44px; }
 }
 
 .agentic-session-turn-state--queued .agentic-session-turn-state__value,

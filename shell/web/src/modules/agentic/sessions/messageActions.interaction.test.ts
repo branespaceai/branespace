@@ -3,6 +3,7 @@ import { describe, test, vi, expect } from "vitest";
 import { completedSessionTurn, completedSubmission, sessionWithTurn, emptySession, SESSION_ID } from "../interactionFixtures/sessions.test.fixture";
 import type { AgenticModuleBindings } from "../workspace/module";
 import { waitForElement, waitFor } from "../interactionFixtures/browser.test.fixture";
+import { renderSessionMessage } from "./messages";
 import type { AgentSessionTurn } from "../../../contracts/agents/agentic";
 describe("Agentic workspace interaction boundary", () => {
   const { renderAgentic, disposeRenderedAgenticViews } = createWorkspaceFixture();
@@ -199,10 +200,49 @@ describe("Agentic workspace interaction boundary", () => {
       ".agentic-session-message--assistant .agentic-session-turn-state",
     );
     expect(marker?.dataset.state).toBe(state);
-    expect(marker?.getAttribute("aria-label")).toBe(`Turn state: ${state}`);
+    expect(marker?.querySelector(".agentic-session-turn-state__label")).toBeNull();
     expect(marker?.querySelector(".agentic-session-turn-state__value")?.textContent).toBe(
-      state,
+      ({ queued: "Queued", running: "Working…", cancellation_requested: "Stopping…",
+        cancelled: "Stopped", completed: "Worked for 1s", failed: "Failed",
+        outcome_unknown: "Outcome unknown" })[state],
     );
     expect(marker?.textContent).not.toContain(turn.reason);
   });
+  test.each([
+    ["2026-08-22T10:01:01Z", "2026-08-22T10:01:01.500Z", "Worked for <1s"],
+    ["2026-08-22T10:01:01Z", "2026-08-22T10:02:06Z", "Worked for 1m 5s"],
+    ["2026-08-22T10:01:01Z", "2026-08-22T11:01:01Z", "Worked for 1h"],
+    [null, "2026-08-22T10:01:02Z", "View activity"],
+    ["invalid", "2026-08-22T10:01:02Z", "View activity"],
+    ["2026-08-22T10:01:03Z", "2026-08-22T10:01:02Z", "View activity"],
+  ])("uses recorded execution timestamps (%s → %s)", (startedAt, terminalAt, label) => {
+    const turn = { ...completedSessionTurn(["Hi"], completedSubmission()), startedAt, terminalAt };
+    const message = renderSessionMessage(turn, "assistant");
+    const activity = message.querySelector<HTMLDetailsElement>("details")!;
+    expect(activity.open).toBe(false);
+    expect(activity.querySelector("summary")?.textContent).toBe(label);
+    expect(activity.textContent).toContain("No detailed activity is available");
+    expect(message.querySelector(".agentic-session-message__model")?.textContent).toBe(turn.selection.modelId);
+    expect(message.querySelector("footer time")?.getAttribute("datetime")).toBe(terminalAt ?? turn.updatedAt);
+    expect(message.querySelector("button")?.classList.contains("br-button")).toBe(false);
+  });
+
+  test("opens the retained job activity from the duration summary", () => {
+    const turn = completedSessionTurn(["Hi"], completedSubmission());
+    const message = renderSessionMessage(turn, "assistant", {
+      outputText: "",
+      items: [{ timestamp: turn.startedAt!, kind: "status", sourceClass: "core", toolName: null, text: "Execution started." }],
+    });
+    const activity = message.querySelector<HTMLDetailsElement>("details")!;
+    document.body.append(message);
+    try {
+      activity.querySelector("summary")!.click();
+      expect(activity.open).toBe(true);
+      expect(activity.querySelector(".agentic-session-activity")?.textContent).toContain("Execution started.");
+      expect(activity.querySelector(".agentic-session-activity__time")?.getAttribute("datetime")).toBe(turn.startedAt);
+      activity.querySelector("summary")!.click();
+      expect(activity.open).toBe(false);
+    } finally { message.remove(); }
+  });
+
 });

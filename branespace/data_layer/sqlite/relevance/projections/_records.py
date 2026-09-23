@@ -14,6 +14,32 @@ from branespace.kernel.ports.relevance.relevance_projections import (
     RelevanceHostProjectionCoordinationRecord,
 )
 
+
+def promotion_fences_match(
+    record: RelevanceHostProjectionCoordinationRecord,
+    *,
+    acquisition: int,
+    checkpoint: int,
+    target: int,
+) -> bool:
+    promotion = record.promotion
+    return (
+        record.acquisition_generation == acquisition
+        and record.checkpoint.revision == checkpoint
+        and record.checkpoint.target_revision == target
+        and promotion is not None
+        and promotion
+        == RelevanceHostProjectionPromotionMetadata(
+            target_generation_digest=record.target_generation_digest,
+            ranking_descriptor_digest=record.ranking_descriptor.digest,
+            checkpoint_digest=record.checkpoint.digest,
+            corpus_revision=record.checkpoint.target_corpus_revision,
+            reserved_at=promotion.reserved_at,
+            promoted_at=promotion.promoted_at,
+        )
+    )
+
+
 COLUMN_NAMES = (
     "job_id",
     "authorization_json",
@@ -206,6 +232,10 @@ def list_unresolved_operational_records(
         SELECT {COLUMNS}
         FROM relevance_host_projection_coordination
         WHERE job_id > ?
+            AND NOT EXISTS (
+                SELECT 1 FROM relevance_host_projection_abandonments AS abandoned
+                WHERE abandoned.job_id = relevance_host_projection_coordination.job_id
+            )
             AND (lifecycle_state = 'outcome_unknown'
                  OR (lifecycle_state = 'active' AND inflight_operation_id IS NOT NULL))
         ORDER BY job_id

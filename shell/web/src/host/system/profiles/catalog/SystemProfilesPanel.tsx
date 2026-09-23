@@ -141,10 +141,21 @@ export function SystemProfilesPanel(
       value === "embedding" ||
       value === "contracts" ||
       value === "memory"
-    ) {
+     ) {
       setAgenda(value);
-    }
-  }
+     }
+   }
+
+  const agendaActions = () => (
+    <>
+      <ProfileHelpTip ariaLabel="About profiles"
+       label="Profiles save your model, Memory and tool choices. Choose a default for each run type, or select another profile in a conversation. Saving a profile does not authorize a run." />
+      <ProfileIconAction icon="reset" label="Refresh profiles" tooltip="Refresh saved profiles and available providers"
+       busy={loadingLabel() !== undefined || functionProfiles.loading()}
+       disabled={loadingLabel() !== undefined || busyPresetId() !== undefined || functionProfiles.busy()}
+       onClick={() => { void refreshProviders(); void refreshPresets(); void functionProfiles.refresh(); }} />
+    </>
+   );
 
   return (
     <Tabs class="br-tabs profiles-agenda" value={agenda()} onChange={selectAgenda} aria-busy={loadingLabel() !== undefined}>
@@ -179,34 +190,30 @@ export function SystemProfilesPanel(
         <Tabs.Trigger class="br-tab" value="contracts">Capability contracts</Tabs.Trigger>
         <Tabs.Indicator class="br-tab-indicator" />
       </Tabs.List>
-      <div class="profile-agenda-toolbar">
-        <div class="profile-agenda-toolbar__primary">
-          <Show when={agenda() !== "memory"}>
-            <ProfileTextField label="Search profiles" search value={query()} onChange={setQuery}
-              placeholder={agenda() === "contracts" ? "Search capability contracts…" : "Search profiles…"} />
-          </Show>
-          <div class="profile-agenda-toolbar__category-actions" ref={setToolbarActionMount} />
-        </div>
-        <div class="profile-agenda-toolbar__actions">
-          <ProfileHelpTip ariaLabel="About profiles"
-            label="Profiles save your model, Memory and tool choices. Choose a default for each run type, or select another profile in a conversation. Saving a profile does not authorize a run." />
-          <ProfileIconAction icon="reset" label="Refresh profiles" tooltip="Refresh saved profiles and available providers"
-            busy={loadingLabel() !== undefined || functionProfiles.loading()}
-            disabled={loadingLabel() !== undefined || busyPresetId() !== undefined || functionProfiles.busy()}
-            onClick={() => { void refreshProviders(); void refreshPresets(); void functionProfiles.refresh(); }} />
-        </div>
-      </div>
+        <Show when={agenda() !== "memory"}>
+          <div class="profile-agenda-toolbar">
+            <div class="profile-agenda-toolbar__primary">
+              <ProfileTextField label="Search profiles" search value={query()} onChange={setQuery}
+               placeholder={agenda() === "contracts" ? "Search capability contracts…" : "Search profiles…"} />
+              <div class="profile-agenda-toolbar__category-actions" ref={setToolbarActionMount} />
+            </div>
+            <div class="profile-agenda-toolbar__actions">
+              {agendaActions()}
+            </div>
+          </div>
+        </Show>
 
-      <Tabs.Content class="profile-category" value="memory">
-        <SystemMemoryCollectionsPanel
-          collections={collections()}
-          operations={props.memoryRebuilds}
-          settings={props.pluginSettings}
-          settingsCatalog={props.settingsCatalog}
-          embeddingProfiles={embeddingPresets()?.presets ?? []}
-          onChanged={props.onRunProfilesChanged}
-        />
-      </Tabs.Content>
+        <Tabs.Content class="profile-category" value="memory">
+          <SystemMemoryCollectionsPanel
+           collections={collections()}
+           operations={props.memoryRebuilds}
+           settings={props.pluginSettings}
+           settingsCatalog={props.settingsCatalog}
+           embeddingProfiles={embeddingPresets()?.presets ?? []}
+           onChanged={props.onRunProfilesChanged}
+           headerActions={agendaActions}
+          />
+        </Tabs.Content>
       <Tabs.Content class="profile-category" value="run">
         <SystemRunProfilesPanel
           {...props}

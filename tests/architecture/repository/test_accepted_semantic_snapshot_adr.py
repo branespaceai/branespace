@@ -113,8 +113,8 @@ class AcceptedSemanticSnapshotAdrTests(unittest.TestCase):
         self.assertRegex(spine, re.compile(r"ADR-143\s*->\s*ADR-155"))
         self.assertRegex(spine, re.compile(r"ADR-154\s*->\s*ADR-155"))
         self.assertRegex(spine, re.compile(r"ADR-148\s*->\s*ADR-155"))
-        self.assertIn("The next eligible number is `168`", " ".join(register.split()))
-        self.assertIn("The next eligible number is `168`", " ".join(legacy_map.split()))
+        self.assertIn("The next eligible number is `169`", " ".join(register.split()))
+        self.assertIn("The next eligible number is `169`", " ".join(legacy_map.split()))
 
 
 class AcceptedRelevanceAdrTests(unittest.TestCase):
@@ -192,6 +192,10 @@ class AcceptedRelevanceAdrTests(unittest.TestCase):
 
         for clause in (
             "Core owns durable maintenance Job, target generation, source checkpoint",
+            "separately confirmed local-owner reindex command may create one exact durable maintenance Job",
+            "saving settings, inspecting status, or choosing Later does not supply consent",
+            "Confirmation is fenced to the inspected target and latest generation",
+            "without interpreting plugin-specific fields",
             "The selected canonical authority/provider owns durable work",
             "Core owns none of those records",
             "relevance.projection.host_local.v1",
@@ -271,8 +275,8 @@ class AcceptedRelevanceAdrTests(unittest.TestCase):
             RELEVANCE_ADR_FILES["161"].read_text(encoding="utf-8"),
         )
         self.assertIn("host-private pure planner", " ".join(register.split()))
-        self.assertIn("The next eligible number is `168`", " ".join(register.split()))
-        self.assertIn("The next eligible number is `168`", " ".join(legacy.split()))
+        self.assertIn("The next eligible number is `169`", " ".join(register.split()))
+        self.assertIn("The next eligible number is `169`", " ".join(legacy.split()))
 
 
 if __name__ == "__main__":

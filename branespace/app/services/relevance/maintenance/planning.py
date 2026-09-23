@@ -71,6 +71,7 @@ from ..sources.coordinates import (
     resolve_core_local_domain_record_relevance_source_coordinate,
 )
 from ..sources.materialization import TEXT_FIELD_REPRESENTATION_RECIPE_ID
+from ..sources.message_images import generated_image_position
 from ..sources.routes import (
     ActivatedRelevanceSource,
     RelevanceProviderSelection,
@@ -164,10 +165,23 @@ class RelevanceHostProjectionPlanner:
         )
         if source is None:
             raise RelevanceHostProjectionRouteDrifted("relevance source is no longer activated")
-        prepared = self.prepare_current_route(
+        authorization = self.prepare_authorization_route(
             source=source,
             records=records_by_plugin.get(source.source_plugin_id, ()),
             generation=record.authorization.target_generation.generation,
+        )
+        # Retire an obsolete job before requesting authority for its replacement.
+        # This preplan is content-free; only the unchanged scope may proceed to
+        # source reads and provider work under the existing maintenance grant.
+        if (
+            authorization.maintenance_authority_scope.digest
+            != record.authorization.payload["maintenance_authority_scope_digest"]
+        ):
+            raise RelevanceHostProjectionRouteDrifted(
+                "relevance projection maintenance scope changed"
+            )
+        prepared = self.complete_authorization_route(
+            authorization=authorization,
             require_maintenance_authorization=require_maintenance_authorization,
         )
         if not record_matches_prepared(record, prepared):
@@ -179,6 +193,8 @@ class RelevanceHostProjectionPlanner:
     def prepare_recovery_for_record(
         self,
         record: RelevanceHostProjectionCoordinationRecord,
+        *,
+        retirement: bool = False,
     ) -> PreparedRelevanceHostProjectionRecovery:
         """Reconstruct only content-free provider custody for one in-flight operation."""
 
@@ -205,7 +221,7 @@ class RelevanceHostProjectionPlanner:
             activated_provider=self._activated_provider_for_route(sealed),
             worker=self._worker_for_route(sealed),
         )
-        if not record_matches_recovery(record, prepared):
+        if not record_matches_recovery(record, prepared, retirement=retirement):
             raise RelevanceHostProjectionRouteDrifted(
                 "relevance projection recovery custody is no longer current"
             )
@@ -468,10 +484,15 @@ class RelevanceHostProjectionPlanner:
         *,
         record: RelevanceHostProjectionCoordinationRecord,
         prepared: PreparedRelevanceHostProjectionRecovery,
+        retirement: bool = False,
     ) -> PreparedRelevanceHostProjectionRecovery:
         """Recheck exact content-free recovery custody from current host state."""
 
-        current = self.prepare_recovery_for_record(record)
+        current = (
+            self.prepare_recovery_for_record(record, retirement=True)
+            if retirement
+            else self.prepare_recovery_for_record(record)
+        )
         if not same_prepared_recovery_execution(prepared, current):
             raise RelevanceHostProjectionRouteDrifted(
                 "relevance projection recovery execution facts drifted"
@@ -484,6 +505,8 @@ class RelevanceHostProjectionPlanner:
     ) -> None:
         for facet in prepared.source.semantic_facets:
             if is_message_source(prepared.source):
+                if generated_image_position(facet) is not None:
+                    continue
                 if (
                     facet.material_kind is not SemanticMaterialKind.TEXT
                     or facet.representation_recipe_id != "message.text.v1"
@@ -700,6 +723,8 @@ def record_matches_prepared(
 def record_matches_recovery(
     record: RelevanceHostProjectionCoordinationRecord,
     prepared: PreparedRelevanceHostProjectionRecovery,
+    *,
+    retirement: bool = False,
 ) -> bool:
     """Match only durable/content-free facts needed to recover one exact operation."""
 
@@ -709,8 +734,11 @@ def record_matches_recovery(
     provider = prepared.activated_provider
     worker = prepared.worker
     return (
-        record.operation_route_digest == route.operation_route_digest
-        and record.maintenance_route_digest == coordinate.maintenance_route_digest(route)
+        (retirement or record.operation_route_digest == route.operation_route_digest)
+        and (
+            retirement
+            or record.maintenance_route_digest == coordinate.maintenance_route_digest(route)
+        )
         and authorization["source_authority_id"] == coordinate.source_authority_id
         and authorization["source_corpus_id"] == coordinate.source_corpus_id
         and authorization["privacy_scope_digest"] == coordinate.privacy_scope_digest
@@ -719,8 +747,11 @@ def record_matches_recovery(
         and authorization["source_plugin_id"] == prepared.source.source_plugin_id
         and authorization["provider_id"] == route.provider.provider_id
         and authorization["provider_plugin_id"] == route.provider.provider_plugin_id
-        and authorization["provider_runtime_artifact_digest"]
-        == route.provider.provider_runtime_artifact_digest
+        and (
+            retirement
+            or authorization["provider_runtime_artifact_digest"]
+            == route.provider.provider_runtime_artifact_digest
+        )
         and provider.plugin_id == route.provider.provider_plugin_id
         and provider.version == route.provider.provider_plugin_version
         and provider.manifest_digest == route.provider.provider_manifest_digest

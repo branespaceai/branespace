@@ -22,7 +22,8 @@ class AcceptedOperationalFailureAdrTests(unittest.TestCase):
         register = (ADR_DIRECTORY / "README.md").read_text()
         self.assertIn("ADR-167", markdown_section(register, "Current Decision Spine"))
         self.assertNotIn("ADR-167", markdown_section(register, "Proposed Decisions"))
-        self.assertIn("The next eligible number is `168`", register)
+        next_number = max(int(number) for number in records) + 1
+        self.assertIn(f"The next eligible number is `{next_number}`", register)
 
     def test_recovery_preserves_owner_authority_and_uncertain_effects(self):
         records = {number: contents for number, _, contents in adr_records()}

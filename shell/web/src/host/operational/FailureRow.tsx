@@ -2,6 +2,7 @@ import { Button } from "@brane-uikit";
 import { For, Show, createSignal, createUniqueId } from "solid-js";
 import type { OperationalAction, OperationalFailure, OperationalFailureOperations } from "../../bridge/operational/types";
 import { FailureHistory, formatObservationTime } from "./FailureHistory";
+import { SystemAgendaDialog } from "../ui/SystemAgendaDialog";
 
 export function FailureRow(props: {
   failure: OperationalFailure;
@@ -14,6 +15,7 @@ export function FailureRow(props: {
   onCheckRecovery(): void;
 }) {
   const [historyOpen, setHistoryOpen] = createSignal(false);
+  const [confirmRebuild, setConfirmRebuild] = createSignal<OperationalAction>();
   const historyId = `operational-history-${createUniqueId()}`;
   return (
     <article class="operational-failure" data-operational-failure={props.failure.id}>
@@ -49,7 +51,7 @@ export function FailureRow(props: {
               class="system-action"
               disabled={!action.available || props.unavailable ||
                 (action.kind === "command" && (props.busy || props.failure.status === "recovering"))}
-              onClick={() => props.onAction(action)}
+              onClick={() => action.id === "rebuild_index" ? setConfirmRebuild(action) : props.onAction(action)}
             >{action.label}</Button>
             <Show when={!action.available && action.unavailableReason}>
               {(reason) => <small>{reason()}</small>}
@@ -67,6 +69,22 @@ export function FailureRow(props: {
       </div>
       <Show when={historyOpen() && props.operations}>{(operations) => (
         <div id={historyId}><FailureHistory id={props.failure.id} operations={operations()} /></div>
+      )}</Show>
+      <Show when={confirmRebuild()}>{action => (
+        <SystemAgendaDialog title="Rebuild unfinished index?" size="small"
+          description="Discard the unfinished index and allow indexing to start again."
+          closeLabel="Cancel index rebuild" onClose={() => setConfirmRebuild(undefined)}>
+          <p>Rebuilding may repeat an embedding request and incur provider usage. Saved conversations,
+            records, and the last usable index are preserved. The failed attempt stays in history.</p>
+          <p>New indexing uses your current permissions.</p>
+          <div class="operational-actions">
+            <Button variant="secondary" onClick={() => setConfirmRebuild(undefined)}>Cancel</Button>
+            <Button variant="primary" disabled={props.unavailable || props.busy ||
+              !props.failure.actions.some(item => item.id === action().id && item.available)}
+              onClick={() => { const selected = action(); setConfirmRebuild(undefined); props.onAction(selected); }}
+            >Discard unfinished index and rebuild</Button>
+          </div>
+        </SystemAgendaDialog>
       )}</Show>
     </article>
   );

@@ -441,6 +441,8 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 "model_turns.py",
             },
             "relevance/maintenance": {
+                "abandonment.py",
+                "operator.py",
                 "authorization.py",
                 "authorization_ceremony.py",
                 "contracts.py",
@@ -464,6 +466,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 "preparation.py",
             },
             "relevance/runtime": {
+                "embedding_authority.py",
                 "authority_local_readiness.py",
                 "context.py",
                 "database.py",
@@ -471,6 +474,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 "publication.py",
             },
             "relevance/sources": {
+                "message_images.py",
                 "_route_primitives.py",
                 "canonical.py",
                 "catalog.py",

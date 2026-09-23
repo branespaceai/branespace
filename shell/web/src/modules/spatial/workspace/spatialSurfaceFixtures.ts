@@ -477,6 +477,9 @@ async function mountNeighborhoodSurface(
   container: HTMLDivElement;
   navigateToTarget: ReturnType<typeof vi.fn>;
   refreshSemanticNeighborhood: ReturnType<typeof vi.fn>;
+  onOpenOperationalStatus: ReturnType<typeof vi.fn>;
+  onOpenIndexing: ReturnType<typeof vi.fn>;
+  onOpenRelevancePermissions: ReturnType<typeof vi.fn>;
   surface: AgenticSpatialSurfaceV3;
   readerRoot: HTMLElement;
   composerRoot: HTMLFormElement;
@@ -488,7 +491,10 @@ async function mountNeighborhoodSurface(
 }> {
   let contribution: ExtensionContribution<AgenticSpatialSurfaceV3> | undefined;
   let problem: "unavailable" | "permission_needed" | "indexing_needs_attention" | undefined;
-  const module = createSpatialModule();
+  const onOpenOperationalStatus = vi.fn();
+  const onOpenIndexing = vi.fn();
+  const onOpenRelevancePermissions = vi.fn();
+  const module = createSpatialModule({ onOpenOperationalStatus, onOpenIndexing, onOpenRelevancePermissions });
   const runtime = await module.activate({
     moduleId: "ai.branespace.shell.spatial",
     abortSignal: new AbortController().signal,
@@ -590,6 +596,9 @@ async function mountNeighborhoodSurface(
     container,
     navigateToTarget,
     refreshSemanticNeighborhood,
+    onOpenOperationalStatus,
+    onOpenIndexing,
+    onOpenRelevancePermissions,
     surface,
     readerRoot,
     composerRoot,

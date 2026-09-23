@@ -28,6 +28,7 @@ _INSPECT = "operational.recovery.inspect.v1"
 _INDEX = "operational.recovery.indexing.v1"
 _ACTIONS = {
     "retry_indexing": (_INDEX, "retry"),
+    "rebuild_index": (_INDEX, "abandon"),
     "check_indexing_outcome": (_INSPECT, "reconcile"),
     "check_request_outcome": (_INSPECT, "reconcile"),
 }
@@ -75,14 +76,14 @@ class OperationalRecovery:
         runtime = self.require_current_plugin(connection, action.plugin_id)
         descriptor = self.registry.descriptor_for(action.capability_id)
         grants = ()
-        if action.action_id in ("retry_indexing", "check_indexing_outcome"):
+        if action.action_id in ("retry_indexing", "check_indexing_outcome", "rebuild_index"):
             from .relevance import preflight_indexing_action
 
             if self.maintenance is None:
                 raise OperationalStatusUnavailable("indexing recovery is unavailable")
-            # This preflight proves the existing exact maintenance/model grants.
-            # The owner rechecks them again before every actual effect. This
-            # transient broker grant admits only delegation to that same owner.
+            # The owner proves exact target custody. Rebuild authority permits only
+            # retiring the unfinished index; successor work needs normal grants.
+            # The owner rechecks currentness before every effect.
             preflight_indexing_action(self.maintenance, action)
             if action.capability_id == _INDEX:
                 grants = (PermissionGrant(_CALLER, _INDEX, descriptor.risk_class),)
@@ -119,7 +120,7 @@ class OperationalRecovery:
         )
         if not decision.allowed:
             raise OperationalStatusUnavailable("recovery inspection is unavailable")
-        if action.action_id in ("retry_indexing", "check_indexing_outcome"):
+        if action.action_id in ("retry_indexing", "check_indexing_outcome", "rebuild_index"):
             from .relevance import inspect_indexing_recovery
 
             if self.maintenance is None:
@@ -131,7 +132,7 @@ class OperationalRecovery:
         return inspect_tool_outcome(connection=connection, failure=failure, action=action)
 
     def _execute(self, connection, failure, action):
-        if action.action_id in ("retry_indexing", "check_indexing_outcome"):
+        if action.action_id in ("retry_indexing", "check_indexing_outcome", "rebuild_index"):
             from .relevance import execute_indexing_action
 
             return execute_indexing_action(self.maintenance, failure, action)
@@ -231,6 +232,7 @@ class OperationalRecovery:
             if resolves and request.action.action_id in (
                 "retry_indexing",
                 "check_indexing_outcome",
+                "rebuild_index",
             ):
                 from .relevance import indexing_resolution_is_current
 

@@ -5,7 +5,7 @@ from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field, fields
 from inspect import getattr_static
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from branespace.app.runtime.plugins.declared_contract_catalog import declared_contract_catalog
 from branespace.app.runtime.plugins.sources import discover_source_plugins
@@ -65,6 +65,13 @@ from branespace.kernel.services.extensions.plugins.capability_contract_catalog i
     DeclaredCapabilityContractReference,
 )
 from branespace.kernel.services.extensions.plugins.source_catalog import SourcePluginRecord
+
+if TYPE_CHECKING:
+    from branespace.kernel.domain.models.model_embedding_multimodal import (
+        ModelMultimodalEmbeddingVectorSpace,
+    )
+
+    from .multimodal_binding import MultimodalEmbeddingTargetBinding
 
 MODEL_EMBED_BINDING_UNAVAILABLE_REASON = "model embedding binding unavailable."
 
@@ -219,8 +226,8 @@ class ModelEmbeddingBindingResolution:
 
     provider_descriptor: ActiveCapabilityProviderDescriptor
     authority: ModelEmbeddingProviderAuthorityDescriptor
-    binding: ModelEmbeddingOperationBindingContext
-    vector_space: ModelEmbeddingVectorSpace
+    binding: ModelEmbeddingOperationBindingContext | MultimodalEmbeddingTargetBinding
+    vector_space: ModelEmbeddingVectorSpace | ModelMultimodalEmbeddingVectorSpace
 
 
 @dataclass(frozen=True, repr=False)
@@ -332,6 +339,8 @@ def _resolve_model_embedding_static_evidence(
     caller_plugin_id: str,
     provider_id: str,
     profile_scoped: bool,
+    contract_id: str = MODEL_EMBED_CONTRACT_ID,
+    contract_digest: str = MODEL_EMBED_CONTRACT_DIGEST,
     _source_records: tuple[SourcePluginRecord, ...] | None = None,
     _prepared_definition: _PreparedModelEmbeddingDefinition | None = None,
 ) -> _ModelEmbeddingStaticEvidence:
@@ -491,8 +500,8 @@ def _resolve_model_embedding_static_evidence(
             provider_plugin_id,
             MODEL_EMBED_CAPABILITY_NAME,
             MODEL_EMBED_CONTRACT_STEWARD_PLUGIN_ID,
-            MODEL_EMBED_CONTRACT_ID,
-            MODEL_EMBED_CONTRACT_DIGEST,
+            contract_id,
+            contract_digest,
         ),
         expected_type=ProviderContractSidecarResult,
         profile_scoped=profile_scoped,
@@ -550,9 +559,9 @@ def _resolve_model_embedding_static_evidence(
             candidate
             for candidate in catalog.packages()
             if candidate.declared_steward_plugin_id == MODEL_EMBED_CONTRACT_STEWARD_PLUGIN_ID
-            and candidate.contract_id == MODEL_EMBED_CONTRACT_ID
+            and candidate.contract_id == contract_id
             and candidate.capability_name == MODEL_EMBED_CAPABILITY_NAME
-            and candidate.contract_digest == MODEL_EMBED_CONTRACT_DIGEST
+            and candidate.contract_digest == contract_digest
         )
         if not _contract_package_integrity_matches(package):
             raise ModelEmbeddingBindingError(MODEL_EMBED_BINDING_UNAVAILABLE_REASON)
@@ -560,11 +569,15 @@ def _resolve_model_embedding_static_evidence(
             catalog=catalog,
             declaring_plugin_id=caller_plugin_id,
             direction=CapabilityContractReferenceDirection.REQUIRES,
+            contract_id=contract_id,
+            contract_digest=contract_digest,
         )
         provider_reference = _exact_contract_reference(
             catalog=catalog,
             declaring_plugin_id=provider_plugin_id,
             direction=CapabilityContractReferenceDirection.PROVIDES,
+            contract_id=contract_id,
+            contract_digest=contract_digest,
         )
     else:
         package, caller_reference, provider_reference, source_identities = definition
@@ -860,6 +873,8 @@ def _exact_contract_reference(
     catalog: DeclaredCapabilityContractCatalog,
     declaring_plugin_id: str,
     direction: CapabilityContractReferenceDirection,
+    contract_id: str = MODEL_EMBED_CONTRACT_ID,
+    contract_digest: str = MODEL_EMBED_CONTRACT_DIGEST,
 ) -> DeclaredCapabilityContractReference:
     reference = _exact_one(
         candidate
@@ -868,12 +883,12 @@ def _exact_contract_reference(
         and candidate.direction is direction
         and candidate.capability_name == MODEL_EMBED_CAPABILITY_NAME
         and candidate.declared_steward_plugin_id == MODEL_EMBED_CONTRACT_STEWARD_PLUGIN_ID
-        and candidate.contract_id == MODEL_EMBED_CONTRACT_ID
+        and candidate.contract_id == contract_id
     )
     if (
         type(reference) is not DeclaredCapabilityContractReference
-        or reference.declared_contract_digest != MODEL_EMBED_CONTRACT_DIGEST
-        or reference.available_contract_digest != MODEL_EMBED_CONTRACT_DIGEST
+        or reference.declared_contract_digest != contract_digest
+        or reference.available_contract_digest != contract_digest
         or not reference.reference_resolved
         or reference.failure_codes != ()
     ):

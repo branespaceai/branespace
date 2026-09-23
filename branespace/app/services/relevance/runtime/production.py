@@ -37,11 +37,13 @@ from branespace.app.services.models.embedding.binding_evidence import (
     ModelEmbeddingBindingResolution,
     ModelEmbeddingOperationBindingContext,
 )
-from branespace.app.services.models.embedding.bindings import (
-    resolve_model_embedding_binding,
-)
 from branespace.app.services.models.embedding.bound_invocations import (
     _PresealedModelEmbeddingChild,
+)
+from branespace.app.services.models.embedding.bound_types import _scope_from_binding
+from branespace.app.services.models.embedding.multimodal_binding import (
+    MultimodalEmbeddingTargetBinding,
+    resolve_projection_embedding_binding,
 )
 from branespace.bootstrap.home.paths import resolve_home
 from branespace.data_layer.sqlite.database.manager import (
@@ -65,6 +67,7 @@ from branespace.kernel.domain.models.model_embedding import (
 )
 from branespace.kernel.domain.models.model_embedding_authority import (
     ModelEmbeddingAuthorityScope,
+    ModelMultimodalProjectionAuthorityScope,
 )
 from branespace.kernel.domain.relevance.host_projection_jobs import (
     RelevanceHostProjectionRankingDescriptor,
@@ -91,6 +94,8 @@ from ..maintenance.contracts import (
     RelevanceHostProjectionEmbeddingPreplan,
     RelevanceHostProjectionMaintenanceUnavailable,
     RelevanceHostProjectionProviderPlan,
+    RelevanceSettingsReview,
+    RelevanceSettingsReviewNeeded,
     _canonical_digest,
 )
 from ..maintenance.materialization import records_for_relevance_facet
@@ -158,8 +163,12 @@ class _SelectedEmbedding:
     planning_key_digest: str
     selection_digest: str
     target: RelevanceHostProjectionEmbeddingTarget
-    binding: ModelEmbeddingOperationBindingContext = field(repr=False)
-    authority_scope: ModelEmbeddingAuthorityScope = field(repr=False)
+    binding: ModelEmbeddingOperationBindingContext | MultimodalEmbeddingTargetBinding = field(
+        repr=False
+    )
+    authority_scope: ModelEmbeddingAuthorityScope | ModelMultimodalProjectionAuthorityScope = field(
+        repr=False
+    )
 
 
 class _ProductionRelevanceResolver:
@@ -417,7 +426,9 @@ class _ProductionRelevanceResolver:
     ) -> int:
         if is_message_source(source):
             with self._database_sessions.readonly() as connection:
-                return canonical_source_changes(connection, source).count()
+                return canonical_source_changes(connection, source).count() * len(
+                    source.semantic_facets
+                )
         if (
             type(source) is not ActivatedRelevanceSource
             or type(activated_records) is not tuple
@@ -475,7 +486,7 @@ class _ProductionRelevanceResolver:
         )
         selection = self._invoke_planner(facts.planner, request)
         target = selection.selected_embedding_target
-        resolution = resolve_model_embedding_binding(
+        resolution = resolve_projection_embedding_binding(
             home=self._app_home,
             plugin_source_roots=self._plugin_source_roots,
             runtime_snapshot=facts.runtime_snapshot,
@@ -488,15 +499,7 @@ class _ProductionRelevanceResolver:
             target=target,
             activated_provider=facts.activated_provider,
         )
-        authority_scope = ModelEmbeddingAuthorityScope.from_parts(
-            provider_id=binding.provider_id,
-            provider_plugin_id=binding.provider_plugin_id,
-            provider_class=binding.provider_class,
-            model_id=binding.model_id,
-            vector_space_digest=binding.vector_space_digest,
-            data_egress_class=binding.data_egress_class,
-            connection_type_id=binding.connection_type_id,
-        )
+        authority_scope = _scope_from_binding(binding)
         require_embedding_grant(
             app_home=self._app_home,
             binding_digest=binding.digest,
@@ -556,7 +559,7 @@ class _ProductionRelevanceResolver:
             or target not in facts.eligible_targets
         ):
             raise ValueError
-        resolution = resolve_model_embedding_binding(
+        resolution = resolve_projection_embedding_binding(
             home=self._app_home,
             plugin_source_roots=self._plugin_source_roots,
             runtime_snapshot=facts.runtime_snapshot,
@@ -569,15 +572,7 @@ class _ProductionRelevanceResolver:
             target=target,
             activated_provider=facts.activated_provider,
         )
-        authority_scope = ModelEmbeddingAuthorityScope.from_parts(
-            provider_id=binding.provider_id,
-            provider_plugin_id=binding.provider_plugin_id,
-            provider_class=binding.provider_class,
-            model_id=binding.model_id,
-            vector_space_digest=binding.vector_space_digest,
-            data_egress_class=binding.data_egress_class,
-            connection_type_id=binding.connection_type_id,
-        )
+        authority_scope = _scope_from_binding(binding)
         child = embedding_preplan.document_embedding_child
         if (
             binding != child.binding
@@ -700,10 +695,17 @@ class _ProductionRelevanceResolver:
             or artifact.plugin_version != activated_provider.version
             or artifact.manifest_digest != activated_provider.manifest_digest
             or snapshot.plugin_id != artifact.plugin_id
-            or snapshot.plugin_version != artifact.plugin_version
-            or snapshot.manifest_digest != artifact.manifest_digest
         ):
             raise ValueError
+        if (
+            snapshot.plugin_version != artifact.plugin_version
+            or snapshot.manifest_digest != artifact.manifest_digest
+        ):
+            raise RelevanceSettingsReviewNeeded(RelevanceSettingsReview(
+                plugin_id=artifact.plugin_id,
+                saved_version=snapshot.plugin_version,
+                current_version=artifact.plugin_version,
+            ))
         document = validate_plugin_settings_document(snapshot.settings, artifact.schema)
         targets = self._eligible_embedding_targets(
             document,
@@ -863,7 +865,8 @@ class _ProductionRelevanceResolver:
         binding = resolution.binding
         vector = binding.vector_space.payload
         if (
-            type(binding) is not ModelEmbeddingOperationBindingContext
+            type(binding)
+            not in (ModelEmbeddingOperationBindingContext, MultimodalEmbeddingTargetBinding)
             or binding.caller_plugin_id != activated_provider.plugin_id
             or binding.caller_activated_manifest_digest != activated_provider.manifest_digest
             or binding.provider_id != target.provider_id

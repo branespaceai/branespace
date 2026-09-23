@@ -86,7 +86,8 @@ function parseEmbeddingModelOptions(
     const vectorSpace = requireRecord(item.vector_space, "Embedding vector space");
     if (
       digest === null ||
-      vectorSpace.schema_id !== "model.embed.vector_space.v1" ||
+      (vectorSpace.schema_id !== "model.embed.vector_space.v1" &&
+        vectorSpace.schema_id !== "model.embed.multimodal.vector_space.v1") ||
       vectorSpace.provider_id !== requestedProviderId ||
       vectorSpace.provider_plugin_id !== providerPluginId ||
       vectorSpace.model_id !== modelId ||

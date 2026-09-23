@@ -30,10 +30,11 @@ export function renderNotice(
 
 export function queryError(error: unknown): string {
   if (error instanceof ApiClientError && error.status === 401) {
-    return "Command authority was invalidated. Relaunch the Shell from Core.";
+    return "This browser needs to reconnect to Branespace. Reconnect, then try again.";
   }
-  if (error instanceof ApiClientError && error.kind === "aborted") {
-    return "The bounded Core query was cancelled or timed out.";
+  if ((error instanceof ApiClientError && error.kind === "aborted") ||
+      (error instanceof DOMException && (error.name === "AbortError" || error.name === "TimeoutError"))) {
+    return "The request took too long or was interrupted. Try again.";
   }
   if (
     error instanceof ApiClientError &&
@@ -42,12 +43,12 @@ export function queryError(error: unknown): string {
       error.status === 503 ||
       error.status === 504)
   ) {
-    return "Branespace is unavailable or restarting. Start or restart Branespace, then open the fresh trusted Shell URL it prints.";
+    return "Branespace is unavailable or restarting. Once it is running, try again.";
   }
   if (error instanceof SequentialPresetCompatibilityError) {
-    return "Core uses a newer run-profile format than this Shell supports. Restart Branespace to load its matching Shell, then open a fresh Shell URL. If this persists, update Branespace.";
+    return "This browser does not support the current run-profile format. Refresh the page; if this continues, update Branespace.";
   }
-  return "The Core projection is unavailable or invalid.";
+  return "This information could not be loaded. Try again.";
 }
 
 export function commandError(error: unknown): string {

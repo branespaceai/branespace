@@ -459,6 +459,11 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 ): 1,
                 (
                     "features/relevance/relevance_federation/routes.py",
+                    "/indexes/reindex",
+                    "post",
+                ): 1,
+                (
+                    "features/relevance/relevance_federation/routes.py",
                     "/maintenance-authorizations/grant",
                     "post",
                 ): 1,
@@ -608,7 +613,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             sum(
                 len(registered_http_route_path_methods(path)) for path in http_route_source_paths()
             ),
-            239,
+            241,
         )
         self.assertEqual(
             tuple(

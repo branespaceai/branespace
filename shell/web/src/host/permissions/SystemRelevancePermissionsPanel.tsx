@@ -41,6 +41,7 @@ interface SystemRelevancePermissionsPanelProps {
   readonly onAuthorizationChanged?: () => void;
   readonly onOpenDataAuthority?: () => void;
   readonly onOpenPlugins?: () => void;
+  readonly onOpenModuleSettings?: (pluginId: string) => void;
 }
 
 export function SystemRelevancePermissionsPanel(
@@ -570,20 +571,23 @@ export function SystemRelevancePermissionsPanel(
       footer={<Show when={(dialogOwnsFeedback() && (error() || status())) || selectedPending()
         || (selection().kind === "maintenance" && (selection().route as RelevanceMaintenanceAuthorizationRoute).embeddingPermission)
         || selection().route.state === "permission_needed" || selection().route.state === "authorized"
-        || (selection().route.state === "unavailable" && (props.onOpenDataAuthority || props.onOpenPlugins))}>
+        || (selection().route.state === "unavailable" && (props.onOpenDataAuthority || props.onOpenPlugins || props.onOpenModuleSettings))}>
         <div class="relevance-permission-footer">
         <Show when={dialogOwnsFeedback() && error()}>{message => <UiAlert severity="error" title="Permission change needs attention">{message()}</UiAlert>}</Show>
         <Show when={dialogOwnsFeedback() && status()}>{message => <UiAlert severity="success" role="status">{message()}</UiAlert>}</Show>
         <Show when={selectedPending()}>{pending => <UiAlert severity="warning" title={pending().action !== "revoke" ? "Confirm this exact permission" : "Confirm revocation"}>
           {pending().action === "grant_embedding"
-            ? "Allow the displayed relevance module to use this exact embedding model. This permission persists until revoked; it does not authorize source indexing or conversation searches."
+            ? `Allow the displayed relevance module to send ${(selection().route as RelevanceMaintenanceAuthorizationRoute).embeddingPermission?.includesImages ? "text and generated image content" : "text"} to this exact embedding model and provider. This permission persists until revoked; it does not authorize source indexing or conversation searches.`
             : pending().kind === "query"
             ? `Only this source and the scope shown above will be ${pending().action === "grant" ? "authorized" : "revoked"}.`
             : pending().action === "grant" ? "Only this source, provider, embedding target, recipient, and exact scope will be authorized."
             : "Further acquisition, embedding, publication, and query release for this exact scope will be fenced."}
         </UiAlert>}</Show>
         <div class="relevance-permission-actions">
-          <Show when={selection().route.state === "unavailable" && !(selection().kind === "maintenance" && (selection().route as RelevanceMaintenanceAuthorizationRoute).embeddingPermission)}>
+          <Show when={props.onOpenModuleSettings && selection().kind === "maintenance" && (selection().route as RelevanceMaintenanceAuthorizationRoute).settingsReview}>{review =>
+            <Button variant="primary" disabled={busy()} onClick={() => { const pluginId = review().pluginId; closeDetails(); props.onOpenModuleSettings?.(pluginId); }}>Open module settings</Button>
+          }</Show>
+          <Show when={selection().route.state === "unavailable" && !(selection().kind === "maintenance" && ((selection().route as RelevanceMaintenanceAuthorizationRoute).embeddingPermission || (props.onOpenModuleSettings && (selection().route as RelevanceMaintenanceAuthorizationRoute).settingsReview)))}>
             <Show when={props.onOpenDataAuthority}><Button variant="secondary" disabled={busy()} onClick={() => { closeDetails(); props.onOpenDataAuthority?.(); }}>Data locations</Button></Show>
             <Show when={props.onOpenPlugins}><Button variant="secondary" disabled={busy()} onClick={() => { closeDetails(); props.onOpenPlugins?.(); }}>Plugins Manager</Button></Show>
           </Show>
@@ -615,7 +619,10 @@ export function SystemRelevancePermissionsPanel(
           </>}</Show>
         </div>
       </div></Show>}>
-      <RelevancePermissionDetails selection={selection()} moduleName={moduleLabel(selection().route.sourcePluginId)} focus={props.focus} reviewing={selectedPending() !== undefined} />
+      <RelevancePermissionDetails selection={selection()} moduleName={moduleLabel(selection().route.sourcePluginId)}
+        settingsModuleName={selection().kind === "maintenance" && (selection().route as RelevanceMaintenanceAuthorizationRoute).settingsReview
+          ? moduleLabel((selection().route as RelevanceMaintenanceAuthorizationRoute).settingsReview!.pluginId) : undefined}
+        focus={props.focus} reviewing={selectedPending() !== undefined} />
     </DialogWindow>}</Show>
   </section>;
 }

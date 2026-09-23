@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
 from contextlib import closing
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
@@ -376,7 +376,12 @@ def prepare_plugin_settings_replacement(
             current_snapshot.plugin_version != schema_artifact.plugin_version
             or current_snapshot.manifest_digest != schema_artifact.manifest_digest
         ):
-            raise PluginSettingsUnavailableError(PLUGIN_SETTINGS_COMMAND_UNAVAILABLE_REASON)
+            # A reviewed save may rebind an unchanged contract to a new release.
+            # Prove the entire old contract, rather than treating equal mode names
+            # as equal authority. Normal CAS and mode-switch admission still apply.
+            prior_contract = replace(manifest, version=current_snapshot.plugin_version)
+            if manifest_contract_digest(prior_contract) != current_snapshot.manifest_digest:
+                raise PluginSettingsUnavailableError(PLUGIN_SETTINGS_COMMAND_UNAVAILABLE_REASON)
         authority_digest = domain_record_authority_declaration_digest(
             manifest.id,
             declaration,

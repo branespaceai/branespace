@@ -267,59 +267,87 @@
   height: 16px;
 }
 
-.agentic-artifact-dialog__frame {
-  display: grid;
-  max-height: none;
-  grid-template-rows: minmax(0, 1fr) auto;
-  overflow: hidden;
-  border-radius: inherit;
-}
-.agentic-artifact-dialog__actions {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 1rem 0 0;
-  justify-content: space-between;
-  border-top: 1px solid var(--br-border);
-  padding: 1rem 0 0;
-  background: transparent;
+.agentic-artifact-dialog {
+  --artifact-preview-height: calc(100dvh - 7rem);
 }
 
+.agentic-artifact-dialog .br-dialog-window__header {
+  align-items: center;
+  flex-wrap: wrap;
+  gap: .25rem .75rem;
+  padding: .5rem .75rem;
+}
+
+.agentic-artifact-dialog .br-dialog-window__heading {
+  flex: 1 1 12rem;
+}
+
+.agentic-artifact-dialog .br-dialog-window__title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: .9rem;
+}
+
+/* The info control presents these facts visually; preserve the dialog's
+   accessible description without adding a second header row. */
+.agentic-artifact-dialog .br-dialog-window__description {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}
+
+.agentic-artifact-dialog .br-dialog-window__header-actions {
+  max-width: 100%;
+  margin-inline-start: auto;
+  gap: .25rem;
+}
+
+.agentic-artifact-dialog .br-dialog-window__body {
+  padding: .5rem;
+}
+
+.agentic-artifact-dialog .br-icon-button {
+  --br-icon-button-size: 2rem;
+  flex: none;
+}
+
+.agentic-artifact-dialog__header-actions,
 .agentic-artifact-dialog__file-navigation,
-.agentic-artifact-dialog__primary-actions {
+.agentic-artifact-dialog__pdf-controls {
   display: flex;
   min-width: 0;
   align-items: center;
-  gap: 8px;
+  gap: .25rem;
 }
 
-.agentic-artifact-dialog__file-navigation-action {
-  min-width: 82px;
+.agentic-artifact-dialog__header-actions {
+  flex-wrap: wrap;
+  justify-content: flex-end;
 }
 
-.agentic-artifact-dialog__file-position {
-  min-width: 76px;
+.agentic-artifact-dialog__file-navigation,
+.agentic-artifact-dialog__pdf-controls {
+  padding-inline-end: .5rem;
+  margin-inline-end: .25rem;
+  border-inline-end: 1px solid var(--br-border);
+}
+
+.agentic-artifact-dialog__file-position,
+.agentic-artifact-dialog__pdf-page {
   color: var(--br-text-muted);
-  font-size: 0.72rem;
+  font-size: .72rem;
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
   text-align: center;
 }
 
-.agentic-artifact-dialog__copy {
-  position: absolute;
-  z-index: 1;
-  top: 10px;
-  right: 10px;
-  width: 36px;
-  min-width: 36px;
-  padding: 0;
-}
-
-.agentic-artifact-dialog__copy svg {
-  width: 17px;
-  height: 17px;
-  pointer-events: none;
-}
 .agentic-artifact-dialog__status {
   margin: 0;
 }
@@ -327,7 +355,7 @@
 .agentic-artifact-dialog__body {
   display: grid;
   min-height: 160px;
-  grid-template-rows: auto minmax(0, 1fr) auto;
+  grid-template-rows: minmax(0, 1fr);
   overflow: hidden;
   align-items: center;
   gap: 10px;
@@ -337,9 +365,8 @@
 
 .agentic-artifact-dialog__image {
   display: block;
-  grid-row: 2;
   max-width: 100%;
-  max-height: calc(100vh - 190px);
+  max-height: var(--artifact-preview-height);
   justify-self: center;
   object-fit: contain;
 }
@@ -347,15 +374,14 @@
 .agentic-artifact-dialog__pdf,
 .agentic-artifact-dialog__text-frame {
   width: 100%;
-  height: min(68vh, 720px);
-  min-height: 320px;
-  grid-row: 2;
+  height: min(76dvh, 800px, var(--artifact-preview-height));
+  min-height: 0;
   align-self: stretch;
 }
 
 .agentic-artifact-dialog__pdf {
   display: grid;
-  grid-template-rows: minmax(0, 1fr) auto;
+  grid-template-rows: minmax(0, 1fr);
   overflow: hidden;
   border: 1px solid var(--br-border);
   border-radius: var(--br-radius-control);
@@ -382,29 +408,6 @@
   box-shadow: var(--br-shadow-panel);
 }
 
-.agentic-artifact-dialog__pdf-controls {
-  display: flex;
-  min-height: 42px;
-  align-items: center;
-  justify-content: center;
-  gap: 10px;
-  padding: 7px 10px;
-  border-top: 1px solid var(--br-border);
-  background: var(--br-surface);
-}
-
-.agentic-artifact-dialog__pdf-navigation {
-  min-width: 84px;
-}
-
-.agentic-artifact-dialog__pdf-page {
-  min-width: 88px;
-  color: var(--br-text-muted);
-  font-size: 0.74rem;
-  font-variant-numeric: tabular-nums;
-  text-align: center;
-}
-
 .agentic-artifact-dialog__text-frame {
   position: relative;
   box-sizing: border-box;
@@ -420,7 +423,7 @@
   width: 100%;
   height: 100%;
   margin: 0;
-  padding: 14px 56px 14px 16px;
+  padding: 1rem;
   overflow: auto;
   color: inherit;
   background: transparent;
@@ -460,7 +463,6 @@
   display: grid;
   width: 100%;
   min-height: 180px;
-  grid-row: 2;
   place-items: center;
   border: 1px dashed var(--br-border);
   border-radius: var(--br-radius-control);
@@ -495,7 +497,8 @@
 .agentic-artifact-dialog__text-frame[hidden],
 .agentic-artifact-dialog__fallback[hidden],
 .agentic-artifact-dialog__status[hidden],
-.agentic-artifact-dialog__file-navigation[hidden] {
+.agentic-artifact-dialog__file-navigation[hidden],
+.agentic-artifact-dialog__pdf-controls[hidden] {
   display: none;
 }
 
@@ -509,34 +512,16 @@
 
 @media (max-width: 640px) {
 
-  .agentic-artifact-dialog__frame {
-    max-height: calc(100dvh - 16px);
+  .agentic-artifact-dialog {
+    --artifact-preview-height: calc(100dvh - 9rem);
+  }
+
+  .agentic-artifact-dialog .br-dialog-window__heading {
+    flex-basis: 100%;
   }
 
   .agentic-artifact-dialog__body {
     min-height: 140px;
-  }
-
-  .agentic-artifact-dialog__pdf,
-  .agentic-artifact-dialog__text-frame {
-    height: 64dvh;
-    min-height: 240px;
-  }
-  .agentic-artifact-dialog__actions {
-    flex-wrap: wrap;
-  }
-
-  .agentic-artifact-dialog__file-navigation,
-  .agentic-artifact-dialog__primary-actions {
-    justify-content: space-between;
-  }
-
-  .agentic-artifact-dialog__file-navigation {
-    width: 100%;
-  }
-
-  .agentic-artifact-dialog__primary-actions {
-    margin-inline-start: auto;
   }
 
   .agentic-output-artifact {

@@ -58,8 +58,10 @@
   .profile-memory-choice { display: flex; align-items: center; flex-wrap: wrap; gap: 16px; }
   .profile-memory-choice > .br-label { flex-basis: 100%; }
   .profile-memory-setup > button { justify-self: start; }
-  .memory-collections { display: grid; gap: 18px; max-width: 960px; padding: 8px 0 24px; }
-  .memory-collections h3, .memory-collections p { margin: 0; line-height: 1.65; overflow-wrap: anywhere; }
+    .memory-collections { display: grid; gap: 18px; max-width: 960px; padding: 8px 0 24px; }
+    .memory-collections__header { display: flex; align-items: center; gap: 12px; }
+    .memory-collections__actions { display: flex; align-items: center; gap: 8px; }
+    .memory-collections h3, .memory-collections p { margin: 0; line-height: 1.65; overflow-wrap: anywhere; }
   .memory-collections > .br-field { max-width: 640px; }
   .memory-collections > button { justify-self: start; }
   .profile-selected-tools { min-width: 0; font-size: .8rem; }
@@ -71,12 +73,13 @@
   .profile-selected-tools small { margin-top: 3px; font-size: .73rem; color: var(--br-text-muted); }
   .profile-selected-tools__risk { text-transform: capitalize; color: var(--br-text-muted); }
   .profile-selected-tools__sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-  @media (max-width: 700px) {
-    .profile-editor-fields, .profile-type-cards__choices { grid-template-columns: minmax(0, 1fr); }
-    .profile-wizard__body { padding: 20px 16px; }
-    .profile-wizard__footer { padding: 12px; gap: 6px; flex-wrap: wrap; }
-    .profile-wizard__progress { flex-basis: 100%; }
-    .profile-wizard__footer > button:first-of-type { margin-right: auto; }
-    .profile-wizard__notices:not(:empty) { padding: 12px 12px 0; }
-  }
+    @media (max-width: 700px) {
+      .profile-editor-fields, .profile-type-cards__choices { grid-template-columns: minmax(0, 1fr); }
+      .profile-wizard__body { padding: 20px 16px; }
+      .profile-wizard__footer { padding: 12px; gap: 6px; flex-wrap: wrap; }
+      .profile-wizard__progress { flex-basis: 100%; }
+      .profile-wizard__footer > button:first-of-type { margin-right: auto; }
+      .profile-wizard__notices:not(:empty) { padding: 12px 12px 0; }
+       .memory-collections__header { flex-wrap: wrap; align-items: flex-start; }
+     }
 }

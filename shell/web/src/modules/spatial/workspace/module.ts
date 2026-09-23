@@ -172,11 +172,20 @@ class SpatialFallbackController implements Disposable {
     this.ensureDomainRecordCatalog();
     this.#perspective.mount(this.#abort.signal);
     const signal = this.#abort.signal;
+    this.chrome.indexingSetup.addEventListener("click", () => {
+      this.options.onOpenIndexing?.();
+    }, { signal });
     this.chrome.relevancePermissions.addEventListener(
       "click",
-      () => this.options.onOpenRelevancePermissions?.(
-        this.chrome.relevancePermissions.dataset.permissionCategory === "maintenance" ? "maintenance" : "query",
-      ),
+      () => {
+        if (this.chrome.relevancePermissions.dataset.recoveryTarget === "operational") {
+          this.options.onOpenOperationalStatus?.();
+        } else {
+          this.options.onOpenRelevancePermissions?.(
+            this.chrome.relevancePermissions.dataset.permissionCategory === "maintenance" ? "maintenance" : "query",
+          );
+        }
+      },
       { signal }
     );
     this.surface.readerRoot.addEventListener("scroll", () => {

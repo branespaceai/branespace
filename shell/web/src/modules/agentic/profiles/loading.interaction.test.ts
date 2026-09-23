@@ -8,6 +8,70 @@ import type { AgenticModuleBindings } from "../workspace/module";
 describe("Agentic workspace interaction boundary", () => {
   const { renderAgentic } = createWorkspaceFixture();
 
+  test("recovers a cancelled profile read through the standard warning without reloading the page", async () => {
+    const retryRead = deferred<ModelOnlyCompositionPresetCatalog>();
+    const listModelOnlyCompositionPresets = vi
+      .fn<AgenticViewOperations["listModelOnlyCompositionPresets"]>()
+      .mockRejectedValueOnce(new DOMException("private cancellation detail", "AbortError"))
+      .mockImplementationOnce(() => retryRead.promise);
+    const { host, operations } = await renderAgentic({ listModelOnlyCompositionPresets });
+
+    const alert = host.querySelector<HTMLElement>(".agentic-profile-load-notice .ui-alert--warning");
+    expect(alert?.getAttribute("role")).toBe("status");
+    expect(alert?.textContent).toContain("Run profiles unavailable");
+    expect(alert?.textContent).toContain("took too long or was interrupted");
+    expect(host.textContent).not.toContain("Core projection");
+    expect(host.textContent).not.toContain("private cancellation detail");
+    expect(host.querySelector<HTMLTextAreaElement>("textarea")?.disabled).toBe(true);
+    expect(listModelOnlyCompositionPresets).toHaveBeenCalledTimes(1);
+
+    const retry = queryButton(alert!, "Retry");
+    retry?.click();
+    await waitFor(() => listModelOnlyCompositionPresets.mock.calls.length === 2);
+    expect(retry?.disabled).toBe(true);
+    expect(retry?.getAttribute("aria-busy")).toBe("true");
+    expect(host.querySelector<HTMLElement>(".agentic-profile-load-notice")?.hidden).toBe(false);
+
+    retryRead.resolve(defaultCatalog());
+    await waitFor(() => host.querySelector<HTMLTextAreaElement>("textarea")?.disabled === false);
+    expect(host.querySelector<HTMLElement>(".agentic-profile-load-notice")?.hidden).toBe(true);
+    expect(host.querySelector<HTMLButtonElement>(".agentic-profile-trigger")?.disabled).toBe(false);
+    expect(operations.submitAgentSessionTurn).not.toHaveBeenCalled();
+  });
+
+  test("preserves the draft and chosen profile when retrying a failed catalog refresh", async () => {
+    let invalidate: (() => void) | undefined;
+    const listModelOnlyCompositionPresets = vi
+      .fn<AgenticViewOperations["listModelOnlyCompositionPresets"]>()
+      .mockResolvedValueOnce(defaultCatalog())
+      .mockRejectedValueOnce(new DOMException("Cancelled", "AbortError"))
+      .mockResolvedValue(defaultCatalog());
+    const { host, operations } = await renderAgentic({
+      listModelOnlyCompositionPresets,
+      subscribeCoreConfigurationInvalidation(listener) {
+        invalidate = listener;
+        return { dispose() {} };
+      },
+    });
+    const profile = host.querySelector<HTMLButtonElement>(".agentic-profile-trigger")!;
+    const selectedProfile = profile.value;
+    const goal = host.querySelector<HTMLTextAreaElement>("textarea")!;
+    goal.value = "Keep this unsent draft.";
+    goal.dispatchEvent(new Event("input", { bubbles: true }));
+
+    invalidate?.();
+    await waitFor(() => host.textContent?.includes("Some run profiles could not be loaded") === true);
+    expect(queryButton(host, "Send")?.disabled).toBe(true);
+    expect(profile.value).toBe(selectedProfile);
+    queryButton(host.querySelector(".agentic-profile-load-notice")!, "Retry")?.click();
+
+    await waitFor(() => queryButton(host, "Send")?.disabled === false);
+    expect(goal.value).toBe("Keep this unsent draft.");
+    expect(profile.value).toBe(selectedProfile);
+    expect(host.querySelector<HTMLElement>(".agentic-profile-load-notice")?.hidden).toBe(true);
+    expect(operations.submitAgentSessionTurn).not.toHaveBeenCalled();
+  });
+
 
   test("shows shared loading indicators until the initial conversation and complete profile chain settle", async () => {
     const sessionQuery = deferred<AgentSessionView>();

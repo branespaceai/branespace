@@ -272,6 +272,7 @@ function ProductShell(props: ProductShellProps) {
           browserBindings={props.commands}
           domainRecordAuthorities={props.commands}
           relevanceAuthorizations={props.commands}
+          relevanceIndexes={props.commands}
           agenticHost={props.commands}
           domainRecords={props.commands}
           pluginViews={props.commands}

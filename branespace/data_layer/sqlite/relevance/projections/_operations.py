@@ -29,6 +29,32 @@ from branespace.kernel.ports.relevance.relevance_projections import (
 _DIGEST_PATTERN = re.compile(r"^sha256:[0-9a-f]{64}$")
 
 
+def get_route_record(
+    connection: sqlite3.Connection,
+    maintenance_route_digest: str,
+    *,
+    states: tuple[str, ...],
+) -> RelevanceHostProjectionCoordinationRecord | None:
+    placeholders = ", ".join("?" for _ in states)
+    rows = connection.execute(
+        f"""
+        SELECT {COLUMNS} FROM relevance_host_projection_coordination
+        WHERE maintenance_route_digest = ? AND lifecycle_state IN ({placeholders})
+            AND NOT EXISTS (
+                SELECT 1 FROM relevance_host_projection_abandonments AS abandoned
+                WHERE abandoned.job_id = relevance_host_projection_coordination.job_id
+            )
+        ORDER BY job_id LIMIT 2
+        """,
+        (_digest("maintenance_route_digest", maintenance_route_digest), *states),
+    ).fetchall()
+    if len(rows) > 1:
+        raise RelevanceHostProjectionValidationError(
+            "host relevance projection route has ambiguous durable coordination."
+        )
+    return None if not rows else record_from_row(rows[0])
+
+
 def get_source_build(
     connection: sqlite3.Connection,
     *,
@@ -46,6 +72,10 @@ def get_source_build(
             AND source_corpus_id = ?
             AND json_extract(authorization_json, '$.source_plugin_id') = ?
             AND lifecycle_state IN ({placeholders})
+            AND NOT EXISTS (
+                SELECT 1 FROM relevance_host_projection_abandonments AS abandoned
+                WHERE abandoned.job_id = relevance_host_projection_coordination.job_id
+            )
         ORDER BY job_id
         LIMIT 2
         """,
@@ -61,6 +91,33 @@ def get_source_build(
             "source has ambiguous durable relevance projection coordination."
         )
     return None if not rows else record_from_row(rows[0])
+
+
+def get_latest_source_generation(
+    connection: sqlite3.Connection,
+    *,
+    source_plugin_id: str,
+    source_authority_id: str | None = None,
+    source_corpus_id: str | None = None,
+) -> RelevanceHostProjectionCoordinationRecord | None:
+    """Inspect prior coordination across provider/route changes, never private vectors."""
+    row = connection.execute(
+        f"""
+        SELECT {COLUMNS} FROM relevance_host_projection_coordination
+        WHERE json_extract(authorization_json, '$.source_plugin_id') = ?
+            AND (? IS NULL OR source_authority_id = ?)
+            AND (? IS NULL OR source_corpus_id = ?)
+        ORDER BY rowid DESC LIMIT 1
+        """,
+        (
+            _text("source_plugin_id", source_plugin_id),
+            source_authority_id,
+            source_authority_id,
+            source_corpus_id,
+            source_corpus_id,
+        ),
+    ).fetchone()
+    return None if row is None else record_from_row(row)
 
 
 def get_latest_source_provider_generation(

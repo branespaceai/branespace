@@ -1,9 +1,14 @@
 from __future__ import annotations
 
+from dataclasses import asdict
 from typing import Protocol
 
 from branespace.app.services.relevance.maintenance.authorization_ceremony import (
     RelevanceMaintenanceAuthorizationCeremony,
+)
+from branespace.app.services.relevance.maintenance.contracts import RelevanceReindexConflict
+from branespace.app.services.relevance.maintenance.runtime import (
+    RelevanceHostProjectionMaintenanceRuntime,
 )
 from branespace.app.services.relevance.query.authorization import (
     RelevanceAuthorizationCeremony,
@@ -57,14 +62,51 @@ class AppRelevanceFederationEndpoint:
         self,
         *,
         query_service: RelevanceFederationQueryService | None,
+        maintenance_runtime: RelevanceHostProjectionMaintenanceRuntime | None = None,
         authorization_ceremony: RelevanceAuthorizationCeremony | None = None,
         maintenance_authorization_ceremony: (
             RelevanceMaintenanceAuthorizationCeremony | None
         ) = None,
     ) -> None:
+        self._maintenance_runtime = maintenance_runtime
         self._query_service = query_service
         self._authorization_ceremony = authorization_ceremony
         self._maintenance_authorization_ceremony = maintenance_authorization_ceremony
+
+    def inspect_indexes(self, *, caller_coordinate: str):
+        if not caller_coordinate or self._maintenance_runtime is None:
+            raise RelevanceAuthorizationEndpointUnavailable
+        try:
+            return {
+                "indexes": [
+                    asdict(item) for item in self._maintenance_runtime.service.inspect_indexes()
+                ]
+            }
+        except Exception:
+            raise RelevanceAuthorizationEndpointUnavailable from None
+
+    def start_reindex(
+        self,
+        *,
+        caller_coordinate: str,
+        source_plugin_id: str,
+        confirmation_digest: str,
+        confirmed: bool,
+    ) -> dict[str, object]:
+        if not caller_coordinate or self._maintenance_runtime is None:
+            raise RelevanceAuthorizationEndpointUnavailable
+        try:
+            result = self._maintenance_runtime.service.start_reindex(
+                source_plugin_id=source_plugin_id,
+                confirmation_digest=confirmation_digest,
+                confirmed=confirmed,
+            )
+            self._maintenance_runtime.wake()
+            return asdict(result)
+        except RelevanceReindexConflict:
+            raise RelevanceAuthorizationEndpointConflict from None
+        except Exception:
+            raise RelevanceAuthorizationEndpointUnavailable from None
 
     def query(
         self,
@@ -310,13 +352,30 @@ class AppRelevanceFederationEndpoint:
                     embedding_data_egress_class=(route.embedding_data_egress_class),
                     embedding_target_digest=route.embedding_target_digest,
                     embedding_binding_digest=route.embedding_binding_digest,
-                    embedding_permission=None if route.embedding_permission is None else {
+                    settings_review=None
+                    if route.settings_review is None
+                    else {
+                        "plugin_id": route.settings_review.plugin_id,
+                        "saved_version": route.settings_review.saved_version,
+                        "current_version": route.settings_review.current_version,
+                    },
+                    embedding_permission=None
+                    if route.embedding_permission is None
+                    else {
                         "caller_plugin_id": route.embedding_permission.caller_plugin_id,
-                        "provider_id": route.embedding_permission.authority_scope.payload["provider"]["provider_id"],
-                        "model_id": route.embedding_permission.authority_scope.payload["model"]["model_id"],
-                        "data_egress_class": route.embedding_permission.authority_scope.payload["data_egress"]["class"],
+                        "provider_id": route.embedding_permission.authority_scope.payload[
+                            "provider"
+                        ]["provider_id"],
+                        "model_id": route.embedding_permission.authority_scope.payload["model"][
+                            "model_id"
+                        ],
+                        "data_egress_class": route.embedding_permission.authority_scope.payload[
+                            "data_egress"
+                        ]["class"],
                         "authority_scope_digest": route.embedding_permission.authority_scope.digest,
                         "binding_digest": route.embedding_permission.binding_digest,
+                        "includes_images": "permitted_input"
+                        in route.embedding_permission.authority_scope.payload,
                     },
                 )
                 for route in inspection.routes

@@ -29,6 +29,7 @@ export function createDialogController(options: {
   dismissOnOutside?: boolean;
   restoreFocus?: boolean;
   initialFocus?: () => HTMLElement | undefined;
+  headerActions?: DialogWindowProps["headerActions"];
 }): DialogController {
   const host = document.createElement("div");
   const body = document.createElement("div");

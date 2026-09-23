@@ -1,0 +1,214 @@
+import { ApiClientError } from "../../bridge/transport/apiClient";
+import { createEffect, createMemo, createSignal, onCleanup, untrack } from "solid-js";
+import type { RelevanceIndexOperations, RelevanceIndex } from "../../contracts/relevance/reindex";
+import type { MemoryRebuildOperations, MemoryRebuildRequest, MemoryRebuildPreview } from "../../contracts/memory/memoryRebuild";
+import type { PluginSettingsOperations } from "../../contracts/plugins/pluginSettings";
+import type { OnboardingOperations } from "../../contracts/onboarding/onboarding";
+import type { AgenticProvider } from "../../contracts/agents/agentic";
+
+export interface IndexEntry {
+  id: string; ownerPluginId: string | null; source: string; model: string | null; provider: string | null;
+  state: string; needsReindex: boolean; targetKey: string | null; canStart: boolean; external: boolean;
+  jobId: string | null; completed: number | null; total: number | null;
+  relevance?: RelevanceIndex;
+  memory?: { request: MemoryRebuildRequest; preview: MemoryRebuildPreview };
+  inspectionUnavailable?: boolean;
+}
+const LIVE = new Set(["preparing", "indexing", "finalizing", "settling"]);
+export const indexRunning = (entry: IndexEntry) => LIVE.has(entry.state);
+
+export function createIndexingController(options: {
+  relevance: () => RelevanceIndexOperations | undefined;
+  memory: () => MemoryRebuildOperations | undefined;
+  settings: () => Pick<PluginSettingsOperations, "listPluginSettings"> | undefined;
+  profiles: () => Pick<OnboardingOperations, "listSequentialCompositionPresets"> | undefined;
+  providers: () => Promise<readonly AgenticProvider[]>;
+  enabled: () => boolean;
+}) {
+  const [entries, setEntries] = createSignal<readonly IndexEntry[]>([]);
+  const [opened, setOpened] = createSignal(false);
+  const [owner, setOwner] = createSignal<string>();
+  const [relevanceOnly, setRelevanceOnly] = createSignal(false);
+  const [reviewed, setReviewed] = createSignal<readonly string[]>([]);
+  const [error, setError] = createSignal<string>();
+  const [readError, setReadError] = createSignal<string>();
+  const [busy, setBusy] = createSignal(false);
+  const [uncertain, setUncertain] = createSignal<readonly string[]>([]);
+  const pending = new Map<string, { jobId: string | null; retry: () => Promise<void> }>();
+  const seen = new Map<string, string | null>();
+  const previouslyNeeded = new Map<string, boolean>();
+  let initialized = false, generation = 0;
+  let inflight: Promise<void> | undefined;
+  let controller: AbortController | undefined;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+
+  createEffect(() => {
+    options.relevance(); options.memory(); options.settings(); options.profiles();
+    const enabled = options.enabled();
+    generation++;
+    controller?.abort(); clearTimeout(timer);
+    controller = new AbortController();
+    initialized = false; inflight = undefined; seen.clear(); previouslyNeeded.clear(); pending.clear();
+    setEntries([]); setUncertain([]); setOpened(false); setError(undefined); setReadError(undefined); setBusy(false); setReviewed([]); setOwner(undefined); setRelevanceOnly(false);
+    if (enabled) void refresh();
+  });
+  onCleanup(() => { generation++; controller?.abort(); clearTimeout(timer); });
+
+  function refresh(): Promise<void> {
+    if (inflight) return inflight.then(() => refresh());
+    const attempt = readSnapshot().finally(() => { if (inflight === attempt) inflight = undefined; });
+    inflight = attempt;
+    return attempt;
+  }
+
+  async function readSnapshot() {
+    if (!options.enabled()) return;
+    const ticket = generation, signal = controller?.signal;
+    clearTimeout(timer);
+    try {
+      const lanes = await Promise.allSettled([
+        options.relevance()?.inspectRelevanceIndexes({ signal }).then(items => items.map(relevanceEntry)) ?? [],
+        memoryEntries(options, untrack(entries)),
+      ]);
+      if (ticket !== generation || signal?.aborted) return;
+      const next = lanes.flatMap((lane, index) => lane.status === "fulfilled" ? lane.value :
+        entries().filter(item => index === 0 ? !!item.relevance : item.id.startsWith("memory:"))
+          .map(item => ({ ...item, canStart: false, state: "unavailable" })));
+      setReadError(lanes.some(lane => lane.status === "rejected") || next.some(item => item.inspectionUnavailable)
+        ? "Some index owners could not be inspected. Refresh to check their saved status." : undefined);
+      const changed = next.some(item => item.needsReindex && item.targetKey &&
+        (seen.get(item.id) !== item.targetKey || !previouslyNeeded.get(item.id)));
+      for (const item of next) {
+        seen.set(item.id, item.targetKey);
+        previouslyNeeded.set(item.id, item.needsReindex);
+        const attempt = pending.get(item.id);
+        if (attempt && item.jobId && item.jobId !== attempt.jobId) pending.delete(item.id);
+      }
+      setUncertain([...pending.keys()]);
+      setEntries(next);
+      if (initialized && changed && !opened()) { setOwner(undefined); setRelevanceOnly(false); setReviewed(next.filter(item => item.needsReindex || indexRunning(item)).map(item => item.id)); setOpened(true); }
+      initialized = true;
+    } catch {
+      if (ticket === generation) setReadError("Could not read saved index status. Refresh to check progress.");
+    } finally {
+      if (ticket === generation) {
+        timer = setTimeout(() => void refresh(), 4000);
+      }
+    }
+  }
+
+  async function start(item: IndexEntry) {
+    if (busy() || !options.enabled()) return;
+    const ticket = generation;
+    let attempt = pending.get(item.id);
+    if (!attempt) {
+      if (!item.canStart) return;
+      if (item.relevance?.confirmationDigest && options.relevance()) {
+        const request = { sourcePluginId: item.relevance.sourcePluginId,
+          confirmationDigest: item.relevance.confirmationDigest, confirmed: true as const };
+        const operations = options.relevance()!;
+        attempt = { jobId: item.jobId, retry: async () => {
+          const next = await operations.startRelevanceReindex(request);
+          if (ticket === generation) setEntries(values => values.map(value => value.id === item.id ? relevanceEntry(next) : value));
+        } };
+      } else if (item.memory?.preview.approvalDigest && options.memory()) {
+        const request = { ...item.memory.request, approvalDigest: item.memory.preview.approvalDigest, actionId: crypto.randomUUID() };
+        const operations = options.memory()!;
+        attempt = { jobId: item.jobId, retry: async () => {
+          const result = await operations.startMemoryRebuild(request);
+          if (!result.jobId) throw new Error("Rebuild was not confirmed.");
+        } };
+      }
+    }
+    if (!attempt) return;
+    pending.set(item.id, attempt);
+    setBusy(true); setError(undefined);
+    try {
+      await attempt.retry();
+      if (ticket !== generation) return;
+      pending.delete(item.id); setUncertain([...pending.keys()]);
+    } catch (failure) {
+      if (ticket !== generation) return;
+      if (failure instanceof ApiClientError && failure.status === 409) {
+        pending.delete(item.id);
+        setUncertain([...pending.keys()]);
+        setError("The selected target or index changed. Review the current details before reindexing.");
+        return;
+      }
+      setUncertain([...pending.keys()]);
+      setError("The start was not confirmed. Check the previous start to reconcile it safely. A changed target needs a fresh review.");
+    } finally {
+      if (ticket === generation) { setBusy(false); await refresh(); }
+    }
+  }
+
+  // Refresh relevance readers when readiness or the saved generation changes,
+  // including work finished in another tab. Progress-only polls are not changes.
+  const relevanceStatus = createMemo(() => JSON.stringify(entries().filter(item => item.relevance)
+    .map(item => [item.id, item.state, item.targetKey, item.jobId])));
+  const relevanceRevision = createMemo<number>(previous => { relevanceStatus(); return previous + 1; }, -1);
+  const selected = createMemo(() => relevanceOnly() ? entries().filter(item => item.relevance) :
+    owner() ? entries().filter(item => item.ownerPluginId === owner()) :
+    entries().filter(item => item.needsReindex || indexRunning(item) || uncertain().includes(item.id) || reviewed().includes(item.id)));
+  return { entries, selected, opened, error: () => error() ?? readError(), busy, uncertain, refresh, start, relevanceRevision,
+    needed: createMemo(() => entries().filter(item => item.needsReindex)),
+    open(pluginId?: string) { setRelevanceOnly(false); setReviewed(entries().filter(item => item.needsReindex || indexRunning(item)).map(item => item.id)); setOwner(pluginId); setOpened(true); void refresh(); },
+    openRelevance() { setOwner(undefined); setRelevanceOnly(true); setOpened(true); void refresh(); },
+    close() { setOpened(false); },
+    forOwner: (pluginId: string) => entries().filter(item => item.ownerPluginId === pluginId),
+  };
+}
+export type IndexingController = ReturnType<typeof createIndexingController>;
+
+function relevanceEntry(item: RelevanceIndex): IndexEntry {
+  return { id: `relevance:${item.sourcePluginId}`, ownerPluginId: item.ownerPluginId,
+    source: item.sourcePluginId, model: item.embeddingModelId, provider: item.embeddingProviderId,
+    state: item.state, needsReindex: item.needsReindex, targetKey: item.targetKey,
+    canStart: item.canReindex, external: item.externalEgress, jobId: item.jobId,
+    completed: item.completedRevisions, total: item.totalRevisions, relevance: item };
+}
+
+/** The existing Memory owner resolves compatibility and seals its own consent. */
+async function memoryEntries(options: Parameters<typeof createIndexingController>[0], previous: readonly IndexEntry[]): Promise<IndexEntry[]> {
+  const memory = options.memory(), settings = options.settings(), profiles = options.profiles();
+  if (!memory || !settings || !profiles) return [];
+  const [catalog, snapshots, providers] = await Promise.all([
+    profiles.listSequentialCompositionPresets(), settings.listPluginSettings(), options.providers(),
+  ]);
+  const collections = new Map<string, { pluginId: string; request: MemoryRebuildRequest }>();
+  for (const profile of catalog.presets) {
+    if (profile.memoryMode !== "bound" || !profile.memoryPluginId || !profile.memoryScopeId) continue;
+    const owners = providers.filter(provider => provider.capabilityName === "memory.revectorize" &&
+      provider.providerPluginId === profile.memoryPluginId);
+    const saved = snapshots.snapshots.find(snapshot => snapshot.pluginId === profile.memoryPluginId);
+    if (owners.length !== 1 || !saved) continue;
+    const request = { memoryProviderId: owners[0]!.providerId, memoryScopeId: profile.memoryScopeId,
+      expectedSettingsRevision: saved.revision };
+    collections.set(JSON.stringify([request.memoryProviderId, request.memoryScopeId]), { pluginId: saved.pluginId, request });
+  }
+  return Promise.all([...collections.entries()].map(async ([key, { pluginId, request }]): Promise<IndexEntry> => {
+    const id = `memory:${key}`;
+    try {
+      const preview = await memory.previewMemoryRebuild(request);
+      const jobId = preview.jobId ?? preview.latestJobId;
+      const status = jobId ? await memory.memoryRebuildStatus(jobId) : undefined;
+      const running = status && ["queued", "running"].includes(status.jobState);
+      const needed = preview.resultState === "ready";
+      return { id, ownerPluginId: pluginId, source: `Memory · ${request.memoryScopeId}`,
+        model: preview.targetModelId, provider: preview.targetProviderId, external: preview.externalEgress,
+        state: running ? "indexing" : needed ? "needs_reindex" : preview.resultState === "compatible" ? "ready" :
+          preview.resultState === "no_generation" ? "not_indexed" : preview.resultState,
+        needsReindex: needed && !running, canStart: needed && !running,
+        targetKey: JSON.stringify([preview.targetProviderId, preview.targetModelId]),
+        jobId, completed: null, total: null, memory: { request, preview } };
+    } catch {
+      // A collection's outage must not suppress its healthy peers or hide its
+      // own identity on first load. Retained facts are display-only while down.
+      const retained = previous.find(item => item.id === id);
+      return { id, ownerPluginId: pluginId, source: `Memory · ${request.memoryScopeId}`,
+        model: null, provider: null, needsReindex: false, targetKey: null, external: false,
+        jobId: null, completed: null, total: null, ...retained,
+        state: "unavailable", canStart: false, inspectionUnavailable: true };
+    }
+  }));
+}

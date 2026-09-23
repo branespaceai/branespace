@@ -7,6 +7,7 @@ from pydantic import (
     BaseModel,
     ConfigDict,
     Field,
+    StrictBool,
     StringConstraints,
     field_validator,
     model_validator,
@@ -299,12 +300,19 @@ class RelevanceMaintenanceAuthorizationRevokeRequest(
 
 
 class RelevanceEmbeddingPermissionResponse(_ClosedHttpModel):
+    includes_images: StrictBool = False
     caller_plugin_id: CanonicalIdentifier
     provider_id: CanonicalIdentifier
     model_id: Annotated[str, StringConstraints(min_length=1, max_length=255)]
     data_egress_class: ModelDataEgressClass
     authority_scope_digest: Sha256Digest
     binding_digest: Sha256Digest
+
+
+class RelevanceSettingsReviewResponse(_ClosedHttpModel):
+    plugin_id: CanonicalIdentifier
+    saved_version: Annotated[str, StringConstraints(min_length=1, max_length=128)]
+    current_version: Annotated[str, StringConstraints(min_length=1, max_length=128)]
 
 
 class RelevanceMaintenanceAuthorizationRouteResponse(_ClosedHttpModel):
@@ -321,9 +329,15 @@ class RelevanceMaintenanceAuthorizationRouteResponse(_ClosedHttpModel):
     embedding_target_digest: Sha256Digest | None
     embedding_binding_digest: Sha256Digest | None
     embedding_permission: RelevanceEmbeddingPermissionResponse | None = None
+    settings_review: RelevanceSettingsReviewResponse | None = None
 
     @model_validator(mode="after")
     def require_closed_maintenance_state(self) -> Self:
+        if (self.settings_review is not None) != (
+            self.state == "unavailable"
+            and self.reason_code == "relevance.maintenance.settings_release_stale"
+        ):
+            raise ValueError("settings review prerequisite is inconsistent.")
         if (self.embedding_permission is not None) != (
             self.state == "unavailable"
             and self.reason_code == "relevance.maintenance.embedding_permission_needed"
@@ -390,6 +404,7 @@ class RelevanceMaintenanceAuthorizationListResponse(_ClosedHttpModel):
                         "embedding_target_digest": route.embedding_target_digest,
                         "embedding_binding_digest": route.embedding_binding_digest,
                         "embedding_permission": route.embedding_permission,
+                        "settings_review": route.settings_review,
                     }
                     for route in projection.routes
                 ]
@@ -749,3 +764,45 @@ __all__ = (
     "RelevanceFederationResponse",
     "RelevanceFederationResultResponse",
 )
+
+
+class RelevanceReindexRequest(_ClosedHttpModel):
+    source_plugin_id: CanonicalIdentifier
+    confirmation_digest: Sha256Digest
+    confirmed: Literal[True]
+
+    @field_validator("confirmed", mode="before")
+    @classmethod
+    def require_confirmation(cls, value: object) -> object:
+        return _require_exact_boolean_true(value, field_name="confirmed")
+
+
+class RelevanceIndexResponse(_ClosedHttpModel):
+    source_plugin_id: CanonicalIdentifier
+    owner_plugin_id: CanonicalIdentifier | None
+    embedding_provider_id: CanonicalIdentifier | None
+    embedding_model_id: str | None = Field(max_length=255)
+    external_egress: StrictBool
+    state: Literal[
+        "unavailable",
+        "permission_needed",
+        "needs_reindex",
+        "not_indexed",
+        "ready",
+        "preparing",
+        "indexing",
+        "finalizing",
+        "settling",
+        "outcome_unknown",
+    ]
+    needs_reindex: StrictBool
+    target_key: Sha256Digest | None
+    confirmation_digest: Sha256Digest | None
+    job_id: str | None = Field(max_length=36)
+    completed_revisions: int | None = Field(ge=0)
+    total_revisions: int | None = Field(ge=0)
+    can_reindex: StrictBool
+
+
+class RelevanceIndexListResponse(_ClosedHttpModel):
+    indexes: list[RelevanceIndexResponse] = Field(max_length=256)

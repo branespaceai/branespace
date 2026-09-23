@@ -14,6 +14,9 @@ from branespace.data_layer.sqlite.relevance.projections.provider_database import
     SQLiteRelevanceProviderDatabaseController,
 )
 from branespace.kernel.domain.models.model_embedding import ModelEmbeddingVectorSpace
+from branespace.kernel.domain.models.model_embedding_multimodal import (
+    ModelMultimodalEmbeddingVectorSpace,
+)
 from branespace.kernel.domain.relevance.host_projection_jobs import (
     RelevanceHostProjectionBaseGeneration,
 )
@@ -263,7 +266,7 @@ class _RelevanceProviderExecutionContext:
         *,
         operation_binding_context: object,
         provider_database: SQLiteRelevanceProviderDatabaseController,
-        vector_space: ModelEmbeddingVectorSpace | None,
+        vector_space: ModelEmbeddingVectorSpace | ModelMultimodalEmbeddingVectorSpace | None,
         embed_documents: Callable[..., Any] | None,
         embed_query: Callable[[], Any] | None,
         operation_authority_guard: Callable[[], bool] | None,
@@ -272,7 +275,11 @@ class _RelevanceProviderExecutionContext:
         if (
             _guard is not _PROVIDER_CONTEXT_GUARD
             or type(provider_database) is not SQLiteRelevanceProviderDatabaseController
-            or (vector_space is not None and type(vector_space) is not ModelEmbeddingVectorSpace)
+            or (
+                vector_space is not None
+                and type(vector_space)
+                not in (ModelEmbeddingVectorSpace, ModelMultimodalEmbeddingVectorSpace)
+            )
             or (vector_space is None and (embed_documents is not None or embed_query is not None))
             or (embed_documents is not None and not callable(embed_documents))
             or (embed_query is not None and not callable(embed_query))
@@ -288,9 +295,7 @@ class _RelevanceProviderExecutionContext:
         self.__operation_binding = operation_binding_context
         self.__owner_thread_id = get_ident()
         self.__vector_space = (
-            None
-            if vector_space is None
-            else ModelEmbeddingVectorSpace.from_payload(vector_space.payload)
+            None if vector_space is None else type(vector_space).from_payload(vector_space.payload)
         )
 
     @property
@@ -307,25 +312,51 @@ class _RelevanceProviderExecutionContext:
             return self.__database
 
     @property
-    def vector_space(self) -> ModelEmbeddingVectorSpace:
+    def vector_space(self) -> ModelEmbeddingVectorSpace | ModelMultimodalEmbeddingVectorSpace:
         self.__require_authority()
         with self.__lock:
             self.__require_active()
             vector_space = self.__vector_space
             if vector_space is None:
                 raise RuntimeConnectionResolutionError(_PROJECTION_CONTEXT_UNAVAILABLE) from None
-            return ModelEmbeddingVectorSpace.from_payload(vector_space.payload)
+            return type(vector_space).from_payload(vector_space.payload)
 
-    def embed_documents(self, *, text_inputs: tuple[str, ...]) -> Any:
+    def embed_documents(
+        self, *, text_inputs: tuple[str, ...], before_dispatch: Callable[[], None] | None = None
+    ) -> Any:
         self.__require_authority()
         with self.__lock:
             self.__require_active()
             callback = self.__embed_documents
-            if callback is None or not _valid_document_inputs(text_inputs):
+            if (
+                callback is None
+                or not _valid_document_inputs(text_inputs)
+                or (before_dispatch is not None and not callable(before_dispatch))
+            ):
                 raise RuntimeConnectionResolutionError(_PROJECTION_CONTEXT_UNAVAILABLE) from None
         try:
             self.__require_authority()
+            if before_dispatch is not None:
+                return callback(text_inputs=text_inputs, before_dispatch=before_dispatch)
             return callback(text_inputs=text_inputs)
+        except Exception:
+            raise RuntimeConnectionResolutionError(_PROJECTION_CONTEXT_UNAVAILABLE) from None
+
+    def embed_materials(self, *, inputs: tuple, before_dispatch=None):
+        self.__require_authority()
+        with self.__lock:
+            self.__require_active()
+            callback = self.__embed_documents
+            if (
+                callback is None
+                or type(inputs) is not tuple
+                or type(self.__vector_space) is not ModelMultimodalEmbeddingVectorSpace
+                or (before_dispatch is not None and not callable(before_dispatch))
+            ):
+                raise RuntimeConnectionResolutionError(_PROJECTION_CONTEXT_UNAVAILABLE)
+        try:
+            self.__require_authority()
+            return callback(material_inputs=inputs, before_dispatch=before_dispatch)
         except Exception:
             raise RuntimeConnectionResolutionError(_PROJECTION_CONTEXT_UNAVAILABLE) from None
 
@@ -395,11 +426,20 @@ class RelevanceHostProjectionWorkerContext:
         return self.__execution.provider_database
 
     @property
-    def vector_space(self) -> ModelEmbeddingVectorSpace:
+    def vector_space(self) -> ModelEmbeddingVectorSpace | ModelMultimodalEmbeddingVectorSpace:
         return self.__execution.vector_space
 
-    def embed_documents(self, *, text_inputs: tuple[str, ...]) -> Any:
-        return self.__execution.embed_documents(text_inputs=text_inputs)
+    def embed_documents(
+        self, *, text_inputs: tuple[str, ...], before_dispatch: Callable[[], None] | None = None
+    ) -> Any:
+        """Reserve provider bookkeeping only after Core admits model dispatch."""
+        return self.__execution.embed_documents(
+            text_inputs=text_inputs, before_dispatch=before_dispatch
+        )
+
+    def embed_materials(self, *, inputs: tuple, before_dispatch=None):
+        """Embed only the exact host-materialized batch under multimodal authority."""
+        return self.__execution.embed_materials(inputs=inputs, before_dispatch=before_dispatch)
 
     def _revoke(self) -> None:
         self.__execution._revoke()
@@ -409,7 +449,7 @@ class RelevanceHostProjectionWorkerContext:
 class RelevanceQueryLocalExecutionBinding:
     """App-private factories for one exact host-local query route."""
 
-    vector_space: ModelEmbeddingVectorSpace
+    vector_space: ModelEmbeddingVectorSpace | ModelMultimodalEmbeddingVectorSpace
     open_provider_database: Callable[
         [RelevanceQueryOperationBindingContext, Callable[[], bool]],
         SQLiteRelevanceProviderDatabaseController,
@@ -422,7 +462,8 @@ class RelevanceQueryLocalExecutionBinding:
 
     def __post_init__(self) -> None:
         if (
-            type(self.vector_space) is not ModelEmbeddingVectorSpace
+            type(self.vector_space)
+            not in (ModelEmbeddingVectorSpace, ModelMultimodalEmbeddingVectorSpace)
             or not callable(self.open_provider_database)
             or not callable(self.embed_query)
             or not callable(self.revalidate_currentness)
@@ -431,7 +472,7 @@ class RelevanceQueryLocalExecutionBinding:
         object.__setattr__(
             self,
             "vector_space",
-            ModelEmbeddingVectorSpace.from_payload(self.vector_space.payload),
+            type(self.vector_space).from_payload(self.vector_space.payload),
         )
 
     def _require_current(self) -> None:
@@ -568,7 +609,7 @@ class RelevanceQueryProviderContext:
         return execution.provider_database
 
     @property
-    def vector_space(self) -> ModelEmbeddingVectorSpace:
+    def vector_space(self) -> ModelEmbeddingVectorSpace | ModelMultimodalEmbeddingVectorSpace:
         with self.__lock:
             self.__require_active()
             execution = self.__local_execution
@@ -651,7 +692,7 @@ def _seal_relevance_provider_execution_context(
     *,
     operation_binding_context: object,
     provider_database: SQLiteRelevanceProviderDatabaseController,
-    vector_space: ModelEmbeddingVectorSpace | None,
+    vector_space: ModelEmbeddingVectorSpace | ModelMultimodalEmbeddingVectorSpace | None,
     embed_documents: Callable[..., Any] | None = None,
     embed_query: Callable[[], Any] | None = None,
     operation_authority_guard: Callable[[], bool] | None = None,
@@ -671,7 +712,7 @@ def _seal_relevance_host_projection_worker_context(
     *,
     operation_binding_context: RelevanceHostProjectionWorkerOperationBindingContext,
     provider_database: SQLiteRelevanceProviderDatabaseController,
-    vector_space: ModelEmbeddingVectorSpace | None,
+    vector_space: ModelEmbeddingVectorSpace | ModelMultimodalEmbeddingVectorSpace | None,
     embed_documents: Callable[..., Any] | None,
 ) -> RelevanceHostProjectionWorkerContext:
     if type(operation_binding_context) is not RelevanceHostProjectionWorkerOperationBindingContext:

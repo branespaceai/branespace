@@ -96,6 +96,7 @@ from .worker_protocol import (
 )
 
 if TYPE_CHECKING:
+    from .operator import RelevanceIndexInspection
     from .runtime import RelevanceExactRecoveryTarget
 
 
@@ -278,6 +279,16 @@ class RelevanceHostProjectionMaintenanceService:
                         require_maintenance_authorization=self._require_authorization,
                     )
                     promoted = store.get_promoted_for_route(maintenance_route_digest)
+                    from .operator import changed_embedding_target
+
+                    previous = store.get_latest_for_source(
+                        source_plugin_id=source.source_plugin_id,
+                        source_authority_id=coordinate.source_authority_id,
+                        source_corpus_id=coordinate.source_corpus_id,
+                    )
+                    if previous is not None and changed_embedding_target(previous, authorization):
+                        # A saved setting and an existing permission are not rebuild consent.
+                        continue
                     if promoted is not None and (
                         promoted.checkpoint.indexed_through_revision
                         == next_route.source_coordinate.corpus_revision
@@ -302,6 +313,23 @@ class RelevanceHostProjectionMaintenanceService:
             except Exception:
                 unavailable += 1
         return RelevanceHostProjectionReconciliation(created, coalesced, unavailable)
+
+    def inspect_indexes(self) -> tuple[RelevanceIndexInspection, ...]:
+        from .operator import inspect_indexes
+
+        return inspect_indexes(self)
+
+    def start_reindex(
+        self, *, source_plugin_id: str, confirmation_digest: str, confirmed: bool
+    ) -> RelevanceIndexInspection:
+        from .operator import start_reindex
+
+        return start_reindex(
+            self,
+            source_plugin_id=source_plugin_id,
+            confirmation_digest=confirmation_digest,
+            confirmed=confirmed,
+        )
 
     def run_once(self) -> RelevanceHostProjectionMaintenanceAttempt:
         """Perform at most one fenced durable maintenance transition."""

@@ -7,6 +7,7 @@ import { PermissionState, egressLabel, permissionKindLabel, type PermissionRoute
 export function RelevancePermissionDetails(props: {
   selection: PermissionRoute;
   moduleName: string;
+  settingsModuleName?: string;
   focus: RelevanceAuthorizationFocus | undefined;
   reviewing: boolean;
 }) {
@@ -25,6 +26,7 @@ export function RelevancePermissionDetails(props: {
         <Fact label="Relevance module" value={permission().callerPluginId} code />
         <Fact label="Embedding provider" value={permission().providerId} code />
         <Fact label="Embedding model" value={permission().modelId} code />
+        <Fact label="Embedding inputs" value={permission().includesImages ? "Text and generated images" : "Text"} />
         <Fact label="Embedding data sharing" value={egressLabel(permission().dataEgressClass)} />
       </>}</Show>
       <Show when={route().authorityId}><Fact label="Source authority" value={route().authorityId} code /></Show>
@@ -59,10 +61,17 @@ export function RelevancePermissionDetails(props: {
     <Show when={maintenance()?.embeddingPermission}>
       <UiAlert severity="warning" title="Embedding model permission needed">
         The relevance module needs access to the embedding model shown above before semantic indexing can be authorized.
-        <p>Text sent for embedding goes to this provider. Authorizing model access is separate from allowing this source to be indexed.</p>
+        <p>{maintenance()?.embeddingPermission?.includesImages ? "Text and generated image content sent for embedding go to this provider." : "Text sent for embedding goes to this provider."} Authorizing model access is separate from allowing this source to be indexed.</p>
       </UiAlert>
     </Show>
-    <Show when={route().state === "unavailable" && !maintenance()?.embeddingPermission}>
+    <Show when={maintenance()?.settingsReview}>{review =>
+      <UiAlert severity="warning" title="Review settings after the plugin update">
+        {props.settingsModuleName ?? review().pluginId} has saved settings for version {review().savedVersion};
+        the active plugin is version {review().currentVersion}.
+        <p>Open its module settings, review and save them, then refresh semantic indexing permissions. Saving settings does not grant permission to index your data.</p>
+      </UiAlert>
+    }</Show>
+    <Show when={route().state === "unavailable" && !maintenance()?.embeddingPermission && !maintenance()?.settingsReview}>
       <UiAlert severity="warning" title="Permission route unavailable">
         This source is not ready to accept permission changes. Check its plugin and data-location setup, then refresh permissions.
         <Show when={route().reasonCode}><p class="relevance-permission-reason">Reported reason: <code>{route().reasonCode}</code></p></Show>
