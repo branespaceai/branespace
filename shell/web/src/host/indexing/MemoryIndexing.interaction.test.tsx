@@ -140,3 +140,15 @@ test("an unavailable collection remains identifiable on its first inspection", a
   expect(entry.state).toBe("unavailable");
   expect(entry.canStart).toBe(false);
 });
+
+test("a definite Memory settings conflict asks for fresh review instead of an uncertain retry", async () => {
+  const state = await setup();
+  state.saved({ ...compatible, resultState: "ready", targetModelId: "embed-b" });
+  await state.controller.refresh();
+  state.memory.startMemoryRebuild.mockResolvedValueOnce({ ...compatible,
+    resultState: "revision_conflict", approvalDigest: null });
+  await state.controller.start(state.controller.entries()[0]!);
+  expect(state.controller.uncertain()).toEqual([]);
+  expect(state.controller.error()).toContain("Review the current details");
+  expect(state.memory.startMemoryRebuild).toHaveBeenCalledOnce();
+});

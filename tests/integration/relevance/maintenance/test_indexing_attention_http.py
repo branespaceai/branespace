@@ -407,6 +407,21 @@ class IndexingAttentionHttpTests(unittest.TestCase):
         self._create()
         self._assert_read_only_responses(((FEDERATION_PATH, 503), (SPATIAL_PATH, 425)))
 
+    def test_lag_without_a_build_does_not_invent_an_uncertain_effect(self):
+        promoted = self._promote()
+        self.message(self.other, "A later canonical message")
+        coordinate = replace(self.coordinate, corpus_revision=2)
+        self.discovered = replace(
+            self.discovered,
+            scope_facts=_ScopeFacts(
+                source=coordinate.scope_facts,
+                corpus_id=coordinate.source_corpus_id,
+                host_source_coordinate=coordinate,
+            ),
+        )
+        self._assert_read_only_responses(((FEDERATION_PATH, 503), (SPATIAL_PATH, 503)))
+        self.assertEqual(self.store.get(promoted.job_id), promoted)
+
     def test_promoted_index_still_resolves_with_exact_ready_coordinate(self):
         promoted = self._promote()
         open_database = Mock(side_effect=AssertionError("provider database must not open"))

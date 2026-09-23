@@ -157,3 +157,40 @@ test("a stale confirmation requires fresh review; losing browser authority close
   expect(state.controller.opened()).toBe(false);
   expect(state.controller.entries()).toEqual([]);
 });
+
+test("a pre-start status reply cannot replace the confirmed running job", async () => {
+  const state = await mount(changed);
+  let release!: (items: RelevanceIndex[]) => void;
+  state.ops.inspectRelevanceIndexes.mockImplementationOnce(() => new Promise(resolve => { release = resolve; }));
+  const oldRead = state.controller.refresh();
+  const start = state.controller.start(state.controller.entries()[0]!);
+  await vi.waitFor(() => expect(state.controller.entries()[0]!.jobId).toBe("new-job"));
+  // Hold the next read too, making any stale overwrite directly observable.
+  let fresh!: (items: RelevanceIndex[]) => void;
+  state.ops.inspectRelevanceIndexes.mockImplementationOnce(() => new Promise(resolve => { fresh = resolve; }));
+  release([changed]);
+  await oldRead;
+  expect(state.controller.entries()[0]!.jobId).toBe("new-job");
+  expect(state.controller.entries()[0]!.canStart).toBe(false);
+  await vi.waitFor(() => expect(fresh).toBeTypeOf("function"));
+  fresh([{ ...ready, jobId: "new-job", state: "indexing", canReindex: false }]);
+  await start;
+  expect(state.ops.startRelevanceReindex).toHaveBeenCalledOnce();
+});
+
+test("refresh after authorization discards an older pending permission read", async () => {
+  const state = await mount(ready);
+  let release!: (items: RelevanceIndex[]) => void;
+  state.ops.inspectRelevanceIndexes.mockImplementationOnce(() => new Promise(resolve => { release = resolve; }));
+  const oldRead = state.controller.refresh();
+  let fresh!: (items: RelevanceIndex[]) => void;
+  state.ops.inspectRelevanceIndexes.mockImplementationOnce(() => new Promise(resolve => { fresh = resolve; }));
+  const afterGrant = state.controller.refresh();
+  release([{ ...ready, state: "permission_needed", canReindex: false }]);
+  await oldRead;
+  expect(state.controller.entries()[0]!.state).toBe("ready");
+  await vi.waitFor(() => expect(fresh).toBeTypeOf("function"));
+  fresh([ready]);
+  await afterGrant;
+  expect(state.ops.startRelevanceReindex).not.toHaveBeenCalled();
+});

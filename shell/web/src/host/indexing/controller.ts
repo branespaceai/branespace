@@ -16,6 +16,7 @@ export interface IndexEntry {
 }
 const LIVE = new Set(["preparing", "indexing", "finalizing", "settling"]);
 export const indexRunning = (entry: IndexEntry) => LIVE.has(entry.state);
+class IndexReviewChanged extends Error {}
 
 export function createIndexingController(options: {
   relevance: () => RelevanceIndexOperations | undefined;
@@ -37,7 +38,7 @@ export function createIndexingController(options: {
   const pending = new Map<string, { jobId: string | null; retry: () => Promise<void> }>();
   const seen = new Map<string, string | null>();
   const previouslyNeeded = new Map<string, boolean>();
-  let initialized = false, generation = 0;
+  let initialized = false, generation = 0, readRevision = 0;
   let inflight: Promise<void> | undefined;
   let controller: AbortController | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -55,13 +56,18 @@ export function createIndexingController(options: {
   onCleanup(() => { generation++; controller?.abort(); clearTimeout(timer); });
 
   function refresh(): Promise<void> {
-    if (inflight) return inflight.then(() => refresh());
-    const attempt = readSnapshot().finally(() => { if (inflight === attempt) inflight = undefined; });
+    // A requested refresh invalidates the previous snapshot immediately, even
+    // while its transport is pending. Coalesce queued refreshes to the newest.
+    const revision = ++readRevision, ticket = generation;
+    if (inflight) return inflight.then(() => {
+      if (ticket === generation && revision === readRevision) return refresh();
+    });
+    const attempt = readSnapshot(revision).finally(() => { if (inflight === attempt) inflight = undefined; });
     inflight = attempt;
     return attempt;
   }
 
-  async function readSnapshot() {
+  async function readSnapshot(revision: number) {
     if (!options.enabled()) return;
     const ticket = generation, signal = controller?.signal;
     clearTimeout(timer);
@@ -70,7 +76,7 @@ export function createIndexingController(options: {
         options.relevance()?.inspectRelevanceIndexes({ signal }).then(items => items.map(relevanceEntry)) ?? [],
         memoryEntries(options, untrack(entries)),
       ]);
-      if (ticket !== generation || signal?.aborted) return;
+      if (ticket !== generation || revision !== readRevision || signal?.aborted) return;
       const next = lanes.flatMap((lane, index) => lane.status === "fulfilled" ? lane.value :
         entries().filter(item => index === 0 ? !!item.relevance : item.id.startsWith("memory:"))
           .map(item => ({ ...item, canStart: false, state: "unavailable" })));
@@ -89,7 +95,7 @@ export function createIndexingController(options: {
       if (initialized && changed && !opened()) { setOwner(undefined); setRelevanceOnly(false); setReviewed(next.filter(item => item.needsReindex || indexRunning(item)).map(item => item.id)); setOpened(true); }
       initialized = true;
     } catch {
-      if (ticket === generation) setReadError("Could not read saved index status. Refresh to check progress.");
+      if (ticket === generation && revision === readRevision) setReadError("Could not read saved index status. Refresh to check progress.");
     } finally {
       if (ticket === generation) {
         timer = setTimeout(() => void refresh(), 4000);
@@ -116,11 +122,14 @@ export function createIndexingController(options: {
         const operations = options.memory()!;
         attempt = { jobId: item.jobId, retry: async () => {
           const result = await operations.startMemoryRebuild(request);
+          if (result.resultState === "revision_conflict") throw new IndexReviewChanged();
           if (!result.jobId) throw new Error("Rebuild was not confirmed.");
         } };
       }
     }
     if (!attempt) return;
+    // No earlier poll may overwrite this command's result or error state.
+    readRevision++;
     pending.set(item.id, attempt);
     setBusy(true); setError(undefined);
     try {
@@ -129,7 +138,7 @@ export function createIndexingController(options: {
       pending.delete(item.id); setUncertain([...pending.keys()]);
     } catch (failure) {
       if (ticket !== generation) return;
-      if (failure instanceof ApiClientError && failure.status === 409) {
+      if (failure instanceof IndexReviewChanged || (failure instanceof ApiClientError && failure.status === 409)) {
         pending.delete(item.id);
         setUncertain([...pending.keys()]);
         setError("The selected target or index changed. Review the current details before reindexing.");

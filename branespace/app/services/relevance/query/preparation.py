@@ -572,7 +572,7 @@ class ProductionRelevanceQueryService(_ProductionRelevanceRouteDiscoveryMixin):
             raise _LaneUnavailable(
                 RelevanceLanePreparationState.INDEXING_PENDING
                 if pending
-                else RelevanceLanePreparationState.INDEXING_NEEDS_ATTENTION
+                else RelevanceLanePreparationState.RANKING_UNAVAILABLE
             )
         try:
             coordinate = coordinate.with_maintenance_authority_scope_digest(
