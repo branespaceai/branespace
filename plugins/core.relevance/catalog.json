@@ -1,0 +1,6 @@
+{
+  "schema_version": 1,
+  "plugin_id": "ai.branespace.core.relevance",
+  "summary": "Defines shared contracts for finding related conversations and records.",
+  "description": "Core contract library for relevance queries and semantic indexing declarations. Source plugins declare what can be searched; a relevance provider implements ranking. It is not an embedding model or a search index by itself."
+}

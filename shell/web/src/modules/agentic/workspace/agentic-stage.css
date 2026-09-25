@@ -14,6 +14,13 @@
   .product-shell .agentic-layout { position: relative; display: flex; flex-direction: column; width: 100%; height: 100%; min-height: 0; margin-left: 0; gap: 0; padding: 0; overflow: hidden; }
   .product-shell .agentic-reader { display: block; flex: 1 1 0; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 1rem max(1rem, calc((100% - 880px) / 2)); scroll-padding-block: 1rem; scrollbar-color: var(--br-border-strong) transparent; }
   .product-shell .agentic-composer { position: relative; z-index: 12; flex: none; width: min(880px, calc(100% - 2rem)); max-height: 55%; margin: 0 auto; padding: .5rem; overflow-y: auto; }
+  /* A short viewport can scroll the surrounding controls instead of squeezing
+     an active review to zero between the recovery notice and composer. */
+  .product-shell .agentic-layout:has(.agentic-operation-approval-dock > :not([hidden])) { overflow-y: auto; }
+  .product-shell .agentic-operation-approval-dock { position: relative; z-index: 30; flex: 0 0 auto; min-height: 0; width: min(880px, calc(100% - 2rem)); max-height: 45%; overflow-y: auto; margin: 0 auto; padding: .5rem; }
+  /* Above the spatial outlet, with pointer access retained outside the notice. */
+  .product-shell .agentic-layout:has(> .agentic-reader[hidden]) { z-index: 5; pointer-events: none; }
+  .product-shell .agentic-layout:has(> .agentic-reader[hidden]) .agentic-operation-approval-dock { margin-top: auto; max-height: calc(100% - 1rem); pointer-events: auto; }
   .product-shell .agentic-layout::after { content: ""; flex: 0 0 1rem; }
   .product-shell .agentic-workspace[data-empty-conversation="true"] .agentic-layout::after { flex: 1 1 0; }
   .product-shell .agentic-workspace[data-empty-conversation="true"] .agentic-reader { padding-block: 0; }
@@ -46,8 +53,6 @@
   .agentic-profile-menu .br-menu-item { overflow-wrap: anywhere; }
   .product-shell .agentic-attachment-status { font-size: .7rem; overflow-wrap: anywhere; }
   .product-shell .agentic-attachment-status[data-visible="false"] { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-  .product-shell .agentic-operation-approval-dock { position: fixed; inset: 0; padding: 1rem; }
-  .product-shell .agentic-card.agentic-operation-approval { position: relative; top: auto; width: min(680px, 100%); max-height: calc(100dvh - 2rem); margin: 0; overflow: hidden; }
   @media (min-width: 1040px) {
     .product-shell .agentic-workspace:has(.spatial-enhancement[data-reader-ready="true"]:not(.spatial-enhancement--full)) { --agentic-semantic-field-width: clamp(420px, 48%, calc(100% - 580px)); }
     .product-shell .agentic-workspace:has(.spatial-enhancement[data-reader-ready="true"]:not(.spatial-enhancement--full)) .agentic-layout { width: calc(100% - var(--agentic-semantic-field-width)); margin-left: var(--agentic-semantic-field-width); }

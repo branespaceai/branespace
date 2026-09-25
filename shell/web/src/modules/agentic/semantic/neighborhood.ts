@@ -3,6 +3,7 @@ import type { Disposable } from "../../../composition/contracts";
 import type { AgenticViewOperations, AgentSessionView } from "../../../contracts/agents/agentic";
 import {
   SpatialRelevanceIndexingPending,
+  SpatialRelevanceQueryBusy,
   SpatialRelevanceQueryError,
   SPATIAL_SEMANTIC_NEIGHBORHOOD_V2_SCHEMA_ID,
   type SpatialSemanticNeighborhood,
@@ -80,7 +81,6 @@ export class SpatialNeighborhoodController {
 
   invalidate(): void {
     this.#queryKey = undefined;
-    if (this.#problem !== "indexing_needs_attention") this.#problem = undefined;
     if (!this.options.isActive() || this.isDisposed()) return;
     if (this.#projection !== null) {
       // The retained projection is no longer known to describe Core's bounded
@@ -96,7 +96,6 @@ export class SpatialNeighborhoodController {
 
   degrade(): void {
     this.#queryKey = undefined;
-    this.#problem = undefined;
     this.#sequence += 1;
     // Do not abort a provider invocation merely because its projection became
     // ineligible. The backend lane may still be settling it; the shared Shell
@@ -117,7 +116,6 @@ export class SpatialNeighborhoodController {
 
   release(): void {
     this.#queryKey = undefined;
-    this.#problem = undefined;
     this.#sequence += 1;
     // Detach without aborting for the same single-flight reason documented in
     // degrade(). A late result is rejected by the sequence
@@ -131,8 +129,21 @@ export class SpatialNeighborhoodController {
     this.options.onChange();
   }
 
-  refresh(view: AgentSessionView): void {
+  refresh(view: AgentSessionView, admissionDeferrals = 0): void {
     const query = this.options.query;
+    const latest = view.turns.at(-1);
+    const turnActive = view.summary.activeTurnId != null ||
+      latest !== undefined && ["queued", "running", "cancellation_requested"].includes(latest.state);
+    if (turnActive && typeof query === "function" && this.options.isActive() && !this.isDisposed()) {
+      // Source revisions advance during a turn. Keep optional related items
+      // non-current until it settles, and reject any older read's late reply.
+      // A known problem remains visible until a subsequent read proves recovery.
+      this.#sequence += 1;
+      this.#queryKey = undefined;
+      this.#freshness = "refreshing";
+      this.options.onChange();
+      return;
+    }
     // Required run-profile initialization and its Core catalog reads own the
     // startup path. Defer this optional projection until they settle so the
     // one ADR-140 provider attempt is not spent contending with cold startup
@@ -142,7 +153,6 @@ export class SpatialNeighborhoodController {
         typeof query === "function" && this.options.isActive() && !this.isDisposed() &&
         view.turns.length > 0
       ) {
-        if (this.#problem !== "indexing_needs_attention") this.#problem = undefined;
         this.#freshness = "refreshing";
         this.options.onChange();
       }
@@ -182,7 +192,6 @@ export class SpatialNeighborhoodController {
       return;
     }
     this.#queryKey = queryKey;
-    if (this.#problem !== "indexing_needs_attention") this.#problem = undefined;
     this.#freshness = "refreshing";
     this.options.onChange();
     const sequence = ++this.#sequence;
@@ -195,8 +204,8 @@ export class SpatialNeighborhoodController {
       !this.options.abortSignal.aborted &&
       this.options.candidateGeneration.isAvailable();
     const isEligible = () => isCurrent() && !request.signal.aborted;
-    // Only explicit indexing-pending responses are polled. That state is
-    // returned before any provider query is dispatched.
+    // Retry only explicit pre-dispatch refusals, while this focus still owns
+    // the read. A lost response or provider timeout never enters this path.
     void this.options.queryLane
       .invoke(
         () =>
@@ -220,6 +229,15 @@ export class SpatialNeighborhoodController {
         this.options.onChange();
       })
       .catch((error: unknown) => {
+        if (isEligible() && error instanceof SpatialRelevanceQueryBusy && admissionDeferrals < 3) {
+          window.setTimeout(() => {
+            const selected = this.options.getSession();
+            if (!isEligible() || selected === undefined) return;
+            this.#queryKey = undefined;
+            this.refresh(selected, admissionDeferrals + 1);
+          }, 2_000);
+          return;
+        }
         if (isEligible() && error instanceof SpatialRelevanceIndexingPending) {
           this.#problem = undefined;
           this.options.onChange();

@@ -17,6 +17,7 @@ import {
   pluginLifecycleActions,
   pluginLifecycleOperationAvailable,
   pluginSummary,
+  pluginLifecycleSummary,
 } from "./pluginLifecyclePresentation";
 import type { PluginLifecycleOperation } from "../../../contracts/plugins/pluginLifecycle";
 import type { PluginRegistryOperations } from "../../../contracts/plugins/pluginRegistry";
@@ -121,7 +122,7 @@ export function SystemPluginsPanel(props: SystemPluginsPanelProps) {
         plugin.lifecycleState,
         plugin.preflightState,
         plugin.runtimeState,
-        pluginSummary(plugin),
+        pluginSummary(plugin, props.inventory),
       ]
         .filter((value): value is string => typeof value === "string")
         .some((value) => value.toLocaleLowerCase().includes(normalized)),
@@ -516,7 +517,7 @@ export function SystemPluginsPanel(props: SystemPluginsPanelProps) {
             aria-label={`${activeView()} plugins`}
           >
             <For each={visiblePlugins()}>{(plugin) =>
-              <PluginCard pluginId={plugin.pluginId} name={plugin.name} summary={pluginSummary(plugin)}
+              <PluginCard pluginId={plugin.pluginId} name={plugin.name} summary={pluginSummary(plugin, props.inventory)}
                 release={<>
                   <span class="plugin-version">{primaryPluginReleaseLabel(plugin)}</span>
                   <Show when={differingLocalSourceReleaseLabel(plugin)}>{(label) =>
@@ -534,6 +535,7 @@ export function SystemPluginsPanel(props: SystemPluginsPanelProps) {
                 }))}
                 actionNote={plugin.preflightState !== "eligible" && pluginLifecycleActions(plugin).includes("activate")
                   ? "Resolve Core preflight blockers before activation." : undefined}>
+                <Show when={plugin.summary}><p class="plugin-card__lifecycle">{pluginLifecycleSummary(plugin, props.inventory)}</p></Show>
                 <Show when={props.activationConfirmation === plugin.pluginId && selectedPluginId() !== plugin.pluginId}>
                   <UiAlert severity="warning" role="status">
                     Activation may stage artifacts and run plugin migrations. Open the plugin menu and select
@@ -567,6 +569,7 @@ export function SystemPluginsPanel(props: SystemPluginsPanelProps) {
         {(plugin) => (
           <PluginDetailsDialog
             plugin={plugin()}
+            inventory={props.inventory}
             catalogDetail={catalogDetail()}
             catalogLoading={catalogDetailLoading()}
             catalogError={catalogDetailError()}

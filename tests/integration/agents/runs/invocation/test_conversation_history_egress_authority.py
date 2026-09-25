@@ -86,6 +86,43 @@ class ConversationHistoryEgressAuthorityIntegrationTests(unittest.TestCase):
             self.assertIsNone(result.child_model_invocation_id)
             _assert_model_provider_uncalled(self, app_home, call_log)
 
+    def test_old_completed_only_grant_cannot_disclose_terminal_requests(self):
+        from branespace.kernel.domain.agents.sessions import (
+            conversation_history_authority as authority,
+        )
+        from branespace.kernel.domain.agents.sessions.history_contracts import (
+            LEGACY_DISCLOSURE_CLASS,
+            LEGACY_SELECTION_DIGEST,
+            LEGACY_SELECTION_SCHEMA_ID,
+        )
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            sources, call_log = root / "plugins", root / "calls.log"
+            _write_history_fixture_plugins(sources, call_log=call_log)
+            home = initialized_home(root)
+            _activate_history_fixture(home, sources)
+            runtime = load_plugin_runtime_providers(home=home, plugin_source_roots=(sources,))
+            # Reproduce the exact pre-amendment grant through the normal grant operation.
+            with patch.multiple(
+                authority,
+                CONVERSATION_HISTORY_DISCLOSURE_CLASS=LEGACY_DISCLOSURE_CLASS,
+                AGENT_SESSION_CONTEXT_SELECTION_SCHEMA_ID=LEGACY_SELECTION_SCHEMA_ID,
+                AGENT_SESSION_HISTORY_LIMIT_CONTRACT_DIGEST=LEGACY_SELECTION_DIGEST,
+            ):
+                self.assertTrue(_grant_history_pair(home, runtime).conjunction_active)
+            blocked = _invoke_history_run(
+                home, sources, runtime=runtime, conversation_history_source=_history_source(home)
+            )
+            self.assertEqual(blocked.invocation_state, "failed")
+            _assert_model_provider_uncalled(self, home, call_log)
+            self.assertTrue(_grant_history_pair(home, runtime).conjunction_active)
+            recovered = _invoke_history_run(
+                home, sources, runtime=runtime, conversation_history_source=_history_source(home)
+            )
+            self.assertEqual(recovered.invocation_state, "succeeded")
+            self.assertEqual(call_log.read_text(), "called\n")
+
     def test_atomic_leaf_and_history_grant_pair_permits_history_run(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             root = Path(tmpdir)

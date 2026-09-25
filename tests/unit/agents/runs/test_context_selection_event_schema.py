@@ -198,6 +198,120 @@ class ContextSelectionEventSchemaTests(unittest.TestCase):
         self.assertEqual(payload["selected_pairs"][0]["pair_text_characters"], 40)
 
 
+class TerminalRequestContextSelectionTests(unittest.TestCase):
+    def test_v2_rejects_content_injection_ordering_and_limit_violations(self):
+        from branespace.kernel.domain.agents.sessions.context_selection import (
+            context_selection_event_payload as current,
+        )
+        from branespace.kernel.domain.agents.sessions.history_contracts import (
+            AGENT_SESSION_HISTORY_LIMIT_CONTRACT_DIGEST as digest,
+        )
+
+        value = valid_context_selection_payload(pair_count=2)
+        value["hard_limit_digest"] = digest
+        value["selected_turns"] = value.pop("selected_pairs")
+        for turn in value["selected_turns"]:
+            turn["state"] = "failed"
+            turn["output_message_id"] = None
+            turn["output_content_object_id"] = None
+            turn["turn_object_bytes"] = turn.pop("pair_object_bytes")
+            turn["turn_text_characters"] = turn.pop("pair_text_characters")
+        self.assertEqual(len(current(value)["selected_turns"]), 2)
+        mutations = (
+            lambda x: x.update({"content": "must not be persisted here"}),
+            lambda x: x.update({"hard_limit_digest": "sha256:" + "0" * 64}),
+            lambda x: x.update({"schema_version": True}),
+            lambda x: x["selected_turns"][0].update({"text": "injected"}),
+            lambda x: x["selected_turns"][0].update({"position": True}),
+            lambda x: x["selected_turns"][1].update({"accepted_event_sequence": 1}),
+            lambda x: x["selected_turns"][1].update(
+                {
+                    "accepted_event_sequence": x["candidate_watermark"],
+                }
+            ),
+            lambda x: x["selected_turns"][1].update(
+                {
+                    "submitted_message_id": x["selected_turns"][0]["submitted_message_id"],
+                }
+            ),
+            lambda x: x["selected_turns"][0].update(
+                {
+                    "turn_text_characters": AGENT_SESSION_HISTORY_TEXT_CHARACTER_LIMIT,
+                }
+            ),
+            lambda x: x["selected_turns"][0].update(
+                {
+                    "turn_object_bytes": AGENT_SESSION_HISTORY_AGGREGATE_OBJECT_BYTE_LIMIT,
+                }
+            ),
+            lambda x: x["selected_turns"][0].update(
+                {
+                    "output_content_object_id": "a" * 64,
+                }
+            ),
+        )
+        for index, mutate in enumerate(mutations):
+            invalid = copy.deepcopy(value)
+            mutate(invalid)
+            with self.subTest(index=index), self.assertRaises(AgentSessionTurnValidationError):
+                current(invalid)
+
+    def test_v2_selects_only_terminal_requests_and_completed_outputs(self):
+        from branespace.kernel.domain.agents.sessions.context_selection import (
+            context_selection_event_payload as current,
+        )
+        from branespace.kernel.domain.agents.sessions.history_contracts import (
+            AGENT_SESSION_HISTORY_LIMIT_CONTRACT_DIGEST as digest,
+        )
+
+        for state in (
+            "completed",
+            "failed",
+            "cancelled",
+            "queued",
+            "running",
+            "cancellation_requested",
+            "outcome_unknown",
+        ):
+            with self.subTest(state=state):
+                value = valid_context_selection_payload()
+                value["hard_limit_digest"] = digest
+                turns = value.pop("selected_pairs")
+                for turn in turns:
+                    turn["state"] = state
+                    turn["turn_object_bytes"] = turn.pop("pair_object_bytes")
+                    turn["turn_text_characters"] = turn.pop("pair_text_characters")
+                    if state != "completed":
+                        turn["output_message_id"] = None
+                        turn["output_content_object_id"] = None
+                value["selected_turns"] = turns
+                if state in {"completed", "failed", "cancelled"}:
+                    result = current(value)
+                    self.assertEqual(result["schema_version"], 2)
+                    self.assertEqual(current(result), result)
+                    if state != "completed":
+                        turns[0]["output_message_id"] = valid_context_selection_payload()[
+                            "selected_pairs"
+                        ][0]["output_message_id"]
+                        with self.assertRaises(AgentSessionTurnValidationError):
+                            current(value)
+                else:
+                    with self.assertRaises(AgentSessionTurnValidationError):
+                        current(value)
+
+    def test_v1_events_keep_their_exact_historical_readback(self):
+        from branespace.kernel.domain.agents.sessions.context_selection import (
+            context_selection_event_payload as current,
+        )
+
+        old = context_selection_event_payload(valid_context_selection_payload())
+        self.assertEqual(current(old), old)
+        tampered = copy.deepcopy(old)
+        tampered["selected_pairs"][0]["state"] = "failed"
+        with self.assertRaises(AgentSessionTurnValidationError):
+            current(tampered)
+
+
 def valid_context_selection_payload(*, pair_count: int = 1) -> dict[str, object]:
     pairs = []
     for position in range(1, pair_count + 1):

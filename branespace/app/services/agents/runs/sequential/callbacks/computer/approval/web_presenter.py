@@ -15,6 +15,9 @@ from branespace.app.services.agents.runs.sequential.callbacks.computer.execution
     SequentialRunComputerResourcePreparation,
     _SequentialRunWebPresenterContext,
 )
+from branespace.app.services.agents.runs.sequential.execution.currentness.transactions import (
+    runtime_currentness_transaction,
+)
 from branespace.app.services.agents.runs.sequential.http.challenge.contracts import (
     SequentialHttpOperationApprovalDecisionCommand,
     SequentialHttpOperationApprovalDecisionResult,
@@ -568,7 +571,7 @@ class SequentialWebComputerOperationApprovalPresenter:
             )
             replacement: SequentialComputerOperationApproval | None = None
             transitioned = False
-            with transactions.transaction() as scope:
+            with runtime_currentness_transaction(transactions) as scope:
                 transitioned_at = _require_timestamp("transitioned_at", self._timestamp_now())
                 current = approvals.access_by_id(
                     scope=scope,

@@ -1,5 +1,5 @@
 import { type AgenticSpatialSurfaceV3 } from "../../../contracts/relevance/spatial";
-import { feedbackNotice } from "../../../host/ui/feedbackNotice";
+import { ConversationRecoveryNotice } from "../../../host/indexing/conversationRecovery";
 import { setUiTooltip } from "../../../host/ui/tooltipOverlay";
 import { button, element, loadingIndicator, particleSkeletons } from "./dom";
 import {
@@ -32,7 +32,9 @@ export class SpatialChrome {
     "spatial-control spatial-relevance-permissions"
   );
   readonly indexingSetup = button("Review indexing", "spatial-control spatial-indexing-setup");
-  readonly status = element("div", "spatial-status");
+  readonly #localNotice: ConversationRecoveryNotice | undefined;
+  readonly status: HTMLElement;
+  readonly #retryButton = button("Try again", "spatial-control spatial-retrieval-retry");
   readonly field = element("div", "spatial-field");
   readonly readerSemanticLayer = element("div", "spatial-reader-semantic-layer");
   readonly readerSemanticFooter = element("div", "spatial-reader-semantic-footer");
@@ -49,10 +51,24 @@ export class SpatialChrome {
   constructor(
     private readonly container: HTMLElement,
     private readonly signal: AbortSignal,
-    private readonly retry: () => void,
+    retry: () => void,
     private readonly requestLayout: () => void,
-    private readonly composer?: HTMLElement
-  ) { }
+    private readonly composer?: HTMLElement,
+    private readonly recoveryNotice?: AgenticSpatialSurfaceV3["recoveryNotice"],
+  ) {
+    this.#localNotice = recoveryNotice ? undefined : new ConversationRecoveryNotice();
+    this.status = recoveryNotice?.element ?? this.#localNotice!.element;
+    this.#retryButton.addEventListener("click", retry, { signal });
+  }
+
+  dispose(): void {
+    this.recoveryNotice?.updateRelatedContext("", false, []);
+    this.#localNotice?.dispose();
+    if (this.recoveryNotice) {
+      this.status.classList.add("spatial-status--composer");
+      this.composer?.before(this.status);
+    }
+  }
 
   mount(): void {
     this.root.setAttribute("aria-label", "Spatial presentation enhancement");
@@ -159,30 +175,25 @@ export class SpatialChrome {
     }
     this.status.dataset.semanticState = projectionsAvailable ? freshness : "unavailable";
     this.status.dataset.rendererState = rendererState;
-    if (projection.neighborhoodFreshness === "refreshing" && messageProblem !== "indexing_needs_attention")
-      messageProblem = undefined;
-    const recordProblem = projection.domainRecordFreshness === "refreshing" &&
-      projection.domainRecordRelevanceState !== "indexing_needs_attention"
-      ? "idle"
-      : projection.domainRecordRelevanceState;
+    const recordProblem = projection.domainRecordRelevanceState;
     const indexingNeedsAttention = messageProblem === "indexing_needs_attention" ||
       recordProblem === "indexing_needs_attention";
     const permissionNeeded = messageProblem === "permission_needed" ||
       recordProblem === "permission_needed";
-    this.relevancePermissions.hidden = emptyConversation || (updating && !indexingNeedsAttention) || !(permissionNeeded || indexingNeedsAttention);
+    this.relevancePermissions.hidden = emptyConversation || !(permissionNeeded || indexingNeedsAttention);
     this.relevancePermissions.dataset.permissionCategory = permissionNeeded ? "query" : "maintenance";
     this.relevancePermissions.dataset.recoveryTarget = indexingNeedsAttention ? "operational" : "permissions";
     this.relevancePermissions.textContent = indexingNeedsAttention ? "Operational status" : "Open permissions";
     this.relevancePermissions.dataset.variant = indexingNeedsAttention ? "secondary" : "primary";
     this.indexingSetup.hidden = emptyConversation || !indexingNeedsAttention;
     this.toolbar.hidden = !this.#hasPresentedSemanticParticles;
-    const failure = !projectionsAvailable || messageProblem === "unavailable" ||
+    const failure = (!updating && !projectionsAvailable) || messageProblem === "unavailable" ||
       recordProblem === "unavailable";
     const unavailableSources = [
       ...(messageProblem === "unavailable" ? ["Related conversations"] : []),
       ...(recordProblem === "unavailable" ? ["Related records"] : []),
     ];
-    const message = emptyConversation || (updating && !indexingNeedsAttention)
+    const message = emptyConversation
       ? ""
       : indexingNeedsAttention
         ? "Semantic indexing needs attention. You can continue chatting. Review indexing to see the current status and next step."
@@ -193,39 +204,12 @@ export class SpatialChrome {
           : permissionNeeded
             ? "Allow access to your selected sources in Settings → Permissions to load related items."
             : "";
-    // Reuse the conversation notice, and avoid re-announcing it on every
-    // render. Freshness and graphics fallback alone are never warnings.
-    if ((this.status.querySelector(".agentic-notice__message")?.textContent ?? "") !== message) {
-      this.status.replaceChildren();
-      if (message !== "") {
-        const notice = feedbackNotice(message, failure && !indexingNeedsAttention ? "error" : "warning");
-        const content = element("div", "spatial-status__content");
-        const messageElement = notice.querySelector<HTMLElement>(".agentic-notice__message")!;
-        if (indexingNeedsAttention) {
-          messageElement.classList.add("spatial-recovery-limitation");
-          messageElement.setAttribute("role", "status");
-        }
-        content.append(messageElement, element("div", "spatial-status__actions"));
-        notice.append(content);
-        this.status.append(notice);
-        if (failure && !indexingNeedsAttention &&
-          canRetry) {
-          const retry = button("Try again", "spatial-control spatial-retrieval-retry");
-          retry.addEventListener("click", () => {
-            this.retry();
-          }, { signal: this.signal });
-          this.status.querySelector(".spatial-status__actions")!.append(retry);
-        }
-      }
-    }
-    const actions = this.status.querySelector(".spatial-status__actions");
-    if (!this.indexingSetup.hidden && actions && this.indexingSetup.parentElement !== actions) {
-      actions.prepend(this.indexingSetup);
-    }
-    if (!this.relevancePermissions.hidden && actions && this.relevancePermissions.parentElement !== actions) {
-      actions.append(this.relevancePermissions);
-    }
-    this.status.hidden = message === "";
+    const actions = [
+      ...(!this.indexingSetup.hidden ? [this.indexingSetup] : []),
+      ...(!this.relevancePermissions.hidden ? [this.relevancePermissions] : []),
+      ...(failure && !indexingNeedsAttention && canRetry ? [this.#retryButton] : []),
+    ];
+    (this.recoveryNotice ?? this.#localNotice)!.updateRelatedContext(message, failure && !indexingNeedsAttention, actions);
     this.requestLayout();
   }
 

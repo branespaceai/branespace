@@ -163,8 +163,11 @@ export interface RemoteCatalogDiscover extends RemoteCatalogCommand {
 export class RemoteToolMutationError extends Error {
   constructor(
     readonly outcome: "refused" | "conflict" | "outcome_unknown",
+    readonly reason?: "oauth_runtime_unavailable",
   ) {
-    super(outcome === "outcome_unknown"
+    super(outcome === "refused" && reason === "oauth_runtime_unavailable"
+      ? "OAuth sign-in support is not loaded or current in this Core process. Review its plugin in Settings → Plugins. If a development-server restart is pending, restart Core before retrying MCP setup. Your saved connection will be reused."
+      : outcome === "outcome_unknown"
       ? "The request result is unknown. Inspect the saved state before continuing."
       : outcome === "conflict"
         ? "The saved state changed. Refresh and review it before continuing."

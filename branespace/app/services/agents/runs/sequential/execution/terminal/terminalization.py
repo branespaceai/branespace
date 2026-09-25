@@ -13,6 +13,9 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any, Protocol
 
+from branespace.app.services.agents.runs.sequential.execution.currentness.transactions import (
+    runtime_currentness_transaction,
+)
 from branespace.app.services.agents.runs.sequential.execution.lifecycle.lifecycle_types import (
     SEQUENTIAL_COMPUTER_EXECUTION_MOVE_TYPE,
     SEQUENTIAL_IMAGE_GENERATION_MOVE_TYPE,
@@ -345,7 +348,7 @@ class SequentialAgentRunTerminalizer:
         terminal_job: Job | None = None
         terminal_run: Run | None = None
         try:
-            with self._transactions.transaction() as active_scope:
+            with runtime_currentness_transaction(self._transactions) as active_scope:
                 scope = active_scope
                 job, run, delegation, moves, metadata = self._require_running_root(
                     job_id=job_id,

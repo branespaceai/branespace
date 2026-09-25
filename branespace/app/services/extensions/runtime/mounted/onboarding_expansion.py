@@ -10,6 +10,10 @@ from ..loading.dtos import ActivatedPluginManifestDigest, PluginRuntimeLoadState
 from ..loading.queries import PluginRuntimeLoadingResult
 from ..loading.runtime_loading import load_plugin_runtime_providers
 from .mount import MountedPluginRuntime
+from .mounted_currentness import (
+    _MountedRuntimeParticipantChanged,
+    _require_mounted_runtime_current,
+)
 
 ONBOARDING_RUNTIME_PLUGIN_IDS = frozenset(
     {
@@ -45,6 +49,10 @@ class OnboardingRuntimeExpansionError(RuntimeError):
     pass
 
 
+class OnboardingRuntimeRestartRequired(OnboardingRuntimeExpansionError):
+    """An already mounted participant changed outside monotonic expansion."""
+
+
 @dataclass(frozen=True, slots=True)
 class OnboardingRuntimeExpansionResult:
     changed: bool
@@ -74,6 +82,15 @@ def expand_mounted_onboarding_runtime(
         if type(current) is not PluginRuntimeLoadingResult:
             raise ValueError
         current_ids = _loaded_plugin_ids(current)
+        if current_ids:
+            observed = _require_mounted_runtime_current(
+                home=resolve_home(home),
+                plugin_source_roots=roots,
+                mounted_runtime=mounted_runtime,
+                selected_plugin_ids=tuple(sorted(current_ids)),
+            )
+            if observed is not current:
+                raise ValueError
         if required.issubset(current_ids):
             _require_loaded_identities(current, plugin_ids=required)
             return OnboardingRuntimeExpansionResult(
@@ -177,8 +194,48 @@ def expand_mounted_onboarding_runtime(
             expanded_plugin_ids=expanded,
             loading_result=candidate,
         )
+    except _MountedRuntimeParticipantChanged:
+        raise OnboardingRuntimeRestartRequired(
+            "a mounted plugin changed; restart Core to load the activated release."
+        ) from None
     except OnboardingRuntimeExpansionError:
         raise
+    except Exception:
+        raise OnboardingRuntimeExpansionError(ONBOARDING_RUNTIME_EXPANSION_UNAVAILABLE) from None
+
+
+def current_onboarding_runtime_plugin_ids(
+    *,
+    home: Path | None,
+    plugin_source_roots: Iterable[Path],
+    mounted_runtime: MountedPluginRuntime,
+) -> tuple[str, ...]:
+    """Exclude stale mounted releases from onboarding readiness, without loading code."""
+    try:
+        roots = tuple(Path(root) for root in plugin_source_roots)
+        current = mounted_runtime.loading_result_for_host(
+            app_home=resolve_home(home), source_roots=roots
+        )
+        current_ids = []
+        for plugin_id in sorted(_loaded_plugin_ids(current)):
+            try:
+                observed = _require_mounted_runtime_current(
+                    home=resolve_home(home),
+                    plugin_source_roots=roots,
+                    mounted_runtime=mounted_runtime,
+                    selected_plugin_ids=(plugin_id,),
+                )
+                if observed is not current:
+                    raise ValueError
+            except _MountedRuntimeParticipantChanged:
+                continue
+            current_ids.append(plugin_id)
+        if (
+            mounted_runtime.loading_result_for_host(app_home=resolve_home(home), source_roots=roots)
+            is not current
+        ):
+            raise ValueError
+        return tuple(current_ids)
     except Exception:
         raise OnboardingRuntimeExpansionError(ONBOARDING_RUNTIME_EXPANSION_UNAVAILABLE) from None
 

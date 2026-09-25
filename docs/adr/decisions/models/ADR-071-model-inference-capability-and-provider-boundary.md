@@ -6,6 +6,13 @@ Date: 2026-07-01
 
 Accepted
 
+Owner-requested in-place amendment on 2026-09-24, coordinated with ADR-081/121:
+structured success requires complete validated JSON, not native constrained
+generation. Providers may convey the exact result schema as a generation
+instruction without a model-name allowlist. Native schema support is optional.
+Exact request/response packages, authority, completion and validation remain
+unchanged; this changes provider translation, not the consumer's value grammar.
+
 Amended by ADR-121 on 2026-09-15 to admit the separate
 `model.infer.structured.v1` contract for a bound Memory retention child,
 including Memory inside a native-function-tool Agent profile. Existing text,
@@ -202,13 +209,31 @@ translation failures, including generated JSON rejected inside the adapter,
 retain ADR-081's typed `provider_failed` classification. Both paths withhold
 the semantic result; neither authorizes fallback or retry.
 
-The selected provider/model must explicitly support the new exact package and
-requested schema before model disclosure. Core independently validates the
-returned instance even when native constraints were requested. Unsupported
-constraints are rejected rather than omitted, weakened or translated into a
-plain-text request. Provider-local wire wrappers may be validated and removed
-without changing the consumer's value grammar or input order. Provider model
-lists and inert options are not compatibility or availability guarantees.
+The selected provider must declare the exact structured package and validate
+the requested schema before model disclosure. Under the 2026-09-24 amendment,
+native schema enforcement is optional: the adapter may convey the exact schema
+as a generation instruction in its ordinary text-generation protocol. This is
+one implementation of the structured contract, not a fallback invocation of a
+different contract. Unsupported contract constraints are rejected rather than
+omitted, weakened or accepted without validation. Core independently validates
+the returned instance in every case. A finite model-name allowlist is not an
+admission requirement; model catalogs cannot guarantee generation success.
+
+The published structured semantic profile's prohibition on replacing unsupported
+constraints with text inference remains a prohibition on dropping the structured
+contract or its validation. Schema-instructed provider translation still returns
+only the same validated structured envelope; it is not ordinary text success.
+The package bytes and digests therefore remain unchanged.
+
+Provider-local formatting instructions may accompany the unchanged ordered
+consumer text. An adapter may remove bounded outer JSON whitespace and one
+whole-output Markdown fence (unlabelled or `json`, case-insensitive, LF or CRLF)
+before canonicalization. It must not extract a substring from prose, choose
+among several candidate values, repair malformed JSON, or accept partial output.
+The exact schema, byte/depth/node limits and completion evidence still apply.
+The selected model is sent unchanged; no model substitution or second inference
+attempt is authorized. Provider-resolved response aliases are protocol metadata,
+not a new routing decision or independent proof of remote model identity.
 
 ADR-079's existing `model.infer.authority_scope.v1` continues to identify the
 same exact caller/provider/model/egress/connection effect. Its current grant is

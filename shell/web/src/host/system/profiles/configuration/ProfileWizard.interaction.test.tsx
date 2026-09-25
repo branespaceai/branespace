@@ -108,6 +108,8 @@ test("Next validates this step, Previous preserves the draft, and only Finish sa
 test("review explains missing choices and cannot save an incomplete draft", () => {
   const { host: _host, button, save } = fixture();
   const review = button("Review");
+  expect(review.closest('[role="menu"]')?.classList.contains("br-popup")).toBe(true);
+  expect(review.closest('[role="menu"]')?.classList.contains("br-menu")).toBe(true);
   expect(review.closest('[role="dialog"]')).toBe(button("Go to profile step").closest('[role="dialog"]'));
   expect(review.closest('[aria-hidden="true"]')).toBeNull();
   review.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));

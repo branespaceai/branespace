@@ -39,6 +39,7 @@ from branespace.kernel.domain.agents.sequential.contracts.sequential_requirement
     agent_run_sequential_contract_digest,
     agent_run_sequential_execution_profile_is_contextual,
 )
+from branespace.kernel.domain.agents.sessions import history_contracts
 from branespace.kernel.domain.agents.sessions.session_turns import (
     AGENT_SESSION_ARTIFACT_CONTEXT_SELECTION_CONTRACT_DIGEST,
     AGENT_SESSION_ARTIFACT_CONTEXT_SELECTION_SCHEMA_ID,
@@ -648,6 +649,11 @@ def sequential_function_tool_context_egress_scope_v4(
     del disclosure_binding["computer_binding"]["resource_reference"]
     del scope["agent_run_binding_v2_digest"]
     scope["schema_version"] = 4
+    scope["history_disclosure"] = {"class": history_contracts.CONVERSATION_HISTORY_DISCLOSURE_CLASS}
+    scope["selection_contract"] = {
+        "schema_id": history_contracts.AGENT_SESSION_CONTEXT_SELECTION_SCHEMA_ID,
+        "digest": history_contracts.AGENT_SESSION_HISTORY_LIMIT_CONTRACT_DIGEST,
+    }
     scope["agent_run_disclosure_binding_v1_digest"] = _domain_separated_digest(
         protocol="agent.run.function_tool_disclosure_binding.v1",
         field_name="binding",

@@ -30,8 +30,10 @@ from branespace.surfaces.http.features.relevance.relevance_federation.contracts 
     RelevanceAuthorizationEndpointUnavailable,
     RelevanceAuthorizationListProjection,
     RelevanceAuthorizationRouteProjection,
+    RelevanceFederationEndpointBusy,
     RelevanceFederationEndpointNeedsAttention,
     RelevanceFederationEndpointNoEnabledRoutes,
+    RelevanceFederationEndpointPending,
     RelevanceFederationEndpointPermissionNeeded,
     RelevanceFederationEndpointProjection,
     RelevanceFederationEndpointUnavailable,
@@ -149,6 +151,28 @@ class AppRelevanceFederationEndpoint:
             if lane.state is RelevanceCoordinationLaneState.RESPONSE_ACCEPTED
         )
         if not accepted_lanes:
+            # Only explicit pre-dispatch deferrals can invite another read.
+            # A partial federation, lost response or unavailable route cannot.
+            if all(
+                lane.reason_code in {
+                    RelevanceLanePreparationState.INDEXING_PENDING.value,
+                    RelevanceLanePreparationState.QUERY_BUSY.value,
+                }
+                and lane.state is RelevanceCoordinationLaneState.PREPARATION_UNAVAILABLE
+                and lane.request is None
+                for lane in enabled_lanes
+            ) and any(
+                lane.reason_code == RelevanceLanePreparationState.INDEXING_PENDING.value
+                for lane in enabled_lanes
+            ):
+                raise RelevanceFederationEndpointPending
+            if all(
+                lane.reason_code == RelevanceLanePreparationState.QUERY_BUSY.value
+                and lane.state is RelevanceCoordinationLaneState.PREPARATION_UNAVAILABLE
+                and lane.request is None
+                for lane in enabled_lanes
+            ):
+                raise RelevanceFederationEndpointBusy
             if any(
                 lane.reason_code == RelevanceLanePreparationState.INDEXING_NEEDS_ATTENTION.value
                 for lane in enabled_lanes

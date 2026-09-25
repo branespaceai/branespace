@@ -58,7 +58,7 @@ export function FunctionToolGrantPanel(props: {
         <p class="function-tool-grants__destination">Uses the connection’s sign-in credential.</p>
       </Show>
       <Show when={row.requirement.role === "conversation_context"}>
-        <p>Send conversation history and selected artifacts to the saved model.</p>
+        <p>Send prior requests (including failed or cancelled turns), completed replies, and selected artifacts to the saved model.</p>
       </Show>
       <Show when={row.requirement.role === "model_tools"}><p>Send the conversation and tool definitions to the selected model.</p></Show>
       <Show when={row.requirement.role === "agent_use"}><p>Let the agent choose this tool while working on your request.</p></Show>

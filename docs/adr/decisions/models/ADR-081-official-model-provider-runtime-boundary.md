@@ -6,6 +6,16 @@ Date: 2026-07-04
 
 Accepted
 
+Owner-approved in-place amendment on 2026-09-24: long embedding inputs retain
+all text through provider-owned, metadata-sized chunk preprocessing. The public
+one-vector-per-input contract and exact authority remain unchanged.
+
+Owner-requested in-place amendment on 2026-09-24, coordinated with ADR-071/121:
+the old native-schema-only rule is replaced by provider-owned schema instruction
+and strict result validation. Native enforcement is optional, and finite model
+lists do not gate structured inference. The exact selected model, authority,
+package, terminal outcomes and prohibition on automatic retries are unchanged.
+
 Amended by ADR-168 on 2026-09-21 to admit provider-local input/output token
 normalization through its optional operation-scoped usage callback. Provider
 wire formats stay plugin-local, missing counts remain unknown, and existing
@@ -13,7 +23,7 @@ model response packages and their empty usage fields remain immutable.
 
 Amended by ADR-121 on 2026-09-15 to admit explicit provider support for
 `model.infer.structured.v1` only for the independently bound Memory retention
-child. Native schema enforcement and closed completion/refusal mapping remain
+child. Schema translation and closed completion/refusal mapping remain
 provider-local. Ordinary and native-tools request/response behavior is unchanged.
 
 Amended by ADR-121 on 2026-07-17 to admit separate OpenAI and Ollama
@@ -77,16 +87,25 @@ not standards for unrelated providers.
 For ADR-121's 2026-09-15 focused amendment, a provider may additionally declare
 the exact `model.infer.structured.v1` package. Its existing provider identity
 and ADR-079 authority descriptor may be reused; the structured sidecar and
-selected model/schema compatibility are separately required. A model listing,
+schema validation are separately required. A model listing,
 ordinary text claim or current leaf-model grant alone is insufficient.
 
-The adapter must request native schema constraints for the exact selected
-model and endpoint, or reject before inference egress. It must not silently
-drop schema keywords, fall back to text generation, rewrite the prompt, reorder
-input blocks, change the Agent's main tool protocol, or retry an incomplete or
-uncertain inference. Provider-specific protocol wrappers may be validated and
-unwrapped before returning the exact consumer schema's value. Their names and
-grammar do not become feature semantics or kernel provider rules.
+The 2026-09-24 amendment removes the requirement to request native schema
+constraints. An adapter may send the exact schema as an instruction through its
+ordinary text-generation endpoint, with the selected model unchanged. It must
+validate the result against that schema. Native enforcement may additionally
+be used when supported, but is not the source of structured-result validity.
+An adapter must not enumerate model names to admit this portable path, drop
+schema keywords, rewrite or reorder consumer input, change the Agent's main
+tool protocol, or retry an incomplete or uncertain inference. Unsupported
+endpoints/models and invalid generation remain ordinary typed failures.
+
+Provider-specific protocol wrappers and the bounded whole-output Markdown
+framing admitted by ADR-071 may be removed before canonicalization. No prose
+search, best-effort JSON repair or automatic regeneration is permitted. Provider
+response aliases may be observed as metadata; they do not replace the exact
+model in the authorized request or establish independent remote identity proof.
+These translation rules do not become Memory semantics or kernel provider code.
 
 Only confirmed complete generation may carry `value_canonical_json`. The
 adapter maps incomplete output, provider stops and refusals to the closed
@@ -295,9 +314,27 @@ required secrets:      none
 OpenAI uses its native embedding protocol, restores indexed results to input
 order, and reports `provider_managed` revision identity when no immutable
 model-weight revision is exposed. Ollama retains the loopback/proxy-bypass
-boundary, uses its native embedding protocol with the exact ordered batch,
+boundary, uses its native embedding protocol, preserves original input order,
 must not silently truncate input, applies no generation sampling settings, and
 reports the resolved local digest and dimensions.
+
+The 2026-09-24 long-input amendment replaces the single native batch assumption.
+An embedding provider may partition every input using the selected model's
+advertised context metadata and combine all chunk vectors into one normalized,
+weighted representation per original input. No chunk text may be omitted.
+Tokenizer access is provider-owned; conservative sizing without an exact tokenizer
+must be documented and server-side truncation stays disabled. Missing or invalid
+capacity metadata fails closed instead of guessing from model names. The provider
+must commit the chunk recipe and capacity to its preprocessing identity so that
+existing vector spaces cannot silently acquire changed semantics. Pooling preserves
+coverage of input text, not passage-level retrieval or unchanged ranking quality.
+
+Each native batch rechecks operation-scoped authority and connection identity.
+One bounded invocation deadline covers all batches. Partial failure returns no
+partial vector success and never retries a dispatched batch. Existing uncertain
+outcomes and explicit rebuild authority remain unchanged. Chunking, normalization,
+and provider-native capacity interpretation stay outside Core; the public embedding
+packages and one-vector-per-input cardinality are unchanged.
 
 Each plugin may publish `model.provider_options.v1` only for providers it owns.
 OpenAI uses a bounded plugin-maintained compatible list. Ollama may use bounded

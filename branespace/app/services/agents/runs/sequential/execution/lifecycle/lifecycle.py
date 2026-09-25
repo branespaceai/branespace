@@ -6,6 +6,9 @@ from collections.abc import Callable, Mapping
 from threading import RLock, get_ident
 from typing import Any, NoReturn, final
 
+from branespace.app.services.agents.runs.sequential.execution.currentness.transactions import (
+    runtime_currentness_transaction,
+)
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.agents.runs.agent_run_primitives import AGENT_RUN_JOB_TYPE
 from branespace.kernel.domain.agents.sequential.contracts.sequential_contracts import (
@@ -467,7 +470,7 @@ class SequentialAgentMoveLifecycleOwner:
         intent: SequentialMoveIntentEvidence | None = None
         scope: TransactionScope | None = None
         try:
-            with self._transactions.transaction() as scope:
+            with runtime_currentness_transaction(self._transactions) as scope:
                 self._require_completed_prefix_in_current_transaction()
                 proven_revision = self._session.require_callback_admission_in_current_transaction(
                     scope=scope,
@@ -531,7 +534,7 @@ class SequentialAgentMoveLifecycleOwner:
         terminal: SequentialMoveTerminalEvidence | None = None
         scope: TransactionScope | None = None
         try:
-            with self._transactions.transaction() as scope:
+            with runtime_currentness_transaction(self._transactions) as scope:
                 self._require_t2_prefix_in_current_transaction(running_move)
                 terminal = append_terminal(
                     scope=scope,

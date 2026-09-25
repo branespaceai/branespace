@@ -48,6 +48,7 @@ from ..runtime.database import (
     open_relevance_provider_database_controller,
     prepare_relevance_provider_database_binding,
 )
+from ..sources.canonical import canonical_growth_preserves_material
 from .authorization import (
     require_relevance_host_projection_maintenance_authorization,
 )
@@ -356,7 +357,16 @@ class RelevanceHostProjectionWorkerInvoker:
                     operation=operation,
                 )
             )
-            require_current()
+            # Source writes do not invalidate an exact completed operation.
+            # Keep authority/route fences, then let settlement coalesce its
+            # newer watermark without misclassifying the known receipt.
+            self._require_operation_current(
+                record=record,
+                prepared=prepared,
+                operation=operation,
+                require_exact_target=False,
+                retirement=retirement,
+            )
             return result
         finally:
             context._revoke()
@@ -396,8 +406,22 @@ class RelevanceHostProjectionWorkerInvoker:
             require_maintenance_authorization=require_authorized,
         )
         current_revision = current.source_coordinate.corpus_revision
-        if current_revision < operation.target_corpus_revision or (
-            require_exact_target and current_revision != operation.target_corpus_revision
+        target_revision = operation.target_corpus_revision
+        if require_exact_target and current_revision > target_revision:
+            # An assistant reply can be published after a user-message batch
+            # was sealed. Prove that only immutable messages were appended;
+            # retain the exact batch/operation and coalesce after its receipt.
+            # Eligibility changes, change-back and other sources still fail.
+            with self._database_sessions.readonly() as connection:
+                if canonical_growth_preserves_material(
+                    connection,
+                    current.source,
+                    after_revision=target_revision,
+                    minimum_revision=current_revision,
+                ):
+                    return
+        if current_revision < target_revision or (
+            require_exact_target and current_revision != target_revision
         ):
             raise RelevanceHostProjectionMaintenanceUnavailable(
                 "relevance source target is no longer exact"

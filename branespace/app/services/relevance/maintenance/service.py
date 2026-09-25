@@ -65,6 +65,7 @@ from .contracts import (
     _attempt,
 )
 from .custody import RelevanceHostProjectionJobCustody
+from .diagnostics import report_worker_failure
 from .materialization import (
     materialize_relevance_host_projection_batch,
 )
@@ -459,6 +460,16 @@ class RelevanceHostProjectionMaintenanceService:
                 promoted,
             )
 
+        if (
+            record.checkpoint.settled_operation_kind
+            is RelevanceHostProjectionOperationKind.FINALIZE
+            and prepared.source_coordinate.corpus_revision
+            > record.checkpoint.indexed_through_revision
+        ):
+            return self._invalidate_record(
+                record=record,
+                reason_code="relevance.maintenance.target_advanced_before_promotion",
+            )
         if prepared.source_coordinate.corpus_revision > record.checkpoint.target_corpus_revision:
             self._require_authorization(prepared.maintenance_authority_scope)
             coalesced = store.coalesce_target(
@@ -600,10 +611,11 @@ class RelevanceHostProjectionMaintenanceService:
                 request=request,
                 require_exact_target=True,
             )
-        except Exception:
+        except Exception as error:
             # The provider may have committed. The durable in-flight operation
             # is intentionally retained and the next attempt asks only for its
             # exact receipt; it never reconstructs source payload under this id.
+            report_worker_failure(record, error)
             return _attempt(
                 RelevanceHostProjectionMaintenanceState.RETRY,
                 "relevance.maintenance.provider_outcome_unresolved",

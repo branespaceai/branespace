@@ -290,10 +290,8 @@ export function validateNeighborhoodFreshness(
 }
 
 export function boundedString(value: unknown, minimum: number, maximum: number): value is string {
-  return (
-    typeof value === "string" &&
-    value.length >= minimum &&
-    value.length <= maximum &&
-    !value.includes("\0")
-  );
+  if (typeof value !== "string") return false;
+  // Match Core and JSON Schema character limits, including non-BMP text.
+  const length = Array.from(value).length;
+  return length >= minimum && length <= maximum && !value.includes("\0");
 }

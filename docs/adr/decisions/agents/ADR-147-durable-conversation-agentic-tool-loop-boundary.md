@@ -6,6 +6,11 @@ Date: 2026-08-27
 
 Accepted
 
+Coordinated with ADR-138’s owner-approved 2026-09-24 text-selection amendment:
+current conversation context includes submitted text from failed/cancelled turns
+under selection v2 and fresh exact context authority. Historical scopes/events
+retain their meaning; unfinished outputs and uncertain-effect recovery are unchanged.
+
 Amended by ADR-159's owner-approved 2026-09-22 model-round policy amendment only
 for its function-tool execution profiles: a prepared/current `agent.run` policy
 replaces their fixed 33-round ceiling, with initial and historical value 33.

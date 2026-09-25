@@ -28,6 +28,10 @@ class SpatialSemanticNeighborhoodEndpointPending(SpatialSemanticNeighborhoodEndp
     pass
 
 
+class SpatialSemanticNeighborhoodEndpointBusy(SpatialSemanticNeighborhoodEndpointError):
+    """The query was not dispatched because its route is occupied."""
+
+
 class SpatialSemanticNeighborhoodEndpointNeedsAttention(SpatialSemanticNeighborhoodEndpointError):
     pass
 
@@ -117,6 +121,7 @@ class SpatialSemanticNeighborhoodEndpoint(Protocol):
 __all__ = (
     "SpatialSemanticNeighborhoodEdgeProjection",
     "SpatialSemanticNeighborhoodEndpoint",
+    "SpatialSemanticNeighborhoodEndpointBusy",
     "SpatialSemanticNeighborhoodEndpointConflict",
     "SpatialSemanticNeighborhoodEndpointCursorExpired",
     "SpatialSemanticNeighborhoodEndpointCursorStale",

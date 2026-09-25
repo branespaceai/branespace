@@ -107,7 +107,7 @@ export function renderAuthority(
   elements.runDetails.hidden = false;
   elements.runDetails.open = true;
   elements.authorityStatus.textContent = toolAware
-    ? `Authorization required for ${preset.displayName}. Granting authorizes the complete exact set required by the selected autonomous profile: ${grantSeparation(authority)} Each grant persists independently until revoked. Authorizing does not start a run.`
+    ? `Authorization required for ${preset.displayName}. Granting authorizes the complete exact set required by the selected autonomous profile: ${grantSeparation(authority)} ${historyDisclosure(authority)} Each grant persists independently until revoked. Authorizing does not start a run.`
     : `Authorization required for ${preset.displayName}. ${historyDisclosure(authority)} ` +
     "Eligible completed conversation files are included by default. The conversation-context grant " +
     `persists until revoked. ${grantSeparation(authority)} ` +
@@ -136,8 +136,8 @@ function grantSeparation(authority: ModelOnlyRunAuthority): string {
 
 function historyDisclosure(authority: ModelOnlyRunAuthority): string {
   return ["external_provider", "cloud_api"].includes(authority.dataEgressClass)
-    ? "Authorizing permits bounded prior conversation text and selected files to be sent to the exact selected provider."
-    : "Authorizing permits this exact profile to use bounded prior conversation text and selected files.";
+    ? "Authorizing permits bounded prior requests (including failed or cancelled turns), completed replies, and selected files to be sent to the exact selected provider."
+    : "Authorizing permits this exact profile to use bounded prior requests (including failed or cancelled turns), completed replies, and selected files.";
 }
 
 export function renderAuthorityError(
@@ -297,7 +297,7 @@ function renderToolGrantManagement(
   }
 }
 
-function authorityGrantLabel(kind: AgentRunAuthorityGrantKind): string {
+export function authorityGrantLabel(kind: AgentRunAuthorityGrantKind): string {
   if (kind === "leaf_model") return "Leaf model";
   if (kind === "conversation_history") return "Conversation context";
   if (kind === "memory_retention") return "Memory retention";

@@ -81,6 +81,12 @@ export function providerOptionLabel(
     provider.providerId,
     provider.providerPluginId,
   );
+  if (
+    provider.providerPluginId === "ai.branespace.core.agentic_engine" &&
+    provider.providerId === "ai.branespace.core.agentic_engine.agent_run.sequential_trusted_host"
+  ) {
+    return `${base} — Full agentic engine`;
+  }
   const duplicateCount = peers.filter(
     (peer) =>
       providerDisplayName(peer.providerId, peer.providerPluginId) === base,

@@ -8,6 +8,7 @@ import {
   vi,
 } from "vitest";
 import { GRANT_PROFILE } from "../../../../test-support/functionToolGrants";
+import { defaultSequentialCatalog } from "../../../modules/agentic/interactionFixtures/profiles.test.fixture";
 import type { RunRequestControlsSource } from "../../../contracts/agents/runRequestControls";
 import type { FunctionToolGrantOperations } from "../../../contracts/functionTools/functionToolGrants";
 import type { FunctionToolProfileOperations } from "../../../contracts/functionTools/functionTools";
@@ -389,8 +390,8 @@ describe("SystemSurface Core projection boundary", () => {
       "Capability contracts",
     ]);
     selectProfileCategory(host, "contracts");
-    clickButton(host, "Expand Agent Run contracts");
-    clickButton(host, "View details for agent.run.model-only.v1");
+    clickButton(host, "View Agent Run contracts");
+    clickButton(document.body, "View details for agent.run.model-only.v1");
     expect(document.body.textContent).toContain("model-only.v1");
     expect(document.body.textContent).toContain("Capability contracts");
 
@@ -703,10 +704,16 @@ describe("SystemSurface Core projection boundary", () => {
     const host = document.createElement("div");
     document.body.append(host);
     const [revision, setRevision] = createSignal(0);
+    let configured = false;
+    const operations = onboardingOperations({
+      listSequentialCompositionPresets: vi.fn(async () => configured ? defaultSequentialCatalog() : { defaultPresetId: null, presets: [] }),
+      listEmbeddingTargetPresets: vi.fn().mockResolvedValue({ defaultPresetId: null, presets: [] }),
+    });
     const disposeSolid = render(
       () => (
         <SystemSurface
           coreConfigurationRevision={revision()}
+          compositionPresets={operations}
           pluginLifecycle={undefined}
           pluginSettings={undefined}
         />
@@ -719,9 +726,14 @@ describe("SystemSurface Core projection boundary", () => {
     });
 
     await waitFor(() => document.body.textContent?.includes("Example plugin"));
-    const initialFetchCount = fetchMock.mock.calls.length;
+    clickButton(host, "Profiles");
+    await waitFor(() => !buttonByLabel(document.body, "Refresh profiles").disabled);
+    expect(document.body.textContent).toContain("No run profiles yet");
+    configured = true;
     setRevision(1);
-    await waitFor(() => fetchMock.mock.calls.length === initialFetchCount + 5);
+    await waitFor(() => document.body.textContent?.includes("Agent profile — gpt-5.6"));
+    expect(operations.listSequentialCompositionPresets).toHaveBeenCalledTimes(2);
+    expect(operations.applyOnboarding).not.toHaveBeenCalled();
   });
 
   test("refreshes durable projections when locked command authority becomes available", async () => {

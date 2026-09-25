@@ -66,7 +66,7 @@ describe("ordinary response-filter review in the conversation", () => {
     await waitFor(() => host.textContent?.includes("No optional filters are selected"));
     expect(host.textContent).toContain("check the response before publishing");
     expect(f.ops.decide).not.toHaveBeenCalled();
-    expect(host.querySelector("details")?.open).toBe(false);
+    expect(host.querySelector<HTMLDetailsElement>('[aria-label="Review response filters"] details')?.open).toBe(false);
   });
   test.each(["agent.run.single_move.conversation_history.model_only.v1", "agent.run.sequential.conversation_contextual_tools_trusted_host.v4"])("does not poll unsupported profile %s", async (executionProfile) => {
     const f = fixture();

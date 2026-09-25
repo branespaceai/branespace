@@ -70,7 +70,8 @@ export function requireBoundedText(
   maximum: number,
   label: string,
 ): string {
-  if (typeof value !== "string" || value.length > maximum) {
+  // Core and JSON Schema measure text in Unicode code points, not UTF-16 units.
+  if (typeof value !== "string" || Array.from(value).length > maximum) {
     throw new TypeError(`${label} is invalid.`);
   }
   return value;

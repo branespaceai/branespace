@@ -1,6 +1,8 @@
 import type { JsonValue } from "./pluginSettings";
 
 export interface PluginLifecycleProjection {
+  readonly summary?: string | null;
+  readonly description?: string | null;
   readonly pluginId: string;
   readonly name: string;
   readonly version: string;

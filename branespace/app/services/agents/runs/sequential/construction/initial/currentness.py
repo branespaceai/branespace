@@ -8,6 +8,7 @@ from typing import NoReturn
 from branespace.app.runtime.agent_worker.recipe import (
     AgentRunSequentialWorkerLaunchRecipe,
 )
+from branespace.app.runtime.plugins.snapshot_imports import plugin_runtime_callback_gate
 from branespace.app.services.agents.runs.sequential.callbacks.computer.execution.resource_profile import (
     SequentialRunComputerResourcePreparation,
     sequential_run_computer_resource_matches_profile,
@@ -211,7 +212,7 @@ class SequentialRunResponseConstructionInitialCurrentnessCustody:
             ) from None
 
     def _claim_for_prepared_owner(self, **values: object) -> bool:
-        with self._lock:
+        with plugin_runtime_callback_gate(), self._lock:
             if self._prepared_owner_claimed or not _exact_inputs_attempt(self, **values):
                 return False
             self._prepared_owner_claimed = "prepared"
@@ -444,7 +445,7 @@ def _inspect_without_challenge(
 ) -> SequentialRunResponseConstructionInitialCurrentnessResult:
     if get_ident() != custody._owner_thread_id:
         return UNAVAILABLE_RESPONSE_CONSTRUCTION_INITIAL_RUN
-    with custody._lock:
+    with plugin_runtime_callback_gate(), custody._lock:
         if custody._state != "ready":
             return _drift(
                 SequentialRunResponseConstructionSupervisedChallengeInvalidationCode.GENERATION_CHANGED
@@ -464,7 +465,7 @@ def _inspect_attempt(
         or type(challenge) is not SequentialRunResponseConstructionSupervisedChallenge
     ):
         return UNAVAILABLE_RESPONSE_CONSTRUCTION_INITIAL_RUN
-    with custody._lock:
+    with plugin_runtime_callback_gate(), custody._lock:
         if custody._state != "ready":
             return _drift(
                 SequentialRunResponseConstructionSupervisedChallengeInvalidationCode.GENERATION_CHANGED

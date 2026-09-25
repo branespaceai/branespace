@@ -21,6 +21,29 @@ import {
 import type { TrustedShellSession } from "./trustedShellSession";
 
 describe("stable Shell authority controller", () => {
+  test("releases the exact hold after an agent-busy refusal without retiring the running generation", async () => {
+    const busy = new ApiClientError("Please try again after all agents finish.", "http", 422);
+    const lifecycleMutation = vi.fn().mockRejectedValue(busy);
+    const first = fakeSession("first", { lifecycleMutation });
+    const recovery = fakeRecovery(async () => fakeSession("unused").session);
+    const verify = vi.fn();
+    const controller = createStableShellAuthorityController(first.session, recovery.value);
+    try {
+      await expect(controller.reconcileManagedRuntime({
+        kind: "mutation", operation: "activate", options: MUTATION_OPTIONS, verify,
+      })).rejects.toBe(busy);
+      expect(controller.snapshot()).toEqual({ generation: 1, state: "active" });
+      expect(first.isActive()).toBe(true);
+      expect(recovery.clearManagedRuntimeHold).toHaveBeenCalledOnce();
+      expect(recovery.renew).not.toHaveBeenCalled();
+      expect(verify).not.toHaveBeenCalled();
+      expect(lifecycleMutation).toHaveBeenCalledOnce();
+      await expect(controller.commands.queryMemoryItems({ limit: 1 })).resolves.toBe("first");
+    } finally {
+      controller.dispose();
+    }
+  });
+
   test("holds the recovered generation locked until managed runtime verification", async () => {
     vi.useFakeTimers();
     try {

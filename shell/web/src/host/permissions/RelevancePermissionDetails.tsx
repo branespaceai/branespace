@@ -48,7 +48,7 @@ export function RelevancePermissionDetails(props: {
           ? "The declared ranking destination runs on this device."
           : route().dataEgressClass === "external_provider" || route().dataEgressClass === "user_owned_remote"
             ? "This data leaves this device for the declared recipient."
-            : "Review the declared data-sharing class above before authorizing this destination."} Authorization applies only to this source and the current conversation.</p>
+            : "Review the declared data-sharing class above before authorizing this destination."} Authorization applies to this exact source, purpose, and destination until revoked or its binding changes. It can be used by later conversations with the same scope.</p>
       </div>
     </Show>
     <Show when={maintenance() && route().authorityScopeDigest}>

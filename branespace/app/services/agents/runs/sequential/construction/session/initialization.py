@@ -26,6 +26,9 @@ from branespace.app.services.agents.runs.sequential.construction.initial.memory_
     SequentialResponseConstructionBoundMemoryRunCustody,
     _require_sequential_response_construction_initial_memory_owner_mode,
 )
+from branespace.app.services.agents.runs.sequential.execution.currentness.transactions import (
+    runtime_currentness_transaction,
+)
 from branespace.app.services.agents.runs.sequential.preparation.session.challenge_initialization import (
     _scope_seed_matches_computer_profile,
     _transaction_utc_timestamp,
@@ -271,7 +274,7 @@ def _initialize_approved_sequential_response_construction_agent_session(
                 connection,
                 transactions=transactions,
             )
-            with transactions.transaction() as scope:
+            with runtime_currentness_transaction(transactions) as scope:
                 transaction_now = _transaction_utc_timestamp(connection)
                 inspection = currentness.inspect_before_consumption(challenge=approved_challenge)
                 if inspection.state == "drift":

@@ -10,6 +10,7 @@ from typing import NoReturn
 from branespace.app.runtime.agent_worker.recipe import (
     AgentRunSequentialWorkerLaunchRecipe,
 )
+from branespace.app.runtime.plugins.snapshot_imports import plugin_runtime_callback_gate
 from branespace.app.services.agents.runs.sequential.callbacks.computer.execution.resource_profile import (
     SequentialRunComputerResourcePreparation,
     sequential_run_computer_resource_matches_profile,
@@ -179,7 +180,7 @@ class SequentialRunConsumedLiveCustody:
         object,
         SequentialBoundMemoryRunCustody | None,
     ]:
-        with self._lock:
+        with plugin_runtime_callback_gate(), self._lock:
             if get_ident() != self._owner_thread_id or self._claimed:
                 raise RuntimeError(_INITIAL_CURRENTNESS_UNAVAILABLE)
             session_claim = self._session.claim_for_worker_launch()
@@ -194,7 +195,7 @@ class SequentialRunConsumedLiveCustody:
     def _revoke_before_worker_launch(self) -> None:
         """Freeze transferred Memory if the final result handoff is uncertain."""
 
-        with self._lock:
+        with plugin_runtime_callback_gate(), self._lock:
             if self._claimed:
                 return
             self._claimed = True
@@ -359,7 +360,7 @@ class SequentialRunInitialCurrentnessCustody:
         """Return the exact sealed settings object while initial custody is live."""
 
         self._require_thread()
-        with self._lock:
+        with plugin_runtime_callback_gate(), self._lock:
             composition = self._composition
             if (
                 self._state != "ready"
@@ -378,7 +379,7 @@ class SequentialRunInitialCurrentnessCustody:
         """Seal exact mutable Core authority rows for the consumption transaction."""
 
         self._require_thread()
-        with self._lock:
+        with plugin_runtime_callback_gate(), self._lock:
             composition = self._composition
             if (
                 self._state != "ready"
@@ -435,7 +436,7 @@ class SequentialRunInitialCurrentnessCustody:
         """Inspect exact live generation, roles, resource, and sealed plan."""
 
         self._require_thread()
-        with self._lock:
+        with plugin_runtime_callback_gate(), self._lock:
             composition = self._composition
             if self._state != "ready":
                 return _drift(SequentialRunSupervisedChallengeInvalidationCode.GENERATION_CHANGED)
@@ -563,7 +564,7 @@ class SequentialRunInitialCurrentnessCustody:
         """Transfer the exact transient composition after strict consumed readback."""
 
         self._require_thread()
-        with self._lock:
+        with plugin_runtime_callback_gate(), self._lock:
             composition = self._composition
             challenge = consumed_claim.challenge
             if (
@@ -602,7 +603,7 @@ class SequentialRunInitialCurrentnessCustody:
     def _revoke_for_live_challenge_registry(self) -> None:
         """Revoke the exact untransferred Memory and computer owners once."""
 
-        with self._lock:
+        with plugin_runtime_callback_gate(), self._lock:
             if self._state in {"revoked", "transferred"}:
                 return
             if self._state != "ready":
@@ -617,10 +618,10 @@ class SequentialRunInitialCurrentnessCustody:
         if composition.memory_owner is not None:
             composition.memory_owner.revoke()
         if computer_error is not None:
-            with self._lock:
+            with plugin_runtime_callback_gate(), self._lock:
                 self._state = "ready"
             raise RuntimeError(_INITIAL_CURRENTNESS_UNAVAILABLE) from None
-        with self._lock:
+        with plugin_runtime_callback_gate(), self._lock:
             self._state = "revoked"
 
     def revoke_memory_owner(self) -> None:

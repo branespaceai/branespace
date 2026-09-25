@@ -9,6 +9,9 @@ from threading import get_ident
 from typing import Any
 from uuid import uuid4
 
+from branespace.app.services.agents.runs.sequential.execution.currentness.transactions import (
+    runtime_currentness_transaction,
+)
 from branespace.app.services.agents.runs.sequential.execution.lifecycle.lifecycle_types import (
     SequentialMoveRole,
 )
@@ -343,7 +346,7 @@ class InitializedSequentialAgentSessionPredicate:
         self._require_thread()
         if self._active_callback != (role, callback_ordinal) or self._frozen:
             return False
-        with self._transactions.transaction() as scope:
+        with runtime_currentness_transaction(self._transactions) as scope:
             job = self._runtime.get_job(self._job.id)
             run = self._runtime.get_run(self._run.id)
             delegation = self._delegations.get(self._delegation.delegation_id)
@@ -415,7 +418,7 @@ class InitializedSequentialAgentSessionPredicate:
             self._frozen = True
             return False
         try:
-            with self._transactions.transaction() as scope:
+            with runtime_currentness_transaction(self._transactions) as scope:
                 job = self._runtime.get_job(self._job.id)
                 run = self._runtime.get_run(self._run.id)
                 delegation = self._delegations.get(self._delegation.delegation_id)
@@ -797,7 +800,7 @@ def _initialize_sequential_agent_session(
                 connection,
                 transactions=transactions,
             )
-            with transactions.transaction() as transaction_scope:
+            with runtime_currentness_transaction(transactions) as transaction_scope:
                 effective_seed = delegation_scope_seed
                 durable_challenge = None
                 if approved_challenge is not None:

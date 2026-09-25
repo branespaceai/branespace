@@ -243,13 +243,16 @@ describe("onboarding trusted route client", () => {
     );
   });
 
-  test("preserves a bounded activation failure without exposing raw diagnostics", async () => {
+  test.each([
+    ["activation_runtime_artifact_drift", "new plugin release"],
+    ["runtime_restart_required", "Restart Core to load the activated releases"],
+  ])("preserves %s without exposing raw diagnostics", async (failureCode, explanation) => {
     const client: TrustedRouteClient = {
       get: vi.fn(),
       post: vi.fn(async () => ({
         schema_version: 1,
         state: "rejected",
-        failure_code: "activation_runtime_artifact_drift",
+        failure_code: failureCode,
         completed_steps: [
           "plugin:ai.branespace.core.agentic_engine:enabled",
         ],
@@ -278,12 +281,12 @@ describe("onboarding trusted route client", () => {
     const error = await operation.catch((caught: unknown) => caught);
     expect(error).toBeInstanceOf(OnboardingCommandRejectedError);
     expect(error).toMatchObject({
-      failureCode: "activation_runtime_artifact_drift",
+      failureCode,
       completedSteps: [
         "plugin:ai.branespace.core.agentic_engine:enabled",
       ],
     });
-    expect((error as Error).message).toContain("new plugin release");
+    expect((error as Error).message).toContain(explanation);
     expect(client.post).toHaveBeenCalledWith(
       "/api/v1/onboarding/apply",
       expect.objectContaining({ acceptedStatuses: [422] }),

@@ -1,3 +1,5 @@
+import type { IndexingNoticeSource } from "../../../contracts/relevance/recovery";
+import { ConversationRecoveryNotice } from "../../../host/indexing/conversationRecovery";
 import { isSendShortcut } from "@brane-uikit";
 import type { RunRequestControlsSource } from "../../../contracts/agents/runRequestControls";
 import type { OpenFunctionToolProfileDetails } from "../../../contracts/functionTools/profileNavigation";
@@ -39,6 +41,7 @@ import "../skills/skills.css";
 
 export interface AgenticModuleBindings {
   readonly runtime: AgenticRuntimeOperations;
+  readonly indexingNotice?: IndexingNoticeSource;
   readonly commands: AgenticHostOperations | undefined;
   readonly runControls?: RunRequestControlsSource;
   readonly onOpenFunctionToolProfileDetails?: OpenFunctionToolProfileDetails;
@@ -142,6 +145,7 @@ class AgenticWorkspaceController implements FrontendViewController {
   #constructionAttention = false;
   #responseConstruction: ResponseConstructionController | undefined;
   #elements: WorkspaceElements | undefined;
+  #recoveryNotice: ConversationRecoveryNotice | undefined;
   #tooltipBindings: UiTooltipBinding[] = [];
   #runControlsSubscription: Disposable | undefined;
   #sessionSummarySubscription: Disposable | undefined;
@@ -294,6 +298,9 @@ class AgenticWorkspaceController implements FrontendViewController {
     });
     elements.goal.value = this.#initialDraftText;
     container.append(elements.root);
+    this.#recoveryNotice = new ConversationRecoveryNotice(this.bindings.indexingNotice);
+    this.#recoveryNotice.element.classList.add("spatial-status--composer");
+    elements.composer.before(this.#recoveryNotice.element);
     this.#resizeComposer = bindComposerSizing(elements.goal, this.#lifecycle.signal);
     this.#tooltipBindings = [elements.root, elements.artifactDialog.body,
       elements.artifactDialogHeaderActions, elements.authorityDialog.body]
@@ -305,6 +312,7 @@ class AgenticWorkspaceController implements FrontendViewController {
       cardinality: "one",
       getSnapshot: () => this.#spatialSurface.snapshot({
         readerRoot: elements.reader, composerRoot: elements.composer,
+        recoveryNotice: this.#recoveryNotice,
         getItems: (requiredSourceBraneIds) => collectSpatialItems(elements, this.#sessionId, requiredSourceBraneIds),
       }),
     });
@@ -448,7 +456,7 @@ class AgenticWorkspaceController implements FrontendViewController {
     this.#functionToolRun?.setActive(true);
     this.#functionToolReceipts?.setActive(true);
     this.#projection?.setActive(true);
-    if (this.#elements?.operationApproval.hidden === false) {
+    if (this.#elements?.operationApproval.dataset.approvalId !== undefined) {
       queueMicrotask(() => {
         if (this.#active && !this.#disposed && this.#elements?.operationApproval.hidden === false) this.#elements.operationApproval.focus({ preventScroll: true });
       });
@@ -499,9 +507,11 @@ class AgenticWorkspaceController implements FrontendViewController {
     this.#semanticNavigationSubscription?.dispose();
     this.#semanticNavigationSubscription = undefined;
     this.#spatialSurface.dispose();
+    this.#recoveryNotice?.dispose();
     this.#artifacts.dispose();
     this.#elements?.profile.dispose();
     this.#elements?.profileLoadNotice.dispose();
+    this.#elements?.disposeOperationApproval();
     this.#elements?.authorityDialog.dispose();
     this.#elements?.artifactDialog.dispose();
     this.#elements?.root.remove();

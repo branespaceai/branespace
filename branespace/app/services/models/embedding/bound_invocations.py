@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import logging
 from collections.abc import Callable
+from contextlib import suppress
 from pathlib import Path
 from uuid import uuid4
 
@@ -156,6 +158,7 @@ def _invoke_presealed_model_embedding(
             raise ValueError
         _validate_child(child)
     except Exception:
+        _report_preflight_failure("invocation_validation")
         return _bound_result("unavailable")
 
     current = _inspect_current_embedding_child(
@@ -177,6 +180,7 @@ def _invoke_presealed_model_embedding(
             material_inputs=material_inputs,
         )
     except Exception:
+        _report_preflight_failure("request_validation")
         return _bound_result("request_invalid")
 
     try:
@@ -190,6 +194,7 @@ def _invoke_presealed_model_embedding(
             vault=vault,
         )
     except Exception:
+        _report_preflight_failure("invocation_preparation")
         return _bound_result("unavailable")
     try:
         event_context = _event_context(
@@ -197,6 +202,7 @@ def _invoke_presealed_model_embedding(
             child=child,
         )
     except Exception:
+        _report_preflight_failure("event_context")
         return _bound_result_with_trace(
             prepared=prepared,
             state="unavailable",
@@ -207,12 +213,14 @@ def _invoke_presealed_model_embedding(
             context=event_context,
         )
     except TransactionOutcomeUnknownError:
+        _report_preflight_failure("start_event_outcome_unknown")
         return _bound_result_with_trace(
             prepared=prepared,
             state="outcome_unknown",
             trace_state="unavailable",
         )
-    except Exception:
+    except Exception as error:
+        _report_preflight_failure("start_event_unavailable", error=error)
         return _bound_result_with_trace(
             prepared=prepared,
             state="unavailable",
@@ -363,11 +371,13 @@ def _inspect_current_embedding_child(
     child: _PresealedModelEmbeddingChild,
     _previous: _CurrentEmbeddingChild | None = None,
 ) -> _CurrentEmbeddingChild:
+    stage = "child_validation"
     try:
         _validate_child(child)
         if _previous is not None and _previous._child is not child:
             raise ValueError
         publication = None if _previous is None else _previous._publication
+        stage = "runtime_currentness"
         if publication is None:
             runtime = load_plugin_runtime_providers(
                 home=app_home, plugin_source_roots=plugin_source_roots
@@ -385,12 +395,14 @@ def _inspect_current_embedding_child(
             )
             is not None
         ):
+            _report_preflight_failure("runtime_admission")
             return _CurrentEmbeddingChild(_CurrentEmbeddingChildState.UNAVAILABLE)
         resolve_binding = (
             resolve_projection_embedding_binding
             if type(child.binding) is MultimodalEmbeddingTargetBinding
             else resolve_model_embedding_operation_binding
         )
+        stage = "binding_resolution"
         current_binding = resolve_binding(
             home=app_home,
             plugin_source_roots=plugin_source_roots,
@@ -412,6 +424,7 @@ def _inspect_current_embedding_child(
                 expected_vector_space_digest=child.binding.vector_space_digest,
             )
         current_scope = _scope_from_binding(current_binding)
+        stage = "handler_admission"
         ready_registry = handler_ready_active_capabilities(
             runtime,
             capability_name=MODEL_EMBED_CAPABILITY_NAME,
@@ -441,6 +454,7 @@ def _inspect_current_embedding_child(
             or provider_inspections[0].handler_registered is not True
             or provider_inspections[0].handler_accepts_context is not True
         ):
+            _report_preflight_failure("handler_admission")
             return _CurrentEmbeddingChild(_CurrentEmbeddingChildState.UNAVAILABLE)
     except (
         AttributeError,
@@ -451,14 +465,17 @@ def _inspect_current_embedding_child(
         TypeError,
         ValueError,
     ):
+        _report_preflight_failure(stage)
         return _CurrentEmbeddingChild(_CurrentEmbeddingChildState.UNAVAILABLE)
     if current_binding != child.binding or current_scope != child.authority_scope:
+        _report_preflight_failure("binding_changed")
         return _CurrentEmbeddingChild(_CurrentEmbeddingChildState.DENIED)
     grant_state = _exact_grant_state(
         app_home=app_home,
         child=child,
     )
     if grant_state is not _CurrentEmbeddingChildState.READY:
+        _report_preflight_failure("embedding_authority")
         return _CurrentEmbeddingChild(grant_state)
     if publication is None:
         selected = (child.binding.caller_plugin_id, child.binding.provider_plugin_id)
@@ -476,6 +493,7 @@ def _inspect_current_embedding_child(
                     selected_plugin_ids=selected,
                 )
             except OSError, RuntimeError, TypeError, ValueError:
+                _report_preflight_failure("runtime_publication")
                 return _CurrentEmbeddingChild(_CurrentEmbeddingChildState.UNAVAILABLE)
     return _CurrentEmbeddingChild(
         _CurrentEmbeddingChildState.READY,
@@ -483,6 +501,36 @@ def _inspect_current_embedding_child(
         _publication=publication,
         _child=child,
     )
+
+
+def _report_preflight_failure(stage: str, *, error: Exception | None = None) -> None:
+    # Log only host-authored stages and Core module/line locations. Never log
+    # exception prose, model inputs, bindings, settings, paths or credentials.
+    with suppress(Exception):
+        logger = logging.getLogger(__name__)
+        if error is None:
+            logger.warning("bound_embedding_preflight_unavailable stage=%s", stage)
+            return
+        prefix = str(Path(__file__).resolve().parents[4]) + "/"
+        sites = []
+        seen = set()
+        for _ in range(8):
+            if error is None or id(error) in seen:
+                break
+            seen.add(id(error))
+            trace = error.__traceback__
+            while trace is not None:
+                filename = trace.tb_frame.f_code.co_filename
+                if filename.startswith(prefix):
+                    module = filename[len(prefix) :].removesuffix(".py").replace("/", ".")
+                    sites.append(f"{module}:{trace.tb_lineno}")
+                trace = trace.tb_next
+            error = error.__cause__ or error.__context__
+        logger.warning(
+            "bound_embedding_preflight_unavailable stage=%s host_sites=%s",
+            stage,
+            ",".join(sites[-16:]) or "unavailable",
+        )
 
 
 def _exact_grant_state(

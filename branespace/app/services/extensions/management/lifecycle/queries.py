@@ -3,6 +3,7 @@ from __future__ import annotations
 from collections.abc import Iterable, Mapping
 from pathlib import Path
 
+from branespace.app.runtime.plugins.catalog_metadata import read_plugin_catalog_metadata
 from branespace.app.runtime.plugins.sources import (
     discover_activation_manifest_candidates,
     discover_source_plugins,
@@ -227,7 +228,12 @@ def plugin_list_entry(
         activation_statuses=activation_statuses,
     )
 
+    metadata = {} if source_record is None else read_plugin_catalog_metadata(
+        source_record.manifest_path, plugin_id
+    )
     return PluginListEntry(
+        summary=metadata.get("summary"),
+        description=metadata.get("description"),
         plugin_id=plugin_id,
         name=plugin_name(source_record, lifecycle_record),
         version=plugin_version(source_record, lifecycle_record),

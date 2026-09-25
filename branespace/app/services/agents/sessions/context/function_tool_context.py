@@ -24,7 +24,9 @@ from branespace.app.services.agents.sessions.context.turn_context import (
 )
 from branespace.app.services.agents.sessions.lifecycle.commands import AgentSessionService
 from branespace.bootstrap.adapters.object_store.local.store import LocalObjectStore
-from branespace.data_layer.sqlite.agents.conversation_turns.store import SQLiteAgentSessionTurnStore
+from branespace.data_layer.sqlite.agents.conversation_turns.history import (
+    conversation_history_before,
+)
 from branespace.data_layer.sqlite.agents.delegations.function_tool_turns import (
     function_tool_turn_by_id,
     function_tool_turn_context_events,
@@ -40,13 +42,17 @@ from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfW
 from branespace.kernel.domain.agents.sequential.contracts.sequential_session_metadata import (
     sequential_function_tool_context_egress_scope_v4,
 )
+from branespace.kernel.domain.agents.sessions.context_selection import (
+    context_selection_event_payload,
+)
+from branespace.kernel.domain.agents.sessions.history_contracts import (
+    AGENT_SESSION_HISTORY_LIMIT_CONTRACT_DIGEST,
+)
 from branespace.kernel.domain.agents.sessions.session_turns import (
     AGENT_SESSION_HISTORY_CANDIDATE_FETCH_LIMIT,
-    AGENT_SESSION_HISTORY_LIMIT_CONTRACT_DIGEST,
     AGENT_SESSION_TURN_CONTEXT_SELECTED_EVENT_TYPE,
     AGENT_SESSION_TURN_EVENT_SOURCE,
     AgentSessionTurnState,
-    context_selection_event_payload,
 )
 from branespace.kernel.domain.governance.scoped_permissions import ScopedPermissionGrantStatus
 from branespace.kernel.domain.substrate.json_values import to_json_compatible
@@ -420,7 +426,8 @@ def _require_selection(connection, profile, binding, claimed, origin, presenter_
 
 
 def _history(connection, home, turn):
-    candidates = SQLiteAgentSessionTurnStore(connection).completed_before(
+    candidates = conversation_history_before(
+        connection,
         conversation_id=turn.conversation_id,
         accepted_event_sequence=turn.accepted_event_sequence,
         limit=AGENT_SESSION_HISTORY_CANDIDATE_FETCH_LIMIT,
@@ -445,6 +452,6 @@ def _selection_payload(turn, source, pairs):
             "candidate_watermark": turn.accepted_event_sequence,
             "hard_limit_digest": AGENT_SESSION_HISTORY_LIMIT_CONTRACT_DIGEST,
             "truncated": source.truncated,
-            "selected_pairs": pairs,
+            "selected_turns": pairs,
         }
     )

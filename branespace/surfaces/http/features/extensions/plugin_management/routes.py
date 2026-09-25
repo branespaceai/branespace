@@ -26,6 +26,7 @@ from branespace.surfaces.http.features.extensions.plugin_management.catalog_sche
 )
 from branespace.surfaces.http.features.extensions.plugin_management.contracts import (
     PluginContractCatalogProjectionLimitExceeded,
+    PluginLifecycleAgentActivityRejected,
     PluginLifecycleCommand,
     PluginLifecycleCommandRejected,
     PluginLifecycleIdentityConflict,
@@ -338,6 +339,8 @@ async def post_plugin_install(
         )
     except PluginLifecycleIdentityConflict:
         raise_http_error(409, "Plugin lifecycle identity conflict.")
+    except PluginLifecycleAgentActivityRejected:
+        raise_http_error(422, PLUGIN_AGENT_ACTIVITY_CODE)
     except PluginLifecycleCommandRejected:
         raise_http_error(422, "Plugin install was rejected.")
     reconciliation = runtime_reconciliation(
@@ -395,6 +398,9 @@ async def post_plugin_disable(
     )
 
 
+PLUGIN_AGENT_ACTIVITY_CODE = "plugin.agent_activity"
+
+
 async def post_plugin_lifecycle_change(
     *,
     request: Request,
@@ -416,6 +422,8 @@ async def post_plugin_lifecycle_change(
         )
     except PluginLifecycleIdentityConflict:
         raise_http_error(409, "Plugin lifecycle identity conflict.")
+    except PluginLifecycleAgentActivityRejected:
+        raise_http_error(422, PLUGIN_AGENT_ACTIVITY_CODE)
     except PluginLifecycleCommandRejected:
         raise_http_error(422, f"Plugin {operation} was rejected.")
     reconciliation = runtime_reconciliation(
@@ -457,6 +465,8 @@ async def post_plugin_activate(
         )
     except PluginLifecycleIdentityConflict:
         raise_http_error(409, "Plugin lifecycle identity conflict.")
+    except PluginLifecycleAgentActivityRejected:
+        raise_http_error(422, PLUGIN_AGENT_ACTIVITY_CODE)
     except PluginLifecycleCommandRejected:
         raise_http_error(422, "Plugin activation was rejected.")
     reconciliation = runtime_reconciliation(

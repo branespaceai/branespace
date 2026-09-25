@@ -1,3 +1,6 @@
+import { createComponent } from "solid-js";
+import { render } from "solid-js/web";
+import { UiAlert } from "../../../host/ui/UiPrimitives";
 import { createDialogController, type DialogController } from "@brane-uikit";
 import { createIconElement } from "@brane-uikit";
 import { setUiTooltip } from "../../../host/ui/tooltipOverlay";
@@ -71,6 +74,7 @@ export interface WorkspaceElements {
   readonly resultFacts: HTMLElement;
   readonly cancelTurn: HTMLButtonElement;
   readonly operationApprovalDock: HTMLElement;
+  readonly disposeOperationApproval: () => void;
   readonly operationApproval: HTMLElement;
   readonly operationApprovalHeading: HTMLElement;
   readonly operationApprovalCopy: HTMLElement;
@@ -132,16 +136,16 @@ export function buildWorkspace(viewId: string, onProfileSelect: (value: string) 
   sessionBar.append(sessionBarCopy, cancelTurn);
   const operationApproval = element(
     "section",
-    "agentic-card agentic-operation-approval",
+    "agentic-operation-approval",
   );
   operationApproval.hidden = true;
   operationApproval.tabIndex = -1;
-  operationApproval.setAttribute("role", "alertdialog");
-  operationApproval.setAttribute("aria-live", "assertive");
+  operationApproval.setAttribute("role", "region");
+  operationApproval.setAttribute("aria-live", "polite");
   operationApproval.setAttribute("aria-atomic", "true");
   const operationApprovalHeading = element(
     "h3",
-    "",
+    "ui-alert__title",
     "Allow this computer operation?",
   );
   operationApprovalHeading.id = `agentic-operation-approval-title-${suffix}`;
@@ -153,8 +157,8 @@ export function buildWorkspace(viewId: string, onProfileSelect: (value: string) 
   operationApprovalCopy.id = `agentic-operation-approval-copy-${suffix}`;
   operationApproval.setAttribute("aria-labelledby", operationApprovalHeading.id);
   operationApproval.setAttribute("aria-describedby", operationApprovalCopy.id);
-  operationApproval.append(
-    element("p", "agentic-operation-approval__eyebrow", "Approval needed"),
+  const operationApprovalContent = element("div", "agentic-operation-approval__content");
+  operationApprovalContent.append(
     operationApprovalHeading,
     operationApprovalCopy,
   );
@@ -206,14 +210,18 @@ export function buildWorkspace(viewId: string, onProfileSelect: (value: string) 
     "Deny",
     "ui-action agentic-operation-approval__deny",
   );
+  approveOperation.dataset.variant = "primary";
+  denyOperation.dataset.variant = "secondary";
   setUiTooltip(approveOperation, "Approve this exact computer operation once");
   setUiTooltip(denyOperation, "Deny this computer operation");
   operationApprovalActions.append(approveOperation, denyOperation);
-  operationApproval.append(
-    operationApprovalFacts,
-    operationApprovalStatus,
-    operationApprovalActions,
-  );
+  operationApprovalContent.append(operationApprovalFacts, operationApprovalStatus);
+  const disposeOperationApproval = render(() => createComponent(UiAlert, {
+    severity: "warning",
+    role: "status",
+    children: operationApprovalContent,
+    actions: operationApprovalActions,
+  }), operationApproval);
   const operationApprovalDock = element(
     "div",
     "agentic-operation-approval-dock",
@@ -665,14 +673,13 @@ export function buildWorkspace(viewId: string, onProfileSelect: (value: string) 
   );
   composer.append(form);
 
-  layout.append(reader, composer);
+  layout.append(reader, operationApprovalDock, composer);
   const spatialOutlet = element("div", "agentic-spatial-outlet");
   spatialOutlet.setAttribute("aria-label", "Optional spatial presentation");
   root.append(
     header,
     layout,
     spatialOutlet,
-    operationApprovalDock,
     authorityDialog.host,
     artifactDialog.host,
   );
@@ -743,6 +750,7 @@ export function buildWorkspace(viewId: string, onProfileSelect: (value: string) 
     resultFacts,
     cancelTurn,
     operationApprovalDock,
+    disposeOperationApproval,
     operationApproval,
     operationApprovalHeading,
     operationApprovalCopy,

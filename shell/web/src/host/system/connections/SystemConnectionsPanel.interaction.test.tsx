@@ -30,6 +30,7 @@ function mount(
   operations: ConnectionOperations,
   remote?: RemoteToolOperations,
   mcp = false,
+  revision = () => 0,
 ) {
   const host = document.createElement("div");
   document.body.append(host);
@@ -54,7 +55,7 @@ function mount(
           catalog={declarations}
           catalogError={undefined}
           catalogLoading={false}
-          refreshRevision={0}
+          refreshRevision={revision()}
         />
       ),
       host,
@@ -131,6 +132,89 @@ function remoteOperations() {
 }
 
 describe("Unified Connections", () => {
+  test("background refresh preserves a draft and an in-flight save", async () => {
+    const [revision, setRevision] = createSignal(0);
+    const mutation = deferred<ConnectionRecord>();
+    const createConnection = vi.fn<ConnectionOperations["createConnection"]>().mockReturnValue(mutation.promise);
+    const operations = connectionOperations({ createConnection });
+    const host = mount(operations, undefined, false, revision);
+    await start(host);
+    fill(host, "Connection name", "Unsaved MCP account");
+    fill(host, "Server URL", "https://tools.example.test/mcp");
+    fill(host, "API key", "transient-fixture");
+    const editor = host.querySelector(".connection-editor");
+    for (let update = 1; update <= 3; update++) {
+      setRevision(update);
+      await Promise.resolve();
+      expect(host.querySelector(".connection-editor")).toBe(editor);
+      expect(requiredElement<HTMLInputElement>(host, '[aria-label="Connection name"]').value).toBe("Unsaved MCP account");
+    }
+    button(host, "Next").click();
+    button(host, "Save connection").click();
+    await waitFor(() => createConnection.mock.calls.length === 1);
+    const request = createConnection.mock.calls[0]![0];
+    setRevision(4);
+    await Promise.resolve();
+    expect(request.signal?.aborted).toBe(false);
+    expect(host.querySelector(".connection-editor")).toBe(editor);
+    mutation.resolve(connectionRecord());
+    await waitFor(() => host.querySelector(".connection-editor") === null);
+    expect(createConnection).toHaveBeenCalledTimes(1);
+  });
+
+  test("background refresh preserves MCP setup and resumes inventory reads on close", async () => {
+    const [revision, setRevision] = createSignal(0);
+    const remote = remoteOperations();
+    remote.listRemoteSources.mockImplementation(async () => ({ sources: [source()], nextAfterSourceId: null }));
+    const operations = connectionOperations({ listConnections: vi.fn().mockImplementation(async () => connectionList([connectionRecord()])) });
+    const host = mount(operations, remote, true, revision);
+    await waitFor(() => host.querySelectorAll("tbody tr").length === 1);
+    ariaButton(host, "Set up Configured account").click();
+    const setup = host.querySelector('[aria-label="OAuth sign-in"]');
+    expect(setup).not.toBeNull();
+    const reads = vi.mocked(operations.listConnections).mock.calls.length;
+    for (let update = 1; update <= 3; update++) {
+      setRevision(update);
+      await Promise.resolve();
+      expect(host.querySelector('[aria-label="OAuth sign-in"]')).toBe(setup);
+    }
+    expect(remote.discoverRemoteCatalog).not.toHaveBeenCalled();
+    ariaButton(host, "Close connection details").click();
+    await waitFor(() => vi.mocked(operations.listConnections).mock.calls.length > reads);
+  });
+
+  test("a late inventory response cannot remove an opened details dialog", async () => {
+    const late = deferred<ConnectionList>();
+    const listConnections = vi.fn().mockResolvedValueOnce(connectionList([connectionRecord()])).mockReturnValueOnce(late.promise);
+    const host = mount(connectionOperations({ listConnections }));
+    await waitFor(() => host.querySelectorAll("tbody tr").length === 1);
+    ariaButton(host, "Refresh connections").click();
+    await waitFor(() => listConnections.mock.calls.length === 2);
+    ariaButton(host, "Details for Configured account").click();
+    const dialog = host.querySelector('[role="dialog"]');
+    late.resolve(connectionList([]));
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(host.querySelector('[role="dialog"]')).toBe(dialog);
+    expect(host.querySelector('[aria-label="Connection details"]')?.textContent).toContain("Example account");
+  });
+
+  test("authority loss still closes an unsaved editor and clears its secret input", async () => {
+    const [available, setAvailable] = createSignal(true);
+    const operations = connectionOperations({});
+    const host = document.createElement("div");
+    document.body.append(host);
+    disposers.push(render(() => <SystemConnectionsPanel authorityAvailable={available()}
+      operations={operations} catalog={catalog()} catalogLoading={false}
+      catalogError={undefined} refreshRevision={0} />, host));
+    await start(host);
+    fill(document.body, "API key", "fixture-transient-secret");
+    setAvailable(false);
+    expect(document.body.querySelector(".connection-editor")).toBeNull();
+    expect(document.body.querySelector('input[type="password"]')).toBeNull();
+    expect(operations.createConnection).not.toHaveBeenCalled();
+  });
+
   test("one grid shows each connection once and keeps declaration templates out", async () => {
     const remote = remoteOperations();
     remote.listRemoteSources.mockResolvedValue({
@@ -356,6 +440,37 @@ describe("Unified Connections", () => {
     expect(remote.discoverRemoteCatalog).not.toHaveBeenCalled();
   });
 
+  test("an unloaded OAuth runtime explains recovery and retries the saved source request only", async () => {
+    const remote = remoteOperations();
+    remote.createRemoteSource.mockRejectedValueOnce(
+      new RemoteToolMutationError("refused", "oauth_runtime_unavailable"),
+    );
+    const operations = connectionOperations({});
+    const prepareOAuthSetup = vi.fn();
+    const host = mount({ ...operations, prepareOAuthSetup,
+      inspectOAuthAuthorization: vi.fn().mockResolvedValue({
+        connectionId: CONNECTION_ID, lifecycleState: "absent", authorizationId: null,
+      }),
+    }, remote, true);
+    await start(host);
+    fill(host, "Server URL", "https://mcp.cloudflare.com/mcp");
+    await chooseConnectionOption(document.body, "MCP authentication", "oauth_bearer");
+    button(document.body, "Next").click();
+    button(document.body, "Save connection").click();
+    await waitFor(() => document.body.textContent?.includes("Retry MCP setup"));
+    expect(document.body.textContent).toContain("OAuth sign-in support is not loaded or current");
+    expect(document.body.textContent).toContain("restart Core before retrying MCP setup");
+    expect(document.body.textContent).not.toContain("MCP setup could not be confirmed");
+    expect(remote.createRemoteSource).toHaveBeenCalledTimes(1);
+    button(document.body, "Retry MCP setup").click();
+    await waitFor(() => document.body.textContent?.includes("Not signed in"));
+    const [first, second] = remote.createRemoteSource.mock.calls;
+    expect({ ...first[0], signal: undefined }).toEqual({ ...second[0], signal: undefined });
+    expect(operations.createConnection).toHaveBeenCalledTimes(1);
+    expect(prepareOAuthSetup).not.toHaveBeenCalled();
+    expect(remote.discoverRemoteCatalog).not.toHaveBeenCalled();
+  });
+
   test("an uncertain MCP save reuses its exact request without creating a second connection", async () => {
     const remote = remoteOperations();
     const retry = deferred<{ source: RemoteSource; duplicate: boolean }>();
@@ -384,6 +499,31 @@ describe("Unified Connections", () => {
     expect(host.querySelector('.connection-wizard__footer-stack')?.textContent).toContain("Completing tool setup");
     retry.resolve({ source: source(), duplicate: false });
     await waitFor(() => host.querySelector('.connection-editor') === null);
+  });
+
+  test("a fresh view can complete MCP setup for a saved connection that has no source", async () => {
+    const record = connectionRecord({ secretRefs: {}, settings: { endpoint: "https://mcp.cloudflare.com/mcp" } });
+    const operations = connectionOperations({
+      listConnections: vi.fn().mockResolvedValue(connectionList([record])),
+      updateConnection: vi.fn().mockResolvedValue(record),
+      inspectOAuthAuthorization: vi.fn().mockResolvedValue({
+        connectionId: CONNECTION_ID, lifecycleState: "absent", authorizationId: null,
+      }),
+    });
+    const remote = remoteOperations();
+    const host = mount(operations, remote, true);
+    await waitFor(() => !button(document.body, "Add connection").disabled);
+    ariaButton(host, "Edit Configured account").click();
+    await chooseConnectionOption(document.body, "MCP authentication", "oauth_bearer");
+    button(document.body, "Next").click();
+    button(document.body, "Save changes").click();
+    await waitFor(() => document.body.textContent?.includes("Not signed in"));
+    expect(operations.createConnection).not.toHaveBeenCalled();
+    expect(operations.updateConnection).toHaveBeenCalledTimes(1);
+    expect(remote.createRemoteSource).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      connectionId: CONNECTION_ID, authenticationClass: "oauth_bearer",
+    }));
+    expect(remote.discoverRemoteCatalog).not.toHaveBeenCalled();
   });
 
   test("edit preserves the service and stored credentials", async () => {

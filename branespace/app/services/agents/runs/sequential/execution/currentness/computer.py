@@ -14,6 +14,7 @@ from branespace.app.runtime.plugins.artifact_filesystem import (
 from branespace.app.runtime.plugins.artifacts import (
     verify_plugin_runtime_artifact_stage,
 )
+from branespace.app.runtime.plugins.snapshot_imports import plugin_runtime_callback_gate
 from branespace.app.services.agents.runs.sequential.callbacks.computer.execution.resource_profile import (
     SequentialComputerOperationPreparation,
     SequentialRunComputerResourcePreparation,
@@ -247,7 +248,7 @@ class SequentialFixtureComputerCurrentnessProof:
                 return SEQUENTIAL_EXECUTION_CURRENTNESS_DENIED
         except Exception:
             return SEQUENTIAL_EXECUTION_CURRENTNESS_UNAVAILABLE
-        with self._lock:
+        with plugin_runtime_callback_gate(), self._lock:
             # An unrelated shared quarantine is resource availability, not
             # binding drift.  Ordinary lifecycle currentness leaves that exact
             # classification to computer T1.  Cancellation must still exclude
@@ -280,7 +281,7 @@ class SequentialFixtureComputerCurrentnessProof:
             or host_generation_id != self._direct_binding.host_generation_id
         ):
             return SEQUENTIAL_EXECUTION_CURRENTNESS_DENIED
-        with self._lock:
+        with plugin_runtime_callback_gate(), self._lock:
             try:
                 inspect_computer_delegation_policy(home=self._app_home).policy.require_permits(
                     computer_allowance=self._run_policy.payload["computer_allowance"],
@@ -305,7 +306,7 @@ class SequentialFixtureComputerCurrentnessProof:
 
         if type(operation_id) is not str or get_ident() != self._owner_thread_id:
             raise RuntimeError("sequential computer operation preparation is unavailable.")
-        with self._lock:
+        with plugin_runtime_callback_gate(), self._lock:
             current = self.inspect_fixture_computer_currentness(
                 binding=self._binding,
                 authority_scope=self._authority_scope,

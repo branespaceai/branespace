@@ -135,6 +135,31 @@ only that a request may reach command admission; each application command
 still owns its payload, capability, permission, idempotency, and durable-fact
 rules.
 
+### Plugin lifecycle admission during agent activity
+
+Amended in place on 2026-09-24: one Core generation serializes admission of
+its authenticated plugin install, enable, disable and activate commands with
+agent submissions and direct Run starts. A lifecycle command is refused before
+any lifecycle effect while an agent operation is admitted, a conversation turn
+is queued/running/cancelling, or a direct Run is executing in this Core. Admission
+and the complete lifecycle command share one host-owned gate; a Shell-only
+busy check is insufficient. Cancellation intent alone does not release activity.
+Historic Run rows, including interrupted nonterminal Runs whose workers are
+gone, are not new activity and are neither rewritten nor replayed by this rule.
+Startup turn reconciliation retains unknown outcomes. An unreadable pending-turn
+projection fails closed.
+
+The HTTP refusal is a definite pre-effect 422 response with the bounded code
+`plugin.agent_activity`, translated by the Shell to a fixed explanatory message.
+The Shell retains the normal plugin dialog, presents its standard alert,
+and releases its exact reconciliation hold; it neither retries the command nor
+requests rollover. The operator can explicitly retry after activity settles.
+This conservative rule covers every plugin, including unrelated installations.
+It does not introduce hot reload or a cross-process lock: concurrent out-of-band
+CLI lifecycle administration of a running Core remains outside this host gate.
+ADR-164's rollover and exact runtime/permission checks remain necessary after
+an admitted change.
+
 ### Host-Owned Command Authority
 
 The local server composition root generates or receives a high-entropy bearer

@@ -25,6 +25,14 @@ class RelevanceFederationEndpointUnavailable(RelevanceFederationEndpointError):
     """Raised when no enabled route can produce a usable federation."""
 
 
+class RelevanceFederationEndpointBusy(RelevanceFederationEndpointError):
+    """Every enabled query was refused before dispatch because its route is occupied."""
+
+
+class RelevanceFederationEndpointPending(RelevanceFederationEndpointError):
+    """No query dispatched; at least one route is waiting for its active index build."""
+
+
 class RelevanceAuthorizationEndpointNotFound(RelevanceFederationEndpointError):
     """Raised when an explicitly selected relevance source does not exist."""
 
@@ -189,9 +197,11 @@ __all__ = (
     "RelevanceAuthorizationListProjection",
     "RelevanceAuthorizationRouteProjection",
     "RelevanceFederationEndpoint",
+    "RelevanceFederationEndpointBusy",
     "RelevanceFederationEndpointError",
     "RelevanceFederationEndpointNeedsAttention",
     "RelevanceFederationEndpointNoEnabledRoutes",
+    "RelevanceFederationEndpointPending",
     "RelevanceFederationEndpointPermissionNeeded",
     "RelevanceFederationEndpointProjection",
     "RelevanceFederationEndpointUnavailable",

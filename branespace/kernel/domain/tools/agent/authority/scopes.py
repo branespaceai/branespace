@@ -6,6 +6,11 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
 
+from branespace.kernel.domain.agents.sessions.history_contracts import (
+    LEGACY_DISCLOSURE_CLASS,
+    LEGACY_SELECTION_SCHEMA_ID,
+    valid_history_disclosure,
+)
 from branespace.kernel.domain.governance.scoped_permissions import scoped_authority_scope_digest
 from branespace.kernel.domain.models.model_inference_authority import (
     MODEL_INFER_DATA_EGRESS_CLASSES,
@@ -422,19 +427,19 @@ class FunctionToolContextEgressAuthorityScope:
             or model.payload["tool_context"]["saved_profile_tool_binding_set_digest"] != root
         ):
             _invalid()
+        classification = _object(value["history_disclosure"], {"class"})["class"]
+        selection = _object(value["selection_contract"], {"schema_id", "digest"})
         if (
-            _object(value["history_disclosure"], {"class"})["class"]
-            != "completed_conversation_text_and_selected_artifacts"
+            classification == LEGACY_DISCLOSURE_CLASS
+            and selection["schema_id"] == LEGACY_SELECTION_SCHEMA_ID
         ):
-            _invalid()
-        for field, schema_id in (
-            ("selection_contract", "conversation.turn.context_selection.v1"),
-            ("artifact_selection_contract", "conversation.turn.artifact_context_selection.v1"),
-        ):
-            selection = _object(value[field], {"schema_id", "digest"})
-            if selection["schema_id"] != schema_id:
-                _invalid()
             require_digest(selection["digest"])
+        elif version != 4 or not valid_history_disclosure(classification, selection):
+            _invalid()
+        artifacts = _object(value["artifact_selection_contract"], {"schema_id", "digest"})
+        if artifacts["schema_id"] != "conversation.turn.artifact_context_selection.v1":
+            _invalid()
+        require_digest(artifacts["digest"])
         object.__setattr__(self, "payload", value)
 
     @property

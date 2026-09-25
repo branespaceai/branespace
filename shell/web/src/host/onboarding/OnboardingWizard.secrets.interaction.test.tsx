@@ -163,7 +163,7 @@ describe("OnboardingWizard transient secret custody", () => {
     setInput(password(document.body), SECRET);
     textButton(document.body, "Next: Embeddings").click();
     textButton(document.body, "Next: Review").click();
-    textButton(document.body, "Finish setup").click();
+    textButton(document.body, "Save and review permissions").click();
     await waitFor(() => applyOnboarding.mock.calls.length === 1);
 
     expect(password(document.body).value).toBe("");

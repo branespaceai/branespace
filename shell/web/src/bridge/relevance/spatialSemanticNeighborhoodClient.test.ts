@@ -10,6 +10,7 @@ import {
   SPATIAL_LOCAL_LEXICAL_PLUGIN_ID,
   SPATIAL_LOCAL_LEXICAL_PROVIDER_ID,
   SPATIAL_LOCAL_LEXICAL_V2_PROVIDER_ID,
+  SpatialRelevanceQueryBusy,
 } from "../../contracts/relevance/spatial";
 
 const SESSION_ID = "74c2fe12-9b37-44c3-adb5-d0aae6c3c648";
@@ -17,6 +18,31 @@ const FOCUS_BRANE_ID = `brane_${"a".repeat(32)}`;
 const NEIGHBOR_BRANE_ID = `brane_${"b".repeat(32)}`;
 
 describe("spatial semantic neighborhood Core adapter", () => {
+  test.each(["a".repeat(279) + "🌧", "🌧".repeat(280)])("accepts a summary bounded in Unicode code points", async (summary) => {
+    const page = pagedProjection();
+    page.nodes[0]!.summary = summary;
+    const post = vi.fn<TrustedRouteClient["post"]>().mockResolvedValue(page);
+    const result = await queryPagedSpatialSemanticNeighborhood(routeClient(post), { focusSessionId: SESSION_ID });
+    expect(result.nodes[0]!.summary).toBe(summary);
+    page.nodes[0]!.summary += "a";
+    await expect(queryPagedSpatialSemanticNeighborhood(routeClient(post), { focusSessionId: SESSION_ID }))
+      .rejects.toThrow("Spatial node summary is invalid.");
+  });
+
+  test("recognizes only the exact pre-dispatch busy response and never retries in transport", async () => {
+    for (const [status, detailCode] of [[429, "relevance.query_busy"], [429, undefined],
+      [503, "relevance.query_busy"]] as const) {
+      const error = new ApiClientError("Unavailable", "http", status, detailCode);
+      const post = vi.fn<TrustedRouteClient["post"]>().mockRejectedValue(error);
+      const result = queryPagedSpatialSemanticNeighborhood(routeClient(post), { focusSessionId: SESSION_ID });
+      if (status === 429 && detailCode === "relevance.query_busy") {
+        await expect(result).rejects.toBeInstanceOf(SpatialRelevanceQueryBusy);
+      } else await expect(result).rejects.toBe(error);
+      expect(post).toHaveBeenCalledOnce();
+      expect(post.mock.calls[0]?.[1].errorDetails).toEqual({ 429: ["relevance.query_busy"] });
+    }
+  });
+
   test("distinguishes a frozen index from a transient failure without retrying", async () => {
     const post = vi.fn<TrustedRouteClient["post"]>().mockRejectedValue(
       new ApiClientError("Locked", "http", 423),

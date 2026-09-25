@@ -237,7 +237,7 @@ test("the simplified dialog exposes accessible close and glass help without a si
   await waitFor(() => document.activeElement === document.body.querySelector("#onboarding-title"));
   buttonByLabel(document.body, "About onboarding").focus();
   await waitFor(() => document.body.querySelector('.br-frosted[aria-hidden="false"]') !== null);
-  expect(document.body.querySelector('.br-frosted[aria-hidden="false"]')?.textContent).toContain("four steps");
+  expect(document.body.querySelector('.br-frosted[aria-hidden="false"]')?.textContent).toContain("five steps");
   expect(document.body.querySelector('.br-frosted[aria-hidden="false"]')?.getAttribute("data-glass")).toBe("true");
   close.click();
   expect(document.body.querySelector('[role="alertdialog"]')).not.toBeNull();

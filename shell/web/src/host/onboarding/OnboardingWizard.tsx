@@ -17,6 +17,7 @@ import type {
   OnboardingSnapshot,
 } from "../../contracts/onboarding/onboarding";
 import type { PluginRegistryOperations } from "../../contracts/plugins/pluginRegistry";
+import type { RelevanceAuthorizationFocus, RelevanceAuthorizationOperations } from "../../contracts/relevance/relevanceAuthorizations";
 import type { RegistryContinueAction } from "../system/plugins/registryManagerController";
 import { OnboardingStatusNotice } from "./OnboardingStatus";
 import {
@@ -29,12 +30,16 @@ import {
 
 import { createProviderSelection, type ProviderSelection } from "./providerSelection";
 import { applyProviderSetup, ProviderPreparationNeedsRestart } from "./applyProviderSetup";
-import { discoveryRoleForStep, modelDiscoveryActivity, validateApiKey, message, messageWithoutSecrets } from "./onboardingHelpers";
+import { createOnboardingProfileAuthorization, discoveryRoleForStep, modelDiscoveryActivity, validateApiKey, message, messageWithoutSecrets } from "./onboardingHelpers";
 
 interface OnboardingWizardProps {
   operations: OnboardingOperations | undefined;
   agenticHost: AgenticHostOperations | undefined;
   registryOperations: PluginRegistryOperations | undefined;
+  relevanceAuthorizations?: RelevanceAuthorizationOperations;
+  relevanceFocus?: RelevanceAuthorizationFocus;
+  moduleName?: (pluginId: string) => string | undefined;
+  onAuthorizationChanged?: () => void;
   openRequest?: number;
   onConfigured?: (result: OnboardingApplyResult) => void;
 }
@@ -53,6 +58,13 @@ export function OnboardingWizard(props: OnboardingWizardProps) {
   const [error, setError] = createSignal<string>();
   const [progress, setProgress] = createSignal<string>();
   const [activity, setActivity] = createSignal<OnboardingActivity>();
+  const [relevanceReadiness, setRelevanceReadiness] = createSignal({ ready: false, busy: false });
+  const profileAuthorization = createOnboardingProfileAuthorization({
+    active: () => expanded() && activeStep() === 4,
+    host: () => props.agenticHost,
+    changed: () => props.onAuthorizationChanged?.(),
+  });
+  const permissionsReady = () => profileAuthorization.ready() && relevanceReadiness().ready;
   let controller: AbortController | undefined;
   let discoveryController: AbortController | undefined;
   const automaticDiscoveryKeys: Record<string, string | undefined> = {};
@@ -156,13 +168,9 @@ export function OnboardingWizard(props: OnboardingWizardProps) {
         !options.preserveExpanded &&
         !(snapshot() === undefined && props.openRequest !== undefined)
       ) {
-        // Command authority is not evidence that setup is missing. Only the
-        // inspected state may open setup automatically; explicit opens stay open.
-        setExpanded(
-          next.state !== "configured" ||
-          next.readinessState !== "ready" ||
-          next.restartRequired,
-        );
+        // Runtime repair and available upgrades do not erase saved setup.
+        // Only missing configuration opens setup automatically; explicit opens stay open.
+        setExpanded(next.state === "needs_setup");
       }
       if (!options.preserveSelections) hydrateSelections(next);
       setSnapshot(next);
@@ -556,9 +564,10 @@ export function OnboardingWizard(props: OnboardingWizardProps) {
       setProgress(
         result.restartRequired
           ? "Setup is saved, but Core could not safely expand this runtime generation. Restart branespace serve as a recovery step."
-          : "Selected providers and model profiles are ready.",
+          : "Defaults are saved. Review and authorize their permissions before finishing setup.",
       );
-      await refresh();
+      await refresh({ preserveExpanded: true });
+      if (!result.restartRequired) setActiveStep(4);
       props.onConfigured?.(result);
     } catch (caught) {
       const failure = caught instanceof ProviderPreparationNeedsRestart ? caught.message : messageWithoutSecrets(caught, [
@@ -576,6 +585,39 @@ export function OnboardingWizard(props: OnboardingWizardProps) {
     }
   }
 
+  async function complete(): Promise<void> {
+    const operations = props.relevanceAuthorizations;
+    const focus = props.relevanceFocus;
+    if (!permissionsReady() || busy() || !operations || !focus) return;
+    setBusy(true); setError(undefined); setProgress(undefined);
+    controller?.abort();
+    const current = new AbortController();
+    controller = current;
+    const timeout = window.setTimeout(() => current.abort(), 8_000);
+    try {
+      const [profileReady, query, maintenance] = await Promise.all([
+        profileAuthorization.refresh(),
+        operations.inspectRelevanceAuthorizations({ focus, signal: current.signal }),
+        operations.inspectRelevanceMaintenanceAuthorizations({ signal: current.signal }),
+      ]);
+      if (current.signal.aborted) throw new Error();
+      if (!profileReady || !query.routes.length || !maintenance.routes.length ||
+          !query.routes.every(route => ["authorized", "not_declared", "not_participating"].includes(route.state)) ||
+          !maintenance.routes.every(route => route.state === "authorized")) {
+        setRelevanceReadiness({ ready: false, busy: false });
+        setError("Permissions changed while setup was open. Review and refresh them before finishing.");
+        return;
+      }
+      props.onAuthorizationChanged?.();
+      setExpanded(false);
+    } catch {
+      setError("Setup permissions could not be verified. Refresh them after reconnecting, or close setup and finish later.");
+    } finally {
+      window.clearTimeout(timeout);
+      setBusy(false);
+    }
+  }
+
   const viewModel = {
     snapshot,
     operationsAvailable: () => props.operations !== undefined,
@@ -589,7 +631,7 @@ export function OnboardingWizard(props: OnboardingWizardProps) {
       try { await refresh({ preserveExpanded: true, preserveSelections: true }); }
       finally { setBusy(false); }
     },
-    busy: () => busy() || registryAction()?.busy === true,
+    busy: () => busy() || registryAction()?.busy === true || profileAuthorization.busy() || (activeStep() === 4 && relevanceReadiness().busy),
     registryStepReady,
     missingSource,
     error,
@@ -609,6 +651,15 @@ export function OnboardingWizard(props: OnboardingWizardProps) {
     discoveryButtonDisabled,
     configureAndDiscover,
     finish,
+    complete,
+    reviewPermissions: () => { setError(undefined); setProgress(undefined); setActiveStep(4); },
+    profileAuthorization,
+    permissionsReady,
+    relevanceAuthorizations: () => props.relevanceAuthorizations,
+    relevanceFocus: () => props.relevanceFocus,
+    moduleName: props.moduleName,
+    onRelevanceReadinessChanged: setRelevanceReadiness,
+    onAuthorizationChanged: () => props.onAuthorizationChanged?.(),
   } satisfies OnboardingWizardViewModel;
 
   return (

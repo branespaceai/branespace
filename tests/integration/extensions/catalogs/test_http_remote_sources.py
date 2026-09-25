@@ -7,6 +7,8 @@ import unittest
 from unittest.mock import patch
 from uuid import uuid4
 
+from starlette.requests import ClientDisconnect, Request
+
 from branespace.app.server.features.agents.sequential_agent_run_composition_presets.function_tools import (
     AppFunctionToolPresetEndpoint,
 )
@@ -69,6 +71,25 @@ class RemoteSourceHttpTests(unittest.TestCase):
     @staticmethod
     def transition(source):
         return {"expected_revision": source["revision"], "idempotency_key": str(uuid4())}
+
+    def test_disconnected_inventory_request_is_a_safe_client_error_without_owner_dispatch(self):
+        async def disconnected(_request):
+            yield b""
+            raise ClientDisconnect()
+
+        before = last_event_sequence(self.f.home)
+        with patch.object(Request, "stream", disconnected), patch.object(
+            self.profiles.remote_tools, "list_sources"
+        ) as owner:
+            response = self.client.get(PATH)
+        self.assertEqual(response.status_code, 400, response.text)
+        self.assertEqual(response.headers["cache-control"], "no-store")
+        self.assertEqual(response.json(), {
+            "detail": "Request disconnected before validation completed."
+        })
+        owner.assert_not_called()
+        self.assertEqual(last_event_sequence(self.f.home), before)
+        self.assertEqual(self.client.get(PATH).status_code, 200)
 
     def test_http_lifecycle_derives_metadata_and_repeated_create_keeps_deleted_intent(self):
         before = last_event_sequence(self.f.home)

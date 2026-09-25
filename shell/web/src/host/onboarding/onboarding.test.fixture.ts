@@ -257,6 +257,7 @@ export function agenticHost(
       })),
     submitModelOnlyRun: unavailable,
     listDurableModelOnlyRuns: unavailable,
+    ...overrides,
   } as AgenticViewOperations;
   return {
     sessionWorkspace: {

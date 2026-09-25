@@ -15,9 +15,14 @@ from branespace.app.services.models.embedding.bound_invocations import (
     _invoke_presealed_model_embedding,
     _PresealedModelEmbeddingChild,
 )
+from branespace.data_layer.sqlite.database.manager import DatabaseSessionFactory
 from branespace.data_layer.sqlite.relevance.projections.provider_database import (
     RelevanceProviderDatabaseMode,
 )
+from branespace.data_layer.sqlite.relevance.projections.store import (
+    SQLiteRelevanceHostProjectionCoordinationStore,
+)
+from branespace.data_layer.sqlite.transactions.snapshots import sqlite_read_snapshot
 from branespace.kernel.domain.extensions.relevance_declarations import (
     RelevanceQueryMode,
     RelevanceRouteKind,
@@ -53,8 +58,11 @@ from ..runtime.database import (
     open_relevance_provider_database_controller,
     prepare_relevance_provider_database_binding,
 )
+from ..sources.catalog import _DiscoveredRoute
 from ..sources.coordinates import RelevanceHostLocalSourceCoordinate
 from ..sources.routes import SealedRelevanceRoute
+from .coordinator import RelevanceLanePreparationState
+from .preparation_values import _LaneUnavailable
 
 
 class RelevanceHostLocalExecutionUnavailable(RuntimeError):
@@ -95,6 +103,77 @@ class RelevanceHostLocalExecutionBindingResolver(Protocol):
         source_coordinate: RelevanceHostLocalSourceCoordinate,
         promoted_record: RelevanceHostProjectionCoordinationRecord,
     ) -> RelevanceQueryLocalExecutionBinding: ...
+
+
+def resolve_host_local_query_projection(
+    *,
+    database_sessions: DatabaseSessionFactory,
+    discovered: _DiscoveredRoute,
+    sealed_route: SealedRelevanceRoute,
+    resolver: RelevanceHostLocalExecutionBindingResolver | None,
+) -> RelevanceHostLocalQueryProjection:
+    """Resolve one coherent host-local readiness view before binding execution."""
+    facts = discovered.scope_facts
+    coordinate = None if facts is None else facts.host_source_coordinate
+    if coordinate is None or resolver is None:
+        raise _LaneUnavailable(RelevanceLanePreparationState.RANKING_UNAVAILABLE)
+    maintenance_route = coordinate.maintenance_route_digest(sealed_route)
+    # Promotion can retire the build between these reads. Observe quarantine,
+    # promoted generation and build from one snapshot; later binding checks
+    # still fence current authority and generation before releasing results.
+    with database_sessions.readonly() as connection, sqlite_read_snapshot(connection):
+        store = SQLiteRelevanceHostProjectionCoordinationStore(connection)
+        if (
+            store.get_outcome_unknown_for_source(
+                source_authority_id=coordinate.source_authority_id,
+                source_corpus_id=coordinate.source_corpus_id,
+                source_plugin_id=sealed_route.dataset.source_plugin_id,
+            )
+            is not None
+        ):
+            raise _LaneUnavailable(RelevanceLanePreparationState.INDEXING_NEEDS_ATTENTION)
+        promoted = store.get_promoted_for_route(maintenance_route)
+        building = store.get_build_for_route(maintenance_route)
+    if (
+        promoted is None
+        or promoted.checkpoint.indexed_through_revision < coordinate.corpus_revision
+    ):
+        pending = building is not None and building.lifecycle_state.value in (
+            "active",
+            "promotion_reserved",
+        )
+        raise _LaneUnavailable(
+            RelevanceLanePreparationState.INDEXING_PENDING
+            if pending
+            else RelevanceLanePreparationState.RANKING_UNAVAILABLE
+        )
+    try:
+        coordinate = coordinate.with_maintenance_authority_scope_digest(
+            promoted.authorization.payload["maintenance_authority_scope_digest"]
+        )
+    except KeyError, TypeError, ValueError:
+        raise _LaneUnavailable(RelevanceLanePreparationState.RANKING_UNAVAILABLE) from None
+    if not promoted_record_matches_route(
+        promoted,
+        sealed_route=sealed_route,
+        coordinate=coordinate,
+    ):
+        raise _LaneUnavailable(RelevanceLanePreparationState.RANKING_UNAVAILABLE)
+    binding = resolver(
+        sealed_route=sealed_route,
+        source_coordinate=coordinate,
+        promoted_record=promoted,
+    )
+    if type(binding) is not RelevanceQueryLocalExecutionBinding:
+        raise _LaneUnavailable(RelevanceLanePreparationState.RANKING_UNAVAILABLE)
+    return RelevanceHostLocalQueryProjection(
+        source_coordinate=coordinate,
+        maintenance_route_digest=maintenance_route,
+        generation_digest=promoted.target_generation_digest,
+        ranking=query_ranking_descriptor(promoted.ranking_descriptor),
+        local_execution_binding=binding,
+        promoted_record=promoted,
+    )
 
 
 def query_ranking_descriptor(descriptor: Any) -> Mapping[str, Any]:

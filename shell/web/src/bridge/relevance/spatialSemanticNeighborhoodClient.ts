@@ -2,6 +2,7 @@ import type { TrustedRouteClient } from "../transport/trustedRouteClient";
 import { ApiClientError } from "../transport/apiClient";
 import {
   SpatialRelevanceIndexingPending,
+  SpatialRelevanceQueryBusy,
   SpatialRelevanceQueryError,
 } from "../../contracts/relevance/spatial";
 import {
@@ -100,10 +101,15 @@ export async function queryPagedSpatialSemanticNeighborhood(
 
   return parsePagedSpatialSemanticNeighborhood(
     await client.post(PAGED_QUERY_PATH, {
+      errorDetails: { 429: ["relevance.query_busy"] },
       signal: options.signal,
       maxResponseBytes: MAX_RESPONSE_BYTES,
       body,
     }).catch((error: unknown) => {
+      if (error instanceof ApiClientError && error.status === 429 &&
+        error.detailCode === "relevance.query_busy") {
+        throw new SpatialRelevanceQueryBusy();
+      }
       if (error instanceof ApiClientError && error.status === 423) {
         throw new SpatialRelevanceQueryError(
           "indexing_needs_attention",

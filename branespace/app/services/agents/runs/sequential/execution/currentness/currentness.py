@@ -10,6 +10,7 @@ from uuid import RFC_4122, UUID
 from branespace.app.runtime.agent_worker.recipe import (
     AgentRunSequentialWorkerLaunchRecipe,
 )
+from branespace.app.runtime.plugins.snapshot_imports import plugin_runtime_callback_gate
 from branespace.app.services.agents.runs.sequential.callbacks.computer.execution.resource_profile import (
     SequentialComputerOperationPreparation,
 )
@@ -187,7 +188,7 @@ class SequentialAgentExecutionCurrentnessCustody:
             or authority_scope is not self._authority_scope
         ):
             return False
-        with self._lock:
+        with plugin_runtime_callback_gate(), self._lock:
             durable = _inspect_callback_durable_currentness(
                 app_home=self._app_home,
                 captured_job=self._job,
@@ -228,7 +229,7 @@ class SequentialAgentExecutionCurrentnessCustody:
             or run_id != self._run.id
         ):
             return "binding_changed"
-        with self._lock:
+        with plugin_runtime_callback_gate(), self._lock:
             durable = _inspect_model_effect_durable_currentness(
                 app_home=self._app_home,
                 captured_job=self._job,
@@ -268,7 +269,7 @@ class SequentialAgentExecutionCurrentnessCustody:
 
         if run_id != self._run.id:
             raise RuntimeError("sequential computer operation preparation is unavailable.")
-        with self._lock:
+        with plugin_runtime_callback_gate(), self._lock:
             return self._computer_currentness.prepare_computer_operation(
                 delegation=delegation,
                 run_id=run_id,
@@ -298,7 +299,7 @@ class SequentialAgentExecutionCurrentnessCustody:
             or run_id != self._run.id
         ):
             return "binding_changed"
-        with self._lock:
+        with plugin_runtime_callback_gate(), self._lock:
             durable = _inspect_native_tool_effect_durable_currentness(
                 app_home=self._app_home,
                 captured_job=self._job,
@@ -352,7 +353,7 @@ class SequentialAgentExecutionCurrentnessCustody:
             or worker_generation_id != self._worker_generation_id
         ):
             raise RuntimeError("sequential callback delegation currentness is unavailable.")
-        with self._lock:
+        with plugin_runtime_callback_gate(), self._lock:
             current = self._current_delegation()
             if (
                 type(current) is not SequentialRunDelegation
@@ -380,7 +381,7 @@ class SequentialAgentExecutionCurrentnessCustody:
     ) -> SequentialExecutionCurrentnessResult:
         """Return only the closed external-currentness classification."""
 
-        with self._lock:
+        with plugin_runtime_callback_gate(), self._lock:
             durable = _inspect_lifecycle_durable_currentness(
                 app_home=self._app_home,
                 captured_job=self._job,

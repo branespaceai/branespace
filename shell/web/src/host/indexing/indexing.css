@@ -8,6 +8,5 @@
 .indexing-progress__caption, .indexing-hint { font-size: .8rem; color: var(--br-text-muted); }
 .indexing-model { font-family: var(--br-font-mono, monospace); color: var(--br-text-muted); }
 .indexing-progress[data-indeterminate] .br-progress__fill { width: 35%; animation: index-progress 1.4s ease-in-out infinite alternate; }
-.indexing-notice { display: flex; justify-content: center; align-items: center; gap: .5rem; padding: .5rem 1rem; font-size: .875rem; }
 @keyframes index-progress { from { transform: translateX(0); } to { transform: translateX(180%); } }
 @media (prefers-reduced-motion: reduce) { .indexing-progress[data-indeterminate] .br-progress__fill { animation: none; } }

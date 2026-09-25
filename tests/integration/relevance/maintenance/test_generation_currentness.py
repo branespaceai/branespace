@@ -308,6 +308,69 @@ class HostProjectionRecoveryCurrentnessTests(unittest.TestCase):
             prepared=prepared,
         )
 
+    def test_source_growth_after_dispatch_keeps_the_validated_receipt(self) -> None:
+        record = self._open_unresolved_operation()
+        operation = record.inflight_operation
+        assert operation is not None
+
+        def complete_after_source_growth(_request, _context):
+            prepared.source_coordinate.corpus_revision = 2
+            return dict(_receipt(record=record, operation=operation).payload)
+
+        prepared = _ordinary_prepared(response=complete_after_source_growth)
+        request = build_relevance_host_projection_worker_request(
+            record=record,
+            prepared=prepared,
+            operation=operation,
+            phase="execute",
+            batch=RelevanceHostProjectionBatch(
+                from_revision=operation.from_revision,
+                through_revision=operation.through_revision,
+                items=(),
+                tombstones=(),
+                batch_digest=operation.batch_digest,
+            ),
+        )
+        planner = MagicMock()
+        planner.revalidate_prepared.return_value = prepared
+        invoker = RelevanceHostProjectionWorkerInvoker(
+            app_home=self.home,
+            plugin_source_roots=(),
+            mounted_runtime=_MountedRuntime(),
+            database_sessions=SQLiteDatabaseSessionFactory(database_path(self.home)),
+            planner=planner,
+            vault=None,
+        )
+        prefix = "branespace.app.services.relevance.maintenance.worker_protocol."
+        with (
+            patch(prefix + "prepare_relevance_provider_database_binding", return_value=object()),
+            patch(prefix + "open_relevance_provider_database_controller", return_value=object()),
+            patch(
+                prefix + "_seal_relevance_host_projection_worker_context", return_value=_Context()
+            ),
+            patch(prefix + "require_relevance_host_projection_maintenance_authorization"),
+        ):
+            receipt = invoker.invoke(
+                record=record,
+                prepared=prepared,
+                operation=operation,
+                request=request,
+                require_exact_target=True,
+            )
+            self.assertEqual(receipt.indexed_through_revision, 1)
+            self.assertEqual(prepared.worker.calls, 1)
+            # Growth was allowed only after the known receipt, never before
+            # a new dispatch sealed to an obsolete source target.
+            with self.assertRaises(RelevanceHostProjectionMaintenanceUnavailable):
+                invoker.invoke(
+                    record=record,
+                    prepared=prepared,
+                    operation=operation,
+                    request=request,
+                    require_exact_target=True,
+                )
+            self.assertEqual(prepared.worker.calls, 1)
+
     def test_provider_database_effects_do_not_repeat_full_plan_resolution(self) -> None:
         record = self._open_unresolved_operation()
         operation = record.inflight_operation

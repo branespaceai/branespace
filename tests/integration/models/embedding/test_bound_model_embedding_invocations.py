@@ -72,6 +72,30 @@ from tests.support.models.embedding_provider import (
 
 
 class BoundModelEmbeddingInvocationTests(unittest.TestCase):
+    def test_preflight_diagnostic_names_boundary_without_disclosing_exception_or_input(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            fixture = build_model_embedding_fixture(Path(tmpdir))
+            grant_embedding_authority(fixture)
+            child = _child(fixture, purpose=MODEL_EMBED_QUERY_PURPOSE)
+            with (
+                patch.object(
+                    bound_invocations,
+                    "resolve_model_embedding_operation_binding",
+                    side_effect=RuntimeError("secret provider body /private/provider/path"),
+                ),
+                self.assertLogs(bound_invocations.__name__, level="WARNING") as captured,
+            ):
+                result = _invoke(fixture, child=child, text_inputs=("private message",))
+            self.assertEqual(result.invocation_state, "unavailable")
+            self.assertEqual(fixture.provider_call_count, 0)
+            self.assertEqual(embedding_event_types(fixture), ())
+            self.assertEqual(len(captured.records), 1)
+            self.assertEqual(
+                captured.records[0].getMessage(),
+                "bound_embedding_preflight_unavailable stage=binding_resolution",
+            )
+            self.assertIsNone(captured.records[0].exc_info)
+
     def test_published_child_loads_once_and_observes_caller_changeback_and_grants(self):
         write_caller = fixture_module._write_caller_plugin
 
@@ -476,8 +500,10 @@ class BoundModelEmbeddingInvocationTests(unittest.TestCase):
                 *,
                 expected_command_origin: str,
                 operation_authority_guard,
+                before_provider_dispatch,
             ) -> object:
                 self.assertEqual(expected_command_origin, LOCAL_CLI_COMMAND_ORIGIN)
+                self.assertIsNone(before_provider_dispatch)
                 current[0] = False
                 guard_results.append(operation_authority_guard())
                 raise RuntimeError("stop before provider dispatch")
@@ -510,8 +536,10 @@ class BoundModelEmbeddingInvocationTests(unittest.TestCase):
                 *,
                 expected_command_origin: str,
                 operation_authority_guard,
+                before_provider_dispatch,
             ) -> object:
                 self.assertEqual(expected_command_origin, LOCAL_CLI_COMMAND_ORIGIN)
+                self.assertIsNone(before_provider_dispatch)
                 guard_results.append(operation_authority_guard())
                 revoke_embedding_authority(fixture)
                 guard_results.append(operation_authority_guard())

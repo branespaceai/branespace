@@ -142,6 +142,12 @@ Branespace is currently a local-first, same-user, trusted-host system:
   no supervised process or retained-listener guarantee. Saved onboarding
   readiness and an expired v1 reattachment credential grant no browser access.
 - An installed supervised Core may request one controlled runtime-generation
+  rollover subject to ADR-040's agent-activity admission gate: authenticated
+  HTTP plugin lifecycle commands refuse before effects while this Core has
+  admitted or durable pending agent work. The check and complete mutation share
+  a process-local gate with new submissions/Run starts. Refusals neither retry
+  work nor request restart; they release the exact Shell hold. This is not a
+  cross-process lock against concurrent CLI administration. The Core requests
   rollover only after an authenticated plugin lifecycle command has durably
   succeeded and its host-owned result requires process reconciliation. The
   request is one-shot and occurs only after durable lifecycle success, when
@@ -283,9 +289,13 @@ Branespace is currently a local-first, same-user, trusted-host system:
 - An ordinary durable-session profile additionally needs its own exact,
   persistent, revocable conversation-context disclosure grant for the selected
   agent, model destination, execution profile, binding, and closed history
-  selection. It covers bounded completed text and the exact artifact inputs
+  selection. Current text selection v2 covers bounded submitted text from completed,
+  failed, and cancelled turns, completed assistant text, and the exact artifact inputs
   accepted for a contextual turn. The leaf-model and context grants are
-  conjunctive: neither substitutes for the other. The trusted Shell includes
+  conjunctive: neither substitutes for the other. Older completed-only grants
+  cannot authorize the broader selection; fresh exact authorization is required.
+  Unfinished assistant output and outcome-unknown turns remain excluded, and
+  remembering a request never authorizes repeating an uncertain effect. The trusted Shell includes
   bounded exact attachments accepted by earlier completed turns and generated
   output artifacts by default, deduplicated by exact version, and exposes a
   disposable per-next-turn exclusion on transcript cards. Pending composer

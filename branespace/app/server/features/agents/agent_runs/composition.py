@@ -33,6 +33,9 @@ from branespace.app.services.agents.runs.memory_aware import (
     AgentRunMemoryRecallSelection,
     MemoryAwareAgentRunProfilePlan,
 )
+from branespace.app.services.extensions.management.lifecycle.admission import (
+    PluginLifecycleAdmission,
+)
 from branespace.app.services.extensions.runtime import (
     MountedPluginRuntime,
     PluginRuntimeLoadingResult,
@@ -73,6 +76,7 @@ def compose_agent_run_metadata_endpoints(
     presenter_registry=None,
     shell_origin=None,
     activity_hub=None,
+    lifecycle_admission=None,
 ):
     """Assemble Profile, model-authority and durable inspection endpoints together."""
     presets, tool_presets = compose_preset_endpoints(
@@ -108,6 +112,7 @@ def compose_agent_run_metadata_endpoints(
             shell_origin=shell_origin,
             computer_process_gates=computer_process_gates,
             activity_hub=activity_hub,
+            lifecycle_admission=lifecycle_admission,
         ),
     }
 
@@ -119,7 +124,9 @@ class AppAgentRunCommand:
         app_home: Path,
         plugin_source_roots: Iterable[str | Path],
         runtime_loading_result: PluginRuntimeLoadingResult | MountedPluginRuntime,
+        lifecycle_admission: PluginLifecycleAdmission | None = None,
     ) -> None:
+        self._lifecycle_admission = lifecycle_admission or PluginLifecycleAdmission()
         self._app_home = app_home
         self._plugin_source_roots = tuple(Path(root) for root in plugin_source_roots)
         self._runtime_loading_result = runtime_loading_result
@@ -138,7 +145,8 @@ class AppAgentRunCommand:
         conversation_history_source: AgentRunConversationHistorySourceReader | None = None,
     ) -> AgentRunCommandProjection:
         return agent_run_command_projection_from_result(
-            invoke_agent_run_from_local_http(
+            self._lifecycle_admission.run_agent(
+                invoke_agent_run_from_local_http,
                 home=self._app_home,
                 authority_scope=authority_scope,
                 idempotency_key=idempotency_key,
@@ -436,7 +444,9 @@ class AppMemoryAwareAgentRunCommand:
         app_home: Path,
         plugin_source_roots: Iterable[str | Path],
         mounted_runtime: MountedPluginRuntime,
+        lifecycle_admission: PluginLifecycleAdmission | None = None,
     ) -> None:
+        self._lifecycle_admission = lifecycle_admission or PluginLifecycleAdmission()
         self._app_home = app_home
         self._plugin_source_roots = tuple(Path(root) for root in plugin_source_roots)
         self._mounted_runtime = mounted_runtime
@@ -472,7 +482,8 @@ class AppMemoryAwareAgentRunCommand:
             ),
         )
         return memory_aware_agent_run_projection_from_result(
-            invoke_memory_aware_agent_run_from_local_http(
+            self._lifecycle_admission.run_agent(
+                invoke_memory_aware_agent_run_from_local_http,
                 home=self._app_home,
                 authority_scope=authority_scope,
                 idempotency_key=idempotency_key,

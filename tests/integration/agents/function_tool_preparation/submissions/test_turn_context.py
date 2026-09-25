@@ -1,4 +1,4 @@
-"""Canonical completed history and workspace preparation for function-tool turns."""
+"""Canonical terminal requests and workspace preparation for function-tool turns."""
 
 from __future__ import annotations
 
@@ -95,7 +95,7 @@ class FunctionToolTurnContextTests(unittest.TestCase):
         self.assertEqual(len(after), len(before) + 1)
         self.assertEqual(after[-1].event_type, AGENT_SESSION_TURN_CONTEXT_SELECTED_EVENT_TYPE)
         self.assertEqual(after[-1].payload["execution_profile"], self.f.turn.execution_profile)
-        self.assertEqual(after[-1].payload["selected_pairs"], [])
+        self.assertEqual(after[-1].payload["selected_turns"], [])
         self.assertEqual(self.f.owner.harness.requests(), [])
 
     def build(self):
@@ -105,6 +105,40 @@ class FunctionToolTurnContextTests(unittest.TestCase):
             claimed=self.f.turn,
             computer_predicates=self.f.prepared.prepare_result.plan.payload["computer_predicates"],
         )
+
+    def test_failed_request_is_retained_in_function_tool_context(self):
+        failed = self.f.turn
+        original_goal = self.f.prepared.prepare_result.plan.payload["request"]["goal"]
+        settled = self.sessions.fail_turn(
+            claimed=failed,
+            generation_id=failed.claimed_generation_id,
+            reason_code="fixture_pre_dispatch_failed",
+            reason="Synthetic failure before provider dispatch.",
+            outcome_unknown=False,
+        )
+        self.assertEqual(settled.state.value, "failed")
+        binding = self.f.prepared.profile.bind_memory_disabled(computer=self.f.prepared.computer)
+        self.f.turn = turn_fixture.queued_and_running_turn(
+            self.f.prepared.profile.home,
+            binding.payload,
+            selection=failed.selection,
+            text_blocks=("Please try again.",),
+            conversation_id=failed.conversation_id,
+        )
+        prepared = self.build()
+        request = prepared.prepare_result.plan.payload["request"]
+        context = request["metadata"]["branespace.conversation_context.v1"]
+        self.assertEqual([message["role"] for message in context["messages"]], ["user"])
+        self.assertEqual(context["messages"][0]["content"], original_goal)
+        self.assertEqual([block["text"] for block in request["goal"]], ["Please try again."])
+        self.assertIsNotNone(capture_function_tool_initial_authority(prepared))
+        event = self.f.owner.harness.events.list_events()[-1]
+        selected = event.payload["selected_turns"]
+        self.assertEqual(
+            [(turn["turn_id"], turn["state"]) for turn in selected], [(failed.turn_id, "failed")]
+        )
+        self.assertIsNone(selected[0]["output_message_id"])
+        self.assertEqual(self.f.owner.harness.requests(), [])
 
     def test_builder_uses_stored_goal_and_real_workspace_without_starting_a_run(self):
         before = self.f.owner.harness.events.list_events()
@@ -295,12 +329,12 @@ class FunctionToolTurnHistoryTests(unittest.TestCase):
         self.assertEqual(len(harness.events.list_events()), len(before) + 1)
         self.assertIsNotNone(capture_function_tool_initial_authority(prepared))
         event = harness.events.list_events()[-1]
-        self.assertEqual(event.payload["selected_pairs"][0]["turn_id"], run.f.turn.turn_id)
+        self.assertEqual(event.payload["selected_turns"][0]["turn_id"], run.f.turn.turn_id)
         self.assertNotIn("Thanks", repr(event.payload))
         self.assertEqual(len(harness.requests()), 2)
         # Loss of an actually selected prior object must invalidate the packet,
         # rather than silently dropping history or substituting the current goal.
-        digest = event.payload["selected_pairs"][0]["output_content_object_id"]
+        digest = event.payload["selected_turns"][0]["output_content_object_id"]
         (profile.home / "objects" / "sha256" / digest[:2] / digest).unlink()
         before = harness.events.list_events()
         with self.assertRaises(FunctionToolInitialConsentUnavailable):

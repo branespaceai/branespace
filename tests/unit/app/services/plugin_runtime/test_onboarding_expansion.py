@@ -30,6 +30,13 @@ from branespace.app.services.extensions.runtime.facets.agent_tool_facets import 
     AgentToolProviderAuthorityDescriptor,
     AgentToolProviderOptionsResolverReference,
 )
+from branespace.app.services.extensions.runtime.mounted.mounted_currentness import (
+    _MountedRuntimeParticipantChanged,
+)
+from branespace.app.services.extensions.runtime.mounted.onboarding_expansion import (
+    OnboardingRuntimeRestartRequired,
+    current_onboarding_runtime_plugin_ids,
+)
 from branespace.kernel.domain.governance.permissions import RiskClass
 from branespace.kernel.domain.tools.capabilities.web_search import (
     WEB_SEARCH_CAPABILITY_NAME,
@@ -53,6 +60,65 @@ INDEPENDENT_TOOL_CONNECTION_TYPE_ID = "ai.branespace.search.fixture.connection.a
 
 
 class OnboardingRuntimeExpansionTests(unittest.TestCase):
+    def setUp(self) -> None:
+        # These synthetic runtime fixtures have no canonical event database.
+        # Real release transitions are covered by the HTTP upgrade rehearsal.
+        currentness = patch(
+            f"{EXPANSION}._require_mounted_runtime_current",
+            side_effect=lambda **kwargs: kwargs["mounted_runtime"].loading_result,
+        )
+        self.currentness = currentness.start()
+        self.addCleanup(currentness.stop)
+
+    def test_noop_rejects_changed_release_without_loading_replacement(self) -> None:
+        with TemporaryDirectory() as directory:
+            home = Path(directory) / "home"
+            roots = (Path(directory) / "plugins",)
+            current = runtime_with_loaded_plugin(OPENAI_PLUGIN_ID)
+            mounted = mount_plugin_runtime(home=home, loading_result=current, source_roots=roots)
+            self.currentness.side_effect = _MountedRuntimeParticipantChanged
+            with patch(f"{EXPANSION}.load_plugin_runtime_providers") as load:
+                with self.assertRaises(OnboardingRuntimeRestartRequired):
+                    expand_mounted_onboarding_runtime(
+                        home=home,
+                        plugin_source_roots=roots,
+                        mounted_runtime=mounted,
+                        required_plugin_ids=(OPENAI_PLUGIN_ID,),
+                    )
+                self.assertEqual(
+                    current_onboarding_runtime_plugin_ids(
+                        home=home,
+                        plugin_source_roots=roots,
+                        mounted_runtime=mounted,
+                    ),
+                    (),
+                )
+            load.assert_not_called()
+            self.assertIs(mounted.loading_result, current)
+
+    def test_unreadable_currentness_is_unavailable_not_restart_or_ready(self) -> None:
+        with TemporaryDirectory() as directory:
+            home = Path(directory) / "home"
+            roots = (Path(directory) / "plugins",)
+            current = runtime_with_loaded_plugin(OPENAI_PLUGIN_ID)
+            mounted = mount_plugin_runtime(home=home, loading_result=current, source_roots=roots)
+            self.currentness.side_effect = ValueError("canonical read unavailable")
+            with self.assertRaises(OnboardingRuntimeExpansionError) as raised:
+                expand_mounted_onboarding_runtime(
+                    home=home,
+                    plugin_source_roots=roots,
+                    mounted_runtime=mounted,
+                    required_plugin_ids=(OPENAI_PLUGIN_ID,),
+                )
+            self.assertNotIsInstance(raised.exception, OnboardingRuntimeRestartRequired)
+            with self.assertRaises(OnboardingRuntimeExpansionError):
+                current_onboarding_runtime_plugin_ids(
+                    home=home,
+                    plugin_source_roots=roots,
+                    mounted_runtime=mounted,
+                )
+            self.assertIs(mounted.loading_result, current)
+
     def test_publishes_validated_candidate_once_and_then_is_idempotent(self) -> None:
         with TemporaryDirectory() as directory:
             home = Path(directory) / "home"

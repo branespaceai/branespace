@@ -104,7 +104,7 @@ class SpatialFallbackController implements Disposable {
     this.chrome = new SpatialChrome(container, this.#abort.signal, () => {
       surface.refreshSemanticNeighborhood?.();
       this.#records.invalidateDomainRecordProjection();
-    }, () => this.scheduleLayout(), surface.composerRoot);
+    }, () => this.scheduleLayout(), surface.composerRoot, surface.recoveryNotice);
     this.#records = new SpatialRecordNeighborhood(
       options,
       (change) => this.recordProjectionChanged(change)
@@ -228,7 +228,7 @@ class SpatialFallbackController implements Disposable {
     this.#itemById.clear();
     this.#satelliteById.clear();
     this.#cards.dispose();
-    this.chrome.status.remove();
+    this.chrome.dispose();
     this.chrome.root.remove();
   }
 

@@ -9,7 +9,7 @@ import {
   SystemMemoryCollectionsPanel,
   type MemoryCollectionChoice,
 } from "../../memory/SystemMemoryCollectionsPanel";
-import { Show, createEffect, createMemo, createSignal } from "solid-js";
+import { Show, createEffect, createMemo, createSignal, untrack } from "solid-js";
 
 import {
   createSystemProfilesController,
@@ -36,6 +36,7 @@ export function SystemProfilesPanel(
     readonly runControlOperations?: RunControlsOperations;
     readonly capabilityContractsRequest?: number;
     readonly onOpenRunControls?: () => void;
+    readonly refreshRevision?: number;
   },
 ) {
   const controller = createSystemProfilesController(props);
@@ -50,6 +51,17 @@ export function SystemProfilesPanel(
       return props.functionTools?.profiles;
     },
     onChanged: () => props.onRunProfilesChanged?.(),
+  });
+  let previousRefreshRevision = props.refreshRevision ?? 0;
+  createEffect(() => {
+    const revision = props.refreshRevision ?? 0;
+    if (revision === previousRefreshRevision) return;
+    previousRefreshRevision = revision;
+    untrack(() => {
+      void controller.refreshProviders();
+      void controller.refreshPresets();
+      void functionProfiles.refresh();
+    });
   });
   const runProfiles = createMemo<readonly RunProfile[]>(() => {
     const modelOnly = (controller.compositionPresets()?.presets ?? []).map(

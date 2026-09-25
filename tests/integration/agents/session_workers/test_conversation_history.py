@@ -187,9 +187,9 @@ class DurableAgentSessionWorkerTests(unittest.TestCase):
             ),
         )
         self.assertEqual(len(context_events), 2)
-        self.assertEqual(context_events[0].payload["selected_pairs"], [])
+        self.assertEqual(context_events[0].payload["selected_turns"], [])
         self.assertEqual(
-            context_events[1].payload["selected_pairs"][0]["turn_id"],
+            context_events[1].payload["selected_turns"][0]["turn_id"],
             first.turn.turn_id,
         )
         self.assertEqual(context_events[1].payload["turn_id"], second_turn_id)
@@ -243,7 +243,9 @@ class DurableAgentSessionWorkerTests(unittest.TestCase):
                     (completed.turn_id,),
                 )
 
-    def test_worker_history_excludes_failed_prior_turns(self) -> None:
+    def test_worker_retains_failed_and_cancelled_requests_across_restart_with_exact_lineage(
+        self,
+    ) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             service, preset_id, preset_revision = configured_service(Path(tmpdir))
             created = service.create_session(
@@ -264,6 +266,22 @@ class DurableAgentSessionWorkerTests(unittest.TestCase):
                     authority_scope=AUTHORITY_SCOPE,
                     idempotency_key=f"history-failed-{suffix}",
                 )
+                if command is None:
+                    service.cancel_turn(
+                        session_id=created.session.session_id,
+                        turn_id=submitted.turn.turn_id,
+                        command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
+                        authority_scope=AUTHORITY_SCOPE,
+                        idempotency_key="cancel-history-request",
+                    )
+                    self.assertEqual(
+                        service.get_turn(
+                            session_id=created.session.session_id,
+                            turn_id=submitted.turn.turn_id,
+                        ).state,
+                        AgentSessionTurnState.CANCELLED.value,
+                    )
+                    return
                 worker = AgentSessionWorker(
                     service=service,
                     command=command,
@@ -293,6 +311,7 @@ class DurableAgentSessionWorkerTests(unittest.TestCase):
             current_command = _SuccessfulAgentRunCommand(app_home=service.app_home)
 
             async def exercise() -> None:
+                nonlocal service
                 await run_one(
                     first_command,
                     suffix="completed",
@@ -303,6 +322,15 @@ class DurableAgentSessionWorkerTests(unittest.TestCase):
                     suffix="failed",
                     expected_state=AgentSessionTurnState.FAILED.value,
                 )
+                await run_one(None, suffix="cancelled", expected_state="cancelled")
+                await run_one(
+                    _OutcomeUnknownAgentRunCommand(app_home=service.app_home),
+                    suffix="unknown",
+                    expected_state="outcome_unknown",
+                )
+                service = type(service)(
+                    app_home=service.app_home, plugin_source_roots=(CORE_PLUGIN_SOURCE_ROOT,)
+                )
                 await run_one(
                     current_command,
                     suffix="current",
@@ -310,6 +338,34 @@ class DurableAgentSessionWorkerTests(unittest.TestCase):
                 )
 
             asyncio.run(exercise())
+            with closing(connect_database(database_path(service.app_home))) as connection:
+                selections = SQLiteEventStore(connection).list_events_by_type(
+                    event_types=(AGENT_SESSION_TURN_CONTEXT_SELECTED_EVENT_TYPE,),
+                )
+                last = selections[-1].payload["selected_turns"]
+                self.assertEqual(
+                    [turn["state"] for turn in last], ["completed", "failed", "cancelled"]
+                )
+                selected_ids = [
+                    identity
+                    for turn in last
+                    for identity in (turn["submitted_message_id"], turn["output_message_id"])
+                    if identity
+                ]
+                relations = SQLiteRelationStore(connection).list_relations_for_target_by_types(
+                    target_type="event",
+                    target_id=current_command.latest_result.model_terminal_event_id,
+                    relation_types=(CORE_MESSAGE_USED_AS_MODEL_INVOCATION_INPUT_RELATION_TYPE,),
+                    limit=21,
+                )
+                # Selection is intent; these exact invocation relations prove actual use.
+                used_ids = {
+                    participant.target_id
+                    for relation in relations
+                    for participant in relation.participants
+                    if participant.role == "message"
+                }
+                self.assertTrue(set(selected_ids).issubset(used_ids))
 
         self.assertEqual(
             tuple(
@@ -319,6 +375,8 @@ class DurableAgentSessionWorkerTests(unittest.TestCase):
             (
                 ("user", ("completed question",)),
                 ("assistant", ("durable model output",)),
+                ("user", ("failed question",)),
+                ("user", ("cancelled question",)),
             ),
         )
 

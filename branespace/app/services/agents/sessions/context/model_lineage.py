@@ -12,7 +12,7 @@ from branespace.app.services.agents.conversations.messages.message_graph import 
     record_message_model_invocation_relations_in_current_transaction,
 )
 from branespace.app.services.agents.sessions.context.history import (
-    _require_completed_history_candidate_graph,
+    _require_history_candidate_graph,
 )
 from branespace.app.services.agents.sessions.contracts.errors import (
     AgentSessionConflict,
@@ -22,8 +22,10 @@ from branespace.app.services.agents.sessions.lifecycle.command_support import (
     _SESSION_OPERATION_ERRORS,
     AGENT_SESSION_ACTOR_ID,
 )
+from branespace.data_layer.sqlite.agents.conversation_turns.history import (
+    ConversationHistoryTurnCandidate,
+)
 from branespace.data_layer.sqlite.agents.conversation_turns.store import (
-    CompletedConversationTurnCandidate,
     SQLiteAgentSessionTurnStore,
 )
 from branespace.data_layer.sqlite.extensions.runtime.store import SQLiteRuntimeStore
@@ -42,15 +44,16 @@ from branespace.kernel.domain.agents.runs.agent_run_primitives import (
     AGENT_RUN_INVOKE_COMMAND,
     agent_run_execution_profile_uses_conversation_history,
 )
+from branespace.kernel.domain.agents.sessions.context_selection import (
+    context_selection_event_payload,
+)
 from branespace.kernel.domain.agents.sessions.session_turns import (
     AGENT_SESSION_HISTORY_SELECTED_TURN_LIMIT,
     AGENT_SESSION_TURN_CONTEXT_SELECTED_EVENT_TYPE,
     AGENT_SESSION_TURN_DISPATCH_STARTED_EVENT_TYPE,
     AGENT_SESSION_TURN_EVENT_SOURCE,
     AgentSessionTurnRecord,
-    AgentSessionTurnState,
     AgentSessionTurnValidationError,
-    context_selection_event_payload,
     turn_event_payload,
     validate_uuid,
 )
@@ -382,12 +385,12 @@ def _require_exact_model_input_lineage_facts(
         raise AgentSessionConflict("conversation context selection binding is invalid.")
 
     selected_message_ids: list[str] = []
-    for pair in context_payload["selected_pairs"]:
+    for pair in context_payload.get("selected_turns", context_payload.get("selected_pairs", [])):
         prior = turns.get(pair["turn_id"])
         if (
             prior is None
             or prior.conversation_id != current.conversation_id
-            or prior.state is not AgentSessionTurnState.COMPLETED
+            or prior.state.value != pair.get("state", "completed")
             or prior.accepted_event_sequence != pair["accepted_event_sequence"]
             or prior.submitted_message_id != pair["submitted_message_id"]
             or prior.submitted_content_object_id != pair["submitted_content_object_id"]
@@ -395,14 +398,13 @@ def _require_exact_model_input_lineage_facts(
             or prior.output_content_object_id != pair["output_content_object_id"]
         ):
             raise AgentSessionConflict("selected conversation history turn is invalid.")
-        assert prior.output_message_id is not None
-        assert prior.output_content_object_id is not None
-        _require_completed_history_candidate_graph(
+        _require_history_candidate_graph(
             branes=SQLiteBraneStore(connection),
             relations=SQLiteRelationStore(connection),
             conversation_id=current.conversation_id,
-            candidate=CompletedConversationTurnCandidate(
+            candidate=ConversationHistoryTurnCandidate(
                 turn_id=prior.turn_id,
+                state=prior.state,
                 accepted_event_sequence=prior.accepted_event_sequence,
                 submitted_message_id=prior.submitted_message_id,
                 submitted_content_object_id=prior.submitted_content_object_id,
@@ -410,6 +412,8 @@ def _require_exact_model_input_lineage_facts(
                 output_content_object_id=prior.output_content_object_id,
             ),
         )
-        selected_message_ids.extend((prior.submitted_message_id, prior.output_message_id))
+        selected_message_ids.append(prior.submitted_message_id)
+        if prior.output_message_id is not None:
+            selected_message_ids.append(prior.output_message_id)
     if message_ids != (*selected_message_ids, current.submitted_message_id):
         raise AgentSessionConflict("model input lineage does not match durable selection.")

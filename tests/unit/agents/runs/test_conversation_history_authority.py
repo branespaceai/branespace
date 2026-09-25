@@ -29,11 +29,16 @@ from branespace.kernel.domain.agents.sessions.conversation_history_authority imp
     ConversationHistoryEgressAuthorityScope,
     ConversationHistoryEgressAuthorityValidationError,
 )
+from branespace.kernel.domain.agents.sessions.history_contracts import (
+    AGENT_SESSION_CONTEXT_SELECTION_SCHEMA_ID,
+    AGENT_SESSION_HISTORY_LIMIT_CONTRACT_DIGEST,
+    LEGACY_DISCLOSURE_CLASS,
+    LEGACY_SELECTION_DIGEST,
+    LEGACY_SELECTION_SCHEMA_ID,
+)
 from branespace.kernel.domain.agents.sessions.session_turns import (
     AGENT_SESSION_ARTIFACT_CONTEXT_SELECTION_CONTRACT_DIGEST,
     AGENT_SESSION_ARTIFACT_CONTEXT_SELECTION_SCHEMA_ID,
-    AGENT_SESSION_CONTEXT_SELECTION_SCHEMA_ID,
-    AGENT_SESSION_HISTORY_LIMIT_CONTRACT_DIGEST,
 )
 from branespace.kernel.domain.models.model_inference_authority import (
     DATA_EGRESS_CLASS_EXTERNAL_PROVIDER,
@@ -83,7 +88,7 @@ class ConversationHistoryAuthorityTests(unittest.TestCase):
         )
         self.assertEqual(
             CONVERSATION_HISTORY_DISCLOSURE_CLASS,
-            "completed_conversation_text_and_selected_artifacts",
+            "terminal_submitted_text_completed_outputs_and_selected_artifacts",
         )
         self.assertEqual(scope.payload["agent_run_binding_digest"], binding.digest)
         self.assertEqual(
@@ -158,6 +163,30 @@ class ConversationHistoryAuthorityTests(unittest.TestCase):
                 model_authority_scope=model_scope,
                 agent_run_binding=binding,
             )
+
+    def test_historical_grant_is_inspectable_but_has_different_disclosure_identity(self):
+        model, binding = exact_parts(
+            AGENT_RUN_SINGLE_MOVE_CONVERSATION_HISTORY_MODEL_ONLY_EXECUTION_PROFILE
+        )
+        current = ConversationHistoryEgressAuthorityScope.from_parts(
+            execution_profile=binding.payload["execution_profile"],
+            agent_provider_id=AGENT_PROVIDER_ID,
+            agent_provider_plugin_id=AGENT_PLUGIN_ID,
+            model_authority_scope=model,
+            agent_run_binding=binding,
+        )
+        payload = to_json_compatible(current.payload)
+        payload["history_disclosure"] = {"class": LEGACY_DISCLOSURE_CLASS}
+        payload["selection_contract"] = {
+            "schema_id": LEGACY_SELECTION_SCHEMA_ID,
+            "digest": LEGACY_SELECTION_DIGEST,
+        }
+        old = ConversationHistoryEgressAuthorityScope.from_payload(payload)
+        self.assertEqual(old.schema_id, current.schema_id)
+        self.assertNotEqual(old.digest, current.digest)
+        payload["selection_contract"] = to_json_compatible(current.payload["selection_contract"])
+        with self.assertRaises(ConversationHistoryEgressAuthorityValidationError):
+            ConversationHistoryEgressAuthorityScope.from_payload(payload)
 
     def test_unknown_fields_and_selection_contract_drift_are_rejected(self) -> None:
         model_scope, binding = exact_parts(

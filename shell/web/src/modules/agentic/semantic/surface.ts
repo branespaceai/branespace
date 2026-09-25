@@ -21,6 +21,7 @@ interface SpatialSurfaceOptions {
 interface SpatialSurfaceSource {
   readonly readerRoot: HTMLElement;
   readonly composerRoot: HTMLElement;
+  readonly recoveryNotice?: AgenticSpatialSurfaceV3["recoveryNotice"];
   readonly getItems: AgenticSpatialSurfaceV3["getItems"];
 }
 
@@ -36,6 +37,7 @@ export class SpatialSurfacePublisher {
       viewId: this.options.viewId,
       readerRoot: source.readerRoot,
       composerRoot: source.composerRoot,
+      recoveryNotice: source.recoveryNotice,
       getItems: source.getItems,
       getSemanticNeighborhood: () => this.options.neighborhood.projection,
       getSemanticNeighborhoodFreshness: () => this.options.neighborhood.freshness,

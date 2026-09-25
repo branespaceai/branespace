@@ -8,6 +8,9 @@ from pathlib import Path
 from threading import RLock, get_ident
 from typing import Any
 
+from branespace.app.services.agents.runs.sequential.execution.currentness.transactions import (
+    runtime_currentness_transaction,
+)
 from branespace.app.services.agents.runs.sequential.memory.preparation.currentness import (
     SequentialADR121MemoryPairCurrentness,
 )
@@ -373,7 +376,7 @@ class SequentialSQLiteMemoryObservationLedger:
         written: Event | None = None
         scope: TransactionScope | None = None
         try:
-            with self._transactions.transaction() as scope:
+            with runtime_currentness_transaction(self._transactions) as scope:
                 self._require_terminal(identity, agent_terminal_state)
                 claims, terminals = self._observation_facts(identity)
                 if claims or terminals:
@@ -414,7 +417,7 @@ class SequentialSQLiteMemoryObservationLedger:
         claim_event: Event,
     ) -> str | None:
         try:
-            with self._transactions.transaction() as scope:
+            with runtime_currentness_transaction(self._transactions) as scope:
                 self._transactions.require_active(scope)
                 self._require_terminal(identity, agent_terminal_state)
                 claims, terminals = self._observation_facts(identity)
@@ -448,7 +451,7 @@ class SequentialSQLiteMemoryObservationLedger:
         written: Event | None = None
         scope: TransactionScope | None = None
         try:
-            with self._transactions.transaction() as scope:
+            with runtime_currentness_transaction(self._transactions) as scope:
                 self._require_terminal(identity, agent_terminal_state)
                 claims, terminals = self._observation_facts(identity)
                 if claims != (claim_event,) or terminals:

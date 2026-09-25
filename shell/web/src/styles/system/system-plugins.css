@@ -374,6 +374,7 @@
   width: min(300px, calc(100vw - 48px));
 }
 
+.plugin-card__lifecycle { margin: 0; color: var(--br-text-muted); font-size: .7rem; line-height: 1.5; }
 .plugin-card__summary {
   display: -webkit-box;
   margin: 7px 0 0;

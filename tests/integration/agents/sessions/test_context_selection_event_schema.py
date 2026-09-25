@@ -46,7 +46,7 @@ class ContextSelectionEventSchemaIntegrationTests(unittest.TestCase):
             tuple(event.payload["turn_id"] for event in events),
             (completed.turn_id, claimed.turn_id),
         )
-        self.assertEqual(events[0].payload["selected_pairs"], [])
+        self.assertEqual(events[0].payload["selected_turns"], [])
         payload = events[1].payload
         self.assertEqual(
             set(payload),
@@ -61,21 +61,22 @@ class ContextSelectionEventSchemaIntegrationTests(unittest.TestCase):
                 "candidate_watermark",
                 "hard_limit_digest",
                 "truncated",
-                "selected_pairs",
+                "selected_turns",
             },
         )
         self.assertEqual(
-            set(payload["selected_pairs"][0]),
+            set(payload["selected_turns"][0]),
             {
                 "position",
+                "state",
                 "turn_id",
                 "accepted_event_sequence",
                 "submitted_message_id",
                 "submitted_content_object_id",
                 "output_message_id",
                 "output_content_object_id",
-                "pair_object_bytes",
-                "pair_text_characters",
+                "turn_object_bytes",
+                "turn_text_characters",
             },
         )
         durable_representation = repr(tuple(event.payload for event in events))

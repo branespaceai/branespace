@@ -36,6 +36,9 @@ from branespace.app.services.agents.sessions.construction.review import (
 from branespace.app.services.agents.sessions.runtime.sequential_runtime import (
     AgentSessionSequentialControl,
 )
+from branespace.app.services.extensions.management.lifecycle.admission import (
+    PluginLifecycleAdmission,
+)
 from branespace.app.services.governance.local_access.web_shell_presenter import (
     WebShellPresenterProofRejectedError,
     WebShellPresenterValidationError,
@@ -86,12 +89,14 @@ class AppAgentSessionEndpoint:
         self,
         *,
         service: AgentSessionService,
+        lifecycle_admission: PluginLifecycleAdmission | None = None,
         worker: AgentSessionWorker | None,
         sequential_control: AgentSessionSequentialControl | None = None,
         function_tool_control=None,
         activity_hub: AgentSessionActivityHub | None = None,
         provider_failure_code_reader: (Callable[[AgentSessionTurnView], str | None] | None) = None,
     ) -> None:
+        self._lifecycle_admission = lifecycle_admission or PluginLifecycleAdmission()
         self._service = service
         self._worker = worker
         self._sequential_control = sequential_control
@@ -452,7 +457,8 @@ class AppAgentSessionEndpoint:
                 "A trusted Web presenter selection is valid only for a sequential turn."
             )
         try:
-            result = self._service.submit_turn(
+            result = self._lifecycle_admission.run_agent(
+                self._service.submit_turn,
                 session_id=session_id,
                 preset_id=preset_id,
                 preset_revision=preset_revision,

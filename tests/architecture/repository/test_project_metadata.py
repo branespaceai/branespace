@@ -401,7 +401,7 @@ class ProjectMetadataTests(unittest.TestCase):
             "already hard-bounded and materialized immutable snapshot",
             "full issued ordered handle tuple exactly once",
             "Zero prior context is valid",
-            "newest whole pairs that fit all limits",
+            "newest whole turns that fit all limits",
             "kernel.conversation.turn.context_selected",
             "all-or-none ADR-105 input-lineage batch",
             "Core does not discover ambient prior material",

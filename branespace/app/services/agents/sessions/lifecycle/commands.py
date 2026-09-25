@@ -63,6 +63,9 @@ from branespace.app.services.agents.sessions.projections import queries
 from branespace.app.services.agents.sessions.projections.queries import _limit
 from branespace.bootstrap.adapters.object_store.local.store import LocalObjectStore
 from branespace.bootstrap.home.paths import resolve_home
+from branespace.data_layer.sqlite.agents.conversation_turns.history import (
+    conversation_history_before,
+)
 from branespace.data_layer.sqlite.agents.conversation_turns.store import (
     SQLiteAgentSessionTurnStore,
 )
@@ -87,13 +90,18 @@ from branespace.kernel.domain.agents.runs.agent_run_artifacts import (
 from branespace.kernel.domain.agents.runs.agent_run_primitives import (
     agent_run_execution_profile_uses_conversation_history,
 )
+from branespace.kernel.domain.agents.sessions.context_selection import (
+    context_selection_event_payload,
+)
+from branespace.kernel.domain.agents.sessions.history_contracts import (
+    AGENT_SESSION_HISTORY_LIMIT_CONTRACT_DIGEST,
+)
 from branespace.kernel.domain.agents.sessions.session_run_limits import (
     SequentialConversationRunLimits,
 )
 from branespace.kernel.domain.agents.sessions.session_turns import (
     AGENT_SESSION_ARCHIVED_EVENT_TYPE,
     AGENT_SESSION_HISTORY_CANDIDATE_FETCH_LIMIT,
-    AGENT_SESSION_HISTORY_LIMIT_CONTRACT_DIGEST,
     AGENT_SESSION_RENAMED_EVENT_TYPE,
     AGENT_SESSION_RESTORED_EVENT_TYPE,
     AGENT_SESSION_TURN_CONTEXT_SELECTED_EVENT_TYPE,
@@ -101,7 +109,6 @@ from branespace.kernel.domain.agents.sessions.session_turns import (
     AgentSessionTurnAttachment,
     AgentSessionTurnRecord,
     AgentSessionTurnSelection,
-    context_selection_event_payload,
     validate_session_title,
     validate_uuid,
 )
@@ -519,12 +526,13 @@ class AgentSessionService:
                         claimed=claimed,
                         generation_id=generation_id,
                     )
-                    candidates = turns.completed_before(
+                    candidates = conversation_history_before(
+                        connection,
                         conversation_id=claimed.conversation_id,
                         accepted_event_sequence=claimed.accepted_event_sequence,
                         limit=AGENT_SESSION_HISTORY_CANDIDATE_FETCH_LIMIT,
                     )
-                    source, selected_pairs = _materialize_bounded_conversation_history(
+                    source, selected_turns = _materialize_bounded_conversation_history(
                         branes=SQLiteBraneStore(connection),
                         relations=SQLiteRelationStore(connection),
                         objects=LocalObjectStore(root=self._app_home / "objects"),
@@ -549,7 +557,7 @@ class AgentSessionService:
                                 "candidate_watermark": claimed.accepted_event_sequence,
                                 "hard_limit_digest": (AGENT_SESSION_HISTORY_LIMIT_CONTRACT_DIGEST),
                                 "truncated": source.truncated,
-                                "selected_pairs": selected_pairs,
+                                "selected_turns": selected_turns,
                             }
                         ),
                     )

@@ -311,10 +311,12 @@ describe("Agentic workspace interaction boundary", () => {
       NonNullable<AgenticViewOperations["querySpatialSemanticNeighborhood"]>
     >(async () => semanticNeighborhood(sessionBId, 1));
     let streamSessionBSignal: AbortSignal | undefined;
+    let publishSessionB: ((snapshot: AgentSessionView) => void) | undefined;
     const streamSessionB = vi.fn<
       NonNullable<AgenticViewOperations["streamAgentSession"]>
-    >(async ({ signal }) => {
+    >(async ({ signal, onSnapshot }) => {
       streamSessionBSignal = signal;
+      publishSessionB = onSnapshot;
       await waitForAbort(signal);
     });
     const viewAId = "2aaaaaaa-0000-4000-8000-000000000002";
@@ -415,6 +417,16 @@ describe("Agentic workspace interaction boundary", () => {
       "degraded",
     );
 
+    const settledB = sessionWithTurn(emptySessionFor(sessionBId), {
+      ...runningB,
+      state: "completed",
+      revision: 3,
+      outputMessageId: "6ccccccc-0000-4000-8000-000000000006",
+      terminalAt: completedB.terminalAt,
+    });
+    publishSessionB?.(settledB);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(querySessionB).not.toHaveBeenCalled(); // A still owns the shared read lane.
     pendingSessionAQuery.resolve(semanticNeighborhood(SESSION_ID, 99));
 
     await waitFor(() => querySessionB.mock.calls.length === 1);

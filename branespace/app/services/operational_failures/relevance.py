@@ -9,6 +9,8 @@ from branespace.app.services.relevance.maintenance.contracts import (
 from branespace.app.services.relevance.maintenance.runtime import (
     RelevanceExactRecoveryTarget,
     promotion_metadata_is_current,
+    read_abandonment_proof,
+    read_promoted_recovery_record,
     read_recovery_record,
 )
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
@@ -17,6 +19,7 @@ from branespace.kernel.domain.relevance.host_projection_jobs import (
 )
 from branespace.kernel.domain.substrate.branes import RelationTargetType
 from branespace.kernel.domain.substrate.operational_failures import (
+    OBSERVED,
     FailureEvidence,
     FailureObservation,
     RecoveryAction,
@@ -146,24 +149,81 @@ def _observation(record, reason_code, *, preserve_unknown=False):
 
 
 def current_promotion_proves_resolution(owner, record, failure):
-    """A current complete promotion cannot settle some older unknown operation."""
-    if problem_key(record) != failure.problem_key or (
-        failure.outcome == "outcome_unknown"
-        and not any(
-            item.target_type is RelationTargetType.JOB and item.target_id == record.job_id
-            for item in failure.evidence
-        )
+    """Require current availability and independent proof of every earlier uncertainty."""
+    from .commands import operational_connection
+
+    if problem_key(record) != failure.problem_key or not owner.current_promotion_is_complete(
+        record
     ):
         return False
-    return owner.current_promotion_is_complete(record)
+    if failure.outcome != "outcome_unknown":
+        return True
+    with operational_connection(owner.app_home, readonly=True) as connection:
+        return _promotion_resolution_evidence(connection, record, failure) is not None
+
+
+def _promotion_resolution_evidence(connection, record, failure):
+    """Read exact owner proof; a replacement's success alone never settles uncertainty."""
+    from .commands import read_failure_history
+
+    if problem_key(record) != failure.problem_key:
+        return None
+    if failure.outcome != "outcome_unknown":
+        return evidence_for_record(record)
+    # Observations can replace the currently displayed Job. Retain every Job
+    # whose uncertainty contributed to this episode, not just its latest row.
+    jobs = set()
+    after = 0
+    while True:
+        history = read_failure_history(connection, failure.failure_id, limit=100, after=after)
+        for event in history:
+            if event.event_type != OBSERVED:
+                continue
+            observation = FailureObservation.from_payload(event.payload["observation"])
+            if observation.outcome != "outcome_unknown":
+                continue
+            for item in observation.evidence:
+                if item.target_type is not RelationTargetType.JOB:
+                    return None
+                jobs.add(item.target_id)
+        if len(history) < 100:
+            break
+        after = history[-1].sequence
+    if not jobs:
+        return None
+    proofs = []
+    for job_id in sorted(jobs - {record.job_id}):
+        prior = read_recovery_record(connection, job_id)
+        if (
+            prior is None
+            or problem_key(prior) != failure.problem_key
+            or prior.lifecycle_state is not Lifecycle.INVALIDATED
+            or prior.inflight_operation is None
+            or prior.terminal_provider_outcome != "not_committed"
+            or prior.terminal_provider_outcome_digest is None
+        ):
+            return None
+        proofs.append({"job_id": job_id, "proof": evidence_for_record(prior)[0].revision})
+    if not proofs:
+        return evidence_for_record(record)
+    # Evidence revisions are owner-authored digests. Bind all retained abort
+    # proofs without exceeding the envelope's eight evidence-link limit; their
+    # original Job links and observations remain in this episode's history.
+    return (
+        FailureEvidence(
+            RelationTargetType.JOB,
+            record.job_id,
+            _canonical_digest(
+                {"promotion": evidence_for_record(record)[0].revision, "aborts": proofs}
+            ),
+        ),
+    )
 
 
 def indexing_resolution_is_current(connection, action, evidence):
     record = read_recovery_record(connection, action.target_id)
     if action.action_id == "rebuild_index":
-        from branespace.data_layer.sqlite.relevance.projections.abandonments import read_abandonment
-
-        event = None if record is None else read_abandonment(connection, record)
+        event = None if record is None else read_abandonment_proof(connection, record)
         return (
             event is not None
             and record.authorization_digest == action.binding_id
@@ -187,11 +247,14 @@ def _resolve_promotion(owner, record, captured):
         with transactions.transaction() as scope:
             if not promotion_metadata_is_current(connection, record):
                 return
+            evidence = _promotion_resolution_evidence(connection, record, captured)
+            if evidence is None:
+                return
             with suppress(OperationalFailureConflict):
                 service.resolve_failure(
                     failure_id=captured.failure_id,
                     expected_revision=captured.revision,
-                    evidence=evidence_for_record(record),
+                    evidence=evidence,
                     scope=scope,
                 )
 
@@ -330,7 +393,7 @@ def _abandonment_evidence(event):
 
 
 def reconcile_existing_indexing_failures(owner):
-    """Startup-only admission of exact retained uncertain operation metadata."""
+    """Startup-only observation and proof reconciliation, without executing work."""
     from .commands import mark_reporting_unavailable, record_observation
 
     try:
@@ -349,8 +412,49 @@ def reconcile_existing_indexing_failures(owner):
                 ):
                     return False
             if len(records) < 100:
+                _reconcile_settled_indexing_failures(owner)
                 return True
             after = records[-1].job_id
     except Exception:
         mark_reporting_unavailable(owner.app_home)
         return False
+
+
+def _reconcile_settled_indexing_failures(owner):
+    from branespace.app.services.relevance.maintenance.contracts import (
+        RelevanceHostProjectionMaintenanceUnavailable,
+    )
+
+    from .commands import list_active_failures, operational_connection
+
+    after = ""
+    while True:
+        with operational_connection(owner.app_home, readonly=True) as connection:
+            failures = list_active_failures(connection, limit=100, after=after)
+        for failure in failures:
+            if failure.operation != OPERATION or failure.outcome != "outcome_unknown":
+                continue
+            for item in failure.evidence:
+                if item.target_type is not RelationTargetType.JOB:
+                    continue
+                with operational_connection(owner.app_home, readonly=True) as connection:
+                    prior = read_recovery_record(connection, item.target_id)
+                    if prior is None or prior.terminal_provider_outcome != "not_committed":
+                        continue
+                    promoted = read_promoted_recovery_record(
+                        connection, prior.maintenance_route_digest
+                    )
+                if promoted is None:
+                    continue
+                try:
+                    proved = current_promotion_proves_resolution(owner, promoted, failure)
+                except RelevanceHostProjectionMaintenanceUnavailable:
+                    # Changed authority or configuration cannot prove current
+                    # availability, and must not release the retained incident.
+                    continue
+                if proved:
+                    _resolve_promotion(owner, promoted, failure)
+                    break
+        if len(failures) < 100:
+            return
+        after = failures[-1].failure_id

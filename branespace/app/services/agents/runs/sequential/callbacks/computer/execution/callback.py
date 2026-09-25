@@ -23,6 +23,9 @@ from branespace.app.services.agents.runs.sequential.callbacks.computer.approval.
     SequentialComputerOperationApprovalUnavailable,
     SequentialComputerOperationDelegationExpired,
 )
+from branespace.app.services.agents.runs.sequential.execution.currentness.transactions import (
+    runtime_currentness_transaction,
+)
 from branespace.app.services.agents.runs.sequential.execution.lifecycle.lifecycle_types import (
     SequentialMoveLifecycleUnavailable,
     SequentialMoveOutcomeUnknown,
@@ -774,7 +777,7 @@ class SequentialAgentComputerCallback:
         scope = None
         terminal_approval: SequentialComputerOperationApproval | None = None
         try:
-            with self._persistence.transactions.transaction() as scope:
+            with runtime_currentness_transaction(self._persistence.transactions) as scope:
                 terminal_approval = self._invalidate_pending_approval_for_expiry(
                     scope=scope,
                     current=current,

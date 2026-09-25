@@ -37,6 +37,7 @@ from branespace.kernel.domain.substrate.message_content import message_content_p
 from branespace.kernel.domain.substrate.objects import ObjectId
 from branespace.surfaces.http.features.relevance.spatial_semantic_neighborhoods.contracts import (
     SpatialSemanticNeighborhoodEdgeProjection,
+    SpatialSemanticNeighborhoodEndpointBusy,
     SpatialSemanticNeighborhoodEndpointConflict,
     SpatialSemanticNeighborhoodEndpointCursorExpired,
     SpatialSemanticNeighborhoodEndpointCursorStale,
@@ -141,6 +142,13 @@ class AppRelevanceMessageNeighborhoodEndpoint:
                     lane is None
                     or lane.state is not RelevanceCoordinationLaneState.RESPONSE_ACCEPTED
                 ):
+                    if (
+                        lane is not None
+                        and lane.state is RelevanceCoordinationLaneState.PREPARATION_UNAVAILABLE
+                        and lane.reason_code == "relevance.query_busy"
+                        and lane.request is None
+                    ):
+                        raise SpatialSemanticNeighborhoodEndpointBusy
                     if lane is not None and lane.reason_code == "relevance.indexing_pending":
                         raise SpatialSemanticNeighborhoodEndpointPending
                     if (

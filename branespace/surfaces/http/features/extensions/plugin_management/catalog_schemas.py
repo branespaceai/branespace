@@ -476,6 +476,8 @@ class PluginSourceConflictResponse(BaseModel):
 
 
 class PluginListEntryResponse(BaseModel):
+    summary: str | None = None
+    description: str | None = None
     plugin_id: str
     name: str
     version: str
@@ -496,6 +498,8 @@ class PluginListEntryResponse(BaseModel):
         entry: PluginListEntryProjection,
     ) -> PluginListEntryResponse:
         return cls(
+            summary=entry.summary,
+            description=entry.description,
             plugin_id=entry.plugin_id,
             name=entry.name,
             version=entry.version,

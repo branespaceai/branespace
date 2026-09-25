@@ -8,6 +8,13 @@ Accepted
 
 Accepted on 2026-07-17.
 
+Owner-requested in-place amendment on 2026-09-24, coordinated with ADR-071/081:
+Memory requires a complete validated structured result, not a native schema API
+or named model family. Provider adapters may convey the exact schema as an
+instruction and normalize bounded whole-output JSON framing. Memory's static
+schema, domain validation, declared child package, grants, bindings and private
+persistence remain unchanged; no provider/model knowledge is added to Memory.
+
 In-place amendment on 2026-09-15: the old retention child admitted only ordinary
 `model.infer.v1`, whose valid text envelope did not prove complete JSON
 extraction. The focused new rule admits an independently bound
@@ -381,6 +388,10 @@ exact mediation. The schema cannot turn output into policy or permission.
 Retention instructions, original input order, recalled-context order and the
 768-token policy are not changed by this amendment. Token/reasoning tuning is
 separate provider or consumer policy, not a substitute for structured validation.
+The 2026-09-24 amendment permits provider-local schema instructions under
+ADR-071/081. Native JSON-schema APIs are optional implementation details, not
+Memory prerequisites. Memory neither enumerates model families nor parses
+provider-native wire responses; it still receives only canonical validated JSON.
 
 The exact existing `model.infer.authority_scope.v1` grant for Memory's selected
 caller/provider/model/egress/connection is freshly checked. It neither grants

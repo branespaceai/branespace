@@ -75,6 +75,21 @@ class BoundModelInferenceArchitectureTests(unittest.TestCase):
         self.assertIn("structured-retention amendment", register)
         self.assertIn("native MCP profiles retain their main model/tool contracts", register)
 
+    def test_structured_generation_is_portable_without_weakening_result_validation(self):
+        documents = {
+            number: " ".join(
+                next(ADR_DIRECTORY.rglob(f"ADR-{number:03d}-*.md")).read_text().split()
+            )
+            for number in (71, 81, 121)
+        }
+        self.assertIn("native schema enforcement is optional", documents[71])
+        self.assertIn("one implementation of the structured contract", documents[71])
+        self.assertIn("not a new routing decision", documents[71])
+        self.assertIn("must not enumerate model names", documents[81])
+        self.assertIn("No prose search, best-effort JSON repair", documents[81])
+        self.assertIn("still receives only canonical validated JSON", documents[121])
+        self.assertNotIn("must request native schema constraints", documents[81])
+
     def test_ordinary_inference_cannot_acquire_structured_fields(self) -> None:
         original = {
             "schema_version": 1,

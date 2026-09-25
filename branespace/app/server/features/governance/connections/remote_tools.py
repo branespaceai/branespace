@@ -26,6 +26,7 @@ from branespace.app.services.governance.connections.catalog.sources import (
     CustomRemoteSourceCommandError,
     CustomRemoteSourceCommands,
     CustomRemoteSourceConflict,
+    CustomRemoteSourceOAuthUnavailable,
     CustomRemoteSourceOutcomeUnknown,
     RemoteSourceInventory,
     custom_remote_source_metadata,
@@ -41,6 +42,7 @@ from branespace.surfaces.http.features.governance.connections.remote_tool_contra
     RemoteClientOptionsProjection,
     RemoteSourceListProjection,
     RemoteSourceMutationProjection,
+    RemoteSourceOAuthUnavailable,
     RemoteSourceProjection,
     RemoteToolEndpointConflict,
     RemoteToolEndpointOutcomeUnknown,
@@ -270,6 +272,8 @@ def _mutation(result):
 def _endpoint_errors():
     try:
         yield
+    except CustomRemoteSourceOAuthUnavailable:
+        raise RemoteSourceOAuthUnavailable from None
     except (
         RemoteToolClientSelectionOutcomeUnknown,
         RemoteCatalogAuthorityOutcomeUnknown,

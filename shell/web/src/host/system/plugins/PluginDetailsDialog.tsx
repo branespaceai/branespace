@@ -6,14 +6,14 @@ import type {
   PluginRegistryCatalogItem,
   PluginRegistrySource,
 } from "../../../contracts/plugins/pluginRegistry";
-import type { PluginLifecycleProjection } from "../../../contracts/plugins/pluginSystem";
+import type { PluginInventory, PluginLifecycleProjection } from "../../../contracts/plugins/pluginSystem";
 import { UiAlert, UiKeyValueTable, UiLoadingIndicator } from "../../ui/UiPrimitives";
 import {
   PluginIcon,
   lifecycleOperationLabel,
   pluginLifecycleActions,
   pluginLifecycleOperationAvailable,
-  pluginSummary,
+  pluginSummary, pluginLifecycleSummary,
   SystemError,
 } from "./pluginLifecyclePresentation";
 
@@ -24,6 +24,7 @@ export interface PluginCatalogDetail {
 
 interface PluginDetailsDialogProps {
   readonly plugin: PluginLifecycleProjection;
+  readonly inventory?: PluginInventory;
   readonly catalogDetail?: PluginCatalogDetail;
   readonly catalogLoading: boolean;
   readonly catalogError?: string;
@@ -103,7 +104,7 @@ export function PluginDetailsDialog(props: PluginDetailsDialogProps) {
         </div>
 
         <PluginDetailContent name={props.plugin.name} pluginId={props.plugin.pluginId}
-          plugin={props.plugin} catalogDetail={props.catalogDetail}
+          plugin={props.plugin} inventory={props.inventory} catalogDetail={props.catalogDetail}
           catalogLoading={props.catalogLoading} catalogError={props.catalogError} />
     </DialogWindow>
   );
@@ -126,6 +127,7 @@ function PluginDetailContent(props: {
   name: string;
   pluginId: string;
   plugin?: PluginLifecycleProjection;
+  inventory?: PluginInventory;
   catalogDetail?: PluginCatalogDetail;
   catalogLoading?: boolean;
   catalogError?: string;
@@ -137,7 +139,7 @@ function PluginDetailContent(props: {
     <section aria-label="About">
       <h4>About</h4>
       <p class="plugin-detail-dialog__description">
-        {props.catalogDetail?.item.summary ?? (props.plugin ? pluginSummary(props.plugin) : "")}
+        {props.plugin?.description ?? props.catalogDetail?.item.summary ?? (props.plugin ? pluginSummary(props.plugin, props.inventory) : "")}
       </p>
       <Show when={props.catalogLoading}><UiLoadingIndicator class="plugin-detail-dialog__loading" label="Loading publisher information from Core…" /></Show>
       <Show when={props.catalogError}>{(message) => <UiAlert severity="warning">{message()}</UiAlert>}</Show>
@@ -145,6 +147,7 @@ function PluginDetailContent(props: {
     <Show when={props.plugin}>{(plugin) => <>
       <section aria-label="Core plugin status">
         <h4>Core lifecycle</h4>
+        <p>{pluginLifecycleSummary(plugin(), props.inventory)}</p>
         <UiKeyValueTable label="Core plugin status" compact>
           <tr><th scope="row">Source</th><td>{booleanLabel(plugin().sourceDiscovered)}</td></tr>
           <tr><th scope="row">Installed</th><td>{booleanLabel(plugin().installed)}</td></tr>

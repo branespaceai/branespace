@@ -8,6 +8,9 @@ from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 
+from branespace.app.services.agents.runs.sequential.execution.currentness.transactions import (
+    runtime_currentness_transaction,
+)
 from branespace.app.services.agents.runs.sequential.preparation.session.challenge_initialization import (
     _transaction_utc_timestamp,
 )
@@ -137,7 +140,7 @@ def prepare_durable_sequential_run_challenge(
                 connection,
                 transactions=transactions,
             )
-            with transactions.transaction() as scope:
+            with runtime_currentness_transaction(transactions) as scope:
                 result = store.prepare(
                     scope=scope,
                     challenge=exact,
@@ -213,7 +216,7 @@ def access_durable_sequential_run_challenge(
                 connection,
                 transactions=transactions,
             )
-            with transactions.transaction() as scope:
+            with runtime_currentness_transaction(transactions) as scope:
                 accessed = store.access(
                     scope=scope,
                     challenge_id=challenge_id,
@@ -298,7 +301,7 @@ def apply_cli_sequential_run_challenge_decision_with_receipt(
                 connection,
                 transactions=transactions,
             )
-            with transactions.transaction() as scope:
+            with runtime_currentness_transaction(transactions) as scope:
                 transaction_now = _transaction_utc_timestamp(connection)
                 accessed = store.access(
                     scope=scope,
@@ -382,7 +385,7 @@ def apply_verified_web_sequential_run_challenge_decision_with_receipt(
                 connection,
                 transactions=transactions,
             )
-            with transactions.transaction() as scope:
+            with runtime_currentness_transaction(transactions) as scope:
                 transaction_now = _transaction_utc_timestamp(connection)
                 accessed = store.access(
                     scope=scope,
@@ -463,7 +466,7 @@ def apply_implicit_per_operation_sequential_run_challenge_approval_with_receipt(
                 connection,
                 transactions=transactions,
             )
-            with transactions.transaction() as scope:
+            with runtime_currentness_transaction(transactions) as scope:
                 authority_revalidator(connection)
                 transaction_now = _transaction_utc_timestamp(connection)
                 accessed = store.access(
@@ -545,7 +548,7 @@ def invalidate_durable_sequential_run_challenge(
                 connection,
                 transactions=transactions,
             )
-            with transactions.transaction() as scope:
+            with runtime_currentness_transaction(transactions) as scope:
                 current = store.get(exact.challenge_id)
                 if current == exact:
                     written = store.compare_and_set(

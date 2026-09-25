@@ -145,6 +145,19 @@ otherwise it merely builds on the prior decision.
 
 ## Current Decision Spine
 
+ADR-081's owner-approved 2026-09-24 long-input amendment permits complete-text,
+model-metadata-sized chunk preprocessing in embedding providers. Its exact
+preprocessing identity binds the recipe and capacity; one-vector-per-input
+contracts, live authority, explicit rebuilds and no uncertain-effect retry remain.
+
+The owner-requested 2026-09-24 structured-generation amendment coordinates
+ADR-071/081/121. It replaces native-schema-only admission with provider-owned
+schema instructions and complete validated results, without finite model-name
+gates. Native constraints are optional; bounded whole-output JSON framing may
+be normalized. Exact packages, selected model/egress authority, Memory meaning,
+completion evidence and no-retry rules remain unchanged. No ADR identity or
+public package is replaced, and no live release is activated by this amendment.
+
 The owner-approved 2026-09-21 ownership amendment coordinates ADR-123/147/159
 and ADR-149/153. It retires the compiled Agentic Engine manager and app-wide
 request-default template. Computer allowance and delegation lifetime are policy
@@ -186,7 +199,9 @@ runtime sidecars (ADR-117/118); v1 remains unchanged. ADR-149's private Memory
 custody and uncertain-effect rules remain in force. ADR-064 declarations remain
 inert, and ADR-074 credentials remain host-owned.
 
-ADR-007's 2026-09-19 layout amendment permits one directory level for related
+ADR-007's 2026-09-24 clarification permits bounded source-owned catalog prose
+for inspection and explicit Registry preparation, without executable release or
+authority meaning. Its 2026-09-19 layout amendment permits one directory level for related
 plugins inside an explicitly supplied source catalog. Flat catalogs, inert
 discovery, manifest containment, duplicate-ID conflicts, and lifecycle authority
 are unchanged; plugin directories and deeper descendants are never traversed.
@@ -691,6 +706,12 @@ renewal failures when Core is unavailable; this introduces no implicit pairing,
 application-effect replay, or machine-login autostart claim.
 
 ADR-164 admits one supervisor-owned controlled runtime-generation rollover
+under ADR-040's 2026-09-24 admission amendment: HTTP plugin lifecycle commands
+are refused before effects while this Core has admitted or durable pending
+agent activity. Host admission serializes the check with new submissions and
+Run starts; definite refusals release the Shell hold without rollover or retry.
+Concurrent out-of-band CLI administration is outside that process-local gate.
+The rollover occurs only
 after an authenticated plugin lifecycle command has durably succeeded and its
 closed result requires process reconciliation. Only an installed supervised
 Core receives the private one-shot requester; response finalization arms one
@@ -955,8 +976,11 @@ command-result and publication ordering remain unchanged.
 ADR-138 replaces isolated ordinary durable-session turns with two additive,
 session-owned conversation-history profiles. The exact bound agent provider
 owns role mapping, framing, and layout through one restricted operation source,
-while Core deterministically selects bounded whole completed-text pairs and
-proves exact lineage. The contextual variant accepts only exact ADR-136
+while Core deterministically selects bounded whole turns and proves exact lineage.
+Its owner-approved 2026-09-24 text-selection amendment adds submitted requests
+from failed/cancelled turns under selection v2 and a fresh exact context grant.
+V1 evidence and grants retain their narrower meaning; unfinished assistant output
+and unknown-outcome turns remain excluded. The contextual variant accepts only exact ADR-136
 selectors submitted for that turn. Both profiles require leaf-model authority
 and the exact v2 conversation-context grant; neither substitutes for the other.
 Core discovers no ambient artifact, third context provider, failed output,

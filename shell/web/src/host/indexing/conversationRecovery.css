@@ -1,0 +1,21 @@
+@layer br.layout {
+.conversation-recovery.spatial-status--composer {
+  position: relative;
+  inset: auto;
+  z-index: 12;
+  flex: none;
+  width: min(880px, calc(100% - 2rem));
+  max-width: none;
+  max-height: 30%;
+  margin: .75rem auto;
+  overflow-y: auto;
+  pointer-events: auto;
+}
+.conversation-recovery[hidden] { display: none; }
+.conversation-recovery .spatial-status__content { display: grid; gap: .75rem; min-width: 0; }
+.conversation-recovery .spatial-status__actions { display: flex; flex-wrap: wrap; gap: .5rem; }
+.conversation-recovery .spatial-status__actions:empty { display: none; }
+@media (max-width: 760px) {
+  .conversation-recovery.spatial-status--composer { width: calc(100% - 1rem); margin-block: .5rem; }
+}
+}

@@ -1,3 +1,4 @@
+import type { IndexingNoticeSource } from "../../contracts/relevance/recovery";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { createSignal } from "solid-js";
@@ -119,6 +120,26 @@ describe("Shell application surface composition", () => {
     captured.onboardingProps = undefined;
     captured.systemProps = undefined;
     captured.workspaceProps = undefined;
+  });
+
+  test("status refresh retains the mounted workspace and settings dialogs", async () => {
+    const host = document.createElement("div");
+    document.body.append(host);
+    const read = vi.fn().mockResolvedValue({ mode: "normal", unresolvedCount: 0, failures: [], observedAt: "2026-09-24T12:00:00Z", nextCursor: null });
+    activeDisposers.push(render(() => ProductSurfaceHost({ ...emptyOperations, operationalFailures: {
+      readOperationalStatus: read, readOperationalFailureHistory: vi.fn(), requestOperationalRecovery: vi.fn(),
+    } }), host));
+    await waitFor(() => captured.systemProps?.operationalStatusUnavailable === false);
+    const workspace = host.querySelector('[data-workspace-surface]');
+    const settings = document.body.querySelector('[data-system-surface]');
+    for (let refresh = 0; refresh < 3; refresh++) {
+      const calls = read.mock.calls.length;
+      window.dispatchEvent(new Event("focus"));
+      await waitFor(() => read.mock.calls.length > calls);
+      await Promise.resolve();
+      expect(host.querySelector('[data-workspace-surface]')).toBe(workspace);
+      expect(document.body.querySelector('[data-system-surface]')).toBe(settings);
+    }
   });
 
   test("keeps recovery feedback inside the themed product viewport", () => {
@@ -474,19 +495,23 @@ describe("Shell application surface composition", () => {
       embeddingProviderId: "example.embedding", embeddingModelId: "model-b", externalEgress: false,
       state: "needs_reindex", needsReindex: true, targetKey: "target", confirmationDigest: "confirmation",
       jobId: "old-job", completedRevisions: null, totalRevisions: null, canReindex: true };
-    const relevanceIndexes = { inspectRelevanceIndexes: vi.fn(async () => [index]), startRelevanceReindex: vi.fn() };
+    const blocked: RelevanceIndex = { ...index, sourcePluginId: "example.blocked_records",
+      state: "outcome_unknown", needsReindex: false, canReindex: false };
+    const relevanceIndexes = { inspectRelevanceIndexes: vi.fn(async () => [index, blocked]), startRelevanceReindex: vi.fn() };
     const host = document.createElement("div"); document.body.append(host);
     activeDisposers.push(render(() => ProductSurfaceHost({ ...emptyOperations, relevanceIndexes }), host));
-    await waitFor(() => host.textContent?.includes("Reindexing needed") === true);
+    await waitFor(() => (captured.workspaceProps?.indexingNotice as IndexingNoticeSource)?.neededCount() === 1);
+    expect(host.querySelector(".indexing-notice")).toBeNull();
     const before = captured.workspaceProps?.relevanceAuthorizationRevision as number;
-    (captured.workspaceProps?.onOpenIndexing as () => void)();
+    (captured.workspaceProps?.indexingNotice as IndexingNoticeSource).review(true);
+    expect(document.body.textContent).toContain("example.blocked_records");
     expect(document.body.textContent).toContain("The model or plugin setup has changed.");
     expect(document.querySelector(".system-modal")?.getAttribute("aria-hidden")).not.toBe("false");
     expect(relevanceIndexes.startRelevanceReindex).not.toHaveBeenCalled();
     index = { ...index, state: "ready", needsReindex: false, jobId: "new-job" };
     [...document.querySelectorAll<HTMLButtonElement>("button")].find(item => item.textContent === "Refresh status")!.click();
     await waitFor(() => (captured.workspaceProps?.relevanceAuthorizationRevision as number) > before);
-    expect(host.querySelector(".indexing-notice")).toBeNull();
+    expect((captured.workspaceProps?.indexingNotice as IndexingNoticeSource).neededCount()).toBe(0);
   });
 
   test("light-dismisses System, restores keyboard focus, and closes other shell popups", async () => {

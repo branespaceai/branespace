@@ -366,7 +366,7 @@ class HostProjectionMaintenanceServiceTests(unittest.TestCase):
         self.assertIs(checkpoint.coverage, RelevanceHostProjectionCoverageState.LAGGING)
         self.assertIs(
             restarted.run_once().state,
-            RelevanceHostProjectionMaintenanceState.APPLIED,
+            RelevanceHostProjectionMaintenanceState.INVALIDATED,
         )
 
     def test_unavailable_receipt_lookup_retries_the_exact_inflight_operation(self) -> None:

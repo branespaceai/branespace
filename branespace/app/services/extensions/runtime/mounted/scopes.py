@@ -3,6 +3,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from threading import Event, RLock, current_thread
 from typing import Any, NoReturn, Self
+from uuid import uuid4
 
 PLUGIN_RUNTIME_OPERATION_SCOPE_UNAVAILABLE_REASON = "plugin runtime operation scope unavailable."
 _STOP_EVIDENCE_GUARD = object()
@@ -152,6 +153,7 @@ class PluginRuntimeOperationScopeRegistry:
 
     __slots__ = (
         "_accepting",
+        "_host_generation_id",
         "_lock",
         "_registry_token",
         "_scopes",
@@ -163,6 +165,7 @@ class PluginRuntimeOperationScopeRegistry:
 
     def __init__(self) -> None:
         self._accepting = True
+        self._host_generation_id = str(uuid4())
         self._lock = RLock()
         self._registry_token = object()
         self._scopes: set[PluginRuntimeOperationScope] = set()
@@ -170,6 +173,11 @@ class PluginRuntimeOperationScopeRegistry:
         self._stop_pending: set[PluginRuntimeOperationScope] = set()
         self._stop_scope = None
         self._stopped = Event()
+
+    @property
+    def host_generation_id(self) -> str:
+        """One host lifetime, including ADR-146's empty-catalog expansion."""
+        return self._host_generation_id
 
     def open_scope(self) -> PluginRuntimeOperationScope:
         with self._lock:

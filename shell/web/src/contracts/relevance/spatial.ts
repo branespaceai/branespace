@@ -1,3 +1,4 @@
+import type { ConversationRecoveryOutlet } from "./recovery";
 import type { Disposable } from "../../composition/contracts";
 
 export const AGENTIC_SPATIAL_EXTENSION_TARGET =
@@ -216,6 +217,10 @@ export class SpatialRelevanceIndexingPending extends Error {
   constructor() { super("Related context is being indexed."); }
 }
 
+export class SpatialRelevanceQueryBusy extends Error {
+  constructor() { super("The related-context query has not been dispatched yet."); }
+}
+
 export class SpatialRelevanceQueryError extends Error {
   readonly outcome: SpatialRelevanceQueryFailure;
 
@@ -400,6 +405,7 @@ export interface AgenticSpatialSurfaceV3 {
   readonly viewId: string;
   readonly readerRoot: HTMLElement;
   readonly composerRoot: HTMLElement;
+  readonly recoveryNotice?: ConversationRecoveryOutlet;
   /**
    * Returns the bounded ordinary-reader primary window. When exact semantic
    * lineage ids are supplied, the owner prioritizes their real rendered

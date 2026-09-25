@@ -33,6 +33,11 @@ from branespace.app.services.extensions.management.lifecycle import (
 from branespace.app.services.extensions.management.lifecycle import (
     PluginLifecycleIdentityConflict as AppPluginLifecycleIdentityConflict,
 )
+from branespace.app.services.extensions.management.lifecycle.admission import (
+    PluginLifecycleAdmission,
+    PluginLifecycleAdmissionUnavailable,
+    PluginLifecycleAgentActivity,
+)
 from branespace.app.services.extensions.management.settings import (
     PluginSettingsCommandValidationError,
     PluginSettingsNotFoundError,
@@ -49,6 +54,10 @@ from branespace.app.services.extensions.runtime import (
     PluginRuntimeLoadingResult,
     PluginRuntimeLoadState,
     current_runtime_loading_result,
+)
+from branespace.data_layer.sqlite.database.manager import database_path
+from branespace.data_layer.sqlite.extensions.plugins.agent_activity import (
+    has_pending_agent_activity,
 )
 from branespace.kernel.domain.governance.commands import LOCAL_HTTP_COMMAND_ORIGIN
 from branespace.surfaces.http.features.extensions.plugin_management.contracts import (
@@ -70,6 +79,7 @@ from branespace.surfaces.http.features.extensions.plugin_management.contracts im
     PluginContractSourceConflictProjection,
     PluginContractSourceErrorProjection,
     PluginInstallCommandProjection,
+    PluginLifecycleAgentActivityRejected,
     PluginLifecycleChangeProjection,
     PluginLifecycleCommandRejected,
     PluginLifecycleIdentityConflict,
@@ -348,7 +358,11 @@ class AppPluginLifecycleCommand:
         *,
         app_home: Path,
         plugin_source_roots: Iterable[str | Path],
+        lifecycle_admission: PluginLifecycleAdmission | None = None,
     ) -> None:
+        self._lifecycle_admission = lifecycle_admission or PluginLifecycleAdmission(
+            has_pending_activity=lambda: has_pending_agent_activity(database_path(app_home)),
+        )
         self._app_home = app_home
         self._plugin_source_roots = tuple(Path(root) for root in plugin_source_roots)
 
@@ -362,7 +376,8 @@ class AppPluginLifecycleCommand:
         expected_lifecycle_state: str | None,
     ) -> PluginInstallCommandProjection:
         try:
-            result = install_plugin(
+            result = self._lifecycle_admission.change_plugin(
+                install_plugin,
                 home=self._app_home,
                 plugin_id=plugin_id,
                 plugin_source_roots=self._plugin_source_roots,
@@ -375,6 +390,10 @@ class AppPluginLifecycleCommand:
                     lifecycle_state=expected_lifecycle_state,
                 ),
             )
+        except PluginLifecycleAdmissionUnavailable:
+            raise PluginLifecycleCommandRejected from None
+        except PluginLifecycleAgentActivity:
+            raise PluginLifecycleAgentActivityRejected from None
         except AppPluginLifecycleIdentityConflict:
             raise PluginLifecycleIdentityConflict from None
         except PluginInstallError:
@@ -429,7 +448,8 @@ class AppPluginLifecycleCommand:
     ) -> PluginLifecycleChangeProjection:
         command = enable_plugin if enable else disable_plugin
         try:
-            result = command(
+            result = self._lifecycle_admission.change_plugin(
+                command,
                 home=self._app_home,
                 plugin_id=plugin_id,
                 command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
@@ -442,6 +462,10 @@ class AppPluginLifecycleCommand:
                     lifecycle_state=expected_lifecycle_state,
                 ),
             )
+        except PluginLifecycleAdmissionUnavailable:
+            raise PluginLifecycleCommandRejected from None
+        except PluginLifecycleAgentActivity:
+            raise PluginLifecycleAgentActivityRejected from None
         except AppPluginLifecycleIdentityConflict:
             raise PluginLifecycleIdentityConflict from None
         except PluginLifecycleChangeError:
@@ -458,7 +482,8 @@ class AppPluginLifecycleCommand:
         expected_lifecycle_state: str | None,
     ) -> PluginActivationCommandProjection:
         try:
-            result = activate_plugin(
+            result = self._lifecycle_admission.change_plugin(
+                activate_plugin,
                 home=self._app_home,
                 plugin_id=plugin_id,
                 plugin_source_roots=self._plugin_source_roots,
@@ -471,6 +496,10 @@ class AppPluginLifecycleCommand:
                     lifecycle_state=expected_lifecycle_state,
                 ),
             )
+        except PluginLifecycleAdmissionUnavailable:
+            raise PluginLifecycleCommandRejected from None
+        except PluginLifecycleAgentActivity:
+            raise PluginLifecycleAgentActivityRejected from None
         except AppPluginLifecycleIdentityConflict:
             raise PluginLifecycleIdentityConflict from None
         except PluginActivationCommandError:
@@ -566,6 +595,8 @@ def plugin_list_projection_from_result(
         activation_error=result.activation_error,
         entries=tuple(
             PluginListEntryProjection(
+                summary=entry.summary,
+                description=entry.description,
                 plugin_id=entry.plugin_id,
                 name=entry.name,
                 version=entry.version,

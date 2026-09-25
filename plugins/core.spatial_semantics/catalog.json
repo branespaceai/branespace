@@ -1,0 +1,6 @@
+{
+  "schema_version": 1,
+  "plugin_id": "ai.branespace.core.spatial_semantics",
+  "summary": "Defines ranking contracts for the related-item spatial views.",
+  "description": "Core contract library for ranking related conversation and record candidates. Install a compatible implementation such as Local Lexical Spatial Semantics for keyword-based ranking. This library itself does not perform embedding or model inference."
+}

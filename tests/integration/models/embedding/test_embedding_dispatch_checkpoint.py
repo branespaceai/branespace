@@ -44,6 +44,29 @@ class EmbeddingDispatchCheckpointTests(unittest.TestCase):
             before_provider_dispatch=checkpoint,
         )
 
+    def test_start_event_failure_retains_host_site_without_private_error_or_dispatch(self):
+        checkpoint = Mock(return_value=None)
+        with (
+            patch.object(
+                bound_invocations.embedding_invocation_events,
+                "record_model_embedding_started_event",
+                side_effect=RuntimeError("secret provider body /private/provider/path"),
+            ),
+            self.assertLogs(bound_invocations.__name__, level="WARNING") as captured,
+        ):
+            result = self.invoke(checkpoint)
+        self.assertEqual(result.invocation_state, "unavailable")
+        checkpoint.assert_not_called()
+        self.assertEqual(self.fixture.provider_call_count, 0)
+        self.assertEqual(embedding_event_types(self.fixture), ())
+        self.assertEqual(len(captured.records), 1)
+        self.assertRegex(
+            captured.records[0].getMessage(),
+            r"^bound_embedding_preflight_unavailable stage=start_event_unavailable "
+            r"host_sites=app\.services\.models\.embedding\.bound_invocations:\d+$",
+        )
+        self.assertIsNone(captured.records[0].exc_info)
+
     def test_core_writer_contention_does_not_mark_or_dispatch_embedding(self):
         checkpoint = Mock(return_value=None)
         with (

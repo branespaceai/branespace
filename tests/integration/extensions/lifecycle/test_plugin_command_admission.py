@@ -2,10 +2,18 @@ from __future__ import annotations
 
 import tempfile
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from json import dumps
 from pathlib import Path
+from threading import Event
+from unittest.mock import Mock
 
+from branespace.app.services.extensions.management.lifecycle.admission import (
+    PluginLifecycleAdmission,
+    PluginLifecycleAdmissionUnavailable,
+    PluginLifecycleAgentActivity,
+)
 from branespace.app.services.extensions.management.lifecycle.commands import (
     activate_plugin,
     disable_plugin,
@@ -18,16 +26,136 @@ from branespace.data_layer.sqlite.database.manager import (
     database_path,
     initialize_database,
 )
+from branespace.data_layer.sqlite.extensions.plugins.agent_activity import (
+    has_pending_agent_activity,
+)
 from branespace.data_layer.sqlite.extensions.plugins.migrations import plugin_database_path
 from branespace.data_layer.sqlite.extensions.plugins.store import SQLitePluginLifecycleStore
+from branespace.data_layer.sqlite.extensions.runtime.store import SQLiteRuntimeStore
 from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
+from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
+from branespace.kernel.domain.agents.runs.agent_run_primitives import AGENT_RUN_JOB_TYPE
+from branespace.kernel.domain.agents.sessions.session_turns import new_worker_generation_id
 from branespace.kernel.domain.extensions.plugins import PluginLifecycleState
+from branespace.kernel.domain.extensions.runtime import RunState
+from branespace.kernel.services.extensions.runtime.service import RuntimeService
+from tests.support.agents.runs.session_service import (
+    AUTHORITY_SCOPE,
+    configured_service,
+    create_and_submit,
+)
 
 PLUGIN_ID = "ai.branespace.fixture.provider"
 HTTP_ORIGIN = "local.http"
 
 
 class PluginCommandAdmissionTests(unittest.TestCase):
+    def test_process_admission_refuses_before_persistence_and_releases_after_failure(self):
+        gate = PluginLifecycleAdmission()
+        mutation = Mock()
+        with self.assertRaisesRegex(ValueError, "fixture"), gate.agent_activity():
+            with self.assertRaises(PluginLifecycleAgentActivity):
+                gate.change_plugin(mutation)
+            mutation.assert_not_called()
+            raise ValueError("fixture")
+        gate.change_plugin(mutation)
+        mutation.assert_called_once_with()
+
+    def test_reverse_race_admits_agent_only_after_complete_plugin_command(self):
+        gate = PluginLifecycleAdmission()
+        changing, release, attempting = Event(), Event(), Event()
+        order = []
+
+        def mutation():
+            changing.set()
+            self.assertTrue(release.wait(3))
+            order.append("publication and readback")
+
+        def agent():
+            attempting.set()
+            gate.run_agent(lambda: order.append("agent admission"))
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            change = pool.submit(gate.change_plugin, mutation)
+            try:
+                self.assertTrue(changing.wait(3))
+                run = pool.submit(agent)
+                self.assertTrue(attempting.wait(3))
+                self.assertFalse(run.done())
+            finally:
+                release.set()
+            change.result(timeout=3)
+            run.result(timeout=3)
+        self.assertEqual(order, ["publication and readback", "agent admission"])
+
+    def test_unreadable_activity_refuses_without_dispatch_and_recovers(self):
+        reader = Mock(side_effect=[ValueError("private fixture"), False])
+        gate = PluginLifecycleAdmission(has_pending_activity=reader)
+        mutation = Mock()
+        with self.assertRaises(PluginLifecycleAdmissionUnavailable) as error:
+            gate.change_plugin(mutation)
+        self.assertNotIn("private fixture", str(error.exception))
+        mutation.assert_not_called()
+        gate.change_plugin(mutation)
+        mutation.assert_called_once_with()
+
+    def test_queued_running_cancelling_turns_block_until_restart_settlement(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            service, preset_id, revision = configured_service(Path(temporary))
+            gate = PluginLifecycleAdmission(
+                has_pending_activity=lambda: has_pending_agent_activity(
+                    database_path(service.app_home)
+                )
+            )
+            mutation = Mock()
+            turn = create_and_submit(
+                service, preset_id=preset_id, preset_revision=revision, suffix="lifecycle"
+            )
+            with self.assertRaises(PluginLifecycleAgentActivity):
+                gate.change_plugin(mutation)
+            service.claim_next_turn(generation_id=new_worker_generation_id())
+            with self.assertRaises(PluginLifecycleAgentActivity):
+                gate.change_plugin(mutation)
+            service.cancel_turn(
+                session_id=turn.session_id,
+                turn_id=turn.turn_id,
+                command_origin=HTTP_ORIGIN,
+                authority_scope=AUTHORITY_SCOPE,
+                idempotency_key="cancel-for-lifecycle",
+            )
+            with self.assertRaises(PluginLifecycleAgentActivity):
+                gate.change_plugin(mutation)
+            mutation.assert_not_called()
+            recovered = service.reconcile_interrupted_turns()
+            self.assertEqual(recovered.outcome_unknown_turn_ids, (turn.turn_id,))
+            gate.change_plugin(mutation)
+            mutation.assert_called_once_with()
+
+    def test_historic_interrupted_run_is_not_live_activity_or_rewritten(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            home = initialized_home(Path(temporary))
+            path = database_path(home)
+            with closing(connect_database(path)) as connection:
+                store = SQLiteRuntimeStore(connection)
+                events = SQLiteEventStore(connection)
+                runtime = RuntimeService(
+                    runtime=store,
+                    events=events,
+                    transactions=SQLiteUnitOfWork(connection),
+                )
+                job = runtime.create_job(job_type=AGENT_RUN_JOB_TYPE, payload={}, actor_id=None)
+                run = runtime.create_run(job_id=job.id, actor_id=None)
+                runtime.transition_run(run_id=run.id, state=RunState.RUNNING, actor_id=None)
+                before = events.list_events()
+                gate = PluginLifecycleAdmission(
+                    has_pending_activity=lambda: has_pending_agent_activity(path)
+                )
+                mutation = Mock()
+                gate.change_plugin(mutation)
+                mutation.assert_called_once_with()
+                self.assertEqual(store.get_run(run.id).state, RunState.RUNNING)
+                self.assertEqual(events.list_events(), before)
+
     def test_plugin_command_constants_are_exported(self) -> None:
         import branespace.app.services.extensions.management.lifecycle as plugins
 

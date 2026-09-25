@@ -251,7 +251,7 @@ class _ComputerMountCatalogState:
         facet_items = _validated_facet_snapshot(facets)
         if type(operation_scope_registry) is not PluginRuntimeOperationScopeRegistry:
             raise MountedComputerResourcesUnavailable(MOUNTED_COMPUTER_RESOURCES_UNAVAILABLE_REASON)
-        host_generation_id = str(uuid4())
+        host_generation_id = operation_scope_registry.host_generation_id
         try:
             supervisor_manager = ComputerProviderSupervisorManager(app_home=app_home)
         except Exception:

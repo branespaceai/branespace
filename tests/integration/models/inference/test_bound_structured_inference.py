@@ -170,6 +170,7 @@ class BoundStructuredInferenceTests(unittest.TestCase):
             _complete('{"extra":true,"keep":false}'),
             _complete('{"keep":true,"keep":false}'),
             _complete('{"keep": false}'),
+            _complete('```json\n{"keep":false}\n```'),
             {"schema_version": 1, "outcome": "refused", "value_canonical_json": _VALUE},
             {"schema_version": 1, "output": [{"type": "text", "text": _VALUE}]},
         )

@@ -718,6 +718,7 @@ export function SystemSurface(props: SystemSurfaceProps) {
 
       <SystemPanel id="profiles" active={section() === "profiles"}>
         <SystemProfilesPanel
+          refreshRevision={props.coreConfigurationRevision}
           runControls={props.runControls}
           runControlOperations={props.runControlOperations}
           capabilityContractsRequest={props.sectionRequest?.profileCategory === "contracts" ? props.sectionRequest.id : undefined}

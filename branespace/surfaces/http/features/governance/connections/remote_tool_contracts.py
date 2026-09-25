@@ -10,6 +10,10 @@ class RemoteToolEndpointUnavailable(RuntimeError):
     pass
 
 
+class RemoteSourceOAuthUnavailable(RuntimeError):
+    """Local source setup was refused before mutation: OAuth runtime is not current."""
+
+
 class RemoteToolEndpointConflict(RuntimeError):
     pass
 

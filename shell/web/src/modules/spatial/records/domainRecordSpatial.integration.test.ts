@@ -473,7 +473,7 @@ describe("generic record spatial projection", () => {
     await waitFor(() => document.body.querySelector<HTMLElement>(".spatial-enhancement")?.dataset
       .domainRecordRelevanceState === "indexing_needs_attention");
     expect(document.body.querySelector(".spatial-status")?.textContent)
-      .toContain("Check operational status for recovery options.");
+      .toContain("Review indexing to see the current status and next step.");
     expect(document.body.querySelector(".spatial-retrieval-retry")).toBeNull();
     expect(semanticRecords.queryPagedSpatialSemanticRecordNeighborhood).toHaveBeenCalledTimes(10);
 

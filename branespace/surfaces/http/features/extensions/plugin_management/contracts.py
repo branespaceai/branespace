@@ -327,6 +327,9 @@ class PluginListEntryProjection:
     activated: bool
     runtime_loaded: bool
 
+    summary: str | None = None
+    description: str | None = None
+
 
 @dataclass(frozen=True)
 class PluginListProjection:
@@ -388,6 +391,10 @@ class PluginPreflightReader(Protocol):
 
 class PluginLifecycleCommandRejected(RuntimeError):
     """Raised when a lifecycle transition is invalid for the current state."""
+
+
+class PluginLifecycleAgentActivityRejected(PluginLifecycleCommandRejected):
+    """Refused before lifecycle effects because agents have pending work."""
 
 
 class PluginLifecycleIdentityConflict(RuntimeError):

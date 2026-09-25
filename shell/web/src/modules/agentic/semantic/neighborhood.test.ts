@@ -2,6 +2,7 @@ import { afterEach, describe, expect, test, vi } from "vitest";
 import type { AgenticViewOperations } from "../../../contracts/agents/agentic";
 import {
   SpatialRelevanceIndexingPending,
+  SpatialRelevanceQueryBusy,
   SpatialRelevanceQueryError,
   type SpatialSemanticNeighborhood,
 } from "../../../contracts/relevance/spatial";
@@ -13,6 +14,7 @@ import {
   neighborhoodFixture,
   requestFixture,
   sessionFixture,
+  turnFixture,
 } from "./testFixtures";
 
 type Query = NonNullable<AgenticViewOperations["querySpatialSemanticNeighborhood"]>;
@@ -20,6 +22,95 @@ type Query = NonNullable<AgenticViewOperations["querySpatialSemanticNeighborhood
 afterEach(() => vi.useRealTimers());
 
 describe("view-owned semantic neighborhoods", () => {
+  test("waits quietly for query admission, bounds deferrals, and cancels stale retries", async () => {
+    vi.useFakeTimers();
+    const query = vi.fn<Query>().mockRejectedValueOnce(new SpatialRelevanceQueryBusy())
+      .mockResolvedValueOnce(neighborhoodFixture());
+    const current = fixture(query);
+    current.owner.refresh(current.session);
+    await flushPromises();
+    expect(current.owner.freshness).toBe("refreshing");
+    expect(current.owner.problem).toBeUndefined();
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(query).toHaveBeenCalledTimes(2);
+    expect(current.owner.freshness).toBe("current");
+
+    query.mockRejectedValue(new SpatialRelevanceQueryBusy());
+    current.owner.invalidate();
+    await flushPromises();
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(query).toHaveBeenCalledTimes(6); // initial attempt plus three deferrals
+    expect(current.owner.problem).toBe("unavailable");
+    expect(current.owner.freshness).toBe("degraded");
+
+    current.owner.invalidate();
+    await flushPromises();
+    current.setActive(false);
+    current.owner.release();
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(query).toHaveBeenCalledTimes(7);
+  });
+
+  test.each([new Error("lost response"),
+    new SpatialRelevanceQueryError("indexing_needs_attention", "uncertain index"),
+    new SpatialRelevanceQueryError("permission_needed", "revoked")])("does not retry %s after dispatch or denied authority", async error => {
+    vi.useFakeTimers();
+    const query = vi.fn<Query>().mockRejectedValue(error);
+    const current = fixture(query);
+    current.owner.refresh(current.session);
+    await flushPromises();
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(query).toHaveBeenCalledOnce();
+    expect(current.owner.problem).toBeDefined();
+  });
+
+  test("defers optional semantic reads during active turns and ignores a prior read's late failure", async () => {
+    const pending = deferred<SpatialSemanticNeighborhood>();
+    const query = vi.fn<Query>().mockImplementationOnce(() => pending.promise)
+      .mockResolvedValue(neighborhoodFixture());
+    const current = fixture(query);
+    current.owner.refresh(current.session);
+    await flushPromises();
+    for (const state of ["queued", "running", "cancellation_requested"] as const) {
+      const active = sessionFixture([turnFixture({ state, outputMessageId: null })]);
+      current.setSession(active);
+      current.owner.refresh(active);
+      current.owner.invalidate();
+    }
+    pending.reject(new Error("stale read failed"));
+    await flushPromises();
+    expect(query).toHaveBeenCalledOnce();
+    expect(current.owner.problem).toBeUndefined();
+    expect(current.owner.freshness).toBe("refreshing");
+    const completed = sessionFixture();
+    current.setSession(completed);
+    current.owner.refresh(completed);
+    await flushPromises();
+    expect(query).toHaveBeenCalledTimes(2);
+    expect(current.owner.freshness).toBe("current");
+  });
+
+  test.each(["unavailable", "permission_needed", "indexing_needs_attention"] as const)("keeps %s until a refresh proves recovery", async problem => {
+    const pending = deferred<SpatialSemanticNeighborhood>();
+    const query = vi.fn<Query>().mockRejectedValueOnce(new SpatialRelevanceQueryError(problem, "Unavailable"))
+      .mockImplementationOnce(() => pending.promise);
+    const current = fixture(query);
+    current.owner.refresh(current.session);
+    await flushPromises();
+    current.candidates.observeCorpus("unavailable");
+    expect(current.owner.problem).toBe(problem);
+    current.setActive(false);
+    current.owner.release();
+    expect(current.owner.problem).toBe(problem);
+    current.setActive(true);
+    current.candidates.observeCorpus("recovered");
+    expect(current.owner.problem).toBe(problem);
+    await flushPromises();
+    pending.resolve(neighborhoodFixture());
+    await flushPromises();
+    expect(current.owner.problem).toBeUndefined();
+  });
+
   test("keeps the module lane occupied after release and rejects its late result", async () => {
     const firstRead = deferred<SpatialSemanticNeighborhood>();
     const lane = new SpatialNeighborhoodQueryLane();
@@ -181,7 +272,7 @@ describe("view-owned semantic neighborhoods", () => {
 });
 
 function fixture(query: Query, lane = new SpatialNeighborhoodQueryLane()) {
-  const session = sessionFixture();
+  let session = sessionFixture();
   const candidates = new SpatialCandidateGeneration();
   const requests: ReturnType<typeof requestFixture>[] = [];
   const changes = vi.fn();
@@ -206,6 +297,7 @@ function fixture(query: Query, lane = new SpatialNeighborhoodQueryLane()) {
   });
   return {
     owner, session, candidates, requests, changes,
+    setSession(value: typeof session) { session = value; },
     setActive(value: boolean) { active = value; },
     setProfileLoading(value: boolean) { profileLoading = value; },
   };

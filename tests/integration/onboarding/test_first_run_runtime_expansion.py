@@ -852,6 +852,7 @@ class _OllamaHandler(BaseHTTPRequestHandler):
                 "model_info": {
                     "general.architecture": "granite",
                     "granite.embedding_length": 768,
+                    "granite.context_length": 8192,
                 },
             }
         )

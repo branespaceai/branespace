@@ -5,7 +5,7 @@ import unittest
 from contextlib import closing
 from dataclasses import dataclass, replace
 from pathlib import Path
-from threading import RLock
+from threading import RLock, get_ident
 from typing import Any
 from unittest.mock import patch
 from uuid import uuid4
@@ -32,6 +32,9 @@ from branespace.app.services.agents.runs.sequential.execution.currentness.curren
 )
 from branespace.app.services.agents.runs.sequential.execution.currentness.prelaunch import (
     SequentialAgentPrelaunchFailureCurrentnessCustody,
+)
+from branespace.app.services.agents.runs.sequential.execution.host.callback_protocol import (
+    _SequentialHostCallbackProtocol,
 )
 from branespace.app.services.agents.runs.sequential.execution.host.session import (
     SequentialAgentWorkerHostSession,
@@ -875,10 +878,18 @@ def _fixture_host_freeze_proof(
     authority_scope_digest: str,
 ):
     host = object.__new__(SequentialAgentWorkerHostSession)
+    lock = RLock()
+    predicate = object()
+    protocol = _SequentialHostCallbackProtocol(
+        run_id=run.id, lock=lock, owner_thread_id=get_ident(), predicate=predicate
+    )
+    with lock:
+        protocol.begin_freeze_locked()
     for field_name, value in (
-        ("_lock", RLock()),
-        ("_frozen", True),
-        ("_operation_active", None),
+        ("_lock", lock),
+        ("_owner_thread_id", get_ident()),
+        ("_predicate", predicate),
+        ("_callback_protocol", protocol),
         ("_run", run),
         ("_session_id", session_id),
         ("_worker_generation_id", worker_generation_id),

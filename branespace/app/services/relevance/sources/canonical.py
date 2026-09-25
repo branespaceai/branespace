@@ -106,6 +106,19 @@ def canonical_source_revision(connection: DatabaseConnection, source: ActivatedR
     return SQLiteDomainRecordProjectionStore(connection).corpus_revision()
 
 
+def canonical_growth_preserves_material(
+    connection: DatabaseConnection,
+    source: ActivatedRelevanceSource,
+    *,
+    after_revision: int,
+    minimum_revision: int,
+) -> bool:
+    """Only the immutable message owner can currently prove append-only growth."""
+    return is_message_source(source) and SQLiteMessageRelevanceSource(
+        connection
+    ).growth_preserves_messages(after_revision=after_revision, minimum_revision=minimum_revision)
+
+
 def canonical_source_corpus_revision(
     connection: DatabaseConnection, record: RelevanceHostProjectionCoordinationRecord
 ) -> int:

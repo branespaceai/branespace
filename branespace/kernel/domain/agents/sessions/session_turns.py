@@ -34,6 +34,30 @@ from branespace.kernel.domain.agents.runs.agent_run_primitives import (
     agent_run_execution_profile_is_contextual,
     agent_run_execution_profile_is_sequential,
 )
+from branespace.kernel.domain.agents.sessions.history_contracts import (
+    AGENT_SESSION_HISTORY_AGGREGATE_OBJECT_BYTE_LIMIT as AGENT_SESSION_HISTORY_AGGREGATE_OBJECT_BYTE_LIMIT,
+)
+from branespace.kernel.domain.agents.sessions.history_contracts import (
+    AGENT_SESSION_HISTORY_CANDIDATE_FETCH_LIMIT as AGENT_SESSION_HISTORY_CANDIDATE_FETCH_LIMIT,
+)
+from branespace.kernel.domain.agents.sessions.history_contracts import (
+    AGENT_SESSION_HISTORY_CANDIDATE_TURN_LIMIT as AGENT_SESSION_HISTORY_CANDIDATE_TURN_LIMIT,
+)
+from branespace.kernel.domain.agents.sessions.history_contracts import (
+    AGENT_SESSION_HISTORY_CONTENT_OBJECT_BYTE_LIMIT as AGENT_SESSION_HISTORY_CONTENT_OBJECT_BYTE_LIMIT,
+)
+from branespace.kernel.domain.agents.sessions.history_contracts import (
+    AGENT_SESSION_HISTORY_SELECTED_MESSAGE_LIMIT as AGENT_SESSION_HISTORY_SELECTED_MESSAGE_LIMIT,
+)
+from branespace.kernel.domain.agents.sessions.history_contracts import (
+    AGENT_SESSION_HISTORY_SELECTED_TURN_LIMIT as AGENT_SESSION_HISTORY_SELECTED_TURN_LIMIT,
+)
+from branespace.kernel.domain.agents.sessions.history_contracts import (
+    AGENT_SESSION_HISTORY_TEXT_CHARACTER_LIMIT as AGENT_SESSION_HISTORY_TEXT_CHARACTER_LIMIT,
+)
+from branespace.kernel.domain.agents.sessions.history_contracts import (
+    LEGACY_SELECTION_DIGEST as AGENT_SESSION_HISTORY_LIMIT_CONTRACT_DIGEST,
+)
 from branespace.kernel.domain.governance.commands import (
     LOCAL_CLI_COMMAND_ORIGIN,
     LOCAL_HTTP_COMMAND_ORIGIN,
@@ -116,35 +140,6 @@ TIMESTAMP_PATTERN = re.compile(
 )
 ALLOWED_COMMAND_ORIGINS = frozenset({LOCAL_CLI_COMMAND_ORIGIN, LOCAL_HTTP_COMMAND_ORIGIN})
 
-AGENT_SESSION_HISTORY_CANDIDATE_TURN_LIMIT = 20
-AGENT_SESSION_HISTORY_CANDIDATE_FETCH_LIMIT = 21
-AGENT_SESSION_HISTORY_SELECTED_TURN_LIMIT = 10
-AGENT_SESSION_HISTORY_SELECTED_MESSAGE_LIMIT = 20
-AGENT_SESSION_HISTORY_CONTENT_OBJECT_BYTE_LIMIT = 4 * 1024 * 1024
-AGENT_SESSION_HISTORY_AGGREGATE_OBJECT_BYTE_LIMIT = 8 * 1024 * 1024
-AGENT_SESSION_HISTORY_TEXT_CHARACTER_LIMIT = 12_000
-AGENT_SESSION_HISTORY_LIMIT_CONTRACT = {
-    "schema_version": 1,
-    "candidate_earlier_turn_limit": AGENT_SESSION_HISTORY_CANDIDATE_TURN_LIMIT,
-    "candidate_fetch_limit": AGENT_SESSION_HISTORY_CANDIDATE_FETCH_LIMIT,
-    "selected_earlier_turn_limit": AGENT_SESSION_HISTORY_SELECTED_TURN_LIMIT,
-    "selected_earlier_message_limit": AGENT_SESSION_HISTORY_SELECTED_MESSAGE_LIMIT,
-    "content_object_byte_limit": AGENT_SESSION_HISTORY_CONTENT_OBJECT_BYTE_LIMIT,
-    "aggregate_object_byte_limit": AGENT_SESSION_HISTORY_AGGREGATE_OBJECT_BYTE_LIMIT,
-    "aggregate_text_character_limit": AGENT_SESSION_HISTORY_TEXT_CHARACTER_LIMIT,
-    "selection_policy": "newest_whole_completed_pairs_stop_first_overflow_v1",
-}
-AGENT_SESSION_HISTORY_LIMIT_CONTRACT_DIGEST = (
-    "sha256:"
-    + hashlib.sha256(
-        json.dumps(
-            AGENT_SESSION_HISTORY_LIMIT_CONTRACT,
-            allow_nan=False,
-            separators=(",", ":"),
-            sort_keys=True,
-        ).encode("utf-8")
-    ).hexdigest()
-)
 
 AGENT_SESSION_ARTIFACT_CONTEXT_SELECTION_SCHEMA_ID = (
     "conversation.turn.artifact_context_selection.v1"

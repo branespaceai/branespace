@@ -7,10 +7,15 @@ import type {
 } from "../../contracts/plugins/pluginLifecycle";
 import type { TrustedRouteClient } from "../transport/trustedRouteClient";
 import { createSkillOperations } from "../agents/skillsClient";
+import { ApiClientError } from "../transport/apiClient";
 
 const MAX_RESPONSE_BYTES = 16_384;
 const PLUGIN_ID = /^[a-z0-9]+(?:[._-][a-z0-9]+)*$/;
 const DIGEST = /^sha256:[0-9a-f]{64}$/;
+export const PLUGIN_AGENT_ACTIVITY_CODE = "plugin.agent_activity";
+export const PLUGIN_AGENT_ACTIVITY_MESSAGE =
+  "Plugins can only be installed, updated, enabled, disabled, or activated " +
+  "when there is no agentic activity. Please try again after all agents finish.";
 
 export function createPluginLifecycleOperations(
   client: TrustedRouteClient,
@@ -34,19 +39,34 @@ async function mutatePlugin(
   options: PluginLifecycleMutationOptions,
 ): Promise<PluginLifecycleMutationResult> {
   const pluginId = requirePluginId(options.plugin.pluginId);
-  const response = await client.post(
-    `/api/v1/plugins/${encodeURIComponent(pluginId)}/${operation}`,
-    {
-      body: {
-        expected_source_version: options.plugin.sourceVersion,
-        expected_source_manifest_digest: options.plugin.sourceManifestDigest,
-        expected_lifecycle_version: options.plugin.lifecycleVersion,
-        expected_lifecycle_state: options.plugin.lifecycleState,
+  let response: unknown;
+  try {
+    response = await client.post(
+      `/api/v1/plugins/${encodeURIComponent(pluginId)}/${operation}`,
+      {
+        body: {
+          expected_source_version: options.plugin.sourceVersion,
+          expected_source_manifest_digest: options.plugin.sourceManifestDigest,
+          expected_lifecycle_version: options.plugin.lifecycleVersion,
+          expected_lifecycle_state: options.plugin.lifecycleState,
+        },
+        signal: options.signal,
+        maxResponseBytes: MAX_RESPONSE_BYTES,
+        errorDetails: { 422: [PLUGIN_AGENT_ACTIVITY_CODE] },
       },
-      signal: options.signal,
-      maxResponseBytes: MAX_RESPONSE_BYTES,
-    },
-  );
+    );
+  } catch (error) {
+    if (
+      error instanceof ApiClientError &&
+      error.status === 422 &&
+      error.detailCode === PLUGIN_AGENT_ACTIVITY_CODE
+    ) {
+      throw new ApiClientError(
+        PLUGIN_AGENT_ACTIVITY_MESSAGE, "http", 422, error.detailCode,
+      );
+    }
+    throw error;
+  }
   return parseMutationResult(response, operation, options.plugin);
 }
 

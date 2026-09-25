@@ -94,3 +94,30 @@ class MessageRelevanceSourceTests(unittest.TestCase):
         self.connection.execute("ROLLBACK")
         self.assertEqual(self.store.current_revision(), (0, 0))
         self.assertIsNone(self.store.get("message-1"))
+
+    def test_append_only_proof_rejects_lifecycle_change_back_and_missing_growth(self) -> None:
+        self.message()
+        self.assertFalse(self.store.growth_preserves_messages(after_revision=1, minimum_revision=2))
+        self.message(message="message-2", role="assistant")
+        self.assertTrue(self.store.growth_preserves_messages(after_revision=1, minimum_revision=2))
+        self.assertFalse(self.store.growth_preserves_messages(after_revision=1, minimum_revision=3))
+        for action in ("archived", "restored", "deleted"):
+            self.event("kernel.conversation.session." + action, {"session_id": "focus"})
+            self.assertFalse(
+                self.store.growth_preserves_messages(after_revision=1, minimum_revision=2)
+            )
+
+    def test_append_only_proof_is_bounded_and_rejects_feed_gaps(self) -> None:
+        self.message()
+        for index in range(257):
+            self.message(message=f"additional-{index}")
+        self.assertFalse(self.store.growth_preserves_messages(after_revision=1, minimum_revision=2))
+        self.assertTrue(
+            self.store.growth_preserves_messages(after_revision=2, minimum_revision=258)
+        )
+        self.connection.execute(
+            "DELETE FROM conversation_relevance_changes WHERE corpus_revision=3"
+        )
+        self.assertFalse(
+            self.store.growth_preserves_messages(after_revision=2, minimum_revision=258)
+        )

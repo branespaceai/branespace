@@ -96,6 +96,9 @@ export class ComputerApprovalController {
       });
       if (
         this.options.isDisposed() ||
+        this.#computerOperationRequest !== request ||
+        this.#computerOperationDecisionInFlight ||
+        request.signal.aborted ||
         this.options.getSession()?.summary.activeTurnId !== turnId
       ) {
         return;
@@ -133,12 +136,14 @@ export class ComputerApprovalController {
           elements,
           result.state,
           presentationChanged,
-          presentationChanged && this.options.isActive(),
+          false,
         );
       }
     } catch (error) {
       if (
         !this.options.isDisposed() &&
+        this.#computerOperationRequest === request &&
+        !this.#computerOperationDecisionInFlight &&
         this.options.getSession()?.summary.activeTurnId === turnId
       ) {
         const presentationChanged =
@@ -150,7 +155,7 @@ export class ComputerApprovalController {
           elements,
           "query_error",
           presentationChanged,
-          presentationChanged && this.options.isActive(),
+          false,
         );
       }
     } finally {
@@ -322,7 +327,7 @@ export function renderComputerOperationApprovalIssue(
       : "Computer-operation approval unavailable";
     elements.operationApprovalCopy.textContent = outcomeUnknown
       ? "Core cannot currently prove the approval state. Branespace will not submit or repeat a decision automatically while it checks again."
-      : "The agent may be waiting for an exact approval, but the Web Shell cannot currently present its controls. No decision was submitted; Branespace will keep checking.";
+      : "Approval status is temporarily unavailable. Branespace is checking again. No decision was submitted.";
     elements.operationApprovalFacts.hidden = true;
     elements.operationApprovalActions.hidden = true;
     elements.approveOperation.disabled = true;

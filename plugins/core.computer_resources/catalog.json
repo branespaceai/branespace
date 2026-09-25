@@ -1,0 +1,6 @@
+{
+  "schema_version": 1,
+  "plugin_id": "ai.branespace.core.computer_resources",
+  "summary": "Defines the computer-operation contracts used by agents.",
+  "description": "Core contract library for selecting and invoking a computer resource. To execute commands, also install a compatible computer provider, select it in a run profile, and review the required permissions. This contract library does not execute commands itself."
+}

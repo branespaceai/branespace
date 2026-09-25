@@ -1,3 +1,4 @@
+import type { IndexingNoticeSource } from "../../contracts/relevance/recovery";
 import { ApiClientError } from "../../bridge/transport/apiClient";
 import { createEffect, createMemo, createSignal, onCleanup, untrack } from "solid-js";
 import type { RelevanceIndexOperations, RelevanceIndex } from "../../contracts/relevance/reindex";
@@ -29,7 +30,7 @@ export function createIndexingController(options: {
   const [entries, setEntries] = createSignal<readonly IndexEntry[]>([]);
   const [opened, setOpened] = createSignal(false);
   const [owner, setOwner] = createSignal<string>();
-  const [relevanceOnly, setRelevanceOnly] = createSignal(false);
+  const [reviewScope, setReviewScope] = createSignal<"affected" | "relevance" | "affected_and_relevance">("affected");
   const [reviewed, setReviewed] = createSignal<readonly string[]>([]);
   const [error, setError] = createSignal<string>();
   const [readError, setReadError] = createSignal<string>();
@@ -42,16 +43,19 @@ export function createIndexingController(options: {
   let inflight: Promise<void> | undefined;
   let controller: AbortController | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
+  // Track eligibility, not every workspace summary update: ordinary session
+  // rendering must not cancel a status read or reset the current review.
+  const enabled = createMemo(options.enabled);
 
   createEffect(() => {
     options.relevance(); options.memory(); options.settings(); options.profiles();
-    const enabled = options.enabled();
+    const isEnabled = enabled();
     generation++;
     controller?.abort(); clearTimeout(timer);
     controller = new AbortController();
     initialized = false; inflight = undefined; seen.clear(); previouslyNeeded.clear(); pending.clear();
-    setEntries([]); setUncertain([]); setOpened(false); setError(undefined); setReadError(undefined); setBusy(false); setReviewed([]); setOwner(undefined); setRelevanceOnly(false);
-    if (enabled) void refresh();
+    setEntries([]); setUncertain([]); setOpened(false); setError(undefined); setReadError(undefined); setBusy(false); setReviewed([]); setOwner(undefined); setReviewScope("affected");
+    if (isEnabled) void refresh();
   });
   onCleanup(() => { generation++; controller?.abort(); clearTimeout(timer); });
 
@@ -68,7 +72,7 @@ export function createIndexingController(options: {
   }
 
   async function readSnapshot(revision: number) {
-    if (!options.enabled()) return;
+    if (!enabled()) return;
     const ticket = generation, signal = controller?.signal;
     clearTimeout(timer);
     try {
@@ -92,7 +96,7 @@ export function createIndexingController(options: {
       }
       setUncertain([...pending.keys()]);
       setEntries(next);
-      if (initialized && changed && !opened()) { setOwner(undefined); setRelevanceOnly(false); setReviewed(next.filter(item => item.needsReindex || indexRunning(item)).map(item => item.id)); setOpened(true); }
+      if (initialized && changed && !opened()) { setOwner(undefined); setReviewScope("affected"); setReviewed(next.filter(item => item.needsReindex || indexRunning(item)).map(item => item.id)); setOpened(true); }
       initialized = true;
     } catch {
       if (ticket === generation && revision === readRevision) setReadError("Could not read saved index status. Refresh to check progress.");
@@ -104,7 +108,7 @@ export function createIndexingController(options: {
   }
 
   async function start(item: IndexEntry) {
-    if (busy() || !options.enabled()) return;
+    if (busy() || !enabled()) return;
     const ticket = generation;
     let attempt = pending.get(item.id);
     if (!attempt) {
@@ -156,13 +160,26 @@ export function createIndexingController(options: {
   const relevanceStatus = createMemo(() => JSON.stringify(entries().filter(item => item.relevance)
     .map(item => [item.id, item.state, item.targetKey, item.jobId])));
   const relevanceRevision = createMemo<number>(previous => { relevanceStatus(); return previous + 1; }, -1);
-  const selected = createMemo(() => relevanceOnly() ? entries().filter(item => item.relevance) :
+  const needed = createMemo(() => entries().filter(item => item.needsReindex));
+  const noticeListeners = new Set<() => void>();
+  createEffect(() => { needed().length; for (const listener of noticeListeners) listener(); });
+  onCleanup(() => noticeListeners.clear());
+  function open(pluginId?: string) {
+    setReviewScope("affected"); setReviewed(entries().filter(item => item.needsReindex || indexRunning(item)).map(item => item.id));
+    setOwner(pluginId); setOpened(true); void refresh();
+  }
+  const notice: IndexingNoticeSource = {
+    neededCount: () => needed().length,
+    subscribe(listener) { noticeListeners.add(listener); return { dispose: () => { noticeListeners.delete(listener); } }; },
+    review(includeRelatedContext = false) { open(); if (includeRelatedContext) setReviewScope("affected_and_relevance"); },
+  };
+  const selected = createMemo(() => reviewScope() === "relevance" ? entries().filter(item => item.relevance) :
     owner() ? entries().filter(item => item.ownerPluginId === owner()) :
-    entries().filter(item => item.needsReindex || indexRunning(item) || uncertain().includes(item.id) || reviewed().includes(item.id)));
+    entries().filter(item => item.needsReindex || indexRunning(item) || uncertain().includes(item.id) || reviewed().includes(item.id) ||
+      (reviewScope() === "affected_and_relevance" && item.relevance)));
   return { entries, selected, opened, error: () => error() ?? readError(), busy, uncertain, refresh, start, relevanceRevision,
-    needed: createMemo(() => entries().filter(item => item.needsReindex)),
-    open(pluginId?: string) { setRelevanceOnly(false); setReviewed(entries().filter(item => item.needsReindex || indexRunning(item)).map(item => item.id)); setOwner(pluginId); setOpened(true); void refresh(); },
-    openRelevance() { setOwner(undefined); setRelevanceOnly(true); setOpened(true); void refresh(); },
+    needed, notice, open,
+    openRelevance() { setOwner(undefined); setReviewScope("relevance"); setOpened(true); void refresh(); },
     close() { setOpened(false); },
     forOwner: (pluginId: string) => entries().filter(item => item.ownerPluginId === pluginId),
   };

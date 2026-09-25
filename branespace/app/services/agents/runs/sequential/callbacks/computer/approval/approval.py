@@ -8,6 +8,9 @@ from dataclasses import dataclass
 from threading import RLock, get_ident
 from typing import Any, NoReturn, Protocol
 
+from branespace.app.services.agents.runs.sequential.execution.currentness.transactions import (
+    runtime_currentness_transaction,
+)
 from branespace.kernel.domain.agents.sequential.admission.sequential_run_delegations import (
     SequentialRunDelegation,
     SequentialRunDelegationState,
@@ -390,7 +393,7 @@ class SequentialComputerOperationApprovalCustody:
         scope: TransactionScope | None = None
         terminal: SequentialComputerOperationApproval | None = None
         try:
-            with self._transactions.transaction() as active_scope:
+            with runtime_currentness_transaction(self._transactions) as active_scope:
                 scope = active_scope
                 current = self._approvals.access_by_id(
                     scope=active_scope,
@@ -677,7 +680,7 @@ class SequentialComputerOperationApprovalCeremony:
         approval: SequentialComputerOperationApproval | None = None
         expired: SequentialRunDelegation | None = None
         try:
-            with self._transactions.transaction() as active_scope:
+            with runtime_currentness_transaction(self._transactions) as active_scope:
                 scope = active_scope
                 current = self._delegations.get(delegation.delegation_id)
                 if current != delegation:
@@ -786,7 +789,7 @@ class SequentialComputerOperationApprovalCeremony:
         scope: TransactionScope | None = None
         outcome: _DecisionOutcome | None = None
         try:
-            with self._transactions.transaction() as active_scope:
+            with runtime_currentness_transaction(self._transactions) as active_scope:
                 scope = active_scope
                 transitioned_at = _require_timestamp("transitioned_at", self._timestamp_now())
                 current = self._approvals.access_by_id(

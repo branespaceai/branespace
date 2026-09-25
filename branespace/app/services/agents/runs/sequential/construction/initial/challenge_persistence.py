@@ -9,6 +9,9 @@ from enum import Enum, auto
 from pathlib import Path
 from typing import cast
 
+from branespace.app.services.agents.runs.sequential.execution.currentness.transactions import (
+    runtime_currentness_transaction,
+)
 from branespace.app.services.agents.runs.sequential.preparation.session.challenge_initialization import (
     _transaction_utc_timestamp,
 )
@@ -284,7 +287,7 @@ def _prepare_attempt(
         with closing(connect_existing_database(database_path(home))) as connection:
             transactions = SQLiteUnitOfWork(connection)
             store = SQLiteSequentialRunChallengeStore(connection, transactions=transactions)
-            with transactions.transaction() as scope:
+            with runtime_currentness_transaction(transactions) as scope:
                 result = store.prepare(
                     scope=scope,
                     challenge=exact,
@@ -345,7 +348,7 @@ def _access_attempt(
         with closing(connect_existing_database(database_path(home))) as connection:
             transactions = SQLiteUnitOfWork(connection)
             store = SQLiteSequentialRunChallengeStore(connection, transactions=transactions)
-            with transactions.transaction() as scope:
+            with runtime_currentness_transaction(transactions) as scope:
                 current = store.get(challenge_id)
                 if current is not None:
                     _v2_challenge(current)
@@ -389,7 +392,7 @@ def _cli_decision_attempt(
         with closing(connect_existing_database(database_path(home))) as connection:
             transactions = SQLiteUnitOfWork(connection)
             store = SQLiteSequentialRunChallengeStore(connection, transactions=transactions)
-            with transactions.transaction() as scope:
+            with runtime_currentness_transaction(transactions) as scope:
                 transaction_now = _transaction_utc_timestamp(connection)
                 current = store.get(exact.challenge_id)
                 if current is None:
@@ -453,7 +456,7 @@ def _web_decision_attempt(
         with closing(connect_existing_database(database_path(home))) as connection:
             transactions = SQLiteUnitOfWork(connection)
             store = SQLiteSequentialRunChallengeStore(connection, transactions=transactions)
-            with transactions.transaction() as scope:
+            with runtime_currentness_transaction(transactions) as scope:
                 transaction_now = _transaction_utc_timestamp(connection)
                 current = store.get(exact.challenge_id)
                 if current is None:
@@ -525,7 +528,7 @@ def _invalidation_attempt(
         with closing(connect_existing_database(database_path(home))) as connection:
             transactions = SQLiteUnitOfWork(connection)
             store = SQLiteSequentialRunChallengeStore(connection, transactions=transactions)
-            with transactions.transaction() as scope:
+            with runtime_currentness_transaction(transactions) as scope:
                 transaction_now = _transaction_utc_timestamp(connection)
                 current = store.get(exact.challenge_id)
                 if current is None:

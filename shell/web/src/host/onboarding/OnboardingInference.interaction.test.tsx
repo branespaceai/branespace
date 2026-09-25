@@ -1,5 +1,5 @@
 import { render } from "solid-js/web";
-import { afterEach, describe, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import type { OnboardingOperations, OnboardingSnapshot, CompositionPreset } from "../../contracts/onboarding/onboarding";
 import type { AgenticHostOperations, AgenticViewOperations } from "../../contracts/agents/agentic";
 import { OnboardingWizard } from "./OnboardingWizard";
@@ -9,7 +9,8 @@ import {
 } from "./onboarding.test.fixture";
 
 const disposers: Array<() => void> = [];
-afterEach(() => { disposers.splice(0).forEach((dispose) => dispose()); document.body.replaceChildren(); });
+beforeEach(() => vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} }));
+afterEach(() => { disposers.splice(0).forEach((dispose) => dispose()); document.body.replaceChildren(); vi.unstubAllGlobals(); });
 
 function state(options: Parameters<typeof onboardingSnapshot>[0] = {}): OnboardingSnapshot {
   const snapshot = onboardingSnapshot(options);
@@ -151,7 +152,7 @@ describe("inference provider table", () => {
     expect(document.body.querySelector(".onboarding__review-table")?.textContent).toContain("llama3.2");
     buttonByLabel(document.body, "All selected providers").click();
     expect(document.body.querySelector('table[aria-label="All selected providers"]')?.textContent).toContain("gpt-5.6");
-    buttonByLabel(document.body, "Finish setup").click();
+    buttonByLabel(document.body, "Save and review permissions").click();
     expect(labeledControl(row(host, "OpenAI"), "Inference API key").value).toBe("");
     await waitFor(() => configured.mock.calls.length === 1);
     expect(prepareProvider).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ providerKey: "openai", secretValues: { api_key: "test-only-secret" } }));
@@ -172,7 +173,7 @@ describe("inference provider table", () => {
     });
     choice(host, "ollama").click();
     document.body.querySelector<HTMLInputElement>('input[name="inference-default"][value="ollama"]')!.click();
-    nextToReview(host); buttonByLabel(document.body, "Finish setup").click();
+    nextToReview(host); buttonByLabel(document.body, "Save and review permissions").click();
     await waitFor(() => configured.mock.calls.length === 1);
     expect(createCompositionPreset).not.toHaveBeenCalled();
   });
@@ -183,7 +184,7 @@ describe("inference provider table", () => {
     choice(host, "ollama").click();
     document.body.querySelector<HTMLInputElement>('input[name="inference-default"][value="ollama"]')!.click();
     setLabeledInput(row(host, "OpenAI"), "Inference API key", "test-only-secret");
-    nextToReview(host); buttonByLabel(document.body, "Finish setup").click();
+    nextToReview(host); buttonByLabel(document.body, "Save and review permissions").click();
     await waitFor(() => document.body.textContent?.includes("without disclosing provider details"));
     expect(document.body.textContent).not.toContain("test-only-secret");
     expect(prepareProvider).toHaveBeenCalledOnce();
@@ -198,7 +199,7 @@ describe("inference provider table", () => {
       .mockRejectedValue(new Error("Onboarding outcome is unknown."));
     const { host, configured } = await mount(state(), { applyOnboarding, createCompositionPreset });
     choice(host, "ollama").click();
-    nextToReview(host); buttonByLabel(document.body, "Finish setup").click();
+    nextToReview(host); buttonByLabel(document.body, "Save and review permissions").click();
     await waitFor(() => document.body.textContent?.includes("Initial defaults were saved"));
     expect(document.body.textContent).toContain("outcome is unknown");
     expect(document.body.querySelector('[role="dialog"]')?.hasAttribute("data-expanded") ?? false).toBe(true);
@@ -227,7 +228,7 @@ describe("inference provider table", () => {
     choice(host, "ollama").click();
     document.body.querySelector<HTMLInputElement>('input[name="inference-default"][value="ollama"]')!.click();
     setLabeledInput(row(host, "OpenAI"), "Inference API key", "test-only-secret");
-    nextToReview(host); buttonByLabel(document.body, "Finish setup").click();
+    nextToReview(host); buttonByLabel(document.body, "Save and review permissions").click();
     await waitFor(() => document.body.textContent?.includes("Restart branespace serve"));
     expect(document.body.textContent).not.toContain("test-only-secret");
     expect(operations.applyOnboarding).not.toHaveBeenCalled();
@@ -413,7 +414,7 @@ describe("embedding provider table", () => {
     buttonByLabel(document.body, "All selected providers").click();
     expect(document.body.querySelector('table[aria-label="All selected providers"]')?.textContent)
       .toContain("OpenAI (text-embedding-3-small)");
-    buttonByLabel(document.body, "Finish setup").click(); await waitFor(() => configured.mock.calls.length === 1);
+    buttonByLabel(document.body, "Save and review permissions").click(); await waitFor(() => configured.mock.calls.length === 1);
     expect(operations.applyOnboarding).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
       inference: { providerKey: "openai", modelId: "gpt-5.6", settings: {}, secretValues: {} },
       embedding: { providerKey: "ollama", modelId: "nomic-embed-text", settings: {}, secretValues: {} },
@@ -436,7 +437,7 @@ describe("embedding provider table", () => {
     choice(host, "ollama").click(); choice(host, "openai").click();
     buttonByLabel(document.body, "Next: Embeddings").click(); embeddingChoice(host, "openai").click();
     setLabeledInput(embeddingRow(host, "OpenAI"), "Embedding API key", "test-only-secret");
-    buttonByLabel(document.body, "Next: Review").click(); buttonByLabel(document.body, "Finish setup").click();
+    buttonByLabel(document.body, "Next: Review").click(); buttonByLabel(document.body, "Save and review permissions").click();
     expect(labeledControl(embeddingRow(host, "OpenAI"), "Embedding API key").value).toBe("");
     await waitFor(() => configured.mock.calls.length === 1);
     expect(operations.prepareProvider).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
@@ -453,7 +454,7 @@ describe("embedding provider table", () => {
       listEmbeddingTargetPresets: vi.fn().mockResolvedValue({ defaultPresetId: "embedding-profile", presets: [savedEmbedding] }),
     });
     buttonByLabel(document.body, "Next: Embeddings").click(); embeddingChoice(host, "openai").click();
-    buttonByLabel(document.body, "Next: Review").click(); buttonByLabel(document.body, "Finish setup").click();
+    buttonByLabel(document.body, "Next: Review").click(); buttonByLabel(document.body, "Save and review permissions").click();
     await waitFor(() => configured.mock.calls.length === 1);
     expect(operations.createEmbeddingTargetPreset).not.toHaveBeenCalled();
     expect(operations.setDefaultEmbeddingTargetPreset).not.toHaveBeenCalled();
@@ -465,7 +466,7 @@ describe("embedding provider table", () => {
       createEmbeddingTargetPreset: vi.fn().mockRejectedValue(new Error("Onboarding outcome is unknown.")),
     });
     buttonByLabel(document.body, "Next: Embeddings").click(); embeddingChoice(host, "openai").click();
-    buttonByLabel(document.body, "Next: Review").click(); buttonByLabel(document.body, "Finish setup").click();
+    buttonByLabel(document.body, "Next: Review").click(); buttonByLabel(document.body, "Save and review permissions").click();
     await waitFor(() => document.body.textContent?.includes("Initial defaults were saved"));
     expect(document.body.textContent).toContain("outcome is unknown");
     expect(operations.applyOnboarding).toHaveBeenCalledOnce();

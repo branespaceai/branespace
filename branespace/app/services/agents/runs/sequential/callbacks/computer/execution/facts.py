@@ -13,6 +13,9 @@ from branespace.app.services.agents.runs.sequential.callbacks.computer.approval.
 from branespace.app.services.agents.runs.sequential.callbacks.computer.approval.errors import (
     SequentialComputerOperationApprovalExpired,
 )
+from branespace.app.services.agents.runs.sequential.execution.currentness.transactions import (
+    runtime_currentness_transaction,
+)
 from branespace.app.services.agents.runs.sequential.execution.lifecycle.lifecycle_types import (
     SequentialMoveEffect,
     SequentialMoveIntentEvidence,
@@ -599,7 +602,7 @@ class SequentialComputerMoveFacts:
 
         try:
             transitioned_at = self._timestamp_now()
-            with self._persistence.transactions.transaction() as scope:
+            with runtime_currentness_transaction(self._persistence.transactions) as scope:
                 current = self._persistence.delegations.get(self._identity.delegation_id)
                 if current is None:
                     raise ValueError

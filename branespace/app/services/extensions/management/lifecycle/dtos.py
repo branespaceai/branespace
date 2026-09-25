@@ -32,6 +32,8 @@ class PluginListEntry:
     activated: bool = False
     activation_failure_code: str | None = None
     runtime_loaded: bool = False
+    summary: str | None = None
+    description: str | None = None
 
 
 @dataclass(frozen=True)

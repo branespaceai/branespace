@@ -8,7 +8,9 @@ coordinate, and HTTP adapters remain production implementations.
 from __future__ import annotations
 
 import unittest
+from contextlib import closing
 from dataclasses import replace
+from threading import Event, Thread
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
@@ -18,12 +20,18 @@ from branespace.app.server.features.relevance_federation import AppRelevanceFede
 from branespace.app.server.features.spatial_semantic_neighborhoods.relevance import (
     AppRelevanceMessageNeighborhoodEndpoint,
 )
-from branespace.app.services.relevance.query.coordinator import RelevanceCoordinationResult
+from branespace.app.services.relevance.query.coordinator import (
+    RelevanceCoordinationLaneState,
+    RelevanceCoordinationResult,
+)
 from branespace.app.services.relevance.query.federation import (
     RelevanceFederationDiscoveryFailure,
     include_relevance_discovery_failures,
 )
-from branespace.app.services.relevance.query.preparation import ProductionRelevanceQueryService
+from branespace.app.services.relevance.query.preparation import (
+    ProductionRelevanceQueryService,
+    RelevanceIndexingPending,
+)
 from branespace.app.services.relevance.runtime.context import RelevanceQueryLocalExecutionBinding
 from branespace.app.services.relevance.sources.catalog import _DiscoveredRoute, _ScopeFacts
 from branespace.app.services.relevance.sources.coordinates import (
@@ -33,6 +41,7 @@ from branespace.app.services.relevance.sources.coordinates import (
 from branespace.app.services.relevance.sources.routes import resolve_relevance_route
 from branespace.data_layer.sqlite.database.manager import (
     SQLiteDatabaseSessionFactory,
+    connect_existing_database,
     database_path,
 )
 from branespace.data_layer.sqlite.extensions.runtime.store import SQLiteRuntimeStore
@@ -43,6 +52,10 @@ from branespace.data_layer.sqlite.relevance.projections.message_source import (
 )
 from branespace.data_layer.sqlite.relevance.projections.store import (
     SQLiteRelevanceHostProjectionCoordinationStore,
+)
+from branespace.data_layer.sqlite.relevance.queries.store import (
+    RelevanceQueryOperationConflict,
+    SQLiteRelevanceQueryOperationStore,
 )
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.extensions.relevance_declarations import (
@@ -61,6 +74,7 @@ from branespace.kernel.domain.relevance.host_projection_jobs import (
     RelevanceHostProjectionLifecycleState,
     RelevanceHostProjectionOperationKind,
 )
+from branespace.kernel.domain.relevance.query_operations import RelevanceQueryOperationKind
 from branespace.surfaces.http.application.asgi import create_asgi_app
 from tests.integration.relevance.context import test_message_workflow as message_fixture
 from tests.integration.relevance.federation.test_http import _route_app
@@ -245,8 +259,8 @@ class IndexingAttentionHttpTests(unittest.TestCase):
                 now=NOW,
             )
 
-    def _acquire(self, record):
-        return self.store.acquire(
+    def _acquire(self, record, *, store=None):
+        return (self.store if store is None else store).acquire(
             job_id=record.job_id,
             authorization_digest=record.authorization_digest,
             expected_lifecycle_state=RelevanceHostProjectionLifecycleState.ACTIVE,
@@ -254,8 +268,8 @@ class IndexingAttentionHttpTests(unittest.TestCase):
             now=NOW,
         )
 
-    def _open(self, record, kind=RelevanceHostProjectionOperationKind.APPLY):
-        return self.store.begin_operation(
+    def _open(self, record, kind=RelevanceHostProjectionOperationKind.APPLY, *, store=None):
+        return (self.store if store is None else store).begin_operation(
             job_id=record.job_id,
             authorization_digest=record.authorization_digest,
             expected_acquisition_generation=record.acquisition_generation,
@@ -285,15 +299,16 @@ class IndexingAttentionHttpTests(unittest.TestCase):
             now=NOW,
         )
 
-    def _promote(self):
-        record = self._acquire(self._create())
+    def _promote(self, record=None, *, store=None):
+        store = self.store if store is None else store
+        record = self._acquire(self._create() if record is None else record, store=store)
         for kind in (
             RelevanceHostProjectionOperationKind.APPLY,
             RelevanceHostProjectionOperationKind.FINALIZE,
         ):
-            opened = self._open(record, kind)
+            opened = self._open(record, kind, store=store)
             operation = opened.inflight_operation
-            record = self.store.advance_checkpoint(
+            record = store.advance_checkpoint(
                 job_id=opened.job_id,
                 authorization_digest=opened.authorization_digest,
                 expected_acquisition_generation=opened.acquisition_generation,
@@ -308,7 +323,7 @@ class IndexingAttentionHttpTests(unittest.TestCase):
                 provider_receipt_digest=digest("a"),
                 now=NOW,
             )
-        for method in (self.store.reserve_promotion, self.store.promote):
+        for method in (store.reserve_promotion, store.promote):
             record = method(
                 job_id=record.job_id,
                 authorization_digest=record.authorization_digest,
@@ -342,6 +357,12 @@ class IndexingAttentionHttpTests(unittest.TestCase):
                     self.assertEqual(response.headers["cache-control"], "no-store")
                     if status == 423:
                         self.assertEqual(response.json()["detail"], ATTENTION_DETAIL)
+                    if status == 425:
+                        self.assertEqual(response.headers["retry-after"], "2")
+                        if path == FEDERATION_PATH:
+                            self.assertEqual(
+                                response.json(), {"detail": "relevance.indexing_pending"}
+                            )
             create.assert_not_called()
             invoke.assert_not_called()
         self.binding_resolver.assert_not_called()
@@ -405,7 +426,62 @@ class IndexingAttentionHttpTests(unittest.TestCase):
     def test_active_build_remains_pending_and_missing_index_remains_unavailable(self):
         self._assert_read_only_responses(((FEDERATION_PATH, 503), (SPATIAL_PATH, 503)))
         self._create()
-        self._assert_read_only_responses(((FEDERATION_PATH, 503), (SPATIAL_PATH, 425)))
+        self._assert_read_only_responses(((FEDERATION_PATH, 425), (SPATIAL_PATH, 425)))
+
+    def test_promotion_between_readiness_reads_does_not_invent_a_missing_index(self):
+        building = self._create()
+        original = SQLiteRelevanceHostProjectionCoordinationStore.get_promoted_for_route
+        promotions = []
+        approaching_write = Event()
+        finished = Event()
+
+        def promote():
+            try:
+                with closing(connect_existing_database(database_path(self.home))) as connection:
+                    store = SQLiteRelevanceHostProjectionCoordinationStore(connection)
+                    approaching_write.set()
+                    promotions.append(self._promote(building, store=store))
+            except BaseException as error:
+                promotions.append(error)
+            finally:
+                finished.set()
+
+        worker = Thread(target=promote, daemon=True)
+
+        def promote_after_read(store, route):
+            result = original(store, route)
+            worker.start()
+            self.assertTrue(approaching_write.wait(5))
+            # The rollback journal blocks this writer until the reader releases
+            # its snapshot. Without a snapshot, promotion commits here instead.
+            finished.wait(1)
+            return result
+
+        # A second real SQLite connection promotes after the first read. The
+        # readiness observation must still see its coherent earlier build,
+        # rather than combining "not promoted yet" with "no longer building".
+        try:
+            with (
+                patch.object(
+                    SQLiteRelevanceHostProjectionCoordinationStore,
+                    "get_promoted_for_route",
+                    promote_after_read,
+                ),
+                self.assertRaises(RelevanceIndexingPending),
+            ):
+                self.service.presentation_coordinate(MESSAGE_SOURCE_PLUGIN_ID)
+        finally:
+            if worker.ident is not None:
+                worker.join(6)
+        self.assertFalse(worker.is_alive())
+        self.assertTrue(finished.is_set())
+        self.assertEqual(promotions, [self.store.get(building.job_id)])
+        self.assertEqual(
+            self.store.get(building.job_id).lifecycle_state,
+            RelevanceHostProjectionLifecycleState.PROMOTED,
+        )
+        self.binding_resolver.assert_not_called()
+        self.provider_call.assert_not_called()
 
     def test_lag_without_a_build_does_not_invent_an_uncertain_effect(self):
         promoted = self._promote()
@@ -421,6 +497,64 @@ class IndexingAttentionHttpTests(unittest.TestCase):
         )
         self._assert_read_only_responses(((FEDERATION_PATH, 503), (SPATIAL_PATH, 503)))
         self.assertEqual(self.store.get(promoted.job_id), promoted)
+
+    def test_pending_federation_requires_every_lane_to_be_undispatched_and_deferrable(self):
+        self._create()
+        pending = self.service.query(
+            focus_session_id=self.focus,
+            focus_turn_id=None,
+            max_results=4,
+            caller_coordinate="local-node:test",
+        )
+        lane = pending.lanes[0]
+        accepted = _accepted_result()
+        for reason, state, request, status in (
+            ("relevance.query_busy", lane.state, None, 425),
+            ("relevance.scoped_grant_unavailable", lane.state, None, 503),
+            ("relevance.ranking_unavailable", lane.state, None, 503),
+            (ATTENTION_REASON, lane.state, None, 423),
+            (
+                "relevance.indexing_pending",
+                RelevanceCoordinationLaneState.INVOCATION_FAILED,
+                accepted.lanes[0].request,
+                503,
+            ),
+        ):
+            with self.subTest(reason=reason, state=state):
+                mixed = replace(
+                    pending,
+                    lanes=(
+                        lane,
+                        replace(
+                            lane,
+                            source_plugin_id="example.other",
+                            reason_code=reason,
+                            state=state,
+                            request=request,
+                        ),
+                    ),
+                )
+                with patch.object(self.service, "query", return_value=mixed):
+                    self.assertEqual(self._post(FEDERATION_PATH).status_code, status)
+
+        # Accepted work is returned once as partial, never a whole-federation retry.
+        mixed = RelevanceCoordinationResult(
+            lanes=(*accepted.lanes, *pending.lanes),
+            federation=include_relevance_discovery_failures(
+                accepted.federation,
+                (
+                    RelevanceFederationDiscoveryFailure(
+                        source_plugin_id=MESSAGE_SOURCE_PLUGIN_ID,
+                        failure_code="relevance.indexing_pending",
+                    ),
+                ),
+            ),
+        )
+        with patch.object(self.service, "query", return_value=mixed):
+            response = self._post(FEDERATION_PATH)
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()["state"], "partial")
+        self.assertTrue(response.json()["results"])
 
     def test_promoted_index_still_resolves_with_exact_ready_coordinate(self):
         promoted = self._promote()
@@ -449,6 +583,81 @@ class IndexingAttentionHttpTests(unittest.TestCase):
         open_database.assert_not_called()
         embed_query.assert_not_called()
         currentness.assert_called_once_with()
+
+    def test_occupied_query_route_is_retryable_only_before_dispatch(self):
+        self._promote()
+        self.binding_resolver.side_effect = None
+        self.binding_resolver.return_value = RelevanceQueryLocalExecutionBinding(
+            vector_space=self.vector_space,
+            open_provider_database=Mock(side_effect=AssertionError("must not open")),
+            embed_query=Mock(side_effect=AssertionError("must not embed")),
+            revalidate_currentness=Mock(),
+        )
+        focus = self.service._read_completed_focus(focus_session_id=self.focus, focus_turn_id=None)
+        active = self.service._create_operation(
+            kind=RelevanceQueryOperationKind.QUERY,
+            sealed_route=self.sealed,
+            focus_digest=focus.focus_digest,
+        )
+        operations = SQLiteRelevanceQueryOperationStore(self.connection)
+        for consumed in (False, True):
+            if consumed:
+                operations.bind_authority_scope(
+                    operation_id=active.operation_id,
+                    operation_nonce=active.operation_nonce,
+                    authority_scope_digest=digest("7"),
+                    now=NOW,
+                )
+                active = operations.consume_nonce(
+                    operation_id=active.operation_id,
+                    operation_nonce=active.operation_nonce,
+                    operation_kind=RelevanceQueryOperationKind.QUERY,
+                    authority_scope_digest=digest("7"),
+                    now=NOW,
+                )
+            before = tuple(self.connection.iterdump())
+            for path in (SPATIAL_PATH, FEDERATION_PATH):
+                with self.subTest(path=path, consumed=consumed):
+                    response = self._post(path)
+                    self.assertEqual(response.status_code, 429, response.text)
+                    self.assertEqual(response.json(), {"detail": "relevance.query_busy"})
+                    self.assertEqual(response.headers["retry-after"], "2")
+                    self.assertEqual(response.headers["cache-control"], "no-store")
+            self.assertEqual(tuple(self.connection.iterdump()), before)
+            self.assertEqual(operations.get(active.operation_id), active)
+        self.provider_call.assert_not_called()
+
+        # A custody failure has no such admission proof and must not invite retry.
+        with patch.object(
+            self.service, "_create_operation", side_effect=RelevanceQueryOperationConflict
+        ):
+            for path in (SPATIAL_PATH, FEDERATION_PATH):
+                self.assertEqual(self._post(path).status_code, 503)
+
+        busy = self.service.query(
+            focus_session_id=self.focus,
+            focus_turn_id=None,
+            max_results=4,
+            caller_coordinate="local-node:test",
+        )
+        accepted = _accepted_result()
+        mixed = RelevanceCoordinationResult(
+            lanes=(*accepted.lanes, *busy.lanes),
+            federation=include_relevance_discovery_failures(
+                accepted.federation,
+                (
+                    RelevanceFederationDiscoveryFailure(
+                        source_plugin_id=MESSAGE_SOURCE_PLUGIN_ID,
+                        failure_code="relevance.query_busy",
+                    ),
+                ),
+            ),
+        )
+        with patch.object(self.service, "query", return_value=mixed):
+            response = self._post(FEDERATION_PATH)
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()["state"], "partial")
+        self.assertTrue(response.json()["results"])
 
     def test_mixed_unavailable_lanes_keep_attention_without_losing_accepted_results(self):
         self._freeze()

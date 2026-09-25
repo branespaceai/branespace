@@ -12,7 +12,7 @@ import type {
   DomainRecordAuthorityKind,
   DomainRecordAuthorityOperations,
 } from "../../contracts/records/domainRecordAuthorities";
-import { SpatialRelevanceQueryError } from "../../contracts/relevance/spatial";
+import { SpatialRelevanceIndexingPending, SpatialRelevanceQueryBusy, SpatialRelevanceQueryError } from "../../contracts/relevance/spatial";
 
 const SESSION_ID = "11111111-1111-4111-8111-111111111111";
 const TURN_ID = "22222222-2222-4222-8222-222222222222";
@@ -24,6 +24,29 @@ const DIGEST_C = `sha256:${"c".repeat(64)}`;
 const DIGEST_D = `sha256:${"d".repeat(64)}`;
 
 describe("trusted relevance semantic-record bridge", () => {
+  test("recognizes admission refusal without repeating a federation or reading records", async () => {
+    for (const [status, detailCode, expected] of [
+      [429, "relevance.query_busy", SpatialRelevanceQueryBusy],
+      [429, undefined, SpatialRelevanceQueryError],
+      [503, "relevance.query_busy", SpatialRelevanceQueryError],
+      [425, "relevance.indexing_pending", SpatialRelevanceIndexingPending],
+      [425, undefined, SpatialRelevanceQueryError],
+      [503, "relevance.indexing_pending", SpatialRelevanceQueryError],
+    ] as const) {
+      const post = vi.fn<TrustedRouteClient["post"]>().mockRejectedValue(
+        new ApiClientError("Unavailable", "http", status, detailCode),
+      );
+      const records = recordOperations();
+      const result = queryRelevanceSemanticRecordNeighborhood(
+        { post } as unknown as TrustedRouteClient, records, authorityOperations(),
+        { focusSessionId: SESSION_ID },
+      );
+      await expect(result).rejects.toBeInstanceOf(expected);
+      expect(post).toHaveBeenCalledOnce();
+      expect(records.listDomainRecordTypes).not.toHaveBeenCalled();
+    }
+  });
+
   test("rereads and verifies canonical records before exposing ranked presentation", async () => {
     const post = vi.fn<TrustedRouteClient["post"]>().mockResolvedValue(
       federation(),
@@ -54,6 +77,7 @@ describe("trusted relevance semantic-record bridge", () => {
         },
         signal: undefined,
         maxResponseBytes: 4_194_304,
+        errorDetails: { 425: ["relevance.indexing_pending"], 429: ["relevance.query_busy"] },
       },
     );
     expect(domainRecords.listDomainRecordTypes).toHaveBeenCalledTimes(2);

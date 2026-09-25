@@ -194,3 +194,44 @@ test("refresh after authorization discards an older pending permission read", as
   await afterGrant;
   expect(state.ops.startRelevanceReindex).not.toHaveBeenCalled();
 });
+
+test("workspace updates preserve pending status reads and the open review unless eligibility changes", async () => {
+  const [workspace, setWorkspace] = createSignal({ safeMode: false, busy: false, sessionId: "one" });
+  let release!: (items: RelevanceIndex[]) => void;
+  let signal!: AbortSignal;
+  const inspect = vi.fn(async (_options?: { signal?: AbortSignal }) => [ready]);
+  inspect.mockImplementationOnce(options => {
+    signal = options!.signal!;
+    return new Promise(resolve => { release = resolve; });
+  });
+  const ops = { inspectRelevanceIndexes: inspect, startRelevanceReindex: vi.fn() };
+  let controller!: IndexingController;
+  const root = document.createElement("div"); document.body.append(root);
+  dispose = render(() => {
+    controller = createIndexingController({ relevance: () => ops, memory: () => undefined,
+      settings: () => undefined, profiles: () => undefined, providers: async () => [],
+      enabled: () => !workspace().safeMode });
+    return <IndexingDialog controller={controller} name={value => value} onPermissions={() => {}} onOperationalStatus={() => {}} />;
+  }, root);
+  await vi.waitFor(() => expect(inspect).toHaveBeenCalledOnce());
+  setWorkspace(value => ({ ...value, sessionId: "two" }));
+  expect(signal.aborted).toBe(false);
+  expect(inspect).toHaveBeenCalledOnce();
+  release([ready]);
+  await vi.waitFor(() => expect(controller.entries()).toHaveLength(1));
+  controller.openRelevance();
+  await vi.waitFor(() => expect(inspect).toHaveBeenCalledTimes(2));
+  ops.startRelevanceReindex.mockRejectedValueOnce(new Error("lost start reply"));
+  await controller.start(controller.entries()[0]!);
+  expect(controller.uncertain()).toEqual([`relevance:${ready.sourcePluginId}`]);
+  const readCount = inspect.mock.calls.length;
+  setWorkspace(value => ({ ...value, busy: true }));
+  expect(controller.opened()).toBe(true);
+  expect(controller.uncertain()).toEqual([`relevance:${ready.sourcePluginId}`]);
+  expect(inspect).toHaveBeenCalledTimes(readCount);
+  expect(ops.startRelevanceReindex).toHaveBeenCalledOnce();
+  setWorkspace(value => ({ ...value, safeMode: true }));
+  expect(signal.aborted).toBe(true);
+  expect(controller.opened()).toBe(false);
+  expect(controller.entries()).toEqual([]);
+});

@@ -25,27 +25,28 @@ inside the standard sequential profile; Core still owns bounded durable context 
 
 Amended by ADR-159 on 2026-09-06: only function-tool conversations use separate context-egress v3 committing the additive model scope and finite definition set; v2 context scope and existing conversation profiles remain immutable.
 
+In-place amendment, 2026-09-24 (owner approved): text selection v2 retains
+submitted requests from earlier `failed` and `cancelled` turns, alongside whole
+completed pairs. Text selection v1 and its grants retain their original meaning.
+The versioned selection contract and disclosure class inside existing scope
+envelopes distinguish the new policy; no envelope or execution-profile shape
+changes. Current preparation requires a fresh exact context grant. ADR-147 and
+ADR-159 conversation lanes inherit this selection correction, including the
+stable v4 authority envelope; artifact selection and uncertain-effect rules do
+not change. This corrects loss of the task behind a later “try again” request.
+
 ## Context
 
-ADR-134 deliberately kept durable conversation history out of model input because
-no accepted production profile defined its selection, custody, egress, or lineage.
-The Shell can therefore recover prior turns after refresh, but a new Run remains
-isolated from them. That violates the ordinary expectation that one durable session
-is one coherent conversation.
+ADR-134 kept durable history out of model input because no accepted profile
+defined selection, custody, egress, or lineage. Restoring a transcript without
+its context violates the expectation of one coherent durable conversation.
 
-The exact agent provider already bound under ADR-095 owns goal interpretation,
-prompt construction, and conversation-stage policy. Making Core or the Shell
-assemble an ambient transcript would take that policy away from the plugin. Adding
-a universal context capability, third provider role, or separate saved context-preset
-family would add an unnecessary boundary: the same bound agent provider is the
-concrete owner and session execution is the concrete consumer.
-
-The admission gate is met. Durable Shell and CLI sessions are concrete consumers;
-context ownership, local-data disclosure, deterministic bounds, durable selection,
-and lineage are long-lived cross-boundary choices; implicit transcripts, agent-owned
-composition, a third provider, and continued deferral have materially different
-trust and compatibility effects; and the session, agent, model, policy, message,
-artifact, and provenance owners are known.
+The bound ADR-095 agent provider owns interpretation and prompt construction.
+Core-owned framing, a browser transcript, or another context provider would
+misplace that policy. Core instead enforces bounded disclosure and exact lineage
+through the existing binding. Durable Shell and CLI sessions are the concrete
+consumers; ownership, authority, deterministic bounds and recovery are the
+cross-boundary choices governed here.
 
 ## Decision
 
@@ -56,7 +57,8 @@ agent.run.single_move.conversation_history.model_only.v1
 agent.run.single_move.conversation_history.contextual.v1
 ```
 
-The first gives the exact bound agent provider earlier completed text-turn pairs plus
+The first gives the exact bound agent provider earlier completed text-turn pairs,
+submitted text from failed/cancelled turns under selection v2, plus
 the current text goal before its one `model.infer` callback. The second adds the exact
 ADR-136 attachment selection to that history and goal before its one
 `model.infer.contextual.v1` callback.
@@ -87,8 +89,8 @@ execution_profile
 agent_provider: {provider_id, provider_plugin_id}
 model_authority_scope: {model.infer.authority_scope.v1, canonical scope, digest}
 agent_run_binding_digest
-history_disclosure: {class: completed_conversation_text_and_selected_artifacts}
-selection_contract: {schema_id: conversation.turn.context_selection.v1, digest}
+history_disclosure: {class: terminal_submitted_text_completed_outputs_and_selected_artifacts}
+selection_contract: {schema_id: conversation.turn.context_selection.v2, digest}
 artifact_selection_contract: {schema_id: conversation.turn.artifact_context_selection.v1, digest}
 ```
 
@@ -101,7 +103,7 @@ model, profile, selection contract, or runtime-requirement change requires a new
 The durable grant key uses the exact bound agent-provider plugin as
 `caller_plugin_id`, capability `model.infer`, the selected model provider's
 registered risk, this new schema id, and its canonical digest. This authorizes
-only that agent provider to disclose the closed completed-conversation text and
+only that agent provider to disclose the closed selected conversation text and
 the exact artifact selectors accepted for a turn under the prepared profile and
 model destination. It creates no ambient history-read or artifact-read
 capability and lets no plugin grant itself authority.
@@ -158,7 +160,7 @@ invoker, arbitrary conversation selector, or current provider callback. The
 source is bound to the operation thread, cannot be retained, and is revoked
 when the operation settles.
 
-Core owns candidate acquisition, the deterministic newest-whole-pair closed
+Core owns candidate acquisition, the deterministic newest-whole-turn closed
 selection, every hard bound, validation, policy and authority enforcement,
 bounds-before-decode materialization, restricted custody, the durable
 selection fact, and exact lineage. The agent provider owns only
@@ -192,22 +194,29 @@ older-presence sentinel. Fetch-all then trim is forbidden. Selection is closed:
 
 1. Scope is the exact conversation and accepted current turn.
 2. Candidates have a lower accepted-event sequence than the current turn and
-   durable state exactly `completed`.
-3. Candidates are inspected newest to oldest. Each is an indivisible submitted
-   and generated message pair; each message has exactly one valid
+   durable state `completed`, `failed`, or `cancelled`.
+3. Candidates are inspected newest to oldest. A completed turn contributes an
+   indivisible submitted/generated pair. A failed or cancelled turn contributes
+   only its submitted request, with no generated message or invented assistant
+   response. Each selected message has exactly one valid
    `core.message.content.v1` object and non-empty whole text.
-4. The newest whole pairs that fit all limits are selected. Selection stops at
+4. The newest whole turns that fit all limits are selected. Selection stops at
    the first cumulative overflow; it never splits, truncates, summarizes, or
-   skips a newer pair to substitute an older one.
-5. Model order is oldest selected pair to newest, submitted then generated,
+   skips a newer turn to substitute an older one.
+5. Model order is oldest selected turn to newest, submitted then any eligible generated text,
    followed exactly once by the current submitted goal.
-6. Zero prior context is valid when no earlier completed turn exists.
-7. `queued`, `running`, `cancellation_requested`, `cancelled`, `failed`, and
-   `outcome_unknown` turns are excluded entirely, including their submitted
+6. Zero prior context is valid when no earlier eligible turn exists.
+7. `queued`, `running`, `cancellation_requested`, and `outcome_unknown` turns
+   are excluded entirely, including their submitted
    messages, partial output, and live activity.
 
+Remembering a request grants no permission to repeat an effect. Cancellation
+does not prove rollback; partial output, tool activity, and uncertain-effect
+evidence never become successful assistant context or retry authority. Exact
+effect approvals and durable recovery state remain independently authoritative.
+
 A malformed newest candidate, content or relation mismatch, digest mismatch,
-over-budget newest pair, partial read, changed binding, forged/stale/duplicate
+over-budget newest turn, partial read, changed binding, forged/stale/duplicate
 or out-of-order handle, or provider attempt to change the closed selection
 fails before model custody. Core does not skip corruption, substitute a
 profile, or execute a context-free fallback. Operation-local role mapping does
@@ -232,8 +241,13 @@ custody:
 
 ```text
 kernel.conversation.turn.context_selected
-  payload schema: conversation.turn.context_selection.v1
+  payload schema: conversation.turn.context_selection.v2
 ```
+
+Historical `conversation.turn.context_selection.v1` events remain readable as
+completed pairs. V2 records `selected_turns`, each with its terminal `state`,
+submitted identities, nullable output identities, and whole-turn byte/text counts.
+Only completed turns may have output identities. Neither version stores text.
 
 The payload contains the exact conversation, turn, execution profile, agent
 provider/plugin, hard-limit digest, candidate watermark, and ordered prior
@@ -268,38 +282,23 @@ the queued/running operation or its durable selection and lineage.
 
 ## Alternatives Considered
 
-- **Core-owned transcript assembly.** Rejected because selection and prompt
-  construction are plugin-owned disclosure policy under ADR-095.
-- **Shell-assembled history.** Rejected because the browser is disposable,
-  cannot prove durable lineage, and must not own provider custody.
-- **A universal context capability and third provider.** Rejected because the
-  exact bound agent provider is already the concrete composition owner; another
-  role would add binding, authority, availability, and fallback ambiguity.
-- **A separate saved context preset family.** Rejected because the execution
-  profile is session-owned and the existing preset already supplies exact
-  agent/model intent.
-- **Widen existing profiles in place.** Rejected because it would silently
-  change accepted provider claims, request schemas, authority, and egress.
-- **Reuse the leaf-model grant.** Rejected because it seals no history profile,
-  disclosure class, binding, or selection contract.
-- **Reuse outer `agent.run` authority for direct sessions.** Rejected because
-  `direct_command` deliberately has no caller-plugin Agent Run grant.
-- **Require per-turn history confirmation.** Rejected because this exact stable
-  profile authorization is durably revocable; exact attachment selectors
-  remain sealed per turn and disposable exclusions remain Shell state.
-- **Send all history, summarize it, or fetch then trim.** Rejected because each
-  hides selection, weakens lineage, or permits unbounded local-data access.
-- **Continue isolated ordinary session turns.** Rejected because coherent
-  durable conversation is an immediate product requirement.
+- **Core or Shell prompt assembly.** Rejected: the bound agent owns framing;
+  the browser cannot prove durable lineage or own provider custody.
+- **Another context capability, provider, or preset family.** Rejected: the
+  existing session and exact agent/model binding already identify the owners.
+- **Silent widening or reuse of leaf/outer Run grants.** Rejected: these do not
+  seal the broader history disclosure and exact selection contract.
+- **Per-turn history confirmation.** Rejected: the exact profile grant is
+  revocable, while artifact selectors remain sealed per turn.
+- **Unbounded, summarized, or fetch-then-trim history.** Rejected: this weakens
+  selection evidence and permits unbounded local-data access.
+- **Keep omitting failed/cancelled requests.** Rejected by the 2026-09-24
+  amendment: it loses the referent of ordinary follow-up requests.
 
 ## Consequences
 
-Ordinary durable Agentic sessions now have deterministic prior-turn context by default,
-owned by the exact bound agent plugin and independent of browser presence. Core exposes
-only a restricted operation source and retains hard bounds, exact egress enforcement,
-durable selection, and message-level lineage.
-
-The cost is two distinct Agent Run profile identities, a closed host-source contract, one
-additional exact grant, one metadata event, and strict fail-closed states. Long-history
-compaction, summarization, Core-discovered ambient attachments, Memory, tools, search,
-failed outputs, partial activity, and cross-session context remain unadmitted.
+Ordinary sessions gain bounded prior context through the exact agent plugin,
+with enforced egress and durable lineage independent of browser presence.
+The cost is explicit profiles, a restricted source, an exact context grant,
+selection evidence and fail-closed recovery. Summarization, ambient attachments,
+failed output, partial activity and cross-session context remain unadmitted.

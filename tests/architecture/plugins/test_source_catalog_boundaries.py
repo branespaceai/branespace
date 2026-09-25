@@ -142,7 +142,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             if path.is_file()
         )
 
-        self.assertEqual(plugin_files, ["plugin.json"])
+        self.assertEqual(plugin_files, ["catalog.json", "plugin.json"])
         self.assertEqual(manifest["id"], "ai.branespace.core.settings")
         self.assertEqual(manifest["entrypoints"], {})
         self.assertEqual(manifest["capabilities"], {"provides": [], "requires": []})
@@ -175,7 +175,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             if path.is_file()
         )
 
-        self.assertEqual(plugin_files, ["plugin.json"])
+        self.assertEqual(plugin_files, ["catalog.json", "plugin.json"])
         self.assertEqual(manifest["id"], "ai.branespace.core.models")
         self.assertEqual(manifest["entrypoints"], {})
         self.assertEqual(manifest["version"], "0.1.5")
@@ -325,7 +325,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             if path.is_file()
         )
 
-        self.assertEqual(plugin_files, ["plugin.json"])
+        self.assertEqual(plugin_files, ["catalog.json", "plugin.json"])
         self.assertEqual(manifest["id"], "ai.branespace.core.memory")
         self.assertEqual(manifest["version"], "0.1.2")
         self.assertEqual(manifest["entrypoints"], {})
@@ -360,7 +360,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             if path.is_file()
         )
 
-        self.assertEqual(plugin_files, ["plugin.json"])
+        self.assertEqual(plugin_files, ["catalog.json", "plugin.json"])
         self.assertEqual(manifest["id"], "ai.branespace.core.artifacts")
         self.assertEqual(manifest["entrypoints"], {})
         self.assertEqual(manifest["capabilities"], {"provides": [], "requires": []})
@@ -395,7 +395,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             if path.is_file()
         )
 
-        self.assertEqual(plugin_files, ["plugin.json"])
+        self.assertEqual(plugin_files, ["catalog.json", "plugin.json"])
         self.assertEqual(
             sorted(manifest),
             [
@@ -511,7 +511,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             for path in manifest_path.parent.rglob("*")
             if path.is_file()
         )
-        self.assertEqual(plugin_files, ["plugin.json"])
+        self.assertEqual(plugin_files, ["catalog.json", "plugin.json"])
         self.assertEqual(
             sorted(manifest),
             [

@@ -7,6 +7,35 @@ import { createTrustedShellSession } from "../authority/trustedShellSession";
 import type { TrustedRouteClient } from "../transport/trustedRouteClient";
 import { createPolicySchema } from "../../../test-support/computerDelegationPolicy";
 import { createAgentPolicySchema } from "../../../test-support/agentRunPolicy";
+import { createAgenticHostOperations } from "./agenticClient";
+import { CHALLENGE_ID, SESSION_ID, TURN_ID, currentPresenterAuthority, routeClient } from "./agenticClient.test.fixture";
+
+describe("computer approval discovery during Run settlement", () => {
+  test.each([
+    ["unavailable", "none", "none", 3],
+    ["unavailable", "active", "unavailable", 3],
+    ["outcome_unknown", "none", "outcome_unknown", 2],
+  ] as const)("reconciles %s against %s without deciding an operation", async (state, later, expected, reads) => {
+    let challengeReads = 0;
+    const get = vi.fn<TrustedRouteClient["get"]>(async (path) => {
+      if (path.endsWith("/sequential-challenge")) {
+        const active = ++challengeReads === 1 || later === "active";
+        return { schema_id: "conversation.turn.sequential_challenge.v1", schema_version: 1,
+          state: active ? "active" : "none", challenge_id: active ? CHALLENGE_ID : null };
+      }
+      return { schema_id: "agent.run.computer_operation_approval_query_result.v1",
+        schema_version: 1, state, approval_id: null, packet: null };
+    });
+    const post = vi.fn<TrustedRouteClient["post"]>();
+    const host = createAgenticHostOperations(routeClient(get, post), currentPresenterAuthority());
+    const view = host.operations.bindAgenticView({ moduleId: "agentic", viewId: "settlement" });
+    expect(await view.getAgentSessionComputerOperationApproval!({ sessionId: SESSION_ID, turnId: TURN_ID }))
+      .toEqual({ state: expected, operation: null });
+    expect(get).toHaveBeenCalledTimes(reads);
+    expect(post).not.toHaveBeenCalled();
+    host.clear();
+  });
+});
 
 const policy = { maximum_computer_allowance: 4, maximum_delegation_lifetime_seconds: 600 };
 const policyBody = { ...policy };

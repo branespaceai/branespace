@@ -40,6 +40,27 @@ import {
 describe("Shell contribution workspace", () => {
   setupWorkspaceFixtures();
 
+  test("onboarding restores the conversation source that was unavailable on blank startup", async () => {
+    sessionWorkspace.listAgentSessions = vi.fn<AgentSessionWorkspaceOperations["listAgentSessions"]>()
+      .mockRejectedValueOnce(new Error("conversation source not mounted"))
+      .mockResolvedValue({ sessions: [spatialAgentSession().summary] });
+    const [revision, setRevision] = createSignal(0);
+    const host = document.createElement("div"); document.body.append(host);
+    const dispose = render(() => <ShellCompositionWorkspace agenticHost={agenticHost()}
+      coreConfigurationRevision={revision()} />, host);
+    activeDisposers.push(() => { dispose(); host.remove(); });
+    await waitFor(() => document.body.textContent?.includes("Durable sessions could not be restored"));
+    expect(host.querySelectorAll(".agentic-workspace")).toHaveLength(0);
+    setRevision(1);
+    await waitFor(() => host.querySelectorAll(".agentic-workspace").length === 1);
+    expect(sessionWorkspace.createAgentSession).not.toHaveBeenCalled();
+    const restoredReads = vi.mocked(sessionWorkspace.listAgentSessions).mock.calls.length;
+    expect(restoredReads).toBeGreaterThanOrEqual(2);
+    setRevision(2);
+    await flushMicrotasks();
+    expect(sessionWorkspace.listAgentSessions).toHaveBeenCalledTimes(restoredReads);
+  });
+
   test("keeps the active workspace when navigating an inactive tab's menu", async () => {
     const { host } = renderWorkspace(agenticHost());
     await waitFor(() => host.querySelectorAll(".agentic-workspace").length === 1);

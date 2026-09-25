@@ -4,6 +4,7 @@ import ast
 import unittest
 from pathlib import Path
 
+from tests.support.architecture.adr_corpus import ADR_DIRECTORY
 from tests.support.architecture.boundary_references import (
     forbidden_call_references,
     runtime_loading_symbol_references,
@@ -46,6 +47,28 @@ def _worker_has_unadmitted_service_access(source: str, *, allow_context_builder:
 
 
 class ArchitectureBoundaryTests(unittest.TestCase):
+    def test_lifecycle_busy_admission_is_explicit_and_not_a_cross_process_claim(self):
+        surface_decisions = ADR_DIRECTORY / "decisions/surfaces"
+
+        def normalized(path: Path) -> str:
+            return " ".join(path.read_text(encoding="utf-8").split())
+
+        http = normalized(
+            surface_decisions
+            / "ADR-040-local-http-command-authority-and-bounded-idempotency-registry.md"
+        )
+        rollover = normalized(
+            surface_decisions / "ADR-164-supervisor-owned-controlled-runtime-generation-rollover.md"
+        )
+        register = normalized(ADR_DIRECTORY / "README.md")
+        self.assertIn("2026-09-24", http)
+        self.assertIn("definite pre-effect 422", http)
+        self.assertIn("plugin.agent_activity", http)
+        self.assertIn("complete lifecycle command share one host-owned gate", http)
+        self.assertIn("CLI lifecycle administration", http)
+        self.assertIn("ADR-040's 2026-09-24", rollover)
+        self.assertIn("ADR-040's 2026-09-24", register)
+
     def test_sequential_agent_worker_bootstrap_is_private_and_profile_specific(self) -> None:
         runtime_root = PACKAGE_ROOT / "app" / "runtime"
         recipe_path = runtime_root / "agent_worker/recipe.py"

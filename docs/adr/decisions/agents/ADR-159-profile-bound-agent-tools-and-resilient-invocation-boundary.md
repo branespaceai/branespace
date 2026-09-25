@@ -6,16 +6,15 @@ Date: 2026-09-06
 
 Accepted
 
+Current selection follows ADR-138’s owner-approved 2026-09-24 text-selection amendment. Fresh exact context authority includes failed/cancelled requests; historical scopes/events, unfinished-output exclusion and uncertain-effect recovery remain unchanged.
+
 Amended in place on 2026-09-22 with owner approval: the model-round policy amendment
-replaces only function-tool profiles' fixed 33-round limit with a prepared/current
-`agent.run` policy. Coordinated ADR-123/147 amendments preserve plugin strategy,
+replaces function-tool profiles' fixed 33-round limit with prepared/current `agent.run` policy.
+Coordinated ADR-123/147 amendments preserve plugin strategy,
 historical 33, published packages and accepted-turn schemas.
 
 Amended in place on 2026-09-22 with owner approval, coordinated with ADR-123/147:
-computer allowance and delegation lifetime use current capability-policy ceilings
-without fixed 16/3600 upper limits. Host-private envelopes retain positive exact
-representation and deadline validation. Published plugin packages, predicates,
-response construction and all consent/currentness rules remain unchanged.
+computer allowance and delegation lifetime use current capability-policy ceilings without fixed 16/3600 upper limits. Host-private positive exact values/deadlines, published packages, predicates, response construction and consent/currentness rules remain unchanged.
 
 Amended in place on 2026-09-21 with owner approval, coordinated with ADR-123/147
 and ADR-149/153: the compiled Agentic Engine settings exception and app-wide

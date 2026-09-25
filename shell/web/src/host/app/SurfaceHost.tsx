@@ -436,11 +436,6 @@ export function ProductSurfaceHost(props: SurfaceHostProps) {
           />
         </div>
       </header>
-      <Show when={indexing.needed().length > 0}>
-        <aside class="indexing-notice" role="status">Reindexing needed ({indexing.needed().length})
-          <Button variant="secondary" onClick={() => indexing.open()}>Review affected indexes</Button>
-        </aside>
-      </Show>
       <IndexingDialog controller={indexing} name={indexingName}
         onPermissions={() => { indexing.close(); openSystemSection("permissions", "maintenance"); }}
         onOperationalStatus={() => { indexing.close(); operationalStatus.open(); }} />
@@ -470,6 +465,7 @@ export function ProductSurfaceHost(props: SurfaceHostProps) {
               window.setTimeout(() => systemSummary?.focus(), 0)
             }
             onOpenOperationalStatus={() => operationalStatus.open()}
+            indexingNotice={indexing.notice}
             onOpenIndexing={() => indexing.openRelevance()}
             onOpenRelevancePermissions={(category = "query") =>
               openSystemSection("permissions", category)
@@ -492,6 +488,13 @@ export function ProductSurfaceHost(props: SurfaceHostProps) {
           operations={props.onboarding}
           agenticHost={props.agenticHost}
           registryOperations={props.pluginRegistries}
+          relevanceAuthorizations={props.relevanceAuthorizations}
+          relevanceFocus={relevanceAuthorizationFocus()}
+          moduleName={indexingName}
+          onAuthorizationChanged={() => {
+            publishCoreConfigurationChange();
+            setRelevanceAuthorizationRevision(revision => revision + 1);
+          }}
           openRequest={onboardingRequest()}
           onConfigured={(result: OnboardingApplyResult) => {
             publishCoreConfigurationChange(result.inferencePresetId);

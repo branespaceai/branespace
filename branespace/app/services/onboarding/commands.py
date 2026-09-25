@@ -41,6 +41,7 @@ from branespace.app.services.extensions.runtime.mounted.mount import (
 from branespace.app.services.extensions.runtime.mounted.onboarding_expansion import (
     ONBOARDING_RUNTIME_PLUGIN_IDS,
     OnboardingRuntimeExpansionError,
+    OnboardingRuntimeRestartRequired,
     expand_mounted_onboarding_runtime,
     load_ephemeral_onboarding_runtime,
 )
@@ -390,7 +391,9 @@ def apply_onboarding(
             str(exc),
             completed_steps=completed,
             failure_code=(
-                "runtime_expansion_unavailable"
+                "runtime_restart_required"
+                if isinstance(exc, OnboardingRuntimeRestartRequired)
+                else "runtime_expansion_unavailable"
                 if isinstance(exc, OnboardingRuntimeExpansionError)
                 else "onboarding_rejected"
             ),
@@ -525,7 +528,9 @@ def prepare_onboarding_provider(
             str(exc),
             completed_steps=completed,
             failure_code=(
-                "runtime_expansion_unavailable"
+                "runtime_restart_required"
+                if isinstance(exc, OnboardingRuntimeRestartRequired)
+                else "runtime_expansion_unavailable"
                 if isinstance(exc, OnboardingRuntimeExpansionError)
                 else "onboarding_rejected"
             ),

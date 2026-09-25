@@ -56,6 +56,35 @@ class SQLiteMessageRelevanceSource:
             "SELECT COUNT(*) FROM conversation_relevance_messages WHERE eligible=1"
         ).fetchone()[0]
 
+    def growth_preserves_messages(self, *, after_revision: int, minimum_revision: int) -> bool:
+        """Prove bounded append-only growth, including any newer observed changes.
+
+        Immutable new messages cannot obsolete a sealed older batch. Archive,
+        restore (including change-back), deletion, gaps and an unreadable or
+        oversized change window provide no such proof.
+        """
+        if not 0 <= after_revision < minimum_revision:
+            return False
+        rows = self._connection.execute(
+            "SELECT c.corpus_revision,c.source_event_sequence AS change_sequence,"
+            "m.source_event_sequence,m.changed_event_sequence,m.eligible "
+            "FROM conversation_relevance_changes c "
+            "LEFT JOIN conversation_relevance_messages m ON m.message_id=c.message_id "
+            "WHERE c.corpus_revision>? ORDER BY c.corpus_revision LIMIT ?",
+            (after_revision, MAX_MESSAGE_SOURCE_PAGE + 1),
+        ).fetchall()
+        return (
+            0 < len(rows) <= MAX_MESSAGE_SOURCE_PAGE
+            and rows[-1]["corpus_revision"] >= minimum_revision
+            and all(
+                row["corpus_revision"] == after_revision + index
+                and row["eligible"] == 1
+                and row["change_sequence"] == row["source_event_sequence"]
+                and row["changed_event_sequence"] == row["source_event_sequence"]
+                for index, row in enumerate(rows, 1)
+            )
+        )
+
     def get(self, message_id: str) -> MessageRelevanceSource | None:
         row = self._connection.execute(
             "SELECT * FROM conversation_relevance_messages WHERE message_id=?", (message_id,)

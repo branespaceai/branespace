@@ -3,6 +3,8 @@ import {
   SPATIAL_RELEVANCE_RECORD_NEIGHBORHOOD_SCHEMA_ID,
   SPATIAL_SEMANTIC_RECORD_NEIGHBORHOOD_V2_SCHEMA_ID,
   SpatialRelevanceQueryError,
+  SpatialRelevanceQueryBusy,
+  SpatialRelevanceIndexingPending,
   type SpatialSemanticFocus,
   type SpatialSemanticItem,
   type SpatialSemanticNeighborhood,
@@ -23,7 +25,10 @@ import {
   mergeDomainRecordNeighborhoodPages
 } from "./neighborhoodPages";
 const MAX_DOMAIN_RECORD_NEIGHBORS = 24;
-const DOMAIN_RECORD_QUERY_DEADLINE_MS = 20000;
+// Federation can consume the message-query budget before presentation starts.
+// Also allow its three bounded canonical-read phases (catalog, records, and
+// currentness). This is a UI wait bound, not renewed provider authority.
+const DOMAIN_RECORD_QUERY_DEADLINE_MS = 45_000;
 interface RecordQueryContext {
   readonly focus: SpatialSemanticFocus | undefined;
   readonly neighborhood: SpatialSemanticNeighborhood | null;
@@ -162,7 +167,7 @@ export class SpatialRecordNeighborhood {
     this.changed("cleared");
   }
 
-  private refreshDomainRecordProjection(): void {
+  private refreshDomainRecordProjection(admissionDeferrals = 0): void {
     const operations = this.options.semanticRecords?.();
     const query = operations?.queryPagedSpatialSemanticRecordNeighborhood;
     const focus = this.#context.focus;
@@ -174,6 +179,7 @@ export class SpatialRecordNeighborhood {
       typeof query !== "function" ||
       focus === undefined ||
       catalog === undefined ||
+      catalog.recordTypes.length === 0 ||
       presentationAnchorBraneId === undefined ||
       this.#disposed) {
       this.clearDomainRecordProjection();
@@ -242,6 +248,17 @@ export class SpatialRecordNeighborhood {
       if (this.#disposed ||
         sequence !== this.#domainRecordQuerySequence)
         return;
+      const indexingPending = error instanceof SpatialRelevanceIndexingPending;
+      if ((indexingPending || error instanceof SpatialRelevanceQueryBusy && admissionDeferrals < 3) &&
+        !request.signal.aborted && operations === this.options.semanticRecords?.()) {
+        window.setTimeout(() => {
+          if (this.#disposed || sequence !== this.#domainRecordQuerySequence ||
+            request.signal.aborted || operations !== this.options.semanticRecords?.()) return;
+          this.#domainRecordQueryKey = undefined;
+          this.refreshDomainRecordProjection(indexingPending ? admissionDeferrals : admissionDeferrals + 1);
+        }, 2_000);
+        return;
+      }
       this.#domainRecordRelevanceState =
         error instanceof SpatialRelevanceQueryError &&
           (error.outcome === "permission_needed" ||

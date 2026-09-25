@@ -19,7 +19,11 @@ from branespace.app.runtime.plugins.artifacts import stage_plugin_runtime_artifa
 from branespace.app.services.agents.tools.preparation.tools import (
     validate_custom_remote_source_connection,
 )
-from branespace.app.services.extensions.management.lifecycle.commands import disable_plugin
+from branespace.app.services.extensions.management.lifecycle.commands import (
+    activate_plugin,
+    disable_plugin,
+    enable_plugin,
+)
 from branespace.app.services.extensions.runtime import (
     load_plugin_runtime_providers,
     mount_plugin_runtime,
@@ -155,6 +159,50 @@ class OAuthSourceSetupTests(unittest.TestCase):
             duplicate = client.post("/api/v1/agent-tool-remote-sources", json=body)
             self.assertEqual(duplicate.status_code, 200, duplicate.text)
             self.assertTrue(duplicate.json()["duplicate"])
+            self.assertEqual(last_event_sequence(self.home), before + 1)
+
+    def test_activation_without_runtime_reload_refuses_then_same_request_recovers(self):
+        from branespace.app.server.features.agents.sequential_agent_run_composition_presets.function_tools import (
+            AppFunctionToolPresetEndpoint,
+        )
+        from tests.integration.extensions.mcp_gateway.commands.test_http_client_selection import (
+            RemoteClientHttpTests,
+        )
+
+        lifecycle = dict(home=self.home, plugin_id=OAUTH_STEWARD_PLUGIN_ID, command_origin="local.cli")
+        disable_plugin(**lifecycle)
+        stale = load_plugin_runtime_providers(home=self.home, plugin_source_roots=self.roots)
+        enable_plugin(**lifecycle)
+        activate_plugin(**lifecycle, plugin_source_roots=self.roots)
+
+        def http(runtime):
+            commands = self.commands_for(runtime)
+            profiles = AppFunctionToolPresetEndpoint(
+                app_home=self.home, plugin_source_roots=self.roots,
+                mounted_runtime=commands._mounted,
+            )
+            self.addCleanup(profiles.close)
+            return RemoteClientHttpTests.http(self, profiles)
+
+        body = {key: value for key, value in self.body.items() if key != "command_origin"}
+        before = last_event_sequence(self.home)
+        with patch("socket.getaddrinfo", side_effect=AssertionError("local setup did DNS")):
+            refused = http(stale).post("/api/v1/agent-tool-remote-sources", json=body)
+            self.assertEqual(refused.status_code, 409, refused.text)
+            self.assertEqual(refused.json(), {"detail": "remote_source_oauth_runtime_unavailable"})
+            self.assertEqual(refused.headers["cache-control"], "no-store")
+            self.assertEqual(last_event_sequence(self.home), before)
+
+            current = load_plugin_runtime_providers(home=self.home, plugin_source_roots=self.roots)
+            client = http(current)
+            saved = client.post("/api/v1/agent-tool-remote-sources", json=body)
+            self.assertEqual(saved.status_code, 200, saved.text)
+            self.assertEqual(saved.json()["source"]["connection_id"], self.connection.connection_id)
+            self.assertEqual(last_event_sequence(self.home), before + 1)
+            repeated = client.post("/api/v1/agent-tool-remote-sources", json=body)
+            self.assertEqual(repeated.status_code, 200, repeated.text)
+            self.assertTrue(repeated.json()["duplicate"])
+            self.assertEqual(repeated.json()["source"], saved.json()["source"])
             self.assertEqual(last_event_sequence(self.home), before + 1)
 
     def registration_command(self):

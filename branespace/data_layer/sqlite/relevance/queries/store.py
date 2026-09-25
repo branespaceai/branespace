@@ -21,6 +21,10 @@ class RelevanceQueryOperationConflict(RuntimeError):
     """Raised when durable query-operation custody loses an exact CAS fence."""
 
 
+class RelevanceQueryRouteBusy(RelevanceQueryOperationConflict):
+    """Another active operation owns this route; this insert did not occur."""
+
+
 class SQLiteRelevanceQueryOperationStore:
     def __init__(self, connection: sqlite3.Connection) -> None:
         self._connection = connection
@@ -66,6 +70,8 @@ class SQLiteRelevanceQueryOperationStore:
                 f"""
                 INSERT INTO relevance_query_operations ({_COLUMNS})
                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, 'prepared', NULL, ?, ?, NULL, NULL)
+                ON CONFLICT (route_key_digest) WHERE state IN ('prepared', 'in_flight')
+                DO NOTHING
                 RETURNING {_COLUMNS}
                 """,
                 (
@@ -86,8 +92,10 @@ class SQLiteRelevanceQueryOperationStore:
             ).fetchone()
         except sqlite3.IntegrityError as exc:
             raise RelevanceQueryOperationConflict(
-                "relevance query route already has an active operation."
+                "relevance query operation could not be created."
             ) from exc
+        if row is None:
+            raise RelevanceQueryRouteBusy("relevance query route already has an active operation.")
         return _required_record(row)
 
     def get(self, operation_id: str) -> RelevanceQueryOperationRecord | None:
@@ -271,5 +279,6 @@ def _record(row: sqlite3.Row) -> RelevanceQueryOperationRecord:
 
 __all__ = (
     "RelevanceQueryOperationConflict",
+    "RelevanceQueryRouteBusy",
     "SQLiteRelevanceQueryOperationStore",
 )

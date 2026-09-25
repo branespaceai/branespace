@@ -49,6 +49,7 @@ describe("remote tool trusted routes", () => {
     expect(client.post.mock.calls[0]).toEqual(["/api/v1/agent-tool-remote-sources", {
       body: { connection_id: CONNECTION, public_name: "Fixture tools", endpoint_setting_field: "endpoint",
         authentication_class: "none", idempotency_key: KEY }, signal: undefined, maxResponseBytes: 262_144,
+      errorDetails: { 409: ["remote_source_oauth_runtime_unavailable"] },
     }]);
     expect(client.put.mock.calls[0]?.[1].body).toMatchObject({ expected_revision: 1 });
     expect(client.delete.mock.calls[0]).toEqual([ROOT, expect.objectContaining({ body: { expected_revision: 3, idempotency_key: KEY } })]);
@@ -131,6 +132,7 @@ describe("remote tool trusted routes", () => {
     for (const failure of [
       new ApiClientError("sensitive-fixture", "network"), new ApiClientError("sensitive-fixture", "aborted"),
       new ApiClientError("sensitive-fixture", "http", 503), new ApiClientError("sensitive-fixture", "invalid_json"),
+      new ApiClientError("sensitive-fixture", "http", 503, "remote_source_oauth_runtime_unavailable"),
     ]) {
       const { client, operations } = bridge();
       client.post.mockRejectedValueOnce(failure);
@@ -140,6 +142,18 @@ describe("remote tool trusted routes", () => {
       expect(client.post).toHaveBeenCalledTimes(1);
       expect(client.get).not.toHaveBeenCalled();
     }
+  });
+
+  test("explains the exact pre-mutation OAuth runtime refusal without retrying", async () => {
+    const { client, operations } = bridge();
+    client.post.mockRejectedValueOnce(new ApiClientError("sensitive-fixture", "http", 409, "remote_source_oauth_runtime_unavailable"));
+    const error = await operations.createRemoteSource({ connectionId: CONNECTION, publicName: "OAuth server",
+      endpointSettingField: "endpoint", authenticationClass: "oauth_bearer", idempotencyKey: KEY }).catch((error: unknown) => error);
+    expect(error).toMatchObject({ outcome: "refused", reason: "oauth_runtime_unavailable" });
+    expect(String(error)).toContain("OAuth sign-in support is not loaded or current");
+    expect(String(error)).not.toContain("sensitive-fixture");
+    expect(client.post).toHaveBeenCalledTimes(1);
+    expect(client.get).not.toHaveBeenCalled();
   });
 
   test("does not treat foreign or malformed success metadata as proof of completion", async () => {

@@ -241,7 +241,9 @@ describe("MCP Settings interactions", () => {
       operation: catalog({ sourceId: SOURCE, connectionId: CONNECTION }, { catalogAvailable: false }) });
     const host = mountSetup(operations);
     await reviewActive(host);
+    expect(host.textContent).toContain("The previous tool discovery succeeded");
     expect(host.textContent).toContain("live contents are unavailable");
+    expect(host.textContent).toContain("Signing in does not add tools to a profile");
     expect(operations.discoverRemoteCatalog).not.toHaveBeenCalled();
     expect(operations.authorizeRemoteCatalog).not.toHaveBeenCalled();
   });

@@ -25,6 +25,9 @@ from branespace.app.services.agents.tools.authority.consent_management import (
     list_remembered_tool_consents,
     revoke_remembered_tool_consent,
 )
+from branespace.app.services.extensions.management.lifecycle.admission import (
+    PluginLifecycleAdmission,
+)
 from branespace.app.services.governance.local_access.web_shell_presenter import (
     WebShellPresenterProof,
 )
@@ -73,7 +76,9 @@ class AppFunctionToolWebEndpoint:
         shell_origin,
         computer_process_gates,
         activity_hub=None,
+        lifecycle_admission=None,
     ):
+        self._lifecycle_admission = lifecycle_admission or PluginLifecycleAdmission()
         self._home = resolve_home(app_home)
         self._mounted, self._presenters = mounted_runtime, presenter_registry
         self._origin = shell_origin
@@ -136,7 +141,7 @@ class AppFunctionToolWebEndpoint:
         response_construction=None,
         **surface,
     ):
-        with _errors():
+        with self._lifecycle_admission.agent_activity(), _errors():
             surface = self.require_surface(**surface)
             key = validate_idempotency_key(idempotency_key)
             command = dict(

@@ -51,6 +51,10 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 "__init__.py",
                 "service.py",
             },
+            Path("app/services/governance/agent_run_policy"): {
+                "__init__.py",
+                "service.py",
+            },
             Path("app/services/extensions/registry"): {
                 "__init__.py",
                 "client.py",
@@ -67,6 +71,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             },
         }
         allowed_modules_by_package = {
+            Path("app/services/extensions/management/lifecycle"): {"admission.py"},
             Path("app/services/operational_failures"): {
                 "fallback.py",
                 "recovery.py",
@@ -441,6 +446,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 "model_turns.py",
             },
             "relevance/maintenance": {
+                "diagnostics.py",
                 "abandonment.py",
                 "operator.py",
                 "authorization.py",

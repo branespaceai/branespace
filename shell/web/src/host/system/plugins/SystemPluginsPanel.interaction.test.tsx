@@ -387,6 +387,20 @@ describe("SystemPluginsPanel dense inventory projection", () => {
     expect(document.body.textContent).toContain("Second registry");
   });
 
+  test("shows source-owned purpose and setup separately from lifecycle status, as literal text", () => {
+    const host = document.createElement("div");
+    document.body.append(host);
+    const entry = { ...plugin(0), summary: "Connect your tool server.",
+      description: "Install the connection and gateway plugins. <script>no execution</script>" };
+    renderPanel(host, inventory([entry]), vi.fn());
+    expect(host.querySelector(".plugin-card__summary")?.textContent).toBe(entry.summary);
+    buttonByAriaLabel(host, "Open details for Plugin 0").click();
+    const details = document.body.querySelector('[role="dialog"]')!;
+    expect(details.querySelector('[aria-label="About"]')?.textContent).toContain(entry.description);
+    expect(details.querySelector('script')).toBeNull();
+    expect(details.querySelector('[aria-label="Core plugin status"]')?.textContent).toContain("Available from a configured plugin source; not installed.");
+  });
+
   test("opens accessible plugin details from the card and keeps lifecycle actions in the menu", async () => {
     const dialog = document.createElement("div");
     dialog.setAttribute("role", "dialog");

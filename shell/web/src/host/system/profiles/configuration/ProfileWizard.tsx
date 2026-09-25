@@ -136,7 +136,7 @@ export function ProfileWizard(props: {
                 aria-label="Go to profile step" class="profile-wizard__step-menu">
                 Step {index() + 1} of {props.steps.length}<small>{current().title}</small><Icon name="chevron" />
               </DropdownMenu.Trigger>
-              <DropdownMenu.Portal mount={popupOwner()}><DropdownMenu.Content class="br-menu">
+              <DropdownMenu.Portal mount={popupOwner()}><DropdownMenu.Content class="br-popup br-menu">
                 <For each={props.steps}>{(item, position) =>
                   <DropdownMenu.Item as={Button} variant="quiet" type="button" class="br-menu-item"
                     disabled={props.busy} aria-label={item.title} aria-current={item.id === props.step ? "step" : undefined}

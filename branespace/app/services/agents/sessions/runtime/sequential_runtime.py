@@ -82,6 +82,9 @@ from branespace.app.services.extensions.runtime.computer.computer_mount_state im
 from branespace.app.services.extensions.runtime.computer.computer_mounts import (
     MountedComputerResourceCatalog,
 )
+from branespace.app.services.extensions.runtime.mounted.mount import (
+    current_runtime_loading_result,
+)
 from branespace.app.services.governance.local_access.web_shell_presenter import (
     InMemoryWebShellPresenterRegistry,
     WebShellPresenterSessionBinding,
@@ -275,6 +278,14 @@ class ProductionAgentSessionSequentialRunner:
         claimed: AgentSessionTurnRecord,
         grants: ScopedPermissionGrantStore,
     ) -> None:
+        # Onboarding can publish a new mounted generation after this runner was
+        # constructed. Capture it once for this authority check; never mix it
+        # with the empty startup snapshot or refresh it midway through the check.
+        runtime_snapshot = (
+            current_runtime_loading_result(self._mounted_runtime)
+            if self._mounted_runtime is not None
+            else self._runtime_snapshot
+        )
         profile = (
             AGENT_RUN_SINGLE_MOVE_CONVERSATION_HISTORY_CONTEXTUAL_EXECUTION_PROFILE
             if claimed.attachments
@@ -282,7 +293,7 @@ class ProductionAgentSessionSequentialRunner:
         )
         try:
             prepared = prepare_agent_run_surface_binding(
-                runtime_snapshot=self._runtime_snapshot,
+                runtime_snapshot=runtime_snapshot,
                 command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
                 agent_provider_id=claimed.conversation_authority_agent_provider_id,
                 model_provider_id=claimed.selection.model_provider_id,
@@ -297,7 +308,7 @@ class ProductionAgentSessionSequentialRunner:
                 raise RuntimeError("conversation context provider ownership changed")
             require_prepared_agent_run_conversation_history_authority_in_transaction(
                 grants=grants,
-                runtime_snapshot=self._runtime_snapshot,
+                runtime_snapshot=runtime_snapshot,
                 prepared=prepared,
             )
         except (AgentRunBindingError, AgentRunModelAuthorityError, RuntimeError) as exc:
@@ -716,6 +727,11 @@ class ProductionAgentSessionSequentialRunner:
         return preset
 
     def _resolve_computer_resource_reference(self, preset) -> str:
+        computer_resources = (
+            self._mounted_runtime.computer_resources
+            if self._mounted_runtime is not None
+            else self._computer_resources
+        )
         document = preset.document
         quarantine_ids = durable_quarantined_computer_resource_lock_ids(home=self._app_home)
         if type(document) is SequentialAgentRunCompositionPresetDocumentV5:
@@ -723,7 +739,7 @@ class ProductionAgentSessionSequentialRunner:
         elif type(document) is SequentialAgentRunCompositionPresetDocumentV4:
             try:
                 selection_id = (
-                    self._computer_resources.resolve_current_selection_id_for_resource_reference(
+                    computer_resources.resolve_current_selection_id_for_resource_reference(
                         resource_reference=document.computer_resource_reference,
                         durable_quarantined_physical_resource_lock_ids=quarantine_ids,
                     )
@@ -739,7 +755,7 @@ class ProductionAgentSessionSequentialRunner:
             raise AgentRunSequentialContractValidationError(
                 "sequential preset computer selection is unavailable"
             )
-        return self._computer_resources.resolve_current_resource_reference_for_selection(
+        return computer_resources.resolve_current_resource_reference_for_selection(
             selection_id=selection_id,
             durable_quarantined_physical_resource_lock_ids=quarantine_ids,
         )

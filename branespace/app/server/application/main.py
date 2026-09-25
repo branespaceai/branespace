@@ -77,6 +77,9 @@ from branespace.app.services.agents.sessions.runtime.sequential_runtime import (
     ProductionAgentSessionSequentialRunner,
 )
 from branespace.app.services.computer_executions.custody.gates import ComputerExecutionProcessGates
+from branespace.app.services.extensions.management.lifecycle.admission import (
+    PluginLifecycleAdmission,
+)
 from branespace.app.services.extensions.management.skills.catalog import skill_source_roots
 from branespace.app.services.extensions.registry_sources import (
     plugin_registry_source_recommendation_from_environment,
@@ -126,6 +129,9 @@ from branespace.app.services.relevance.runtime.production import (
 )
 from branespace.bootstrap.adapters.secrets.registry import default_secret_vault_registry
 from branespace.data_layer.sqlite.database.manager import database_path, inspect_database
+from branespace.data_layer.sqlite.extensions.plugins.agent_activity import (
+    has_pending_agent_activity,
+)
 from branespace.data_layer.sqlite.governance.local_shell_browser_bindings import (
     SQLiteLocalShellBrowserBindingStore,
 )
@@ -321,6 +327,9 @@ def create_server_app(
     from branespace.surfaces.http.application.asgi import create_asgi_app
     from branespace.surfaces.http.application.services import HttpServices
 
+    lifecycle_admission = PluginLifecycleAdmission(
+        has_pending_activity=lambda: has_pending_agent_activity(database_path(app_home)),
+    )
     runtime_reader = AppRuntimeReader(app_home=app_home)
     authority_token = _generate_http_command_authority_secret()
     authority_scope = f"app_home:{app_home}"
@@ -332,6 +341,7 @@ def create_server_app(
         app_home=app_home,
         plugin_source_roots=source_roots,
         runtime_loading_result=mounted_runtime,
+        lifecycle_admission=lifecycle_admission,
     )
     agent_session_service = agent_sessions.AgentSessionService(
         app_home=app_home,
@@ -526,6 +536,7 @@ def create_server_app(
         presenter_registry=web_shell_presenter_registry,
         shell_origin=trusted_shell_origin,
         activity_hub=agent_session_activity_hub,
+        lifecycle_admission=lifecycle_admission,
     )
     sequential_http_endpoint = AppSequentialAgentRunsHttpEndpoint(
         app_home=app_home,
@@ -538,6 +549,7 @@ def create_server_app(
         execution_lanes=sequential_http_execution_lanes,
         shell_origin=trusted_shell_origin,
         function_tool_control=agent_run_endpoints["function_tool_web_endpoint"],
+        lifecycle_admission=lifecycle_admission,
     )
     agent_session_sequential_runner = (
         ProductionAgentSessionSequentialRunner(
@@ -578,6 +590,7 @@ def create_server_app(
         provider_failure_code_reader=agent_sessions.AgentSessionProviderFailureCodeReader(
             app_home=app_home
         ),
+        lifecycle_admission=lifecycle_admission,
     )
 
     def reconcile_runtime_ready_profiles() -> None:
@@ -737,6 +750,7 @@ def create_server_app(
             app_home=app_home,
             plugin_source_roots=source_roots,
             mounted_runtime=mounted_runtime,
+            lifecycle_admission=lifecycle_admission,
         ),
         memory_manager_endpoint=AppMemoryManagerEndpoint(
             app_home=app_home,
@@ -793,6 +807,7 @@ def create_server_app(
         plugin_lifecycle_command=AppPluginLifecycleCommand(
             app_home=app_home,
             plugin_source_roots=source_roots,
+            lifecycle_admission=lifecycle_admission,
         ),
         plugin_settings_service=AppPluginSettingsService(
             app_home=app_home,

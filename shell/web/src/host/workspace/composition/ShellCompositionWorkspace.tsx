@@ -1,3 +1,4 @@
+import type { IndexingNoticeSource } from "../../../contracts/relevance/recovery";
 import { Button } from "@brane-uikit";
 import type { FeedbackOperations } from "../../../contracts/feedback/feedback";
 import type { OpenFunctionToolProfileDetails } from "../../../contracts/functionTools/profileNavigation";
@@ -104,6 +105,7 @@ interface ShellCompositionWorkspaceProps {
   onArchiveDialogClose?: () => void;
   onOpenOperationalStatus?: () => void;
   onOpenIndexing?: () => void;
+  indexingNotice?: IndexingNoticeSource;
   onOpenRelevancePermissions?: (category: "query" | "maintenance") => void;
   onOpenFunctionToolProfileDetails?: OpenFunctionToolProfileDetails;
   onOpenRunControls?: () => void;
@@ -146,6 +148,7 @@ export function ShellCompositionWorkspace(
         );
         return createAgenticModule({
           runtime: agenticRuntimeOperations,
+          indexingNotice: props.indexingNotice,
           commands: props.agenticHost,
           subscribeAgentSessionSummary: (sessionId, listener) =>
             agentSessionSummaries.subscribe(sessionId, listener),
@@ -614,6 +617,11 @@ export function ShellCompositionWorkspace(
       }
       void installedViews.refreshPresentations();
       void installedViews.refreshCatalog();
+      // A blank node may not expose conversations until onboarding mounts
+      // their source. Re-read the durable catalog before creating any view.
+      if (![...viewSnapshots().values()].some(snapshot => sessionIdForView(snapshot) !== undefined)) {
+        void restoreAgenticViews();
+      }
     }
     previousCoreConfigurationRevision = revision;
   });

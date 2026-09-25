@@ -22,6 +22,11 @@ from branespace.app.services.extensions.management.settings import (
 from branespace.app.services.extensions.management.settings.commands import (
     PluginSettingsContractResolutionError,
 )
+from branespace.app.services.extensions.runtime.mounted.mount import MountedPluginRuntime
+from branespace.app.services.extensions.runtime.mounted.onboarding_expansion import (
+    OnboardingRuntimeExpansionError,
+    current_onboarding_runtime_plugin_ids,
+)
 from branespace.app.services.governance.connections import (
     ConnectionQueryError,
     list_connections,
@@ -68,9 +73,17 @@ def inspect_onboarding(
     home: Path | None,
     plugin_source_roots: Iterable[Path],
     runtime_loaded_plugin_ids: Iterable[str] = (),
+    mounted_runtime: MountedPluginRuntime | None = None,
     executable_lookup: Callable[[str], str | None] = shutil.which,
 ) -> OnboardingResult:
     roots = tuple(Path(root) for root in plugin_source_roots)
+    if mounted_runtime is not None:
+        try:
+            runtime_loaded_plugin_ids = current_onboarding_runtime_plugin_ids(
+                home=home, plugin_source_roots=roots, mounted_runtime=mounted_runtime
+            )
+        except OnboardingRuntimeExpansionError:
+            raise OnboardingQueryError("onboarding runtime currentness is unavailable.") from None
     plugin_result = list_plugins(
         home=home,
         plugin_source_roots=roots,

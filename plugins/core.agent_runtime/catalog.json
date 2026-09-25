@@ -1,0 +1,6 @@
+{
+  "schema_version": 1,
+  "plugin_id": "ai.branespace.core.agent_runtime",
+  "summary": "Defines shared Agent run contracts.",
+  "description": "Core contract library for agent runs and their execution profiles. It supplies the vocabulary used by agent engines; install an engine such as Branespace Agentic Engine to actually organize work. Model, memory and computer providers are separate choices in a run profile."
+}

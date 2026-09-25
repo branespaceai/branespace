@@ -14,6 +14,31 @@ from tests.support.architecture.adr_corpus import (
 
 
 class AcceptedDurableAgentSessionAdrTests(unittest.TestCase):
+    def test_terminal_request_context_amendment_preserves_historical_authority(self):
+        from branespace.kernel.domain.agents.sessions import history_contracts as policy
+
+        adr = (
+            ADR_DIRECTORY / "ADR-138-plugin-owned-durable-session-context-composition-boundary.md"
+        ).read_text()
+        self.assertEqual(adr_status(adr), "Accepted")
+        self.assertIn("2026-09-24", adr)
+        self.assertIn(policy.AGENT_SESSION_CONTEXT_SELECTION_SCHEMA_ID, adr)
+        self.assertIn(policy.CONVERSATION_HISTORY_DISCLOSURE_CLASS, adr)
+        self.assertIn("fresh exact context grant", adr)
+        self.assertEqual(
+            policy.AGENT_SESSION_HISTORY_LIMIT_CONTRACT["submitted_text_states"],
+            ["completed", "failed", "cancelled"],
+        )
+        self.assertEqual(
+            policy.AGENT_SESSION_HISTORY_LIMIT_CONTRACT["generated_text_states"], ["completed"]
+        )
+        self.assertNotEqual(
+            policy.AGENT_SESSION_HISTORY_LIMIT_CONTRACT_DIGEST, policy.LEGACY_SELECTION_DIGEST
+        )
+        self.assertIn(
+            "2026-09-24 text-selection amendment", (ADR_DIRECTORY / "README.md").read_text()
+        )
+
     def test_captured_limits_preserve_legacy_acceptance_and_execution_boundaries(self):
         adr = (
             ADR_DIRECTORY

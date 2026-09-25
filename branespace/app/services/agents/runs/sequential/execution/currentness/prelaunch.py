@@ -9,6 +9,7 @@ from typing import Any, NoReturn
 from branespace.app.runtime.agent_worker.recipe import (
     AgentRunSequentialWorkerLaunchRecipe,
 )
+from branespace.app.runtime.plugins.snapshot_imports import plugin_runtime_callback_gate
 from branespace.app.services.agents.runs.sequential.execution.host.custody import (
     _sequential_exact_host_loading_result,
 )
@@ -158,7 +159,7 @@ class SequentialAgentPrelaunchFailureCurrentnessCustody:
             or reason_code != WORKER_LAUNCH_FAILED_REASON_CODE
         ):
             return SEQUENTIAL_EXECUTION_CURRENTNESS_DENIED
-        with self._lock:
+        with plugin_runtime_callback_gate(), self._lock:
             durable = _inspect_lifecycle_durable_currentness(
                 app_home=self._app_home,
                 captured_job=self._job,

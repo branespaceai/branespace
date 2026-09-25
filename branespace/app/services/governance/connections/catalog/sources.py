@@ -16,6 +16,7 @@ from branespace.app.services.agents.tools.preparation.tools import (
 )
 from branespace.app.services.extensions.runtime import MountedPluginRuntime
 from branespace.app.services.governance.authorizations.registration.sources import (
+    OAuthSourceUnavailable,
     current_oauth_profile,
     validate_oauth_source_connection,
 )
@@ -77,6 +78,10 @@ _POLICY = CommandPolicy(
 
 class CustomRemoteSourceCommandError(RuntimeError):
     """Fixed diagnostic; source content and connection material remain private."""
+
+
+class CustomRemoteSourceOAuthUnavailable(CustomRemoteSourceCommandError):
+    """OAuth prerequisite failed before any source or idempotency mutation."""
 
 
 class CustomRemoteSourceConflict(CustomRemoteSourceCommandError):
@@ -331,7 +336,7 @@ class CustomRemoteSourceCommands:
                 return CustomRemoteSourceMutation(previous, True)
             if payload.get("authentication_class") == "oauth_bearer":
                 if type(self._mounted) is not MountedPluginRuntime:
-                    raise CustomRemoteSourceCommandError("remote_source_authentication_unavailable")
+                    raise CustomRemoteSourceOAuthUnavailable("remote_source_oauth_runtime_unavailable")
                 with self._mounted.open_operation_scope() as runtime_scope:
                     return runtime_scope._run_while_active(
                         lambda: self._mutate(
@@ -368,17 +373,24 @@ class CustomRemoteSourceCommands:
             store = SQLiteRemoteSourceStore(database, transactions=transactions)
             commands = SQLiteCommandIdempotencyRegistry(database)
             with transactions.transaction() as scope:
-                profile = (
-                    current_oauth_profile(
-                        runtime=self._mounted.loading_result_for_host(
-                            app_home=self._home, source_roots=self._roots
-                        ),
-                        home=self._home,
-                        plugin_source_roots=self._roots,
+                # This prerequisite is checked before reserving the command or
+                # writing a source. Its refusal is not an uncertain effect.
+                try:
+                    profile = (
+                        current_oauth_profile(
+                            runtime=self._mounted.loading_result_for_host(
+                                app_home=self._home, source_roots=self._roots
+                            ),
+                            home=self._home,
+                            plugin_source_roots=self._roots,
+                        )
+                        if oauth
+                        else None
                     )
-                    if oauth
-                    else None
-                )
+                except OAuthSourceUnavailable:
+                    raise CustomRemoteSourceOAuthUnavailable(
+                        "remote_source_oauth_runtime_unavailable"
+                    ) from None
                 reservation = commands.reserve(
                     scope=command_scope,
                     idempotency_key=key,

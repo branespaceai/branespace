@@ -39,6 +39,7 @@ interface SystemRelevancePermissionsPanelProps {
   readonly categoryRequest?: { readonly id: number; readonly category: PermissionKind };
   readonly moduleName?: (pluginId: string) => string | undefined;
   readonly onAuthorizationChanged?: () => void;
+  readonly onReadinessChanged?: (state: { ready: boolean; busy: boolean }) => void;
   readonly onOpenDataAuthority?: () => void;
   readonly onOpenPlugins?: () => void;
   readonly onOpenModuleSettings?: (pluginId: string) => void;
@@ -72,6 +73,14 @@ export function SystemRelevancePermissionsPanel(
   const busy = () => busySourcePluginId() !== undefined;
   const locked = (kind: PermissionKind) => !canManage() || busy() || needsRefresh()
     || (kind === "query" ? queryLoading() || !!queryError() || !props.focus : maintenanceLoading() || !!maintenanceError());
+  createEffect(() => props.onReadinessChanged?.({
+    busy: busy() || loading(),
+    ready: canManage() && !!props.focus && !busy() && !loading() && !needsRefresh() &&
+      !queryError() && !maintenanceError() && !error() &&
+      routes().length > 0 && maintenanceRoutes().length > 0 &&
+      routes().every(route => ["authorized", "not_declared", "not_participating"].includes(route.state)) &&
+      maintenanceRoutes().every(route => route.state === "authorized"),
+  }));
   const moduleLabel = (id: string) => props.moduleName?.(id)?.trim() || id;
   const currentRoutes = createMemo<readonly PermissionRoute[]>(() => section() === "query"
     ? routes().map(route => ({ kind: "query", route }))
@@ -396,7 +405,7 @@ export function SystemRelevancePermissionsPanel(
       setPendingAction(undefined);
       setStatus(
         pending.action === "grant"
-          ? "The exact relevance route is authorized for this conversation."
+          ? "The exact relevance route is authorized until revoked or its binding changes."
           : "The exact relevance route authorization was revoked.",
       );
       try {

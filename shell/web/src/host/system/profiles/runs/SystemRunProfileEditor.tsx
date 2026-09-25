@@ -53,6 +53,13 @@ export function SystemRunProfileEditor(props: {
     !!controller.agentProviderId() &&
     !!controller.modelProviderId() &&
     !!controller.modelId().trim();
+  const modelIssue = () => {
+    if (!modelReady()) return "Choose an agent engine and an inference model.";
+    if (props.family === "sequential" && !controller.sequentialOptions()?.modelOptions.some(
+      item => item.modelProviderId === controller.modelProviderId() && item.modelId === controller.modelId(),
+    )) return "The selected inference model is not in the current compatible choices. Fetch models again or explicitly choose another model. Your selection has been kept.";
+    return undefined;
+  };
   const memoryReady = () =>
     controller.memoryMode() === "disabled" ||
     (!!controller.memoryRecallProviderId() &&
@@ -90,9 +97,7 @@ export function SystemRunProfileEditor(props: {
       title: "Agent & model",
       description:
         "The engine organizes the work. The model supplies the intelligence.",
-      issue: !modelReady()
-        ? "Choose an agent engine and an inference model."
-        : undefined,
+      issue: modelIssue(),
     },
     ...(props.family === "sequential"
       ? [

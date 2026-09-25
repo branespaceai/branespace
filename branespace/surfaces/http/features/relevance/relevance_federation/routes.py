@@ -24,8 +24,10 @@ from .contracts import (
     RelevanceAuthorizationEndpointRejected,
     RelevanceAuthorizationEndpointUnavailable,
     RelevanceFederationEndpoint,
+    RelevanceFederationEndpointBusy,
     RelevanceFederationEndpointNeedsAttention,
     RelevanceFederationEndpointNoEnabledRoutes,
+    RelevanceFederationEndpointPending,
     RelevanceFederationEndpointPermissionNeeded,
     RelevanceFederationEndpointUnavailable,
 )
@@ -292,6 +294,18 @@ async def post_relevance_federation_query(
         )
     except RelevanceFederationEndpointNoEnabledRoutes:
         raise_http_error(409, "No relevance-federation routes are enabled.")
+    except RelevanceFederationEndpointPending:
+        raise HTTPException(
+            425,
+            "relevance.indexing_pending",
+            headers={**NO_STORE_HEADERS, "Retry-After": "2"},
+        ) from None
+    except RelevanceFederationEndpointBusy:
+        raise HTTPException(
+            429,
+            "relevance.query_busy",
+            headers={**NO_STORE_HEADERS, "Retry-After": "2"},
+        ) from None
     except RelevanceFederationEndpointPermissionNeeded:
         raise_http_error(403, "Relevance-federation query permission is needed.")
     except RelevanceFederationEndpointNeedsAttention:

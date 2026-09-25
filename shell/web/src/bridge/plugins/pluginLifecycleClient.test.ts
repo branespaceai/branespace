@@ -1,12 +1,42 @@
 import { describe, expect, test, vi } from "vitest";
 
 import type { PluginLifecycleProjection } from "../../contracts/plugins/pluginSystem";
-import { createPluginLifecycleOperations } from "./pluginLifecycleClient";
+import {
+  createPluginLifecycleOperations,
+  PLUGIN_AGENT_ACTIVITY_CODE,
+  PLUGIN_AGENT_ACTIVITY_MESSAGE,
+} from "./pluginLifecycleClient";
+import { postJson } from "../transport/apiClient";
 import type { TrustedRouteClient } from "../transport/trustedRouteClient";
 
 const DIGEST = `sha256:${"a".repeat(64)}`;
 
 describe("plugin lifecycle trusted route client", () => {
+  test("preserves a real HTTP busy refusal as a bounded definite rejection", async () => {
+    const post: TrustedRouteClient["post"] = (path, options) => postJson(path, {
+      ...options,
+      fetchImpl: async () => new Response(
+        JSON.stringify({ detail: PLUGIN_AGENT_ACTIVITY_CODE }),
+        { status: 422, headers: { "Content-Type": "application/json" } },
+      ),
+    });
+    const operations = createPluginLifecycleOperations(routeClient(post));
+    for (const operation of [
+      operations.installPlugin,
+      operations.enablePlugin,
+      operations.disablePlugin,
+      operations.activatePlugin,
+    ]) {
+      await expect(operation({ plugin: projection() })).rejects.toMatchObject({
+        name: "ApiClientError",
+        kind: "http",
+        status: 422,
+        detailCode: PLUGIN_AGENT_ACTIVITY_CODE,
+        message: PLUGIN_AGENT_ACTIVITY_MESSAGE,
+      });
+    }
+  });
+
   test("echoes the exact catalog identity to the dedicated operation route", async () => {
     const post = vi.fn<TrustedRouteClient["post"]>().mockResolvedValue({
       plugin_id: "ai.branespace.example",
@@ -32,6 +62,7 @@ describe("plugin lifecycle trusted route client", () => {
         },
         signal: undefined,
         maxResponseBytes: 16_384,
+        errorDetails: { 422: [PLUGIN_AGENT_ACTIVITY_CODE] },
       },
     );
     expect(result).toMatchObject({

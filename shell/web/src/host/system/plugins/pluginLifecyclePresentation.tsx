@@ -2,9 +2,10 @@ import { Button, DropdownMenu, Icon } from "@brane-uikit";
 import { For, Show, createSignal, createUniqueId, onMount, type JSX } from "solid-js";
 
 import type { PluginLifecycleOperation } from "../../../contracts/plugins/pluginLifecycle";
-import type { PluginLifecycleProjection } from "../../../contracts/plugins/pluginSystem";
+import type { PluginInventory, PluginLifecycleProjection } from "../../../contracts/plugins/pluginSystem";
 import { UiAlert } from "../../ui/UiPrimitives";
 import { hasLocalPluginReleaseDifference } from "./pluginReleasePresentation";
+import { pluginRuntimeReconciliationVerified } from "./pluginRuntimeReconciliation";
 
 export interface PluginCardAction {
   readonly label: string;
@@ -121,17 +122,29 @@ export function PluginIcon(props: { pluginId: string }) {
   );
 }
 
-export function pluginSummary(plugin: PluginLifecycleProjection): string {
+export function pluginSummary(plugin: PluginLifecycleProjection, inventory?: PluginInventory): string {
+  return plugin.summary ?? pluginLifecycleSummary(plugin, inventory);
+}
+
+export function pluginLifecycleSummary(plugin: PluginLifecycleProjection, inventory?: PluginInventory): string {
   if (hasLocalPluginReleaseDifference(plugin)) {
     return `Local source release ${plugin.sourceVersion} differs from installed release ${plugin.lifecycleVersion}. Review the exact replacement before applying it.`;
   }
   if (!plugin.sourceDiscovered && plugin.installed === true) {
     return "Installed release present; its configured source is unavailable.";
   }
-  if (plugin.runtimeLoaded) {
-    return "Installed, activated, and loaded in this Core process.";
-  }
   if (plugin.activated) {
+    if (pluginRuntimeReconciliationVerified(inventory, plugin, "activate", undefined)) {
+      return plugin.runtimeState === "skipped_no_runtime_entrypoint"
+        ? "Activated; this plugin does not require an executable runtime."
+        : "Installed, activated, and loaded in this Core process.";
+    }
+    if (plugin.runtimeLoaded) {
+      const identity = inventory?.activatedRuntimeIdentities.find((item) => item.pluginId === plugin.pluginId);
+      return identity !== undefined && identity.manifestDigest !== plugin.sourceManifestDigest
+        ? "Activated; a different release is still loaded in Core. Reconnect Branespace to use this release."
+        : "Activated; the loaded runtime has not been confirmed for this release.";
+    }
     return "Activated; Branespace must reconnect before the runtime is available.";
   }
   if (plugin.enabled === true) {

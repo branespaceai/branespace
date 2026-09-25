@@ -818,7 +818,7 @@ describe("OnboardingWizard mixed-provider composition", () => {
 
     await waitFor(() => host.textContent?.includes("Embedding provider"));
     setLabeledInput(host, "Embedding model ID", "pplx-embed-context-v1-4B");
-    advanceWizard(host); buttonByLabel(host, "Finish setup").click();
+    advanceWizard(host); buttonByLabel(host, "Save and review permissions").click();
 
     await waitFor(() => inspectOnboarding.mock.calls.length === 2);
     await waitFor(() => host.textContent?.includes("could not safely expand"));
@@ -901,7 +901,7 @@ describe("OnboardingWizard mixed-provider composition", () => {
 
     await waitFor(() => host.textContent?.includes("Embedding provider"));
     setLabeledInput(host, "Embedding model ID", "pplx-embed-context-v1-4B");
-    advanceWizard(host); buttonByLabel(host, "Finish setup").click();
+    advanceWizard(host); buttonByLabel(host, "Save and review permissions").click();
 
     await waitFor(() => inspectOnboarding.mock.calls.length === 2);
     await waitFor(() =>

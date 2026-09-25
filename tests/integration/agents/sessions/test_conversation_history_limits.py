@@ -10,8 +10,11 @@ from unittest.mock import patch
 from branespace.app.services.agents.sessions.context import history
 from branespace.app.services.agents.sessions.contracts.errors import AgentSessionUnavailable
 from branespace.bootstrap.adapters.object_store.local.store import LocalObjectStore
+from branespace.data_layer.sqlite.agents.conversation_turns.history import (
+    ConversationHistoryTurnCandidate,
+    conversation_history_before,
+)
 from branespace.data_layer.sqlite.agents.conversation_turns.store import (
-    CompletedConversationTurnCandidate,
     SQLiteAgentSessionTurnStore,
 )
 from branespace.data_layer.sqlite.substrate.branes.store import SQLiteBraneStore
@@ -101,6 +104,18 @@ class ConversationHistorySelectionLimitTests(unittest.TestCase):
             tuple(candidate.accepted_event_sequence for candidate in candidates),
             tuple(range(25, 4, -1)),
         )
+
+        current = conversation_history_before(
+            connection, conversation_id=conversation_id, accepted_event_sequence=100, limit=21
+        )
+        self.assertEqual(
+            tuple(row.accepted_event_sequence for row in current), (34, 33, *range(25, 6, -1))
+        )
+        self.assertEqual(tuple(row.state.value for row in current[:2]), ("failed", "cancelled"))
+        with self.assertRaises(ValueError):
+            conversation_history_before(
+                connection, conversation_id=conversation_id, accepted_event_sequence=100, limit=22
+            )
 
     def test_materializer_enforces_every_numeric_limit_and_stop_not_skip(self) -> None:
         self.assertEqual(AGENT_SESSION_HISTORY_SELECTED_TURN_LIMIT, 10)
@@ -215,7 +230,7 @@ class ConversationHistorySelectionLimitTests(unittest.TestCase):
             output_text = "newest-assistant"
             newest_submitted = _store_message(root, submitted_text)
             newest_output = _store_message(root, output_text)
-            pair_object_bytes = sum(
+            turn_object_bytes = sum(
                 len(message_content_bytes_from_text(text)) for text in (submitted_text, output_text)
             )
             candidates = (_candidate(1, newest_submitted, newest_output),)
@@ -224,11 +239,11 @@ class ConversationHistorySelectionLimitTests(unittest.TestCase):
                 patch.object(
                     history,
                     "AGENT_SESSION_HISTORY_AGGREGATE_OBJECT_BYTE_LIMIT",
-                    pair_object_bytes - 1,
+                    turn_object_bytes - 1,
                 ),
                 self.assertRaisesRegex(
                     AgentSessionUnavailable,
-                    "newest conversation history pair exceeds the aggregate object-byte",
+                    "newest conversation history turn exceeds the aggregate object-byte",
                 ),
             ):
                 _materialize(root, candidates)
@@ -274,7 +289,7 @@ class ConversationHistorySelectionLimitTests(unittest.TestCase):
 
             with self.assertRaisesRegex(
                 AgentSessionUnavailable,
-                "newest conversation history pair exceeds the decoded-text hard limit",
+                "newest conversation history turn exceeds the decoded-text hard limit",
             ):
                 _materialize(root, candidates)
 
@@ -313,7 +328,7 @@ def _insert_candidate_row(
     )
 
 
-def _stored_candidate(root: Path, sequence: int) -> CompletedConversationTurnCandidate:
+def _stored_candidate(root: Path, sequence: int) -> ConversationHistoryTurnCandidate:
     return _candidate(
         sequence,
         _store_message(root, f"question-{sequence}"),
@@ -325,8 +340,8 @@ def _candidate(
     sequence: int,
     submitted_object_id: str,
     output_object_id: str,
-) -> CompletedConversationTurnCandidate:
-    return CompletedConversationTurnCandidate(
+) -> ConversationHistoryTurnCandidate:
+    return ConversationHistoryTurnCandidate(
         turn_id=f"turn-{sequence}",
         accepted_event_sequence=sequence,
         submitted_message_id=f"submitted-{sequence}",
@@ -358,12 +373,12 @@ def _store_message_with_size(root: Path, text: str, size: int) -> str:
 
 def _materialize(
     root: Path,
-    candidates: tuple[CompletedConversationTurnCandidate, ...],
+    candidates: tuple[ConversationHistoryTurnCandidate, ...],
 ):
     with (
         patch.object(
             history,
-            "_require_completed_history_candidate_graph",
+            "_require_history_candidate_graph",
         ),
         closing(sqlite3.connect(":memory:")) as connection,
     ):

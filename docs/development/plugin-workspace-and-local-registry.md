@@ -61,6 +61,55 @@ The local macOS computer provider has a nested catalog at
 `$BRANESPACE_PLUGINS/agentic_computer_resource_local/plugins`. Supply that root
 explicitly as well: discovery does not recursively scan repository directories.
 
+#### Choosing the MCP plugins
+
+For an MCP server, install, enable and activate **MCP Connections**
+(`ai.branespace.integration.mcp`) and **MCP Gateway**
+(`ai.branespace.provider.mcp`). The first supplies the connection types and setup
+declarations; the second performs the MCP protocol operations. For OAuth
+sign-in, also activate **Core Connection Authorization**
+(`ai.branespace.core.connections`). That plugin handles authorization; it is
+not an MCP client.
+
+In **Settings → Connections**, add the server and open **Sign-in and tools**.
+Complete the offered sign-in, gateway selection and catalog-access review,
+then select the intended tools in the run profile. Installation alone does
+not grant tool access. The current gateway supports its declared public HTTPS
+Streamable HTTP transport; local stdio servers are not supported.
+
+#### Maintaining plugin descriptions
+
+Each plugin repository can place an optional `catalog.json` beside its
+`plugin.json`, or use `registry/catalog.json` in its existing Registry directory.
+The root file takes precedence; even an invalid root file prevents fallback.
+The Shell uses its summary on plugin cards and its description
+in the About section, separately from Core's lifecycle facts. Explain the
+plugin's purpose, required companion plugins, setup path and current limits.
+Explicitly identify contract-only and placeholder plugins.
+
+```json
+{
+  "schema_version": 1,
+  "plugin_id": "example.plugin",
+  "summary": "A short explanation of what this plugin provides.",
+  "description": "Explain when to choose it, how to set it up and what it currently supports."
+}
+```
+
+These are the only accepted keys. The ID must match the manifest. Summary and
+description are nonempty plain text bounded to 512 and 4096 UTF-8 bytes;
+the file is bounded to 8192 bytes. Duplicate keys, control characters other
+than newline/tab, symlinks and nonregular files are rejected. Missing or invalid
+prose leaves lifecycle inspection available with its existing fallback text.
+
+Descriptions are inert publisher information under ADR-007. They do not belong
+in `runtime_artifacts`, change release fingerprints, grant permissions, or
+establish runtime compatibility. Core reads them from explicitly configured
+source catalogs. The Registry development importer carries them into listing
+metadata during an explicit import; editing a sidecar does not update a running
+Registry database by itself. The development package remains byte-identical
+when only this prose changes.
+
 Prepare Core and the Web Shell once:
 
 ```sh

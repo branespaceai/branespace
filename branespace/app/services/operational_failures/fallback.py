@@ -198,12 +198,12 @@ def _capture_invocation(
 
 
 def observe_provider_invocation(invoke: Callable[..., Any]) -> Callable[..., Any]:
-    """Observe normalized generic results; typed model owners observe after validation."""
+    """Observe normalized generic results; typed owners observe after validation and settlement."""
 
     @wraps(invoke)
     def observed(*args: Any, **kwargs: Any) -> Any:
         request = kwargs["request_envelope"]
-        if request.selected_capability_name in ("model.infer", "model.embed"):
+        if request.selected_capability_name in ("model.infer", "model.embed", "relevance.query"):
             return invoke(*args, **kwargs)
         report = _capture_invocation(
             kwargs["preparation"].app_home,

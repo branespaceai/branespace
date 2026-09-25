@@ -262,7 +262,9 @@ export function ConnectionEditor(props: {
           setError(
             uncertain
               ? "The connection is saved, but MCP setup could not be confirmed. Retry checks the same saved request; it does not create another connection."
-              : "The connection is saved, but its MCP setup was not accepted. You can close this dialog and edit the saved connection, or retry this setup.",
+              : caught instanceof RemoteToolMutationError && caught.reason === "oauth_runtime_unavailable"
+                ? caught.message
+                : "The connection is saved, but its MCP setup was not accepted. You can close this dialog and edit the saved connection, or retry this setup.",
           );
         }
       } else if (live) props.onSaved(record);

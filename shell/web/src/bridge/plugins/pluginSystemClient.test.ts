@@ -266,6 +266,20 @@ describe("plugin runtime inventory bridge", () => {
     await expect(operations.inspectPluginInventory()).rejects.toThrow(message);
   });
 
+  test("accepts bounded optional publisher prose independently of lifecycle facts", async () => {
+    const documents = inventoryDocuments();
+    const list = documents["/api/v1/plugins"] as { entries: Record<string, unknown>[] };
+    Object.assign(list.entries[0]!, { summary: "What this plugin does", description: "How to set it up." });
+    const operations = createPluginInventoryOperations(routeClient(async path => documents[path]));
+    await expect(operations.inspectPluginInventory()).resolves.toMatchObject({ entries: [{
+      summary: "What this plugin does", description: "How to set it up.", activated: true, runtimeLoaded: true,
+    }] });
+    list.entries[0]!.description = "x".repeat(4097);
+    await expect(operations.inspectPluginInventory()).rejects.toThrow("Plugin description is invalid.");
+    list.entries[0]!.description = "bad\u0000text";
+    await expect(operations.inspectPluginInventory()).rejects.toThrow("Plugin description is invalid.");
+  });
+
   test("accepts multiple handler registrations for one active provider", () => {
     const runtime = runtimeDocument();
     runtime.provider_handler_count = 4;

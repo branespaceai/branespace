@@ -375,22 +375,17 @@ export function createAgenticHostOperations(
   };
 }
 
-async function getAgentSessionComputerOperationApproval(
+async function readSessionChallenge(
   client: TrustedRouteClient,
-  presenterAuthority: AgenticPresenterAuthority | undefined,
-  retained: Map<string, RetainedComputerOperationApproval>,
-  options: { sessionId: string; turnId: string; signal?: AbortSignal },
-): Promise<AgentSessionComputerOperationApprovalQuery> {
-  if (presenterAuthority === undefined) {
-    throw new TypeError("Computer-operation approval presentation is unavailable.");
-  }
-  const sessionId = requireIdentity(options.sessionId, "Agent session identity");
-  const turnId = requireIdentity(options.turnId, "Agent session turn identity");
+  sessionId: string,
+  turnId: string,
+  signal?: AbortSignal,
+): Promise<string | null> {
   const challengeRecord = requireExactRecord(
     await client.get(
       `/api/v1/agent-sessions/${encodeURIComponent(sessionId)}` +
         `/turns/${encodeURIComponent(turnId)}/sequential-challenge`,
-      { signal: options.signal, maxResponseBytes: 4_096 },
+      { signal, maxResponseBytes: 4_096 },
     ),
     ["schema_id", "schema_version", "state", "challenge_id"],
   );
@@ -410,16 +405,31 @@ async function getAgentSessionComputerOperationApproval(
     if (challengeRecord.challenge_id !== null) {
       throw new TypeError("Agent session sequential challenge is inconsistent.");
     }
-    clearRetainedComputerApprovals(retained, sessionId, turnId);
-    return { state: "none", operation: null };
+    return null;
   }
   if (challengeState !== "active") {
     throw new TypeError("Agent session sequential challenge state is invalid.");
   }
-  const challengeId = requireIdentity(
-    challengeRecord.challenge_id,
-    "Sequential challenge identity",
-  );
+  return requireIdentity(challengeRecord.challenge_id, "Sequential challenge identity");
+}
+
+async function getAgentSessionComputerOperationApproval(
+  client: TrustedRouteClient,
+  presenterAuthority: AgenticPresenterAuthority | undefined,
+  retained: Map<string, RetainedComputerOperationApproval>,
+  options: { sessionId: string; turnId: string; signal?: AbortSignal },
+): Promise<AgentSessionComputerOperationApprovalQuery> {
+  if (presenterAuthority === undefined) {
+    throw new TypeError("Computer-operation approval presentation is unavailable.");
+  }
+  const sessionId = requireIdentity(options.sessionId, "Agent session identity");
+  const turnId = requireIdentity(options.turnId, "Agent session turn identity");
+  const challengeId = await readSessionChallenge(client, sessionId, turnId, options.signal);
+  options.signal?.throwIfAborted();
+  if (challengeId === null) {
+    clearRetainedComputerApprovals(retained, sessionId, turnId);
+    return { state: "none", operation: null };
+  }
   const metadata = presenterAuthority.currentMetadata();
   const projection = parseComputerOperationApprovalQuery(
     await client.get(
@@ -436,6 +446,18 @@ async function getAgentSessionComputerOperationApproval(
     ),
     { sessionId, turnId, challengeId },
   );
+  options.signal?.throwIfAborted();
+  // Run custody can close between the session lookup and the approval lookup.
+  // Only a fresh, authoritative absence resolves that read race. An uncertain
+  // operation outcome remains uncertain, even if the Run subsequently ends.
+  if (projection.state === "unavailable") {
+    const currentChallenge = await readSessionChallenge(client, sessionId, turnId, options.signal);
+    options.signal?.throwIfAborted();
+    if (currentChallenge === null) {
+      clearRetainedComputerApprovals(retained, sessionId, turnId);
+      return { state: "none", operation: null };
+    }
+  }
   clearRetainedComputerApprovals(retained, sessionId, turnId);
   if (projection.state !== "pending") {
     return { state: projection.state, operation: null };

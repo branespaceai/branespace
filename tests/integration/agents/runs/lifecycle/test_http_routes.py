@@ -6,12 +6,16 @@ import threading
 import unittest
 from contextlib import closing, suppress
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from fastapi.testclient import TestClient
 from httpx import ASGITransport, AsyncClient
 
 from branespace.app.server.features.agents.agent_runs.composition import AppAgentRunCommand
+from branespace.app.services.extensions.management.lifecycle.admission import (
+    PluginLifecycleAdmission,
+    PluginLifecycleAgentActivity,
+)
 from branespace.app.services.extensions.runtime import PluginRuntimeLoadingResult
 from branespace.data_layer.sqlite.database.manager import connect_database, database_path
 from branespace.data_layer.sqlite.extensions.runtime.store import read_jobs
@@ -310,11 +314,19 @@ class HttpAgentRunTests(unittest.TestCase):
             checks=(StatusCheck(name="database", state=StatusState.PASS, detail="ok"),)
         )
         command = _BlockingAgentRunCommand()
+        gate = PluginLifecycleAdmission()
+        mutation = Mock()
+        host_command = AppAgentRunCommand(
+            app_home=Path("/tmp/agent-run-home"),
+            plugin_source_roots=(),
+            runtime_loading_result=PluginRuntimeLoadingResult.empty(),
+            lifecycle_admission=gate,
+        )
         app = create_asgi_app(
             services=HttpServices(
                 status_service=StaticStatusService(status),
                 local_http_command_authority_verifier=_AllowingVerifier(),
-                agent_run_command=command,
+                agent_run_command=host_command,
             )
         )
 
@@ -339,6 +351,9 @@ class HttpAgentRunTests(unittest.TestCase):
                     request.cancel()
                     await asyncio.sleep(0)
                     self.assertFalse(command.completed.is_set())
+                    with self.assertRaises(PluginLifecycleAgentActivity):
+                        gate.change_plugin(mutation)
+                    mutation.assert_not_called()
                 finally:
                     command.release.set()
 
@@ -348,7 +363,19 @@ class HttpAgentRunTests(unittest.TestCase):
                 completed = await asyncio.to_thread(command.completed.wait, 1.0)
                 self.assertTrue(completed)
 
-        asyncio.run(exercise())
+        with (
+            patch(
+                "branespace.app.server.features.agents.agent_runs.composition.invoke_agent_run_from_local_http",
+                side_effect=command.invoke,
+            ),
+            patch(
+                "branespace.app.server.features.agents.agent_runs.composition.agent_run_command_projection_from_result",
+                side_effect=lambda result: result,
+            ),
+        ):
+            asyncio.run(exercise())
+        gate.change_plugin(mutation)
+        mutation.assert_called_once_with()
 
         self.assertEqual(command.invocation_count, 1)
 

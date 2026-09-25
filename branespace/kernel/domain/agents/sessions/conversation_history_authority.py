@@ -11,11 +11,17 @@ from branespace.kernel.domain.agents.runs.agent_run_primitives import (
     AGENT_RUN_SINGLE_MOVE_CONVERSATION_HISTORY_CONTEXTUAL_EXECUTION_PROFILE,
     AGENT_RUN_SINGLE_MOVE_CONVERSATION_HISTORY_MODEL_ONLY_EXECUTION_PROFILE,
 )
+from branespace.kernel.domain.agents.sessions.history_contracts import (
+    AGENT_SESSION_CONTEXT_SELECTION_SCHEMA_ID,
+    AGENT_SESSION_HISTORY_LIMIT_CONTRACT_DIGEST,
+    valid_history_disclosure,
+)
+from branespace.kernel.domain.agents.sessions.history_contracts import (
+    CONVERSATION_HISTORY_DISCLOSURE_CLASS as CONVERSATION_HISTORY_DISCLOSURE_CLASS,
+)
 from branespace.kernel.domain.agents.sessions.session_turns import (
     AGENT_SESSION_ARTIFACT_CONTEXT_SELECTION_CONTRACT_DIGEST,
     AGENT_SESSION_ARTIFACT_CONTEXT_SELECTION_SCHEMA_ID,
-    AGENT_SESSION_CONTEXT_SELECTION_SCHEMA_ID,
-    AGENT_SESSION_HISTORY_LIMIT_CONTRACT_DIGEST,
 )
 from branespace.kernel.domain.governance.scoped_permissions import (
     scoped_authority_scope_digest,
@@ -36,7 +42,6 @@ CONVERSATION_HISTORY_EGRESS_AUTHORITY_SCOPE_SCHEMA_ID = (
     "agent.run.conversation_context_egress_authority_scope.v2"
 )
 CONVERSATION_HISTORY_EGRESS_AUTHORITY_SCOPE_SCHEMA_VERSION = 2
-CONVERSATION_HISTORY_DISCLOSURE_CLASS = "completed_conversation_text_and_selected_artifacts"
 
 _SCOPE_FIELDS = frozenset(
     (
@@ -199,10 +204,6 @@ def validate_conversation_history_egress_authority_scope(
         _HISTORY_DISCLOSURE_FIELDS,
         "history_disclosure",
     )
-    if disclosure["class"] != CONVERSATION_HISTORY_DISCLOSURE_CLASS:
-        raise ConversationHistoryEgressAuthorityValidationError(
-            "history disclosure class is unsupported."
-        )
     selection_contract = _json_object(
         scope["selection_contract"],
         "selection_contract",
@@ -212,13 +213,9 @@ def validate_conversation_history_egress_authority_scope(
         _SELECTION_CONTRACT_FIELDS,
         "selection_contract",
     )
-    if selection_contract["schema_id"] != AGENT_SESSION_CONTEXT_SELECTION_SCHEMA_ID:
+    if not valid_history_disclosure(disclosure["class"], selection_contract):
         raise ConversationHistoryEgressAuthorityValidationError(
-            "history selection schema is unsupported."
-        )
-    if selection_contract["digest"] != AGENT_SESSION_HISTORY_LIMIT_CONTRACT_DIGEST:
-        raise ConversationHistoryEgressAuthorityValidationError(
-            "history hard-limit contract digest is unsupported."
+            "history disclosure and selection contract are unsupported."
         )
     artifact_selection_contract = _json_object(
         scope["artifact_selection_contract"],

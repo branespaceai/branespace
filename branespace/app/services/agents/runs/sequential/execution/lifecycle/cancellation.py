@@ -11,6 +11,10 @@ from branespace.app.runtime.agent_worker.session import (
     AgentRunSequentialWorkerBootstrapSession,
     _require_agent_run_sequential_worker_termination_evidence,
 )
+from branespace.app.runtime.plugins.snapshot_imports import plugin_runtime_callback_gate
+from branespace.app.services.agents.runs.sequential.execution.currentness.transactions import (
+    runtime_currentness_transaction,
+)
 from branespace.app.services.agents.runs.sequential.execution.host.session_contracts import (
     SequentialAgentHostCallbacksFreezeProof,
 )
@@ -305,8 +309,8 @@ class SequentialAgentRunCancellationCoordinator:
                 raise _CancellationStructuralInvalid
             # This is the same short linearizer used by the pump's final
             # callback-delivery window.  No provider effect runs under it.
-            with window:
-                with self._transactions.transaction() as active_scope:
+            with plugin_runtime_callback_gate(), window:
+                with runtime_currentness_transaction(self._transactions) as active_scope:
                     scope = active_scope
                     job, run, delegation, next_callback_ordinal = self._require_cancellable_root(
                         job_id=job_id,

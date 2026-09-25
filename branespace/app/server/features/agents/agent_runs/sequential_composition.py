@@ -74,6 +74,9 @@ from branespace.app.services.agents.runs.sequential.inspection.options import (
 from branespace.app.services.agents.runs.sequential.preparation.initial.challenge import (
     SequentialRunInitialChallengePreparationState,
 )
+from branespace.app.services.extensions.management.lifecycle.admission import (
+    PluginLifecycleAdmission,
+)
 from branespace.app.services.extensions.runtime import MountedPluginRuntime
 from branespace.app.services.governance.local_access.web_shell_presenter import (
     WebShellPresenterProof,
@@ -128,9 +131,11 @@ class AppSequentialAgentRunsHttpEndpoint:
         execution_lanes: SequentialHttpServerExecutionLanes,
         shell_origin: str | None,
         function_tool_control=None,
+        lifecycle_admission: PluginLifecycleAdmission | None = None,
     ) -> None:
         if type(execution_lanes) is not SequentialHttpServerExecutionLanes:
             raise TypeError("sequential HTTP execution lanes are unavailable.")
+        self._lifecycle_admission = lifecycle_admission or PluginLifecycleAdmission()
         self._app_home = app_home
         self._plugin_source_roots = tuple(Path(root) for root in plugin_source_roots)
         self._mounted_runtime = mounted_runtime
@@ -578,7 +583,8 @@ class AppSequentialAgentRunsHttpEndpoint:
         idempotency_key: str,
         challenge_packet_payload: Mapping[str, Any],
     ) -> AgentRunSequentialCommandResult:
-        return self._command_coordinator.start(
+        return self._lifecycle_admission.run_agent(
+            self._command_coordinator.start,
             command=SequentialHttpStartCommand(
                 challenge_packet=parse_sequential_run_challenge_packet(challenge_packet_payload)
             ),
@@ -595,7 +601,8 @@ class AppSequentialAgentRunsHttpEndpoint:
         coordinator = self._response_construction_command_coordinator
         if type(coordinator) is not SequentialHttpResponseConstructionCommandCoordinator:
             raise RuntimeError("response-construction start is unavailable.")
-        result = coordinator.start(
+        result = self._lifecycle_admission.run_agent(
+            coordinator.start,
             prepared=prepared,
             response_producer=response_producer,
         )

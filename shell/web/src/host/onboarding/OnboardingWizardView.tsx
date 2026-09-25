@@ -6,6 +6,11 @@ import type {
   OnboardingSnapshot,
 } from "../../contracts/onboarding/onboarding";
 import type { PluginRegistryOperations } from "../../contracts/plugins/pluginRegistry";
+import type { RelevanceAuthorizationFocus, RelevanceAuthorizationOperations } from "../../contracts/relevance/relevanceAuthorizations";
+import { authorityGrantLabel } from "../../modules/agentic/profiles/presentation";
+import { SystemRelevancePermissionsPanel } from "../permissions/SystemRelevancePermissionsPanel";
+import { egressLabel } from "../permissions/RelevancePermissionPresentation";
+import type { OnboardingProfileAuthorization } from "./onboardingHelpers";
 import { SetupStatus } from "./OnboardingStatus";
 import { RegistryManager } from "../system/plugins/RegistryManager";
 import type { RegistryContinueAction } from "../system/plugins/registryManagerController";
@@ -16,7 +21,7 @@ import type { ProviderRole, ProviderSelection } from "./providerSelection";
 import { MissingPluginSources } from "./OnboardingNotices";
 
 export type DiscoveryRole = ProviderRole;
-export type OnboardingStepIndex = 0 | 1 | 2 | 3;
+export type OnboardingStepIndex = 0 | 1 | 2 | 3 | 4;
 
 export interface OnboardingActivity {
   readonly kind:
@@ -61,13 +66,22 @@ export interface OnboardingWizardViewModel {
   ) => boolean;
   readonly configureAndDiscover: (role: DiscoveryRole, providerKey: string) => Promise<void>;
   readonly finish: () => Promise<void>;
+  readonly complete: () => Promise<void>;
+  readonly reviewPermissions: () => void;
+  readonly profileAuthorization: OnboardingProfileAuthorization;
+  readonly permissionsReady: Accessor<boolean>;
+  readonly relevanceAuthorizations: Accessor<RelevanceAuthorizationOperations | undefined>;
+  readonly relevanceFocus: Accessor<RelevanceAuthorizationFocus | undefined>;
+  readonly moduleName?: (pluginId: string) => string | undefined;
+  readonly onRelevanceReadinessChanged: (state: { ready: boolean; busy: boolean }) => void;
+  readonly onAuthorizationChanged: () => void;
 }
 
 interface OnboardingWizardViewProps {
   readonly model: OnboardingWizardViewModel;
 }
 
-const ONBOARDING_STEPS = ["Registry", "Inference", "Embeddings", "Review"] as const;
+const ONBOARDING_STEPS = ["Registry", "Inference", "Embeddings", "Review", "Permissions"] as const;
 
 export function OnboardingWizardView(props: OnboardingWizardViewProps) {
   const model = props.model;
@@ -76,7 +90,7 @@ export function OnboardingWizardView(props: OnboardingWizardViewProps) {
       title="branespace.ai setup - onboarding Wizard" titleId="onboarding-title"
       closeLabel="Close" closeDisabled={model.busy()} dismissOnOutside={false} onClose={model.close}
       initialFocus={() => document.getElementById("onboarding-title") ?? undefined}
-      titleAccessory={<UiTooltip material="glass" label="Set up Branespace in four steps: choose where to discover plugins, connect a provider and model for Agent responses, choose a separate provider and model for semantic search, then review and save your defaults. Next checks your chosen registry and lets you confirm its identity before it is saved. Registry catalogs currently provide metadata; required plugins must be available locally. You can change model defaults later in Settings.">
+      titleAccessory={<UiTooltip material="glass" label="Set up Branespace in five steps: choose where to discover plugins, connect a provider and model for Agent responses, choose a separate provider and model for semantic search, review and save your defaults, then explicitly authorize their permissions. Next checks your chosen registry and lets you confirm its identity before it is saved. Registry catalogs currently provide metadata; required plugins must be available locally. You can change model defaults later in Settings.">
         {id => <Button variant="quiet" class="br-icon-button" aria-label="About onboarding" aria-describedby={id}><InfoIcon /></Button>}
       </UiTooltip>}
       footer={
@@ -139,6 +153,7 @@ export function OnboardingWizardView(props: OnboardingWizardViewProps) {
                 </>
               )}
             </Show>
+            <Show when={model.activeStep() === 4}><PermissionsStep model={model} /></Show>
             <MissingPluginSources model={model} />
           </div>
         </div>
@@ -188,7 +203,7 @@ function RegistryStep(props: { model: OnboardingWizardViewModel }) {
     >
       <StepHeading
         id="onboarding-step-registry"
-        step="Step 1 of 4"
+        step="Step 1 of 5"
         title="Choose a plugin source"
         description="Use the official registry, connect a private registry, or explicitly continue with local source roots only."
       />
@@ -220,7 +235,7 @@ function InferenceStep(props: {
     >
       <StepHeading
         id="onboarding-step-inference"
-        step="Step 2 of 4"
+        step="Step 2 of 5"
         title="Choose inference"
         description="Select the providers and exact models Branespace should use for Agent responses, and choose an initial default. You can add or switch providers later in Branespace Settings, and choose a different profile or model for any run."
       />
@@ -247,7 +262,7 @@ function EmbeddingStep(props: {
     >
       <StepHeading
         id="onboarding-step-embedding"
-        step="Step 3 of 4"
+        step="Step 3 of 5"
         title="Choose embeddings"
         description="Select the providers and exact models for semantic search, and choose an initial default. Reuse your inference connections or keep embeddings local. You can add or switch embedding profiles later in Branespace Settings."
       />
@@ -273,7 +288,7 @@ function ReviewStep(props: {
     >
       <StepHeading
         id="onboarding-step-review"
-        step="Step 4 of 4"
+        step="Step 4 of 5"
         title="Review your setup"
         description="Core will validate, install, configure, and compile these exact defaults."
       />
@@ -337,12 +352,61 @@ function ReviewStep(props: {
         <span aria-hidden="true">i</span>
         <p>
           Cloud providers receive the request data sent to them. Local providers
-          keep that model path on this host. Setup creates defaults; it does not
-          silently grant model-run authorization.
+          keep that model path on this host. Saving creates defaults. The next
+          step lets you review and explicitly authorize the profile and semantic permissions.
         </p>
       </div>
     </section>
   );
+}
+
+function PermissionsStep(props: { model: OnboardingWizardViewModel }) {
+  const model = props.model;
+  const profile = model.profileAuthorization;
+  return <section class="onboarding__panel" aria-labelledby="onboarding-step-permissions">
+    <StepHeading id="onboarding-step-permissions" step="Step 5 of 5" title="Authorize your setup"
+      description="Your defaults are saved. Review the conversation profile, then the conversation relevance and semantic indexing permissions below. Each permission remains separately revocable." />
+    <section aria-label="Default conversation profile permissions">
+      <h4>Conversation profile</h4>
+      <p>Allows the selected model to use bounded prior requests (including failed and cancelled turns), completed replies, and the memory and optional tools listed below. Authorizing does not send a prompt. Selected files may need additional authorization when attached.</p>
+      <Show when={profile.error()}>{text => <UiAlert severity="error">{text()}</UiAlert>}</Show>
+      <Show when={profile.busy()}><UiLoadingIndicator label="Checking current profile permissions…" variant="linear" /></Show>
+      <Show when={profile.authority()}>{authority => <>
+        <UiKeyValueTable label="Conversation profile permissions" compact>
+          <tr><th scope="row">Profile</th><td>{profile.name()}</td></tr>
+          <tr><th scope="row">Model</th><td>{authority().modelId}</td></tr>
+          <tr><th scope="row">Provider</th><td>{authority().modelProviderId}</td></tr>
+          <tr><th scope="row">Data sharing</th><td>{egressLabel(authority().dataEgressClass)}</td></tr>
+          <For each={authority().requiredGrants}>{grant => <tr>
+            <th scope="row">{authorityGrantLabel(grant.kind)}</th>
+            <td>{grant.state}<Show when={"providerId" in grant}>{"providerId" in grant ? ` · ${grant.providerId} · ${grant.modelId} · ${egressLabel(grant.dataEgressClass)}` : ""}</Show></td>
+          </tr>}</For>
+        </UiKeyValueTable>
+        <p>These grants permit the exact recipients above to process the corresponding conversation or memory material. They persist until revoked or their bindings change.</p>
+        <Collapsible>
+          <Collapsible.Trigger class="br-button br-collapsible__trigger" data-variant="quiet" data-size="small"><Icon name="chevron" />Exact profile scope</Collapsible.Trigger>
+          <Collapsible.Content class="br-collapsible__content"><UiKeyValueTable label="Exact profile grants" compact>
+            <tr><th scope="row">Binding</th><td><code>{authority().bindingDigest}</code></td></tr>
+            <For each={authority().requiredGrants}>{grant => <tr><th scope="row">{authorityGrantLabel(grant.kind)}</th><td><code>{grant.authorityScopeDigest}</code></td></tr>}</For>
+          </UiKeyValueTable></Collapsible.Content>
+        </Collapsible>
+      </>}</Show>
+      <div class="br-dialog__actions">
+        <UiAsyncButton variant="secondary" disabled={model.busy()} onClick={() => profile.refresh()}>Refresh profile permissions</UiAsyncButton>
+        <Show when={profile.authority() && !profile.ready()}><UiAsyncButton variant="primary" disabled={model.busy()} onClick={profile.authorize}>Authorize conversation profile</UiAsyncButton></Show>
+        <Show when={profile.ready()}><span role="status">Conversation profile authorized</span></Show>
+      </div>
+    </section>
+    <h4>Related items and semantic indexing</h4>
+    <p>Review both categories. Embedding model access and permission to index each source are separate decisions. Indexing can begin in the background once authorized.</p>
+    <SystemRelevancePermissionsPanel active={model.expanded()} authorityAvailable={model.relevanceAuthorizations() !== undefined}
+      operations={model.relevanceAuthorizations()} focus={model.relevanceFocus()} moduleName={model.moduleName}
+      onReadinessChanged={model.onRelevanceReadinessChanged} onAuthorizationChanged={model.onAuthorizationChanged} />
+    <UiAlert severity={model.permissionsReady() ? "success" : "info"} role="status">
+      {model.permissionsReady() ? "The profile and semantic permissions are authorized. Finish setup to start chatting. Related items become available as indexing completes."
+        : "Finish setup becomes available after the permissions above are authorized. You can also close setup and finish these decisions later; the affected features will remain unavailable."}
+    </UiAlert>
+  </section>;
 }
 
 function WizardFooter(props: { model: OnboardingWizardViewModel }) {
@@ -354,6 +418,9 @@ function WizardFooter(props: { model: OnboardingWizardViewModel }) {
         <small>{ONBOARDING_STEPS[model.activeStep()]}</small>
       </span>
       <div>
+        <Show when={model.activeStep() === 0 && model.snapshot()?.state === "configured" && model.snapshot()?.readinessState === "ready" && !model.snapshot()?.restartRequired}>
+          <Button variant="secondary" disabled={model.busy()} onClick={model.reviewPermissions}>Review setup permissions</Button>
+        </Show>
         <Button variant="secondary"
           class="shell-button"
           type="button"
@@ -362,7 +429,7 @@ function WizardFooter(props: { model: OnboardingWizardViewModel }) {
         >
           Back
         </Button>
-        <Show
+        <Show when={model.activeStep() === 4} fallback={<Show
           when={model.activeStep() === 3}
           fallback={
             <Button variant="primary"
@@ -383,8 +450,10 @@ function WizardFooter(props: { model: OnboardingWizardViewModel }) {
             disabled={model.busy() || model.stepIssue(3) !== undefined}
             onClick={model.finish}
           >
-            Finish setup
+            Save and review permissions
           </UiAsyncButton>
+        </Show>}>
+          <UiAsyncButton variant="primary" disabled={model.busy() || !model.permissionsReady()} onClick={model.complete}>Finish setup</UiAsyncButton>
         </Show>
       </div>
     </div>

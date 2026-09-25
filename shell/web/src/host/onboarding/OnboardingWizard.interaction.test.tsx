@@ -11,6 +11,7 @@ import {
 
 import {
   activeDisposers,
+  agenticHost,
   advanceWizard,
   buttonByLabel,
   deferred,
@@ -35,9 +36,13 @@ import type {
   PluginRegistryOperations,
 } from "../../contracts/plugins/pluginRegistry";
 import { OnboardingWizard } from "./OnboardingWizard";
+import { authority, defaultCatalog, defaultSequentialCatalog } from "../../modules/agentic/interactionFixtures/profiles.test.fixture";
+import type { RelevanceAuthorizationOperations } from "../../contracts/relevance/relevanceAuthorizations";
+import type { AgenticViewOperations } from "../../contracts/agents/agentic";
 
 describe("OnboardingWizard mixed-provider composition", () => {
   beforeEach(() => {
+    vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
     document.body.replaceChildren();
     vi.stubGlobal(
       "fetch",
@@ -53,7 +58,183 @@ describe("OnboardingWizard mixed-provider composition", () => {
     document.body.replaceChildren();
   });
 
-  test.each(["configured", "needs_setup", "unavailable"] as const)(
+  async function permissionsWizard(options: {
+    grantFails?: boolean;
+    inspected?: AgenticViewOperations["inspectModelOnlyRunAuthority"];
+    profileUnavailable?: boolean;
+    savedSetup?: boolean;
+  } = {}) {
+    let profileActive = false;
+    let queryActive = false;
+    let modelActive = false;
+    let indexingActive = false;
+    const scope = `sha256:${"a".repeat(64)}`;
+    const query = () => ({ routes: [{ sourcePluginId: "ai.example.records", state: queryActive ? "authorized" as const : "permission_needed" as const,
+      authorityScopeDigest: scope, disclosureClass: "query_content" as const, destinationId: "example.local", dataEgressClass: "local_process" }] });
+    const maintenance = () => ({ routes: [{ sourcePluginId: "ai.example.records", state: indexingActive ? "authorized" as const : modelActive ? "permission_needed" as const : "unavailable" as const,
+      authorityScopeDigest: scope, destinationId: "example.local", dataEgressClass: "local_process",
+      ...(!modelActive ? { embeddingPermission: { callerPluginId: "example.vector", providerId: "example.embed", modelId: "embed-model", dataEgressClass: "local_process", authorityScopeDigest: scope, bindingDigest: scope } } : {}),
+    }] });
+    const relevance: RelevanceAuthorizationOperations = {
+      inspectRelevanceAuthorizations: vi.fn(async () => query()),
+      inspectRelevanceMaintenanceAuthorizations: vi.fn(async () => maintenance()),
+      grantRelevanceAuthorization: vi.fn(async () => { queryActive = true; return query(); }),
+      grantRelevanceEmbeddingAuthorization: vi.fn(async () => { modelActive = true; return maintenance(); }),
+      grantRelevanceMaintenanceAuthorization: vi.fn(async () => { indexingActive = true; return maintenance(); }),
+      revokeRelevanceAuthorization: vi.fn(), revokeRelevanceMaintenanceAuthorization: vi.fn(),
+    };
+    const inspect = vi.fn<AgenticViewOperations["inspectModelOnlyRunAuthority"]>(options.inspected ?? (async ({ selection }) => authority("inspect", profileActive ? "active" : "missing", selection.modelId, selection.executionProfile)));
+    const grant = vi.fn<AgenticViewOperations["grantModelOnlyRunAuthority"]>(async ({ selection }) => {
+      profileActive = true;
+      if (options.grantFails) throw new Error("response lost");
+      return authority("grant", "active", selection.modelId, selection.executionProfile);
+    });
+    const operations = onboardingOperations({
+      inspectOnboarding: vi.fn().mockResolvedValue(options.savedSetup ? {
+        ...onboardingSnapshot(), state: "configured", readinessState: "ready",
+        hasDefaultPreset: true, hasDefaultEmbeddingPreset: true,
+      } : onboardingSnapshot()),
+      applyOnboarding: vi.fn().mockResolvedValue({ state: "configured", completedSteps: [], inferencePresetId: "preset", embeddingPresetId: "embedding", restartRequired: false }),
+    });
+    const changed = vi.fn();
+    const host = document.createElement("div"); document.body.append(host);
+    const dispose = render(() => <OnboardingWizard operations={operations} registryOperations={registryOperations()}
+      relevanceAuthorizations={relevance} relevanceFocus={{ sessionId: "11111111-1111-4111-8111-111111111111" }}
+      onAuthorizationChanged={changed}
+      openRequest={options.savedSetup ? 1 : undefined}
+      agenticHost={agenticHost({ listModelOnlyCompositionPresets: async () => defaultCatalog(),
+        listSequentialCompositionPresets: async () => options.profileUnavailable ? {
+          ...defaultSequentialCatalog(), presets: defaultSequentialCatalog().presets.map(preset => ({
+            ...preset, availability: "unavailable", availabilityReason: "The selected Memory binding is unavailable.",
+          })),
+        } : defaultSequentialCatalog(),
+        inspectModelOnlyRunAuthority: inspect, grantModelOnlyRunAuthority: grant })} />, host);
+    activeDisposers.push(dispose);
+    if (options.savedSetup) {
+      await waitFor(() => document.body.textContent?.includes("Review setup permissions"));
+      buttonByLabel(document.body, "Review setup permissions").click();
+    } else {
+      await waitFor(() => document.body.textContent?.includes("Embedding provider"));
+      for (const label of ["Next: Inference", "Next: Embeddings", "Next: Review"]) {
+        await waitFor(() => !buttonByLabel(document.body, label).disabled);
+        buttonByLabel(document.body, label).click();
+      }
+      buttonByLabel(document.body, "Save and review permissions").click();
+    }
+    await waitFor(() => document.body.textContent?.includes("Authorize your setup"));
+    return { grant, inspect, relevance, changed, dispose, scope, operations, revokeQuery: () => { queryActive = false; } };
+  }
+
+  test("finishes only after explicit profile, query, model and indexing consent, then verifies again", async () => {
+    const fixture = await permissionsWizard();
+    await waitFor(() => !buttonByLabel(document.body, "Authorize conversation profile").disabled);
+    expect(document.querySelector(".onboarding")).not.toBeNull();
+    expect(fixture.grant).not.toHaveBeenCalled();
+    expect(fixture.relevance.grantRelevanceAuthorization).not.toHaveBeenCalled();
+    expect(buttonByLabel(document.body, "Finish setup").disabled).toBe(true);
+    buttonByLabel(document.body, "Authorize conversation profile").click();
+    await waitFor(() => document.body.textContent?.includes("Conversation profile authorized"));
+    expect(fixture.grant).toHaveBeenCalledWith(expect.objectContaining({ selection: expect.objectContaining({
+      modelId: "gpt-5.6", executionProfile: "agent.run.sequential.conversation_tools_trusted_host.v4",
+    }) }));
+    buttonByLabel(document.body, "Review permission").click();
+    buttonByLabel(document.body, "Authorize exact route").click();
+    buttonByLabel(document.body, "Confirm authorization").click();
+    await waitFor(() => !buttonByLabel(document.body, "Close permission details").disabled);
+    buttonByLabel(document.body, "Close permission details").click();
+    buttonByLabel(document.body, "Semantic indexing").click();
+    buttonByLabel(document.body, "Review permission").click();
+    buttonByLabel(document.body, "Authorize embedding model").click();
+    buttonByLabel(document.body, "Confirm model access").click();
+    await waitFor(() => document.body.textContent?.includes("Authorize host-managed indexing"));
+    expect(fixture.relevance.grantRelevanceMaintenanceAuthorization).not.toHaveBeenCalled();
+    buttonByLabel(document.body, "Authorize host-managed indexing").click();
+    buttonByLabel(document.body, "Confirm indexing authority").click();
+    await waitFor(() => !buttonByLabel(document.body, "Close permission details").disabled);
+    buttonByLabel(document.body, "Close permission details").click();
+    await waitFor(() => !buttonByLabel(document.body, "Finish setup").disabled);
+    fixture.revokeQuery();
+    buttonByLabel(document.body, "Finish setup").click();
+    await waitFor(() => document.body.textContent?.includes("Permissions changed while setup was open"));
+    expect(document.querySelector(".onboarding")).not.toBeNull();
+    expect(fixture.relevance.grantRelevanceAuthorization).toHaveBeenCalledTimes(1);
+    expect(fixture.relevance.grantRelevanceEmbeddingAuthorization).toHaveBeenCalledTimes(1);
+    expect(fixture.relevance.grantRelevanceMaintenanceAuthorization).toHaveBeenCalledTimes(1);
+    expect(fixture.grant).toHaveBeenCalledTimes(1);
+    expect(fixture.operations.applyOnboarding).toHaveBeenCalledTimes(1);
+    buttonByLabel(document.body, "Refresh relevance permissions").click();
+    await waitFor(() => !buttonByLabel(document.body, "Refresh relevance permissions").disabled);
+    buttonByLabel(document.body, "Conversation relevance").click();
+    buttonByLabel(document.body, "Review permission").click();
+    buttonByLabel(document.body, "Authorize exact route").click();
+    buttonByLabel(document.body, "Confirm authorization").click();
+    await waitFor(() => !buttonByLabel(document.body, "Close permission details").disabled);
+    buttonByLabel(document.body, "Close permission details").click();
+    await waitFor(() => !buttonByLabel(document.body, "Finish setup").disabled);
+    buttonByLabel(document.body, "Finish setup").click();
+    await waitFor(() => document.querySelector(".onboarding") === null);
+    expect(fixture.grant).toHaveBeenCalledTimes(1);
+    expect(fixture.relevance.grantRelevanceAuthorization).toHaveBeenCalledTimes(2);
+  });
+
+  test("an uncertain profile grant requires read-only reconciliation and is never repeated", async () => {
+    const fixture = await permissionsWizard({ grantFails: true });
+    await waitFor(() => !buttonByLabel(document.body, "Authorize conversation profile").disabled);
+    buttonByLabel(document.body, "Authorize conversation profile").click();
+    await waitFor(() => document.body.textContent?.includes("command was not repeated"));
+    expect(buttonByLabel(document.body, "Finish setup").disabled).toBe(true);
+    buttonByLabel(document.body, "Refresh profile permissions").click();
+    await waitFor(() => document.body.textContent?.includes("Conversation profile authorized"));
+    expect(fixture.grant).toHaveBeenCalledTimes(1);
+    expect(fixture.relevance.grantRelevanceAuthorization).not.toHaveBeenCalled();
+  });
+
+  test("late profile inspection cannot publish authorization after the wizard is disposed", async () => {
+    const response = deferred<Awaited<ReturnType<AgenticViewOperations["inspectModelOnlyRunAuthority"]>>>();
+    const fixture = await permissionsWizard({ inspected: () => response.promise });
+    await waitFor(() => fixture.inspect.mock.calls.length === 1);
+    fixture.dispose();
+    response.resolve(authority("inspect", "active"));
+    await Promise.resolve();
+    expect(fixture.changed).not.toHaveBeenCalled();
+    expect(fixture.grant).not.toHaveBeenCalled();
+    expect(document.querySelector(".onboarding")).toBeNull();
+  });
+
+  test("changed exact profile bindings require a new review before any grant", async () => {
+    let inspections = 0;
+    const fixture = await permissionsWizard({ inspected: async ({ selection }) => ({
+      ...authority("inspect", "missing", selection.modelId, selection.executionProfile),
+      bindingDigest: `sha256:${++inspections === 1 ? "1".repeat(64) : "4".repeat(64)}`,
+    }) });
+    await waitFor(() => !buttonByLabel(document.body, "Authorize conversation profile").disabled);
+    buttonByLabel(document.body, "Authorize conversation profile").click();
+    await waitFor(() => document.body.textContent?.includes("exact profile permissions changed"));
+    expect(fixture.grant).not.toHaveBeenCalled();
+    expect(buttonByLabel(document.body, "Finish setup").disabled).toBe(true);
+  });
+
+  test("an unavailable profile shows its owner-defined reason and cannot be authorized", async () => {
+    const fixture = await permissionsWizard({ profileUnavailable: true });
+    await waitFor(() => document.body.textContent?.includes("The selected Memory binding is unavailable."));
+    expect(document.body.textContent).toContain("Review its bindings in Settings → Profiles");
+    expect(fixture.inspect).not.toHaveBeenCalled();
+    expect(fixture.grant).not.toHaveBeenCalled();
+    expect(document.body.textContent).not.toContain("Authorize conversation profile");
+    expect(buttonByLabel(document.body, "Finish setup").disabled).toBe(true);
+  });
+
+  test("reopened setup reviews saved permissions without reapplying defaults or granting access", async () => {
+    const fixture = await permissionsWizard({ savedSetup: true });
+    await waitFor(() => document.body.textContent?.includes("Authorize conversation profile"));
+    await waitFor(() => !buttonByLabel(document.body, "Authorize conversation profile").disabled);
+    expect(fixture.operations.applyOnboarding).not.toHaveBeenCalled();
+    expect(fixture.grant).not.toHaveBeenCalled();
+    expect(fixture.relevance.grantRelevanceAuthorization).not.toHaveBeenCalled();
+    expect(buttonByLabel(document.body, "Finish setup").disabled).toBe(true);
+  });
+
+  test.each(["configured", "repair_required", "indeterminate", "restart_required", "needs_setup", "unavailable"] as const)(
     "waits for a confirmed setup decision before opening for %s",
     async (state) => {
       const inspection = deferred<OnboardingSnapshot>();
@@ -86,7 +267,12 @@ describe("OnboardingWizard mixed-provider composition", () => {
         await waitFor(() => document.body.querySelector("[data-onboarding-status-unavailable]") === null);
         expect(document.querySelector(".onboarding")).toBeNull();
       } else {
-        inspection.resolve(state === "configured" ? configured : onboardingSnapshot());
+        inspection.resolve(state === "needs_setup" ? onboardingSnapshot() : {
+          ...configured,
+          readinessState: state === "indeterminate" ? "indeterminate" :
+            state === "configured" ? "ready" : "repair_required",
+          restartRequired: state === "restart_required",
+        });
         await inspection.promise;
         await waitFor(() => document.body.querySelector(".onboarding__activity") === null);
         expect(document.querySelector(".onboarding") !== null).toBe(state === "needs_setup");
@@ -252,11 +438,11 @@ describe("OnboardingWizard mixed-provider composition", () => {
     await waitFor(() => document.body.textContent?.includes("Embedding provider"));
     setLabeledInput(document.body, "Embedding model ID", "pplx-embed-context-v1-4B");
     advanceWizard(document.body);
-    const finishButton = buttonByLabel(document.body, "Finish setup");
+    const finishButton = buttonByLabel(document.body, "Save and review permissions");
     finishButton.click();
 
     await waitFor(() => applyOnboarding.mock.calls.length === 1);
-    expect(finishButton.textContent?.trim()).toBe("Finish setup");
+    expect(finishButton.textContent?.trim()).toBe("Save and review permissions");
     expect(finishButton.getAttribute("aria-busy")).toBe("true");
     expect(finishButton.disabled).toBe(true);
     expect(finishButton.querySelector<HTMLElement>(".ui-async-button__spinner")?.hidden).toBe(false);
@@ -289,22 +475,26 @@ describe("OnboardingWizard mixed-provider composition", () => {
     reinspection.resolve(onboardingSnapshot());
     await waitFor(() =>
       document.body.textContent?.includes(
-        "Selected providers and model profiles are ready",
+        "Defaults are saved. Review and authorize their permissions",
       ),
     );
     expect(document.body.querySelector(".onboarding__activity")).toBeNull();
     expect(document.body.textContent).toContain(
-      "Selected providers and model profiles are ready",
+      "Defaults are saved. Review and authorize their permissions",
     );
     await waitFor(() => onConfigured.mock.calls.length === 1);
-    await waitFor(() => finishButton.getAttribute("aria-busy") === "false");
-    expect(finishButton.querySelector<HTMLElement>(".ui-async-button__spinner")?.hidden).toBe(true);
+    expect(finishButton.isConnected).toBe(false);
+    expect(buttonByLabel(document.body, "Finish setup").disabled).toBe(true);
+    expect(document.body.textContent).toContain("Authorize your setup");
     expect(document.body.querySelector(".onboarding__viewport")?.getAttribute("aria-busy")).toBe("false");
     expect(onConfigured).toHaveBeenCalledOnce();
     expect(onConfigured).toHaveBeenCalledWith(applyResult);
   });
 
-  test("keeps a typed application rejection visible after authoritative state becomes configured", async () => {
+  test.each([
+    ["runtime_composition_unavailable", "Core could not assemble the default Agent profile"],
+    ["runtime_restart_required", "Restart Core to load the activated releases"],
+  ])("keeps %s visible after authoritative state becomes configured", async (failureCode, explanation) => {
     const configured: OnboardingSnapshot = {
       ...onboardingSnapshot(),
       state: "configured",
@@ -347,20 +537,20 @@ describe("OnboardingWizard mixed-provider composition", () => {
     if (onboardingDialog === null) throw new Error("Missing onboarding dialog.");
     setLabeledInput(document.body, "Embedding model ID", "pplx-embed-context-v1-4B");
     advanceWizard(document.body);
-    const finishButton = buttonByLabel(document.body, "Finish setup");
+    const finishButton = buttonByLabel(document.body, "Save and review permissions");
     finishButton.click();
     await waitFor(() => applyOnboarding.mock.calls.length === 1);
     expect(finishButton.getAttribute("aria-busy")).toBe("true");
     expect(finishButton.querySelector<HTMLElement>(".ui-async-button__spinner")?.hidden).toBe(false);
     expect(document.body.querySelector(".onboarding__activity")).toBeNull();
-    application.reject(new OnboardingCommandRejectedError("runtime_composition_unavailable", [
+    application.reject(new OnboardingCommandRejectedError(failureCode, [
       "inference_preset:preset_00000000000000000000000000000001",
     ]));
 
     await waitFor(() => inspectOnboarding.mock.calls.length === 2);
     await waitFor(() =>
       document.body.textContent?.includes(
-        "Core could not assemble the default Agent profile",
+        explanation,
       ),
     );
     await Promise.resolve();
@@ -427,7 +617,7 @@ describe("OnboardingWizard mixed-provider composition", () => {
     expect(status?.classList.contains("is-planned")).toBe(true);
     expect(status?.classList.contains("is-ready")).toBe(false);
     expect(document.body.textContent).not.toContain("Agentic engine: setup required");
-    expect(buttonByLabel(document.body, "Finish setup").disabled).toBe(false);
+    expect(buttonByLabel(document.body, "Save and review permissions").disabled).toBe(false);
   });
 
   test("keeps a genuinely missing agentic engine source visually distinct", async () => {
@@ -541,7 +731,7 @@ describe("OnboardingWizard mixed-provider composition", () => {
     );
   });
 
-  test("keeps configured setup visible when immutable plugin drift requires repair", async () => {
+  test("explicit setup still explains immutable plugin drift that requires repair", async () => {
     const configured: OnboardingSnapshot = {
       ...onboardingSnapshot(),
       state: "configured",
@@ -567,6 +757,7 @@ describe("OnboardingWizard mixed-provider composition", () => {
           })}
           agenticHost={undefined}
           registryOperations={registryOperations()}
+          openRequest={1}
         />
       ),
       host,

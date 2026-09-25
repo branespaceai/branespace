@@ -6,12 +6,12 @@ Date: 2026-09-05
 
 Accepted
 
-Accepted on 2026-09-05 after the owner required an activated executable plugin
-replacement to become usable without teaching an ordinary user to restart Core.
+Accepted on 2026-09-05 to remove manual restarts after plugin replacement.
+Owner-approved amendment, 2026-09-06: durable Shell holds across reloads/tabs,
+supervisor-lifetime restart proof, and nullable artifact identity for non-Python plugins.
 
-Amended on 2026-09-06, with owner approval to make the Shell hold durable across reload and cross-tab races, add the supervisor-lifetime
-witness for honest full-product-restart recovery, and preserve exact nullable
-activation-artifact identity for a plugin with no Python runtime entrypoint.
+Clarified by ADR-040's 2026-09-24 amendment: lifecycle commands refuse before
+effects during agent activity; the refusal releases the Shell hold without rollover.
 
 Amends: ADR-016, ADR-040, ADR-162
 

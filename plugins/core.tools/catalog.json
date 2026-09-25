@@ -1,0 +1,6 @@
+{
+  "schema_version": 1,
+  "plugin_id": "ai.branespace.core.tools",
+  "summary": "Defines explicit tool contracts used by agent profiles.",
+  "description": "Core contract library for tools that a profile may select and authorize. It does not provide an MCP client, search service or computer runtime. Install the corresponding implementation and configure its connection before selecting tools in a profile."
+}

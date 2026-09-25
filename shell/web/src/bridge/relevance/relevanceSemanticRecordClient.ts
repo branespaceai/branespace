@@ -32,6 +32,8 @@ import {
   RELEVANCE_QUERY_CAPABILITY,
   SPATIAL_RELEVANCE_RECORD_NEIGHBORHOOD_SCHEMA_ID,
   SpatialRelevanceQueryError,
+  SpatialRelevanceQueryBusy,
+  SpatialRelevanceIndexingPending,
   type SpatialRelevanceFederationState,
   type SpatialRelevanceProviderProvenance,
   type SpatialRelevanceRecordNeighborhoodV1,
@@ -113,6 +115,7 @@ export async function queryRelevanceSemanticRecordNeighborhood(
   let response: unknown;
   try {
     response = await client.post("/api/v1/relevance-federations/query", {
+      errorDetails: { 425: ["relevance.indexing_pending"], 429: ["relevance.query_busy"] },
       body: {
         focus_session_id: focusSessionId,
         ...(focusTurnId === null ? {} : { focus_turn_id: focusTurnId }),
@@ -435,8 +438,12 @@ function lineageAdmitsRecord(
   );
 }
 
-function classifyQueryFailure(error: unknown): SpatialRelevanceQueryError {
+function classifyQueryFailure(error: unknown): SpatialRelevanceQueryError | SpatialRelevanceQueryBusy | SpatialRelevanceIndexingPending {
   if (error instanceof SpatialRelevanceQueryError) return error;
+  if (error instanceof ApiClientError && error.status === 425 &&
+    error.detailCode === "relevance.indexing_pending") return new SpatialRelevanceIndexingPending();
+  if (error instanceof ApiClientError && error.status === 429 &&
+    error.detailCode === "relevance.query_busy") return new SpatialRelevanceQueryBusy();
   if (error instanceof ApiClientError && error.status === 423) {
     return new SpatialRelevanceQueryError(
       "indexing_needs_attention",

@@ -53,7 +53,7 @@ describe("Spatial semantic surface interaction", () => {
           ".spatial-renderer-loading",
         );
         const toolbar = container.querySelector<HTMLElement>(".spatial-toolbar");
-        const status = container.querySelector<HTMLElement>(".spatial-status");
+        const status = document.body.querySelector<HTMLElement>(".spatial-status");
         expect(mode?.textContent).toBe("Checking spatial");
         expect(mode?.disabled).toBe(true);
         expect(mode?.getAttribute("aria-label")).toBe(
@@ -165,7 +165,7 @@ describe("Spatial semantic surface interaction", () => {
       await flushMicrotasks();
 
       expect(container.querySelector(".spatial-three-canvas")).not.toBeNull();
-      const status = container.querySelector<HTMLElement>(".spatial-status");
+      const status = document.body.querySelector<HTMLElement>(".spatial-status");
       expect(status?.dataset.rendererState).toBe("accelerated");
       expect(status?.hidden).toBe(true);
       expect(status?.textContent).toBe("");
@@ -189,10 +189,11 @@ describe("Spatial semantic surface interaction", () => {
       expect(composerRoot.inert).not.toBe(true);
       const fullSpatialControls = [
         ...container.querySelectorAll<HTMLButtonElement>(
-          ".spatial-control:not(.spatial-control--primary)",
+          ".spatial-toolbar .spatial-control:not(.spatial-control--primary)",
         ),
       ];
-      expect(fullSpatialControls).toHaveLength(6);
+      expect(fullSpatialControls).toHaveLength(5);
+      expect(document.body.querySelector(".spatial-retrieval-retry")).toBeNull();
       expect(fullSpatialControls.every((control) => control.hidden)).toBe(true);
       const cards = [
         ...container.querySelectorAll<HTMLElement>(
@@ -242,7 +243,7 @@ describe("Spatial semantic surface interaction", () => {
     );
     const live = container.querySelector<HTMLElement>(".spatial-live");
     const root = container.querySelector<HTMLElement>(".spatial-enhancement");
-    const status = container.querySelector<HTMLElement>(".spatial-status");
+    const status = document.body.querySelector<HTMLElement>(".spatial-status");
     const loading = container.querySelector<HTMLElement>(
       ".spatial-semantic-loading",
     );
@@ -584,7 +585,7 @@ describe("Spatial semantic surface interaction", () => {
     expect(container.querySelectorAll(".spatial-alternative__item")).toHaveLength(
       0,
     );
-    expect(container.querySelector(".spatial-status")?.textContent).toContain(
+    expect(document.body.querySelector(".spatial-status")?.textContent).toContain(
       "The related-item view could not be displayed.",
     );
     expect(navigateToTarget).not.toHaveBeenCalled();

@@ -139,7 +139,7 @@ describe("System relevance permissions panel", () => {
     expect(onAuthorizationChanged).toHaveBeenCalledTimes(1);
     await waitFor(() => host.textContent?.includes("Authorized"));
     expect(host.textContent).toContain(
-      "The exact relevance route is authorized for this conversation.",
+      "The exact relevance route is authorized until revoked or its binding changes.",
     );
   });
 

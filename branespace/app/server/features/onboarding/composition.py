@@ -49,7 +49,8 @@ class AppOnboardingReader:
             result = inspect_onboarding(
                 home=self._app_home,
                 plugin_source_roots=self._plugin_source_roots,
-                runtime_loaded_plugin_ids=self._current_runtime_loaded_plugin_ids(),
+                runtime_loaded_plugin_ids=self._runtime_loaded_plugin_ids,
+                mounted_runtime=self._mounted_runtime,
             )
         except OnboardingQueryError:
             raise OnboardingReaderUnavailable from None
@@ -85,15 +86,6 @@ class AppOnboardingReader:
             providers=tuple(
                 OnboardingProviderProjection(**asdict(item)) for item in result.providers
             ),
-        )
-
-    def _current_runtime_loaded_plugin_ids(self) -> tuple[str, ...]:
-        if self._mounted_runtime is None:
-            return self._runtime_loaded_plugin_ids
-        return tuple(
-            result.plugin_id
-            for result in self._mounted_runtime.loading_result.plugin_results
-            if result.state is PluginRuntimeLoadState.LOADED
         )
 
 

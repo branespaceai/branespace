@@ -5,6 +5,9 @@ import {
   SPATIAL_LOCAL_LEXICAL_RECORD_V2_PROVIDER_ID,
   SPATIAL_SEMANTIC_RECORD_NEIGHBORHOOD_CAPABILITY,
   SPATIAL_SEMANTIC_RECORD_NEIGHBORHOOD_V2_SCHEMA_ID,
+  SpatialRelevanceQueryBusy,
+  SpatialRelevanceIndexingPending,
+  SpatialRelevanceQueryError,
   type SpatialSemanticRecordNeighborhoodV2,
   type SpatialSemanticRecordOperations,
   type SpatialSemanticRecordPagedQueryOptions,
@@ -18,7 +21,13 @@ function deferred<T>() {
 }
 
 const emptyCatalog: DomainRecordTypeCatalog = { schemaVersion: 1, recordTypes: [] };
-function domainOperations(list = async () => emptyCatalog): DomainRecordOperations {
+const recordCatalog: DomainRecordTypeCatalog = { schemaVersion: 1, recordTypes: [{
+  declaringPluginId: "example.records", recordTypeId: "example.record.v1",
+  declarationDigest: `sha256:${"a".repeat(64)}`, stableBraneType: "example.record",
+  versionBraneType: "example.record.version", hasVersionRelationType: "example.record.has_version",
+  recordSchemaId: "example.record.schema.v1", fields: [], references: [], presentations: [],
+}] };
+function domainOperations(list = async () => recordCatalog): DomainRecordOperations {
   const unexpected = async () => { throw new Error("Unexpected record operation"); };
   return {
     listDomainRecordTypes: list,
@@ -55,7 +64,173 @@ function page(revision: number): SpatialSemanticRecordNeighborhoodV2 {
 }
 
 describe("record neighborhood lifetime", () => {
-  afterEach(() => { document.body.replaceChildren(); vi.restoreAllMocks(); });
+  afterEach(() => { document.body.replaceChildren(); vi.restoreAllMocks(); vi.useRealTimers(); });
+
+  test("allows canonical presentation after a slow successful federation without replaying it", async () => {
+    vi.useFakeTimers();
+    const pending = deferred<SpatialSemanticRecordNeighborhoodV2>();
+    const query = vi.fn<SpatialSemanticRecordOperations["queryPagedSpatialSemanticRecordNeighborhood"]>(() => pending.promise);
+    const records = domainOperations();
+    const owner = new SpatialRecordNeighborhood({
+      domainRecords: () => records,
+      semanticRecords: () => semantic,
+    }, vi.fn());
+    const semantic: SpatialSemanticRecordOperations = {
+      queryPagedSpatialSemanticRecordNeighborhood: query,
+      querySpatialSemanticRecordNeighborhood: async () => { throw new Error("Unexpected v1 query"); },
+    };
+    owner.mount(document.createElement("div"), document.createElement("section"));
+    try {
+      owner.sync(context(1));
+      await vi.advanceTimersByTimeAsync(21_000);
+      expect(query).toHaveBeenCalledOnce();
+      expect(query.mock.calls[0]![0].signal?.aborted).toBe(false);
+      pending.resolve(page(1));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(owner.freshness).toBe("current");
+      expect(owner.relevanceState).toBe("complete");
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(query).toHaveBeenCalledOnce();
+      query.mockImplementation(({ signal }) => new Promise((_resolve, reject) => {
+        signal?.addEventListener("abort", () => reject(new DOMException("Read expired", "AbortError")), { once: true });
+      }));
+      owner.sync(context(2));
+      await vi.advanceTimersByTimeAsync(45_000);
+      expect(query.mock.calls[1]![0].signal?.aborted).toBe(true);
+      expect(owner.relevanceState).toBe("unavailable");
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(query).toHaveBeenCalledTimes(2);
+    } finally { owner.dispose(); }
+  });
+
+  test("an empty record catalog never queries the conversation federation; plugin changes reopen and close the lane", async () => {
+    vi.useFakeTimers();
+    let catalog = emptyCatalog;
+    let revision = 1;
+    const records = domainOperations(async () => catalog);
+    const pending = deferred<SpatialSemanticRecordNeighborhoodV2>();
+    const query = vi.fn(() => pending.promise);
+    const semantic: SpatialSemanticRecordOperations = {
+      queryPagedSpatialSemanticRecordNeighborhood: query,
+      querySpatialSemanticRecordNeighborhood: async () => { throw new Error("Unexpected v1 query"); },
+    };
+    const owner = new SpatialRecordNeighborhood({
+      domainRecords: () => records, semanticRecords: () => semantic, catalogRevision: () => revision,
+    }, vi.fn());
+    owner.mount(document.createElement("div"), document.createElement("section"));
+    try {
+      owner.sync(context(1));
+      await vi.advanceTimersByTimeAsync(0);
+      owner.sync(context(2, "refreshing"));
+      owner.sync(context(2));
+      owner.invalidateDomainRecordProjection();
+      await vi.advanceTimersByTimeAsync(20_000);
+      expect(query).not.toHaveBeenCalled();
+      expect(owner.relevanceState).toBe("idle");
+
+      catalog = recordCatalog;
+      revision += 1;
+      owner.sync(context(2));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(query).toHaveBeenCalledOnce();
+
+      catalog = emptyCatalog;
+      revision += 1;
+      owner.sync(context(2));
+      await vi.advanceTimersByTimeAsync(0);
+      pending.resolve(page(2));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(owner.neighborhood).toBeNull();
+      expect(owner.relevanceState).toBe("idle");
+      expect(query).toHaveBeenCalledOnce();
+    } finally { owner.dispose(); }
+  });
+
+  test("pending indexing stays quiet, preserves a known problem, and never retries an uncertain read", async () => {
+    vi.useFakeTimers();
+    const records = domainOperations();
+    const query = vi.fn().mockRejectedValue(new SpatialRelevanceIndexingPending());
+    const semantic: SpatialSemanticRecordOperations = {
+      queryPagedSpatialSemanticRecordNeighborhood: query,
+      querySpatialSemanticRecordNeighborhood: async () => { throw new Error("Unexpected v1 query"); },
+    };
+    const owner = new SpatialRecordNeighborhood({
+      domainRecords: () => records, semanticRecords: () => semantic,
+    }, vi.fn());
+    owner.mount(document.createElement("div"), document.createElement("section"));
+    try {
+      owner.sync(context(1));
+      await vi.advanceTimersByTimeAsync(6_000);
+      expect(query).toHaveBeenCalledTimes(4);
+      expect(owner.relevanceState).toBe("idle");
+      expect(owner.freshness).toBe("refreshing");
+      query.mockResolvedValueOnce(page(1));
+      await vi.advanceTimersByTimeAsync(2_000);
+      expect(owner.freshness).toBe("current");
+
+      query.mockRejectedValue(new SpatialRelevanceQueryError("indexing_needs_attention", "Unconfirmed"));
+      owner.sync(context(2));
+      await vi.advanceTimersByTimeAsync(20_000);
+      expect(query).toHaveBeenCalledTimes(6);
+      expect(owner.relevanceState).toBe("indexing_needs_attention");
+      query.mockRejectedValue(new SpatialRelevanceIndexingPending());
+      owner.invalidateDomainRecordProjection();
+      await vi.advanceTimersByTimeAsync(4_000);
+      expect(owner.relevanceState).toBe("indexing_needs_attention");
+      query.mockResolvedValueOnce(page(2));
+      await vi.advanceTimersByTimeAsync(2_000);
+      expect(owner.relevanceState).toBe("complete");
+
+      query.mockRejectedValue(new Error("Response lost"));
+      owner.sync(context(3));
+      await vi.advanceTimersByTimeAsync(0);
+      const calls = query.mock.calls.length;
+      await vi.advanceTimersByTimeAsync(20_000);
+      expect(query).toHaveBeenCalledTimes(calls);
+      expect(owner.relevanceState).toBe("unavailable");
+      query.mockRejectedValue(new SpatialRelevanceIndexingPending());
+      owner.invalidateDomainRecordProjection();
+      await vi.advanceTimersByTimeAsync(0);
+      owner.dispose();
+      await vi.advanceTimersByTimeAsync(20_000);
+      expect(query).toHaveBeenCalledTimes(calls + 1);
+    } finally { owner.dispose(); }
+  });
+
+  test("defers only undispatched reads, recovers quietly and stops after disposal or repeated contention", async () => {
+    vi.useFakeTimers();
+    const records = domainOperations();
+    const query = vi.fn().mockRejectedValueOnce(new SpatialRelevanceQueryBusy())
+      .mockResolvedValueOnce(page(1));
+    const semantic: SpatialSemanticRecordOperations = {
+      queryPagedSpatialSemanticRecordNeighborhood: query,
+      querySpatialSemanticRecordNeighborhood: async () => { throw new Error("Unexpected v1 query"); },
+    };
+    const owner = new SpatialRecordNeighborhood({
+      domainRecords: () => records, semanticRecords: () => semantic,
+    }, vi.fn());
+    owner.mount(document.createElement("div"), document.createElement("section"));
+    try {
+      owner.sync(context(1));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(query).toHaveBeenCalledOnce();
+      expect(owner.freshness).toBe("refreshing");
+      await vi.advanceTimersByTimeAsync(2_000);
+      expect(query).toHaveBeenCalledTimes(2);
+      expect(owner.freshness).toBe("current");
+
+      query.mockRejectedValue(new SpatialRelevanceQueryBusy());
+      owner.sync(context(2));
+      await vi.advanceTimersByTimeAsync(20_000);
+      expect(query).toHaveBeenCalledTimes(6);
+      expect(owner.freshness).toBe("degraded");
+      owner.sync(context(3));
+      await vi.advanceTimersByTimeAsync(0);
+      owner.dispose();
+      await vi.advanceTimersByTimeAsync(20_000);
+      expect(query).toHaveBeenCalledTimes(7);
+    } finally { owner.dispose(); }
+  });
 
   test("a catalog completing after disposal cannot start a query or publish", async () => {
     const catalog = deferred<DomainRecordTypeCatalog>();

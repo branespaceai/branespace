@@ -12,6 +12,7 @@ from contextlib import AbstractContextManager, contextmanager
 from threading import get_ident
 from typing import Any
 
+from branespace.app.runtime.plugins.snapshot_imports import plugin_runtime_callback_gate
 from branespace.app.services.agents.runs.sequential.callbacks.computer.execution.callback import (
     SequentialComputerDeferredResult,
 )
@@ -106,7 +107,7 @@ class _SequentialHostCallbackProtocol:
 
         @contextmanager
         def window() -> Iterator[bool]:
-            with self._lock:
+            with plugin_runtime_callback_gate(), self._lock:
                 pending = self._pending_frame
                 if (
                     operation not in _OPERATIONS

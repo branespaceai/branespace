@@ -181,14 +181,14 @@ export function createSystemProfilesController(
       const agentProviders = catalog.agentProviders;
       if (
         agentProviders.length > 0 &&
-        !agentProviders.some((provider) => provider.providerId === agentProviderId())
+        !agentProviderId()
       ) {
         setAgentProviderId(agentProviders[0]?.providerId ?? "");
       }
       const modelProviders = catalog.modelProviders;
       if (
         modelProviders.length > 0 &&
-        !modelProviders.some((provider) => provider.providerId === modelProviderId())
+        !modelProviderId() && !modelId()
       ) {
         setModelProviderId(modelProviders[0]?.providerId ?? "");
         setModelId("");
@@ -197,9 +197,7 @@ export function createSystemProfilesController(
       const embeddingProviders = catalog.embeddingProviders;
       if (
         embeddingProviders.length > 0 &&
-        !embeddingProviders.some(
-          (provider) => provider.providerId === embeddingProviderId(),
-        )
+        !embeddingProviderId() && !embeddingModelId()
       ) {
         setEmbeddingProviderId(embeddingProviders[0]?.providerId ?? "");
         setEmbeddingModelId("");
@@ -208,9 +206,7 @@ export function createSystemProfilesController(
       const recallProviders = catalog.memoryRecallProviders;
       if (
         recallProviders.length > 0 &&
-        !recallProviders.some(
-          (provider) => provider.providerId === memoryRecallProviderId(),
-        )
+        !memoryRecallProviderId() && !memoryObserveProviderId()
       ) {
         const recall = recallProviders[0];
         setMemoryRecallProviderId(recall?.providerId ?? "");
@@ -439,12 +435,9 @@ export function createSystemProfilesController(
         );
       }
       setSequentialOptions(options);
-      const selectedModelStillAvailable = options.modelOptions.some(
-        (option) =>
-          option.modelProviderId === modelProviderId() &&
-          option.modelId === modelId(),
-      );
-      if (!selectedModelStillAvailable) {
+      // Discovery describes availability; it cannot choose another egress
+      // destination for an existing draft, even when a provider omits its model.
+      if (!modelId() && allowDefaultComputerSelection) {
         const first = options.modelOptions[0];
         setModelProviderId(first?.modelProviderId ?? "");
         setModelId(first?.modelId ?? "");

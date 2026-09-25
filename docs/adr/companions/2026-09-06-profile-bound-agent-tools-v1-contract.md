@@ -1516,6 +1516,16 @@ the user explicitly grants v4 once through existing exact review. Reads confer n
 authority. No public capability package, plugin ABI, worker schema, durable Run
 binding or generic grant-storage schema changes.
 
+The coordinated ADR-138 text-selection amendment (2026-09-24) changes only
+current v4 preparation's nested `selection_contract` to
+`conversation.turn.context_selection.v2` and its exact closed policy digest,
+and `history_disclosure.class` to
+`terminal_submitted_text_completed_outputs_and_selected_artifacts`.
+Historical v3 derivation remains unchanged. Old v4 scopes remain inspectable and
+revocable, but their different canonical digest cannot authorize v2 selection.
+A fresh explicit grant is required; no grant migration or automatic authorization
+is admitted. The stable disclosure binding exclusions above do not change.
+
 ### Per-tool authority and informed approval
 
 Each selected tool also requires one

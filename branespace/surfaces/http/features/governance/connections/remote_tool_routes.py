@@ -8,6 +8,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, Header, Request
 from pydantic import TypeAdapter, ValidationError
 from starlette.concurrency import run_in_threadpool
+from starlette.requests import ClientDisconnect
 from starlette.responses import JSONResponse
 
 from branespace.surfaces.http.application.dependencies import get_http_services
@@ -22,6 +23,7 @@ from branespace.surfaces.http.features.agents.agent_run_composition_presets.rout
 from branespace.surfaces.http.transport.request_validation import parse_bounded_json_body
 
 from .remote_tool_contracts import (
+    RemoteSourceOAuthUnavailable,
     RemoteToolEndpointConflict,
     RemoteToolEndpointOutcomeUnknown,
     RemoteToolEndpointUnavailable,
@@ -339,9 +341,12 @@ def _source_id(value):
 
 
 async def _query(request, schema=RemoteClientQuery):
-    async for chunk in request.stream():
-        if chunk:
-            raise_http_error(422, "Request body is not accepted for this operation.")
+    try:
+        async for chunk in request.stream():
+            if chunk:
+                raise_http_error(422, "Request body is not accepted for this operation.")
+    except ClientDisconnect:
+        raise_http_error(400, "Request disconnected before validation completed.")
     require_no_idempotency_key(request)
     pairs = list(request.query_params.multi_items())
     if len(pairs) != len(dict(pairs)):
@@ -375,6 +380,8 @@ def _endpoint(services):
 async def _call(operation, **values):
     try:
         return await run_in_threadpool(operation, **values)
+    except RemoteSourceOAuthUnavailable:
+        raise_http_error(409, "remote_source_oauth_runtime_unavailable")
     except RemoteToolEndpointConflict:
         raise_http_error(409, "Remote tool settings changed; inspect the current choice and grant.")
     except RemoteToolEndpointOutcomeUnknown:

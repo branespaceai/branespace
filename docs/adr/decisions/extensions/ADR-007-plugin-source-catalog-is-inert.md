@@ -6,6 +6,9 @@ Date: 2026-06-12
 
 Accepted
 
+Clarification on 2026-09-24: optional source-owned catalog prose is inert
+presentation metadata, separate from executable manifest and release identity.
+
 In-place amendment on 2026-09-19: source catalogs may use one directory level
 to group related plugins while retaining the same explicitly supplied root.
 Flat catalogs remain valid; discovery is still inert and bounded.
@@ -60,6 +63,17 @@ entrypoints.
 Manifest classification fields such as `type`, facets, or categories are
 non-authoritative catalog hints. They confer no trust, authority, routing,
 binding, lifecycle state, or invokability.
+
+An already discovered source may supply optional bounded publisher prose in
+`catalog.json` beside its manifest, or in its existing `registry` directory if
+the root file is absent. A present root file takes precedence even when invalid.
+Application inspection and explicit Registry development preparation may read
+only these exact regular files as data; neither may follow a sidecar or registry
+directory symlink or search other roots. Missing or malformed prose does
+not invalidate an otherwise valid source. The Shell renders it as text, apart
+from authoritative lifecycle facts. Editing prose alone changes no release
+fingerprint, activation, settings binding or permission. Plugin repositories own
+their explanations; Core contains no implementation-specific description map.
 
 Filesystem traversal belongs to application composition. The kernel may define
 manifest values and validation rules, but it does not infer source roots or

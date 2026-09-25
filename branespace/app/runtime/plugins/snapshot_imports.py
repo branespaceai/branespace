@@ -363,6 +363,20 @@ def plugin_local_module_names(plugin_dir: Path) -> tuple[str, ...]:
 
 
 @contextmanager
+def plugin_runtime_callback_gate() -> Iterator[None]:
+    """Reserve the process-local plugin lane before taking host writer locks.
+
+    Retained callbacks may call back into Core to commit provenance. A host
+    operation that can call plugin code must therefore enter this gate before
+    opening its write transaction, including before its currentness locks.
+    Reentrancy preserves nested callbacks on the same thread. This gate grants
+    no authority and changes neither transaction nor effect outcomes.
+    """
+    with _PLUGIN_RUNTIME_IMPORT_LOCK:
+        yield
+
+
+@contextmanager
 def runtime_import_scope(
     module_name: str,
     *,
@@ -381,7 +395,7 @@ def runtime_import_scope(
         import_context = runtime_artifact_snapshot_importer(runtime_artifact_snapshot)
         path_context = nullcontext()
     with (
-        _PLUGIN_RUNTIME_IMPORT_LOCK,
+        plugin_runtime_callback_gate(),
         isolated_runtime_modules(
             module_name,
             manifest_path=manifest_path,

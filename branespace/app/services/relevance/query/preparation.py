@@ -34,6 +34,7 @@ from branespace.data_layer.sqlite.relevance.projections.store import (
 )
 from branespace.data_layer.sqlite.relevance.queries.store import (
     RelevanceQueryOperationConflict,
+    RelevanceQueryRouteBusy,
     SQLiteRelevanceQueryOperationStore,
 )
 from branespace.kernel.domain.extensions.domain_record_authorities import (
@@ -67,7 +68,6 @@ from ..runtime.authority_local_readiness import (
     RelevanceAuthorityLocalReadinessResponse,
     invoke_relevance_authority_local_readiness,
 )
-from ..runtime.context import RelevanceQueryLocalExecutionBinding
 from ..sources.canonical import canonical_claims_are_current, is_message_source
 from ..sources.catalog import (
     RelevancePreparationUnavailable,
@@ -113,7 +113,7 @@ from .local_execution import (
     RelevanceHostLocalExecutionBindingResolver,
     RelevanceHostLocalQueryProjection,
     promoted_record_matches_route,
-    query_ranking_descriptor,
+    resolve_host_local_query_projection,
 )
 
 RELEVANCE_QUERY_ROUTE_KEY_DIGEST_PROTOCOL = "branespace.relevance_query.route_key_digest.v1"
@@ -264,6 +264,7 @@ class ProductionRelevanceQueryService(_ProductionRelevanceRouteDiscoveryMixin):
         discovery_lanes: list[RelevanceCoordinatedLane] = []
         discovery_failures: list[RelevanceFederationDiscoveryFailure] = []
         operations: dict[str, RelevanceQueryOperationRecord] = {}
+        providers: dict[str, str] = {}
         for route in discovered:
             resolution = route.resolution
             if resolution is None:
@@ -296,6 +297,9 @@ class ProductionRelevanceQueryService(_ProductionRelevanceRouteDiscoveryMixin):
             preparation, operation = self._prepare_query_lane(route, focus=focus)
             if operation is not None:
                 operations[operation.operation_id] = operation
+                providers[operation.operation_id] = (
+                    resolution.sealed_route.provider.provider_plugin_id
+                )
             inputs.append(
                 RelevanceCoordinationRouteInput(
                     source_plugin_id=route.source.source_plugin_id,
@@ -328,6 +332,7 @@ class ProductionRelevanceQueryService(_ProductionRelevanceRouteDiscoveryMixin):
             for operation in operations.values():
                 self._settle_query_operation(
                     operation,
+                    provider_plugin_id=providers[operation.operation_id],
                     succeeded=False,
                     failure_code="relevance.coordination_failed",
                 )
@@ -339,6 +344,7 @@ class ProductionRelevanceQueryService(_ProductionRelevanceRouteDiscoveryMixin):
             lane = lanes.get(operation_id)
             self._settle_query_operation(
                 operation,
+                provider_plugin_id=providers[operation_id],
                 succeeded=bool(lane is not None and lane.response is not None),
                 failure_code=(
                     lane.reason_code
@@ -459,6 +465,14 @@ class ProductionRelevanceQueryService(_ProductionRelevanceRouteDiscoveryMixin):
                 local_execution_binding=local_binding,
             )
             return RelevanceLanePreparation.ready(facts), operation
+        except RelevanceQueryRouteBusy:
+            # The unique active-route fence rejected creation, before this
+            # query acquired a nonce or dispatched a provider. Other custody
+            # conflicts and uncertain invocations must remain failures.
+            return (
+                RelevanceLanePreparation.unavailable(RelevanceLanePreparationState.QUERY_BUSY),
+                None,
+            )
         except _LaneUnavailable as exc:
             if operation is not None:
                 self._settle_query_operation(
@@ -504,6 +518,7 @@ class ProductionRelevanceQueryService(_ProductionRelevanceRouteDiscoveryMixin):
         *,
         succeeded: bool,
         failure_code: str,
+        provider_plugin_id: str | None = None,
     ) -> None:
         try:
             with self._database_sessions.existing() as connection:
@@ -512,7 +527,7 @@ class ProductionRelevanceQueryService(_ProductionRelevanceRouteDiscoveryMixin):
                 if current is None or current.is_terminal:
                     return
                 if current.state is RelevanceQueryOperationState.PREPARED:
-                    store.terminalize(
+                    current = store.terminalize(
                         operation_id=current.operation_id,
                         expected_state=RelevanceQueryOperationState.PREPARED,
                         terminal_state=RelevanceQueryOperationState.FAILED,
@@ -520,7 +535,7 @@ class ProductionRelevanceQueryService(_ProductionRelevanceRouteDiscoveryMixin):
                         now=_timestamp(self._clock()),
                     )
                 elif current.state is RelevanceQueryOperationState.IN_FLIGHT:
-                    store.terminalize(
+                    current = store.terminalize(
                         operation_id=current.operation_id,
                         expected_state=RelevanceQueryOperationState.IN_FLIGHT,
                         terminal_state=(
@@ -531,6 +546,12 @@ class ProductionRelevanceQueryService(_ProductionRelevanceRouteDiscoveryMixin):
                         failure_code=None if succeeded else failure_code,
                         now=_timestamp(self._clock()),
                     )
+            if provider_plugin_id is not None:
+                from branespace.app.services.operational_failures.query import (
+                    report_query_settlement,
+                )
+
+                report_query_settlement(self._app_home, current, provider_plugin_id)
         except Exception:
             # Leaving an unproved durable in-flight operation intact is safer than
             # inventing a terminal result; restart recovery records outcome_unknown.
@@ -542,64 +563,11 @@ class ProductionRelevanceQueryService(_ProductionRelevanceRouteDiscoveryMixin):
         *,
         sealed_route: SealedRelevanceRoute,
     ) -> RelevanceHostLocalQueryProjection:
-        facts = discovered.scope_facts
-        coordinate = None if facts is None else facts.host_source_coordinate
-        resolver = self._resolve_host_local_execution_binding
-        if coordinate is None or resolver is None:
-            raise _LaneUnavailable(RelevanceLanePreparationState.RANKING_UNAVAILABLE)
-        maintenance_route = coordinate.maintenance_route_digest(sealed_route)
-        with self._database_sessions.readonly() as connection:
-            store = SQLiteRelevanceHostProjectionCoordinationStore(connection)
-            if (
-                store.get_outcome_unknown_for_source(
-                    source_authority_id=coordinate.source_authority_id,
-                    source_corpus_id=coordinate.source_corpus_id,
-                    source_plugin_id=sealed_route.dataset.source_plugin_id,
-                )
-                is not None
-            ):
-                raise _LaneUnavailable(RelevanceLanePreparationState.INDEXING_NEEDS_ATTENTION)
-            promoted = store.get_promoted_for_route(maintenance_route)
-            building = store.get_build_for_route(maintenance_route)
-        if (
-            promoted is None
-            or promoted.checkpoint.indexed_through_revision < coordinate.corpus_revision
-        ):
-            pending = building is not None and building.lifecycle_state.value in (
-                "active",
-                "promotion_reserved",
-            )
-            raise _LaneUnavailable(
-                RelevanceLanePreparationState.INDEXING_PENDING
-                if pending
-                else RelevanceLanePreparationState.RANKING_UNAVAILABLE
-            )
-        try:
-            coordinate = coordinate.with_maintenance_authority_scope_digest(
-                promoted.authorization.payload["maintenance_authority_scope_digest"]
-            )
-        except KeyError, TypeError, ValueError:
-            raise _LaneUnavailable(RelevanceLanePreparationState.RANKING_UNAVAILABLE) from None
-        if not promoted_record_matches_route(
-            promoted,
+        return resolve_host_local_query_projection(
+            database_sessions=self._database_sessions,
+            discovered=discovered,
             sealed_route=sealed_route,
-            coordinate=coordinate,
-        ):
-            raise _LaneUnavailable(RelevanceLanePreparationState.RANKING_UNAVAILABLE)
-        binding = resolver(
-            sealed_route=sealed_route,
-            source_coordinate=coordinate,
-            promoted_record=promoted,
-        )
-        if type(binding) is not RelevanceQueryLocalExecutionBinding:
-            raise _LaneUnavailable(RelevanceLanePreparationState.RANKING_UNAVAILABLE)
-        return RelevanceHostLocalQueryProjection(
-            source_coordinate=coordinate,
-            maintenance_route_digest=maintenance_route,
-            generation_digest=promoted.target_generation_digest,
-            ranking=query_ranking_descriptor(promoted.ranking_descriptor),
-            local_execution_binding=binding,
-            promoted_record=promoted,
+            resolver=self._resolve_host_local_execution_binding,
         )
 
     def _observe_authority_local_readiness(

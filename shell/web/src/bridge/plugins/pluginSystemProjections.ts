@@ -123,10 +123,13 @@ function parsePluginList(value: unknown) {
         "enabled",
         "activated",
         "runtime_loaded",
+        ...["summary", "description"].filter(key => Object.hasOwn(item, key)),
       ]);
       const parsed = {
         pluginId: requirePluginId(item.plugin_id),
         name: requireInventoryOpaqueText(item.name, "Plugin name"),
+        summary: optionalCatalogText(item.summary, 512),
+        description: optionalCatalogText(item.description, 4096),
         version: requirePluginVersion(item.version, "Plugin version"),
         sourceDiscovered: requireBoolean(
           item.source_discovered,
@@ -806,3 +809,15 @@ function requireUniquePluginIds(
   }
 }
 
+function optionalCatalogText(value: unknown, maximumBytes: number): string | null {
+  if (value === undefined || value === null) return null;
+  if (
+    typeof value !== "string" ||
+    !value.trim() ||
+    new TextEncoder().encode(value).length > maximumBytes ||
+    /[\x00-\x08\x0b-\x1f]/.test(value)
+  ) {
+    throw new TypeError("Plugin description is invalid.");
+  }
+  return value;
+}

@@ -19,6 +19,9 @@ from branespace.app.server.features.extensions.plugin_management.composition imp
     AppPluginLifecycleCommand,
     AppPluginListReader,
 )
+from branespace.app.services.extensions.management.lifecycle.admission import (
+    PluginLifecycleAdmission,
+)
 from branespace.bootstrap.home.paths import ensure_home
 from branespace.data_layer.sqlite.database.manager import (
     connect_database,
@@ -40,7 +43,10 @@ from branespace.surfaces.http.features.extensions.plugin_management.contracts im
 from branespace.surfaces.http.features.extensions.plugin_management.lifecycle_schemas import (
     PluginLifecycleIdentityRequest,
 )
-from branespace.surfaces.http.features.extensions.plugin_management.routes import post_plugin_enable
+from branespace.surfaces.http.features.extensions.plugin_management.routes import (
+    PLUGIN_AGENT_ACTIVITY_CODE,
+    post_plugin_enable,
+)
 from branespace.surfaces.http.features.extensions.plugin_management.runtime_reconciliation import (
     RuntimeRolloverAfterResponseMiddleware,
     arm_runtime_rollover_after_response,
@@ -89,6 +95,46 @@ class HttpPluginLifecycleSchemaTests(unittest.TestCase):
 
 
 class HttpPluginLifecycleRouteTests(unittest.TestCase):
+    def test_busy_refusal_is_pre_effect_for_every_phase_and_explicit_retry_succeeds(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            home = initialized_home(root)
+            sources = root / "plugins"
+            write_manifest(sources / "fixture" / "plugin.json")
+            gate = PluginLifecycleAdmission()
+            rollovers = []
+            command = AppPluginLifecycleCommand(
+                app_home=home,
+                plugin_source_roots=(sources,),
+                lifecycle_admission=gate,
+            )
+            reader = AppPluginListReader(app_home=home, plugin_source_roots=(sources,))
+            with TestClient(
+                route_app(
+                    command=command,
+                    reader=reader,
+                    requester=lambda: not rollovers.append("rollover"),
+                )
+            ) as client:
+                for phase in ("install", "enable", "activate", "disable"):
+                    with self.subTest(phase=phase):
+                        before = client.get("/api/v1/plugins").json()
+                        entry = plugin_entry(before)
+                        with closing(connect_database(database_path(home))) as db:
+                            events = SQLiteEventStore(db).list_events()
+                        previous_rollovers = list(rollovers)
+                        with gate.agent_activity():
+                            response = post_transition(client, phase, entry)
+                        self.assertEqual(response.status_code, 422, response.text)
+                        self.assertEqual(response.json()["detail"], PLUGIN_AGENT_ACTIVITY_CODE)
+                        self.assertEqual(response.headers["cache-control"], "no-store")
+                        self.assertEqual(client.get("/api/v1/plugins").json(), before)
+                        with closing(connect_database(database_path(home))) as db:
+                            self.assertEqual(SQLiteEventStore(db).list_events(), events)
+                        self.assertEqual(rollovers, previous_rollovers)
+                        accepted = post_transition(client, phase, entry)
+                        self.assertEqual(accepted.status_code, 200, accepted.text)
+
     def test_four_routes_share_real_commands_and_preserve_distinct_phases(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             root = Path(tmpdir)

@@ -1,6 +1,7 @@
 import { Button, Tabs, TextField } from "@brane-uikit";
 import {
   For,
+  batch,
   Show,
   createEffect,
   createMemo,
@@ -50,6 +51,7 @@ export function SystemConnectionsPanel(props: SystemConnectionsPanelProps) {
     source?: RemoteSource;
   }>();
   const [detailsId, setDetailsId] = createSignal<string>();
+  const [detailsRefreshRevision, setDetailsRefreshRevision] = createSignal(0);
   const [detailsPage, setDetailsPage] = createSignal<"overview" | "setup">(
     "overview",
   );
@@ -122,7 +124,6 @@ export function SystemConnectionsPanel(props: SystemConnectionsPanelProps) {
     props.operations;
     props.remoteTools;
     props.authorityAvailable;
-    props.refreshRevision;
     generation += 1;
     read?.abort();
     command?.abort();
@@ -136,8 +137,22 @@ export function SystemConnectionsPanel(props: SystemConnectionsPanelProps) {
     setUncertain(false);
     setError(undefined);
     setStatus(undefined);
-    if (canManage()) untrack(() => void refresh());
-    else setLoading(false);
+    setLoading(false);
+  });
+  // Inventory polling must not replace a review or abort a submitted command.
+  // Authority changes still invalidate the whole workflow above. Core validates
+  // current declarations/revisions again when a user explicitly submits.
+  createEffect(() => {
+    if (!canManage()) return;
+    if (editor() || detailsId() || transition() || busy() || setupBusy()) {
+      read?.abort();
+      read = undefined;
+      setLoading(false);
+      return;
+    }
+    props.remoteTools;
+    props.refreshRevision;
+    untrack(() => void refresh());
   });
   onCleanup(() => {
     generation += 1;
@@ -216,6 +231,7 @@ export function SystemConnectionsPanel(props: SystemConnectionsPanelProps) {
     page: "overview" | "setup" = "overview",
   ) {
     setSourceId("");
+    setDetailsRefreshRevision(props.refreshRevision);
     setDetailsPage(page);
     setDetailsId(record.connectionId);
   }
@@ -412,11 +428,8 @@ export function SystemConnectionsPanel(props: SystemConnectionsPanelProps) {
           sources={sources()}
           operations={props.operations!}
           remoteTools={sourceError() ? undefined : props.remoteTools}
-          onClose={() => {
-            setEditor(undefined);
-            void refresh();
-          }}
-          onSaved={(record, source) => {
+          onClose={() => setEditor(undefined)}
+          onSaved={(record, source) => batch(() => {
             setProjection((previous) =>
               previous
                 ? {
@@ -438,8 +451,7 @@ export function SystemConnectionsPanel(props: SystemConnectionsPanelProps) {
             setEditor(undefined);
             setStatus("Connection saved.");
             if (source) inspect(record, "setup");
-            else void refresh();
-          }}
+          })}
         />
       </Show>
       <Show when={details()} keyed>
@@ -485,7 +497,7 @@ export function SystemConnectionsPanel(props: SystemConnectionsPanelProps) {
                         fixedConnectionId={record.connectionId}
                         operations={props.remoteTools}
                         oauthOperations={props.operations}
-                        refreshRevision={props.refreshRevision}
+                        refreshRevision={detailsRefreshRevision()}
                         onBusyChange={setSetupBusy}
                         onDone={() => setDetailsId(undefined)}
                       />

@@ -186,7 +186,7 @@ describe("Profile permission review", () => {
     const pending = host.querySelector('[aria-label="Permissions needing approval"]')!;
     expect(pending.children).toHaveLength(1);
     expect(pending.textContent).toContain("Share conversation context");
-    expect(pending.textContent).toContain("Send conversation history and selected artifacts to the saved model.");
+    expect(pending.textContent).toContain("Send prior requests (including failed or cancelled turns), completed replies, and selected artifacts to the saved model.");
     expect(pending.textContent).not.toContain("context with the selected model and tools");
     const allowed = [...host.querySelectorAll<HTMLDetailsElement>("details")].find((item) => item.firstElementChild?.textContent === "Allowed permissions (11)")!;
     expect(allowed).toBeDefined();

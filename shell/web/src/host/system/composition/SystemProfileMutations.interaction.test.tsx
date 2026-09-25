@@ -36,6 +36,32 @@ import {
 describe("SystemSurface Core projection boundary", () => {
   setupSystemSurfaceFixtures();
 
+  test("keeps the plugin dialog usable after Core refuses a change during agent activity", async () => {
+    const message = "Plugins can only be installed, updated, enabled, disabled, or activated when there is no agentic activity. Please try again after all agents finish.";
+    fetchMock.mockImplementation(async (input) =>
+      jsonResponse(readProjection(String(input), { updatePending: true })),
+    );
+    const installPlugin = vi.fn<PluginLifecycleOperations["installPlugin"]>()
+      .mockRejectedValue(new ApiClientError(message, "http", 422));
+    const { host } = renderSystem(undefined, lifecycleOperations({ installPlugin }));
+    await waitFor(() => document.body.textContent?.includes("Example plugin"));
+    clickButton(host, "Plugins");
+    clickButton(host, "Open details for Example plugin");
+    await Promise.resolve();
+    clickButton(document, "Replace release");
+    await waitFor(() => document.body.textContent?.includes(message));
+    const alert = [...document.querySelectorAll('[role="alert"]')]
+      .find((node) => node.textContent?.includes(message));
+    expect(alert?.closest('[role="dialog"]')).toBeTruthy();
+    expect(buttonByLabel(document.body, "Replace release").disabled).toBe(false);
+    expect(document.body.textContent).not.toContain("newer plugin lifecycle identity");
+    expect(document.body.textContent).not.toContain("unconfirmed outcome");
+    await Promise.resolve();
+    expect(installPlugin).toHaveBeenCalledOnce();
+    clickButton(document, "Replace release");
+    await waitFor(() => installPlugin.mock.calls.length === 2);
+  });
+
   test("shows profile catalog progress until all initial profile data settles", async () => {
     const runtimeGate = deferred<void>();
     fetchMock.mockImplementation(async (input) => {

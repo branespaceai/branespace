@@ -61,6 +61,16 @@ def read_active_failure(home, problem_key, connection=None):
         return None
 
 
+def read_failure_history(connection, failure_id, *, limit=100, after=0):
+    """Read canonical episode history on the caller's existing snapshot."""
+    return SQLiteOperationalFailureStore(connection).history(failure_id, limit=limit, after=after)
+
+
+def list_active_failures(connection, *, limit=100, after=""):
+    """Read the bounded active projection on the caller's existing snapshot."""
+    return SQLiteOperationalFailureStore(connection).list_active(limit=limit, after=after)
+
+
 def resolve_observation(home, failure_id, expected_revision, evidence, connection=None):
     from branespace.kernel.domain.substrate.operational_failures import OperationalFailureConflict
 

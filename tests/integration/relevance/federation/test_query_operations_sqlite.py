@@ -13,6 +13,7 @@ from branespace.data_layer.sqlite.relevance.queries import (
     RelevanceQueryOperationConflict,
     SQLiteRelevanceQueryOperationStore,
 )
+from branespace.data_layer.sqlite.relevance.queries.store import RelevanceQueryRouteBusy
 from branespace.kernel.domain.relevance.query_operations import (
     RelevanceQueryOperationKind,
     RelevanceQueryOperationState,
@@ -42,9 +43,10 @@ class SQLiteRelevanceQueryOperationStoreTests(unittest.TestCase):
         *,
         route: str = "a",
         kind: RelevanceQueryOperationKind = RelevanceQueryOperationKind.QUERY,
+        operation_id: str | None = None,
     ):
         return self._store.create(
-            operation_id=_uuid(),
+            operation_id=operation_id or _uuid(),
             operation_nonce=_uuid(),
             operation_kind=kind,
             runtime_generation=self._runtime,
@@ -95,8 +97,9 @@ class SQLiteRelevanceQueryOperationStoreTests(unittest.TestCase):
 
     def test_one_durable_active_operation_is_allowed_per_route(self) -> None:
         first = self._create()
-        with self.assertRaises(RelevanceQueryOperationConflict):
+        with self.assertRaises(RelevanceQueryRouteBusy):
             self._create()
+        self.assertEqual(self._store.get(first.operation_id), first)
         self._store.terminalize(
             operation_id=first.operation_id,
             expected_state=RelevanceQueryOperationState.PREPARED,
@@ -105,6 +108,12 @@ class SQLiteRelevanceQueryOperationStoreTests(unittest.TestCase):
             now="2026-09-04T10:00:01.000Z",
         )
         self.assertIs(self._create().state, RelevanceQueryOperationState.PREPARED)
+
+    def test_unrelated_insert_constraint_is_not_safe_query_backpressure(self) -> None:
+        first = self._create()
+        with self.assertRaises(RelevanceQueryOperationConflict) as raised:
+            self._create(route="b", operation_id=first.operation_id)
+        self.assertNotIsInstance(raised.exception, RelevanceQueryRouteBusy)
 
     def test_prior_runtime_in_flight_is_recorded_unknown_without_redispatch(self) -> None:
         prepared = self._create()

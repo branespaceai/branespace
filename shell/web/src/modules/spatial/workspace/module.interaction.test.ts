@@ -315,7 +315,7 @@ describe("Spatial semantic surface interaction", () => {
     expect(status.hidden).toBe(true);
   });
 
-  test("shows confirmed failures with the conversation notice and clears them during retry", async () => {
+  test("keeps confirmed failures stable during retry until recovery is known", async () => {
     const { container, setProblem, setFreshness, refreshSemanticNeighborhood } =
       await mountNeighborhoodSurface(null);
     const status = document.body.querySelector<HTMLElement>(".spatial-status")!;
@@ -331,7 +331,8 @@ describe("Spatial semantic surface interaction", () => {
     status.querySelector<HTMLButtonElement>(".spatial-retrieval-retry")?.click();
     expect(refreshSemanticNeighborhood).toHaveBeenCalledTimes(1);
     setFreshness("refreshing");
-    expect(status.hidden).toBe(true);
+    expect(status.hidden).toBe(false);
+    expect(status.firstElementChild).toBe(notice);
     expect(loading.hidden).toBe(true);
     setProblem(undefined);
     setFreshness("unavailable");
@@ -346,7 +347,7 @@ describe("Spatial semantic surface interaction", () => {
     setProblem("indexing_needs_attention");
     expect(status.hidden).toBe(false);
     expect(status.textContent).toContain("Semantic indexing needs attention.");
-    expect(status.querySelector(".spatial-recovery-limitation[role=status]")?.textContent)
+    expect(status.querySelector("[role=status] .agentic-notice__message")?.textContent)
       .toContain("Review indexing to see the current status and next step.");
     const recovery = status.querySelector<HTMLButtonElement>(".agentic-notice--warning .spatial-relevance-permissions")!;
     expect(recovery.textContent).toBe("Operational status");
@@ -407,7 +408,8 @@ describe("Spatial semantic surface interaction", () => {
     setProblem("permission_needed");
     expect(status.querySelector(".spatial-relevance-permissions")).toBe(action);
     setFreshness("refreshing");
-    expect(status.hidden).toBe(true);
+    expect(status.hidden).toBe(false);
+    expect(status.querySelector(".spatial-relevance-permissions")).toBe(action);
     setProblem(undefined);
     expect(action.hidden).toBe(true);
     await disposeSpatial();
@@ -459,6 +461,23 @@ describe("Spatial semantic surface interaction", () => {
     setFreshness("unavailable");
     expect(root.hidden).toBe(true);
     expect(root.dataset.readerReady).toBe("false");
+  });
+
+  test("renders a full Unicode summary admitted by Core without a projection warning", async () => {
+    vi.stubGlobal("WebGLRenderingContext", undefined);
+    vi.stubGlobal("navigator", {});
+    const neighborhood = validNeighborhood();
+    const unicode = "x".repeat(279) + "🌧";
+    const projection = {
+      ...neighborhood, nodes: neighborhood.nodes.map(node => ({ ...node, summary: unicode })),
+    };
+    const { setNeighborhood } = await mountNeighborhoodSurface(projection, "brane-current");
+    expect(document.querySelector<HTMLElement>(".spatial-status")?.dataset.semanticState).toBe("current");
+    expect(document.body.textContent).not.toContain("The related-item view could not be displayed.");
+    setNeighborhood({ ...projection, nodes: projection.nodes.map(node => ({ ...node, summary: unicode + "x" })) });
+    expect(document.body.textContent).toContain("The related-item view could not be displayed.");
+    setNeighborhood(projection);
+    expect(document.querySelector<HTMLElement>(".spatial-status")?.dataset.semanticState).toBe("current");
   });
 
   test("keeps an empty neighborhood-projection failure visible", async () => {

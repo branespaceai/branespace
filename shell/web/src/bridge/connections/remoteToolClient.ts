@@ -41,9 +41,13 @@ export function createRemoteToolOperations(client: TrustedRouteClient, recipient
     try {
       return parse(await client[method](request.path, {
         body: request.body, signal: options.signal, maxResponseBytes: MAX_RESPONSE_BYTES,
+        errorDetails: { 409: ["remote_source_oauth_runtime_unavailable"] },
       }));
     } catch (error) {
       if (error instanceof ApiClientError && error.kind === "http") {
+        if (error.status === 409 && error.detailCode === "remote_source_oauth_runtime_unavailable") {
+          throw new RemoteToolMutationError("refused", "oauth_runtime_unavailable");
+        }
         if (error.status === 409) throw new RemoteToolMutationError("conflict");
         if ([401, 403, 404, 422].includes(error.status ?? 0)) throw new RemoteToolMutationError("refused");
       }

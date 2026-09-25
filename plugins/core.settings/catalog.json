@@ -1,0 +1,6 @@
+{
+  "schema_version": 1,
+  "plugin_id": "ai.branespace.core.settings",
+  "summary": "Defines the shared settings contracts used by plugin configuration.",
+  "description": "Core contract library for settings documents and their lifecycle vocabulary. Each plugin owns its own configuration schema and defaults. This library does not configure providers, store credentials as settings, or grant permissions."
+}

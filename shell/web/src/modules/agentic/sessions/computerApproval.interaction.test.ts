@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { createWorkspaceFixture } from "../interactionFixtures/workspace.test.fixture";
 import { describe, test, vi, expect } from "vitest";
 import { CONVERSATION_TOOL_PROFILE, functionToolOperations } from "../../../../test-support/functionToolConversation";
@@ -9,6 +11,76 @@ import type { AgenticModuleBindings } from "../workspace/module";
 describe("Agentic workspace interaction boundary", () => {
   const { renderAgentic } = createWorkspaceFixture();
 
+  test("keeps full long-operation review scrollable separately from its decision controls", async () => {
+    const command = "inspect this complete passage; ".repeat(1_000);
+    const pending = pendingComputerOperationApproval();
+    const operation = { state: "pending" as const, operation: { ...pending.operation!, arguments: [command] } };
+    const turn: AgentSessionTurn = {
+      ...completedSessionTurn(["Review a long computer operation."], completedSubmission()),
+      state: "running", outputMessageId: null, outputTextBlocks: [], terminalAt: null,
+    };
+    const decide = vi.fn();
+    const { host } = await renderAgentic({
+      durableSession: sessionWithTurn(emptySession(), turn),
+      getAgentSessionComputerOperationApproval: vi.fn(async () => operation),
+      decideAgentSessionComputerOperation: decide,
+    });
+    const panel = await waitForElement<HTMLElement>(host, ".agentic-operation-approval:not([hidden])");
+    host.classList.add("product-shell");
+    const style = document.createElement("style");
+    // jsdom needs each production file without its single outer CSS layer.
+    style.textContent = ["agentic-base.css", "agentic-stage.css"].map(file =>
+      readFileSync(resolve("src/modules/agentic/workspace", file), "utf8")
+        .replace("@layer br.layout {", "").replace(/}\s*$/, "")
+    ).join("\n");
+    host.append(style);
+    const body = panel.querySelector<HTMLElement>(".ui-alert__message")!;
+    const actions = panel.querySelector<HTMLElement>(".ui-alert__actions")!;
+    expect(getComputedStyle(panel.parentElement!).display).toBe("flex");
+    expect(getComputedStyle(panel.parentElement!).flexShrink).toBe("0");
+    expect(getComputedStyle(host.querySelector(".agentic-layout")!).overflowY).toBe("auto");
+    expect(getComputedStyle(panel).minHeight).toBe("0px");
+    expect(getComputedStyle(panel.querySelector(".ui-alert")!).alignItems).toBe("stretch");
+    expect(getComputedStyle(body).overflowY).toBe("auto");
+    expect(getComputedStyle(body).minHeight).toBe("0px");
+    expect(getComputedStyle(actions).flexShrink).toBe("0");
+    expect(body.contains(actions)).toBe(false);
+    expect(body.querySelector("code")?.textContent).toContain(JSON.stringify(command));
+    expect(body.querySelector<HTMLElement>("[aria-label='Exact computer operation details']")?.tabIndex).toBe(0);
+    expect(queryButton(actions, "Approve once")?.disabled).toBe(false);
+    expect(queryButton(actions, "Deny")?.disabled).toBe(false);
+    expect(decide).not.toHaveBeenCalled();
+  });
+
+
+  test("keeps the approval dock visible when another approval controller is hidden", async () => {
+    const runningTurn: AgentSessionTurn = {
+      ...completedSessionTurn(["Review one computer operation."], completedSubmission()),
+      state: "running", outputMessageId: null, outputTextBlocks: [], terminalAt: null,
+    };
+    const { host } = await renderAgentic({
+      functionTools: functionToolOperations(),
+      durableSession: sessionWithTurn(emptySession(), runningTurn),
+      getAgentSessionComputerOperationApproval: vi.fn(async () => pendingComputerOperationApproval()),
+    });
+    const panel = await waitForElement<HTMLElement>(host, ".agentic-operation-approval:not([hidden])");
+    const dock = panel.parentElement!;
+    expect(dock.querySelector(".agentic-tool-consent[hidden]")).not.toBeNull();
+    // jsdom does not cascade CSS layers. Keep production rules intact while
+    // unwrapping the file's single outer layer for this visibility regression.
+    const style = document.createElement("style");
+    style.textContent = readFileSync(resolve("src/modules/agentic/workspace/agentic-base.css"), "utf8")
+      .replace("@layer br.layout {", "").replace(/}\s*$/, "");
+    host.append(style);
+    expect(getComputedStyle(dock).display).not.toBe("none");
+    const tool = dock.querySelector<HTMLElement>(".agentic-tool-consent")!;
+    panel.hidden = true;
+    expect(getComputedStyle(dock).display).toBe("none");
+    tool.hidden = false;
+    expect(getComputedStyle(dock).display).not.toBe("none");
+    tool.hidden = true;
+    expect(getComputedStyle(dock).display).toBe("none");
+  });
 
   test.each([
     undefined, CONVERSATION_TOOL_PROFILE.executionProfile, CONTEXTUAL_FUNCTION_TOOLS,
@@ -60,8 +132,11 @@ describe("Agentic workspace interaction boundary", () => {
       "agentic-operation-approval-dock",
     );
     expect(panel.closest("form")).toBeNull();
-    expect(panel.getAttribute("role")).toBe("alertdialog");
-    expect(panel.getAttribute("aria-live")).toBe("assertive");
+    expect(panel.getAttribute("role")).toBe("region");
+    expect(panel.querySelector(".br-notice.ui-alert--warning")).not.toBeNull();
+    expect(panel.parentElement?.parentElement).toBe(host.querySelector(".agentic-composer")?.parentElement);
+    expect(panel.parentElement!.compareDocumentPosition(host.querySelector(".agentic-composer")!) & Node.DOCUMENT_POSITION_FOLLOWING).not.toBe(0);
+    expect(panel.getAttribute("aria-live")).toBe("polite");
     expect(panel.getAttribute("aria-atomic")).toBe("true");
     expect(panel.getAttribute("aria-labelledby")).toBeTruthy();
     expect(panel.getAttribute("aria-describedby")).toBeTruthy();
@@ -82,6 +157,8 @@ describe("Agentic workspace interaction boundary", () => {
 
     const approve = queryButton(panel, "Approve once");
     expect(approve).not.toBe(document.activeElement);
+    expect(approve?.dataset.variant).toBe("primary");
+    expect(queryButton(panel, "Deny")?.dataset.variant).toBe("secondary");
     expect(approve?.classList.contains("ui-action--primary")).toBe(true);
     expect(queryButton(panel, "Deny")?.classList.contains("ui-action")).toBe(true);
     const choice = decision === "approve" ? approve : queryButton(panel, "Deny");
@@ -312,6 +389,49 @@ describe("Agentic workspace interaction boundary", () => {
     }
   });
 
+  test("a late aborted poll cannot re-enable an in-flight exact decision", async () => {
+    vi.useFakeTimers();
+    try {
+      const turn: AgentSessionTurn = {
+        ...completedSessionTurn(["Use the computer."], completedSubmission()),
+        state: "running", outputMessageId: null, outputTextBlocks: [], terminalAt: null,
+      };
+      const late = deferred<ReturnType<typeof pendingComputerOperationApproval>>();
+      const decision = deferred<{ approvalId: string; state: "approved" }>();
+      const get = vi.fn<NonNullable<AgenticViewOperations["getAgentSessionComputerOperationApproval"]>>()
+        .mockResolvedValueOnce(pendingComputerOperationApproval())
+        .mockImplementationOnce(() => late.promise)
+        .mockResolvedValue({ state: "none", operation: null });
+      const decide = vi.fn(() => decision.promise);
+      const { host } = await renderAgentic({
+        awaitReady: false, durableSession: sessionWithTurn(emptySession(), turn),
+        getAgentSessionComputerOperationApproval: get, decideAgentSessionComputerOperation: decide,
+      });
+      await flushMicrotasks();
+      await vi.advanceTimersByTimeAsync(0);
+      await flushMicrotasks();
+      const panel = host.querySelector<HTMLElement>(".agentic-operation-approval")!;
+      await vi.advanceTimersByTimeAsync(500);
+      expect(get).toHaveBeenCalledTimes(2);
+      const approve = queryButton(panel, "Approve once")!;
+      approve.click();
+      await flushMicrotasks();
+      expect(decide).toHaveBeenCalledOnce();
+      late.resolve(pendingComputerOperationApproval());
+      await flushMicrotasks();
+      expect(approve.disabled).toBe(true);
+      expect(queryButton(panel, "Deny")?.disabled).toBe(true);
+      expect(panel.textContent).toContain("Approving this operation once");
+      approve.click();
+      expect(decide).toHaveBeenCalledOnce();
+      decision.resolve({ approvalId: pendingComputerOperationApproval().operation!.approvalId, state: "approved" });
+      await flushMicrotasks();
+      expect(panel.hidden).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   test("surfaces an unavailable approval channel and recovers the exact operation", async () => {
     vi.useFakeTimers();
     try {
@@ -369,7 +489,9 @@ describe("Agentic workspace interaction boundary", () => {
         .toBe(true);
       expect(queryButton(panel!, "Approve once")?.disabled).toBe(true);
       expect(queryButton(panel!, "Deny")?.disabled).toBe(true);
-      expect(document.activeElement).toBe(panel);
+      expect(document.activeElement).not.toBe(panel);
+      expect(panel?.textContent).not.toContain("Approval needed");
+      expect(panel?.querySelector(".ui-alert--warning")).not.toBeNull();
       expect(attention.mock.calls.at(-1)).toEqual([
         "2aaaaaaa-0000-0000-8000-000000000002",
         true,
@@ -618,8 +740,9 @@ describe("Agentic workspace interaction boundary", () => {
       await flushMicrotasks();
 
       expect(host.textContent).toContain(
-        "The bounded conversation context is unavailable.",
+        "This attempt stopped before the agent ran",
       );
+      expect(host.textContent).toContain("granting permission does not rerun it");
       expect(panel?.hidden).toBe(true);
       expect(attention.mock.calls.at(-1)?.[1]).toBe(false);
 

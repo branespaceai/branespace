@@ -176,6 +176,20 @@ def require_current_recovery_target(
         raise RelevanceExactRecoveryUnavailable("indexing recovery is unavailable") from exc
 
 
+def read_abandonment_proof(connection, record):
+    """Expose the owner's exact abandonment proof on a caller-owned snapshot."""
+    from branespace.data_layer.sqlite.relevance.projections.abandonments import read_abandonment
+
+    return read_abandonment(connection, record)
+
+
+def read_promoted_recovery_record(connection, maintenance_route_digest):
+    """Read the currently promoted record without acquiring or replaying work."""
+    return SQLiteRelevanceHostProjectionCoordinationStore(connection).get_promoted_for_route(
+        maintenance_route_digest
+    )
+
+
 def read_recovery_record(
     connection: DatabaseConnection, job_id: str
 ) -> RelevanceHostProjectionCoordinationRecord | None:

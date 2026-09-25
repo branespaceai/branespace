@@ -19,6 +19,7 @@ from branespace.surfaces.http.transport.request_validation import (
 
 from .contracts import (
     SpatialSemanticNeighborhoodEndpoint,
+    SpatialSemanticNeighborhoodEndpointBusy,
     SpatialSemanticNeighborhoodEndpointConflict,
     SpatialSemanticNeighborhoodEndpointCursorExpired,
     SpatialSemanticNeighborhoodEndpointCursorStale,
@@ -105,6 +106,12 @@ async def post_spatial_semantic_neighborhood_page_query(
         raise HTTPException(
             425,
             "Related context is being indexed.",
+            headers={**NO_STORE_HEADERS, "Retry-After": "2"},
+        ) from None
+    except SpatialSemanticNeighborhoodEndpointBusy:
+        raise HTTPException(
+            429,
+            "relevance.query_busy",
             headers={**NO_STORE_HEADERS, "Retry-After": "2"},
         ) from None
     except SpatialSemanticNeighborhoodEndpointNeedsAttention:

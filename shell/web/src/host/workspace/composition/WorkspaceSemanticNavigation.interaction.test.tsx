@@ -64,14 +64,20 @@ describe("Shell contribution workspace", () => {
         settings: () => undefined, profiles: () => undefined, providers: async () => [], enabled: () => true });
       return <>
         <ShellCompositionWorkspace agenticHost={agenticHost()} spatialEnabledByDefault
+          indexingNotice={indexing.notice}
           relevanceAuthorizationRevision={indexing.relevanceRevision()} onOpenIndexing={indexing.openRelevance}
           onOpenRelevancePermissions={permissions} />
         <IndexingDialog controller={indexing} name={value => value} onPermissions={permissions} onOperationalStatus={() => {}} />
       </>;
     }, host);
     activeDisposers.push(() => { dispose(); host.remove(); });
-    await waitFor(() => host.querySelector(".spatial-indexing-setup") !== null);
-    host.querySelector<HTMLButtonElement>(".spatial-indexing-setup")!.click();
+    await waitFor(() => host.textContent?.includes("Semantic indexing needs attention") === true);
+    const alert = host.querySelector(".conversation-recovery")!;
+    expect(alert.textContent).toContain("Reindexing needed (1)");
+    expect(alert.nextElementSibling?.classList.contains("agentic-composer")).toBe(true);
+    expect(alert.querySelectorAll(".agentic-notice")).toHaveLength(1);
+    expect(alert.querySelector(".spatial-indexing-setup")).toBeNull();
+    host.querySelector<HTMLButtonElement>(".conversation-indexing-review")!.click();
     await waitFor(() => document.body.textContent?.includes("The model or plugin setup has changed.") === true);
     expect(permissions).not.toHaveBeenCalled();
     expect(indexingOperations.startRelevanceReindex).not.toHaveBeenCalled();

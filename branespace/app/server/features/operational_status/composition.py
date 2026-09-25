@@ -3,6 +3,7 @@
 from datetime import UTC, datetime
 
 from branespace.app.services.operational_failures.commands import operational_connection
+from branespace.app.services.operational_failures.query import reconcile_existing_query_failures
 from branespace.app.services.operational_failures.recovery import OperationalRecovery
 from branespace.app.services.operational_failures.uncertainty import (
     reconcile_existing_tool_failures,
@@ -130,7 +131,14 @@ def _failure_view(failure, *, connection, mounted_runtime):
         and request.status in ("pending", "outcome_unknown")
         else None
     )
-    detail = _DETAILS[failure.diagnostic_code]
+    query = failure.operation == "relevance.query"
+    detail = (
+        "A related-item query ended without a confirmed outcome. It has not been repeated. You can continue chatting."
+        if query and unknown
+        else "A related-item query could not complete. You can continue chatting."
+        if query
+        else _DETAILS[failure.diagnostic_code]
+    )
     if request is not None and request.status == "failed":
         detail += " The latest recovery attempt failed; the problem remains active."
     elif request is not None and request.status == "inconclusive":
@@ -188,8 +196,12 @@ def _failure_view(failure, *, connection, mounted_runtime):
         else ("recovering" if pending else "outcome_unknown" if unknown else "unresolved"),
         "plugin_id": failure.plugin_id,
         "operation": failure.operation,
-        "scope_label": "Related items" if indexing else "Affected operation",
-        "title": "Related items unavailable"
+        "scope_label": "Related items" if indexing or query else "Affected operation",
+        "title": "Related-item query outcome unconfirmed"
+        if query and unknown
+        else "Related-item query unavailable"
+        if query
+        else "Related items unavailable"
         if indexing
         else ("Request outcome unconfirmed" if unknown else "Operation unavailable"),
         "detail": detail,
@@ -228,11 +240,12 @@ class AppOperationalEndpoint:
     ):
         self.home = app_home
         self.mounted = mounted_runtime
-        # Reconcile retained tool facts and audit once before this host starts
+        # Reconcile retained tool/query facts and audit once before this host starts
         # work, outside status reads. Failure must not block unrelated Core work.
         self._projection_audit_failed = False
         try:
             reconcile_existing_tool_failures(self.home)
+            reconcile_existing_query_failures(self.home)
             with (
                 operational_connection(self.home, readonly=True) as connection,
                 sqlite_read_snapshot(connection),

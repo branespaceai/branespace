@@ -443,6 +443,6 @@ function catalogStatus(operation: RemoteCatalogOperation | null, now: number): s
   if (operation === null) return "No catalog discovery recorded.";
   if (["reserved", "dispatch_started", "unavailable"].includes(operation.status)) return "Discovery is unresolved. Refresh to inspect it before starting another request.";
   if (operation.status === "rejected") return "Catalog discovery was rejected. Review the connection and access before trying again.";
-  if (!operation.catalogAvailable || (operation.expiresAtEpochMs ?? 0) <= now) return "Catalog discovery completed, but its live contents are unavailable. Review access before a new discovery.";
+  if (!operation.catalogAvailable || (operation.expiresAtEpochMs ?? 0) <= now) return "The previous tool discovery succeeded, but its live contents are unavailable or expired. Discover tools again, then select this connection’s tools in your Run Profile. Signing in does not add tools to a profile.";
   return "Catalog discovered. Choose tools in a Run Profile.";
 }
