@@ -5845,3 +5845,174 @@ home, Core, permission, model call, or user browser tab was changed. This
 frontend-only slice used synthetic transport responses; it adds no actual-plugin
 compatibility or production/release-qualification claim, and no exhaustive suite
 or release artifact was rebuilt.
+
+## 2026-09-26 — Explain text-profile file conflicts at Send
+
+Mode: R&D. Scope: a conversation with an editable draft but disabled Send.
+Read-only inspection of the reported live view showed a selected Agent profile,
+three included historical file versions, a disabled attachment picker, no active
+turn or permission notice, and a disabled Send whose tooltip incorrectly said
+“Send message”. The exact Shell gate is the text-only function-tool execution
+profile with nonempty submission attachments. Completed input/output artifacts
+are normally selected as bounded context; even generated output files can cause
+this conflict on the next turn. This was a missing explanation and recovery
+action, not evidence of a permission rejection or a stuck Run.
+
+The composer now projects that existing incompatibility as a standard `UiAlert`
+and an accurate Send tooltip. It offers explicit “Exclude files from next prompt”
+recovery, retaining stored artifacts, draft text and profile identity. Users can
+instead choose a profile supporting Text and files or exclude individual files.
+No file is silently discarded and no profile, grant, submission contract or Core
+policy is changed. Exclusion covers all eligible history versions, including
+those beyond the current bounded selection, so clearing slots cannot backfill
+other files. The action is fenced during active, uncertain or disposing work.
+
+| Scenario | Expected and observed | Regression/evidence |
+| --- | --- | --- |
+| Text-only profile after a completed generated file | Draft editable; Send blocked with visible guidance; no implicit submission | Four focused workspace cases; live DOM inspection identified the previously unlabelled gate |
+| Explicit bulk or individual exclusion | Send becomes available, files remain in history, draft/profile unchanged | Workspace controls and disposable browser |
+| Select a file-capable profile | Existing file selection retained; conflict disappears | Workspace regression and disposable browser |
+| Import a file, then select text-only profile | File and draft retained until explicit choice | Workspace regression |
+| Ten eligible historical files exceed the eight-file selection bound | Explicit exclusion prevents hidden backfill after another projection refresh | Composition regression with preview cleanup |
+| Active/uncertain turn, authority mutation, import, disposal or unmount | Exclusion changes neither draft nor selection | Eight composition guard cases |
+
+Verification commands and results (working directory `shell/web` unless noted):
+
+```bash
+npm run test:interaction -- src/modules/agentic/functionTools/sendReadiness.interaction.test.ts -t 'explains'
+# Before implementation: 3 failed, 18 skipped, 1.79s; warning absent.
+npm run test:interaction -- src/modules/agentic/functionTools/sendReadiness.interaction.test.ts
+# After implementation: 22 passed, 1.95s.
+npm run test:interaction -- src/modules/agentic/artifacts src/modules/agentic/workspace/agentic-composer-layout.test.ts src/modules/agentic/workspace/feedback.test.ts
+# 57 passed across 8 files, 1.58s; jsdom printed its existing scrollTo notices.
+npm run test:interaction -- src/modules/agentic/functionTools/sendReadiness.interaction.test.ts src/modules/agentic/artifacts/composition.interaction.test.ts
+# Final expanded regression set: 37 passed, 1.86s.
+npm run typecheck
+# Passed, including the final added tests.
+```
+
+From the repository root, the skill's
+`check_repository_structure.py --root shell/web/src/modules/agentic/<scope>`
+passed for each of `artifacts`, `functionTools`, and `workspace`; `git diff --check`
+also passed. Independent review found no material remaining defect in this
+bounded fix. Production/release qualification and paid model/tool calls were
+not run. The browser fixture validates Shell behavior with deterministic
+responses; no new plugin compatibility is claimed. No live profile, permission,
+file selection or submission was changed by the investigator. Vite picked up
+the source change automatically; no Core restart or manual user-tab reload was
+performed.
+
+The actual Shell workspace was exercised against a disposable fixture at
+`http://127.0.0.1:5197` with no Core proxy and rejecting effect operations:
+
+```bash
+# cwd: shell/web
+./node_modules/.bin/vite --config /private/tmp/browser-attachment-compatibility-20260926/vite.config.mjs
+```
+
+The standard warning and action were visible on desktop and at a 430-pixel
+viewport. Explicit exclusion enabled Send and preserved the draft/report;
+choosing the compatible profile kept the file included and enabled Send.
+Counters remained at zero effects. Inspected screenshots are preserved in
+`/private/tmp/browser-attachment-compatibility-20260926/`: `conflict.png`,
+`excluded.png`, `compatible-profile.png`, and `narrow-conflict.png`.
+A source edit caused Vite HMR during the first profile-switch observation; that
+observation was discarded and repeated after source stabilized. The fixture tab
+and temporary group were closed, its sole Vite PID 75677 was stopped, and
+`lsof -nP -iTCP:5197 -sTCP:LISTEN` confirmed no remaining listener. Live services
+were left running.
+
+## 2026-09-26 — Saved computer disappears after worker consumption
+
+Mode: R&D. The profile editor retained its saved computer selection but offered
+only “Saved computer unavailable”. Read-only live inspection confirmed the local
+macOS provider was loaded with its handler registered, no source/activation
+errors, and zero durable quarantined resources. Authenticated computer-resource
+inspection returned one resource with `execution_ready=false` and
+`unavailable_code=supervisor_unavailable`. Changing input support does not alter
+the saved computer identity. Safe evidence is retained in
+`/private/tmp/computer-availability-20260926/live-observation.json`.
+
+Reproduction identified a concrete lifecycle gap: freezing a worker into an
+operation consumes the resource's idle readiness slot. Inspection treated that
+empty slot as permanent unavailability, including after the unused operation
+lease closed. A failed initial supervisor launch had the same recovery gap.
+Explicit operation preparation could replenish it, but profile composition
+filtered the computer out before preparation could be reached.
+
+The runtime inspection now replenishes missing readiness through the existing
+supervisor manager, after fresh exact runtime, host, declaration, policy and
+binding validation. Quarantine prevents even that readiness work. Existing
+taint and identity-invalidated states remain closed. Readiness replacement is
+separate from a frozen operation: it neither replaces its worker nor invokes,
+replays or authorizes an operation. This follows Accepted ADR-122's existing
+pre-T1 readiness boundary and ADR-163's exact stable selection; no contract,
+permission, persistence or plugin-specific Core behavior was added.
+
+| Scenario | Expected and observed | Evidence |
+| --- | --- | --- |
+| Initial worker launch fails, then readiness becomes possible | Same resource becomes selectable without preparing an operation | Focused ownership regression |
+| Worker frozen into an operation, with lease open or closed | Fresh idle readiness; original lease identity, state and invocation count unchanged | Focused ownership regression |
+| Repeated inspection of ready worker | No repeated worker launch | Existing and expanded ownership tests |
+| Changed/malformed declaration, quarantine or manager refusal | Remains unavailable; no fallback or operation invocation | Focused negative cases |
+| Real installed macOS plugin: inspect → prepare → freeze → close unused lease → inspect | Old method stays unavailable; patched method returns ready with same reference and selection | Disposable real-plugin rehearsal |
+
+The rehearsal installed, enabled and activated Local macOS Computer Provider
+0.3.1 from its explicit source root into separate disposable homes. It used real
+clean-exec workers without a model call, T1 admission or computer payload.
+The baseline restored only the original inspection method from immutable commit
+`e108f741aed9f1e926e679a6e2bf7e04a2ec1587` inside the disposable process; the working
+tree was never reverted. Exact final commands from the repository root:
+
+```bash
+.venv/bin/python -u /private/tmp/computer-readiness-rehearsal-20260926/rehearse.py baseline-final unavailable --baseline
+.venv/bin/python -u /private/tmp/computer-readiness-rehearsal-20260926/rehearse.py patched-final ready
+```
+
+Both exited 0, respectively proving the expected failure and recovery. Final
+JSON evidence records one baseline and two patched supervisor processes with
+exact `EXACT_EXITED` custody after cleanup. The same directory's README explains
+earlier fixture setup and expectation corrections; only `baseline-final` and
+`patched-final` establish the final result.
+
+Focused checks from the repository root:
+
+```bash
+.venv/bin/python -m unittest tests.integration.extensions.runtime_computer.test_plugin_runtime_computer_supervisor_ownership
+# 19 passed, 0.075s.
+.venv/bin/python -m unittest tests.system.computer.supervision.test_computer_supervisor_manager_launch_recovery.ComputerSupervisorManagerLifecycleTests.test_unpublished_attached_proxy_fences_same_seal_until_exact_cleanup tests.system.computer.supervision.test_computer_supervisor_manager_launch_recovery.ComputerSupervisorManagerLifecycleTests.test_failed_restart_fences_same_seal_until_predecessor_exact_cleanup tests.system.computer.supervision.test_computer_supervisor_manager_launch_recovery.ComputerSupervisorManagerLifecycleTests.test_preclaim_restart_failure_does_not_fence_ready_predecessor
+# 3 passed, 0.449s.
+.venv/bin/python -m ruff check branespace/app/services/extensions/runtime/computer/computer_mount_state.py tests/integration/extensions/runtime_computer/test_plugin_runtime_computer_supervisor_ownership.py
+# All checks passed.
+.venv/bin/python -m unittest tests.integration.extensions.runtime_computer.test_plugin_runtime_computer_supervisor_ownership tests.integration.extensions.runtime_computer.test_plugin_runtime_computer_catalog_inspection
+# Earlier broader check: 34 tests, 3 failures, 0.409s (before final added regression).
+git diff --check
+# Passed.
+```
+
+The broader check exposed three existing UUID-fixture failures in catalog
+inspection: `test_duplicate_generated_resource_reference_omits_the_later_alias`
+(two resources versus expected one),
+`test_records_are_stable_per_catalog_and_rotate_across_mounts`, and
+`test_selection_is_stable_across_mounts_and_resolves_each_fresh_reference`
+(resource UUID ending `001` versus expected `011`). Restoring exactly the two
+changed methods from HEAD through parsed AST inside an isolated Python process
+reproduced those same three failures in 0.010s. Their tests were not changed.
+The separate stale ownership assertion that only preparation restarts a dead
+idle worker already failed against the current baseline; its expectation now
+matches the preexisting inspection recovery behavior. New regressions reproduced
+the missing-slot failure before the fix and preserve frozen-lease identity,
+zero invocations, both quarantine forms and runtime-artifact drift rejection.
+
+Scoped skill structure checks passed for the computer runtime and its
+integration-test directory, with no exclusions beyond generated bytecode and
+no new exceptions. Source maximum is 1,000 lines; tests maximum is 821 lines.
+Final review found no permission, durable identity, kernel ownership or effect
+retry change. The preexisting catalog-fixture failures remain an explicit gap.
+
+The live inspection does not distinguish a consumed idle slot from every
+supervisor failure or invalidation latch, so its precise in-memory cause was
+not directly proved. The reproduced defect matches the reported state. The
+running Core and open profile editor were left unchanged; loading the Python
+fix still requires a user-controlled Core restart. No release qualification,
+exhaustive suite, release artifact rebuild or live operation was performed.

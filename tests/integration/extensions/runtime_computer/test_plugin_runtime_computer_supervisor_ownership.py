@@ -107,8 +107,10 @@ class MountedComputerResourceCatalogTests(unittest.TestCase):
             preparation.resource_reference,
             record.descriptor.resource_reference,
         )
-        self.assertEqual(manager.launch_count, 2)
-        self.assertEqual(resolver_calls, 2)
+        # Initial discovery and its readiness inspection can both encounter
+        # unavailable startup; explicit preparation then makes one fresh attempt.
+        self.assertEqual(manager.launch_count, 3)
+        self.assertEqual(resolver_calls, 3)
 
     def test_interruption_after_manager_launch_before_slot_store_fences_relaunch(
         self,
@@ -165,6 +167,74 @@ class MountedComputerResourceCatalogTests(unittest.TestCase):
         self.assertTrue(all(proxy.state == "closed" for proxy in manager.proxies))
         self.assertGreaterEqual(manager.close_count, 2)
 
+    def test_inspection_recovers_initial_launch_failure_without_preparing_an_operation(
+        self,
+    ) -> None:
+        manager = _FakeSupervisorManager()
+        manager.launch_unavailable = True
+        with (
+            patch(
+                "branespace.app.services.extensions.runtime.computer.computer_mount_state."
+                "ComputerProviderSupervisorManager",
+                return_value=manager,
+            ),
+            _patched_host_facts(),
+        ):
+            catalog = _mount((_facet(resolver=_valid_resolver, with_handler=True),))
+            (unavailable,) = _inspect(catalog)
+            manager.launch_unavailable = False
+            (recovered,) = _inspect(catalog)
+
+        self.assertFalse(unavailable.execution_ready)
+        self.assertTrue(recovered.execution_ready)
+        self.assertEqual(recovered.descriptor, unavailable.descriptor)
+        self.assertEqual(len(manager.proxies), 1)
+        self.assertEqual(manager.leases, [])
+        self.assertEqual(catalog._preparations, {})
+
+    def test_inspection_after_freeze_replenishes_only_readiness_not_the_frozen_operation(
+        self,
+    ) -> None:
+        for close_frozen in (False, True):
+            with self.subTest(close_frozen=close_frozen):
+                manager = _FakeSupervisorManager()
+                with (
+                    patch(
+                        "branespace.app.services.extensions.runtime.computer.computer_mount_state."
+                        "ComputerProviderSupervisorManager",
+                        return_value=manager,
+                    ),
+                    _patched_host_facts(),
+                ):
+                    catalog = _mount((_facet(resolver=_valid_resolver, with_handler=True),))
+                    (first,) = _inspect(catalog)
+                    prepared = catalog.prepare_resource(
+                        resource_reference=first.descriptor.resource_reference,
+                        identity=_identity(catalog, first.descriptor.resource_reference),
+                        durable_quarantined_physical_resource_lock_ids=(),
+                    )
+                    _freeze_resource(
+                        catalog,
+                        preparation=prepared,
+                        operation_id="00000000-0000-4000-8000-000000000106",
+                    )
+                    frozen = manager.leases[0]
+                    if close_frozen:
+                        frozen.close()
+                    (recovered,) = _inspect(catalog)
+                    (unchanged,) = _inspect(catalog)
+
+                self.assertTrue(recovered.execution_ready)
+                self.assertEqual(recovered, unchanged)
+                self.assertEqual(recovered.descriptor, first.descriptor)
+                self.assertEqual(manager.launch_count, 2)
+                self.assertEqual(manager.leases, [frozen])
+                self.assertEqual(frozen.closed, close_frozen)
+                self.assertEqual(frozen.invocation_count, 0)
+                self.assertEqual(frozen.proxy.state, "closed" if close_frozen else "frozen")
+                self.assertIsNot(manager.proxies[-1], frozen.proxy)
+                self.assertEqual(catalog._preparations, {})
+
     def test_false_final_ready_recognition_retains_proxy_for_exact_restart(
         self,
     ) -> None:
@@ -210,7 +280,138 @@ class MountedComputerResourceCatalogTests(unittest.TestCase):
         self.assertEqual(manager.launch_count, 2)
         self.assertEqual(manager.restart_count, 1)
 
-    def test_only_prepare_restarts_one_dead_ready_worker_after_fresh_validation(
+    def test_inspection_readiness_recovery_revalidates_fresh_declaration_before_launch(
+        self,
+    ) -> None:
+        def mutable_resolver(state):
+            def resolve():
+                return state[0]
+
+            return resolve
+
+        for changed in (object(), _declaration(display_label="Changed descriptor")):
+            with self.subTest(malformed=type(changed) is object):
+                manager = _FakeSupervisorManager()
+                manager.launch_unavailable = True
+                current = [_declaration()]
+                with (
+                    patch(
+                        "branespace.app.services.extensions.runtime.computer.computer_mount_state."
+                        "ComputerProviderSupervisorManager",
+                        return_value=manager,
+                    ),
+                    _patched_host_facts(),
+                ):
+                    catalog = _mount(
+                        (_facet(resolver=mutable_resolver(current), with_handler=True),)
+                    )
+                    _inspect(catalog)
+                    prior_launches = manager.launch_count
+                    manager.launch_unavailable = False
+                    current[0] = changed
+                    (rejected,) = _inspect(catalog)
+                    current[0] = _declaration()
+                    (latched,) = _inspect(catalog)
+                self.assertFalse(rejected.execution_ready)
+                self.assertFalse(latched.execution_ready)
+                self.assertEqual(manager.launch_count, prior_launches)
+                self.assertEqual(manager.proxies, [])
+
+    def test_inspection_recovery_rechecks_runtime_identity_after_resolver(self) -> None:
+        manager = _FakeSupervisorManager()
+        manager.launch_unavailable = True
+        mutate_identity = False
+
+        def resolver() -> ComputerResourceDescriptorDeclaration:
+            if mutate_identity:
+                object.__setattr__(facet, "_runtime_artifact_revision", "sha256:" + "d" * 64)
+            return _declaration()
+
+        facet = _facet(resolver=resolver, with_handler=True)
+        with (
+            patch(
+                "branespace.app.services.extensions.runtime.computer.computer_mount_state."
+                "ComputerProviderSupervisorManager",
+                return_value=manager,
+            ),
+            _patched_host_facts(),
+        ):
+            catalog = _mount((facet,))
+            _inspect(catalog)
+            prior_launches = manager.launch_count
+            manager.launch_unavailable = False
+            mutate_identity = True
+            (blocked,) = _inspect(catalog)
+        self.assertFalse(blocked.execution_ready)
+        self.assertEqual(manager.launch_count, prior_launches)
+        self.assertEqual(manager.proxies, [])
+
+    def test_inspection_does_not_replenish_readiness_under_quarantine(self) -> None:
+        for process_local in (False, True):
+            with self.subTest(process_local=process_local):
+                manager = _FakeSupervisorManager()
+                with (
+                    patch(
+                        "branespace.app.services.extensions.runtime.computer.computer_mount_state."
+                        "ComputerProviderSupervisorManager",
+                        return_value=manager,
+                    ),
+                    _patched_host_facts(),
+                ):
+                    catalog = _mount((_facet(resolver=_valid_resolver, with_handler=True),))
+                    (first,) = _inspect(catalog)
+                    prepared = catalog.prepare_resource(
+                        resource_reference=first.descriptor.resource_reference,
+                        identity=_identity(catalog, first.descriptor.resource_reference),
+                        durable_quarantined_physical_resource_lock_ids=(),
+                    )
+                    _freeze_resource(
+                        catalog,
+                        preparation=prepared,
+                        operation_id="00000000-0000-4000-8000-000000000107",
+                    )
+                    if process_local:
+                        catalog.retain_process_local_quarantine(prepared)
+                    (blocked,) = _inspect(
+                        catalog,
+                        durable_quarantine_ids=(
+                            () if process_local else (prepared.physical_resource_lock_id,)
+                        ),
+                    )
+                self.assertFalse(blocked.execution_ready)
+                self.assertEqual(blocked.unavailable_code, "resource_quarantined")
+                self.assertEqual(manager.launch_count, 1)
+                self.assertEqual(manager.leases[0].invocation_count, 0)
+
+    def test_inspection_cannot_override_manager_refusal_after_consumption(self) -> None:
+        manager = _FakeSupervisorManager()
+        with (
+            patch(
+                "branespace.app.services.extensions.runtime.computer.computer_mount_state."
+                "ComputerProviderSupervisorManager",
+                return_value=manager,
+            ),
+            _patched_host_facts(),
+        ):
+            catalog = _mount((_facet(resolver=_valid_resolver, with_handler=True),))
+            (first,) = _inspect(catalog)
+            prepared = catalog.prepare_resource(
+                resource_reference=first.descriptor.resource_reference,
+                identity=_identity(catalog, first.descriptor.resource_reference),
+                durable_quarantined_physical_resource_lock_ids=(),
+            )
+            _freeze_resource(
+                catalog, preparation=prepared, operation_id="00000000-0000-4000-8000-000000000108"
+            )
+            manager.launch_unavailable = True
+            (blocked,) = _inspect(catalog)
+        self.assertFalse(blocked.execution_ready)
+        self.assertEqual(len(manager.proxies), 1)
+        self.assertEqual(len(manager.leases), 1)
+        self.assertEqual(manager.leases[0].invocation_count, 0)
+        self.assertFalse(manager.leases[0].closed)
+
+    def test_inspection_recovers_one_dead_ready_worker_before_preparation(
         self,
     ) -> None:
         manager = _FakeSupervisorManager()
@@ -225,7 +426,7 @@ class MountedComputerResourceCatalogTests(unittest.TestCase):
             catalog = _mount((_facet(resolver=_valid_resolver, with_handler=True),))
             (ready,) = _inspect(catalog)
             manager.proxies[-1].alive = False
-            (dead,) = _inspect(catalog)
+            (recovered,) = _inspect(catalog)
             restart_count_before_prepare = manager.restart_count
             preparation = catalog.prepare_resource(
                 resource_reference=ready.descriptor.resource_reference,
@@ -234,12 +435,9 @@ class MountedComputerResourceCatalogTests(unittest.TestCase):
             )
 
         self.assertTrue(ready.execution_ready)
-        self.assertFalse(dead.execution_ready)
-        self.assertEqual(
-            dead.unavailable_code,
-            COMPUTER_RESOURCE_UNAVAILABLE_SUPERVISOR,
-        )
-        self.assertEqual(restart_count_before_prepare, 0)
+        self.assertTrue(recovered.execution_ready)
+        self.assertIsNone(recovered.unavailable_code)
+        self.assertEqual(restart_count_before_prepare, 1)
         self.assertEqual(manager.restart_count, 1)
         self.assertEqual(preparation.resource_reference, ready.descriptor.resource_reference)
 

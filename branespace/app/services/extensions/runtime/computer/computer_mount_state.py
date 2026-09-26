@@ -380,6 +380,7 @@ class _ComputerMountCatalogState:
                     and (not self._host_identity_invalidated)
                     and (not resource.contribution_invalidated)
                     and (not resource.identity_invalidated)
+                    and resource.binding.physical_resource_lock_id not in quarantine_ids
                     and self._observe_ready_proxy_for_inspection_locked(resource),
                 )
                 for resource in self._resources_by_reference.values()
@@ -736,22 +737,27 @@ class _ComputerMountCatalogState:
                 return True
             proxy = resource.ready_proxy
             recipe = resource.facet.supervisor_launch_recipe
-            if proxy is None or recipe is None or self._supervisor_tainted:
+            if recipe is None or self._supervisor_tainted:
                 return False
+            self._require_current_challenge_runtime_identity_locked(resource)
+            declaration = self._freshly_revalidate_resource_locked(resource)
+            self._require_current_challenge_runtime_identity_locked(resource)
             try:
+                if proxy is None:
+                    raise ComputerProviderSupervisorUnavailableError
                 replacement = self._supervisor_manager.restart_readiness(proxy)
             except ComputerProviderSupervisorUnavailableError:
                 replacement = self._supervisor_manager.launch(
                     recipe=recipe,
                     mounted_resource=resource.mounted_resource,
                     binding=resource.binding,
-                    declaration=resource.initial_declaration,
+                    declaration=declaration,
                 )
             resource.ready_proxy = replacement
             if not self._recognizes_ready_proxy_locked(resource):
                 raise ComputerProviderSupervisorUnavailableError
             return True
-        except ComputerProviderSupervisorUnavailableError:
+        except (ComputerProviderSupervisorUnavailableError, MountedComputerResourcesUnavailable):
             return False
         except BaseException:
             self._supervisor_tainted = True

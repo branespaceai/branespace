@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test, vi } from "vitest";
 import type { AgentSessionView, LocalArtifactImportOutcome } from "../../../contracts/agents/agentic";
-import { emptySession } from "../interactionFixtures/sessions.test.fixture";
+import { emptySession, completedSessionTurn, completedSubmission, sessionWithTurn } from "../interactionFixtures/sessions.test.fixture";
 import { buildWorkspace, type WorkspaceElements } from "../workspace/view";
 import { ArtifactCompositionController } from "./composition";
 
@@ -91,6 +91,81 @@ describe("Artifact composition import lifetime", () => {
     setup.controller.dispose();
     expect(revokeObjectURL).toHaveBeenCalledTimes(2);
   });
+
+  test("explicit file exclusion covers history outside the bounded selection without deleting stored files or the draft", async () => {
+    const completed = completedSessionTurn(["Keep these files."], completedSubmission());
+    const session = sessionWithTurn(emptySession(), { ...completed, attachments: Array.from({ length: 10 }, (_, index) => ({
+      ...completedImport().artifact!, artifactId: `historical-${index}`, versionId: `version-${index}`,
+      displayName: `history-${index}.png`, position: index + 1,
+    })) });
+    const canonical = JSON.stringify(session);
+    const setup = fixture(session);
+    setup.importLocalArtifact.mockResolvedValueOnce(completedImport());
+    await setup.controller.importFiles([new File(["image"], "image.png", { type: "image/png" })]);
+    setup.controller.syncDefaultArtifactContext(session);
+    setup.elements.goal.value = "Continue with text only.";
+    expect(setup.controller.submissionAttachments()).toHaveLength(8);
+    expect(setup.controller.eligibleArtifactVersionIds(session).size).toBe(10);
+    setup.onAttachmentCountChanged.mockClear();
+
+    setup.controller.excludeFilesFromNextPrompt();
+
+    expect(setup.controller.pendingCount).toBe(0);
+    expect(setup.controller.submissionAttachments()).toEqual([]);
+    expect(setup.controller.excludedVersionIds.size).toBe(10);
+    expect(setup.elements.attachmentList.children).toHaveLength(0);
+    expect(setup.elements.goal.value).toBe("Continue with text only.");
+    expect(document.activeElement).toBe(setup.elements.goal);
+    expect(JSON.stringify(session)).toBe(canonical);
+    expect(setup.onAttachmentCountChanged).toHaveBeenCalledExactlyOnceWith(8);
+    expect(setup.onProjectionChanged).toHaveBeenLastCalledWith(session);
+    expect(revokeObjectURL).toHaveBeenCalledExactlyOnceWith("blob:composition-preview");
+    setup.controller.syncDefaultArtifactContext(session);
+    expect(setup.controller.submissionAttachments()).toEqual([]);
+    expect(setup.importLocalArtifact).toHaveBeenCalledOnce();
+    setup.controller.dispose();
+    expect(revokeObjectURL).toHaveBeenCalledOnce();
+  });
+
+  test.each(["running", "authority", "uncertain", "active-turn", "disposed", "host-disposed", "unmounted", "importing"] as const)(
+    "file exclusion cannot change the draft while %s", async blocked => {
+      const setup = fixture(emptySession());
+      setup.importLocalArtifact.mockResolvedValueOnce(completedImport());
+      await setup.controller.importFiles([new File(["image"], "image.png", { type: "image/png" })]);
+      setup.elements.goal.value = "Preserve my exact draft.";
+      let importing: Promise<void> | undefined;
+      if (blocked === "running") setup.state.running = true;
+      if (blocked === "authority") setup.state.authorityChanging = true;
+      if (blocked === "uncertain") setup.state.uncertain = true;
+      if (blocked === "active-turn") setup.state.session = { ...emptySession(), summary: {
+        ...emptySession().summary, activeTurnId: "active-turn", activeTurnState: "running",
+      } };
+      if (blocked === "disposed") setup.controller.dispose();
+      if (blocked === "host-disposed") setup.state.disposed = true;
+      if (blocked === "unmounted") setup.state.elements = undefined;
+      if (blocked === "importing") importing = setup.controller.importFiles([
+        new File(["second"], "second.png", { type: "image/png" }),
+      ]);
+      const prior = {
+        attachments: setup.controller.submissionAttachments(), html: setup.elements.root.innerHTML,
+        changes: setup.onChange.mock.calls.length, countChanges: setup.onAttachmentCountChanged.mock.calls.length,
+        projections: setup.onProjectionChanged.mock.calls.length, revocations: revokeObjectURL.mock.calls.length,
+      };
+
+      setup.controller.excludeFilesFromNextPrompt();
+
+      expect(setup.controller.submissionAttachments()).toEqual(prior.attachments);
+      expect(setup.elements.root.innerHTML).toBe(prior.html);
+      expect(setup.elements.goal.value).toBe("Preserve my exact draft.");
+      expect(setup.controller.excludedVersionIds.size).toBe(0);
+      expect(setup.onChange).toHaveBeenCalledTimes(prior.changes);
+      expect(setup.onAttachmentCountChanged).toHaveBeenCalledTimes(prior.countChanges);
+      expect(setup.onProjectionChanged).toHaveBeenCalledTimes(prior.projections);
+      expect(revokeObjectURL).toHaveBeenCalledTimes(prior.revocations);
+      setup.controller.dispose();
+      if (importing) { setup.reply.resolve(completedImport()); await importing; }
+    },
+  );
 });
 
 function fixture(session?: AgentSessionView) {
@@ -102,20 +177,24 @@ function fixture(session?: AgentSessionView) {
   const reply = deferred<LocalArtifactImportOutcome>();
   const importLocalArtifact = vi.fn(() => reply.promise);
   const elements = buildWorkspace("import-lifetime");
-  const state: { elements: WorkspaceElements | undefined } = { elements };
+  const state: { elements: WorkspaceElements | undefined; session: AgentSessionView | undefined;
+    running: boolean; authorityChanging: boolean; uncertain: boolean; disposed: boolean } = {
+    elements, session, running: false, authorityChanging: false, uncertain: false, disposed: false,
+  };
   document.body.append(elements.root);
   const finish = vi.fn();
   const onChange = vi.fn();
   const onAttachmentCountChanged = vi.fn();
+  const onProjectionChanged = vi.fn();
   const controller = new ArtifactCompositionController({
     operations: { importLocalArtifact }, getElements: () => state.elements,
-    getSession: () => session, getSelectedProfile: () => undefined,
-    isRunning: () => false, isAuthorityChanging: () => false,
-    isUncertain: () => false, isDisposed: () => false,
+    getSession: () => state.session, getSelectedProfile: () => undefined,
+    isRunning: () => state.running, isAuthorityChanging: () => state.authorityChanging,
+    isUncertain: () => state.uncertain, isDisposed: () => state.disposed,
     request: () => ({ signal: new AbortController().signal, abort: vi.fn(), finish }),
-    onAttachmentCountChanged, onProjectionChanged: vi.fn(), onChange,
+    onAttachmentCountChanged, onProjectionChanged, onChange,
   });
-  return { controller, importLocalArtifact, reply, elements, state, finish, onChange, onAttachmentCountChanged };
+  return { controller, importLocalArtifact, reply, elements, state, finish, onChange, onAttachmentCountChanged, onProjectionChanged };
 }
 
 function completedImport(): LocalArtifactImportOutcome {

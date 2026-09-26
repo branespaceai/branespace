@@ -329,6 +329,35 @@ export class ArtifactCompositionController {
     );
   }
 
+  /** An explicit draft choice; stored conversation files and the profile stay intact. */
+  excludeFilesFromNextPrompt(): void {
+    const elements = this.options.getElements();
+    const session = this.options.getSession();
+    if (elements === undefined || this.#disposed || this.options.isDisposed() ||
+        this.#importingArtifacts || this.options.isRunning() ||
+        this.options.isAuthorityChanging() || this.options.isUncertain() ||
+        session?.summary.activeTurnId != null) return;
+    const previousCount = this.submissionAttachmentCount();
+    // Exclude all eligible history, including files outside the bounded current
+    // selection, so clearing a slot cannot silently backfill another file.
+    if (session) for (const versionId of this.eligibleArtifactVersionIds(session)) {
+      this.#excludedContextArtifactVersionIds.add(versionId);
+    }
+    for (const url of this.#attachmentPreviewUrls.values()) revokeAttachmentPreviewUrl(url);
+    this.#attachmentPreviewUrls.clear();
+    this.#attachments = [];
+    this.#conversationContextAttachments = [];
+    renderAttachments(elements, [], this.#attachmentPreviewUrls);
+    if (session) this.syncDefaultArtifactContext(session, false);
+    if (!this.#defaultContextWarningVisible) {
+      announceHiddenAttachmentStatus(elements, "Files excluded from the next prompt. Stored files remain available.");
+    }
+    this.options.onAttachmentCountChanged(previousCount);
+    if (session) this.options.onProjectionChanged(session);
+    this.options.onChange();
+    elements.goal.focus();
+  }
+
   syncDefaultArtifactContext(
     view: AgentSessionView,
     invalidateAuthority = true,

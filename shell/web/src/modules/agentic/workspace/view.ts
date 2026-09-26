@@ -66,6 +66,9 @@ export interface WorkspaceElements {
   readonly attachments: HTMLInputElement;
   readonly attachmentLoading: HTMLElement;
   readonly attachmentStatus: HTMLElement;
+  readonly attachmentCompatibility: HTMLElement;
+  readonly excludePromptFiles: HTMLButtonElement;
+  readonly disposeAttachmentCompatibility: () => void;
   readonly attachmentList: HTMLElement;
   readonly goal: HTMLTextAreaElement;
   readonly run: HTMLButtonElement;
@@ -595,6 +598,17 @@ export function buildWorkspace(viewId: string, onProfileSelect: (value: string) 
   );
   artifactDialog.body.append(artifactDialogBody);
 
+  const attachmentCompatibility = element("div", "agentic-attachment-compatibility");
+  attachmentCompatibility.hidden = true;
+  const excludePromptFiles = button("Exclude files from next prompt", "ui-action ui-action--primary");
+  excludePromptFiles.dataset.variant = "primary";
+  const disposeAttachmentCompatibility = render(() => createComponent(UiAlert, {
+    severity: "warning", role: "status", title: "Selected files need a compatible profile",
+    children: "This profile accepts text only, but files are selected for the next prompt. Choose a profile with Text and files to use them, or exclude them to continue with text only.",
+    actions: excludePromptFiles,
+  }), attachmentCompatibility);
+  form.append(attachmentCompatibility);
+
   const goal = document.createElement("textarea");
   goal.rows = 2;
   goal.maxLength = 16_384;
@@ -747,6 +761,9 @@ export function buildWorkspace(viewId: string, onProfileSelect: (value: string) 
     attachmentStatus,
     attachmentList,
     goal,
+    attachmentCompatibility,
+    excludePromptFiles,
+    disposeAttachmentCompatibility,
     run,
     result,
     resultSection,

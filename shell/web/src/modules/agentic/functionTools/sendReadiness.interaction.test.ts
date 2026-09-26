@@ -5,7 +5,7 @@ import { FunctionToolProfileToolsChangedError, FunctionToolCatalogReadinessError
 import { ApiClientError } from "../../../bridge/transport/apiClient";
 import type { AgenticViewOperations, AgentSessionTurn, AgentSessionView } from "../../../contracts/agents/agentic";
 import { emptySession, completedArtifactImport, completedSessionTurn, completedSubmission, sessionWithTurn, SESSION_ID } from "../interactionFixtures/sessions.test.fixture";
-import { profileMenuItems, selectComposerProfile, queryButton, deferred, waitFor, waitForToolPermissionRead, waitForAbort } from "../interactionFixtures/browser.test.fixture";
+import { profileMenuItems, selectComposerProfile, queryButton, queryArtifactContextButton, deferred, waitFor, waitForToolPermissionRead, waitForAbort } from "../interactionFixtures/browser.test.fixture";
 import { ACTIVE_GRANT_REVIEW, GRANT_REVIEW } from "../../../../test-support/functionToolGrants";
 import { CONTEXTUAL_FUNCTION_TOOLS, OPTIONAL_CONTEXT_FUNCTION_TOOLS } from "../../../contracts/functionTools/functionTools";
 import { SEQUENTIAL_PRESET_ID, runControlsFixture } from "../interactionFixtures/profiles.test.fixture";
@@ -179,6 +179,100 @@ describe("Agentic workspace interaction boundary", () => {
       goalTextBlocks: ["Read the attached context."],
       attachments: attached ? [imported.artifact] : [], attachmentEgressConfirmed: attached,
     }));
+  });
+
+  test.each(["exclude", "context", "profile"] as const)("text-only profile explains inherited output files and recovers after explicit %s choice", async recovery => {
+    const tools = functionToolOperations();
+    const textProfile = CONVERSATION_TOOL_PROFILE;
+    const fileProfile = { ...textProfile, presetId: `preset_${"c".repeat(32)}`,
+      displayName: "Text and files profile", executionProfile: OPTIONAL_CONTEXT_FUNCTION_TOOLS } as const;
+    tools.listFunctionToolProfiles.mockResolvedValue({ presets: [textProfile, fileProfile], limit: 50, returnedCount: 2, nextAfterPresetId: null });
+    tools.inspectFunctionToolGrants.mockImplementation(async ({ presetId }) => ({
+      ...ACTIVE_GRANT_REVIEW, presetId,
+      requirements: ACTIVE_GRANT_REVIEW.requirements.map(item => presetId === fileProfile.presetId && item.role === "model_tools"
+        ? { ...item, grant: { ...item.grant, authorityScopeSchemaId: "model.infer.contextual_tools.authority_scope.v2" } } : item),
+    }));
+    const file = new File(["Synthetic generated report"], "report.txt", { type: "text/plain" });
+    const artifact = completedArtifactImport(file).artifact!;
+    const completed = completedSessionTurn(["Generate a report."], completedSubmission());
+    const priorTurn: AgentSessionTurn = { ...completed, outputArtifacts: [
+      { ...artifact, position: 1, sessionId: SESSION_ID, turnId: completed.turnId },
+    ] };
+    const { host, operations } = await renderAgentic({ functionTools: tools,
+      durableSession: sessionWithTurn(emptySession(), priorTurn),
+      sequentialCatalog: { defaultPresetId: textProfile.presetId, presets: [] } });
+    await waitForToolPermissionRead(tools);
+    const goal = host.querySelector<HTMLTextAreaElement>(".agentic-field--goal textarea")!;
+    const send = host.querySelector<HTMLButtonElement>(".agentic-run-action")!;
+    goal.value = "Thank you for that report.";
+    goal.dispatchEvent(new Event("input", { bubbles: true }));
+    expect(goal.disabled).toBe(false);
+    expect(send.disabled).toBe(true);
+    expect(host.querySelector(".agentic-attachment-item")).toBeNull();
+    expect(queryArtifactContextButton(host, "Don’t use in next prompt", "report.txt")).toBeDefined();
+    const warning = host.querySelector<HTMLElement>(".agentic-attachment-compatibility");
+    expect(warning).not.toBeNull();
+    expect(warning!.hidden).toBe(false);
+    expect(warning!.textContent).toContain("text only");
+    expect(warning!.textContent).toContain("Text and files");
+    expect(send.getAttribute("data-ui-tooltip")).toContain("files");
+    send.click();
+    expect(tools.submit).not.toHaveBeenCalled();
+    expect(operations.submitAgentSessionTurn).not.toHaveBeenCalled();
+
+    if (recovery !== "profile") {
+      if (recovery === "exclude") queryButton(warning!, "Exclude files from next prompt")!.click();
+      else queryArtifactContextButton(host, "Don’t use in next prompt", "report.txt")!.click();
+      expect(queryArtifactContextButton(host, "Use in next prompt", "report.txt")).toBeDefined();
+    } else {
+      selectComposerProfile(host, fileProfile.presetId);
+      await waitForToolPermissionRead(tools);
+      expect(queryArtifactContextButton(host, "Don’t use in next prompt", "report.txt")).toBeDefined();
+    }
+    await waitFor(() => !send.disabled);
+    expect(warning!.hidden).toBe(true);
+    expect(goal.value).toBe("Thank you for that report.");
+    expect(host.querySelector<HTMLButtonElement>(".agentic-profile-trigger")!.value)
+      .toBe(recovery === "profile" ? fileProfile.presetId : textProfile.presetId);
+    expect(tools.submit).not.toHaveBeenCalled();
+    expect(operations.grantModelOnlyRunAuthority).not.toHaveBeenCalled();
+    expect(tools.decideInitial).not.toHaveBeenCalled();
+  });
+
+  test("switching to a text-only profile explains pending imported files without discarding the draft", async () => {
+    const tools = functionToolOperations();
+    const file = new File(["Synthetic unsent file"], "draft.txt", { type: "text/plain" });
+    const imported = completedArtifactImport(file);
+    const importLocalArtifact = vi.fn(async () => imported);
+    const { host } = await renderAgentic({ functionTools: tools, importLocalArtifact });
+    const input = host.querySelector<HTMLInputElement>('input[type="file"]')!;
+    Object.defineProperty(input, "files", { configurable: true, value: [file] });
+    input.dispatchEvent(new Event("change", { bubbles: true }));
+    await waitFor(() => host.querySelector(".agentic-attachment-item") !== null &&
+      host.querySelector<HTMLButtonElement>(".agentic-profile-trigger")?.disabled === false);
+    selectComposerProfile(host, CONVERSATION_TOOL_PROFILE.presetId);
+    await waitForToolPermissionRead(tools);
+    const goal = host.querySelector<HTMLTextAreaElement>(".agentic-field--goal textarea")!;
+    goal.value = "Keep this draft and its file.";
+    goal.dispatchEvent(new Event("input", { bubbles: true }));
+    const warning = host.querySelector<HTMLElement>(".agentic-attachment-compatibility");
+    expect(warning).not.toBeNull();
+    expect(warning!.hidden).toBe(false);
+    expect(warning!.textContent).toContain("text only");
+    expect(goal.disabled).toBe(false);
+    expect(queryButton(host, "Send")!.disabled).toBe(true);
+    expect(input.disabled).toBe(true);
+    expect(host.querySelector(".agentic-attachment-item")?.textContent).toContain("draft.txt");
+    expect(goal.value).toBe("Keep this draft and its file.");
+    expect(importLocalArtifact).toHaveBeenCalledOnce();
+    expect(tools.submit).not.toHaveBeenCalled();
+    queryButton(warning!, "Exclude files from next prompt")!.click();
+    expect(warning!.hidden).toBe(true);
+    expect(queryButton(host, "Send")!.disabled).toBe(false);
+    expect(host.querySelector(".agentic-attachment-item")).toBeNull();
+    expect(goal.value).toBe("Keep this draft and its file.");
+    expect(host.querySelector<HTMLButtonElement>(".agentic-profile-trigger")!.value).toBe(CONVERSATION_TOOL_PROFILE.presetId);
+    expect(tools.submit).not.toHaveBeenCalled();
   });
 
   test("selects an opt-in tool Profile and submits its fixed model through canonical turn approval", async () => {

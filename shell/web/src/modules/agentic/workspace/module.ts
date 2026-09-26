@@ -393,6 +393,9 @@ class AgenticWorkspaceController implements FrontendViewController {
       },
       { signal: this.#lifecycle.signal },
     );
+    elements.excludePromptFiles.addEventListener("click", () => this.#artifacts.excludeFilesFromNextPrompt(), {
+      signal: this.#lifecycle.signal,
+    });
     elements.form.addEventListener(
       "submit",
       (event) => {
@@ -516,6 +519,7 @@ class AgenticWorkspaceController implements FrontendViewController {
     this.#elements?.profile.dispose();
     this.#elements?.profileLoadNotice.dispose();
     this.#elements?.disposeOperationApproval();
+    this.#elements?.disposeAttachmentCompatibility();
     this.#elements?.authorityDialog.dispose();
     this.#elements?.artifactDialog.dispose();
     this.#elements?.root.remove();
@@ -594,6 +598,11 @@ class AgenticWorkspaceController implements FrontendViewController {
       this.#turns?.cancelling ||
       (this.#turns?.uncertain ?? false);
     const sessionActive = this.#session.selected?.summary.activeTurnId != null;
+    const textProfileHasFiles = functionProfile &&
+      this.#profiles.selectedProfile?.preset.executionProfile === TEXT_FUNCTION_TOOLS &&
+      this.#artifacts.submissionAttachmentCount() > 0;
+    elements.attachmentCompatibility.hidden = !textProfileHasFiles;
+    elements.excludePromptFiles.disabled = locked || sessionActive;
     elements.profile.setDisabled(locked || !authorityAvailable);
     elements.authorize.disabled =
       locked || !authorityAvailable || !presetSelected || !modelSelected || authorityActive;
@@ -634,7 +643,7 @@ class AgenticWorkspaceController implements FrontendViewController {
       !(functionProfile ? canPrepareTools : authorityActive) ||
       (functionProfile && (
         (this.#profiles.selectedProfile?.preset.executionProfile === CONTEXTUAL_FUNCTION_TOOLS && this.#artifacts.submissionAttachments().length === 0) ||
-        (this.#profiles.selectedProfile?.preset.executionProfile === TEXT_FUNCTION_TOOLS && this.#artifacts.submissionAttachments().length > 0)
+        textProfileHasFiles
       )) ||
       sessionActive ||
       elements.goal.value.trim().length === 0;
@@ -652,13 +661,15 @@ class AgenticWorkspaceController implements FrontendViewController {
                 ? functionProfile ? "Review this profile’s tool permissions" : "Authorize this exact profile before sending"
                 : functionProfile && this.#profiles.selectedProfile?.preset.executionProfile === CONTEXTUAL_FUNCTION_TOOLS && this.#artifacts.submissionAttachments().length === 0
                   ? "This older file Profile needs an attachment. Edit and save it in Settings → Profiles to make files optional."
-                  : sessionActive
-                    ? "This conversation is already working"
-                    : elements.goal.value.trim().length === 0
-                      ? "Enter a message"
-                      : locked
-                        ? "The composer is busy"
-                        : "Send message");
+                  : textProfileHasFiles
+                    ? "Choose a profile with Text and files, or exclude the selected files"
+                    : sessionActive
+                      ? "This conversation is already working"
+                      : elements.goal.value.trim().length === 0
+                        ? "Enter a message"
+                        : locked
+                          ? "The composer is busy"
+                          : "Send message");
   }
 }
 const CANONICAL_SESSION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
