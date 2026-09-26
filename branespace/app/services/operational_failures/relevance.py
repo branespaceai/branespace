@@ -15,7 +15,13 @@ from branespace.app.services.relevance.maintenance.runtime import (
 )
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
 from branespace.kernel.domain.relevance.host_projection_jobs import (
+    RelevanceHostProjectionCoverageState as Coverage,
+)
+from branespace.kernel.domain.relevance.host_projection_jobs import (
     RelevanceHostProjectionLifecycleState as Lifecycle,
+)
+from branespace.kernel.domain.relevance.host_projection_jobs import (
+    RelevanceHostProjectionOperationKind as OperationKind,
 )
 from branespace.kernel.domain.substrate.branes import RelationTargetType
 from branespace.kernel.domain.substrate.operational_failures import (
@@ -162,6 +168,28 @@ def current_promotion_proves_resolution(owner, record, failure):
         return _promotion_resolution_evidence(connection, record, failure) is not None
 
 
+def _historical_attempt_is_settled(record):
+    """Accept exact owner receipts, independently of current index availability."""
+    if record.lifecycle_state is not Lifecycle.INVALIDATED:
+        return False
+    if record.inflight_operation is not None:
+        return (
+            record.terminal_provider_outcome == "not_committed"
+            and record.terminal_provider_outcome_digest is not None
+        )
+    checkpoint = record.checkpoint
+    # Finalization cannot be reached until earlier opened operations settle.
+    # A later invalidation may preserve that proof without ever promoting it.
+    return (
+        record.terminal_provider_outcome is None
+        and record.terminal_provider_outcome_digest is None
+        and checkpoint.coverage is Coverage.COMPLETE
+        and checkpoint.settled_operation_kind is OperationKind.FINALIZE
+        and checkpoint.settled_operation_id is not None
+        and checkpoint.provider_receipt_digest is not None
+    )
+
+
 def _promotion_resolution_evidence(connection, record, failure):
     """Read exact owner proof; a replacement's success alone never settles uncertainty."""
     from .commands import read_failure_history
@@ -197,16 +225,13 @@ def _promotion_resolution_evidence(connection, record, failure):
         if (
             prior is None
             or problem_key(prior) != failure.problem_key
-            or prior.lifecycle_state is not Lifecycle.INVALIDATED
-            or prior.inflight_operation is None
-            or prior.terminal_provider_outcome != "not_committed"
-            or prior.terminal_provider_outcome_digest is None
+            or not _historical_attempt_is_settled(prior)
         ):
             return None
         proofs.append({"job_id": job_id, "proof": evidence_for_record(prior)[0].revision})
     if not proofs:
         return evidence_for_record(record)
-    # Evidence revisions are owner-authored digests. Bind all retained abort
+    # Evidence revisions are owner-authored digests. Bind all retained settlement
     # proofs without exceeding the envelope's eight evidence-link limit; their
     # original Job links and observations remain in this episode's history.
     return (
@@ -214,7 +239,7 @@ def _promotion_resolution_evidence(connection, record, failure):
             RelationTargetType.JOB,
             record.job_id,
             _canonical_digest(
-                {"promotion": evidence_for_record(record)[0].revision, "aborts": proofs}
+                {"promotion": evidence_for_record(record)[0].revision, "settlements": proofs}
             ),
         ),
     )
@@ -443,13 +468,8 @@ def _reconcile_settled_indexing_failures(owner):
                         continue
                     # Known failures need current availability proof, including
                     # a promotion whose resolution observation was missed.
-                    # Unknown effects retain their independent abort/history
+                    # Unknown effects retain their independent receipt/history
                     # proof requirements even when a successor is available.
-                    if (
-                        failure.outcome == "outcome_unknown"
-                        and prior.terminal_provider_outcome != "not_committed"
-                    ):
-                        continue
                     promoted = read_promoted_recovery_record(
                         connection, prior.maintenance_route_digest
                     )

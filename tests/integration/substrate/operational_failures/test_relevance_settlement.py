@@ -1,4 +1,4 @@
-"""Known abort proof must settle an indexing incident after a current promotion."""
+"""Exact settled attempts must resolve indexing incidents after current promotion."""
 
 from dataclasses import replace
 from unittest import TestCase
@@ -14,6 +14,9 @@ from branespace.app.services.relevance.maintenance.contracts import (
     RelevanceHostProjectionMaintenanceState as State,
 )
 from branespace.data_layer.sqlite.operational_failures.store import SQLiteOperationalFailureStore
+from branespace.kernel.domain.relevance.host_projection_jobs import (
+    RelevanceHostProjectionCoverageState as Coverage,
+)
 from tests.integration.relevance.maintenance import test_service as fixtures
 from tests.integration.relevance.maintenance._fixtures import metadata
 from tests.integration.substrate.operational_failures import test_relevance as operational_fixtures
@@ -103,6 +106,35 @@ class IndexingSettlementTests(TestCase):
         failure = commands.read_active_failure(self.home, problem_key(aborted))
         return owner, aborted, unresolved, promoted, failure
 
+    def _recover_and_finalize(self, owner, generation):
+        original = self._create(metadata(generation), target=1)
+        owner.fail_next_execute = True
+        self.assertEqual(owner.run_once().state, State.RETRY)
+        unresolved = self._record(original.job_id)
+        self.assertEqual(owner.run_once().state, State.RECOVERED)
+        self.assertEqual(owner.run_once().state, State.FINALIZED)
+        settled = self._record(original.job_id)
+        self.assertIsNone(settled.inflight_operation)
+        self.assertIsNone(settled.promotion)
+        return settled, unresolved
+
+    def _retained_mixed_settlements(self):
+        owner = fixtures._MaintenanceHarness(home=self.home, current_revision=1)
+        aborted, _ = self._abort(owner, 1)
+        finalized, unresolved = self._recover_and_finalize(owner, 2)
+        owner._drifted = True
+        self.assertEqual(owner.run_once().state, State.INVALIDATED)
+        owner._drifted = False
+        finalized = self._record(finalized.job_id)
+        previous, _ = self._recover_and_finalize(owner, 3)
+        with patch.object(relevance, "_resolve_promotion"):
+            self.assertEqual(owner.run_once().state, State.PROMOTION_RESERVED)
+            self.assertEqual(owner.run_once().state, State.PROMOTED)
+            promoted = self._promote(owner, 4)
+        previous = self._record(previous.job_id)
+        failure = commands.read_active_failure(self.home, problem_key(aborted))
+        return owner, (aborted, finalized, previous), unresolved, promoted, failure
+
     def _report_promotion(self, owner, promoted, failure):
         relevance.report_maintenance_attempt(
             owner,
@@ -118,6 +150,141 @@ class IndexingSettlementTests(TestCase):
         self._promote(owner, 2)
         self.assertEqual(self._record(original.job_id), aborted)
         self.assertIsNone(commands.read_active_failure(self.home, problem_key(aborted)))
+
+    def test_current_promotion_resolves_abort_finalized_and_previously_promoted_attempts(self):
+        owner, originals, _, promoted, failure = self._retained_mixed_settlements()
+        self.assertEqual(originals[0].terminal_provider_outcome, "not_committed")
+        self.assertIsNone(originals[1].promotion)
+        self.assertIsNotNone(originals[2].promotion.promoted_at)
+        with commands.operational_connection(self.home, readonly=True) as connection:
+            before = SQLiteOperationalFailureStore(connection).history(failure.failure_id)
+
+        self._report_promotion(owner, promoted, failure)
+
+        self.assertIsNone(commands.read_active_failure(self.home, failure.problem_key))
+        self.assertEqual(tuple(self._record(item.job_id) for item in originals), originals)
+        with commands.operational_connection(self.home, readonly=True) as connection:
+            after = SQLiteOperationalFailureStore(connection).history(failure.failure_id)
+        self.assertEqual(after[:-1], before)
+        self.assertEqual(after[-1].event_type, "core.operational_failure.resolved")
+
+    def test_startup_repairs_missed_resolution_after_exact_receipt_recovery_and_promotion(self):
+        owner = fixtures._MaintenanceHarness(home=self.home, current_revision=1)
+        original, _ = self._recover_and_finalize(owner, 1)
+        with patch.object(relevance, "_resolve_promotion"):
+            self.assertEqual(owner.run_once().state, State.PROMOTION_RESERVED)
+            self.assertEqual(owner.run_once().state, State.PROMOTED)
+        promoted = self._record(original.job_id)
+        failure = commands.read_active_failure(self.home, problem_key(original))
+        restarted = fixtures._MaintenanceHarness(home=self.home, current_revision=1)
+
+        self.assertTrue(relevance.reconcile_existing_indexing_failures(restarted))
+
+        self.assertIsNone(commands.read_active_failure(self.home, failure.problem_key))
+        self.assertEqual(restarted.requests, [])
+        self.assertEqual(self._record(promoted.job_id), promoted)
+
+    def test_startup_repairs_missed_resolution_after_mixed_historical_settlements(self):
+        _, originals, _, promoted, failure = self._retained_mixed_settlements()
+        restarted = fixtures._MaintenanceHarness(home=self.home, current_revision=1)
+
+        self.assertTrue(relevance.reconcile_existing_indexing_failures(restarted))
+
+        self.assertIsNone(commands.read_active_failure(self.home, failure.problem_key))
+        self.assertEqual(restarted.requests, [])
+        self.assertEqual(tuple(self._record(item.job_id) for item in originals), originals)
+        self.assertEqual(self._record(promoted.job_id), promoted)
+
+    def test_historical_finalization_requires_complete_exact_settlement_proof(self):
+        owner, originals, unresolved, promoted, failure = self._retained_mixed_settlements()
+        finalized = originals[1]
+        partial = replace(
+            finalized,
+            checkpoint=replace(
+                finalized.checkpoint,
+                coverage=Coverage.PARTIAL,
+            ),
+        )
+        no_receipt = replace(
+            finalized,
+            checkpoint=replace(
+                finalized.checkpoint,
+                settled_operation_id=None,
+                settled_operation_kind=None,
+                provider_receipt_digest=None,
+            ),
+        )
+        foreign = self._create(metadata(1, source_plugin_id="another.source"), target=1)
+        self.assertEqual(owner.run_once().state, State.APPLIED)
+        self.assertEqual(owner.run_once().state, State.FINALIZED)
+        owner._drifted = True
+        self.assertEqual(owner.run_once().state, State.INVALIDATED)
+        owner._drifted = False
+        foreign = self._record(foreign.job_id)
+        read = relevance.read_recovery_record
+        for name, unproved in (
+            ("missing", None),
+            ("inflight", unresolved),
+            ("partial", partial),
+            ("absent_receipt", no_receipt),
+            ("wrong_scope", foreign),
+        ):
+            with (
+                self.subTest(proof=name),
+                patch.object(
+                    relevance,
+                    "read_recovery_record",
+                    side_effect=(
+                        lambda connection, job_id, unproved=unproved: (
+                            unproved if job_id == finalized.job_id else read(connection, job_id)
+                        )
+                    ),
+                ),
+            ):
+                self._report_promotion(owner, promoted, failure)
+            self.assertEqual(commands.read_active_failure(self.home, failure.problem_key), failure)
+        self._report_promotion(owner, promoted, failure)
+        self.assertIsNone(commands.read_active_failure(self.home, failure.problem_key))
+
+    def test_historical_receipt_is_rechecked_inside_resolution_transaction(self):
+        owner, originals, unresolved, promoted, failure = self._retained_mixed_settlements()
+        read = relevance.read_recovery_record
+        with patch.object(
+            relevance,
+            "read_recovery_record",
+            side_effect=(
+                lambda connection, job_id: (
+                    unresolved
+                    if connection.in_transaction and job_id == originals[1].job_id
+                    else read(connection, job_id)
+                )
+            ),
+        ):
+            self._report_promotion(owner, promoted, failure)
+        self.assertEqual(commands.read_active_failure(self.home, failure.problem_key), failure)
+
+    def test_historical_receipt_resolution_cannot_clear_a_newer_observation(self):
+        owner, _, _, promoted, failure = self._retained_mixed_settlements()
+        prove = owner.current_promotion_is_complete
+        newer = []
+
+        def observe_after_proof(record):
+            result = prove(record)
+            newer.append(
+                commands.record_observation(
+                    self.home,
+                    replace(
+                        failure.observation,
+                        evidence=(replace(failure.evidence[0], revision="newer-observation"),),
+                    ),
+                )
+            )
+            return result
+
+        with patch.object(owner, "current_promotion_is_complete", side_effect=observe_after_proof):
+            self._report_promotion(owner, promoted, failure)
+        self.assertEqual(len(newer), 1)
+        self.assertEqual(commands.read_active_failure(self.home, failure.problem_key), newer[0])
 
     def test_startup_repairs_retained_incident_without_dispatch_and_preserves_history(self):
         _, aborted, _, promoted, failure = self._retained_incident()

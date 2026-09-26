@@ -6016,3 +6016,99 @@ not directly proved. The reproduced defect matches the reported state. The
 running Core and open profile editor were left unchanged; loading the Python
 fix still requires a user-controlled Core restart. No release qualification,
 exhaustive suite, release artifact rebuild or live operation was performed.
+
+## Reindex success with retained recovered receipts — 2026-09-26
+
+R&D, following the report that a successful reindex did not restore Normal.
+Read-only inspection confirmed one active `indexing_outcome_unknown` episode
+and a current complete promoted generation for the same source and authority.
+The episode retained three historical attempts: an exact `not_committed` abort,
+a recovered and finalized attempt invalidated before promotion, and a recovered
+and promoted attempt later invalidated by its successor. Both completed attempts
+retained their exact finalization receipts and had no in-flight operation.
+Content-free evidence is saved at
+`/private/tmp/indexing-settlement-live-20260926.json`; it contains no conversation
+content, credentials or model output. The inspection did not resolve the live
+episode or otherwise write to the user's home.
+
+The maintenance owner's recovery predicate accepted only historical abort
+proofs. It rejected positive completed-finalization receipts, and an additional
+startup guard skipped these episodes before evaluating the current promotion.
+This was a stale failure-resolution defect, not evidence that the user's latest
+reindex failed.
+
+The owner now recognizes invalidated attempts with complete, receipt-backed
+finalization and no in-flight operation, alongside the existing exact abort
+proof. It checks every unknown attempt retained in the episode independently
+from current index availability. Startup uses that same proof path. Existing
+scope, source revision, authority, transaction revalidation, failure revision
+and pending recovery fences remain in force. Resolution appends its event;
+historical Jobs, outcomes and observations are unchanged. This implements the
+existing Accepted ADR-161 receipt/checkpoint and ADR-167 owner-resolution
+contracts. No kernel, plugin, permission, schema or UI coupling was introduced.
+
+| Scenario | Expected and observed | Regression evidence |
+| --- | --- | --- |
+| Abort → recovered finalization invalidated before promotion → recovered promotion superseded → current promotion | Every old attempt independently proved; incident resolves while old records and events remain | Mixed-history integration regression |
+| Exact receipt recovery and promotion, but resolution publication missed | Startup appends missed resolution without executing work | Same-Job restart regression |
+| Mixed historical settlements with missed resolution | Startup accepts all retained proof and current availability | Mixed-history restart regression |
+| Missing Job, in-flight attempt, partial coverage, absent receipt or foreign scope | Incident remains active | Negative proof subcases |
+| Historical proof changes inside transaction | Resolution withheld | Transaction recheck regression |
+| New failure observed after availability check | Older proof cannot clear newer observation | Revision-fence regression |
+
+The three new positive scenarios failed against the original implementation
+before the fix (14.284s), then passed (14.671s). Focused verification from the
+repository root:
+
+```bash
+.venv/bin/python -m unittest tests.integration.substrate.operational_failures.test_relevance_settlement
+# 19 passed, 18.989s.
+.venv/bin/python -m unittest tests.integration.substrate.operational_failures.test_relevance tests.integration.substrate.operational_failures.test_index_rebuild
+# 18 passed, 41.892s.
+.venv/bin/python -m unittest tests.integration.substrate.status.test_operational_failures.OperationalFailureTests.test_direct_owner_resolution_cannot_bypass_unsettled_recovery tests.integration.substrate.status.test_operational_failures.OperationalFailureTests.test_unknown_request_terminal_proof_cannot_clear_newer_observation tests.architecture.repository.test_import_and_core_boundaries.ArchitectureBoundaryTests.test_kernel_does_not_import_concrete_layers tests.architecture.repository.test_import_and_core_boundaries.ArchitectureBoundaryTests.test_branespace_source_does_not_import_top_level_plugins tests.architecture.repository.test_accepted_operational_failure_adr
+# 7 passed, 15.709s.
+.venv/bin/python -m ruff check branespace/app/services/operational_failures/relevance.py tests/integration/substrate/operational_failures/test_relevance_settlement.py
+# All checks passed.
+.venv/bin/python -m ruff format --check branespace/app/services/operational_failures/relevance.py tests/integration/substrate/operational_failures/test_relevance_settlement.py
+# 2 files already formatted.
+```
+
+Read-only evaluation of the patched proof against the live history accepted all
+three historical attempts and confirmed the promoted metadata remains current.
+This is evidence that the reported episode has sufficient settlement proof,
+not a claim that its resolution has already been applied to the running Core.
+
+After focused tests passed, a disposable integrated rehearsal used real installed
+Ollama 0.1.17 and LocalVector 0.1.3 snapshots from the known synthetic
+`/private/tmp/branespace-owner-recovery-20260925/home` onboarding fixture. It
+copied no live data. A loopback-only deterministic Ollama fixture on port 8878
+supplied the model protocol, with no real or paid model call. The rehearsal
+executed an explicitly confirmed reindex, dropped a real committed FINALIZE
+reply, recovered its exact receipt, archived a synthetic conversation before
+promotion, and promoted a successor through normal owner operations.
+
+```bash
+.venv/bin/python -u /private/tmp/branespace-indexing-finalization-recovery-20260926/rehearse.py home-run3
+# Exit 0: baseline Alternate/1 issue -> patched Normal/0 issues.
+```
+
+The original owner functions were extracted from immutable commit
+`e108f741aed9f1e926e679a6e2bf7e04a2ec1587` only inside the disposable process.
+They reproduced the stuck issue after successful promotion. Restoring the
+patched functions and invoking normal existing-failure reconciliation against
+the identical durable facts restored Normal. The old Job and receipt stayed
+unchanged; the full history prefix remained with one appended resolution.
+Repeated reconciliation remained Normal. Reconciliation made zero embedding or
+inference calls; currentness validation made metadata reads (`/api/show` and
+`/api/tags`). The owned runtime and fixture server were stopped, with the server
+thread confirmed stopped. Final evidence and setup corrections are retained in
+`/private/tmp/branespace-indexing-finalization-recovery-20260926/`.
+
+Independent review found no concrete defect in the bounded proof expansion.
+Both affected source/test directories passed the skill's structure checker
+using its default policy, with only generated bytecode excluded and no added
+exceptions. `git diff --check` passed. There were 44 focused regression and
+architecture checks in total. No exhaustive suite, release qualification,
+artifact rebuild, live reindex or live repair was run. User-controlled Core
+restart is required to load the patch; startup then checks current authority,
+availability and the retained receipts before resolving this exact episode.
