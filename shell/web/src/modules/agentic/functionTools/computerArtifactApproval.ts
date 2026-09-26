@@ -1,0 +1,225 @@
+import { createComponent } from "solid-js";
+import { render } from "solid-js/web";
+import type { ComputerArtifactConsentReview, FunctionToolConversationOperations } from "../../../contracts/functionTools/functionToolRuns";
+import { UiAlert } from "../../../host/ui/UiPrimitives";
+import type { WorkspaceElements } from "../workspace/view";
+
+/** Read consent and model disclosure are separate exact, one-use reviews. */
+export class ComputerArtifactApprovalControls {
+  readonly root = document.createElement("section");
+  readonly #title = document.createElement("h3");
+  readonly #copy = document.createElement("p");
+  readonly #request = document.createElement("pre");
+  readonly #fingerprint = document.createElement("p");
+  readonly #status = document.createElement("p");
+  readonly #approve = document.createElement("button");
+  readonly #deny = document.createElement("button");
+  readonly #refresh = document.createElement("button");
+  readonly #disposeAlert: () => void;
+  #abort = new AbortController();
+  #turnId: string | undefined;
+  #revision = 0;
+  #review: ComputerArtifactConsentReview | undefined;
+  #decidingId: string | undefined;
+  #active = false;
+  #disposed = false;
+  #expiry: ReturnType<typeof setTimeout> | undefined;
+  #task: Promise<void> | undefined;
+  #resuming = false;
+  #observationStopped = false;
+
+  constructor(
+    readonly operations: FunctionToolConversationOperations,
+    readonly sessionId: string,
+    readonly elements: WorkspaceElements,
+    readonly attention: (pending: boolean) => void,
+  ) {
+    this.root.className = "agentic-operation-approval agentic-artifact-approval";
+    this.root.hidden = true;
+    this.root.tabIndex = -1;
+    this.root.setAttribute("role", "region");
+    this.root.setAttribute("aria-label", "Review file access");
+    const content = document.createElement("div");
+    content.className = "agentic-operation-approval__content";
+    this.#title.className = "ui-alert__title";
+    this.#copy.className = this.#fingerprint.className = "agentic-operation-approval__copy";
+    this.#request.className = "agentic-operation-approval__command";
+    this.#request.tabIndex = 0;
+    this.#request.setAttribute("aria-label", "Complete file request from Core");
+    this.#status.className = "agentic-operation-approval__status";
+    this.#status.setAttribute("role", "status");
+    content.append(this.#title, this.#copy, this.#request, this.#fingerprint, this.#status);
+    const actions = document.createElement("div");
+    actions.className = "agentic-operation-approval__actions";
+    for (const [button, label] of [[this.#approve, "Allow once"], [this.#deny, "Deny"], [this.#refresh, "Refresh status"]] as const) {
+      button.type = "button";
+      button.textContent = label;
+      button.className = "br-button ui-action";
+      button.dataset.variant = "secondary";
+      actions.append(button);
+    }
+    this.#approve.classList.add("ui-action--primary");
+    this.#approve.dataset.variant = "primary";
+    this.#approve.addEventListener("click", () => void this.decide("approve"));
+    this.#deny.addEventListener("click", () => void this.decide("deny"));
+    this.#refresh.addEventListener("click", () => void this.refresh());
+    this.#disposeAlert = render(() => createComponent(UiAlert, {
+      severity: "warning", role: "status", children: content, actions,
+    }), this.root);
+    elements.operationApprovalDock.append(this.root);
+  }
+
+  setActive(active: boolean): void { this.#active = active; }
+
+  start(turnId: string): void {
+    if (this.#disposed || this.#turnId === turnId || !this.operations.observeComputerArtifact || !this.operations.decideComputerArtifact) return;
+    this.stop();
+    this.#turnId = turnId;
+    this.#revision = 0;
+    this.#abort = new AbortController();
+    this.#observationStopped = false;
+    this.#task = this.observe(this.#abort.signal);
+  }
+
+  stop(): Promise<void> | undefined {
+    this.#abort.abort();
+    this.#turnId = undefined;
+    this.#decidingId = undefined;
+    this.clearReview();
+    this.hide();
+    return this.#task;
+  }
+
+  private async refresh(): Promise<void> {
+    const turnId = this.#turnId;
+    if (!turnId || this.#disposed || this.#decidingId || this.#resuming || !this.#active) return;
+    this.#resuming = true;
+    this.#refresh.disabled = true;
+    this.#abort.abort();
+    await this.#task;
+    this.#resuming = false;
+    if (this.#disposed || this.#turnId !== turnId) return;
+    this.#abort = new AbortController();
+    this.#observationStopped = false;
+    this.#task = this.observe(this.#abort.signal);
+  }
+
+  private async observe(signal: AbortSignal): Promise<void> {
+    while (!signal.aborted && this.#turnId) {
+      try {
+        const observed = await this.operations.observeComputerArtifact!({
+          sessionId: this.sessionId, turnId: this.#turnId, afterRevision: this.#revision,
+          waitMilliseconds: 20_000, signal: AbortSignal.any([signal, AbortSignal.timeout(30_000)]),
+        });
+        if (signal.aborted) return;
+        this.#revision = observed.revision;
+        if (observed.review) this.show(observed.review);
+        else if (observed.state === "outcome_unknown") {
+          this.#observationStopped = true;
+          if (!this.#decidingId) this.issue("The decision could not be confirmed. It will not be sent again. Refresh status to inspect this request.");
+          return;
+        } else if (observed.state !== "pending" && !this.#decidingId) {
+          this.clearReview();
+          this.hide();
+          if (["closed", "unavailable", "invalidated", "expired"].includes(observed.state)) return;
+        }
+        // A Run with no acquisition owner proves absence immediately. Pace
+        // those content-free reads while allowing a later owner to appear.
+        if (observed.state === "idle" && observed.revision === 0) await pauseAbsentOwner(signal);
+      } catch {
+        if (!signal.aborted) this.#observationStopped = true;
+        if (!signal.aborted) this.issue("File approval status could not be confirmed. No new decision was submitted. Refresh status to inspect this request.");
+        return;
+      }
+    }
+  }
+
+  private show(review: ComputerArtifactConsentReview): void {
+    if (this.#disposed || this.#review?.reviewId === review.reviewId) return;
+    // A new exact stage is authoritative even if the previous POST is late.
+    this.#decidingId = undefined;
+    this.clearReview();
+    this.#review = review;
+    const reading = review.stage === "read";
+    this.#title.textContent = reading ? "Read this file?" : "Send this file to the model?";
+    this.#copy.textContent = reading
+      ? "Review the exact path and computer. This reads the file into Branespace. Sending it to the model requires a separate review."
+      : "Review the exact stored file and model destination. This approval applies once to this file and destination.";
+    this.#request.textContent = review.rendering;
+    this.#fingerprint.textContent = `Fingerprint ${review.fingerprint} · Expires ${review.expiresAt}`;
+    this.#request.hidden = this.#fingerprint.hidden = false;
+    this.#approve.textContent = reading ? "Read file once" : "Send file once";
+    this.#approve.hidden = this.#deny.hidden = false;
+    this.#approve.disabled = this.#deny.disabled = false;
+    this.#refresh.hidden = true;
+    this.#status.textContent = "Waiting for your decision.";
+    this.root.hidden = false;
+    this.attention(true);
+    if (this.#active) this.root.focus({ preventScroll: true });
+    this.#expiry = setTimeout(() => this.issue("This approval expired. Refresh status to inspect the request."), Math.max(0, Date.parse(review.expiresAt) - Date.now()));
+  }
+
+  private async decide(decision: "approve" | "deny"): Promise<void> {
+    const review = this.#review, turnId = this.#turnId, signal = this.#abort.signal;
+    if (!review || !turnId || this.#decidingId || this.#disposed || !this.#active || Date.parse(review.expiresAt) <= Date.now()) return;
+    this.#decidingId = review.reviewId;
+    clearTimeout(this.#expiry);
+    this.#approve.disabled = this.#deny.disabled = true;
+    this.#status.textContent = "Submitting your decision…";
+    let outcome;
+    try {
+      outcome = await this.operations.decideComputerArtifact!({ sessionId: this.sessionId, turnId,
+        reviewId: review.reviewId, decision, signal: AbortSignal.any([signal, AbortSignal.timeout(15_000)]) });
+    } catch { outcome = "outcome_unknown"; }
+    if (signal.aborted || this.#disposed || this.#turnId !== turnId || this.#decidingId !== review.reviewId) return;
+    this.#decidingId = undefined;
+    this.clearReview();
+    if ((outcome === "approved" || outcome === "denied") && this.#observationStopped) {
+      this.issue("Your decision was received, but the next approval status could not be checked. Refresh status to continue reviewing this request.");
+    } else if (outcome === "approved" || outcome === "denied") this.hide();
+    else this.issue(outcome === "outcome_unknown" || outcome === "pending"
+      ? "The decision could not be confirmed. It will not be sent again. Refresh status to inspect this request."
+      : "This approval is no longer available. Refresh status to inspect this request.");
+  }
+
+  private issue(message: string): void {
+    this.clearReview();
+    this.#title.textContent = "File approval needs attention";
+    this.#copy.textContent = message;
+    this.#status.textContent = "";
+    this.#request.hidden = this.#fingerprint.hidden = this.#approve.hidden = this.#deny.hidden = true;
+    this.#refresh.hidden = false;
+    this.#refresh.disabled = !!this.#decidingId;
+    this.root.hidden = false;
+    this.attention(true);
+  }
+
+  private clearReview(): void {
+    clearTimeout(this.#expiry);
+    this.#review = undefined;
+    this.#request.textContent = this.#fingerprint.textContent = "";
+    this.#approve.disabled = this.#deny.disabled = true;
+  }
+  private hide(): void {
+    const ownsFocus = this.root.contains(document.activeElement);
+    this.root.hidden = true;
+    this.attention(false);
+    if (ownsFocus && this.#active && !this.elements.reader.hidden && !this.elements.reader.inert) this.elements.history.focus({ preventScroll: true });
+  }
+  dispose(): void {
+    this.#disposed = true;
+    this.stop();
+    this.#disposeAlert();
+    this.root.remove();
+  }
+}
+
+
+function pauseAbsentOwner(signal: AbortSignal): Promise<void> {
+  return new Promise(resolve => {
+    const finish = () => { clearTimeout(timer); signal.removeEventListener("abort", finish); resolve(); };
+    const timer = setTimeout(finish, 1_000);
+    if (signal.aborted) finish();
+    else signal.addEventListener("abort", finish, { once: true });
+  });
+}

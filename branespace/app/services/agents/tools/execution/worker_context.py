@@ -17,16 +17,27 @@ from branespace.kernel.domain.agents.sequential.contracts.sequential_requirement
     AGENT_RUN_FUNCTION_TOOL_EXECUTION_PROFILES,
 )
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
+from branespace.kernel.domain.computer.resources.artifact_acquisition import (
+    ComputerArtifactAcquisitionRequest,
+)
 from branespace.kernel.domain.governance.agent_run_policy import (
     HISTORICAL_MAXIMUM_MODEL_ROUNDS,
     AgentRunPolicy,
 )
 from branespace.kernel.domain.models.model_inference_tools import ModelAssistantOutput
+from branespace.kernel.domain.tools.agent.authority.scopes import (
+    OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE,
+)
 from branespace.kernel.domain.tools.agent.declarations.arguments import AgentToolArgumentsSchema
 from branespace.kernel.domain.tools.agent.declarations.definitions import (
     AgentToolDefinition,
     tool_definition_set_digest,
     validate_tool_definitions,
+)
+from branespace.kernel.domain.tools.agent.execution.artifact_acquisition import (
+    COMPUTER_ARTIFACT_CALLBACK_ERROR_SCHEMA_ID,
+    ComputerArtifactAcquisitionCallbackError,
+    ComputerArtifactAcquisitionResult,
 )
 from branespace.kernel.domain.tools.agent.execution.worker_values import (
     BoundToolDefinition,
@@ -64,6 +75,7 @@ def _build_function_tool_worker_context(
     tool_binding_set_digest: str,
     image_generation_available: bool = False,
     web_search_available: bool = False,
+    computer_artifact_acquisition_available: bool = False,
     maximum_model_rounds: Any = HISTORICAL_MAXIMUM_MODEL_ROUNDS,
 ):
     frozen_request = _freeze_request(request)
@@ -77,6 +89,7 @@ def _build_function_tool_worker_context(
         exchange=exchange,
         image_generation_available=image_generation_available,
         web_search_available=web_search_available,
+        computer_artifact_acquisition_available=computer_artifact_acquisition_available,
         tool_definitions=tool_definitions,
         tool_binding_set_digest=tool_binding_set_digest,
         maximum_model_rounds=maximum_model_rounds,
@@ -110,6 +123,7 @@ class _AgentRunFunctionToolWorkerContext(_AgentRunSequentialWorkerContext):
         "_last_result_ordinal",
         "_tool_definition_digest",
         "_tools_stopped",
+        "_computer_artifact_acquisition_available",
     )
     _allowed_profiles = AGENT_RUN_FUNCTION_TOOL_EXECUTION_PROFILES
     _native_tool_profiles = AGENT_RUN_FUNCTION_TOOL_EXECUTION_PROFILES
@@ -128,8 +142,14 @@ class _AgentRunFunctionToolWorkerContext(_AgentRunSequentialWorkerContext):
         tool_definitions: Any,
         tool_binding_set_digest: str,
         maximum_model_rounds: Any,
+        computer_artifact_acquisition_available: bool = False,
         **values: Any,
     ) -> None:
+        if type(computer_artifact_acquisition_available) is not bool or (
+            computer_artifact_acquisition_available
+            and values.get("execution_profile") != OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE
+        ):
+            raise _ContextProtocolViolation("computer artifact acquisition is unavailable.")
         maximum_model_rounds = AgentRunPolicy(
             maximum_model_rounds=maximum_model_rounds
         ).maximum_model_rounds
@@ -153,6 +173,11 @@ class _AgentRunFunctionToolWorkerContext(_AgentRunSequentialWorkerContext):
         object.__setattr__(self, "_tools_stopped", False)
         object.__setattr__(
             self,
+            "_computer_artifact_acquisition_available",
+            computer_artifact_acquisition_available,
+        )
+        object.__setattr__(
+            self,
             "_tool_definition_digest",
             tool_definition_set_digest(tool_binding_set_digest, definitions),
         )
@@ -160,6 +185,25 @@ class _AgentRunFunctionToolWorkerContext(_AgentRunSequentialWorkerContext):
     @property
     def maximum_model_rounds(self) -> int:
         return self._maximum_model_rounds
+
+    @property
+    def computer_artifact_acquisition_available(self) -> bool:
+        return self._computer_artifact_acquisition_available
+
+    def acquire_computer_artifact(self, request, /):
+        def operation():
+            if not self.computer_artifact_acquisition_available:
+                raise _ContextProtocolViolation("computer artifact acquisition is unavailable.")
+            selected = ComputerArtifactAcquisitionRequest.from_payload(request)
+            result = self._exchange_once(
+                "computer_artifact_acquisition", {"request": selected.payload}
+            )
+            if result.get("schema_id") == COMPUTER_ARTIFACT_CALLBACK_ERROR_SCHEMA_ID:
+                ComputerArtifactAcquisitionCallbackError(result)
+                raise _ContextProtocolViolation("computer artifact acquisition failed.")
+            return ComputerArtifactAcquisitionResult(result).payload
+
+        return self._perform(operation, callback=True)
 
     @property
     def tool_definitions(self) -> tuple[BoundToolDefinition, ...]:
@@ -184,6 +228,7 @@ class _AgentRunFunctionToolWorkerContext(_AgentRunSequentialWorkerContext):
             "image_generation",
             "web_search",
             "memory_recall",
+            "computer_artifact_acquisition",
         ) and (self._tools_stopped or self._pending_tool is not None):
             raise _ContextProtocolViolation("function tool continuation is unavailable.")
         return super()._exchange_once(operation, body)

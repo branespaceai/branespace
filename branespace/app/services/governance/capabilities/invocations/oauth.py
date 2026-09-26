@@ -286,7 +286,7 @@ def invoke_oauth_provider_if_selected(*, prepared, runtime, handler, pre_handler
     ]
     if not matches:
         return None
-    from .queries import _provider_failure_result
+    from .results import _provider_failure_result
 
     def failed(state):
         result = _provider_failure_result(

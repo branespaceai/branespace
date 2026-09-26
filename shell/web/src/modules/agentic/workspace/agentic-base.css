@@ -245,6 +245,8 @@
 
 .agentic-operation-approval__command {
   display: block;
+  margin: 0;
+  overflow-wrap: anywhere;
   color: var(--br-text);
   font-family: var(--br-font-mono);
   font-size: 0.73rem;

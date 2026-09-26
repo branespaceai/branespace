@@ -448,7 +448,12 @@ class _Harness:
 
 
 @contextmanager
-def _lifecycle_harness(root: Path, *, memory_allowed: bool = True):
+def _lifecycle_harness(
+    root: Path,
+    *,
+    memory_allowed: bool = True,
+    execution_profile: str = AGENT_RUN_SEQUENTIAL_TRUSTED_HOST_EXECUTION_PROFILE,
+):
     app_home = ensure_home(root / ".branespace")
     initialize_database(app_home)
     connection = connect_existing_database(database_path(app_home))
@@ -473,7 +478,7 @@ def _lifecycle_harness(root: Path, *, memory_allowed: bool = True):
             job_type=AGENT_RUN_JOB_TYPE,
             payload={
                 "schema_version": 1,
-                "execution_profile": AGENT_RUN_SEQUENTIAL_TRUSTED_HOST_EXECUTION_PROFILE,
+                "execution_profile": execution_profile,
                 "payload_persisted": False,
                 "response_data_persisted": False,
             },

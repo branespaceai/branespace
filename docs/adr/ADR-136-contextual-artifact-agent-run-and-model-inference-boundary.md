@@ -6,6 +6,12 @@ Date: 2026-08-23
 
 Accepted
 
+Amended by ADR-159's owner-approved 2026-09-26 exact-material acquisition
+amendment for optional contextual-tools v2 Runs. A distinct registered acquisition
+capability and separate exact read/disclosure reviews admit canonical acquired
+inputs without widening existing execute packages, initial-input consent, model
+encoding or uncertain-outcome semantics.
+
 Accepted on 2026-08-23 after the owner required imported files and images to
 be usable by durable Agentic session turns rather than remaining display-only
 local artifacts.

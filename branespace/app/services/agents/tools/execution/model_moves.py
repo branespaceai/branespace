@@ -94,6 +94,12 @@ from branespace.kernel.domain.models.model_invocations import (
     MODEL_INVOCATION_RESPONSE_INVALID_EVENT_TYPE,
     MODEL_INVOCATION_STARTED_EVENT_TYPE,
 )
+from branespace.kernel.domain.tools.agent.authority.scopes import (
+    OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE,
+)
+from branespace.kernel.domain.tools.agent.execution.artifact_acquisition_facts import (
+    COMPUTER_ARTIFACT_ACQUISITION_MOVE_TYPE,
+)
 from branespace.kernel.domain.tools.agent.execution.operations import TOOL_INVOCATION_MOVE_TYPE
 from branespace.kernel.domain.tools.agent.execution.worker_values import ToolTranscriptHandle
 from branespace.kernel.domain.tools.agent.values.primitives import tool_timestamp
@@ -409,6 +415,9 @@ class FunctionToolModelMoves:
         return job, run
 
     def _completed_prefix(self):
+        move_types = MOVE_TYPES
+        if self._bound.identity.execution_profile == OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE:
+            move_types = (*move_types, COMPUTER_ARTIFACT_ACQUISITION_MOVE_TYPE)
         moves = tuple(self._store.list_moves_for_run(self._bound.identity.run_id))
         if moves[: len(self._prefix)] != self._prefix:
             raise ValueError("function_tool_model_prefix_changed")
@@ -430,7 +439,7 @@ class FunctionToolModelMoves:
                 ):
                     raise ValueError("function_tool_model_tool_prefix_invalid")
             elif (
-                move.move_type not in MOVE_TYPES
+                move.move_type not in move_types
                 or move.payload.get("binding_digest") != self._bound.identity.binding_digest
                 or move.payload.get("execution_profile") != self._bound.identity.execution_profile
             ):
@@ -575,3 +584,5 @@ class FunctionToolModelMoves:
         self._closed = True
         if get_ident() == self._thread:
             self._bound.custody.close()
+            if self._bound.artifact_custody is not None:
+                self._bound.artifact_custody.close()

@@ -1,0 +1,400 @@
+"""Run-thread custody for two independent, exact computer-artifact approvals."""
+
+from __future__ import annotations
+
+import hashlib
+import time
+from dataclasses import asdict, dataclass
+from datetime import UTC, datetime, timedelta
+from threading import Event, current_thread
+from uuid import uuid4
+
+from branespace.app.services.agents.runs.sequential.execution.currentness.transactions import (
+    runtime_currentness_transaction,
+)
+from branespace.app.services.agents.tools.execution.artifact_custody import AcquiredRunArtifact
+from branespace.app.services.governance.local_access.web_shell_presenter import (
+    InMemoryWebShellPresenterRegistry,
+    WebShellPresenterProofRejectedError,
+    WebShellPresenterUnavailableError,
+)
+from branespace.app.services.governance.local_access.web_shell_presenter.artifact_proof import (
+    ComputerArtifactPresenterProof,
+)
+from branespace.data_layer.sqlite.agents.artifact_approvals.store import (
+    SQLiteComputerArtifactApprovalStore,
+)
+from branespace.kernel.domain.computer.resources.artifact_approvals import (
+    ARTIFACT_APPROVAL_LIFETIME_SECONDS,
+    ARTIFACT_APPROVAL_SCHEMA_ID,
+    ComputerArtifactApproval,
+    computer_artifact_read_digest,
+)
+from branespace.kernel.domain.tools.agent.values.json_values import (
+    bounded_json_value,
+    bounded_text,
+    tool_value_digest,
+)
+from branespace.kernel.domain.tools.agent.values.primitives import (
+    require_correlation_id,
+    require_digest,
+    require_identifier,
+    tool_timestamp,
+)
+from branespace.kernel.ports.substrate.transactions import TransactionOutcomeUnknownError
+
+
+class ComputerArtifactApprovalUnavailable(RuntimeError):
+    """No authority is supplied; no claim is made about a dispatched effect."""
+
+
+class ComputerArtifactApprovalOutcomeUnknown(RuntimeError):
+    """Approval persistence was not acknowledged and must not be repeated."""
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class ComputerArtifactApprovalReview:
+    approval: ComputerArtifactApproval
+    rendering: str
+
+
+class ComputerArtifactApprovalOwner:
+    """Private live Run owner. A recovered record alone can never resume a read."""
+
+    def __init__(
+        self,
+        *,
+        connection,
+        transactions,
+        job_id,
+        run_id,
+        worker_generation,
+        challenge_id,
+        host_generation_id,
+        presenters,
+        presenter_session_id,
+        require_current,
+        source_binding_digest,
+        computer_label,
+        destination_model,
+        utc_now=None,
+        monotonic_now=time.monotonic,
+    ):
+        for value in (
+            job_id,
+            run_id,
+            worker_generation,
+            challenge_id,
+            host_generation_id,
+            presenter_session_id,
+        ):
+            require_correlation_id(value)
+        require_digest(source_binding_digest)
+        if type(presenters) is not InMemoryWebShellPresenterRegistry or not callable(
+            require_current
+        ):
+            self._unavailable()
+        model = bounded_json_value(destination_model, maximum_bytes=4096)
+        if set(model) != {
+            "provider_plugin_id",
+            "provider_id",
+            "model_id",
+            "authority_scope_schema_id",
+            "authority_scope_digest",
+        }:
+            self._unavailable()
+        for key in ("provider_plugin_id", "provider_id", "authority_scope_schema_id"):
+            require_identifier(model[key])
+        bounded_text(model["model_id"], 255, minimum=1)
+        require_digest(model["authority_scope_digest"])
+        self._model = model
+        self._computer_label = bounded_text(computer_label, 4096, minimum=1)
+        self._connection, self._transactions = connection, transactions
+        self._job_id, self._run_id, self._worker_generation = job_id, run_id, worker_generation
+        self._challenge_id, self._host_generation_id = challenge_id, host_generation_id
+        self._source_binding_digest = source_binding_digest
+        self._presenters, self._presenter_id = presenters, presenter_session_id
+        self._presenter = presenters.resolve_tool_operation_session(
+            job_id=job_id,
+            presenter_session_id=presenter_session_id,
+        )
+        if self._presenter is None or self._presenter.host_generation_id != host_generation_id:
+            self._unavailable()
+        self._require_current = require_current
+        self._store = SQLiteComputerArtifactApprovalStore(connection, transactions=transactions)
+        self._thread, self._closed = current_thread(), Event()
+        self._utc_now = utc_now or (lambda: datetime.now(UTC))
+        self._monotonic_now = monotonic_now
+        self._pending = None
+        self._acknowledged = {}
+        self._deadlines = {}
+        self._uncertain = False
+        self._created = 0
+        self._delivery = None
+
+    def review_read(self, *, operation_id, path):
+        digest = computer_artifact_read_digest(operation_id, self._source_binding_digest, path)
+        rendering = (
+            "Read this exact file once on the selected computer?\n\n"
+            f"Computer: {self._computer_label}\nPath: {path}\n"
+            f"Exact computer and acquisition binding: {self._source_binding_digest}\n\n"
+            "This reads a single file snapshot into Branespace. It does not authorize sending "
+            "the file to a model. A separate review will identify the acquired bytes and model."
+        )
+        return self._review("read", operation_id, digest, rendering)
+
+    def review_disclosure(self, metadata):
+        digest = self._disclosure_digest(metadata)
+        rendering = (
+            "Send this exact acquired file to the selected model for this Run?\n\n"
+            f"File: {metadata.display_name}\nType: {metadata.media_type}\n"
+            f"Bytes: {metadata.size_bytes}\nArtifact: {metadata.artifact_id}\n"
+            f"Version: {metadata.artifact_version_id}\nSHA-256: {metadata.content_object_id}\n"
+            f"Provider plugin: {self._model['provider_plugin_id']}\n"
+            f"Provider: {self._model['provider_id']}\nModel: {self._model['model_id']}\n"
+            f"Exact model scope: {self._model['authority_scope_digest']}\n\n"
+            "The selected provider receives these file bytes as model input. Approval covers "
+            "only this immutable version in this live Run; it does not authorize reading "
+            "another file, replacing its bytes, or sending it to another model."
+        )
+        return self._review("disclose", metadata.acquisition_operation_id, digest, rendering)
+
+    def _review(self, stage, operation_id, digest, rendering):
+        self._check()
+        if self._delivery is None:
+            self._unavailable()
+        return self._delivery.present(
+            stage=stage,
+            operation_id=operation_id,
+            request_digest=digest,
+            rendering=rendering,
+        )
+
+    def consume_read(self, scope, *, approval_id, operation_id, path):
+        digest = computer_artifact_read_digest(operation_id, self._source_binding_digest, path)
+        return self._consume(scope, approval_id, "read", operation_id, digest, repeat=False)
+
+    def require_disclosure(self, scope, metadata, approval_id):
+        return self._consume(
+            scope,
+            approval_id,
+            "disclose",
+            metadata.acquisition_operation_id,
+            self._disclosure_digest(metadata),
+            repeat=True,
+        )
+
+    def _disclosure_digest(self, metadata):
+        if (
+            type(metadata) is not AcquiredRunArtifact
+            or metadata.source_binding_digest != self._source_binding_digest
+        ):
+            self._unavailable()
+        return tool_value_digest(
+            "agent.run.computer_artifact_disclosure_request.v1",
+            {
+                "artifact": asdict(metadata),
+                "destination_model": self._model,
+            },
+        )
+
+    def _consume(self, scope, approval_id, stage, operation_id, digest, *, repeat):
+        self._check()
+        self._transactions.require_active_for_connection(scope, connection=self._connection)
+        self._require_current(scope)
+        self._active(lambda: None)
+        known = self._acknowledged.get(approval_id)
+        record = self._store.get_by_id(approval_id)
+        if (
+            known is None
+            or record is None
+            or any(
+                record.payload[key] != expected
+                for key, expected in {
+                    "stage": stage,
+                    "operation_id": operation_id,
+                    "canonical_request_digest": digest,
+                    "job_id": self._job_id,
+                    "run_id": self._run_id,
+                    "worker_generation": self._worker_generation,
+                    "source_binding_digest": self._source_binding_digest,
+                }.items()
+            )
+        ):
+            self._unavailable()
+        if repeat and record.payload["state"] == "consumed":
+            # The initial approval window governs admission. Each later release is
+            # still fenced by live Run/model authority and exact immutable metadata.
+            expected = known.transition("consumed", now=known.payload["issued_at"])
+            if record.payload != expected.payload:
+                self._unavailable()
+            return record
+        if record.payload != known.payload or record.payload["state"] != "approved":
+            self._unavailable()
+        if self._monotonic_now() >= self._deadlines[approval_id]:
+            self._unavailable()
+        now = self._now()
+        return self._store.compare_and_set(
+            scope=scope,
+            expected=record,
+            replacement=record.transition("consumed", now=now),
+            now=now,
+            actor_id=self._presenter.actor_id,
+        )
+
+    def prepare(self, *, stage, operation_id, request_digest, rendering):
+        self._check()
+        if self._pending is not None or self._created >= 64:
+            self._unavailable()
+        rendering = bounded_text(rendering, 24_576, minimum=1)
+        now = self._now()
+        deadline = min(
+            tool_timestamp(now) + timedelta(seconds=ARTIFACT_APPROVAL_LIFETIME_SECONDS),
+            tool_timestamp(self._presenter.expires_at),
+        )
+        if deadline <= tool_timestamp(now):
+            self._unavailable()
+        record = ComputerArtifactApproval(
+            {
+                "schema_id": ARTIFACT_APPROVAL_SCHEMA_ID,
+                "schema_version": 1,
+                "approval_id": str(uuid4()),
+                "challenge_id": self._challenge_id,
+                "stage": stage,
+                "state": "prepared",
+                "revision": 1,
+                "job_id": self._job_id,
+                "run_id": self._run_id,
+                "worker_generation": self._worker_generation,
+                "host_generation_id": self._host_generation_id,
+                "operation_id": operation_id,
+                "source_binding_digest": self._source_binding_digest,
+                "canonical_request_digest": request_digest,
+                "trusted_rendering_digest": "sha256:"
+                + hashlib.sha256(rendering.encode("utf-8")).hexdigest(),
+                "presenter_session_id": self._presenter_id,
+                "presenter_decision_proof_digest": None,
+                "issued_at": now,
+                "deadline": deadline.strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "nonce": str(uuid4()),
+            }
+        )
+        try:
+            with runtime_currentness_transaction(self._transactions) as scope:
+                self._require_current(scope)
+                self._active(lambda: None)
+                self._store.create_prepared(
+                    scope=scope, approval=record, actor_id=self._presenter.actor_id
+                )
+        except TransactionOutcomeUnknownError:
+            self._uncertain = True
+            self._closed.set()
+            raise ComputerArtifactApprovalOutcomeUnknown(
+                "computer_artifact_approval_outcome_unknown"
+            ) from None
+        self._created += 1
+        self._pending = record
+        self._deadline_monotonic = (
+            self._monotonic_now() + (deadline - tool_timestamp(now)).total_seconds()
+        )
+        self._deadlines[record.payload["approval_id"]] = self._deadline_monotonic
+        return ComputerArtifactApprovalReview(record, rendering)
+
+    def decide(self, proof):
+        self._check()
+        if type(proof) is not ComputerArtifactPresenterProof or self._pending is None:
+            raise WebShellPresenterProofRejectedError("computer_artifact_proof_rejected")
+        record = self.refresh()
+        if record.payload["state"] != "prepared":
+            return record
+        try:
+            with runtime_currentness_transaction(self._transactions) as scope:
+                self._require_current(scope)
+                result = self._presenters.apply_verified_computer_artifact_proof(
+                    proof=proof,
+                    approval=record,
+                    host_generation_id=self._host_generation_id,
+                    approval_cas=lambda before, after, now: self._store.compare_and_set(
+                        scope=scope,
+                        expected=before,
+                        replacement=after,
+                        now=now,
+                        actor_id=self._presenter.actor_id,
+                    ),
+                )
+        except TransactionOutcomeUnknownError:
+            self._uncertain = True
+            self._closed.set()
+            raise ComputerArtifactApprovalOutcomeUnknown(
+                "computer_artifact_approval_outcome_unknown"
+            ) from None
+        self._pending = None
+        if result.payload["state"] == "approved":
+            self._acknowledged[result.payload["approval_id"]] = result
+        return result
+
+    def refresh(self):
+        self._check()
+        record = self._pending
+        if record is None:
+            self._unavailable()
+        now = self._now()
+        expired = tool_timestamp(now) >= tool_timestamp(record.payload["deadline"])
+        elapsed = self._monotonic_now() >= self._deadline_monotonic
+        try:
+            with runtime_currentness_transaction(self._transactions) as scope:
+                self._require_current(scope)
+                self._active(lambda: None)
+        except Exception:
+            return self.invalidate_pending()
+        if expired or elapsed:
+            return self.invalidate_pending("expired" if expired else "invalidated")
+        return record
+
+    def invalidate_pending(self, state="invalidated"):
+        if current_thread() is not self._thread or self._pending is None:
+            self._unavailable()
+        record, now = self._pending, self._now()
+        try:
+            with runtime_currentness_transaction(self._transactions) as scope:
+                result = self._store.compare_and_set(
+                    scope=scope,
+                    expected=record,
+                    replacement=record.transition(state, now=now),
+                    now=now,
+                    actor_id=self._presenter.actor_id,
+                )
+        except TransactionOutcomeUnknownError:
+            self._uncertain = True
+            self._closed.set()
+            raise ComputerArtifactApprovalOutcomeUnknown(
+                "computer_artifact_approval_outcome_unknown"
+            ) from None
+        self._pending = None
+        return result
+
+    def _active(self, operation):
+        try:
+            return self._presenters.run_while_tool_operation_session_active(
+                job_id=self._job_id,
+                binding=self._presenter,
+                operation=operation,
+            )
+        except WebShellPresenterUnavailableError:
+            self._unavailable()
+
+    def _now(self):
+        return self._utc_now().astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+    def _check(self):
+        if self._closed.is_set() or current_thread() is not self._thread:
+            self._unavailable()
+
+    def close(self):
+        self._closed.set()
+        if self._delivery is not None:
+            self._delivery.close()
+
+    @staticmethod
+    def _unavailable():
+        raise ComputerArtifactApprovalUnavailable("computer_artifact_approval_unavailable")

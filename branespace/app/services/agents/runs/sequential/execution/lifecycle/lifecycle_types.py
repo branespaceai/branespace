@@ -2,11 +2,20 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import Any, Protocol
 
+from branespace.kernel.domain.agents.sequential.contracts.sequential_contracts import (
+    validate_agent_run_sequential_move_metadata_payload,
+)
 from branespace.kernel.domain.extensions.runtime import Move, MoveState
+from branespace.kernel.domain.tools.agent.execution.artifact_acquisition_facts import (
+    ACQUISITION_MOVE_METADATA_SCHEMA_ID,
+    COMPUTER_ARTIFACT_ACQUISITION_MOVE_TYPE,
+    validate_acquisition_move_metadata,
+)
 from branespace.kernel.domain.tools.agent.execution.operations import TOOL_INVOCATION_MOVE_TYPE
 from branespace.kernel.ports.substrate.transactions import TransactionScope
 
@@ -26,6 +35,7 @@ class SequentialMoveRole(StrEnum):
     MEMORY_RECALL = "memory_recall"
     MODEL_INFERENCE = "model_inference"
     COMPUTER_EXECUTION = "computer_execution"
+    COMPUTER_ARTIFACT_ACQUISITION = "computer_artifact_acquisition"
     IMAGE_GENERATION = "image_generation"
     WEB_SEARCH = "web_search"
     TOOL_INVOCATION = "tool_invocation"
@@ -38,6 +48,8 @@ class SequentialMoveRole(StrEnum):
             return SEQUENTIAL_MODEL_INFERENCE_MOVE_TYPE
         if self is SequentialMoveRole.COMPUTER_EXECUTION:
             return SEQUENTIAL_COMPUTER_EXECUTION_MOVE_TYPE
+        if self is SequentialMoveRole.COMPUTER_ARTIFACT_ACQUISITION:
+            return COMPUTER_ARTIFACT_ACQUISITION_MOVE_TYPE
         if self is SequentialMoveRole.IMAGE_GENERATION:
             return SEQUENTIAL_IMAGE_GENERATION_MOVE_TYPE
         if self is SequentialMoveRole.WEB_SEARCH:
@@ -45,6 +57,12 @@ class SequentialMoveRole(StrEnum):
         if self is SequentialMoveRole.TOOL_INVOCATION:
             return TOOL_INVOCATION_MOVE_TYPE
         raise ValueError("sequential Move role is unsupported.")
+
+
+def validate_retained_move_metadata_payload(payload: Mapping[str, Any]) -> Mapping[str, Any]:
+    if payload.get("schema_id") == ACQUISITION_MOVE_METADATA_SCHEMA_ID:
+        return validate_acquisition_move_metadata(payload)
+    return validate_agent_run_sequential_move_metadata_payload(payload)
 
 
 class SequentialMoveLifecycleError(RuntimeError):
@@ -412,6 +430,43 @@ class SequentialWebSearchMoveFacts(Protocol):
     ) -> None: ...
 
 
+class SequentialComputerArtifactAcquisitionMoveFacts(Protocol):
+    """Exact computer-artifact acquisition fact adapter; it owns no provider dispatch."""
+
+    def append_computer_artifact_acquisition_intent_in_current_transaction(
+        self,
+        *,
+        scope: TransactionScope,
+        move: Move,
+        callback_ordinal: int,
+    ) -> SequentialMoveIntentEvidence: ...
+
+    def require_computer_artifact_acquisition_intent_readback(
+        self,
+        *,
+        move: Move,
+        evidence: SequentialMoveIntentEvidence,
+    ) -> None: ...
+
+    def append_computer_artifact_acquisition_terminal_in_current_transaction(
+        self,
+        *,
+        scope: TransactionScope,
+        move: Move,
+        intent: SequentialMoveIntentEvidence,
+        effect: SequentialMoveEffect[Any],
+    ) -> SequentialMoveTerminalEvidence: ...
+
+    def require_computer_artifact_acquisition_terminal_readback(
+        self,
+        *,
+        move: Move,
+        intent: SequentialMoveIntentEvidence,
+        effect: SequentialMoveEffect[Any],
+        terminal: SequentialMoveTerminalEvidence,
+    ) -> None: ...
+
+
 class SequentialMemoryRecallExecutor[ValueT](Protocol):
     def __call__(
         self,
@@ -449,6 +504,15 @@ class SequentialImageGenerationExecutor[ValueT](Protocol):
 
 
 class SequentialWebSearchExecutor[ValueT](Protocol):
+    def __call__(
+        self,
+        *,
+        move: Move,
+        intent: SequentialMoveIntentEvidence,
+    ) -> SequentialMoveEffect[ValueT]: ...
+
+
+class SequentialComputerArtifactAcquisitionExecutor[ValueT](Protocol):
     def __call__(
         self,
         *,

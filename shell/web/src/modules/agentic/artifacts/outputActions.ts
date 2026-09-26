@@ -26,7 +26,7 @@ export class OutputArtifactActions {
     const turnId = button.dataset.turnId;
     const versionId = button.dataset.artifactVersionId;
     const turn = this.options.getSession()?.turns.find((item) => item.turnId === turnId);
-    const artifact = turn?.outputArtifacts.find(
+    const artifact = [...(turn?.outputArtifacts ?? []), ...(turn?.acquiredArtifacts ?? [])].find(
       (item) => item.versionId === versionId,
     );
     if (

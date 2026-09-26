@@ -493,6 +493,15 @@ Branespace is currently a local-first, same-user, trusted-host system:
   misleading UI inside its frame, or consume the browser main thread. Do not
   claim network-proof confidentiality, process isolation, or availability, and
   do not install or authorize an unreviewed view for sensitive records.
+- Optional contextual-tools v2 Runs can acquire a selected computer file only
+  through a separately declared critical acquisition capability. A trusted
+  one-use read review binds the exact path/resource/release; a second review
+  binds the acquired immutable version and exact model destination. Neither
+  directory listing, command approval nor initial attachment consent authorizes
+  this new disclosure. Canonical metadata survives the Run; live approval and
+  custody do not survive restart. Lost dispatch/settlement is never replayed.
+  Native reading rejects symlinks, special files and detected replacement, but
+  does not provide filesystem isolation from malicious same-user processes.
 - Browser and CLI artifact import stores exact selected bytes in the local
   Branespace home. Import alone grants no Agent, computer resource, plugin, or
   model provider access and performs no content safety scan. The current

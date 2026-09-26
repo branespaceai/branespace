@@ -5,6 +5,7 @@ import unittest
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import patch
 
 from branespace.app.services.extensions.runtime import (
     PluginRuntimeLoadingResult,
@@ -17,6 +18,7 @@ from branespace.app.services.governance.capabilities.invocations.queries import 
     _invoke_untyped_prepared_capability_provider,
     invoke_provider_handler,
 )
+from branespace.app.services.governance.connection_context import ProviderInvocationContext
 from branespace.kernel.domain.capabilities.capability_invocations import (
     CapabilityInvocationRequestEnvelope,
 )
@@ -29,6 +31,68 @@ PROVIDER_PLUGIN_ID = "ai.example.pre_handler_plugin"
 
 
 class PreHandlerRevalidationTests(unittest.TestCase):
+    def test_cleanup_failure_after_denial_does_not_invent_provider_uncertainty(self) -> None:
+        calls = []
+        invalidate = ProviderInvocationContext._invalidate_operation_scope
+
+        def fail_cleanup(context):
+            invalidate(context)
+            raise RuntimeError("private cleanup error")
+
+        def handler(request, context):
+            calls.append(request)
+            return {"state": "must-not-run"}
+
+        with (
+            tempfile.TemporaryDirectory() as tmpdir,
+            patch.object(ProviderInvocationContext, "_invalidate_operation_scope", fail_cleanup),
+            self.assertLogs(level="WARNING"),
+        ):
+            preparation, request = invocation_inputs(Path(tmpdir))
+            result = invoke_provider_handler(
+                preparation=preparation,
+                request_envelope=request,
+                handler_ref=ProviderHandlerReference(
+                    provider_id=PROVIDER_ID,
+                    provider_plugin_id=PROVIDER_PLUGIN_ID,
+                    capability_name=CAPABILITY_NAME,
+                    handler=handler,
+                ),
+                plugin_source_roots=(),
+                vault=None,
+                pre_handler_check=lambda: "authority_denied",
+                provider_exception_is_outcome_unknown=True,
+            )
+        self.assertEqual(calls, [])
+        self.assertEqual(result.invocation_state, "provider_failed")
+        self.assertIsNone(result.response_envelope)
+
+    def test_context_free_handler_exception_preserves_effect_uncertainty(self) -> None:
+        calls = []
+
+        def handler(request):
+            calls.append(request)
+            raise RuntimeError("private provider error")
+
+        with tempfile.TemporaryDirectory() as tmpdir, self.assertLogs(level="WARNING"):
+            preparation, request = invocation_inputs(Path(tmpdir))
+            result = invoke_provider_handler(
+                preparation=preparation,
+                request_envelope=request,
+                handler_ref=ProviderHandlerReference(
+                    provider_id=PROVIDER_ID,
+                    provider_plugin_id=PROVIDER_PLUGIN_ID,
+                    capability_name=CAPABILITY_NAME,
+                    handler=handler,
+                ),
+                plugin_source_roots=(),
+                vault=None,
+                provider_exception_is_outcome_unknown=True,
+            )
+        self.assertEqual(calls, [request])
+        self.assertEqual(result.invocation_state, "outcome_unknown")
+        self.assertIsNone(result.response_envelope)
+
     def test_prepared_wrapper_runs_final_revalidation_once_at_membrane(self) -> None:
         for accepts_context in (False, True):
             with (

@@ -11,9 +11,6 @@ from branespace.app.services.agents.runs.sequential.execution.currentness.transa
 )
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.agents.runs.agent_run_primitives import AGENT_RUN_JOB_TYPE
-from branespace.kernel.domain.agents.sequential.contracts.sequential_contracts import (
-    validate_agent_run_sequential_move_metadata_payload,
-)
 from branespace.kernel.domain.extensions.runtime import (
     Job,
     JobState,
@@ -21,6 +18,9 @@ from branespace.kernel.domain.extensions.runtime import (
     MoveState,
     Run,
     RunState,
+)
+from branespace.kernel.domain.tools.agent.authority.scopes import (
+    OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE,
 )
 from branespace.kernel.ports.extensions.runtime import RuntimeStore
 from branespace.kernel.ports.substrate.transactions import (
@@ -32,6 +32,8 @@ from branespace.kernel.services.extensions.runtime.service import RuntimeService
 from .lifecycle_types import (
     SEQUENTIAL_MOVE_LIFECYCLE_UNAVAILABLE_REASON,
     SEQUENTIAL_MOVE_OUTCOME_UNKNOWN_REASON,
+    SequentialComputerArtifactAcquisitionExecutor,
+    SequentialComputerArtifactAcquisitionMoveFacts,
     SequentialComputerExecutionExecutor,
     SequentialComputerExecutionMoveFacts,
     SequentialImageGenerationExecutor,
@@ -52,6 +54,7 @@ from .lifecycle_types import (
     SequentialMoveTerminalEvidence,
     SequentialWebSearchExecutor,
     SequentialWebSearchMoveFacts,
+    validate_retained_move_metadata_payload,
 )
 
 _AppendIntent = Callable[..., SequentialMoveIntentEvidence]
@@ -301,6 +304,36 @@ class SequentialAgentMoveLifecycleOwner:
             execute_effect=execute_effect,
         )
 
+    def invoke_computer_artifact_acquisition[ValueT](
+        self,
+        *,
+        move_metadata: Mapping[str, Any],
+        facts: SequentialComputerArtifactAcquisitionMoveFacts,
+        execute_effect: SequentialComputerArtifactAcquisitionExecutor[ValueT],
+    ) -> SequentialMoveCallbackResult[ValueT]:
+        """Admit and terminalize one exact bound computer-artifact acquisition Move."""
+        return self._invoke_role(
+            role=SequentialMoveRole.COMPUTER_ARTIFACT_ACQUISITION,
+            move_metadata=move_metadata,
+            append_intent=getattr(
+                facts,
+                "append_computer_artifact_acquisition_intent_in_current_transaction",
+                None,
+            ),
+            read_intent=getattr(
+                facts, "require_computer_artifact_acquisition_intent_readback", None
+            ),
+            append_terminal=getattr(
+                facts,
+                "append_computer_artifact_acquisition_terminal_in_current_transaction",
+                None,
+            ),
+            read_terminal=getattr(
+                facts, "require_computer_artifact_acquisition_terminal_readback", None
+            ),
+            execute_effect=execute_effect,
+        )
+
     def freeze(self) -> SequentialMoveLifecycleSnapshot:
         """Revoke all callbacks and return one idempotent content-free snapshot."""
         with self._lock:
@@ -356,9 +389,7 @@ class SequentialAgentMoveLifecycleOwner:
             if not all(callable(method) for method in methods):
                 self._raise_unavailable()
             try:
-                normalized_metadata = validate_agent_run_sequential_move_metadata_payload(
-                    move_metadata
-                )
+                normalized_metadata = validate_retained_move_metadata_payload(move_metadata)
             except Exception:
                 self._raise_unavailable()
             if normalized_metadata["move_role"] != role.value:
@@ -400,7 +431,11 @@ class SequentialAgentMoveLifecycleOwner:
                     self._poison_locked(outcome_unknown=True)
                     raise _outcome_unknown()
             if type(effect) is not SequentialMoveEffect or (
-                role is SequentialMoveRole.COMPUTER_EXECUTION
+                role
+                in {
+                    SequentialMoveRole.COMPUTER_EXECUTION,
+                    SequentialMoveRole.COMPUTER_ARTIFACT_ACQUISITION,
+                }
                 and effect.terminal_state is not MoveState.COMPLETED
             ):
                 self._raise_outcome_unknown()
@@ -574,6 +609,12 @@ class SequentialAgentMoveLifecycleOwner:
             # Their shared snapshot role cannot enable this legacy effect path.
             if role is SequentialMoveRole.TOOL_INVOCATION:
                 raise _unavailable()
+            if (
+                role is SequentialMoveRole.COMPUTER_ARTIFACT_ACQUISITION
+                and self._job.payload.get("execution_profile")
+                != OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE
+            ):
+                raise _unavailable()
             if not self._active:
                 raise _unavailable()
             if get_ident() != self._owner_thread_id or self._in_flight:
@@ -691,7 +732,11 @@ class SequentialAgentMoveLifecycleOwner:
         if type(terminal) is not SequentialMoveTerminalEvidence or terminal.role is not role:
             raise _SequentialMoveStructuralInvalid
         if (
-            role is SequentialMoveRole.COMPUTER_EXECUTION
+            role
+            in {
+                SequentialMoveRole.COMPUTER_EXECUTION,
+                SequentialMoveRole.COMPUTER_ARTIFACT_ACQUISITION,
+            }
             and effect.terminal_state is not MoveState.COMPLETED
         ):
             raise _SequentialMoveStructuralInvalid

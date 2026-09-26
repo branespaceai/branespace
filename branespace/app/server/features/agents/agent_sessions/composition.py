@@ -626,6 +626,19 @@ def _turn_projection(
             for item in value.output_artifacts
         ),
         output_artifacts_error=value.output_artifacts_error,
+        acquired_artifacts=tuple(
+            AgentSessionAttachmentProjection(
+                position=item.position,
+                artifact_id=item.artifact_id,
+                artifact_version_id=item.artifact_version_id,
+                content_object_id=item.content_object_id,
+                display_name=item.display_name,
+                media_type=item.media_type,
+                size_bytes=item.size_bytes,
+            )
+            for item in value.acquired_artifacts
+        ),
+        acquired_artifacts_error=value.acquired_artifacts_error,
         agent_run_invocation_id=value.agent_run_invocation_id,
         job_id=value.job_id,
         run_id=value.run_id,

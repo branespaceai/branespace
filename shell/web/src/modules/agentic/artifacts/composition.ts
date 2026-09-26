@@ -54,11 +54,12 @@ export class ArtifactCompositionController {
     const turn = this.options.getSession()?.turns.find(
       (candidate) => candidate.turnId === turnId,
     );
-    const artifact = [...(turn?.attachments ?? []), ...(turn?.outputArtifacts ?? [])].find(
+    const artifact = [...(turn?.attachments ?? []), ...(turn?.outputArtifacts ?? []), ...(turn?.acquiredArtifacts ?? [])].find(
       (candidate) => candidate.versionId === versionId,
     );
     if (
       elements === undefined ||
+      this.#disposed || this.options.isDisposed() ||
       artifact === undefined ||
       (action !== "include" && action !== "exclude") ||
       this.options.isRunning() ||
@@ -70,19 +71,21 @@ export class ArtifactCompositionController {
       return;
     }
     const selected = this.options.getSession();
-    if (selected === undefined) {
+    if (selected === undefined || selected.summary.activeTurnId !== null) {
       setMessageActionState(button, "error");
       return;
     }
     const previousAttachmentCount = this.submissionAttachmentCount();
     const restoreActionFocus = document.activeElement === button;
-    // The one visible card can belong to an earlier failed occurrence. The
-    // exact version must still be eligible through a completed turn now.
+    const ordinaryEligible = this.completedConversationArtifactCandidates(selected)
+      .some((candidate) => candidate.versionId === artifact.versionId);
+    const acquiredOnly = !ordinaryEligible && (turn?.acquiredArtifacts ?? [])
+      .some((candidate) => candidate.versionId === artifact.versionId);
     const eligibleVersionIds = this.eligibleArtifactVersionIds(selected);
     if (
       !eligibleVersionIds.has(artifact.versionId) ||
-      (action === "include" &&
-        !this.#excludedContextArtifactVersionIds.has(artifact.versionId)) ||
+      (action === "include" && (this.includedArtifactVersionIds().has(artifact.versionId) ||
+        (!acquiredOnly && !this.#excludedContextArtifactVersionIds.has(artifact.versionId)))) ||
       (action === "exclude" &&
         !this.includedArtifactVersionIds().has(artifact.versionId))
     ) {
@@ -90,10 +93,34 @@ export class ArtifactCompositionController {
       return;
     }
     if (action === "include") {
+      if (acquiredOnly) {
+        const current = this.submissionAttachments();
+        if (current.length >= MAX_COMPOSED_ARTIFACTS || current.reduce(
+          (total, item) => total + item.contentSizeBytes, artifact.contentSizeBytes,
+        ) > MAX_COMPOSED_ARTIFACT_BYTES) {
+          setAttachmentStatus(elements, `${artifact.displayName} could not be included because the bounded file context is full.`);
+          setMessageActionState(button, "error");
+          return;
+        }
+        // Acquisition is provenance, never default context. Only this explicit
+        // draft action queues the already stored, exact immutable version.
+        this.#attachments.push({
+          artifactId: artifact.artifactId, versionId: artifact.versionId,
+          contentObjectId: artifact.contentObjectId, contentSizeBytes: artifact.contentSizeBytes,
+          displayName: artifact.displayName, mediaType: artifact.mediaType,
+        });
+      }
       this.#excludedContextArtifactVersionIds.delete(artifact.versionId);
     } else {
+      this.#attachments = this.#attachments.filter((item) => item.versionId !== artifact.versionId);
+      const previewUrl = this.#attachmentPreviewUrls.get(artifact.artifactId);
+      if (previewUrl !== undefined) {
+        revokeAttachmentPreviewUrl(previewUrl);
+        this.#attachmentPreviewUrls.delete(artifact.artifactId);
+      }
       this.#excludedContextArtifactVersionIds.add(artifact.versionId);
     }
+    renderAttachments(elements, this.#attachments, this.#attachmentPreviewUrls);
     this.syncDefaultArtifactContext(selected, false);
     const included = this.submissionAttachments().some(
       (candidate) => candidate.versionId === artifact.versionId,
@@ -466,11 +493,11 @@ export class ArtifactCompositionController {
   }
 
   eligibleArtifactVersionIds(view: AgentSessionView): ReadonlySet<string> {
-    return new Set(
-      this.completedConversationArtifactCandidates(view).map(
-        (artifact) => artifact.versionId,
-      ),
-    );
+    if (view.summary.archived) return new Set();
+    return new Set([
+      ...this.completedConversationArtifactCandidates(view).map((artifact) => artifact.versionId),
+      ...view.turns.flatMap((turn) => (turn.acquiredArtifacts ?? []).map((artifact) => artifact.versionId)),
+    ]);
   }
 }
 

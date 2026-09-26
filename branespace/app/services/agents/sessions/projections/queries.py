@@ -76,7 +76,12 @@ from branespace.kernel.domain.substrate.objects import (
     ObjectNotFoundError,
     ObjectStoreIntegrityError,
 )
+from branespace.kernel.domain.tools.agent.authority.scopes import (
+    OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE,
+)
 from branespace.kernel.ports.substrate.transactions import TransactionError
+
+from .acquired_artifacts import read_acquired_artifacts
 
 
 def _limit(value: int, *, maximum: int) -> int:
@@ -233,20 +238,32 @@ def read_artifact_content(
                 )
             else:
                 artifacts, error = _read_output_artifacts(app_home, record)
-                if error is not None:
-                    raise AgentSessionUnavailable(error)
                 selected_output = next(
                     (item for item in artifacts if item.artifact_version_id == artifact_version_id),
                     None,
                 )
-                if selected_output is None:
-                    raise AgentSessionNotFound("Agent session artifact was not found.")
-                selected = selected_output
-                _require_output_artifact_graph(
-                    connection,
-                    turn_id=turn_id,
-                    artifact=selected_output,
-                )
+                if selected_output is not None:
+                    selected = selected_output
+                    _require_output_artifact_graph(
+                        connection,
+                        turn_id=turn_id,
+                        artifact=selected_output,
+                    )
+                else:
+                    acquired = read_acquired_artifacts(connection, app_home=app_home, record=record)
+                    selected_acquired = next(
+                        (
+                            item
+                            for item in acquired
+                            if item.artifact_version_id == artifact_version_id
+                        ),
+                        None,
+                    )
+                    if selected_acquired is None:
+                        if error is not None:
+                            raise AgentSessionUnavailable(error)
+                        raise AgentSessionNotFound("Agent session artifact was not found.")
+                    selected = selected_acquired
     except AgentSessionError:
         raise
     except _SESSION_READ_ERRORS as exc:
@@ -317,6 +334,7 @@ def _turn_view(app_home: Path, record: AgentSessionTurnRecord) -> AgentSessionTu
     else:
         output_blocks, output_error = _read_text_blocks(app_home, record.output_content_object_id)
     output_artifacts, output_artifacts_error = _read_output_artifacts(app_home, record)
+    acquired_artifacts, acquired_artifacts_error = _read_acquired_artifacts(app_home, record)
     return AgentSessionTurnView(
         turn_id=record.turn_id,
         session_id=record.conversation_id,
@@ -355,6 +373,19 @@ def _turn_view(app_home: Path, record: AgentSessionTurnRecord) -> AgentSessionTu
             for item in output_artifacts
         ),
         output_artifacts_error=output_artifacts_error,
+        acquired_artifacts=tuple(
+            AgentSessionTurnAttachmentView(
+                position=item.position,
+                artifact_id=item.artifact_id,
+                artifact_version_id=item.artifact_version_id,
+                content_object_id=item.content_object_id,
+                display_name=item.display_name,
+                media_type=item.media_type,
+                size_bytes=item.size_bytes,
+            )
+            for item in acquired_artifacts
+        ),
+        acquired_artifacts_error=acquired_artifacts_error,
         agent_run_invocation_id=record.agent_run_invocation_id,
         job_id=record.job_id,
         run_id=record.run_id,
@@ -369,6 +400,23 @@ def _turn_view(app_home: Path, record: AgentSessionTurnRecord) -> AgentSessionTu
         terminal_at=record.terminal_at,
         execution_profile=record.execution_profile,
     )
+
+
+def _read_acquired_artifacts(app_home, record):
+    if (
+        record.execution_profile != OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE
+        or record.job_id is None
+        or record.run_id is None
+    ):
+        return (), None
+    try:
+        with (
+            closing(connect_readonly_database(database_path(app_home))) as connection,
+            sqlite_read_snapshot(connection),
+        ):
+            return read_acquired_artifacts(connection, app_home=app_home, record=record), None
+    except (AgentSessionError, *_SESSION_READ_ERRORS):
+        return (), "Acquired file metadata could not be verified."
 
 
 def _read_output_artifacts(

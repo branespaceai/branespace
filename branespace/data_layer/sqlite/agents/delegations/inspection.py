@@ -46,6 +46,12 @@ from branespace.kernel.domain.agents.sequential.computer.sequential_computer_exe
 from branespace.kernel.domain.extensions.runtime import Job, Move, MoveState, Run
 from branespace.kernel.domain.substrate.branes import Relation
 from branespace.kernel.domain.substrate.events import Event
+from branespace.kernel.domain.tools.agent.execution.artifact_acquisition_facts import (
+    ACQUISITION_INTENT_EVENT_TYPE,
+    ACQUISITION_RELATION_TYPE,
+    ACQUISITION_TERMINAL_EVENT_TYPE,
+    COMPUTER_ARTIFACT_ACQUISITION_MOVE_TYPE,
+)
 
 SQLITE_SEQUENTIAL_INSPECTION_MAX_PAGE_SIZE = 256
 _SIGNED_64_MAX = (1 << 63) - 1
@@ -450,6 +456,16 @@ class SQLiteSequentialInspectionReader:
                         else (reservation.operation_schema_id, reservation.operation_id)
                     )
             relation_types = (vocabulary.computer_relation_type,)
+            prior_recall = None
+        elif move.move_type == COMPUTER_ARTIFACT_ACQUISITION_MOVE_TYPE:
+            events = _events_for_json_identity(
+                connection,
+                event_types=(ACQUISITION_INTENT_EVENT_TYPE, ACQUISITION_TERMINAL_EVENT_TYPE),
+                json_field="move_id",
+                value=move.id,
+                limit=3,
+            )
+            relation_types = (ACQUISITION_RELATION_TYPE,)
             prior_recall = None
         elif move.move_type in {
             vocabulary.image_generation_move_type,

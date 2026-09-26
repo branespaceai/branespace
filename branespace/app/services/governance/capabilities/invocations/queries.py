@@ -27,12 +27,6 @@ from branespace.bootstrap.adapters.secrets.registry import default_secret_vault_
 from branespace.kernel.domain.agents.runs.agent_run_primitives import (
     AGENT_RUN_CAPABILITY_NAME,
 )
-from branespace.kernel.domain.agents.runs.capability_invocation_traces import (
-    CAPABILITY_INVOCATION_PROVIDER_ERROR_TYPE as PROVIDER_FAILED_ERROR_TYPE,
-)
-from branespace.kernel.domain.agents.runs.capability_invocation_traces import (
-    CAPABILITY_INVOCATION_PROVIDER_FAILED_REASON as PROVIDER_FAILED_REASON,
-)
 from branespace.kernel.domain.capabilities.capability_invocations import (
     CapabilityInvocationRequestEnvelope,
 )
@@ -68,6 +62,7 @@ from .activity_secrets import (
     _ProviderActivityRejected,
     _ProviderActivitySecretGuard,
 )
+from .diagnostics import report_invocation_failure
 from .dtos import (
     CapabilityProviderInvocationResult,
     PreparedCapabilityProviderInvocation,
@@ -78,6 +73,7 @@ from .results import (
     HANDLER_MISSING_AT_INVOCATION_REASON,
     _close_escaped_provider_return,
     _is_escaped_provider_return,
+    _provider_failure_result,
     _typed_model_inference_denied_result,
     handler_missing_result,
     provider_payload_contains_revealed_secret,  # noqa: F401
@@ -854,9 +850,9 @@ def _invoke_provider_handler_membrane(
             preparation=preparation,
         )
     activity_guard = _ProviderActivitySecretGuard(activity_sink)
-    statistics = invocation_native_stats(preparation.app_home, request_envelope)
-
+    phase, handler_entered = "context_setup", False
     try:
+        statistics = invocation_native_stats(preparation.app_home, request_envelope)
         if handler_ref.accepts_context:
             context = ProviderInvocationContext(
                 app_home=preparation.app_home,
@@ -881,10 +877,15 @@ def _invoke_provider_handler_membrane(
                 )
                 if pre_handler_result is not None:
                     return pre_handler_result
+                phase, handler_entered = "provider_handler", True
                 provider_return = handler_ref.handler(request_envelope, context)
             finally:
-                context._invalidate_operation_scope()
-                statistics.finish()
+                try:
+                    context._invalidate_operation_scope()
+                    statistics.finish()
+                except Exception:
+                    phase = "context_cleanup"
+                    raise
         else:
             pre_handler_result = _pre_handler_revalidation_result(
                 preparation=preparation,
@@ -893,26 +894,39 @@ def _invoke_provider_handler_membrane(
             )
             if pre_handler_result is not None:
                 return pre_handler_result
+            phase, handler_entered = "provider_handler", True
             provider_return = handler_ref.handler(request_envelope)
     except Exception:
         activity_guard.discard()
+        state = (
+            "outcome_unknown"
+            if handler_entered and provider_exception_is_outcome_unknown
+            else "provider_failed"
+        )
+        report_invocation_failure(
+            invocation_id=request_envelope.invocation_id, phase=phase, outcome=state
+        )
         return _provider_failure_result(
             preparation=preparation,
             request_envelope=request_envelope,
-            invocation_state=(
-                "outcome_unknown" if provider_exception_is_outcome_unknown else "provider_failed"
-            ),
+            invocation_state=state,
             provider_failure_code=CapabilityProviderFailureCode.PROVIDER_FAILED.value,
         )
 
+    uncertain_state = (
+        "outcome_unknown" if provider_exception_is_outcome_unknown else "provider_failed"
+    )
     if activity_guard.rejected:
         activity_guard.discard()
+        report_invocation_failure(
+            invocation_id=request_envelope.invocation_id,
+            phase="activity_validation",
+            outcome=uncertain_state,
+        )
         return _provider_failure_result(
             preparation=preparation,
             request_envelope=request_envelope,
-            invocation_state=(
-                "outcome_unknown" if provider_exception_is_outcome_unknown else "provider_failed"
-            ),
+            invocation_state=uncertain_state,
             provider_failure_code=CapabilityProviderFailureCode.PROVIDER_FAILED.value,
         )
 
@@ -927,6 +941,12 @@ def _invoke_provider_handler_membrane(
             returned_code = getattr(provider_return, "code", None)
             if type(returned_code) is CapabilityProviderFailureCode:
                 provider_failure_code = returned_code.value
+        report_invocation_failure(
+            invocation_id=request_envelope.invocation_id,
+            phase="provider_result",
+            outcome="provider_failed",
+            code=provider_failure_code,
+        )
         return _provider_failure_result(
             preparation=preparation,
             request_envelope=request_envelope,
@@ -952,39 +972,15 @@ def _invoke_provider_handler_membrane(
     try:
         activity_guard.complete()
     except _ProviderActivityRejected:
+        report_invocation_failure(
+            invocation_id=request_envelope.invocation_id,
+            phase="activity_release",
+            outcome=uncertain_state,
+        )
         return _provider_failure_result(
             preparation=preparation,
             request_envelope=request_envelope,
-            invocation_state=(
-                "outcome_unknown" if provider_exception_is_outcome_unknown else "provider_failed"
-            ),
+            invocation_state=uncertain_state,
             provider_failure_code=CapabilityProviderFailureCode.PROVIDER_FAILED.value,
         )
     return result
-
-
-def _provider_failure_result(
-    *,
-    preparation: Any,
-    request_envelope: CapabilityInvocationRequestEnvelope,
-    invocation_state: str,
-    provider_failure_code: str,
-) -> CapabilityProviderInvocationResult:
-    return CapabilityProviderInvocationResult(
-        app_home=preparation.app_home,
-        command_name=preparation.command_name,
-        command_origin=preparation.command_origin,
-        command_allowed=preparation.command_allowed,
-        command_reason=preparation.command_reason,
-        caller_plugin_id=preparation.caller_plugin_id,
-        capability_name=preparation.capability_name,
-        requested_provider_id=preparation.requested_provider_id,
-        invocation_state=invocation_state,
-        invocation_reason=PROVIDER_FAILED_REASON,
-        preparation=preparation,
-        request_envelope=request_envelope,
-        response_envelope=None,
-        provider_error_type=PROVIDER_FAILED_ERROR_TYPE,
-        provider_error_reason=provider_failure_code,
-        response_error=None,
-    )

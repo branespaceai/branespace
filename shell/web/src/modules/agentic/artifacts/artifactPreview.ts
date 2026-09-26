@@ -21,6 +21,7 @@ export interface ConversationArtifactPreviewSource {
     readonly attachments: readonly (ImportedLocalArtifact & {
       readonly position: number;
     })[];
+    readonly acquiredArtifacts?: readonly (ImportedLocalArtifact & { readonly position: number })[];
     readonly outputArtifacts: readonly (ImportedLocalArtifact & {
       readonly position: number;
     })[];
@@ -146,6 +147,7 @@ export function conversationArtifactPreviewSequence(
   for (const { turn } of orderedTurns) {
     for (const artifact of [
       ...orderedByPosition(turn.attachments),
+      ...orderedByPosition(turn.acquiredArtifacts ?? []),
       ...orderedByPosition(turn.outputArtifacts),
     ]) {
       if (seenVersionIds.has(artifact.versionId)) continue;

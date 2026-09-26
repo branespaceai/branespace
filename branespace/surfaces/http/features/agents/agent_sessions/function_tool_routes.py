@@ -28,6 +28,11 @@ from branespace.surfaces.http.transport.trusted_shell_headers import (
     require_shell_origin,
 )
 
+from .artifact_approval_schemas import (
+    ComputerArtifactApprovalResponse,
+    ComputerArtifactDecisionRequest,
+    ComputerArtifactDecisionResponse,
+)
 from .function_tool_contracts import (
     FunctionToolWebEndpointConflict,
     FunctionToolWebEndpointOutcomeUnknown,
@@ -322,6 +327,53 @@ async def decide_function_tool_operation(
     )
     response = _response(FunctionToolOperationDecisionResponse, projection)
     if response.approval_id != approval_id:
+        _response_unavailable()
+    return _json(response)
+
+
+@router.get(
+    "/api/v1/agent-runs/{job_id}/computer-artifact-approval",
+    response_model=ComputerArtifactApprovalResponse,
+)
+async def computer_artifact_approval(job_id: str, request: Request, controls: Controls):
+    _, endpoint, surface = controls
+    _id(job_id)
+    await _no_body(request)
+    query = _query(request, FunctionToolApprovalQuery)
+    result = await _call(endpoint.artifact_approval, **surface, job_id=job_id, **query.model_dump())
+    response = _response(ComputerArtifactApprovalResponse, result)
+    if (
+        response.job_id != job_id
+        or response.presenter_session_id != query.tool_presenter_session_id
+    ):
+        _response_unavailable()
+    return _json(response)
+
+
+@router.post(
+    "/api/v1/agent-runs/{job_id}/computer-artifact-approvals/{approval_id}/decisions",
+    response_model=ComputerArtifactDecisionResponse,
+)
+async def decide_computer_artifact(
+    job_id: str, approval_id: str, request: Request, controls: Controls
+):
+    services, endpoint, surface = controls
+    _id(job_id)
+    _id(approval_id)
+    key = _key(request, services)
+    body = await _body(request, ComputerArtifactDecisionRequest, maximum=16_384)
+    if body.presenter_proof.approval_id != approval_id:
+        raise_http_error(422, "The artifact proof does not match the requested approval.")
+    result = await _call(
+        endpoint.decide_artifact,
+        **surface,
+        job_id=job_id,
+        approval_id=approval_id,
+        idempotency_key=key,
+        **body.model_dump(mode="json"),
+    )
+    response = _response(ComputerArtifactDecisionResponse, result)
+    if response.approval_id != approval_id or response.job_id != job_id:
         _response_unavailable()
     return _json(response)
 

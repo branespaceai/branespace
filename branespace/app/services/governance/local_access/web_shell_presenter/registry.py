@@ -705,6 +705,11 @@ class InMemoryWebShellPresenterRegistry:
             self, proof=proof, review=review, acceptance_cas=acceptance_cas
         )
 
+    def apply_verified_computer_artifact_proof(self, **inputs):
+        from .artifact_proof import apply_artifact_proof
+
+        return apply_artifact_proof(self, **inputs)
+
     def apply_verified_oauth_proof(self, *, proof, approval, shell_origin, approval_cas):
         return apply_oauth_proof(
             self,

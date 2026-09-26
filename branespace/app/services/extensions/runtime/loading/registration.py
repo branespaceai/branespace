@@ -23,7 +23,6 @@ from branespace.kernel.domain.agents.runs.agent_run_primitives import (
 )
 from branespace.kernel.domain.computer.resources.computer_resources import (
     COMPUTER_EXECUTE_CAPABILITY_NAME,
-    COMPUTER_EXECUTE_REQUIRED_RISK_CLASS,
 )
 from branespace.kernel.domain.construction_flows.primitives import (
     CONSTRUCTION_TRANSFORM_CAPABILITY_NAME,
@@ -73,9 +72,7 @@ from ..facets.agent_tool_facets import (
     AgentToolRuntimeRegistration,
 )
 from ..facets.authorization_profiles import AuthorizationProfileRuntimeRegistration
-from ..facets.computer_facets import (
-    ComputerResourceResolverReference,
-)
+from ..facets.computer_registration import ComputerRuntimeRegistration
 from ..facets.domain_record_facets import DomainRecordExternalAuthorityDescriptor
 from ..facets.relevance_projection_worker_facets import relevance_runtime_registration_context
 from ..facets.requirement_normalization import AgentRunRuntimeRegistration
@@ -110,6 +107,7 @@ _MEMORY_ACTIVE_GENERATION_PIN_CAPABILITIES = frozenset(
 @relevance_runtime_registration_context
 @dataclass(frozen=True)
 class RuntimeRegistrationContext(
+    ComputerRuntimeRegistration,
     AuthorizationProfileRuntimeRegistration,
     AgentToolRuntimeRegistration,
     AgentRunRuntimeRegistration,
@@ -153,10 +151,6 @@ class RuntimeRegistrationContext(
             default_factory=list,
             init=False,
         )
-    )
-    _computer_resource_resolvers: list[ComputerResourceResolverReference] = field(
-        default_factory=list,
-        init=False,
     )
     _model_inference_downstream_requirements: list[
         ModelInferenceDownstreamProviderRequirementDescriptor
@@ -243,10 +237,6 @@ class RuntimeRegistrationContext(
         self,
     ) -> tuple[MemoryActiveGenerationPinResolverReference, ...]:
         return tuple(self._memory_active_generation_pin_resolvers)
-
-    @property
-    def computer_resource_resolvers(self) -> tuple[ComputerResourceResolverReference, ...]:
-        return tuple(self._computer_resource_resolvers)
 
     @property
     def model_inference_downstream_requirements(
@@ -337,51 +327,6 @@ class RuntimeRegistrationContext(
         self._provider_descriptors.append(descriptor)
         self._provider_handlers.append(handler_ref)
         self._provider_contract_claims.append(claim)
-
-    def declare_computer_resource_resolver(
-        self,
-        *,
-        provider_id: str,
-        resolver: Callable[[], Any],
-    ) -> None:
-        try:
-            normalized_provider_id = require_non_empty("provider_id", provider_id)
-        except ValueError as exc:
-            raise CapabilityRegistrationError(str(exc)) from exc
-        matching_providers = tuple(
-            descriptor
-            for descriptor in self._provider_descriptors
-            if descriptor.provider_id == normalized_provider_id
-            and descriptor.provider_plugin_id == self.plugin_id
-        )
-        if len(matching_providers) != 1:
-            raise CapabilityRegistrationError(
-                "computer resource resolver provider is not registered exactly once."
-            )
-        provider = matching_providers[0]
-        if provider.capability_name != COMPUTER_EXECUTE_CAPABILITY_NAME:
-            raise CapabilityRegistrationError(
-                "computer resource resolver provider must provide computer.execute."
-            )
-        if provider.risk_class is not COMPUTER_EXECUTE_REQUIRED_RISK_CLASS:
-            raise CapabilityRegistrationError(
-                "computer.execute provider must be registered at critical risk."
-            )
-        if any(
-            reference.provider_id == normalized_provider_id
-            for reference in self._computer_resource_resolvers
-        ):
-            raise CapabilityRegistrationError("computer resource resolver is already declared.")
-        try:
-            reference = ComputerResourceResolverReference(
-                provider_id=normalized_provider_id,
-                provider_plugin_id=self.plugin_id,
-                capability_name=provider.capability_name,
-                resolver=resolver,
-            )
-        except (TypeError, ValueError) as exc:
-            raise CapabilityRegistrationError(str(exc)) from exc
-        self._computer_resource_resolvers.append(reference)
 
     def declare_model_inference_authority(
         self,

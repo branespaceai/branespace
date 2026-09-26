@@ -6,6 +6,13 @@ Date: 2026-09-06
 
 Accepted
 
+Amended in place on 2026-09-26 with owner approval for optional, exact
+computer-artifact acquisition during contextual-tools v2 Runs. The amendment
+below coordinates ADR-122/123/136: a separately registered critical acquisition
+capability, explicit one-use read and exact-version model-disclosure reviews,
+and canonical acquired-input provenance. Existing execute, model and Agent
+packages, initial-input grants and uncertain outcomes retain their meanings.
+
 Amended by ADR-170 on 2026-09-25 for a locally paired remote channel route and
 host-owned, route-bound single-use approval presenter. Existing grants remain
 conjunctive; remote access and outbound disclosure require separate local
@@ -64,6 +71,43 @@ Clarified 2026-09-16 for MCP result interoperability: bounded finite decimal res
 Typed integrations and custom MCP catalogs need model-native function proposals; existing text/image/Web callbacks cannot supply them without new contracts. An Engine registry creates ambient authority; remote descriptions cannot decide risk or effects. Known failures must remain usable evidence. Uncertain effects cannot be replayed; a new profile preserves those outcomes without reinterpreting Moves. The choice changes contracts, plugin communication, model egress, Run binding and worker state. Fixed callbacks, ambient invocation, a finite broker and deferral have distinct tradeoffs.
 
 ## Decision
+
+### Exact material acquired during a Run
+
+An optional contextual-tools v2 SDK operation may acquire one file from the
+already selected computer. The plugin owns native path interpretation and
+bounded immutable snapshot creation; it explicitly links a distinct, same-release
+critical acquisition provider to that resource. Core verifies this link, exact
+contract/release and policy. Older profiles and undeclared sources remain
+unsupported; registry order, command stdout and image-shaped tool JSON grant
+nothing. The companion owns wire schemas and limits.
+
+Two separate trusted one-use reviews are mandatory: first the exact path,
+resource and acquisition release; then the captured canonical version/content
+and selected model destination. Read approval, computer execution authority and
+initial attachment grants cannot substitute for disclosure approval. Current
+leaf-model and Run grants remain conjunctive. Expiry, cancellation, presenter
+loss or identity drift prevents new effect admission; reconnecting never
+recreates approval. Raw paths and bytes remain outside durable approval records.
+
+A retained acquisition Move records a known read or preserves uncertainty.
+After exact receipt readback, the existing artifact owner publishes the snapshot
+and acquired-input provenance independently of Run success. Only separately
+approved versions enter later model Moves, with current graph/digest/authority
+checks and unchanged contextual encoding. Initial and acquired inputs share the
+eight-version/16 MiB Run budget. The engine receives references and metadata,
+never storage access. Unknown dispatch or settlement stops without replay.
+Later-turn reuse requires exact version selection and current disclosure
+consent; historical selection digests and grants remain immutable.
+
+This amendment reuses existing computer, artifact, model and Run owners.
+Workspace scanning, stdout reinterpretation, model-provider filesystem access
+and a new general content-source registry are rejected. Another source must
+independently admit its acquisition contract. The cost is two explicit reviews
+and additional custody; there is no provider/model coupling or implicit egress.
+The 2026-09-26 architecture review retains this bounded amendment under the
+existing owner rather than allocating a duplicate decision. Mechanical detail
+is confined to the existing companion; the amended ADR review ceiling is 450 lines.
 
 ### Prepared configuration and change-driven validity
 

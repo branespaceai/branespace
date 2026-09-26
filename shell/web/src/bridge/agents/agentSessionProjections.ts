@@ -289,6 +289,8 @@ export function parseTurn(value: unknown, expectedSessionId: string): AgentSessi
     "output_content_error",
     "output_artifacts",
     "output_artifacts_error",
+    ...(value !== null && typeof value === "object" && Object.hasOwn(value, "acquired_artifacts")
+      ? ["acquired_artifacts", "acquired_artifacts_error"] : []),
     "agent_run_invocation_id",
     "job_id",
     "run_id",
@@ -373,6 +375,13 @@ export function parseTurn(value: unknown, expectedSessionId: string): AgentSessi
       MAX_REASON_BYTES,
       "Output artifacts error",
     ),
+    acquiredArtifacts: record.acquired_artifacts === undefined ? [] : parseOutputArtifacts(
+      record.acquired_artifacts, sessionId,
+      requireIdentity(record.turn_id, "Agent session turn identity"), "acquired",
+    ),
+    acquiredArtifactsError: record.acquired_artifacts === undefined ? null : requireNullableString(
+      record.acquired_artifacts_error, MAX_REASON_BYTES, "Acquired artifacts error",
+    ),
     agentRunInvocationId: requireNullableString(
       record.agent_run_invocation_id,
       255,
@@ -433,12 +442,15 @@ function parseOutputArtifacts(
   value: unknown,
   sessionId: string,
   turnId: string,
+  provenance: "output" | "acquired" = "output",
 ): readonly AgentSessionOutputArtifact[] {
   const items = requireArray(value, "Agent session output artifacts");
-  if (items.length > 4) {
+  if (items.length > (provenance === "acquired" ? 8 : 4)) {
     throw new TypeError("Agent session contains too many output artifacts.");
   }
   let aggregateSize = 0;
+  let previousPosition = 0;
+  const versions = new Set<string>();
   return items.map((value, index) => {
     const record = requireExactRecord(value, [
       "position",
@@ -452,11 +464,15 @@ function parseOutputArtifacts(
     const position = requireSequence(record.position, "Output artifact position");
     const contentSizeBytes = requireSequence(record.size_bytes, "Output artifact size");
     if (
-      position !== index + 1 ||
-      contentSizeBytes > MAX_OUTPUT_ARTIFACT_CONTENT_BYTES
+      (provenance === "acquired" ? position <= previousPosition || position > 8 : position !== index + 1) ||
+      contentSizeBytes > (provenance === "acquired" ? MAX_OUTPUT_ARTIFACT_AGGREGATE_BYTES : MAX_OUTPUT_ARTIFACT_CONTENT_BYTES)
     ) {
       throw new TypeError("Agent session output artifact ordering is invalid.");
     }
+    previousPosition = position;
+    const versionId = requireIdentity(record.artifact_version_id, "Artifact version");
+    if (provenance === "acquired" && versions.has(versionId)) throw new TypeError("Acquired artifact versions repeat.");
+    versions.add(versionId);
     aggregateSize += contentSizeBytes;
     if (aggregateSize > MAX_OUTPUT_ARTIFACT_AGGREGATE_BYTES) {
       throw new TypeError("Agent session output artifacts exceed their aggregate limit.");

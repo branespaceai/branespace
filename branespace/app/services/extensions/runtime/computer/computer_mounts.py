@@ -128,6 +128,34 @@ class ComputerResourceOperationHandoff:
         limits: ComputerExecutionLimits,
     ) -> ComputerExecutionResponse:
         """Consume the claimed exact lease once."""
+        lease = self._consume_claimed_lease()
+        try:
+            return lease.invoke(
+                request=request, deadline_monotonic_ns=deadline_monotonic_ns, limits=limits
+            )
+        except Exception:
+            raise ComputerResourceOperationOutcomeUnknown(
+                COMPUTER_RESOURCE_OPERATION_OUTCOME_UNKNOWN_REASON
+            ) from None
+
+    def acquire_artifact(
+        self, *, request, maximum_bytes, deadline_monotonic_ns, cancellation_requested=None
+    ):
+        """Consume one claimed supervisor lease for the separate snapshot contract."""
+        lease = self._consume_claimed_lease()
+        try:
+            return lease.acquire_artifact(
+                request=request,
+                maximum_bytes=maximum_bytes,
+                deadline_monotonic_ns=deadline_monotonic_ns,
+                cancellation_requested=cancellation_requested,
+            )
+        except BaseException:
+            raise ComputerResourceOperationOutcomeUnknown(
+                COMPUTER_RESOURCE_OPERATION_OUTCOME_UNKNOWN_REASON
+            ) from None
+
+    def _consume_claimed_lease(self):
         if not self._is_creator_process():
             self._invalidate_after_fork_without_locks()
             raise ComputerResourceOperationOutcomeUnknown(
@@ -140,14 +168,7 @@ class ComputerResourceOperationHandoff:
                     COMPUTER_RESOURCE_OPERATION_OUTCOME_UNKNOWN_REASON
                 ) from None
             object.__setattr__(self, "_state", "consumed")
-        try:
-            return lease.invoke(
-                request=request, deadline_monotonic_ns=deadline_monotonic_ns, limits=limits
-            )
-        except Exception:
-            raise ComputerResourceOperationOutcomeUnknown(
-                COMPUTER_RESOURCE_OPERATION_OUTCOME_UNKNOWN_REASON
-            ) from None
+        return lease
 
     __call__ = invoke
 

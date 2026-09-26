@@ -57,6 +57,7 @@ from branespace.app.services.extensions.runtime import (
     load_plugin_runtime_providers,
     mount_plugin_runtime,
 )
+from branespace.app.services.governance.connection_context import ProviderInvocationContext
 from branespace.data_layer.sqlite.agents.delegations.tool_operation_approvals import (
     SQLiteToolOperationApprovalStore,
 )
@@ -592,7 +593,10 @@ def register(context):
                 },
             }
         )
-        with self.assertRaises(SequentialAgentModelCallbackUnavailable):
+        with (
+            self.assertLogs(level="WARNING") as logs,
+            self.assertRaises(SequentialAgentModelCallbackUnavailable),
+        ):
             self.invoke()
         self.assertEqual(len(self.requests()), 1)
         self.assertIs(self.store.list_moves_for_run(self.run.id)[0].state, MoveState.FAILED)
@@ -601,6 +605,12 @@ def register(context):
         )
         self.assertNotIn(PRIVATE_OUTPUT, payload)
         self.assertNotIn("private malformed argument", payload)
+        self.assert_failure_log(
+            logs,
+            phase="model_response",
+            outcome="response_invalid",
+            private="private malformed argument",
+        )
 
     def test_sanitized_batch_rejection_completes_model_move_without_tool_move(self):
         self.set_response(
@@ -812,7 +822,10 @@ def register(context):
 
     def test_provider_exception_preserves_running_move_and_prohibits_retry(self):
         self.set_response("raise")
-        with self.assertRaises(SequentialMoveOutcomeUnknown):
+        with (
+            self.assertLogs(level="WARNING") as logs,
+            self.assertRaises(SequentialMoveOutcomeUnknown),
+        ):
             self.invoke()
         self.assertEqual(len(self.requests()), 1)
         self.assertIs(self.store.list_moves_for_run(self.run.id)[0].state, MoveState.RUNNING)
@@ -820,6 +833,104 @@ def register(context):
         with self.assertRaises((ToolCustodyError, SequentialAgentModelCallbackUnavailable)):
             self.invoke()
         self.assertEqual(len(self.requests()), 1)
+        self.assert_failure_log(
+            logs,
+            phase="provider_handler",
+            outcome="outcome_unknown",
+            private="private provider error",
+        )
+
+    def test_context_construction_failure_settles_failed_without_provider_call(self):
+        private = "private context initialization failure"
+        with (
+            patch(
+                "branespace.app.services.governance.capabilities.invocations.queries."
+                "ProviderInvocationContext",
+                side_effect=ValueError(private),
+            ) as constructor,
+            self.assertLogs(level="WARNING") as logs,
+            self.assertRaises(SequentialAgentModelCallbackUnavailable),
+        ):
+            self.invoke()
+        constructor.assert_called_once()
+        self.assertEqual(self.requests(), [])
+        self.assertIs(self.store.list_moves_for_run(self.run.id)[0].state, MoveState.FAILED)
+        self.assert_failure_log(
+            logs, phase="context_setup", outcome="provider_failed", private=private
+        )
+
+    def test_context_cleanup_failure_preserves_running_move_and_prohibits_retry(self):
+        private = "private context cleanup failure"
+        invalidate = ProviderInvocationContext._invalidate_operation_scope
+
+        def fail_cleanup(context):
+            invalidate(context)
+            raise RuntimeError(private)
+
+        with (
+            patch.object(
+                ProviderInvocationContext,
+                "_invalidate_operation_scope",
+                autospec=True,
+                side_effect=fail_cleanup,
+            ) as cleanup,
+            self.assertLogs(level="WARNING") as logs,
+            self.assertRaises(SequentialMoveOutcomeUnknown),
+        ):
+            self.invoke()
+        cleanup.assert_called_once()
+        self.assertEqual(len(self.requests()), 1)
+        self.assertIs(self.store.list_moves_for_run(self.run.id)[0].state, MoveState.RUNNING)
+        self.assertEqual(self.store.get_run(self.run.id), self.run)
+        with self.assertRaises((ToolCustodyError, SequentialAgentModelCallbackUnavailable)):
+            self.invoke()
+        self.assertEqual(len(self.requests()), 1)
+        self.assert_failure_log(
+            logs, phase="context_cleanup", outcome="outcome_unknown", private=private
+        )
+
+    def assert_failure_log(self, logs, *, phase, outcome, private):
+        failures = [
+            record
+            for record in logs.records
+            if record.getMessage().startswith("provider_invocation_failure ")
+            and f"phase={phase} " in record.getMessage()
+        ]
+        self.assertEqual(len(failures), 1)
+        failure = failures[0]
+        started = self.events.list_events_by_type(event_types=("kernel.model.invocation.started",))
+        self.assertEqual(len(started), 1)
+        terminal = self.events.list_events_by_type(
+            event_types=(
+                "kernel.model.invocation.completed",
+                "kernel.model.invocation.failed",
+                "kernel.model.invocation.response_invalid",
+            )
+        )
+        terminal_type = {
+            "provider_failed": "kernel.model.invocation.failed",
+            "response_invalid": "kernel.model.invocation.response_invalid",
+        }.get(outcome)
+        self.assertEqual(len(terminal), int(terminal_type is not None))
+        if terminal:
+            self.assertEqual(terminal[0].event_type, terminal_type)
+            self.assertEqual(
+                terminal[0].payload["invocation_id"], started[0].payload["invocation_id"]
+            )
+        self.assertEqual(len(self.store.list_moves_for_run(self.run.id)), 1)
+        self.assertEqual(
+            failure.getMessage(),
+            "provider_invocation_failure "
+            f"invocation={started[0].payload['invocation_id']} phase={phase} outcome={outcome} "
+            "code=unavailable",
+        )
+        for record in logs.records:
+            self.assertIsNone(record.exc_info)
+            self.assertIsNone(record.exc_text)
+            self.assertIsNone(record.stack_info)
+        for marker in (private, PRIVATE_INPUT, PRIVATE_OUTPUT):
+            self.assertNotIn(marker, repr(logs.output))
+            self.assertNotIn(marker, repr([record.__dict__ for record in logs.records]))
 
 
 class OptionalAttachmentModelMoveTests(unittest.TestCase):

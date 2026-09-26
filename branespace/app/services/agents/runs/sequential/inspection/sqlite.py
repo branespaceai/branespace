@@ -89,6 +89,14 @@ from branespace.kernel.domain.models.model_invocations import (
     MODEL_INVOCATION_STARTED_EVENT_TYPE,
 )
 from branespace.kernel.domain.substrate.branes import Relation
+from branespace.kernel.domain.tools.agent.authority.scopes import (
+    OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE,
+)
+from branespace.kernel.domain.tools.agent.execution.artifact_acquisition_facts import (
+    ACQUISITION_INTENT_EVENT_TYPE,
+    ACQUISITION_TERMINAL_EVENT_TYPE,
+    COMPUTER_ARTIFACT_ACQUISITION_MOVE_TYPE,
+)
 
 from .inspection import (
     SequentialInspectionSnapshot,
@@ -340,6 +348,21 @@ def _move_evidence(
         )
         if len(intents) != 1 or len(terminals) > 1:
             raise SequentialInspectionStructuralInvalid("computer Move fact count is invalid.")
+        selection = started = trace = None
+        intent = intents[0]
+        terminal = None if not terminals else terminals[0]
+        relation = _sole_relation(bundle.relations)
+    elif move.move_type == COMPUTER_ARTIFACT_ACQUISITION_MOVE_TYPE:
+        if metadata["execution_profile"] != OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE:
+            raise SequentialInspectionStructuralInvalid(
+                "computer artifact acquisition is not admitted by this profile."
+            )
+        intents = _events_of_type(events, (ACQUISITION_INTENT_EVENT_TYPE,))
+        terminals = _events_of_type(events, (ACQUISITION_TERMINAL_EVENT_TYPE,))
+        if len(intents) != 1 or len(terminals) > 1:
+            raise SequentialInspectionStructuralInvalid(
+                "computer artifact acquisition Move fact count is invalid."
+            )
         selection = started = trace = None
         intent = intents[0]
         terminal = None if not terminals else terminals[0]

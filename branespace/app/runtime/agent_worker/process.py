@@ -319,6 +319,9 @@ def _invoke_semantic_handler(
                 "tool_definitions": provider_context["tool_definitions"],
                 "tool_binding_set_digest": provider_context["tool_binding_set_digest"],
                 "maximum_model_rounds": provider_context["maximum_model_rounds"],
+                "computer_artifact_acquisition_available": provider_context.get(
+                    "computer_artifact_acquisition_available", False
+                ),
             }
         request, context = builder(
             request=to_json_compatible(semantic_input.request),

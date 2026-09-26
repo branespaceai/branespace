@@ -1,7 +1,7 @@
 {
   "id": "ai.branespace.core.agent_runtime",
   "name": "Core Agent Runtime",
-  "version": "0.1.12",
+  "version": "0.1.13",
   "type": "feature",
   "entrypoints": {},
   "capabilities": {
@@ -2060,14 +2060,20 @@
     "provides": [],
     "requires": []
   },
-  "brane_types": [],
+  "brane_types": [
+    "core.agent.computer_artifact_approval"
+  ],
   "relation_types": [
-    "core.move.attempted_model_inference"
+    "core.move.attempted_model_inference",
+    "agent.run.computer_artifact_acquisition.v1"
   ],
   "event_types": [
     "kernel.agent.move.model_inference.intent_recorded",
     "kernel.agent.move.memory_selection.recorded",
-    "kernel.agent.run.failure_closed"
+    "kernel.agent.run.failure_closed",
+    "kernel.agent.computer_artifact.approval.transitioned",
+    "kernel.agent.run.computer_artifact_acquisition.intent_recorded",
+    "kernel.agent.run.computer_artifact_acquisition.terminal_recorded"
   ],
   "projections": [],
   "streams": [],

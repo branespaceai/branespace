@@ -213,6 +213,7 @@ class FunctionToolWebTurn:
         self._catalog, self._presenters = remote_catalog, presenter_registry
         self._computer_gates = computer_process_gates
         self._computer_presenter = None
+        self._artifact_presenter = None
         self._live_control = None
         self._surface = dict(
             authority_scope=authority_scope,
@@ -549,6 +550,7 @@ class FunctionToolWebTurn:
                     terminal = execute_function_tool_web_turn(
                         custody,
                         presenter_ready=self._presenter_ready,
+                        artifact_presenter_ready=self._artifact_presenter_ready,
                         activity_sink=activity,
                         answer_snapshot_publisher=(
                             None
@@ -623,6 +625,7 @@ class FunctionToolWebTurn:
         finally:
             for resource in (
                 self._computer_presenter,
+                self._artifact_presenter,
                 self._presenter,
                 self._custody,
                 self._initial_owner,
@@ -787,6 +790,19 @@ class FunctionToolWebTurn:
             return (
                 None if self._stop.is_set() or self._finished.is_set() else self._computer_presenter
             )
+
+    def _artifact_presenter_ready(self, *, presenter):
+        with self._condition:
+            if self._stop.is_set() or self._artifact_presenter is not None:
+                raise FunctionToolWebTurnUnavailable()
+            self._artifact_presenter = presenter
+
+    def artifact_presentation(self, *, job_id, **surface):
+        _, session = self.tool_presentation(job_id=job_id, **surface)
+        with self._condition:
+            # A live supported channel may not have been composed yet, or this
+            # exact profile/provider has no optional acquisition declaration.
+            return self._artifact_presenter, session
 
     def _presenter_ready(self, *, presenter, session):
         with self._condition:

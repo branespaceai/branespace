@@ -66,6 +66,7 @@ class ComputerSupervisorLaunchRecipe:
         "_runtime_artifact_revision",
         "_runtime_entrypoint",
         "_steward_plugin_id",
+        "_artifact_acquisition_provider_id",
     )
 
     def __init__(
@@ -81,9 +82,15 @@ class ComputerSupervisorLaunchRecipe:
         steward_plugin_id: str,
         contract_id: str,
         contract_digest: str,
+        artifact_acquisition_provider_id: str | None = None,
     ) -> None:
         exact_provider_id = _require_identifier("provider_id", provider_id)
         exact_plugin_id = _require_identifier("provider_plugin_id", provider_plugin_id)
+        acquisition_id = artifact_acquisition_provider_id
+        if acquisition_id is not None:
+            acquisition_id = _require_identifier("artifact_acquisition_provider_id", acquisition_id)
+            if acquisition_id in {exact_provider_id, exact_plugin_id}:
+                raise ValueError("computer acquisition provider identity is invalid.")
         exact_capability_name = _require_identifier("capability_name", capability_name)
         if exact_capability_name != COMPUTER_EXECUTE_CAPABILITY_NAME:
             raise ValueError("computer supervisor launch recipe must provide computer.execute.")
@@ -117,6 +124,11 @@ class ComputerSupervisorLaunchRecipe:
         object.__setattr__(self, "_steward_plugin_id", steward_id)
         object.__setattr__(self, "_contract_id", exact_contract_id)
         object.__setattr__(self, "_contract_digest", exact_contract_digest)
+        object.__setattr__(self, "_artifact_acquisition_provider_id", acquisition_id)
+
+    @property
+    def artifact_acquisition_provider_id(self) -> str | None:
+        return self._artifact_acquisition_provider_id
 
     @property
     def provider_id(self) -> str:
@@ -212,6 +224,9 @@ def rematerialize_computer_supervisor_launch_recipe(
         steward_plugin_id=object.__getattribute__(recipe, "steward_plugin_id"),
         contract_id=object.__getattribute__(recipe, "contract_id"),
         contract_digest=object.__getattribute__(recipe, "contract_digest"),
+        artifact_acquisition_provider_id=object.__getattribute__(
+            recipe, "artifact_acquisition_provider_id"
+        ),
     )
 
 

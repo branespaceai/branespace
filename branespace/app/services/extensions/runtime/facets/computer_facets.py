@@ -13,6 +13,12 @@ from branespace.app.runtime.computer.recipe import (
 from branespace.app.runtime.plugins.artifacts import (
     PluginRuntimeArtifactSnapshot,
 )
+from branespace.kernel.domain.computer.resources.artifact_acquisition import (
+    COMPUTER_ARTIFACT_ACQUISITION_CAPABILITY_NAME,
+    COMPUTER_ARTIFACT_ACQUISITION_CONTRACT_DIGEST,
+    COMPUTER_ARTIFACT_ACQUISITION_CONTRACT_ID,
+    COMPUTER_ARTIFACT_ACQUISITION_STEWARD_PLUGIN_ID,
+)
 from branespace.kernel.domain.computer.resources.computer_resources import (
     COMPUTER_EXECUTE_CAPABILITY_NAME,
     COMPUTER_EXECUTE_CONTRACT_STEWARD_PLUGIN_ID,
@@ -288,6 +294,11 @@ class ComputerProviderRuntimeFacet:
         return self._supervisor_launch_recipe
 
     @property
+    def artifact_acquisition_provider_id(self) -> str | None:
+        recipe = self._supervisor_launch_recipe
+        return None if recipe is None else recipe.artifact_acquisition_provider_id
+
+    @property
     def provider_id(self) -> str:
         return self.provider.provider_id
 
@@ -410,7 +421,14 @@ def materialize_computer_provider_runtime_facets(
     sidecars: Iterable[ProviderContractSidecarResult],
     runtime_artifact_snapshot: PluginRuntimeArtifactSnapshot | None = None,
     runtime_entrypoint: str | None = None,
+    artifact_acquisitions: tuple[Any, ...] = (),
 ) -> tuple[ComputerProviderRuntimeFacet, ...]:
+    providers = tuple(providers)
+    handlers = tuple(handlers)
+    sidecars = tuple(sidecars)
+    acquisition_ids = _acquisition_bindings(
+        activated, artifact_acquisitions, providers, handlers, sidecars
+    )
     handler_items = tuple(
         handler
         for handler in handlers
@@ -529,6 +547,7 @@ def materialize_computer_provider_runtime_facets(
                     steward_plugin_id=sidecar.steward_plugin_id,
                     contract_id=sidecar.contract_id,
                     contract_digest=sidecar.contract_digest,
+                    artifact_acquisition_provider_id=acquisition_ids.get(provider.provider_id),
                 )
             except (TypeError, ValueError) as exc:
                 raise ComputerProviderRuntimeFacetValidationError(str(exc)) from exc
@@ -565,6 +584,77 @@ def materialize_computer_provider_runtime_facets(
             f"{unbound_handler_ids[0]}."
         )
     return tuple(facets)
+
+
+def _acquisition_bindings(activated, declarations, providers, handlers, sidecars) -> dict[str, str]:
+    from .computer_registration import ComputerArtifactAcquisitionDeclaration
+
+    acquisition_providers = {
+        item.provider_id: item
+        for item in providers
+        if item.capability_name == COMPUTER_ARTIFACT_ACQUISITION_CAPABILITY_NAME
+    }
+    bindings = {}
+    seen = set()
+    for declaration in declarations:
+        if type(declaration) is not ComputerArtifactAcquisitionDeclaration:
+            raise ComputerProviderRuntimeFacetValidationError(
+                "computer acquisition declaration is invalid."
+            )
+        parent, selected = declaration.provider_id, declaration.acquisition_provider_id
+        provider = acquisition_providers.get(selected)
+        matching = tuple(item for item in sidecars if item.provider_id == selected)
+        callback = tuple(item for item in handlers if item.provider_id == selected)
+        if (
+            parent in bindings
+            or selected in seen
+            or provider is None
+            or provider.provider_plugin_id != activated.plugin_id
+            or provider.risk_class is not COMPUTER_EXECUTE_REQUIRED_RISK_CLASS
+            or len(matching) != 1
+            or len(callback) != 1
+            or not any(
+                item.provider_id == parent
+                and item.capability_name == COMPUTER_EXECUTE_CAPABILITY_NAME
+                for item in providers
+            )
+        ):
+            raise ComputerProviderRuntimeFacetValidationError(
+                "computer acquisition binding is invalid."
+            )
+        sidecar = matching[0]
+        if handler_identity(callback[0]) != provider_identity(provider) or (
+            sidecar.provider_id,
+            sidecar.provider_plugin_id,
+            sidecar.capability_name,
+        ) != provider_identity(provider):
+            raise ComputerProviderRuntimeFacetValidationError(
+                "computer acquisition handler or sidecar identity is invalid."
+            )
+        if (
+            sidecar.steward_plugin_id,
+            sidecar.contract_id,
+            sidecar.contract_digest,
+            sidecar.activated_manifest_digest,
+            sidecar.runtime_artifact_revision,
+        ) != (
+            COMPUTER_ARTIFACT_ACQUISITION_STEWARD_PLUGIN_ID,
+            COMPUTER_ARTIFACT_ACQUISITION_CONTRACT_ID,
+            COMPUTER_ARTIFACT_ACQUISITION_CONTRACT_DIGEST,
+            activated.manifest_digest,
+            activated.runtime_artifact_revision,
+        ):
+            raise ComputerProviderRuntimeFacetValidationError(
+                "computer acquisition contract is invalid."
+            )
+        validate_computer_execution_handler(callback[0].handler)
+        bindings[parent] = selected
+        seen.add(selected)
+    if seen != set(acquisition_providers):
+        raise ComputerProviderRuntimeFacetValidationError(
+            "computer acquisition provider is unbound."
+        )
+    return bindings
 
 
 def verified_computer_runtime_artifact_paths(

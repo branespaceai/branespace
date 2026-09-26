@@ -19,9 +19,12 @@ from types import CodeType
 from typing import Any, NoReturn
 from uuid import uuid4
 
+from branespace.app.runtime.computer.acquisition_protocol import (
+    receive_computer_operation,
+    send_acquisition_response,
+)
 from branespace.app.runtime.computer.protocol import (
     _handshake_identity_for_worker_launch,
-    _receive_execution_request,
     _receive_worker_launch,
     _response_transport_deadline,
     _send_execution_response,
@@ -42,6 +45,16 @@ from branespace.app.runtime.plugins.snapshot_imports import (
     RuntimeArtifactImportProvenance,
     RuntimeArtifactModuleFinder,
     runtime_entrypoint_target,
+)
+from branespace.kernel.domain.computer.resources.artifact_acquisition import (
+    COMPUTER_ARTIFACT_ACQUISITION_CONTRACT_DIGEST,
+    COMPUTER_ARTIFACT_ACQUISITION_CONTRACT_ID,
+    COMPUTER_ARTIFACT_ACQUISITION_STEWARD_PLUGIN_ID,
+    ComputerArtifactAcquisitionRequest,
+    ComputerArtifactAcquisitionResponse,
+)
+from branespace.kernel.domain.computer.resources.artifact_acquisition_context import (
+    seal_computer_artifact_acquisition_provider_context,
 )
 from branespace.kernel.domain.computer.resources.computer_execution_provider_context import (
     ComputerExecutionProviderContextUnavailableError,
@@ -106,6 +119,7 @@ class _ExactComputerRegistrationContext:
         "__recipe",
         "__resolver",
         "__resolver_code",
+        "__acquisition_handler",
     )
 
     def __init__(self, recipe: ComputerSupervisorLaunchRecipe) -> None:
@@ -121,6 +135,7 @@ class _ExactComputerRegistrationContext:
         object.__setattr__(self, "_ExactComputerRegistrationContext__handler_code", None)
         object.__setattr__(self, "_ExactComputerRegistrationContext__resolver", None)
         object.__setattr__(self, "_ExactComputerRegistrationContext__resolver_code", None)
+        object.__setattr__(self, "_ExactComputerRegistrationContext__acquisition_handler", None)
         object.__setattr__(
             self,
             "_ExactComputerRegistrationContext__contract_claimed",
@@ -232,6 +247,56 @@ class _ExactComputerRegistrationContext:
             handler=self.__handler,
         )
         return self.__resolver, self.__handler
+
+    def declare_computer_artifact_acquisition(
+        self,
+        *,
+        provider_id,
+        acquisition_provider_id,
+        steward_plugin_id,
+        contract_id,
+        contract_digest,
+        handler,
+    ) -> None:
+        if (
+            any(
+                type(value) is not str
+                for value in (
+                    provider_id,
+                    acquisition_provider_id,
+                    steward_plugin_id,
+                    contract_id,
+                    contract_digest,
+                )
+            )
+            or provider_id != self.__recipe.provider_id
+            or self.__recipe.artifact_acquisition_provider_id is None
+            or acquisition_provider_id != self.__recipe.artifact_acquisition_provider_id
+            or self.__acquisition_handler is not None
+            or (steward_plugin_id, contract_id, contract_digest)
+            != (
+                COMPUTER_ARTIFACT_ACQUISITION_STEWARD_PLUGIN_ID,
+                COMPUTER_ARTIFACT_ACQUISITION_CONTRACT_ID,
+                COMPUTER_ARTIFACT_ACQUISITION_CONTRACT_DIGEST,
+            )
+        ):
+            raise ValueError("computer acquisition registration is invalid.")
+        _require_exact_python_callback(
+            handler, positional_argument_count=2, subject="computer acquisition handler"
+        )
+        object.__setattr__(self, "_ExactComputerRegistrationContext__acquisition_handler", handler)
+
+    def exact_acquisition_callback(self, *, provenance):
+        handler = self.__acquisition_handler
+        if (handler is None) != (self.__recipe.artifact_acquisition_provider_id is None):
+            raise ValueError("computer acquisition registration is incomplete.")
+        if handler is not None:
+            code = _require_exact_python_callback(
+                handler, positional_argument_count=2, subject="computer acquisition handler"
+            )
+            if not _provenance_contains_exact_code(provenance, code):
+                raise ValueError("computer acquisition handler provenance is invalid.")
+        return handler
 
     def revalidate_exact_callbacks(
         self,
@@ -631,6 +696,16 @@ def _worker_main(
             entrypoint(registration)
             provenance = _ARTIFACT_FINDER_PROVENANCE(artifact_finder)
             resolver, handler = registration.exact_callbacks(provenance=provenance)
+            acquisition_handler = registration.exact_acquisition_callback(provenance=provenance)
+            acquisition_seal = (
+                None
+                if acquisition_handler is None
+                else _ExactComputerCallbackSeal(
+                    resolver=resolver,
+                    handler=acquisition_handler,
+                    provenance=provenance,
+                )
+            )
             callback_seal = _ExactComputerCallbackSeal(
                 resolver=resolver,
                 handler=handler,
@@ -679,19 +754,33 @@ def _worker_main(
             )
 
             request_wait_deadline = _MONOTONIC_NS() + _COMPUTER_SUPERVISOR_FRAME_MAX_WAIT_NS
-            operation_id, request, operation_deadline, limits = _receive_execution_request(
+            operation_id, request, operation_deadline, limits = receive_computer_operation(
                 control,
                 identity=identity,
-                expected_limits=declaration.limits,
+                limits=declaration.limits,
+                recipe=launch.recipe,
                 deadline_monotonic_ns=request_wait_deadline,
             )
             _require_worker_invariants(monitor)
-            callback_control = seal_computer_execution_provider_context(
-                operation_id=operation_id,
-                observed_monotonic_ns=_MONOTONIC_NS(),
-                deadline_monotonic_ns=operation_deadline,
-                limits=limits,
-            )
+            acquiring = type(request) is ComputerArtifactAcquisitionRequest
+            if acquiring:
+                if acquisition_seal is None:
+                    raise ValueError("computer artifact acquisition is unavailable.")
+                callback_seal = acquisition_seal
+                resolver, handler = acquisition_seal.callbacks()
+                callback_control = seal_computer_artifact_acquisition_provider_context(
+                    operation_id=operation_id,
+                    observed_monotonic_ns=_MONOTONIC_NS(),
+                    deadline_monotonic_ns=operation_deadline,
+                    maximum_bytes=limits,
+                )
+            else:
+                callback_control = seal_computer_execution_provider_context(
+                    operation_id=operation_id,
+                    observed_monotonic_ns=_MONOTONIC_NS(),
+                    deadline_monotonic_ns=operation_deadline,
+                    limits=limits,
+                )
             monitor.attach_callback_control(callback_control)
             try:
                 with callback_control as provider_context:
@@ -712,6 +801,24 @@ def _worker_main(
                 monitor.detach_callback_control()
                 callback_control.revoke()
             _require_worker_invariants(monitor)
+            if acquiring:
+                if type(response) is not ComputerArtifactAcquisitionResponse:
+                    raise ValueError("computer artifact acquisition response is invalid.")
+                if _MONOTONIC_NS() > operation_deadline and (
+                    response.outcome != "unavailable"
+                    or response.payload["reason"] != "deadline_exceeded"
+                ):
+                    raise ValueError("computer acquisition response arrived after deadline.")
+                send_acquisition_response(
+                    control,
+                    identity=identity,
+                    operation_id=operation_id,
+                    acquisition_provider_id=launch.recipe.artifact_acquisition_provider_id,
+                    response=response,
+                    maximum_bytes=limits,
+                    deadline_monotonic_ns=_response_transport_deadline(operation_deadline),
+                )
+                return 0
             response = _validate_worker_callback_result(
                 response,
                 contract_id=launch.recipe.contract_id,

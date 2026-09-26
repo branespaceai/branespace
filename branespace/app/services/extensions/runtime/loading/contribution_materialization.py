@@ -13,6 +13,9 @@ from branespace.kernel.domain.agents.memory_aware.memory_aware_requirements impo
 from branespace.kernel.domain.agents.runs.agent_run_contracts import (
     AgentRunModelRequirementDescriptor,
 )
+from branespace.kernel.domain.computer.resources.artifact_acquisition import (
+    COMPUTER_ARTIFACT_ACQUISITION_CAPABILITY_NAME,
+)
 from branespace.kernel.domain.computer.resources.computer_resources import (
     COMPUTER_EXECUTE_CAPABILITY_NAME,
 )
@@ -339,7 +342,8 @@ def materialize_runtime_contribution(
     computer_execution_handlers = tuple(
         handler
         for handler in provider_handlers
-        if handler.capability_name == COMPUTER_EXECUTE_CAPABILITY_NAME
+        if handler.capability_name
+        in {COMPUTER_EXECUTE_CAPABILITY_NAME, COMPUTER_ARTIFACT_ACQUISITION_CAPABILITY_NAME}
     )
     provider_handlers = tuple(
         replace(
@@ -353,7 +357,8 @@ def materialize_runtime_contribution(
             _runtime_artifact_snapshot=runtime_artifact_snapshot,
         )
         for handler in provider_handlers
-        if handler.capability_name != COMPUTER_EXECUTE_CAPABILITY_NAME
+        if handler.capability_name
+        not in {COMPUTER_EXECUTE_CAPABILITY_NAME, COMPUTER_ARTIFACT_ACQUISITION_CAPABILITY_NAME}
     )
     app_lifecycle_hook_handlers = tuple(
         replace(
@@ -668,6 +673,7 @@ def materialize_runtime_contribution(
             sidecars=provider_contract_sidecars,
             runtime_artifact_snapshot=runtime_artifact_snapshot,
             runtime_entrypoint=entrypoint,
+            artifact_acquisitions=context.computer_artifact_acquisitions,
         )
     except ComputerProviderRuntimeFacetValidationError as exc:
         return _failed_runtime_contribution(activated.plugin_id, str(exc))

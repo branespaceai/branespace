@@ -26,6 +26,10 @@ from branespace.app.services.agents.runs.sequential.execution.lifecycle.lifecycl
     SequentialMoveOutcomeUnknown,
 )
 from branespace.app.services.agents.tools.authority.admission import FunctionToolRunAdmission
+from branespace.app.services.agents.tools.execution.artifact_custody import (
+    RunArtifactCustody,
+    RunArtifactCustodyUnavailable,
+)
 from branespace.app.services.agents.tools.execution.custody import RunToolCustody
 from branespace.app.services.agents.tools.preparation.model import (
     PreparedFunctionToolModel,
@@ -35,6 +39,9 @@ from branespace.app.services.governance.capabilities.invocation_envelopes.dtos i
 )
 from branespace.app.services.governance.capabilities.invocation_preflights import (
     CAPABILITY_INVOCATION_COMMAND,
+)
+from branespace.app.services.governance.capabilities.invocations.diagnostics import (
+    report_invocation_failure,
 )
 from branespace.app.services.governance.capabilities.invocations.dtos import (
     CapabilityProviderInvocationResult,
@@ -98,6 +105,7 @@ class _BoundFunctionToolModel:
         transactions: SQLiteUnitOfWork,
         vault: SecretVault | None = None,
         artifact_inputs: tuple[Mapping[str, Any], ...] = (),
+        artifact_custody: RunArtifactCustody | None = None,
     ):
         if (
             type(document) is not SequentialAgentRunFunctionToolPresetDocument
@@ -183,6 +191,28 @@ class _BoundFunctionToolModel:
         self.artifacts = tuple(
             self.request(("validation",), artifact_inputs, {}, ()).payload["input"][1:]
         )
+        self._connection = connection
+        self.artifact_custody = None
+        if artifact_custody is not None:
+            self.bind_artifact_custody(artifact_custody)
+
+    def bind_artifact_custody(self, custody: RunArtifactCustody) -> None:
+        """Compose optional exact acquisition without changing initial attachment facts."""
+        if (
+            type(custody) is not RunArtifactCustody
+            or self.artifact_custody is not None
+            or self.document.execution_profile != OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE
+        ):
+            raise ValueError("function_tool_model_acquisition_unavailable")
+        custody.require_model_binding(
+            connection=self._connection,
+            transactions=self.transactions,
+            home=self.home,
+            identity=self.identity,
+            model_scope=self.admission.model_scope,
+            initial_artifacts=self.artifacts,
+        )
+        self.artifact_custody = custody
 
     def context(self) -> ModelInvocationEventContext:
         scope = self.admission.model_scope.payload
@@ -266,10 +296,20 @@ class _BoundFunctionToolModel:
         deadline: str,
         require_move: Callable[[TransactionScope, Move], None],
     ) -> tuple[CapabilityProviderInvocationResult, ModelInferenceToolsResponse | None, str | None]:
+        artifacts = None
+
         def current():
             with runtime_currentness_transaction(self.transactions) as scope:
                 require_move(scope, move)
                 self.require_current(scope, move)
+                if self.artifact_custody is not None and artifacts is not None:
+                    try:
+                        self.artifact_custody.require_model_inputs_current(
+                            scope=scope,
+                            artifacts=artifacts,
+                        )
+                    except RunArtifactCustodyUnavailable:
+                        raise SequentialAgentModelCallbackUnavailable("authority_denied") from None
 
         current()
         exchange = self.custody.release_for_model(
@@ -280,9 +320,18 @@ class _BoundFunctionToolModel:
             now=now,
             deadline=deadline,
         )
+        artifacts = self.artifacts
+        if self.artifact_custody is not None:
+            with runtime_currentness_transaction(self.transactions) as scope:
+                require_move(scope, move)
+                self.require_current(scope, move)
+                try:
+                    artifacts = self.artifact_custody.materialize_for_model(scope=scope)
+                except RunArtifactCustodyUnavailable:
+                    raise SequentialAgentModelCallbackUnavailable("authority_denied") from None
         request = self.request(
             layout.text_inputs,
-            self.artifacts,
+            artifacts,
             generation,
             exchange,
             text_composition=layout.text_composition,
@@ -348,19 +397,47 @@ class _BoundFunctionToolModel:
                 operation_authority_guard=authority_guard,
             )
         except BaseException:
+            report_invocation_failure(
+                invocation_id=context.invocation_id,
+                phase="model_membrane",
+                outcome="outcome_unknown",
+            )
             raise SequentialMoveOutcomeUnknown("function_tool_model_outcome_unknown") from None
         if (
             fence_unknown
             or type(raw) is not CapabilityProviderInvocationResult
             or raw.invocation_state == "outcome_unknown"
         ):
+            report_invocation_failure(
+                invocation_id=context.invocation_id,
+                phase="model_authority" if fence_unknown else "model_membrane",
+                outcome="outcome_unknown",
+            )
             raise SequentialMoveOutcomeUnknown("function_tool_model_outcome_unknown")
         if raw.invocation_state in {"unavailable", "admission_denied"}:
+            report_invocation_failure(
+                invocation_id=context.invocation_id,
+                phase="model_authority",
+                outcome=raw.invocation_state,
+            )
             raise SequentialAgentModelCallbackUnavailable("unavailable")
         try:
-            return _classify_model_response(raw)
+            classified = _classify_model_response(raw)
         except BaseException:
+            report_invocation_failure(
+                invocation_id=context.invocation_id,
+                phase="model_response",
+                outcome="outcome_unknown",
+            )
             raise SequentialMoveOutcomeUnknown("function_tool_model_outcome_unknown") from None
+        if classified[0].invocation_state != "succeeded":
+            report_invocation_failure(
+                invocation_id=context.invocation_id,
+                phase="model_response",
+                outcome=classified[0].invocation_state,
+                code=classified[0].provider_error_reason,
+            )
+        return classified
 
 
 def _classify_model_response(raw):

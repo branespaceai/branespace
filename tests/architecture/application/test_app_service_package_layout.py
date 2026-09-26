@@ -254,6 +254,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 "computer_stop_evidence.py",
             },
             "extensions/runtime/facets": {
+                "computer_registration.py",
                 "agent_tool_facets.py",
                 "authorization_metadata.py",
                 "authorization_profiles.py",
@@ -292,6 +293,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 "preparation.py",
             },
             "agents/runs/function_tools/execution": {
+                "artifact_composition.py",
                 "callbacks.py",
                 "cli_presenter.py",
                 "coordinator.py",
@@ -327,7 +329,12 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 "operation_review.py",
                 "remembered_consent.py",
             },
+            "agents/tools/artifact_approvals": {
+                "owner.py",
+                "presenter.py",
+            },
             "agents/tools/execution": {
+                "artifact_custody.py",
                 "custody.py",
                 "local.py",
                 "model.py",

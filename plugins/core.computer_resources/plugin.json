@@ -1,7 +1,7 @@
 {
   "id": "ai.branespace.core.computer_resources",
   "name": "Core Computer Resource Contracts",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "type": "feature",
   "entrypoints": {},
   "capabilities": {
@@ -284,6 +284,112 @@
                   "complete"
                 ],
                 "additionalProperties": false
+              }
+            },
+            "required": [
+              "schema_version",
+              "outcome"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      {
+        "contract_id": "computer.artifact.acquire.v1",
+        "capability_name": "computer.artifact.acquire",
+        "semantic_profile": {
+          "profile_id": "computer.artifact.acquire.semantics.v1",
+          "media_type": "text/markdown;charset=utf-8",
+          "document": "# computer.artifact.acquire.semantics.v1\n\n- Effect: one exact selected computer supplies one immutable regular-file snapshot. No process launch, URI fetch, recursive access, fallback or automatic retry.\n- Binding: an independently registered critical acquisition provider is explicitly linked to the selected execute provider in the same exact plugin release. Registry order and sole availability never select it.\n- Authority: exact acquisition and model disclosure are separate approvals. Existing execution, installation and initial-input grants confer neither.\n- Request: schema_version 1 and one absolute native path bounded to 4096 UTF-8 bytes, with no control characters or lone surrogates. Native interpretation stays in the provider.\n- Context: host-sealed operation ID, finite deadline at most 120 seconds, cooperative cancellation and maximum bytes at most 16777216; never request fields.\n- Snapshot: no symlink traversal, special files, changed identity, overflow or partial-success truncation. Cancellation cannot guarantee interruption of an in-progress native filesystem call.\n- Result: acquired contains exactly one draft; unavailable contains exactly one fixed reason and no draft. Cross-field variants are enforced by the domain validator. The draft has a safe NFC basename at most 255 UTF-8 bytes, valid media type at most 127 ASCII bytes, size 0..16777216, sha256-prefixed lowercase digest and exact canonical padded RFC 4648 base64, at most 22369624 characters. No path, private error or provider identity is returned.\n- Custody: the draft grants no artifact identity or disclosure authority. Core independently governs canonical publication, explicit Run input admission and model disclosure. Empty files may be acquired; model media compatibility and cumulative Run limits remain separate. Streams and artifact-looking JSON are not admitted inputs.\n- Failure: provider loss, malformed response and uncertain settlement are host states. Never retry automatically or interpret unavailable as no-effect proof for an earlier uncertain operation.\n"
+        },
+        "request_schema": {
+          "schema_id": "computer.artifact.acquire.request.v1",
+          "schema_language": "branespace.closed_json_schema.v1",
+          "schema": {
+            "type": "object",
+            "properties": {
+              "schema_version": {
+                "type": "integer",
+                "const": 1
+              },
+              "path": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 4096
+              }
+            },
+            "required": [
+              "schema_version",
+              "path"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "response_schema": {
+          "schema_id": "computer.artifact.acquire.response.v1",
+          "schema_language": "branespace.closed_json_schema.v1",
+          "schema": {
+            "type": "object",
+            "properties": {
+              "schema_version": {
+                "type": "integer",
+                "const": 1
+              },
+              "outcome": {
+                "type": "string",
+                "enum": [
+                  "acquired",
+                  "unavailable"
+                ]
+              },
+              "artifact": {
+                "type": "object",
+                "properties": {
+                  "display_name": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 255
+                  },
+                  "media_type": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 127
+                  },
+                  "size_bytes": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 16777216
+                  },
+                  "sha256": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 71
+                  },
+                  "data_base64": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "display_name",
+                  "media_type",
+                  "size_bytes",
+                  "sha256",
+                  "data_base64"
+                ],
+                "additionalProperties": false
+              },
+              "reason": {
+                "type": "string",
+                "enum": [
+                  "file_unavailable",
+                  "not_regular",
+                  "symlink_unsupported",
+                  "changed",
+                  "too_large",
+                  "cancelled",
+                  "deadline_exceeded",
+                  "unsupported_media"
+                ]
               }
             },
             "required": [

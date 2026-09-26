@@ -374,6 +374,9 @@ export interface AgentSessionTurn {
   readonly outputContentError: string | null;
   readonly outputArtifacts: readonly AgentSessionOutputArtifact[];
   readonly outputArtifactsError: string | null;
+  /** Acquired inputs retain separate provenance; never implicit next-turn selection. */
+  readonly acquiredArtifacts?: readonly AgentSessionAcquiredArtifact[];
+  readonly acquiredArtifactsError?: string | null;
   readonly agentRunInvocationId: string | null;
   readonly jobId: string | null;
   readonly runId: string | null;
@@ -390,6 +393,12 @@ export interface AgentSessionTurn {
 }
 
 export interface AgentSessionOutputArtifact extends ImportedLocalArtifact {
+  readonly position: number;
+  readonly sessionId: string;
+  readonly turnId: string;
+}
+
+export interface AgentSessionAcquiredArtifact extends ImportedLocalArtifact {
   readonly position: number;
   readonly sessionId: string;
   readonly turnId: string;

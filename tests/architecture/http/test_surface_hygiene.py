@@ -518,6 +518,10 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                         "/api/v1/agent-runs/{job_id}/function-tool-operation-approval/{approval_id}/{decision}",
                         "post",
                     ),
+                    (
+                        "/api/v1/agent-runs/{job_id}/computer-artifact-approvals/{approval_id}/decisions",
+                        "post",
+                    ),
                 )
             }
         )

@@ -70,6 +70,7 @@ _OPERATIONS = frozenset(
         "image_generation",
         "web_search",
         "computer_execution",
+        "computer_artifact_acquisition",
         "memory_recall",
     }
 )
@@ -369,6 +370,18 @@ class FunctionToolWorkerHostSession(_SequentialHostExecutionCoordination):
             operation_ordinal,
             payload,
             lambda value: self._native.invoke_computer(
+                operation_ordinal=operation_ordinal, payload=value
+            ),
+        )
+
+    def acquire_computer_artifact(self, *, operation_ordinal, payload):
+        if self._native is None:
+            raise SequentialAgentWorkerHostSessionUnavailable(_UNAVAILABLE)
+        return self._invoke(
+            "computer_artifact_acquisition",
+            operation_ordinal,
+            payload,
+            lambda value: self._native.acquire_computer_artifact(
                 operation_ordinal=operation_ordinal, payload=value
             ),
         )

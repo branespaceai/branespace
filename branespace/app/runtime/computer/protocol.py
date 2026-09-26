@@ -186,7 +186,7 @@ def _seal_launch_specification(
 def _launch_body(specification: _ComputerSupervisorLaunchSpecification) -> dict[str, Any]:
     recipe = specification.recipe
     binding = specification.binding
-    return {
+    result = {
         "activated_manifest_digest": recipe.activated_manifest_digest,
         "app_home": str(specification.app_home),
         "binding_digest": binding.binding_digest,
@@ -202,6 +202,9 @@ def _launch_body(specification: _ComputerSupervisorLaunchSpecification) -> dict[
         "runtime_entrypoint": recipe.runtime_entrypoint,
         "steward_plugin_id": recipe.steward_plugin_id,
     }
+    if recipe.artifact_acquisition_provider_id is not None:
+        result["artifact_acquisition_provider_id"] = recipe.artifact_acquisition_provider_id
+    return result
 
 
 def _send_launch(
@@ -234,8 +237,21 @@ def _receive_worker_launch(
         deadline_monotonic_ns=deadline_monotonic_ns,
         maximum_wait_ns=_COMPUTER_SUPERVISOR_HANDSHAKE_MAX_WAIT_NS,
     )
-    _require_exact_fields(body, _LAUNCH_FIELDS)
+    _require_exact_fields(
+        body,
+        _LAUNCH_FIELDS
+        | (
+            {"artifact_acquisition_provider_id"}
+            if "artifact_acquisition_provider_id" in body
+            else set()
+        ),
+    )
     app_home = _require_absolute_app_home_text(body["app_home"])
+    if (
+        "artifact_acquisition_provider_id" in body
+        and type(body["artifact_acquisition_provider_id"]) is not str
+    ):
+        raise ValueError("computer acquisition launch identity is invalid.")
     runtime_paths = body["runtime_artifact_paths"]
     if type(runtime_paths) is not list or any(type(path) is not str for path in runtime_paths):
         raise ValueError("computer supervisor launch artifact paths are malformed.")
@@ -253,6 +269,7 @@ def _receive_worker_launch(
         steward_plugin_id=body["steward_plugin_id"],
         contract_id=body["contract_id"],
         contract_digest=body["contract_digest"],
+        artifact_acquisition_provider_id=body.get("artifact_acquisition_provider_id"),
     )
     placeholder = _ComputerSupervisorHandshakeIdentity(
         provider_id=recipe.provider_id,
@@ -403,6 +420,10 @@ def _receive_execution_request(
         maximum_frame_bytes=_COMPUTER_SUPERVISOR_EXECUTION_REQUEST_MAX_FRAME_BYTES,
         deadline_monotonic_ns=deadline_monotonic_ns,
     )
+    return _parse_execution_request_body(body, identity=identity, expected_limits=expected_limits)
+
+
+def _parse_execution_request_body(body, *, identity, expected_limits):
     _require_exact_fields(body, _EXECUTION_REQUEST_FIELDS)
     if (
         body["binding_digest"] != identity.binding_digest
@@ -628,6 +649,7 @@ def _launch_specification_identity(
         specification.recipe.activated_manifest_digest,
         specification.recipe.runtime_entrypoint,
         specification.recipe.contract_sidecar_identity,
+        specification.recipe.artifact_acquisition_provider_id,
         specification.mounted_resource,
         specification.binding.payload,
         specification.declaration.payload,

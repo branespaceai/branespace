@@ -1,0 +1,165 @@
+import { afterEach, expect, test, vi } from "vitest";
+import type { ComputerArtifactConsentReview, ComputerArtifactObservation, FunctionToolConversationOperations, FunctionToolDecisionState } from "../../../contracts/functionTools/functionToolRuns";
+import { functionToolOperations, untilAborted } from "../../../../test-support/functionToolConversation";
+import { buildWorkspace } from "../workspace/view";
+import { ComputerArtifactApprovalControls } from "./computerArtifactApproval";
+import { FunctionToolRunControls } from "./functionToolControls";
+
+const disposals: (() => void)[] = [];
+afterEach(() => { disposals.splice(0).forEach(dispose => dispose()); document.body.replaceChildren(); });
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>(done => { resolve = done; });
+  return { promise, resolve };
+}
+function review(stage: "read" | "disclose", reviewId = stage): ComputerArtifactConsentReview {
+  return { stage, reviewId, fingerprint: "a".repeat(16), expiresAt: new Date(Date.now() + 60_000).toISOString(),
+    rendering: stage === "read" ? 'Exact computer fixture\nPath /tmp/local-file.txt\n<script>literal only</script>' : 'Immutable version fixture\nSize 12 bytes\nDestination model fixture' };
+}
+function pending(stage: "read" | "disclose", revision = 1): ComputerArtifactObservation {
+  return { state: "pending", revision, review: review(stage) };
+}
+function fixture(integrated = false) {
+  const operations = {
+    ...functionToolOperations(),
+    observeComputerArtifact: vi.fn<NonNullable<FunctionToolConversationOperations["observeComputerArtifact"]>>(({ signal }) => untilAborted(signal)),
+    decideComputerArtifact: vi.fn<NonNullable<FunctionToolConversationOperations["decideComputerArtifact"]>>().mockResolvedValue("approved"),
+  };
+  const elements = buildWorkspace("artifact-approval");
+  document.body.append(elements.root);
+  const attention = vi.fn();
+  const controls = integrated ? new FunctionToolRunControls(operations, "session", elements, attention)
+    : new ComputerArtifactApprovalControls(operations, "session", elements, attention);
+  disposals.push(() => { controls.dispose(); });
+  controls.setActive(true);
+  const root = elements.operationApprovalDock.querySelector<HTMLElement>(".agentic-artifact-approval")!;
+  const button = (label: string) => [...root.querySelectorAll("button")].find(item => item.textContent === label)!;
+  return { operations, controls, root, attention, button };
+}
+
+test("read then disclosure each require their own explicit click and preserve literal complete review", async () => {
+  const f = fixture();
+  const next = deferred<ComputerArtifactObservation>();
+  f.operations.observeComputerArtifact.mockResolvedValueOnce(pending("read")).mockReturnValueOnce(next.promise);
+  f.controls.start("turn");
+  await vi.waitFor(() => expect(f.root.hidden).toBe(false));
+  expect(f.root.querySelector(".ui-alert")).not.toBeNull();
+  expect(f.root.textContent).toContain("Read this file?");
+  expect(f.root.querySelector("pre")?.textContent).toBe(review("read").rendering);
+  expect(f.root.querySelector("script")).toBeNull();
+  expect(f.operations.decideComputerArtifact).not.toHaveBeenCalled();
+  f.button("Read file once").click(); f.button("Read file once").click();
+  expect(f.operations.decideComputerArtifact).toHaveBeenCalledTimes(1);
+  await vi.waitFor(() => expect(f.root.hidden).toBe(true));
+  next.resolve(pending("disclose", 3));
+  await vi.waitFor(() => expect(f.root.textContent).toContain("Send this file to the model?"));
+  expect(f.root.hidden).toBe(false);
+  expect(f.operations.decideComputerArtifact).toHaveBeenCalledTimes(1);
+  expect(f.root.textContent).not.toContain("Remember");
+  f.button("Deny").click();
+  expect(f.operations.decideComputerArtifact).toHaveBeenLastCalledWith(expect.objectContaining({ reviewId: "disclose", decision: "deny", sessionId: "session", turnId: "turn" }));
+  expect(f.operations.decideOperation).not.toHaveBeenCalled();
+});
+
+test("a late read decision response cannot hide or unlock a later disclosure review", async () => {
+  const f = fixture();
+  const next = deferred<ComputerArtifactObservation>(), readDecision = deferred<FunctionToolDecisionState>();
+  f.operations.observeComputerArtifact.mockResolvedValueOnce(pending("read")).mockReturnValueOnce(next.promise);
+  f.operations.decideComputerArtifact.mockReturnValueOnce(readDecision.promise);
+  f.controls.start("turn");
+  await vi.waitFor(() => expect(f.root.hidden).toBe(false));
+  f.button("Read file once").click();
+  next.resolve(pending("disclose", 3));
+  await vi.waitFor(() => expect(f.root.textContent).toContain("Send this file to the model?"));
+  readDecision.resolve("outcome_unknown");
+  await Promise.resolve(); await Promise.resolve();
+  expect(f.root.hidden).toBe(false);
+  expect(f.button("Send file once").disabled).toBe(false);
+  expect(f.root.textContent).not.toContain("could not be confirmed");
+});
+
+test("lost acknowledgement has a read-only recovery action and never repeats a decision", async () => {
+  const f = fixture();
+  f.operations.observeComputerArtifact.mockResolvedValueOnce(pending("read"));
+  f.operations.decideComputerArtifact.mockRejectedValueOnce(new Error("receipt lost"));
+  f.controls.start("turn");
+  await vi.waitFor(() => expect(f.root.hidden).toBe(false));
+  f.button("Read file once").click();
+  await vi.waitFor(() => expect(f.root.textContent).toContain("will not be sent again"));
+  expect(f.button("Read file once").hidden).toBe(true);
+  f.button("Read file once").click();
+  f.button("Refresh status").click();
+  await vi.waitFor(() => expect(f.operations.observeComputerArtifact).toHaveBeenCalledTimes(3));
+  expect(f.operations.decideComputerArtifact).toHaveBeenCalledTimes(1);
+});
+
+test("inactive view cannot approve and disposal ignores a late observation", async () => {
+  const f = fixture();
+  const next = deferred<ComputerArtifactObservation>();
+  f.operations.observeComputerArtifact.mockResolvedValueOnce(pending("read")).mockReturnValueOnce(next.promise);
+  f.controls.start("turn");
+  await vi.waitFor(() => expect(f.root.hidden).toBe(false));
+  f.controls.setActive(false);
+  f.button("Read file once").click();
+  expect(f.operations.decideComputerArtifact).not.toHaveBeenCalled();
+  f.controls.dispose();
+  next.resolve(pending("disclose", 3));
+  await Promise.resolve(); await Promise.resolve();
+  expect(f.root.isConnected).toBe(false);
+});
+
+test("expired reviews remove decision controls without granting either stage", async () => {
+  const f = fixture();
+  f.operations.observeComputerArtifact.mockResolvedValueOnce({ ...pending("read"), review: { ...review("read"), expiresAt: new Date(Date.now() - 1).toISOString() } });
+  f.controls.start("turn");
+  await vi.waitFor(() => expect(f.root.textContent).toContain("approval expired"));
+  f.button("Read file once").click();
+  expect(f.operations.decideComputerArtifact).not.toHaveBeenCalled();
+});
+
+test("owned function-tool Run starts file observation and idle tool updates preserve its attention", async () => {
+  const f = fixture(true);
+  const toolUpdate = deferred<{ state: "idle"; revision: number; review: null }>();
+  f.operations.observeInitial.mockResolvedValueOnce({ state: "running", revision: 1, jobId: "job", runId: "run", toolPresenterReady: true, review: null });
+  f.operations.observeOperation.mockReturnValueOnce(toolUpdate.promise);
+  f.operations.observeComputerArtifact.mockResolvedValueOnce(pending("read"));
+  f.controls.start("turn");
+  await vi.waitFor(() => expect(f.root.hidden).toBe(false));
+  toolUpdate.resolve({ state: "idle", revision: 1, review: null });
+  await Promise.resolve(); await Promise.resolve();
+  expect(f.attention).toHaveBeenLastCalledWith(true);
+  expect(f.root.hidden).toBe(false);
+});
+
+
+test("observer failure during a decision keeps recovery reachable after its acknowledgment", async () => {
+  const f = fixture();
+  let fail!: (error: unknown) => void;
+  const readDecision = deferred<FunctionToolDecisionState>();
+  f.operations.observeComputerArtifact.mockResolvedValueOnce(pending("read"))
+    .mockReturnValueOnce(new Promise((_resolve, reject) => { fail = reject; }));
+  f.operations.decideComputerArtifact.mockReturnValueOnce(readDecision.promise);
+  f.controls.start("turn");
+  await vi.waitFor(() => expect(f.root.hidden).toBe(false));
+  f.button("Read file once").click();
+  fail(new Error("read transport failed"));
+  await vi.waitFor(() => expect(f.root.textContent).toContain("status could not be confirmed"));
+  readDecision.resolve("approved");
+  await vi.waitFor(() => expect(f.root.textContent).toContain("Your decision was received"));
+  expect(f.button("Refresh status").disabled).toBe(false);
+  expect(f.root.hidden).toBe(false);
+  expect(f.operations.decideComputerArtifact).toHaveBeenCalledTimes(1);
+});
+
+
+test("an owned Run without acquisition support stays quiet on content-free absence", async () => {
+  const f = fixture();
+  f.operations.observeComputerArtifact.mockResolvedValueOnce({ state: "idle", revision: 0, review: null });
+  f.controls.start("turn");
+  await Promise.resolve(); await Promise.resolve();
+  expect(f.operations.observeComputerArtifact).toHaveBeenCalledTimes(1);
+  await vi.waitFor(() => expect(f.operations.observeComputerArtifact).toHaveBeenCalledTimes(2), { timeout: 2_000 });
+  expect(f.root.hidden).toBe(true);
+  expect(f.operations.decideComputerArtifact).not.toHaveBeenCalled();
+  expect(f.attention).not.toHaveBeenCalledWith(true);
+});

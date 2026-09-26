@@ -62,6 +62,12 @@ from branespace.kernel.domain.extensions.runtime import (
     RunState,
 )
 from branespace.kernel.domain.substrate.events import Event
+from branespace.kernel.domain.tools.agent.authority.scopes import (
+    OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE,
+)
+from branespace.kernel.domain.tools.agent.execution.artifact_acquisition_facts import (
+    COMPUTER_ARTIFACT_ACQUISITION_MOVE_TYPE,
+)
 from branespace.kernel.domain.tools.agent.execution.operations import TOOL_INVOCATION_MOVE_TYPE
 from branespace.kernel.ports.agents.sequential_run_delegations import (
     SequentialRunDelegationCompareAndSetError,
@@ -543,6 +549,8 @@ class SequentialAgentRunTerminalizer:
         move_types = _SEQUENTIAL_MOVE_TYPES
         if metadata["execution_profile"] in AGENT_RUN_FUNCTION_TOOL_EXECUTION_PROFILES:
             move_types = move_types | {TOOL_INVOCATION_MOVE_TYPE}
+        if metadata["execution_profile"] == OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE:
+            move_types = move_types | {COMPUTER_ARTIFACT_ACQUISITION_MOVE_TYPE}
         if any(move.move_type not in move_types for move in moves):
             raise _SequentialTerminalStructuralInvalid
         return job, run, delegation, moves, metadata
@@ -646,7 +654,11 @@ def _require_known_terminal_snapshot(
             or record.move.state not in {MoveState.COMPLETED, MoveState.FAILED}
             or record.terminal is None
             or (
-                record.role is SequentialMoveRole.COMPUTER_EXECUTION
+                record.role
+                in {
+                    SequentialMoveRole.COMPUTER_EXECUTION,
+                    SequentialMoveRole.COMPUTER_ARTIFACT_ACQUISITION,
+                }
                 and record.move.state is not MoveState.COMPLETED
             )
             or (record.move.state is MoveState.COMPLETED and record.terminal.relation_id is None)

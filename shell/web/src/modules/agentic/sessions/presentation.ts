@@ -275,13 +275,15 @@ function turnAtFirstTurnArtifactVersionAppearances(
     turn.outputArtifacts,
     earlierTurnVersionIds,
   );
-  for (const artifact of [...turn.attachments, ...turn.outputArtifacts]) {
+  const acquiredArtifacts = versionsAbsentFromEarlierTurns(turn.acquiredArtifacts ?? [], earlierTurnVersionIds);
+  for (const artifact of [...turn.attachments, ...turn.outputArtifacts, ...(turn.acquiredArtifacts ?? [])]) {
     earlierTurnVersionIds.add(artifact.versionId);
   }
   return {
     ...turn,
     attachments,
     outputArtifacts,
+    acquiredArtifacts,
   };
 }
 

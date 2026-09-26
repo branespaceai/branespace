@@ -72,7 +72,7 @@ export function SystemMenu(props: {
         <SystemSubmenu label="Modules">{props.modules()}</SystemSubmenu>
         <Show when={props.releaseDifferenceCount > 0}>
           <DropdownMenu.Item class="br-menu-item" onSelect={() => props.onOpenSection("plugins")}>
-            Review local release differences ({props.releaseDifferenceCount})
+            Plugin updates ({props.releaseDifferenceCount})
           </DropdownMenu.Item>
         </Show>
         <DropdownMenu.Separator class="br-menu-separator" />

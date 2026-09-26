@@ -5,6 +5,12 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any, Protocol
 
+from branespace.kernel.domain.computer.resources.artifact_acquisition import (
+    ComputerArtifactAcquisitionRequest,
+)
+from branespace.kernel.domain.tools.agent.execution.artifact_acquisition import (
+    ComputerArtifactAcquisitionResult,
+)
 from branespace.kernel.domain.tools.agent.execution.worker_values import (
     BoundToolDefinition,
     ToolHandle,
@@ -18,7 +24,10 @@ from branespace.kernel.domain.tools.agent.execution.worker_values import (
 )
 
 __all__ = (
+    "AgentComputerArtifactContextV1",
     "AgentRunProviderContextV2",
+    "ComputerArtifactAcquisitionRequest",
+    "ComputerArtifactAcquisitionResult",
     "BoundToolDefinition",
     "ToolHandle",
     "ToolInvocationResult",
@@ -29,6 +38,17 @@ __all__ = (
     "ToolTranscriptHandle",
     "ValidatedToolProposal",
 )
+
+
+class AgentComputerArtifactContextV1(Protocol):
+    """Optional host-selected acquisition; availability is neither consent nor authority."""
+
+    @property
+    def computer_artifact_acquisition_available(self) -> bool: ...
+
+    def acquire_computer_artifact(self, request: Mapping[str, Any], /) -> Mapping[str, Any]:
+        """Acquire and separately admit one exact artifact; only metadata crosses back."""
+        ...
 
 
 class AgentRunProviderContextV2(Protocol):

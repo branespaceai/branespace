@@ -19,6 +19,10 @@ from branespace.app.services.agents.sessions.runtime.function_tool_web import (
     FunctionToolWebTurnToolsChanged,
     FunctionToolWebTurnUnavailable,
 )
+from branespace.app.services.agents.tools.artifact_approvals.owner import (
+    ComputerArtifactApprovalOutcomeUnknown,
+    ComputerArtifactApprovalUnavailable,
+)
 from branespace.app.services.agents.tools.authority.consent_management import (
     RememberedConsentManagementOutcomeUnknown,
     RememberedConsentManagementUnavailable,
@@ -30,6 +34,9 @@ from branespace.app.services.extensions.management.lifecycle.admission import (
 )
 from branespace.app.services.governance.local_access.web_shell_presenter import (
     WebShellPresenterProof,
+)
+from branespace.app.services.governance.local_access.web_shell_presenter.artifact_proof import (
+    ComputerArtifactPresenterProof,
 )
 from branespace.app.services.governance.local_access.web_shell_presenter.tool_operation_delivery import (
     FunctionToolPresenterUnavailable,
@@ -337,6 +344,93 @@ class AppFunctionToolWebEndpoint:
             raise FunctionToolWebEndpointUnavailable()
         return presenter
 
+    def artifact_approval(
+        self, *, job_id, tool_presenter_session_id, after_revision, wait_ms, **surface
+    ):
+        with _errors():
+            surface = self.require_surface(**surface)
+            presenter = self._artifact_presenter(job_id, tool_presenter_session_id, surface)
+            if presenter is None:
+                tool_owner = self._tool_presenter(job_id, tool_presenter_session_id, surface)._owner
+                return dict(
+                    schema_id="agent.run.computer_artifact_approval_inspection.v1",
+                    schema_version=1,
+                    job_id=job_id,
+                    run_id=tool_owner._admission._run_id,
+                    worker_generation=tool_owner._admission._worker_generation,
+                    presenter_session_id=tool_presenter_session_id,
+                    state="idle",
+                    approval_revision=0,
+                    approval_id=None,
+                    review=None,
+                )
+            snapshot = presenter.wait_for_approval(
+                job_id=job_id,
+                presenter_session_id=tool_presenter_session_id,
+                shell_origin=surface["shell_origin"],
+                after_revision=after_revision,
+                wait_ms=wait_ms,
+                command_origin="local.http",
+            )
+            review = snapshot.review
+            return dict(
+                schema_id="agent.run.computer_artifact_approval_inspection.v1",
+                schema_version=1,
+                job_id=job_id,
+                run_id=presenter._owner._run_id,
+                worker_generation=presenter._owner._worker_generation,
+                presenter_session_id=tool_presenter_session_id,
+                state=snapshot.state,
+                approval_revision=snapshot.approval_revision,
+                approval_id=snapshot.approval_id,
+                review=None
+                if review is None
+                else {
+                    "approval": to_json_compatible(review.approval.payload),
+                    "rendering": review.rendering,
+                },
+            )
+
+    def decide_artifact(
+        self, *, job_id, tool_presenter_session_id, approval_id, presenter_proof, **command
+    ):
+        with _errors():
+            surface = self.require_surface(
+                **{
+                    name: command.pop(name)
+                    for name in ("authority_scope", "shell_origin", "presenter_session_id")
+                }
+            )
+            presenter = self._artifact_presenter(job_id, tool_presenter_session_id, surface)
+            if presenter is None:
+                raise FunctionToolWebEndpointConflict()
+            proof = ComputerArtifactPresenterProof(presenter_proof)
+            if proof.payload["approval_id"] != approval_id:
+                raise FunctionToolWebEndpointUnavailable()
+            receipt = presenter.submit_decision(
+                job_id=job_id,
+                presenter_session_id=tool_presenter_session_id,
+                shell_origin=surface["shell_origin"],
+                approval_id=approval_id,
+                proof=proof,
+                command_origin="local.http",
+                **command,
+            )
+            return dict(
+                schema_id="agent.run.computer_artifact_approval_decision.v1",
+                schema_version=1,
+                job_id=job_id,
+                **asdict(receipt),
+            )
+
+    def _artifact_presenter(self, job_id, session_id, surface):
+        presenter, session = self._owner(job_id=job_id).artifact_presentation(
+            job_id=job_id, **surface
+        )
+        if session.presenter_session_id != session_id:
+            raise FunctionToolWebEndpointUnavailable()
+        return presenter
+
     def notify_durable_cancellation_request(self, *, session_id, turn_id):
         with self._lock:
             owners = tuple(owner for _, owner in self._owners.values())
@@ -428,7 +522,11 @@ class AppFunctionToolWebEndpoint:
 def _errors():
     try:
         yield
-    except FunctionToolWebTurnOutcomeUnknown, RememberedConsentManagementOutcomeUnknown:
+    except (
+        FunctionToolWebTurnOutcomeUnknown,
+        RememberedConsentManagementOutcomeUnknown,
+        ComputerArtifactApprovalOutcomeUnknown,
+    ):
         raise FunctionToolWebEndpointOutcomeUnknown() from None
     except FunctionToolWebTurnToolsChanged:
         raise FunctionToolWebEndpointToolsChanged() from None
@@ -438,6 +536,7 @@ def _errors():
         FunctionToolWebTurnUnavailable,
         FunctionToolPresenterUnavailable,
         RememberedConsentManagementUnavailable,
+        ComputerArtifactApprovalUnavailable,
         ValueError,
         TypeError,
     ):

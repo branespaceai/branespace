@@ -86,6 +86,31 @@ class SQLiteEventStore:
         ).fetchall()
         return tuple(event_from_row(row) for row in rows)
 
+    def list_events_for_run_by_type(
+        self, *, run_id: str, event_type: str, limit: int, operation_id: str | None = None
+    ) -> tuple[Event, ...]:
+        """Bounded exact Run facts, optionally narrowed to one operation."""
+        run_id = require_non_empty("run_id", run_id)
+        event_type = require_non_empty("event_type", event_type)
+        if type(limit) is not int or not 1 <= limit <= 1024:
+            raise ValueError("event limit is invalid.")
+        if operation_id is not None:
+            operation_id = require_non_empty("operation_id", operation_id)
+        rows = self._connection.execute(
+            """
+            SELECT sequence, id, event_type, actor_id, source, payload_json, created_at
+            FROM events
+            WHERE event_type = ?
+              AND json_extract(payload_json, '$.run_id') = ?
+              AND json_type(payload_json, '$.run_id') = 'text'
+              AND (? IS NULL OR (json_extract(payload_json, '$.operation_id') = ?
+                   AND json_type(payload_json, '$.operation_id') = 'text'))
+            ORDER BY sequence LIMIT ?
+            """,
+            (event_type, run_id, operation_id, operation_id, limit),
+        ).fetchall()
+        return tuple(event_from_row(row) for row in rows)
+
     def get_event(self, event_id: str) -> Event | None:
         normalized_event_id = require_non_empty("event_id", event_id)
         row = self._connection.execute(

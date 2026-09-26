@@ -37,6 +37,7 @@ import {
   type OperationConsentMaterial,
 } from "./functionToolRunProjections";
 import type { TrustedRouteClient } from "../../transport/trustedRouteClient";
+import { createComputerArtifactApprovalOperations, createComputerArtifactApprovalState, type ComputerArtifactApprovalState } from "./computerArtifactApprovalClient";
 import { createFunctionToolReceiptOperations } from "./functionToolReceiptClient";
 
 /** Internal construction seam. None of these operations is exposed to a view. */
@@ -67,6 +68,8 @@ interface OwnedTurn {
   operationRevision: number;
   initial: InitialConsentMaterial | null;
   operation: OperationConsentMaterial | null;
+  artifact: ComputerArtifactApprovalState;
+  presenterTask: Promise<void> | null;
   descriptor: ToolPresenterDescriptor | null;
   key: CryptoKey | null;
   terminal: boolean;
@@ -132,6 +135,7 @@ export function createFunctionToolConversationHost(
   function wipe(turn: OwnedTurn) {
     turn.initial = null;
     turn.operation = null;
+    turn.artifact.material = null;
     turn.key = null;
     turn.descriptor = null;
     turn.toolReady = false;
@@ -197,14 +201,57 @@ export function createFunctionToolConversationHost(
           generation: pending.generation,
           selection: { ...pending.selection, sessionId: pending.sessionId, turnId: turn.turnId },
           jobId: null, runId: null, initialRevision: 0, operationRevision: 0,
-          initial: null, operation: null, descriptor: null, key: null,
+          initial: null, operation: null, artifact: createComputerArtifactApprovalState(), presenterTask: null, descriptor: null, key: null,
           terminal: false, toolReady: false, toolApprovalsStopped: false,
           initialQuery: false, operationQuery: false, decisions: new Map(),
         });
         pendingSubmissions.delete(owner);
         return submitted;
       }
+      async function ensurePresenter(turn: OwnedTurn, signal?: AbortSignal): Promise<void> {
+        stillCurrent(turn);
+        if (!turn.toolReady || turn.jobId === null || turn.runId === null) throw unavailable();
+        if (turn.descriptor !== null && turn.key !== null) return;
+        if (turn.presenterTask !== null) return turn.presenterTask;
+        turn.presenterTask = (async () => {
+          const delivered = await client.post(
+            toolPath(turn) + "/presenter-session",
+            {
+              signal,
+              headers: headers(true),
+              maxResponseBytes: 16_384,
+              body: {},
+            },
+          );
+          stillCurrent(turn);
+          const envelope = requireExactRecord(delivered, [
+            "job_id",
+            "session",
+          ]);
+          if (envelope.job_id !== turn.jobId) throw unavailable();
+          const parent = current();
+          const descriptor = parseToolPresenterDescriptor(
+            envelope.session,
+            parent.metadata,
+            parent.generation,
+            uuid(turn.jobId),
+          );
+          const key = await authority.deriveKey(descriptor);
+          stillCurrent(turn);
+          turn.key = key;
+          turn.descriptor = descriptor;
+        })();
+        try { await turn.presenterTask; }
+        finally { turn.presenterTask = null; }
+      }
       const operations: FunctionToolConversationOperations = {
+        ...createComputerArtifactApprovalOperations(client, {
+          turnFor, headers, ensurePresenter,
+          requireCurrent(turn) {
+            stillCurrent(turn);
+            if (!turn.toolReady || turn.jobId === null || turn.runId === null) throw unavailable();
+          },
+        }),
         async getTurnReceipts(options) {
           requireView();
           const page = await receipts.getTurnReceipts(options);
@@ -485,34 +532,8 @@ export function createFunctionToolConversationHost(
             throw unavailable();
           turn.operationQuery = true;
           try {
-            if (turn.descriptor === null || turn.key === null) {
-              const delivered = await client.post(
-                toolPath(turn) + "/presenter-session",
-                {
-                  signal: options.signal,
-                  headers: headers(true),
-                  maxResponseBytes: 16_384,
-                  body: {},
-                },
-              );
-              stillCurrent(turn);
-              const envelope = requireExactRecord(delivered, [
-                "job_id",
-                "session",
-              ]);
-              if (envelope.job_id !== turn.jobId) throw unavailable();
-              const parent = current();
-              const descriptor = parseToolPresenterDescriptor(
-                envelope.session,
-                parent.metadata,
-                parent.generation,
-                turn.jobId,
-              );
-              const key = await authority.deriveKey(descriptor);
-              stillCurrent(turn);
-              turn.key = key;
-              turn.descriptor = descriptor;
-            }
+            await ensurePresenter(turn, options.signal);
+            if (turn.descriptor === null) throw unavailable();
             const descriptor = turn.descriptor;
             const query =
               waitQuery(options) +

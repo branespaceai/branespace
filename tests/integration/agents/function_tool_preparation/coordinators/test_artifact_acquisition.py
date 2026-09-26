@@ -1,0 +1,328 @@
+"""Opt-in R&D HTTP rehearsal with a normally installed supported computer plugin.
+
+Set BRANESPACE_ARTIFACT_COMPUTER_PLUGIN_ROOT to the explicit plugin directory.
+Model and Engine decisions are deterministic fixtures; approval, provider worker,
+artifact custody, model materialization and Run closure use their real owners.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import base64
+import hashlib
+import hmac
+import json
+import os
+import shutil
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+from uuid import uuid4
+
+from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
+from branespace.kernel.domain.tools.agent.authority.scopes import (
+    OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE,
+)
+from tests.integration.agents.function_tool_preparation.coordinators import (
+    test_coordinator as run_fixture,
+)
+from tests.integration.agents.function_tool_preparation.profiles import (
+    test_preparation as profile_fixture,
+)
+from tests.integration.agents.function_tool_preparation.submissions import (
+    test_web_controls as web_fixture,
+)
+
+PLUGIN_ROOT_ENV = "BRANESPACE_ARTIFACT_COMPUTER_PLUGIN_ROOT"
+ENGINE_ROOT_ENV = "BRANESPACE_ARTIFACT_ENGINE_PLUGIN_ROOT"
+
+
+def _proof(session, approval, decision):
+    value = {
+        "schema_id": "agent.run.web_shell_computer_artifact_presenter_proof.v1",
+        "schema_version": 1,
+        "target_kind": "computer_artifact",
+        "stage": approval["stage"],
+        "decision": decision,
+        **{
+            key: approval[key]
+            for key in (
+                "approval_id",
+                "challenge_id",
+                "presenter_session_id",
+                "canonical_request_digest",
+                "trusted_rendering_digest",
+            )
+        },
+        "fingerprint": approval["trusted_rendering_digest"].removeprefix("sha256:")[:16],
+        **{key: session[key] for key in ("actor_id", "authority_scope", "shell_origin")},
+        "issued_at": approval["issued_at"],
+        "expires_at": approval["deadline"],
+        "presenter_nonce": approval["nonce"],
+    }
+    preimage = (value["schema_id"] + "\0").encode("ascii") + canonical_json_bytes(value)
+    return value | {"mac": "hmac-sha256:" + hmac.digest(session["key"], preimage, "sha256").hex()}
+
+
+@unittest.skipUnless(
+    os.environ.get(PLUGIN_ROOT_ENV), "Explicit supported computer plugin root required"
+)
+class ComputerArtifactHostedHttpTests(unittest.TestCase):
+    def arrange(self, *, actual_engine=False):
+        temporary = tempfile.TemporaryDirectory(prefix="branespace-artifact-http-")
+        self.addCleanup(temporary.cleanup)
+        self.path = Path(temporary.name).resolve() / "synthetic.txt"
+        self.content = b"Exact acquisition fixture bytes. No account or private data."
+        self.path.write_bytes(self.content)
+        provider_root = Path(os.environ[PLUGIN_ROOT_ENV]).resolve(strict=True)
+        provider_id = json.loads((provider_root / "plugin.json").read_text())["id"]
+        original = profile_fixture.FunctionToolProfilePreparationTests.harness
+        worker = f"""
+def handle(request, context):
+    if not context.computer_artifact_acquisition_available:
+        raise RuntimeError('exact optional acquisition role missing')
+    base = context.seal_base_blocks(tuple(request['goal']))
+    first = context.invoke_bound_tool_model_inference(layout=base, generation={{}})
+    result = context.acquire_computer_artifact({{"schema_version": 1, "path": {str(self.path)!r}}})
+    if set(result) - {{'schema_version', 'state', 'artifact'}}:
+        raise RuntimeError('unexpected worker material')
+    final = context.invoke_bound_tool_model_inference(layout=base, generation={{}}, transcript=first.transcript)
+    return {{'schema_version': 1, 'output': [{{'type': 'text', 'text': final.result.text}}]}}
+"""
+
+        def harness(owner, **options):
+            result = original(
+                owner, **(options | {"profile": OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE})
+            )
+            if not actual_engine:
+                return result
+            from branespace.app.services.extensions.runtime import load_and_mount_plugin_runtime
+            from tests.support.plugins.lifecycle import install_enable_activate_plugin
+
+            engine_root = Path(os.environ[ENGINE_ROOT_ENV]).resolve(strict=True)
+            engine_id = json.loads((engine_root / "plugin.json").read_text())["id"]
+            asyncio.run(result.mounted.stop())
+            shutil.copytree(
+                engine_root,
+                result.root / engine_id,
+                ignore=shutil.ignore_patterns("__pycache__", ".git", ".venv", ".ruff_cache"),
+            )
+            install_enable_activate_plugin(result.home, engine_id, result.root)
+            result.mounted = load_and_mount_plugin_runtime(
+                home=result.home, plugin_source_roots=(result.root,)
+            )
+            profile_fixture.FunctionToolProfilePreparationTests.replace_profile(
+                owner,
+                result,
+                agent_provider_id="ai.branespace.core.agentic_engine.agent_run.sequential_trusted_host",
+                agent_provider_plugin_id=engine_id,
+            )
+            return result
+
+        fixture = web_fixture.FunctionToolWebHttpWorkerTests()
+        self.addCleanup(fixture.doCleanups)
+        with (
+            patch.object(profile_fixture.FunctionToolProfilePreparationTests, "harness", harness),
+            patch.object(profile_fixture, "COMPUTER_PLUGIN_ID", provider_id),
+            patch.object(
+                profile_fixture,
+                "_write_computer_plugin",
+                lambda root, **_: shutil.copytree(provider_root, root / provider_id),
+            ),
+            patch.object(run_fixture.worker_fixture, "WORKER_SOURCE", worker),
+        ):
+            fixture.setUp()
+        self.f = fixture
+        self.f.h.set_response(run_fixture.worker_fixture.FINAL)
+        if actual_engine:
+            action = {
+                "schema_id": "agentic_engine.action.v1",
+                "schema_version": 1,
+                "action": "computer.acquire_artifact",
+                "request": {"schema_version": 1, "path": str(self.path)},
+            }
+            final = {
+                "schema_id": "agentic_engine.action.v1",
+                "schema_version": 1,
+                "action": "final",
+                "output": [{"type": "text", "text": "Reviewed acquired file."}],
+            }
+            responses = [action, final, final]
+            composed = (
+                run_fixture.FunctionToolWorkerHostSession.invoke_bound_composed_tool_model_inference
+            )
+
+            def model(host, **values):
+                self.f.h.set_response(
+                    run_fixture.worker_fixture.FINAL
+                    | {"assistant_text": json.dumps(responses.pop(0))}
+                )
+                return composed(host, **values)
+
+            self.enterContext(
+                patch.object(
+                    run_fixture.FunctionToolWorkerHostSession,
+                    "invoke_bound_composed_tool_model_inference",
+                    model,
+                )
+            )
+        self.proxies = list(
+            fixture.h.mounted.computer_resources._supervisor_manager._proxies.values()
+        )
+        return fixture
+
+    def request(self, method, suffix, values):
+        values = dict(values)
+        headers = self.f.endpoint.headers(values, mutation=method != "GET")
+        response = self.f.client.request(
+            method,
+            suffix,
+            headers=headers,
+            **({"params": values} if method == "GET" else {"json": values}),
+        )
+        self.assertEqual(response.headers.get("cache-control"), "no-store")
+        self.assertEqual(response.status_code, 200, response.text)
+        return response.json()
+
+    def pending(self, job, child, revision=0):
+        for _ in range(10):
+            current = self.request(
+                "GET",
+                f"/api/v1/agent-runs/{job}/computer-artifact-approval",
+                {
+                    **self.f.surface,
+                    "tool_presenter_session_id": child,
+                    "after_revision": revision,
+                    "wait_ms": 1000,
+                },
+            )
+            if current["state"] == "pending":
+                return current
+            self.assertIn(current["state"], ("idle", "approved"), current)
+            revision = current["approval_revision"]
+        self.fail("No artifact approval became pending")
+
+    def decide(self, job, session, pending, decision):
+        approval = pending["review"]["approval"]
+        return self.request(
+            "POST",
+            f"/api/v1/agent-runs/{job}/computer-artifact-approvals/{pending['approval_id']}/decisions",
+            {
+                **self.f.surface,
+                "tool_presenter_session_id": session["presenter_session_id"],
+                "run_id": pending["run_id"],
+                "worker_generation": pending["worker_generation"],
+                "approval_revision": pending["approval_revision"],
+                "presenter_proof": _proof(session, approval, decision),
+                "idempotency_key": str(uuid4()),
+                "wait_ms": 1000,
+            },
+        )
+
+    def exercise(self, *, read="approve", disclosure="approve", actual_engine=False):
+        fixture = self.arrange(actual_engine=actual_engine)
+        accepted = fixture.submit()
+        turn = accepted.turn
+        current = fixture.initial(turn)
+        for _ in range(10):
+            if current["state"] != "preparing" and current["tool_presenter_ready"]:
+                break
+            self.assertIn(current["state"], ("preparing", "running"), current)
+            current = fixture.initial(turn, current["revision"])
+        self.assertTrue(current["tool_presenter_ready"], current)
+        job = current["job_id"]
+        descriptor = fixture.endpoint.tool_session(**fixture.surface, job_id=job)["session"]
+        parent_key = base64.urlsafe_b64decode(fixture.f.session.presenter_session_key + "=")
+        session = descriptor | {
+            "key": hmac.digest(
+                parent_key,
+                b"agent.run.web_shell_tool_operation_session_key.v1\0"
+                + canonical_json_bytes(descriptor)
+                + b"\x01",
+                "sha256",
+            )
+        }
+        pending = self.pending(job, session["presenter_session_id"])
+        self.assertEqual(pending["review"]["approval"]["stage"], "read")
+        self.assertIn(str(self.path), pending["review"]["rendering"])
+        self.assertEqual(len(fixture.h.requests()), 1)
+        result = self.decide(job, session, pending, read)
+        self.assertEqual(result["state"], "approved" if read == "approve" else "denied", result)
+        if read == "approve":
+            pending = self.pending(
+                job, session["presenter_session_id"], pending["approval_revision"]
+            )
+            self.assertEqual(pending["review"]["approval"]["stage"], "disclose")
+            self.assertIn(hashlib.sha256(self.content).hexdigest(), pending["review"]["rendering"])
+            self.assertEqual(len(fixture.h.requests()), 1)
+            self.path.write_bytes(b"Changed after the immutable snapshot was acquired.")
+            result = self.decide(job, session, pending, disclosure)
+            self.assertEqual(
+                result["state"], "approved" if disclosure == "approve" else "denied", result
+            )
+        for _ in range(10):
+            current = fixture.initial(turn, current["revision"])
+            if current["state"] != "running":
+                break
+        self.assertEqual(current["state"], "finished", current)
+        canonical = fixture.f.f.sessions.get_turn(session_id=turn.session_id, turn_id=turn.turn_id)
+        self.assertEqual(canonical.state, "completed", canonical)
+        requests = fixture.h.requests()
+        self.assertEqual(len(requests), 3 if actual_engine else 2)
+        self.assertFalse(any(item["type"] == "artifact" for item in requests[0]["input"]))
+        sent = [item for item in requests[1]["input"] if item["type"] == "artifact"]
+        admitted = read == disclosure == "approve"
+        self.assertEqual(len(sent), int(admitted))
+        if admitted:
+            self.assertEqual(base64.b64decode(sent[0]["data"]), self.content)
+        events = fixture.h.events.list_events()
+        self.assertEqual(
+            sum(e.event_type == "kernel.conversation.turn.artifact_acquired" for e in events),
+            int(read == "approve"),
+        )
+        self.assertEqual(
+            sum(
+                e.event_type == "kernel.conversation.turn.artifact_disclosure_admitted"
+                for e in events
+            ),
+            int(admitted),
+        )
+        self.assertNotIn(str(self.path), repr(events))
+        turn_path = f"/api/v1/agent-sessions/{turn.session_id}/turns/{turn.turn_id}"
+        response = fixture.client.get(turn_path, headers=web_fixture.AUTHORIZATION)
+        self.assertEqual(response.status_code, 200, response.text)
+        projected = response.json()
+        self.assertIsNone(projected["acquired_artifacts_error"])
+        self.assertEqual(projected["attachments"], [])
+        self.assertEqual(projected["output_artifacts"], [])
+        self.assertEqual(len(projected["acquired_artifacts"]), int(read == "approve"))
+        if read == "approve":
+            artifact = projected["acquired_artifacts"][0]
+            self.assertEqual(artifact["display_name"], self.path.name)
+            self.assertEqual(artifact["size_bytes"], len(self.content))
+            content = fixture.client.get(
+                f"{turn_path}/artifacts/{artifact['artifact_version_id']}/content",
+                headers=web_fixture.AUTHORIZATION,
+            )
+            self.assertEqual(content.status_code, 200, content.text)
+            self.assertEqual(content.headers.get("cache-control"), "no-store")
+            self.assertEqual(content.content, self.content)
+        fixture.doCleanups()
+        self.assertTrue(self.proxies)
+        self.assertTrue(all(proxy._custody.snapshot().was_host_reaped for proxy in self.proxies))
+
+    def test_real_provider_read_and_separate_disclosure_preserve_exact_snapshot(self):
+        self.exercise()
+
+    def test_read_denial_has_no_acquisition_or_model_material(self):
+        self.exercise(read="deny")
+
+    def test_disclosure_denial_retains_acquisition_without_model_material(self):
+        self.exercise(disclosure="deny")
+
+    @unittest.skipUnless(
+        os.environ.get(ENGINE_ROOT_ENV), "Explicit supported Engine plugin root required"
+    )
+    def test_real_engine_and_computer_complete_normal_http_turn(self):
+        self.exercise(actual_engine=True)

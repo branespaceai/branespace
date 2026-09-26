@@ -384,6 +384,7 @@ class FunctionToolWebHttpBoundaryTests(unittest.TestCase):
             f"{self.initial_path}/{self.approval}/approve",
             f"{self.tool_path}/presenter-session",
             f"{self.tool_path}/{self.approval}/deny",
+            f"/api/v1/agent-runs/{self.job}/computer-artifact-approvals/{self.approval}/decisions",
         )
         with patch.object(
             routes, "parse_bounded_json_body", side_effect=AssertionError("body read")

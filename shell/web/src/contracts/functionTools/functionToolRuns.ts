@@ -56,6 +56,16 @@ export interface FunctionToolOperationObservation {
   readonly review: FunctionToolConsentReview | null;
 }
 
+export interface ComputerArtifactConsentReview extends Omit<FunctionToolConsentReview, "rememberScopes"> {
+  readonly stage: "read" | "disclose";
+}
+
+export interface ComputerArtifactObservation {
+  readonly revision: number;
+  readonly state: FunctionToolOperationObservation["state"];
+  readonly review: ComputerArtifactConsentReview | null;
+}
+
 export type FunctionToolDecisionState =
   | "pending"
   | "rejected"
@@ -114,6 +124,8 @@ export interface FunctionToolConversationOperations
     options: ObservationRequest,
   ): Promise<FunctionToolOperationObservation>;
   decideOperation(options: DecisionRequest & { readonly rememberScope?: "conversation" | "profile" }): Promise<FunctionToolDecisionState>;
+  observeComputerArtifact?(options: ObservationRequest): Promise<ComputerArtifactObservation>;
+  decideComputerArtifact?(options: DecisionRequest): Promise<FunctionToolDecisionState>;
   retireToolPresenter(
     options: TurnRequest,
   ): Promise<FunctionToolRetirementState>;

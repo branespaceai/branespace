@@ -105,6 +105,8 @@ class AgentSessionTurnProjection:
     started_at: str | None
     terminal_at: str | None
     execution_profile: str | None = None
+    acquired_artifacts: tuple[AgentSessionAttachmentProjection, ...] = ()
+    acquired_artifacts_error: str | None = None
 
 
 @dataclass(frozen=True, slots=True)

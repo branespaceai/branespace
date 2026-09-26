@@ -18,6 +18,9 @@ from branespace.kernel.domain.agents.runs.agent_run_primitives import (
 from branespace.kernel.domain.capabilities.capability_routing import (
     CapabilityRouteRequest,
 )
+from branespace.kernel.domain.computer.resources.artifact_acquisition import (
+    COMPUTER_ARTIFACT_ACQUISITION_CAPABILITY_NAME,
+)
 from branespace.kernel.domain.computer.resources.computer_resources import (
     COMPUTER_EXECUTE_CAPABILITY_NAME,
 )
@@ -78,6 +81,7 @@ _GENERIC_CAPABILITY_INVOCATION_EXCLUSIONS = frozenset(
         AGENT_RUN_CAPABILITY_NAME,
         AGENT_RUN_SEQUENTIAL_RESPONSE_TRANSFORM_CAPABILITY_NAME,
         COMPUTER_EXECUTE_CAPABILITY_NAME,
+        COMPUTER_ARTIFACT_ACQUISITION_CAPABILITY_NAME,
         CONSTRUCTION_TRANSFORM_CAPABILITY_NAME,
         DOMAIN_RECORD_EXTERNAL_AUTHORITY_CAPABILITY_NAME,
         DOMAIN_RECORD_PLUGIN_LOCAL_AUTHORITY_CAPABILITY_NAME,

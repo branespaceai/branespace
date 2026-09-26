@@ -9,6 +9,12 @@ from branespace.app.services.governance.capabilities.invocation_preflights impor
     CAPABILITY_INVOCATION_COMMAND,
 )
 from branespace.kernel.domain.agents.runs.capability_invocation_traces import (
+    CAPABILITY_INVOCATION_PROVIDER_ERROR_TYPE as PROVIDER_FAILED_ERROR_TYPE,
+)
+from branespace.kernel.domain.agents.runs.capability_invocation_traces import (
+    CAPABILITY_INVOCATION_PROVIDER_FAILED_REASON as PROVIDER_FAILED_REASON,
+)
+from branespace.kernel.domain.agents.runs.capability_invocation_traces import (
     CAPABILITY_INVOCATION_RESPONSE_INVALID_REASON as RESPONSE_INVALID_REASON,
 )
 from branespace.kernel.domain.agents.runs.capability_invocation_traces import (
@@ -27,6 +33,33 @@ from .dtos import CapabilityProviderInvocationResult, PreparedCapabilityProvider
 HANDLER_MISSING_AT_INVOCATION_REASON = (
     "selected provider handler was not available at invocation time."
 )
+
+
+def _provider_failure_result(
+    *,
+    preparation: Any,
+    request_envelope: CapabilityInvocationRequestEnvelope,
+    invocation_state: str,
+    provider_failure_code: str,
+) -> CapabilityProviderInvocationResult:
+    return CapabilityProviderInvocationResult(
+        app_home=preparation.app_home,
+        command_name=preparation.command_name,
+        command_origin=preparation.command_origin,
+        command_allowed=preparation.command_allowed,
+        command_reason=preparation.command_reason,
+        caller_plugin_id=preparation.caller_plugin_id,
+        capability_name=preparation.capability_name,
+        requested_provider_id=preparation.requested_provider_id,
+        invocation_state=invocation_state,
+        invocation_reason=PROVIDER_FAILED_REASON,
+        preparation=preparation,
+        request_envelope=request_envelope,
+        response_envelope=None,
+        provider_error_type=PROVIDER_FAILED_ERROR_TYPE,
+        provider_error_reason=provider_failure_code,
+        response_error=None,
+    )
 
 
 def _is_escaped_provider_return(provider_return: object) -> bool:

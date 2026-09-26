@@ -5,6 +5,7 @@ import type {
   FunctionToolDecisionState,
   FunctionToolRetirementState,
 } from "../../../contracts/functionTools/functionToolRuns";
+import { ComputerArtifactApprovalControls } from "./computerArtifactApproval";
 import type { WorkspaceElements } from "../workspace/view";
 
 /** Disposable rendering and observation; only Core can settle a turn or effect. */
@@ -40,6 +41,9 @@ export class FunctionToolRunControls {
   #expiry: ReturnType<typeof setTimeout> | undefined;
   #disposed = false;
   #stopped = false;
+  readonly #artifact: ComputerArtifactApprovalControls;
+  #artifactAttention = false;
+  #toolAttention = false;
 
   constructor(
     readonly operations: FunctionToolConversationOperations,
@@ -47,6 +51,10 @@ export class FunctionToolRunControls {
     readonly elements: WorkspaceElements,
     readonly attention: (pending: boolean) => void,
   ) {
+    this.#artifact = new ComputerArtifactApprovalControls(operations, sessionId, elements, pending => {
+      this.#artifactAttention = pending;
+      this.attention(this.#toolAttention || this.#artifactAttention);
+    });
     this.root.className = "agentic-card agentic-tool-consent";
     this.root.hidden = true;
     this.root.tabIndex = -1;
@@ -86,7 +94,7 @@ export class FunctionToolRunControls {
     );
     this.#close.addEventListener("click", () => {
       if (this.#active && this.#stopped && !this.#deciding) {
-        this.attention(false);
+        this.setToolAttention(false);
         this.hide();
       }
     });
@@ -107,6 +115,7 @@ export class FunctionToolRunControls {
 
   setActive(active: boolean): void {
     this.#active = active;
+    this.#artifact.setActive(active);
     if (active && !this.root.hidden) this.focus();
   }
 
@@ -114,6 +123,7 @@ export class FunctionToolRunControls {
     if (this.#disposed) return;
     this.#abort.abort();
     this.#abort = new AbortController();
+    this.#artifact.stop();
     this.#turnId = turnId;
     this.#initialRevision = this.#operationRevision = 0;
     this.#initialRunning = false;
@@ -134,6 +144,7 @@ export class FunctionToolRunControls {
       !["queued", "running", "cancellation_requested"].includes(turn.state)
     ) {
       this.#abort.abort();
+      this.#artifact.stop();
       this.clearReview();
       this.hide();
       try {
@@ -161,7 +172,7 @@ export class FunctionToolRunControls {
     this.#refresh.disabled = true;
     const turnId = this.#turnId;
     this.#abort.abort();
-    await Promise.allSettled([this.#initialTask, this.#operationTask]);
+    await Promise.allSettled([this.#initialTask, this.#operationTask, this.#artifact.stop()]);
     this.#resuming = false;
     if (this.#disposed || this.#turnId !== turnId) return;
     this.#abort = new AbortController();
@@ -197,6 +208,7 @@ export class FunctionToolRunControls {
           if (observed.toolPresenterReady && !this.#operationStarted) {
             this.#operationStarted = true;
             this.#operationTask = this.observeOperation(signal);
+            this.#artifact.start(this.#turnId!);
           }
         } else if (observed.state === "outcome_unknown") {
           if (!this.#deciding) {
@@ -207,6 +219,7 @@ export class FunctionToolRunControls {
           }
         } else if (["finished", "unavailable"].includes(observed.state)) {
           this.#abort.abort();
+          this.#artifact.stop();
           this.clearReview();
           this.hide();
           // The canonical session stream supplies the final outcome.
@@ -293,7 +306,7 @@ export class FunctionToolRunControls {
     this.#stopApproving.disabled = false;
     this.#close.hidden = true;
     this.root.hidden = false;
-    this.attention(true);
+    this.setToolAttention(true);
     this.focus();
     this.#expiry = setTimeout(
       () => {
@@ -385,6 +398,7 @@ export class FunctionToolRunControls {
       return;
     const turnId = this.#turnId;
     this.#stopped = this.#deciding = true;
+    this.#artifact.stop();
     this.#abort.abort();
     this.clearReview();
     this.#approve.hidden =
@@ -418,7 +432,7 @@ export class FunctionToolRunControls {
         ? "Core retired this Run’s tool approval session. Already dispatched effects may still finish, and other Run work can continue. Review the conversation’s tool activity for outcomes."
         : "No further tool approvals will be sent from this view. Core’s retirement could not be confirmed, and the request will not be sent again. Inspect the Run for its current outcome.";
     this.#close.hidden = false;
-    this.attention(state !== "retired");
+    this.setToolAttention(state !== "retired");
   }
 
   private unavailable(message: string): void {
@@ -436,7 +450,7 @@ export class FunctionToolRunControls {
     this.#stopApproving.disabled = false;
     this.#close.hidden = true;
     this.root.hidden = false;
-    this.attention(true);
+    this.setToolAttention(true);
     this.focus();
   }
 
@@ -465,7 +479,11 @@ export class FunctionToolRunControls {
     this.#approve.disabled = this.#deny.disabled = true;
     this.#conversation.hidden = this.#profile.hidden = true;
     this.#conversation.disabled = this.#profile.disabled = true;
-    this.attention(false);
+    this.setToolAttention(false);
+  }
+  private setToolAttention(pending: boolean): void {
+    this.#toolAttention = pending;
+    this.attention(this.#toolAttention || this.#artifactAttention);
   }
   private coordinates() {
     if (!this.#turnId) throw new Error("Tool turn is unavailable.");
@@ -475,6 +493,7 @@ export class FunctionToolRunControls {
     this.#disposed = true;
     this.#abort.abort();
     this.clearReview();
+    this.#artifact.dispose();
     this.operations.clear();
     this.root.remove();
   }

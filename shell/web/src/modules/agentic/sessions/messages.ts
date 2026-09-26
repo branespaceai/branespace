@@ -168,6 +168,14 @@ export function renderSessionMessage(
       ),
     );
   }
+  if (!isUser && (turn.acquiredArtifacts?.length ?? 0) > 0) {
+    content.append(renderOutputArtifacts(
+      turn.acquiredArtifacts!, includedArtifactVersionIds,
+      new Set([...excludedArtifactVersionIds, ...turn.acquiredArtifacts!.map(item => item.versionId)]),
+      eligibleArtifactVersionIds, "acquired",
+    ));
+  }
+  if (!isUser && turn.acquiredArtifactsError) content.append(feedbackNotice(turn.acquiredArtifactsError, "error", "historical"));
   if (!isUser && turn.outputArtifactsError !== null) {
     content.append(
       feedbackNotice(turn.outputArtifactsError, "error", "historical"),
@@ -359,10 +367,12 @@ function renderOutputArtifacts(
   includedArtifactVersionIds: ReadonlySet<string>,
   excludedArtifactVersionIds: ReadonlySet<string>,
   eligibleArtifactVersionIds: ReadonlySet<string>,
+  provenance: "created" | "acquired" = "created",
 ): HTMLElement {
   const region = element("section", "agentic-output-artifacts");
-  region.setAttribute("aria-label", "Files created by the agent");
-  region.append(element("h4", "agentic-output-artifacts__heading", "Files created"));
+  if (provenance === "acquired") region.classList.add("agentic-acquired-artifacts");
+  region.setAttribute("aria-label", provenance === "acquired" ? "Files acquired during this run" : "Files created by the agent");
+  region.append(element("h4", "agentic-output-artifacts__heading", provenance === "acquired" ? "Files acquired during this run" : "Files created"));
   const list = element("ul", "agentic-output-artifacts__list");
   for (const artifact of artifacts) {
     const item = element("li", "agentic-output-artifact");
@@ -489,7 +499,7 @@ function artifactContextActionButton(
     button,
     included
       ? "Don’t use this exact file version in the next prompt. It remains stored in this conversation."
-      : "Restore this exact file version to the next prompt.",
+      : "Use this exact file version in the next prompt.",
   );
   button.append(artifactContextActionIcon(included));
   return button;

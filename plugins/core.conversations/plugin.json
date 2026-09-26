@@ -1,7 +1,7 @@
 {
   "id": "ai.branespace.core.conversations",
   "name": "Core Conversations",
-  "version": "0.2.4",
+  "version": "0.2.5",
   "type": "feature",
   "entrypoints": {},
   "capabilities": {
@@ -336,7 +336,8 @@
     "channel.profile",
     "channel.route",
     "channel.result",
-    "channel.source"
+    "channel.source",
+    "core.conversation.turn.acquired_artifact_version"
   ],
   "event_types": [
     "kernel.conversation.session.renamed",
@@ -353,7 +354,9 @@
     "kernel.conversation.turn.failed",
     "kernel.conversation.turn.outcome_unknown",
     "kernel.remote_channel.recorded",
-    "kernel.remote_channel.control_received"
+    "kernel.remote_channel.control_received",
+    "kernel.conversation.turn.artifact_acquired",
+    "kernel.conversation.turn.artifact_disclosure_admitted"
   ],
   "projections": [
     "conversation_agent_turns",

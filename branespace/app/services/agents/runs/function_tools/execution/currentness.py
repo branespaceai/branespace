@@ -87,6 +87,9 @@ from branespace.kernel.domain.governance.scoped_permissions import ScopedPermiss
 from branespace.kernel.domain.tools.agent.authority.initial_consent import (
     FUNCTION_TOOL_TURN_RUN_BOUND_EVENT_TYPE,
 )
+from branespace.kernel.domain.tools.agent.authority.scopes import (
+    OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE,
+)
 from branespace.kernel.domain.tools.agent.values.primitives import require_correlation_id
 
 
@@ -468,6 +471,13 @@ class FunctionToolRunCurrentness:
             self._require_native_role(role)
 
     def _require_native_role(self, role):
+        if role is SequentialMoveRole.COMPUTER_ARTIFACT_ACQUISITION:
+            if (
+                self._profile.record.document.execution_profile
+                != OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE
+            ):
+                raise FunctionToolSessionUnavailable("function_tool_session_native_unavailable")
+            return
         if (
             role not in (SequentialMoveRole.IMAGE_GENERATION, SequentialMoveRole.WEB_SEARCH)
             or getattr(self._profile, role.value) is None

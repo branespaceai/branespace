@@ -72,6 +72,7 @@ export const descriptor = {
 export async function fixture(parentMetadata = meta) {
   let initial = initialResponse();
   let operation = operationResponse();
+  let artifact: unknown;
   let delivered: unknown = { job_id: JOB, session: descriptor };
   let loseDecision = false;
   let submitResponse: ((body: Record<string, any>) => Promise<unknown>) | undefined;
@@ -125,6 +126,7 @@ export async function fixture(parentMetadata = meta) {
     } else if (url.pathname.endsWith("/tool-receipts"))
       value = receiptPageResponse();
     else if (url.pathname.endsWith("/presenter-session")) value = delivered;
+    else if (url.pathname.endsWith("/computer-artifact-approval")) value = artifact;
     else if (method === "GET") value = operation;
     else {
       if (loseDecision) return new Response("unknown", { status: 503 });
@@ -206,6 +208,7 @@ export async function fixture(parentMetadata = meta) {
     setInitial(value: typeof initial) {
       initial = value;
     },
+    setArtifact(value: unknown) { artifact = value; },
     setOperation(value: typeof operation) {
       operation = value;
     },

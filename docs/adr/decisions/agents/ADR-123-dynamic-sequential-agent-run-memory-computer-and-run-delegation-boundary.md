@@ -6,6 +6,12 @@ Date: 2026-07-26
 
 Accepted
 
+Amended by ADR-159's owner-approved 2026-09-26 exact-material acquisition
+amendment for optional contextual-tools v2 Runs. A distinct registered acquisition
+capability and separate exact read/disclosure reviews admit canonical acquired
+inputs without widening existing execute packages, initial-input consent, model
+encoding or uncertain-outcome semantics.
+
 Amended by ADR-170 on 2026-09-25 for a locally paired remote channel route and
 host-owned, route-bound single-use approval presenter. Existing grants remain
 conjunctive; remote access and outbound disclosure require separate local

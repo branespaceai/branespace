@@ -262,7 +262,7 @@ export class ArtifactPresentationController implements Disposable {
     const turn = this.bindings.getSession()?.turns.find(
       (candidate) => candidate.turnId === turnId,
     );
-    return [...(turn?.attachments ?? []), ...(turn?.outputArtifacts ?? [])].find(
+    return [...(turn?.attachments ?? []), ...(turn?.outputArtifacts ?? []), ...(turn?.acquiredArtifacts ?? [])].find(
       (artifact) => artifact.versionId === versionId,
     );
   }

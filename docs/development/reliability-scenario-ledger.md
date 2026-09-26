@@ -6112,3 +6112,192 @@ architecture checks in total. No exhaustive suite, release qualification,
 artifact rebuild, live reindex or live repair was run. User-controlled Core
 restart is required to load the patch; startup then checks current authority,
 availability and the retained receipts before resolving this exact episode.
+
+## Local image requested during a function-tool Run — 2026-09-26
+
+Diagnosis and proposal only, at the user's request. Read-only inspection of
+session `e83773ce-0a2a-48d4-b56b-f02409a5cda4` confirmed completed Desktop
+listing, followed by an image-recognition turn with zero accepted artifacts,
+three successful Cloudflare tool calls, no computer call and an unresolved
+fourth model invocation. This proves neither external model dispatch nor the
+underlying exception. The image itself and live runtime were untouched.
+
+The current contracts lack same-Run acquisition/admission of a newly discovered
+local file into visual model input. Initial attachment encoding works; paths,
+computer streams and workspace files do not implicitly become image input.
+Eleven focused offline checks and a synthetic import/encoding probe passed.
+A separate deterministic probe found overclassification of a host context
+construction failure as unknown despite zero provider calls; the live cause
+remains unproved. Existing unknown outcomes were not resolved or retried.
+
+The [investigation and proposed boundary](../design/artifacts/local-file-model-context-investigation.md)
+records exact evidence, commands, ownership, alternatives and a bounded scenario
+matrix. The proposed extension reuses the computer, artifact and contextual
+model owners with explicit acquisition and disclosure authority. It requires
+ADR review before implementation; no product code or authority was changed.
+
+## Exact file acquisition during a Run — implemented 2026-09-26
+
+R&D after the user approved the preceding proposal. Accepted ADR-159 and its
+existing companion were amended with reciprocal ADR-122/123/136 metadata.
+The previous diagnosis remains historical evidence; this implementation does
+not settle or repeat the live Run's unresolved model call.
+
+The optional contextual function-tool v2 profile now has a separately declared
+critical acquisition callback for its selected computer. The macOS plugin owns
+the bounded native read. Core consumes a signed exact read approval before
+dispatch, retains the acknowledged acquisition Move, imports its exact snapshot
+through the existing artifact owner, and requires a separate signed disclosure
+review before any new model material is released. Initial and acquired files
+share the existing eight-file/16 MiB budget. The engine sees metadata only.
+No model name, tool brand or concrete filesystem implementation was added to
+kernel policy.
+
+The captured version is separate acquired-input provenance, including when a
+later operation fails. Explicit later attachment reuses that version rather
+than rereading a path. Acquired-only provenance is excluded from automatic
+history input. The existing attachment/disclosure contracts govern an explicit
+subsequent submission.
+
+| Sequence or fault | Expected and actual result | Regression/evidence |
+| --- | --- | --- |
+| Exact read → immutable import → exact disclosure → next model call | Original synthetic bytes reach the recording provider; Run completes | Four hosted HTTP cases, actual installed macOS plugin; one uses actual installed Engine |
+| Source overwritten between read and disclosure | Next model and later content endpoint still receive the captured bytes | Hosted HTTP mutation/retrieval assertions |
+| Read denied / disclosure denied | Zero file bytes at model in both cases; only disclosure denial retains a local acquired snapshot | Separate signed decisions and HTTP projection assertions |
+| Missing/oversized/symlink/special/replaced file | Bounded known refusal, no partial acquired payload | Native reader and supervisor fixtures |
+| Lost acquisition response or terminal acknowledgement | Run remains uncertain and cannot repeat acquisition | Lifecycle, real worker IPC and callback regressions |
+| Cancelled delivery after acknowledged T2 | No worker delivery; known-settled resource is released | Production callback/shared SQLite lifecycle regression |
+| Missing exact terminal readback | Resource remains quarantined; no artifact admission | Adversarial callback regression |
+| Changed source, Run, worker, receipt, content, model authority or disclosure | Material is withheld; exact existing facts remain | Custody and approval regressions |
+| Initial files plus repeated captures | Cumulative count and bytes cannot reset per callback | Eight-file/16 MiB custody regressions |
+| Completed acquisition before next model callback | New role admitted only in exact optional v2 prefix | Reproduced full HTTP failure, then prefix regression and successful rerun |
+| Failed/unknown turn with acquired snapshot | Verified snapshot remains inspectable and explicitly selectable; no default history inclusion | Four canonical projection/reuse regressions |
+| Provider context construction throws before entry | Known failed model Move, zero provider calls | Invocation regression |
+| Provider or cleanup throws after entry | Existing uncertain outcome retained, no retry | Invocation regression |
+| Browser read and disclosure reviews | Distinct standard alert panels; long material and narrow screen retain reachable actions | Real browser with controlled protocol fixture |
+
+Focused commands and results from the Core repository:
+
+```bash
+.venv/bin/python -m unittest -q tests.unit.app.services.agent_tools.test_computer_artifact_worker tests.unit.app.services.agent_tools.test_function_tool_worker_context tests.unit.agents.runs.test_sequential_agent_worker_semantic_protocol tests.integration.agents.function_tools.execution.test_worker_custody_protocol
+# 56 passed, 3.711s.
+.venv/bin/python -m unittest -v tests.unit.computer.resources.test_artifact_acquisition tests.integration.extensions.runtime_computer.test_artifact_acquisition_registration tests.system.computer.supervision.test_computer_artifact_acquisition tests.system.computer.supervision.test_computer_supervisor_worker tests.system.computer.supervision.test_computer_supervisor_wire tests.integration.extensions.runtime_computer.test_plugin_runtime_computer_facets tests.system.computer.supervision.test_computer_supervisor_execution_lifecycle.ComputerProviderSupervisorTests.test_provider_failure_after_dispatch_is_unknown_and_never_retryable
+# 63 passed, 0.891s.
+.venv/bin/python -m unittest tests.integration.agents.artifact_approvals.test_approvals tests.integration.agents.function_tool_preparation.submissions.test_web_controls.FunctionToolWebHttpBoundaryTests
+# 20 passed, 14.166s. Final strict event-schema edge also passed alone, 13.128s.
+.venv/bin/python -m unittest -v tests.integration.agents.function_tools.execution.test_artifact_callback tests.integration.capabilities.invocations.test_capability_invocation_preflight.CapabilityInvocationPreflightTests.test_computer_artifact_acquisition_requires_its_dedicated_approval_route tests.integration.agents.function_tools.execution.test_callback_lock_order
+# 8 passed, 53.102s. Two custody publication/unknown-ack regressions passed after
+# adopting existing callback-gate-before-SQLite transactions, 26.844s.
+.venv/bin/python -m unittest -q tests.architecture.capabilities.test_accepted_agent_tools_adrs tests.architecture.capabilities.test_computer_artifact_acquisition_adr
+# 37 passed, final run 0.521s.
+```
+
+The complete installed-plugin HTTP command was run in focused cases:
+
+```bash
+BRANESPACE_ARTIFACT_COMPUTER_PLUGIN_ROOT=/private/tmp/computer-artifact-provider-20260926/plugins/provider.computer.local_macos BRANESPACE_ARTIFACT_ENGINE_PLUGIN_ROOT=/private/tmp/branespace-computer-artifact-engine-20260926/work .venv/bin/python -m unittest -q tests.integration.agents.function_tool_preparation.coordinators.test_artifact_acquisition.ComputerArtifactHostedHttpTests.test_real_provider_read_and_separate_disclosure_preserve_exact_snapshot
+# 1 passed, 17.633s.
+BRANESPACE_ARTIFACT_COMPUTER_PLUGIN_ROOT=/private/tmp/computer-artifact-provider-20260926/plugins/provider.computer.local_macos BRANESPACE_ARTIFACT_ENGINE_PLUGIN_ROOT=/private/tmp/branespace-computer-artifact-engine-20260926/work .venv/bin/python -m unittest -q tests.integration.agents.function_tool_preparation.coordinators.test_artifact_acquisition.ComputerArtifactHostedHttpTests.test_read_denial_has_no_acquisition_or_model_material tests.integration.agents.function_tool_preparation.coordinators.test_artifact_acquisition.ComputerArtifactHostedHttpTests.test_disclosure_denial_retains_acquisition_without_model_material tests.integration.agents.function_tool_preparation.coordinators.test_artifact_acquisition.ComputerArtifactHostedHttpTests.test_real_engine_and_computer_complete_normal_http_turn
+# 3 passed, 53.318s.
+```
+
+After adding canonical projection/content checks and incrementing only Engine
+source identity to 0.3.26, the real Engine case passed again (18.676s) with
+`BRANESPACE_ARTIFACT_ENGINE_PLUGIN_ROOT=/private/tmp/branespace-artifact-engine-version-20260926/work`.
+The two denial cases with the new projection assertions also passed (34.673s).
+These used deterministic model responses and isolated loopback fixtures, with
+normal installation, enablement, activation, profile selection and real signed
+HTTP approvals. Source bytes in both sibling repositories were verified against
+the tested staged sources before and after application. All owned supervisors,
+test clients, temporary homes and loopback fixture servers were cleaned up.
+
+Engine strategy/real worker IPC command, from its staged source directory:
+
+```bash
+BRANESPACE_REPO=/Users/ivansivak/dev/projects/branespace /Users/ivansivak/dev/projects/branespace/.venv/bin/python -m unittest -q tests.test_function_tool_runtime_provider tests.test_sequential_runtime_provider.SequentialWorkerStrategyTests
+# 57 passed, 2.975s. Later version-only manifest tests: 3 passed, 0.001s.
+```
+
+Native plugin reader command, from Core:
+
+```bash
+PYTHONPATH=/Users/ivansivak/dev/projects/branespace .venv/bin/python -B -m unittest discover -s /private/tmp/computer-artifact-provider-20260926/tests -p test_macos_artifact_acquisition.py -v
+# 17 passed, 0.184s.
+.venv/bin/python -B /private/tmp/computer-artifact-supervisor-20260926/rehearse.py
+# Exit 0: 1,048,832 exact bytes; missing/oversized refusal; one-use handles;
+# all three child supervisors reaped.
+```
+
+Safe HTTP failure evidence is retained at
+`/private/tmp/computer-artifact-http-failure.json`. Exact slice commands, results
+and limits are also recorded in the
+[implementation report](../design/artifacts/local-file-model-context-investigation.md).
+Invocation context-construction, cleanup and provider-exception regressions
+passed together (3 tests, 39.688s); malformed returned output passed separately
+(13.491s). Eighteen invocation diagnostic/membrane unit tests and four adjacent
+capability invocation integration tests passed. These outcomes establish the
+proven pre-handler distinction, not the cause of the original live failure.
+
+Known wider-check gaps were preserved rather than repaired incidentally:
+
+- HTTP route inventory omits the existing Notifications attention route.
+- After adding this slice's explicit package entries, package layout reports
+  three already tracked Relevance files omitted by the existing inventory:
+  `query/settlement.py`, `query/response_validation.py`, `runtime/query_recovery.py`.
+  The 35 import-boundary checks passed; the package inventory test still fails.
+- The older generated-PDF HTTP fixture fails in unchanged strict Agent response
+  validation before reaching acquired-file projection.
+- Some older Engine checks reference removed test helper modules; broader
+  capability checks have existing catalog-layout/reverse-import assumptions.
+- An existing Shell request-count test expects one request where the unchanged
+  transport-loss handler already issues an additional reachability probe.
+- The adjacent Shell composition test's exact submission expectation omits
+  `runControls`, which the unchanged submission path already supplies.
+
+The new focused acquisition checks do not claim to make these broader checks
+green. No exhaustive suite, release qualification, registry publication, GUI
+upgrade or paid-model/real-image recognition test was run. Unsupported origins,
+profiles and provider combinations remain explicit in the implementation report.
+
+Structure: changed Python/TypeScript files and affected source leaves satisfy
+the skill's 1,000-line/15-entry/layout limits. The user explicitly approved one
+bounded exception on 2026-09-26: `plugins/core.agent_runtime/plugin.json` may
+retain its single-file manifest layout at **2,082 lines** (previously 2,076).
+Approval owner: repository owner in this conversation. Review on 2026-10-26, or
+before further growth. This does not waive any other file, layout or size limit.
+Final Ruff lint and formatting passed for all 91 changed Python files;
+`git diff --check` passed. No live home, permission, active release, original
+uncertain Run or running service was changed.
+
+Final historical-projection review added exact integer schema-version checking;
+the persisted JSON `true` corruption regression passed (13.277s). This changes
+neither the acquired-file DTO nor disclosure authority. Sibling source
+`git diff --check` and Ruff checks passed; the latter used `--no-cache` because
+the default cache directory is outside the Core workspace's write sandbox.
+
+Web Shell final focused commands:
+
+```bash
+npm --prefix shell/web run test:interaction -- src/modules/agentic/functionTools/computerArtifactApproval.test.ts src/modules/agentic/functionTools/functionToolControls.test.ts src/bridge/functionTools/execution/computerArtifactApproval.test.ts src/modules/agentic/workspace/agentic-composer-layout.test.ts
+# 55 passed across four files.
+npm --prefix shell/web run test:interaction -- src/modules/agentic/artifactInteractions/acquiredArtifacts.test.ts src/modules/agentic/artifacts/composition.interaction.test.ts src/modules/agentic/sessions/presentation.artifacts.test.ts src/modules/agentic/artifactInteractions/textPreview.test.ts src/modules/agentic/functionTools/sendReadiness.interaction.test.ts
+# 64 passed across five files.
+npm --prefix shell/web run typecheck
+# Passed.
+```
+
+The acquired-file browser rehearsal used the actual Shell workspace and UI kit
+with controlled transport on isolated port 5195. A failed turn's captured file
+was initially unselected. Explicit Use added its exact version while retaining
+the typed draft; preview read it once; explicit exclusion removed the draft
+attachment while retaining the historical card. At 430×850, all actions were
+reachable. Counters remained one profile read, one grant read, one content read,
+and zero effects. The owned tab and Vite server were closed; port 5195 had no
+listener. Evidence and screenshots:
+`/private/tmp/browser-acquired-reuse-20260926/evidence.md`. Parent visually
+inspected the final narrow-layout screenshot. This browser evidence complements
+the separate real-plugin HTTP rehearsal; it is not a real-model recognition test.
+
+Source identities for retest: Agentic Engine **0.3.26**, macOS computer provider
+**0.3.2**, and updated Core with its revised steward manifests. These source
+changes have not been published to a registry or activated in the live home.

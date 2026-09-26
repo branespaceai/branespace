@@ -249,6 +249,8 @@ class AgentSessionTurnResponse(BaseModel):
     started_at: str | None
     terminal_at: str | None
     execution_profile: str | None = None
+    acquired_artifacts: list[AgentSessionAttachmentResponse] = Field(default_factory=list)
+    acquired_artifacts_error: str | None = None
 
     @classmethod
     def from_projection(
@@ -276,6 +278,11 @@ class AgentSessionTurnResponse(BaseModel):
                 for item in value.output_artifacts
             ],
             output_artifacts_error=value.output_artifacts_error,
+            acquired_artifacts=[
+                AgentSessionAttachmentResponse.from_projection(item)
+                for item in value.acquired_artifacts
+            ],
+            acquired_artifacts_error=value.acquired_artifacts_error,
             agent_run_invocation_id=value.agent_run_invocation_id,
             job_id=value.job_id,
             run_id=value.run_id,

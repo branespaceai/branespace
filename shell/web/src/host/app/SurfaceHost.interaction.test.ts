@@ -835,7 +835,7 @@ describe("Shell application surface composition", () => {
     expect(product?.querySelector(".system-menu__issue-count")).toBeNull();
 
     const trigger = openSystemMenu(product!);
-    selectMenuItem("Review local release differences (1)");
+    selectMenuItem("Plugin updates (1)");
     expect(trigger.getAttribute("aria-expanded")).toBe("false");
     expect(document.querySelector<HTMLDivElement>(".system-modal")?.isConnected ?? false).toBe(
       true,

@@ -13,6 +13,7 @@ from branespace.app.services.governance.capabilities.invocation_preflights impor
     inspect_capability_invocation_preflight,
     inspect_local_http_capability_invocation_preflight,
 )
+from branespace.app.services.governance.capabilities.invocations import invoke_capability_provider
 from branespace.app.services.governance.permissions.commands import grant_permission
 from branespace.bootstrap.home.paths import ensure_home
 from branespace.data_layer.sqlite.database.manager import (
@@ -65,6 +66,27 @@ from tests.support.substrate.home import initialized_home
 
 
 class CapabilityInvocationPreflightTests(unittest.TestCase):
+    def test_computer_artifact_acquisition_requires_its_dedicated_approval_route(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            home = Path(tmpdir) / "uninitialized"
+            for origin in (LOCAL_CLI_COMMAND_ORIGIN, LOCAL_HTTP_COMMAND_ORIGIN):
+                with self.subTest(origin=origin):
+                    values = {
+                        "home": home,
+                        "caller_plugin_id": CALLER_PLUGIN_ID,
+                        "capability_name": "computer.artifact.acquire",
+                        "command_origin": origin,
+                        "provider_id": "ai.example.computer.acquire",
+                    }
+                    preflight = inspect_capability_invocation_preflight(**values)
+                    self.assertEqual(preflight.preflight_state, "command_denied")
+                    result = invoke_capability_provider(
+                        **values, payload={"schema_version": 1, "path": "/synthetic/image.png"}
+                    )
+                    self.assertEqual(result.invocation_state, "command_denied")
+                    self.assertIn("generic capability invocation", result.invocation_reason)
+                    self.assertFalse(home.exists())
+
     def test_local_http_model_infer_is_denied_before_admission_or_home_work(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = Path(tmpdir) / ".branespace"

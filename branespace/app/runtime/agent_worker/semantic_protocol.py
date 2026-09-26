@@ -46,9 +46,15 @@ from branespace.kernel.domain.substrate.json_values import (
     freeze_json_like,
     to_json_compatible,
 )
+from branespace.kernel.domain.tools.agent.authority.scopes import (
+    OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE,
+)
 from branespace.kernel.domain.tools.agent.declarations.definitions import (
     tool_definition_set_digest,
     validate_tool_definitions,
+)
+from branespace.kernel.domain.tools.agent.execution.artifact_acquisition import (
+    ComputerArtifactAcquisitionCallbackError,
 )
 
 _START_KIND = "semantic_start"
@@ -142,6 +148,7 @@ _FUNCTION_TOOL_CONTEXT_FIELDS = _PROVIDER_CONTEXT_V2_FIELDS | frozenset(
         "tool_binding_set_digest",
         "tool_definition_set_digest",
         "maximum_model_rounds",
+        "computer_artifact_acquisition_available",
     }
 )
 _WORKER_SETTINGS_FIELDS = frozenset(
@@ -174,6 +181,7 @@ _COMPUTER_PLAN_FIELDS = frozenset(
 _OPERATIONS = frozenset(
     (
         "computer_execution",
+        "computer_artifact_acquisition",
         "emit_activity",
         "image_generation",
         "memory_recall",
@@ -378,6 +386,7 @@ class _AgentRunSequentialWorkerOperationResult:
         else:
             maximum = {
                 "computer_execution": _MAX_COMPUTER_RESULT_CANONICAL_BYTES,
+                "computer_artifact_acquisition": 4096,
                 "emit_activity": _MAX_ACTIVITY_RESULT_CANONICAL_BYTES,
                 "image_generation": _MAX_NATIVE_TOOL_RESULT_CANONICAL_BYTES,
                 "memory_recall": _MAX_MEMORY_RESULT_CANONICAL_BYTES,
@@ -726,6 +735,8 @@ def _validate_provider_context(value: Any) -> Mapping[str, Any]:
         if "maximum_model_rounds" not in value:
             # Retained private callers predate captured Agent policy metadata.
             value = {**value, "maximum_model_rounds": HISTORICAL_MAXIMUM_MODEL_ROUNDS}
+        if "computer_artifact_acquisition_available" not in value:
+            value = {**value, "computer_artifact_acquisition_available": False}
     context = _object(
         value,
         fields,
@@ -751,6 +762,11 @@ def _validate_provider_context(value: Any) -> Mapping[str, Any]:
         raise ValueError("sequential agent worker native-tool availability is invalid.")
     _require_sha256("binding_digest", context["binding_digest"])
     if function_tools:
+        available = context["computer_artifact_acquisition_available"]
+        if type(available) is not bool or (
+            available and context["execution_profile"] != OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE
+        ):
+            raise ValueError("computer artifact acquisition is unavailable.")
         AgentRunPolicy(maximum_model_rounds=context["maximum_model_rounds"])
         definitions = validate_tool_definitions(context["tool_definitions"])
         if (
@@ -816,6 +832,9 @@ def _validate_computer_plan(value: Any) -> None:
 
 
 def _validate_callback_error(value: Mapping[str, Any], *, operation: str) -> None:
+    if operation == "computer_artifact_acquisition":
+        ComputerArtifactAcquisitionCallbackError(value)
+        return
     if set(value) != {"reason", "role", "schema_id", "schema_version"}:
         raise ValueError("sequential agent worker callback error is invalid.")
     expected_role = {

@@ -2,9 +2,8 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
-from typing import Any, Protocol
+from collections.abc import Mapping
+from typing import Any
 
 from branespace.app.services.agents.runs.sequential.callbacks.model.contracts import (
     SEQUENTIAL_MODEL_INPUT_SELECTION_EVENT_TYPE,
@@ -15,6 +14,7 @@ from branespace.app.services.agents.runs.sequential.execution.lifecycle.lifecycl
     SEQUENTIAL_MEMORY_RECALL_MOVE_TYPE,
     SEQUENTIAL_MODEL_INFERENCE_MOVE_TYPE,
     SEQUENTIAL_WEB_SEARCH_MOVE_TYPE,
+    validate_retained_move_metadata_payload,
 )
 from branespace.app.services.agents.runs.sequential.memory.execution.callback_contracts import (
     SEQUENTIAL_MEMORY_RECALL_RELATION_TYPE,
@@ -56,7 +56,6 @@ from branespace.kernel.domain.agents.sequential.computer.sequential_computer_exe
 from branespace.kernel.domain.agents.sequential.contracts.sequential_contracts import (
     validate_agent_run_sequential_model_inference_intent_payload,
     validate_agent_run_sequential_model_input_selection_payload,
-    validate_agent_run_sequential_move_metadata_payload,
 )
 from branespace.kernel.domain.agents.sequential.contracts.sequential_native_tool_bindings import (
     SequentialNativeToolBinding,
@@ -91,19 +90,35 @@ from branespace.kernel.domain.models.model_invocations import (
     parse_model_invocation_terminal_payload,
 )
 from branespace.kernel.domain.substrate.branes import (
-    Relation,
     RelationParticipant,
     RelationTargetType,
 )
 from branespace.kernel.domain.substrate.events import Event
+from branespace.kernel.domain.tools.agent.execution.artifact_acquisition_facts import (
+    ACQUISITION_INTENT_EVENT_TYPE,
+    ACQUISITION_TERMINAL_EVENT_TYPE,
+    COMPUTER_ARTIFACT_ACQUISITION_MOVE_TYPE,
+)
 from branespace.kernel.domain.tools.capabilities.image_generation_v2 import (
     IMAGE_GENERATE_CAPABILITY_NAME,
 )
 from branespace.kernel.domain.tools.capabilities.web_search import WEB_SEARCH_CAPABILITY_NAME
 
+from .acquisition_integrity import require_acquisition_facts
 from .computer_scope_integrity import (
     computer_intent_matches_immutable_delegation_scope,
     computer_reservation_identity,
+)
+from .fact_contracts import (
+    SequentialMoveFactEvidence,
+    SequentialTerminalIntegrityComputerOperations,
+    SequentialTerminalIntegrityError,
+    SequentialTerminalIntegrityRelations,
+    _require_no_relation,
+    _require_relation,
+)
+from .fact_contracts import (
+    SequentialTerminalIntegrityEvents as SequentialTerminalIntegrityEvents,
 )
 
 _MODEL_TERMINAL_EVENT_TYPES = (
@@ -112,6 +127,8 @@ _MODEL_TERMINAL_EVENT_TYPES = (
     MODEL_INVOCATION_RESPONSE_INVALID_EVENT_TYPE,
 )
 _FACT_EVENT_TYPES = (
+    ACQUISITION_INTENT_EVENT_TYPE,
+    ACQUISITION_TERMINAL_EVENT_TYPE,
     MEMORY_OPERATION_INTENT_RECORDED_EVENT_TYPE,
     MEMORY_OPERATION_OUTCOME_RECORDED_EVENT_TYPE,
     SEQUENTIAL_MODEL_INPUT_SELECTION_EVENT_TYPE,
@@ -138,51 +155,6 @@ _NATIVE_TOOL_SPECS = {
         "web_search",
     ),
 }
-
-
-class SequentialTerminalIntegrityError(RuntimeError):
-    """A required exact terminal fact/currentness proof failed."""
-
-
-class SequentialTerminalIntegrityEvents(Protocol):
-    def get_event(self, event_id: str) -> Event | None: ...
-
-    def list_events_by_type(self, *, event_types: tuple[str, ...]) -> tuple[Event, ...]: ...
-
-
-class SequentialTerminalIntegrityRelations(Protocol):
-    def get_relation(self, relation_id: str) -> Relation | None: ...
-
-    def list_relations_for_target_by_types(
-        self,
-        *,
-        target_type: str,
-        target_id: str,
-        relation_types: Sequence[str],
-        limit: int,
-    ) -> tuple[Relation, ...]: ...
-
-
-class SequentialTerminalIntegrityComputerOperations(Protocol):
-    def get_operation(
-        self,
-        operation_id: str,
-    ) -> SequentialRunComputerOperationRecord | None: ...
-
-    def get_physical_resource_reservation(self, physical_resource_lock_id: str) -> Any | None: ...
-
-
-@dataclass(frozen=True, slots=True)
-class SequentialMoveFactEvidence:
-    move: Move
-    selection_event_id: str | None
-    intent_event_id: str
-    started_event_id: str | None
-    terminal_event_id: str | None
-    trace_event_id: str | None
-    relation_id: str | None
-    computer_operation: SequentialRunComputerOperationRecord | None = None
-    computer_reservation_identity: tuple[str, str] | None = None
 
 
 def require_sequential_inspection_move_facts(
@@ -244,6 +216,16 @@ def require_sequential_inspection_move_facts(
             expected_job_id=delegation.scope.job_id,
         )
         return
+    if evidence.move.move_type == COMPUTER_ARTIFACT_ACQUISITION_MOVE_TYPE:
+        require_acquisition_facts(
+            evidence,
+            by_id=by_id,
+            relations=relations,
+            metadata=metadata,
+            move_metadata=move_metadata,
+            expected_job_id=delegation.scope.job_id,
+        )
+        return
     if evidence.move.move_type == SEQUENTIAL_COMPUTER_EXECUTION_MOVE_TYPE:
         _require_computer_facts(
             evidence,
@@ -276,7 +258,7 @@ def _require_move_metadata(
     prior_computer_move_count: int | None = None,
 ) -> Mapping[str, Any]:
     try:
-        value = validate_agent_run_sequential_move_metadata_payload(move.payload)
+        value = validate_retained_move_metadata_payload(move.payload)
     except Exception as exc:
         raise SequentialTerminalIntegrityError("Move metadata is invalid.") from exc
     binding = metadata["binding"]
@@ -325,6 +307,14 @@ def _require_move_metadata(
             and value["model_provider_plugin_id"] == binding["model_provider_plugin_id"]
             and value["model_id"] == binding["model_id"]
             and value["model_authority_scope_digest"] == binding["model_authority_scope_digest"]
+        )
+    elif move.move_type == COMPUTER_ARTIFACT_ACQUISITION_MOVE_TYPE:
+        computer = binding["computer_binding"]
+        exact_role = (
+            value["move_role"] == "computer_artifact_acquisition"
+            and value["computer_provider_id"] == computer["provider_id"]
+            and value["computer_provider_plugin_id"] == computer["provider_plugin_id"]
+            and value["resource_reference"] == computer["resource_reference"]
         )
     elif move.move_type == SEQUENTIAL_COMPUTER_EXECUTION_MOVE_TYPE:
         computer = binding["computer_binding"]
@@ -953,40 +943,3 @@ def _memory_participants(
             3,
         ),
     )
-
-
-def _require_relation(
-    relations: SequentialTerminalIntegrityRelations,
-    facts: SequentialMoveFactEvidence,
-    relation_type: str,
-    participants: tuple[RelationParticipant, ...],
-) -> None:
-    matches = relations.list_relations_for_target_by_types(
-        target_type="move",
-        target_id=facts.move.id,
-        relation_types=(relation_type,),
-        limit=2,
-    )
-    relation = None if facts.relation_id is None else relations.get_relation(facts.relation_id)
-    if (
-        type(relation) is not Relation
-        or matches != (relation,)
-        or relation.relation_type != relation_type
-        or relation.schema_version != 1
-        or relation.participants != participants
-    ):
-        raise SequentialTerminalIntegrityError("Move relation is not exact.")
-
-
-def _require_no_relation(
-    relations: SequentialTerminalIntegrityRelations,
-    facts: SequentialMoveFactEvidence,
-    relation_type: str,
-) -> None:
-    if facts.relation_id is not None or relations.list_relations_for_target_by_types(
-        target_type="move",
-        target_id=facts.move.id,
-        relation_types=(relation_type,),
-        limit=1,
-    ):
-        raise SequentialTerminalIntegrityError("failed Move gained a relation.")

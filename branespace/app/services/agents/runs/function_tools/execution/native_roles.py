@@ -64,6 +64,7 @@ class FunctionToolNativeRoles:
         self._callbacks, self._currentness = callbacks, currentness
         self._closed = False
         self._computer = None
+        self._artifact_acquisition = None
         self.memory_callback = self.observation = None
         model, profile = callbacks._model, currentness._profile
         self._lifecycle = SequentialAgentMoveLifecycleOwner(
@@ -228,6 +229,24 @@ class FunctionToolNativeRoles:
             return self._computer.callback.invoke(
                 payload["request"], callback_ordinal=len(self._read_prefix()) + 1
             )
+        except SequentialMoveOutcomeUnknown as exc:
+            self._callbacks._record_uncertainty(exc)
+            raise
+        finally:
+            self._callbacks._busy = False
+
+    def acquire_computer_artifact(self, *, operation_ordinal, payload):
+        if (
+            self._closed
+            or self._artifact_acquisition is None
+            or set(payload) != {"request"}
+            or type(payload["request"]) is not dict
+        ):
+            raise RuntimeError("function_tool_artifact_acquisition_unavailable")
+        self._callbacks.require_retained_role()
+        self._callbacks._begin(operation_ordinal)
+        try:
+            return self._artifact_acquisition.invoke(payload["request"])
         except SequentialMoveOutcomeUnknown as exc:
             self._callbacks._record_uncertainty(exc)
             raise

@@ -168,6 +168,70 @@ describe("Artifact composition import lifetime", () => {
   );
 });
 
+
+describe("acquired file draft choices", () => {
+  function acquiredSession(sizeBytes = 5) {
+    const completed = completedSessionTurn(["Read this source."], completedSubmission());
+    const artifact = { ...completedImport().artifact!, position: 2, sessionId: completed.sessionId,
+      turnId: completed.turnId, contentSizeBytes: sizeBytes };
+    return { session: sessionWithTurn(emptySession(), { ...completed, state: "outcome_unknown", acquiredArtifacts: [artifact] }), artifact };
+  }
+  function action(turnId: string, versionId: string, choice: "include" | "exclude") {
+    const button = document.createElement("button");
+    Object.assign(button.dataset, { turnId, artifactVersionId: versionId, artifactContextAction: choice });
+    return button;
+  }
+  test("canonical refresh never selects acquired files; explicit reuse queues exact selectors and can be undone", () => {
+    const { session, artifact } = acquiredSession();
+    const setup = fixture(session);
+    const original = JSON.stringify(session);
+    setup.elements.goal.value = "Keep this unsent draft.";
+    setup.controller.syncDefaultArtifactContext(session);
+    setup.controller.syncDefaultArtifactContext({ ...session });
+    expect(setup.controller.submissionAttachments()).toEqual([]);
+    setup.controller.handleArtifactContextAction(action(artifact.turnId, artifact.versionId, "include"));
+    expect(setup.controller.submissionAttachments()).toEqual([completedImport().artifact]);
+    expect(setup.elements.attachmentList.children).toHaveLength(1);
+    setup.controller.syncDefaultArtifactContext({ ...session });
+    expect(setup.controller.submissionAttachments()).toHaveLength(1);
+    setup.controller.handleArtifactContextAction(action(artifact.turnId, artifact.versionId, "exclude"));
+    setup.controller.syncDefaultArtifactContext({ ...session });
+    expect(setup.controller.submissionAttachments()).toEqual([]);
+    expect(setup.elements.attachmentList.children).toHaveLength(0);
+    expect(setup.elements.goal.value).toBe("Keep this unsent draft.");
+    expect(JSON.stringify(session)).toBe(original);
+    expect(setup.importLocalArtifact).not.toHaveBeenCalled();
+    expect(createObjectURL).not.toHaveBeenCalled();
+  });
+  test.each(["count", "bytes"] as const)("explicit acquired reuse preserves existing context when its %s bound is full", limit => {
+    const { session, artifact } = acquiredSession();
+    const completed = completedSessionTurn(["Earlier files"], completedSubmission());
+    const attachments = Array.from({ length: limit === "count" ? 8 : 1 }, (_, index) => ({
+      ...artifact, position: index + 1, versionId: `prior-${index}`,
+      contentSizeBytes: limit === "count" ? 5 : 16 * 1024 * 1024,
+    }));
+    const bounded = { ...session, turns: [{ ...completed, turnId: "prior", attachments }, ...session.turns] };
+    const setup = fixture(bounded);
+    setup.controller.syncDefaultArtifactContext(bounded);
+    const prior = setup.controller.submissionAttachments();
+    setup.controller.handleArtifactContextAction(action(artifact.turnId, artifact.versionId, "include"));
+    expect(setup.controller.submissionAttachments()).toEqual(prior);
+    expect(setup.controller.pendingCount).toBe(0);
+    expect(setup.elements.attachmentStatus.textContent).toContain("bounded file context is full");
+    expect(setup.importLocalArtifact).not.toHaveBeenCalled();
+  });
+  test("an exact acquired version remains explicitly selectable with paged history but never archived history", () => {
+    const { session, artifact } = acquiredSession();
+    const paged = { ...session, hasMore: true };
+    const setup = fixture(paged);
+    setup.controller.syncDefaultArtifactContext(paged);
+    expect(setup.controller.submissionAttachments()).toEqual([]);
+    setup.controller.handleArtifactContextAction(action(artifact.turnId, artifact.versionId, "include"));
+    expect(setup.controller.submissionAttachments()).toHaveLength(1);
+    expect(setup.controller.eligibleArtifactVersionIds({ ...session, summary: { ...session.summary, archived: true } }).size).toBe(0);
+  });
+});
+
 function fixture(session?: AgentSessionView) {
   class PreviewURL extends URL {
     static createObjectURL = createObjectURL;

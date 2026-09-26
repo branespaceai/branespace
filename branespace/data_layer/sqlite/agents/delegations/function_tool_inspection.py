@@ -49,6 +49,11 @@ from branespace.kernel.domain.tools.agent.authority.scopes import (
     FUNCTION_TOOLS_PROFILE,
     OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE,
 )
+from branespace.kernel.domain.tools.agent.execution.artifact_acquisition_facts import (
+    ACQUISITION_INTENT_EVENT_TYPE,
+    ACQUISITION_TERMINAL_EVENT_TYPE,
+    COMPUTER_ARTIFACT_ACQUISITION_MOVE_TYPE,
+)
 from branespace.kernel.domain.tools.agent.execution.operations import TOOL_INVOCATION_MOVE_TYPE
 
 
@@ -207,6 +212,7 @@ class SQLiteFunctionToolRunReader:
         events = SQLiteEventStore(connection)
         tools = {record.move.id: record for record in receipts.invocations}
         page, count, completed, prior, types, states = [], 0, 0, None, Counter(), Counter()
+        acquisition_fact_count = 0
         cursor = connection.execute(
             """SELECT id, run_id, sequence, move_type, state, payload_json, created_at, updated_at
                FROM moves WHERE run_id = ? ORDER BY sequence""",
@@ -249,10 +255,17 @@ class SQLiteFunctionToolRunReader:
                     )
                 bundle = FunctionToolMoveRows(move, runtime, role, tool)
                 validate_move(bundle, receipts=receipts, prior=prior)
+                if move.move_type == COMPUTER_ARTIFACT_ACQUISITION_MOVE_TYPE:
+                    acquisition_fact_count += len(role.events)
                 completed += move.state is MoveState.COMPLETED
                 if move.sequence > after_sequence and len(page) < page_limit:
                     page.append(bundle)
                 prior = bundle
+        _require_acquisition_fact_inventory(
+            connection,
+            invocation_id=metadata["invocation_id"],
+            expected_event_count=acquisition_fact_count,
+        )
         if (
             prefix.move_count != count
             or prefix.last_move_id != (None if prior is None else prior.move.id)
@@ -310,6 +323,20 @@ class SQLiteFunctionToolRunReader:
                 limit=2,
             ),
         )
+
+
+def _require_acquisition_fact_inventory(connection, *, invocation_id, expected_event_count):
+    # Per-Move validation already proves every counted fact belongs to this
+    # invocation. The scalar query excludes any extra orphan or duplicate fact
+    # without retaining an unbounded event list or relying on the visible page.
+    actual = connection.execute(
+        """SELECT COUNT(*) AS event_count FROM events
+           WHERE event_type IN (?, ?)
+           AND json_extract(payload_json, '$.invocation_id') = ?""",
+        (ACQUISITION_INTENT_EVENT_TYPE, ACQUISITION_TERMINAL_EVENT_TYPE, invocation_id),
+    ).fetchone()["event_count"]
+    if actual != expected_event_count:
+        raise FunctionToolRunStructureError("function_tool_acquisition_inventory_invalid")
 
 
 def _events(connection, store, *, types, field, identity, limit):

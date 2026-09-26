@@ -1,0 +1,426 @@
+"""Bounded exact artifact custody using disposable SQLite and object storage."""
+
+from __future__ import annotations
+
+import base64
+import copy
+import tempfile
+import unittest
+from contextlib import contextmanager
+from dataclasses import replace
+from pathlib import Path
+from threading import Thread
+from unittest.mock import patch
+from uuid import uuid4
+
+from branespace.app.services.agents.tools.execution.artifact_custody import (
+    ACQUIRED_ARTIFACT_RELATION,
+    ARTIFACT_ACQUIRED_EVENT,
+    ARTIFACT_DISCLOSURE_ADMITTED_EVENT,
+    RunArtifactCustody,
+    RunArtifactCustodyIdentity,
+    RunArtifactCustodyUnavailable,
+)
+from branespace.data_layer.sqlite.database.manager import connect_database, database_path
+from branespace.data_layer.sqlite.substrate.branes.store import SQLiteBraneStore
+from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
+from branespace.data_layer.sqlite.substrate.relations.store import SQLiteRelationStore
+from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
+from branespace.kernel.domain.agents.sessions.session_turns import CORE_CONVERSATION_TURN_BRANE_TYPE
+from branespace.kernel.domain.models.model_inference_contextual import (
+    MAX_CONTEXTUAL_ARTIFACT_AGGREGATE_BYTES,
+)
+from branespace.kernel.domain.substrate.objects import ObjectId
+from branespace.kernel.ports.substrate.transactions import TransactionCommitOutcomeUnknownError
+from branespace.kernel.services.branes.service import BraneRegistryService
+from tests.support.plugins.lifecycle import initialized_home
+
+DIGEST = "sha256:" + "1" * 64
+
+
+def _block(content=b"initial"):
+    return {
+        "type": "artifact",
+        "artifact_id": str(uuid4()),
+        "artifact_version_id": str(uuid4()),
+        "content_object_id": ObjectId.from_bytes(content).value,
+        "display_name": "initial.png",
+        "media_type": "image/png",
+        "size_bytes": len(content),
+        "encoding": "base64",
+        "data": base64.b64encode(content).decode("ascii"),
+    }
+
+
+class RunArtifactCustodyTests(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.home = initialized_home(Path(temporary.name))
+        self.connection = connect_database(database_path(self.home))
+        self.addCleanup(self.connection.close)
+        self.transactions = SQLiteUnitOfWork(self.connection)
+        self.events = SQLiteEventStore(self.connection)
+        self.registry = BraneRegistryService(
+            branes=SQLiteBraneStore(self.connection),
+            relations=SQLiteRelationStore(self.connection),
+            events=self.events,
+            transactions=self.transactions,
+        )
+        turn = self.registry.create_brane(
+            brane_type=CORE_CONVERSATION_TURN_BRANE_TYPE,
+            actor_id="local.node.operator",
+        )
+        self.identity = RunArtifactCustodyIdentity(
+            turn_id=turn.id,
+            job_id=str(uuid4()),
+            run_id=str(uuid4()),
+            worker_generation_id=str(uuid4()),
+            binding_digest=DIGEST,
+            model_scope_schema_id="model.infer.tools.authority_scope.v1",
+            model_scope_digest=DIGEST,
+            actor_id="ai.example.agent",
+        )
+        self.current = True
+        self.reads = set()
+        self.disclosures = {}
+
+    def custody(self, *, initial=(), identity=None):
+        custody = RunArtifactCustody(
+            home=self.home,
+            connection=self.connection,
+            transactions=self.transactions,
+            identity=identity or self.identity,
+            initial_artifacts=initial,
+            require_current=self.require_current,
+            require_acquisition=self.require_acquisition,
+            require_disclosure=self.require_disclosure,
+        )
+        self.addCleanup(custody.close)
+        return custody
+
+    def require_current(self, scope):
+        self.transactions.require_active_for_connection(scope, connection=self.connection)
+        if not self.current:
+            raise RunArtifactCustodyUnavailable("fixture_authority_revoked")
+
+    def require_acquisition(self, scope, operation_id, source_digest, content_id, size_bytes):
+        self.require_current(scope)
+        if (operation_id, source_digest, content_id, size_bytes) not in self.reads:
+            raise RunArtifactCustodyUnavailable("fixture_acquisition_unproved")
+
+    def require_disclosure(self, scope, artifact, approval_id):
+        self.require_current(scope)
+        if self.disclosures.get(artifact.artifact_version_id) != approval_id:
+            raise RunArtifactCustodyUnavailable("fixture_disclosure_unproved")
+
+    def acquire(self, custody, *, content=b"bounded image", operation_id=None):
+        operation_id = operation_id or str(uuid4())
+        self.reads.add((operation_id, DIGEST, ObjectId.from_bytes(content).value, len(content)))
+        return custody.admit_acquired(
+            content=content,
+            display_name="image.png",
+            media_type="image/png",
+            acquisition_operation_id=operation_id,
+            source_binding_digest=DIGEST,
+        )
+
+    def disclose(self, custody, artifact):
+        approval_id = str(uuid4())
+        self.disclosures[artifact.artifact_version_id] = approval_id
+        custody.admit_disclosure(artifact.artifact_version_id, approval_id=approval_id)
+        return approval_id
+
+    def materialize(self, custody):
+        with self.transactions.transaction() as scope:
+            return custody.materialize_for_model(scope=scope)
+
+    def test_acquisition_publishes_graph_but_no_model_input_until_distinct_disclosure(self):
+        initial = _block()
+        custody = self.custody(initial=(initial,))
+        artifact = self.acquire(custody)
+        self.assertEqual(self.materialize(custody), (initial,))
+        self.assertEqual(artifact.position, 2)
+        self.assertEqual(artifact.worker_metadata()["version_id"], artifact.artifact_version_id)
+        relation = SQLiteRelationStore(self.connection).get_relation(artifact.relation_id)
+        self.assertEqual(relation.relation_type, ACQUIRED_ARTIFACT_RELATION)
+        self.assertEqual(
+            [item.role for item in relation.participants],
+            [
+                "turn",
+                "artifact",
+                "version",
+                "content",
+            ],
+        )
+        acquisition = self.events.get_event(artifact.acquisition_event_id)
+        self.assertEqual(acquisition.event_type, ARTIFACT_ACQUIRED_EVENT)
+        self.assertEqual(acquisition.payload["run_id"], self.identity.run_id)
+        self.assertNotIn("bounded image", repr(acquisition))
+        self.disclose(custody, artifact)
+        blocks = self.materialize(custody)
+        self.assertEqual(blocks[0], initial)
+        self.assertEqual(base64.b64decode(blocks[1]["data"]), b"bounded image")
+        self.assertEqual(blocks[1]["content_object_id"], artifact.content_object_id)
+        disclosure = self.events.list_events_by_type(
+            event_types=(ARTIFACT_DISCLOSURE_ADMITTED_EVENT,)
+        )
+        self.assertEqual(len(disclosure), 1)
+        self.assertEqual(disclosure[0].payload["model_scope_digest"], DIGEST)
+        self.assertNotIn("data", disclosure[0].payload["artifact"])
+
+    def test_unproved_read_does_not_publish_and_cannot_be_repeated(self):
+        custody = self.custody()
+        operation_id = str(uuid4())
+        before = len(self.events.list_events())
+        with self.assertRaisesRegex(RunArtifactCustodyUnavailable, "acquisition_unproved"):
+            custody.admit_acquired(
+                content=b"x",
+                display_name="x.png",
+                media_type="image/png",
+                acquisition_operation_id=operation_id,
+                source_binding_digest=DIGEST,
+            )
+        self.assertEqual(len(self.events.list_events()), before)
+        with self.assertRaisesRegex(RunArtifactCustodyUnavailable, "already_observed"):
+            self.acquire(custody, operation_id=operation_id)
+
+    def test_disclosure_revocation_blocks_later_release_without_erasing_acquisition(self):
+        custody = self.custody()
+        artifact = self.acquire(custody)
+        with self.assertRaisesRegex(RunArtifactCustodyUnavailable, "disclosure_unproved"):
+            custody.admit_disclosure(artifact.artifact_version_id, approval_id=str(uuid4()))
+        self.disclose(custody, artifact)
+        blocks = self.materialize(custody)
+        self.disclosures.clear()
+        with (
+            self.transactions.transaction() as scope,
+            self.assertRaisesRegex(RunArtifactCustodyUnavailable, "disclosure_unproved"),
+        ):
+            custody.require_model_inputs_current(scope=scope, artifacts=blocks)
+        self.assertIsNotNone(self.events.get_event(artifact.acquisition_event_id))
+
+    def test_acquisition_receipt_rejects_substituted_content_or_size(self):
+        custody = self.custody()
+        for content in (b"changed", b"longer content"):
+            with self.subTest(content_size=len(content)):
+                operation_id = str(uuid4())
+                expected = b"allowed"
+                self.reads.add(
+                    (operation_id, DIGEST, ObjectId.from_bytes(expected).value, len(expected))
+                )
+                before = len(self.events.list_events())
+                with self.assertRaisesRegex(RunArtifactCustodyUnavailable, "acquisition_unproved"):
+                    custody.admit_acquired(
+                        content=content,
+                        display_name="x.png",
+                        media_type="image/png",
+                        acquisition_operation_id=operation_id,
+                        source_binding_digest=DIGEST,
+                    )
+                self.assertEqual(len(self.events.list_events()), before)
+        self.assertEqual(self.materialize(custody), ())
+
+    def test_turn_revocation_and_cross_run_selection_fail_closed(self):
+        custody = self.custody()
+        artifact = self.acquire(custody)
+        other = self.custody(identity=replace(self.identity, run_id=str(uuid4())))
+        with self.assertRaisesRegex(RunArtifactCustodyUnavailable, "selection_invalid"):
+            other.admit_disclosure(artifact.artifact_version_id, approval_id=str(uuid4()))
+        self.disclose(custody, artifact)
+        self.current = False
+        with self.assertRaisesRegex(RunArtifactCustodyUnavailable, "authority_revoked"):
+            self.materialize(custody)
+
+    def test_initial_and_undisclosed_acquisitions_share_eight_file_budget(self):
+        custody = self.custody(initial=tuple(_block() for _ in range(7)))
+        self.assertGreater(custody.maximum_acquisition_bytes, 0)
+        self.acquire(custody)
+        with self.assertRaisesRegex(RunArtifactCustodyUnavailable, "capacity_exceeded"):
+            _ = custody.maximum_acquisition_bytes
+        with self.assertRaisesRegex(RunArtifactCustodyUnavailable, "capacity_exceeded"):
+            self.acquire(custody)
+        self.assertEqual(len(self.materialize(custody)), 7)
+
+    def test_initial_and_acquired_bytes_share_sixteen_mib_budget(self):
+        custody = self.custody(
+            initial=(_block(b"x" * (MAX_CONTEXTUAL_ARTIFACT_AGGREGATE_BYTES - 1)),)
+        )
+        self.assertEqual(custody.maximum_acquisition_bytes, 1)
+        with self.assertRaisesRegex(RunArtifactCustodyUnavailable, "capacity_exceeded"):
+            self.acquire(custody, content=b"xx")
+        artifact = self.acquire(custody, content=b"y")
+        self.disclose(custody, artifact)
+        self.assertEqual(
+            sum(item["size_bytes"] for item in self.materialize(custody)),
+            MAX_CONTEXTUAL_ARTIFACT_AGGREGATE_BYTES,
+        )
+
+    def test_modified_content_and_missing_graph_are_never_released(self):
+        custody = self.custody()
+        artifact = self.acquire(custody)
+        self.disclose(custody, artifact)
+        object_path = (
+            self.home
+            / "objects"
+            / "sha256"
+            / artifact.content_object_id[:2]
+            / artifact.content_object_id
+        )
+        original = object_path.read_bytes()
+        object_path.write_bytes(b"X" * len(original))
+        with self.assertRaisesRegex(RunArtifactCustodyUnavailable, "content_unavailable"):
+            self.materialize(custody)
+        object_path.write_bytes(original)
+        self.connection.execute("DELETE FROM relations WHERE id = ?", (artifact.relation_id,))
+        with self.assertRaisesRegex(RunArtifactCustodyUnavailable, "graph_unavailable"):
+            self.materialize(custody)
+
+    def test_lost_publication_acknowledgement_poison_custody_and_preserves_evidence(self):
+        custody = self.custody()
+        transaction = self.transactions.transaction
+
+        @contextmanager
+        def lost_ack():
+            with transaction() as scope:
+                yield scope
+            raise TransactionCommitOutcomeUnknownError("injected")
+
+        with (
+            patch.object(self.transactions, "transaction", lost_ack),
+            self.assertRaises(TransactionCommitOutcomeUnknownError),
+        ):
+            self.acquire(custody)
+        events = self.events.list_events_by_type(event_types=(ARTIFACT_ACQUIRED_EVENT,))
+        self.assertEqual(len(events), 1)
+        with self.assertRaisesRegex(RunArtifactCustodyUnavailable, "custody_unavailable"):
+            self.materialize(custody)
+        with self.assertRaisesRegex(RunArtifactCustodyUnavailable, "cannot_resume"):
+            self.custody()
+
+    def test_lost_disclosure_acknowledgement_preserves_fact_but_never_releases(self):
+        custody = self.custody()
+        artifact = self.acquire(custody)
+        transaction = self.transactions.transaction
+
+        @contextmanager
+        def lost_ack():
+            with transaction() as scope:
+                yield scope
+            raise TransactionCommitOutcomeUnknownError("injected disclosure acknowledgement loss")
+
+        with (
+            patch.object(self.transactions, "transaction", lost_ack),
+            self.assertRaises(TransactionCommitOutcomeUnknownError),
+        ):
+            self.disclose(custody, artifact)
+        events = self.events.list_events_by_type(event_types=(ARTIFACT_DISCLOSURE_ADMITTED_EVENT,))
+        self.assertEqual(len(events), 1)
+        with self.assertRaisesRegex(RunArtifactCustodyUnavailable, "custody_unavailable"):
+            self.materialize(custody)
+
+    def test_custody_is_thread_bound_noncopyable_and_not_reconstructed_from_history(self):
+        custody = self.custody()
+        artifact = self.acquire(custody)
+        errors = []
+
+        def foreign():
+            try:
+                custody.admit_disclosure(artifact.artifact_version_id, approval_id=str(uuid4()))
+            except RunArtifactCustodyUnavailable as exc:
+                errors.append(str(exc))
+
+        thread = Thread(target=foreign)
+        thread.start()
+        thread.join()
+        self.assertEqual(errors, ["artifact_custody_unavailable"])
+        with self.assertRaises(TypeError):
+            copy.copy(custody)
+        with self.assertRaisesRegex(RunArtifactCustodyUnavailable, "cannot_resume"):
+            self.custody()
+
+
+class DynamicArtifactModelTests(unittest.TestCase):
+    def test_dynamic_context_reaches_provider_and_late_revocation_blocks_next_release(self):
+        from branespace.app.services.agents.runs.sequential.callbacks.model.contracts import (
+            SequentialAgentModelCallbackUnavailable,
+        )
+        from branespace.app.services.agents.tools.execution import model as model_effect
+        from branespace.kernel.domain.tools.agent.authority.scopes import (
+            OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE,
+        )
+        from tests.integration.agents.function_tools.execution import test_model_moves as fixture
+
+        harness = fixture.FunctionToolModelMoveTests()
+        self.addCleanup(harness.doCleanups)
+        harness.setUp(profile=OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE)
+        registry = BraneRegistryService(
+            branes=SQLiteBraneStore(harness.connection),
+            relations=SQLiteRelationStore(harness.connection),
+            events=harness.events,
+            transactions=harness.transactions,
+        )
+        turn = registry.create_brane(
+            brane_type=CORE_CONVERSATION_TURN_BRANE_TYPE, actor_id="local.node.operator"
+        )
+        identity = harness.identity
+        approved = {}
+
+        def require_disclosure(scope, artifact, approval_id):
+            if approved.get(artifact.artifact_version_id) != approval_id:
+                raise RunArtifactCustodyUnavailable("fixture_disclosure_unproved")
+
+        custody = RunArtifactCustody(
+            home=harness.home,
+            connection=harness.connection,
+            transactions=harness.transactions,
+            identity=RunArtifactCustodyIdentity(
+                turn_id=turn.id,
+                job_id=identity.job_id,
+                run_id=identity.run_id,
+                worker_generation_id=identity.worker_generation_id,
+                binding_digest=identity.binding_digest,
+                model_scope_schema_id=harness.scope.schema_id,
+                model_scope_digest=harness.scope.digest,
+                actor_id=identity.agent_provider_plugin_id,
+            ),
+            initial_artifacts=harness.bound.artifacts,
+            require_current=harness.bound.require_current,
+            require_acquisition=lambda *_: None,
+            require_disclosure=require_disclosure,
+        )
+        harness.bound.bind_artifact_custody(custody)
+        artifact = custody.admit_acquired(
+            content=b"synthetic image bytes",
+            display_name="sample.png",
+            media_type="image/png",
+            acquisition_operation_id=str(uuid4()),
+            source_binding_digest=DIGEST,
+        )
+        self.assertEqual(harness.bound.artifacts, ())
+        approval_id = str(uuid4())
+        approved[artifact.artifact_version_id] = approval_id
+        custody.admit_disclosure(artifact.artifact_version_id, approval_id=approval_id)
+        harness.invoke()
+        request = harness.requests()[0]
+        self.assertEqual(request["schema_version"], 2)
+        self.assertEqual(request["input"][1]["artifact_version_id"], artifact.artifact_version_id)
+        self.assertEqual(base64.b64decode(request["input"][1]["data"]), b"synthetic image bytes")
+        invoke = model_effect._invoke_provider_handler_membrane
+
+        def revoke_before_provider_entry(**values):
+            approved.clear()
+            return invoke(**values)
+
+        with (
+            patch.object(
+                model_effect, "_invoke_provider_handler_membrane", revoke_before_provider_entry
+            ),
+            self.assertRaises(SequentialAgentModelCallbackUnavailable),
+        ):
+            harness.invoke()
+        self.assertEqual(len(harness.requests()), 1)
+
+
+if __name__ == "__main__":
+    unittest.main()

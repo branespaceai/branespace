@@ -6231,3 +6231,95 @@ live registry checks: child retirement, parent replacement or expiry, Run loss,
 and exact-binding drift still reject proofs. Reading or repeating public
 metadata grants no approval, retry, rotation, or reattachment authority.
 No new durable state, provider API, or generic signer is introduced.
+
+## Optional exact computer artifact acquisition (amended 2026-09-26)
+
+This extension applies only to the optional contextual-tools v2 execution
+profile. It changes none of the published execute, Agent request/response or
+contextual-model packages. The SDK exposes
+`computer_artifact_acquisition_available` (absent means false) and
+`acquire_computer_artifact(request)` only when the host has prepared the exact
+optional source. The private worker operation is `computer_artifact_acquisition`,
+with the existing serial operation ordinal and one closed `request` field.
+The request is `{schema_version: 1, path: <absolute path>}`; no provider, model,
+resource, permission or byte limit is caller-selected.
+
+The inert `ai.branespace.core.computer_resources` steward owns the separate
+`computer.artifact.acquire.v1` package for capability `computer.artifact.acquire`
+at critical risk. Its package digest is
+`sha256:20ae5c0036089d3d222c8380468b17f77458b2d6e8dd5014b965200ab5438a82`.
+A provider declares an explicit same-release association from its selected
+computer provider to a distinct acquisition provider; it has no generic parent
+handler invocation path. The exact child supervisor protocol admits a separate
+bounded acquisition frame, validates the association at loading and child
+handshake, and consumes the same one-operation child custody. Existing execute
+frames and their byte limits do not change.
+
+The request path has at most 4,096 UTF-8 bytes. Sealed context carries a positive
+remaining byte ceiling at most 16 MiB, operation ID, cancellation and a deadline
+at most 120 seconds. Current policy may lower that ceiling. An acquired response
+contains only `schema_version: 1`, `outcome: acquired` and `artifact`, whose exact
+fields are `display_name`, `media_type`, `size_bytes`, `sha256`, `data_base64`.
+Canonical padded base64 must decode to the claimed size and SHA-256. The name
+is normalized bounded display metadata, never a path; the media type is a
+normalized declared type, not a claim that the document is harmless or decodable.
+The alternative `outcome: unavailable` carries only a closed reason code.
+Partial reads cannot be acquired. Provider code owns native interpretation and
+read behavior; Core never opens the request path or infers content from stdout.
+
+Two distinct reviews use `agent.run.computer_artifact_approval.v1` with
+`stage: read|disclose`. A prepared record can become approved, denied, expired or
+invalidated; approved can become consumed, expired or invalidated. Each positive
+review has a 300-second maximum lifetime and exact Run, worker, source,
+operation, challenge, host-generation and presenter identities. Read commitments
+use the domain `agent.run.computer_artifact_read_request.v1`; disclosure commits
+to the canonical artifact/version/content, selected model scope and operation.
+The trusted rendering commitment and separate presenter proof domain prevent
+substitution with a command or tool approval. Private review text is not durable.
+Canonical brane `core.agent.computer_artifact_approval` and event
+`kernel.agent.computer_artifact.approval.transitioned` retain state and
+commitments. A table, when present, is only its projection.
+
+The read approval is consumed atomically with one new retained Move's intent,
+after exact resource reservation and before child dispatch. It consumes no old
+computer-execute allowance. This Move has type
+`agent.run.computer_artifact_acquisition.v1`, with separate closed metadata,
+intent and terminal schemas under `agent.run.computer_artifact_acquisition`.
+The canonical intent/terminal event names end in `.intent_recorded` and
+`.terminal_recorded` under `kernel.agent.run.computer_artifact_acquisition`.
+Known acquired/unavailable reads complete that Move; an absent acknowledgement
+leaves it running and prevents continuation. The terminal commits to acquired
+content digest and size, not an invented artifact identity. Only after strict
+receipt readback can the existing artifact owner publish the snapshot graph and
+`core.conversation.turn.acquired_artifact_version` relation. The canonical
+`kernel.conversation.turn.artifact_acquired` event records turn, Run, source and
+operation lineage; acquisition does not depend on eventual turn completion.
+
+Disclosure approval is consumed separately and joins
+`kernel.conversation.turn.artifact_disclosure_admitted`. Before each model entry,
+the host rechecks the exact canonical graph/content, Run and worker custody,
+disclosure proof and current model grants. The live collection is immutable per
+admitted version, private to one Run and cumulative with initial inputs: at most
+eight versions and 16 MiB. A captured snapshot retained after disclosure denial
+still occupies the acquired material budget; there is no repeated per-call reset. The unchanged
+contextual model encoder receives exact approved bytes, never paths or storage
+access. Worker results contain only `schema_version: 1`, a state
+`admitted|denied|unavailable`, and, only for `admitted`, an `artifact` object with
+`artifact_id`, `version_id`, `display_name`, `media_type`, `content_size_bytes`.
+Unknown state is a stopping error through the distinct
+`agent.run.computer_artifact_acquisition.callback_error.v1` envelope; no worker
+result can settle it as known unavailable or authorize another attempt.
+
+Turn inspection presents acquired versions separately from submitted inputs and
+generated outputs, using the canonical acquired-input event/relation and exact
+acknowledged acquisition receipt. An explicit later attachment can select that
+same version through existing input admission, without rereading its source.
+Acquired-only provenance is not a default history input and grants no later
+model disclosure. Subsequent explicit submission follows the existing submitted
+attachment and history-selection rules.
+
+Initial supported human presentation is the local trusted Web Shell. Other
+origins and older profiles report this optional source absent rather than
+borrowing Web or execute authority. No remote MCP binary/media lane, ambient
+workspace ingestion, model-provider filesystem read, automatic retry, automatic
+approval, or restart resumption is introduced.

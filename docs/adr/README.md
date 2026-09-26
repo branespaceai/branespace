@@ -478,6 +478,16 @@ canonical replacement at the same Profile id requires fresh compatibility
 selection and exact new grants; no old package, permission or accepted Run is
 rewritten. ADR-123 retains private artifact custody and existing worker semantics.
 
+Its owner-approved 2026-09-26 exact-material amendment coordinates ADR-122/123/136:
+optional contextual-tools v2 Runs may acquire one exact file through an explicitly
+linked critical computer capability. Separate read and exact-version model
+reviews, canonical acquired-input provenance and cumulative contextual bounds
+remain mandatory. Old execute/model packages and initial-input grants do not
+widen; unknown acquisition or settlement cannot be replayed. Explicit later-turn
+reuse selects the captured version through existing attachment admission.
+Automatic history selection does not gain acquired inputs; such a change would
+require a separately reviewed selection contract.
+
 Its former 2026-09-13 saved-defaults amendment is corrected by the 2026-09-21
 ownership amendment: ADR-123 governs computer-policy ceilings; construction
 selection has separate generic custody; no compiled Engine manager remains.

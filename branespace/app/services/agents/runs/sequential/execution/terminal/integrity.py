@@ -88,6 +88,7 @@ from branespace.kernel.ports.agents.sequential_computer_operation_approvals impo
 )
 from branespace.kernel.ports.substrate.transactions import TransactionScope
 
+from .acquisition_integrity import require_acquisition_fact_inventory, require_acquisition_facts
 from .delegation_integrity import (
     final_sequential_delegation_revision_is_consistent,
 )
@@ -764,6 +765,15 @@ def _require_lifecycle_facts(
                 earlier_moves=moves[: expected_sequence - 1],
                 expected_job_id=delegation.scope.job_id,
             )
+        elif record.role is SequentialMoveRole.COMPUTER_ARTIFACT_ACQUISITION:
+            require_acquisition_facts(
+                facts,
+                by_id=by_id,
+                relations=relations,
+                metadata=metadata,
+                move_metadata=move_metadata,
+                expected_job_id=delegation.scope.job_id,
+            )
         elif record.role is SequentialMoveRole.COMPUTER_EXECUTION:
             _require_computer_facts(
                 facts,
@@ -843,6 +853,7 @@ def _require_outer_fact_cardinality(
     evidence: tuple[SequentialMoveFactEvidence, ...],
     invocation_id: str,
 ) -> None:
+    require_acquisition_fact_inventory(events, evidence=evidence, invocation_id=invocation_id)
     expected_memory = {
         item.intent_event_id
         for item in evidence

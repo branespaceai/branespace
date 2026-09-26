@@ -24,6 +24,9 @@ from branespace.app.runtime.agent_worker.session import (
     AgentRunSequentialWorkerUnavailableError,
     launch_agent_run_sequential_worker,
 )
+from branespace.app.services.agents.runs.function_tools.execution.artifact_composition import (
+    compose_computer_artifact_acquisition,
+)
 from branespace.app.services.agents.runs.function_tools.execution.callbacks import (
     FunctionToolWorkerCallbacks,
 )
@@ -170,6 +173,7 @@ def execute_function_tool_web_launch(
     custody,
     *,
     presenter_ready,
+    artifact_presenter_ready=None,
     activity_sink=None,
     computer_process_gates=None,
     computer_presenter_factory=None,
@@ -189,6 +193,7 @@ def execute_function_tool_web_launch(
         activity_sink=activity_sink,
         command_origin="local.http",
         presenter_ready=presenter_ready,
+        artifact_presenter_ready=artifact_presenter_ready,
         computer_process_gates=computer_process_gates,
         computer_presenter_factory=computer_presenter_factory or (lambda *_: None),
         live_control_ready=live_control_ready,
@@ -240,6 +245,7 @@ def _execute_function_tool_launch(
     computer_presenter_factory,
     live_control_ready,
     provisional_response_ready,
+    artifact_presenter_ready=None,
 ):
     if (
         type(custody) is not FunctionToolInitialLaunchCustody
@@ -348,6 +354,16 @@ def _execute_function_tool_launch(
                         process_gates=computer_process_gates,
                         presenter_factory=computer_presenter_factory,
                     )
+            acquisition_available = compose_computer_artifact_acquisition(
+                resources=resources,
+                native=native,
+                prepared=prepared,
+                claim=claim,
+                live=live,
+                callbacks=callbacks,
+                process_gates=computer_process_gates,
+                presenter_ready=artifact_presenter_ready,
+            )
             host = FunctionToolWorkerHostSession(
                 currentness=live,
                 callbacks=callbacks,
@@ -368,7 +384,15 @@ def _execute_function_tool_launch(
                 ),
             )
             resources.callback(_retire_host, host, worker)
-            semantic = _semantic(prepared, claim, computer_plan, request, values, session_id)
+            semantic = _semantic(
+                prepared,
+                claim,
+                computer_plan,
+                request,
+                values,
+                session_id,
+                acquisition_available=acquisition_available,
+            )
             terminalizer = _terminalizer(connection, transactions, live)
             result = _execute(
                 worker,
@@ -639,7 +663,9 @@ def _identity(claim, profile, worker):
     )
 
 
-def _semantic(prepared, claim, computer_plan, request, custody, session_id):
+def _semantic(
+    prepared, claim, computer_plan, request, custody, session_id, *, acquisition_available=False
+):
     definitions = [item.definition.payload for item in custody.worker_definitions()]
     bindings = prepared.profile.record.document.function_tool_bindings
     return AgentRunSequentialWorkerSemanticInput(
@@ -658,6 +684,11 @@ def _semantic(prepared, claim, computer_plan, request, custody, session_id):
                 "plugin_settings": prepared.profile.worker_settings.payload,
                 "image_generation_available": prepared.profile.image_generation is not None,
                 "web_search_available": prepared.profile.web_search is not None,
+                **(
+                    {"computer_artifact_acquisition_available": True}
+                    if acquisition_available
+                    else {}
+                ),
                 "tool_definitions": definitions,
                 "tool_binding_set_digest": bindings.digest,
                 "tool_definition_set_digest": tool_definition_set_digest(

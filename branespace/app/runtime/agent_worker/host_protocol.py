@@ -28,10 +28,20 @@ from branespace.kernel.domain.agents.sequential.contracts.sequential_requirement
 from branespace.kernel.domain.agents.sequential.contracts.sequential_worker_contracts import (
     AgentRunSequentialCallbackError,
 )
+from branespace.kernel.domain.computer.resources.artifact_acquisition import (
+    ComputerArtifactAcquisitionRequest,
+)
 from branespace.kernel.domain.computer.resources.computer_resources import (
     validate_computer_execution_response_payload,
 )
 from branespace.kernel.domain.substrate.json_values import to_json_compatible
+from branespace.kernel.domain.tools.agent.authority.scopes import (
+    OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE,
+)
+from branespace.kernel.domain.tools.agent.execution.artifact_acquisition import (
+    COMPUTER_ARTIFACT_CALLBACK_ERROR_SCHEMA_ID,
+    ComputerArtifactAcquisitionResult,
+)
 from branespace.kernel.domain.tools.capabilities.image_generation_v2 import (
     IMAGE_GENERATE_MAX_CONTENT_BYTES,
     IMAGE_GENERATE_MAX_DISPLAY_NAME_UTF8_BYTES,
@@ -171,6 +181,21 @@ def _dispatch_host_operation(
 ) -> _AgentRunSequentialWorkerOperationResult | _AgentRunSequentialWorkerDeferredResult:
     if type(request) is not _AgentRunSequentialWorkerOperationRequest:
         raise ValueError("sequential agent worker operation is invalid.")
+    if request.operation == "computer_artifact_acquisition":
+        callback = getattr(host_callbacks, "acquire_computer_artifact", None)
+        if not callable(callback):
+            return _failed_operation_result(request, reason="unavailable")
+        # The host owns exact settlement. An exception cannot become an ordinary
+        # denial or a retryable result after acquisition or disclosure may start.
+        returned = callback(operation_ordinal=request.operation_ordinal, payload=request.payload)
+        return _AgentRunSequentialWorkerOperationResult(
+            operation=request.operation,
+            operation_ordinal=request.operation_ordinal,
+            state="failed"
+            if returned.get("schema_id") == COMPUTER_ARTIFACT_CALLBACK_ERROR_SCHEMA_ID
+            else "succeeded",
+            result=returned,
+        )
     if request.operation == "computer_execution":
         callback = getattr(host_callbacks, "execute_bound_computer", None)
         if not callable(callback):
@@ -372,9 +397,26 @@ def _admit_operation_request(
         function_tools
         and state.function_tools is not None
         and request.operation
-        in ("computer_execution", "image_generation", "web_search", "memory_recall")
+        in (
+            "computer_execution",
+            "computer_artifact_acquisition",
+            "image_generation",
+            "web_search",
+            "memory_recall",
+        )
     ):
         state.function_tools.require_retained_role()
+    if request.operation == "computer_artifact_acquisition":
+        if (
+            semantic_input.provider_context["execution_profile"]
+            != OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE
+            or semantic_input.provider_context.get("computer_artifact_acquisition_available")
+            is not True
+            or set(payload) != {"request"}
+        ):
+            raise ValueError("computer artifact acquisition is unavailable.")
+        ComputerArtifactAcquisitionRequest.from_payload(payload["request"])
+        return
     if request.operation in ("tool_use", "tool_model_inference", "tool_model_composed_inference"):
         if not function_tools:
             raise ValueError("function tools require the exact v2 worker profile.")
@@ -494,6 +536,8 @@ def _validate_and_record_operation_result(
             _require_image_generation_result(payload)
         elif request.operation == "web_search":
             _require_web_search_result(payload)
+        elif request.operation == "computer_artifact_acquisition":
+            ComputerArtifactAcquisitionResult(payload)
         elif request.operation == "computer_execution":
             _require_computer_result(
                 payload,
@@ -814,6 +858,18 @@ def _failed_operation_result(
     *,
     reason: str,
 ) -> _AgentRunSequentialWorkerOperationResult:
+    if request.operation == "computer_artifact_acquisition":
+        return _AgentRunSequentialWorkerOperationResult(
+            operation=request.operation,
+            operation_ordinal=request.operation_ordinal,
+            state="failed",
+            result={
+                "schema_id": COMPUTER_ARTIFACT_CALLBACK_ERROR_SCHEMA_ID,
+                "schema_version": 1,
+                "role": "computer_artifact_acquisition",
+                "reason": reason,
+            },
+        )
     role = {
         "tool_use": "tool_use",
         "tool_model_inference": "tool_model_inference",

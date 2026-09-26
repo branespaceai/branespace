@@ -93,6 +93,7 @@ class FunctionToolCallbackLockOrderTests(unittest.TestCase):
             },
             "tools/execution/model.py": {"invoke_in_move"},
             "tools/execution/model_moves.py": {"_start"},
+            "tools/execution/artifact_custody.py": {"admit_acquired", "admit_disclosure"},
             "runs/function_tools/execution/coordinator.py": {"_callbacks"},
             "runs/function_tools/execution/callbacks.py": {"_proposal_rejection_reason"},
             "runs/function_tools/execution/rejections.py": {"record"},

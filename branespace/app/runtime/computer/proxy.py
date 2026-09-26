@@ -7,6 +7,7 @@ import signal
 import socket
 import subprocess
 import threading
+from collections.abc import Callable
 from contextlib import suppress
 from typing import Any, NoReturn, final
 
@@ -42,6 +43,10 @@ from branespace.app.runtime.computer.wire import (
     _COMPUTER_SUPERVISOR_EXECUTION_RESPONSE_MAX_FRAME_BYTES,
     _receive_envelope,
     _send_envelope,
+)
+from branespace.kernel.domain.computer.resources.artifact_acquisition import (
+    ComputerArtifactAcquisitionRequest,
+    ComputerArtifactAcquisitionResponse,
 )
 from branespace.kernel.domain.computer.resources.computer_resources import (
     ComputerExecutionRequest,
@@ -668,6 +673,24 @@ class ComputerProviderSupervisorLease:
         return response
 
     __call__ = invoke
+
+    def acquire_artifact(
+        self,
+        *,
+        request: ComputerArtifactAcquisitionRequest,
+        maximum_bytes: int,
+        deadline_monotonic_ns: int,
+        cancellation_requested: Callable[[], bool] | None = None,
+    ) -> ComputerArtifactAcquisitionResponse:
+        from .acquisition_protocol import invoke_acquisition
+
+        return invoke_acquisition(
+            self,
+            request=request,
+            maximum_bytes=maximum_bytes,
+            deadline_monotonic_ns=deadline_monotonic_ns,
+            cancellation_requested=cancellation_requested,
+        )
 
     def request_cancellation(self, operation_id: str) -> bool:
         """Best-effort, idempotent cancellation of this exact operation only."""
