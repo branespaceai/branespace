@@ -34,7 +34,6 @@
   .product-shell .agentic-result-card--notice .agentic-section-heading,
   .product-shell .agentic-result-card--notice .agentic-result-facts { display: none; }
   .product-shell .agentic-session-bar { justify-content: flex-start; padding: 0; margin-bottom: .75rem; border: 0; background: transparent; }
-  .product-shell .agentic-session-bar:has(.agentic-session-loading[hidden]):has(.agentic-session-status[hidden]):has(button[hidden]) { display: none; }
   .product-shell .agentic-field--goal { margin: 0; }
   .product-shell .agentic-field--goal .br-composer__input {
     min-block-size: 0;

@@ -1,0 +1,162 @@
+from __future__ import annotations
+
+import io
+import signal
+import tempfile
+import unittest
+from contextlib import redirect_stderr, redirect_stdout
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
+
+from branespace.app.cli.main import node
+from branespace.app.runtime.web_shell import development_supervisor as subject
+from branespace.app.runtime.web_shell.protocol import TrustedWebShellLaunch, WebShellCoreReadyV2
+
+
+class DevelopmentSupervisorTests(unittest.TestCase):
+    def test_supervised_source_drift_guidance_points_to_plugin_manager(self):
+        entry = SimpleNamespace(
+            installed=True,
+            source_discovered=True,
+            source_version="0.2.0",
+            lifecycle_version="0.1.0",
+            plugin_id="ai.branespace.fixture",
+        )
+        output = io.StringIO()
+        with (
+            patch.object(node, "list_plugins", return_value=SimpleNamespace(entries=(entry,))),
+            patch.object(node, "activation_statuses_for_home") as activation,
+            redirect_stderr(output),
+        ):
+            node.warn_pending_plugin_release_replacements(
+                app_home=Path("/tmp/unused"),
+                plugin_source_roots=(),
+                managed_shell=True,
+            )
+        self.assertIn("System → Settings → Plugins", output.getvalue())
+        self.assertNotIn("Stop this process", output.getvalue())
+        activation.assert_not_called()
+
+    def test_only_planned_exit_replaces_core_with_same_listener_lifetime_and_no_new_pairing(self):
+        first = Mock()
+        first.process.poll.return_value = 75
+        second = Mock()
+        second.process.poll.return_value = 0
+        calls, cleanup, output = self.run_generations([first, second])
+        self.assertEqual(len(calls), 2)
+        initial, replacement = (call.kwargs for call in calls)
+        self.assertIs(initial["listener"], replacement["listener"])
+        self.assertEqual(initial["supervisor_lifetime_id"], replacement["supervisor_lifetime_id"])
+        self.assertTrue(initial["issue_initial_pairing"])
+        self.assertFalse(replacement["issue_initial_pairing"])
+        self.assertFalse(initial["listener_already_active"])
+        self.assertTrue(replacement["listener_already_active"])
+        self.assertTrue(initial["development_mode"])
+        self.assertEqual(output.count("Trusted Web Shell launch URL:"), 1)
+        self.assertIn("/?session=fixture#branespace_handoff=", output)
+        self.assertEqual(cleanup[:2], [[first], [second]])
+
+    def test_unexpected_exit_does_not_restart(self):
+        child = Mock()
+        child.process.poll.return_value = -signal.SIGKILL
+        calls, cleanup, _ = self.run_generations([child])
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(cleanup[0], [child])
+
+    def test_stop_during_readiness_cleans_up_and_does_not_report_startup_failure(self):
+        child = Mock()
+        calls, cleanup, output = self.run_generations([child], cancel_readiness=True)
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(cleanup, [[child]])
+        self.assertNotIn("Trusted Web Shell launch URL:", output)
+
+    def test_failed_replacement_does_not_loop_or_leave_child_custody(self):
+        first, second = Mock(), Mock()
+        first.process.poll.return_value = 75
+        with self.assertRaisesRegex(subject.WebShellLaunchError, "readiness origin"):
+            self.run_generations([first, second], replacement_origin="http://127.0.0.1:49999")
+        self.assertEqual(self.cleanup[-1], [second])
+
+    def test_refuses_non_loopback_before_acquiring_home_or_starting_child(self):
+        with (
+            patch.object(subject, "_acquire_installed_runtime_lock") as lock,
+            self.assertRaisesRegex(subject.WebShellLaunchError, "127.0.0.1"),
+        ):
+            subject.run_development_server(
+                app_home=Path("/tmp/unused"),
+                host="0.0.0.0",
+                port=8765,
+                plugin_source_roots=(),
+                shell_launch_url="http://127.0.0.1:5173/",
+            )
+        lock.assert_not_called()
+
+    def run_generations(
+        self, children, *, replacement_origin="http://127.0.0.1:49153", cancel_readiness=False
+    ):
+        listener = Mock()
+        listener.getsockname.return_value = ("127.0.0.1", 49153)
+        ready = [
+            WebShellCoreReadyV2(
+                core_origin="http://127.0.0.1:49153",
+                initial_trusted_launch=TrustedWebShellLaunch(
+                    "http://127.0.0.1:5173/#branespace_handoff=first&branespace_presenter_handoff=second"
+                ),
+            )
+        ]
+        if len(children) > 1:
+            ready.append(
+                WebShellCoreReadyV2(core_origin=replacement_origin, initial_trusted_launch=None)
+            )
+        output = io.StringIO()
+        self.cleanup = []
+        with (
+            tempfile.TemporaryDirectory() as directory,
+            patch.object(subject, "_acquire_installed_runtime_lock", return_value=1000),
+            patch.object(subject, "_close_quietly") as close,
+            patch.object(subject, "_reserve_loopback_listener", return_value=listener) as reserve,
+            patch.object(
+                subject,
+                "prepare_development_shell_binding",
+                return_value=SimpleNamespace(
+                    shell_port=5173,
+                    installation_id="installation",
+                ),
+            ),
+            patch.object(
+                subject, "_spawn_core", side_effect=[(child, 1001) for child in children]
+            ) as spawn,
+            patch.object(
+                subject,
+                "receive_core_ready_v2_frame",
+                side_effect=(
+                    (lambda *args, **kwargs: signal.raise_signal(signal.SIGTERM))
+                    if cancel_readiness
+                    else ready
+                ),
+            ),
+            patch.object(
+                subject,
+                "_shutdown_children",
+                side_effect=lambda current: self.cleanup.append(list(current)),
+            ),
+            redirect_stdout(output),
+            redirect_stderr(io.StringIO()),
+        ):
+            try:
+                self.assertEqual(
+                    subject.run_development_server(
+                        app_home=Path(directory),
+                        host="127.0.0.1",
+                        port=49153,
+                        plugin_source_roots=(),
+                        shell_launch_url="http://127.0.0.1:5173/?session=fixture",
+                    ),
+                    0 if cancel_readiness else 1,
+                )
+            finally:
+                reserve.assert_called_once_with(49153, reuse_address=True)
+                listener.close.assert_called_once_with()
+                close.assert_called_once_with(1000)
+        return spawn.call_args_list, self.cleanup, output.getvalue()

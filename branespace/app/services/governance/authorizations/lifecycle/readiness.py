@@ -8,6 +8,9 @@ from branespace.app.services.extensions.runtime.loading.queries import (
     _revalidate_exact_provider_runtime_route,
     _seal_exact_provider_runtime_route,
 )
+from branespace.app.services.extensions.runtime.mounted.mounted_currentness import (
+    _borrow_published_runtime_sources,
+)
 from branespace.app.services.governance.authorizations.ceremony.callback import (
     _inspection_only,
     saved_source,
@@ -33,6 +36,10 @@ from branespace.data_layer.sqlite.governance.authorizations.resource_use import 
 from branespace.data_layer.sqlite.governance.connections.remote_catalog import (
     SQLiteCatalogOperationStore,
 )
+from branespace.data_layer.sqlite.governance.connections.remote_sources import (
+    SQLiteRemoteSourceStore,
+)
+from branespace.data_layer.sqlite.governance.connections.store import SQLiteConnectionStore
 from branespace.data_layer.sqlite.transactions.snapshots import sqlite_read_snapshot
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.governance.permissions import RiskClass
@@ -48,6 +55,10 @@ from branespace.plugin_api.contracts.connection_authorization_oauth_v1._journals
     resource_commitments,
     resource_use_fences,
 )
+
+
+class OAuthResourceReauthorizationRequired(ValueError):
+    """Canonical active connection/source revisions no longer match consumed approval."""
 
 
 @dataclass(frozen=True, slots=True, repr=False)
@@ -102,7 +113,20 @@ def resolve_oauth_mcp_authorization(
     with mounted_runtime.open_operation_scope() as runtime_scope:
 
         def read():
-            with closing(connect_readonly_database(database_path(resolve_home(home)))) as db:
+            runtime = mounted_runtime.loading_result_for_host(
+                app_home=resolve_home(home), source_roots=plugin_source_roots
+            )
+            # The independent frontier reader must precede and follow this
+            # snapshot, never wait for a writer while this reader blocks it.
+            with (
+                _borrow_published_runtime_sources(
+                    home=home,
+                    plugin_source_roots=plugin_source_roots,
+                    mounted_runtime=mounted_runtime,
+                    runtime=runtime,
+                ) as source_inputs,
+                closing(connect_readonly_database(database_path(resolve_home(home)))) as db,
+            ):
                 transactions = SQLiteUnitOfWork(db)
                 with sqlite_read_snapshot(db):
                     return _resolve(
@@ -114,6 +138,7 @@ def resolve_oauth_mcp_authorization(
                         selection=selection,
                         admission=admission,
                         maintenance=maintenance,
+                        source_inputs=source_inputs,
                     )
 
         return runtime_scope._run_while_active(read)
@@ -215,17 +240,25 @@ def resolve_oauth_typed_authorization(
     with mounted_runtime.open_operation_scope() as runtime_scope:
 
         def read():
-            with closing(connect_readonly_database(database_path(resolve_home(home)))) as db:
+            runtime = mounted_runtime.loading_result_for_host(
+                app_home=resolve_home(home), source_roots=plugin_source_roots
+            )
+            with (
+                _borrow_published_runtime_sources(
+                    home=home,
+                    plugin_source_roots=plugin_source_roots,
+                    mounted_runtime=mounted_runtime,
+                    runtime=runtime,
+                ) as source_inputs,
+                closing(connect_readonly_database(database_path(resolve_home(home)))) as db,
+            ):
                 transactions = SQLiteUnitOfWork(db)
                 with sqlite_read_snapshot(db):
                     origin = resolve_oauth_source_origin(
                         database=db,
                         home=home,
                         plugin_source_roots=plugin_source_roots,
-                        runtime=mounted_runtime.loading_result_for_host(
-                            app_home=resolve_home(home),
-                            source_roots=plugin_source_roots,
-                        ),
+                        runtime=runtime,
                         source_id=provider_id,
                         revision=None,
                         connection_id=connection_id,
@@ -241,6 +274,7 @@ def resolve_oauth_typed_authorization(
                         typed_origin=origin,
                         admission=admission,
                         maintenance=maintenance,
+                        source_inputs=source_inputs,
                     )
 
         return runtime_scope._run_while_active(read)
@@ -255,6 +289,7 @@ def _resolve(
     mounted,
     selection,
     admission,
+    source_inputs,
     maintenance=False,
     typed_origin=None,
 ):
@@ -283,11 +318,12 @@ def _resolve(
         admission=admission,
         maintenance=maintenance,
         typed_origin=typed_origin,
+        source_inputs=source_inputs,
     )
 
 
 def _resolve_catalog_dispatch_snapshot(
-    *, database, transactions, home, roots, mounted, selection, expected
+    *, database, transactions, home, roots, mounted, selection, expected, source_inputs
 ):
     """Own dispatch and recipient validation in the caller's final SQLite read."""
     _require_catalog_read(database, selection)
@@ -304,6 +340,7 @@ def _resolve_catalog_dispatch_snapshot(
         snapshot=snapshot,
         metadata=metadata,
         maintenance=False,
+        source_inputs=source_inputs,
     )
     return current, resource
 
@@ -317,6 +354,7 @@ def _resolve_saved_catalog_snapshot(
     mounted,
     selection,
     revision,
+    source_inputs,
     readiness_revision=None,
     maintenance=False,
 ):
@@ -338,6 +376,7 @@ def _resolve_saved_catalog_snapshot(
         snapshot=snapshot,
         metadata=metadata,
         maintenance=maintenance,
+        source_inputs=source_inputs,
     )
     return journal, current_revision, readiness, resource
 
@@ -351,7 +390,17 @@ def _require_catalog_read(database, selection):
 
 
 def _resolve_catalog_authorization(
-    *, database, transactions, home, roots, mounted, selection, snapshot, metadata, maintenance
+    *,
+    database,
+    transactions,
+    home,
+    roots,
+    mounted,
+    selection,
+    snapshot,
+    metadata,
+    maintenance,
+    source_inputs,
 ):
     # Both private callers above first obtain this snapshot from the canonical
     # catalog reader, which also checks every recipient resource lineage. No
@@ -381,6 +430,7 @@ def _resolve_catalog_authorization(
         snapshot=snapshot,
         admission=False,
         maintenance=maintenance,
+        source_inputs=source_inputs,
     )
     if authorization.metadata.payload != metadata:
         raise ValueError("oauth_resource_authorization_stale")
@@ -397,6 +447,7 @@ def _resolve_snapshot(
     selection,
     snapshot,
     admission,
+    source_inputs,
     maintenance=False,
     typed_origin=None,
 ):
@@ -412,6 +463,7 @@ def _resolve_snapshot(
         admission=admission,
         maintenance=maintenance,
         typed_origin=typed_origin,
+        source_inputs=source_inputs,
     )
     require_recipient_current(database, transactions, snapshot.pointer["binding_digest"])
     return resource
@@ -427,6 +479,7 @@ def _resolve_resource_inputs(
     selection,
     snapshot,
     admission,
+    source_inputs,
     maintenance=False,
     typed_origin=None,
 ):
@@ -504,13 +557,14 @@ def _resolve_resource_inputs(
         raise ValueError("oauth_resource_provider_stale")
     _revalidate_exact_provider_runtime_route(runtime_snapshot=runtime, seal=route)
     source = saved_source(database, transactions, approval)
+    _require_consumed_source_current(database, transactions, approval, source)
     inputs = inspect_oauth_discovery_source(
         database=database,
         transactions=transactions,
         home=home,
         plugin_source_roots=roots,
         runtime=runtime,
-        _mounted_runtime=mounted,
+        _source_inputs=source_inputs,
         source_id=source["source_id"],
         revision=source["source_revision"],
         consumer_class=source["consumer_class"],
@@ -541,3 +595,29 @@ def _resolve_resource_inputs(
         binding=binding, approval=approval, selection=inputs.selection
     )
     return OAuthResourceAuthorization(snapshot, metadata, commitments, recipient, inputs.origin)
+
+
+def _require_consumed_source_current(database, transactions, approval, source):
+    """Classify only proven MCP parent drift within the caller's canonical snapshot.
+
+    Expired credentials, unresolved uses, disabled/missing parents, and unexpected
+    join failures keep their existing unavailable result; they do not imply consent
+    can be recovered by starting a new sign-in.
+    """
+    if source["consumer_class"] != "remote_mcp" or approval.payload["state"] != "consumed":
+        return
+    current = None
+    if source["origin_class"] == "custom_brane":
+        current = SQLiteRemoteSourceStore(database, transactions=transactions).get(
+            source["source_id"]
+        )
+        if current is None or current.state != "active":
+            return
+    parents = approval.payload["parents"]
+    _, revision = SQLiteConnectionStore(database).get_active_with_event_revision(
+        parents["connection_id"]
+    )
+    if revision != parents["connection_revision"]:
+        raise OAuthResourceReauthorizationRequired("oauth_resource_reauthorization_required")
+    if current is not None and current.revision != source["source_revision"]:
+        raise OAuthResourceReauthorizationRequired("oauth_resource_reauthorization_required")

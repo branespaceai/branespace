@@ -14,6 +14,7 @@ from branespace.app.runtime.oauth.client_setup_http import (
 )
 from branespace.app.runtime.oauth.discovery_http import _ProbeTransport
 from branespace.app.runtime.oauth.metadata_http import OAuthMetadataHttpTransport
+from branespace.app.server.features.governance.connections.oauth import AppOAuthCallbackEndpoint
 from branespace.app.services.governance.authorizations.ceremony import callback as callback_attempt
 from branespace.app.services.governance.authorizations.ceremony import (
     discovery as discovery_attempt,
@@ -26,6 +27,7 @@ from branespace.app.services.governance.authorizations.custody.pending import OA
 from branespace.app.services.governance.authorizations.registration.clients import (
     inspect_oauth_client_registration,
 )
+from branespace.app.services.governance.connections import update_connection
 from branespace.app.services.governance.local_access.web_shell_presenter import (
     WebShellPresenterProofRejectedError,
 )
@@ -149,6 +151,9 @@ class OAuthClientSetupTests(OAuthDiscoveryScenario, unittest.TestCase):
         return 200, json.dumps(value).encode()
 
     def test_two_reviews_register_once_and_publish_existing_registration_contract(self):
+        self._register_client_and_sign_in()
+
+    def _register_client_and_sign_in(self):
         initial = self.prepare()
         with patch.object(OAuthMetadataHttpTransport, "get_once", self.metadata):
             review = self.configure_dynamic(self.decide(initial))
@@ -188,6 +193,71 @@ class OAuthClientSetupTests(OAuthDiscoveryScenario, unittest.TestCase):
         self.assertEqual(next_step["step"], "registration")
         self.assertIsNone(self.inspect())
         self.complete_sign_in(next_step)
+
+    def test_changed_source_after_sign_in_and_restart_offers_fresh_client_review(self):
+        self._register_client_and_sign_in()
+        authorization = self.inspect()
+        old_setup = self.setup._client_setup.inspect(self.connection.connection_id)
+        old_registration = inspect_oauth_client_registration(
+            home=self.home, registration_id=old_setup.payload["registration_id"]
+        )
+        update_connection(
+            home=self.home,
+            plugin_source_roots=self.roots,
+            connection_id=self.connection.connection_id,
+            display_name="Renamed connection",
+            settings=self.connection.settings,
+            secret_refs=self.connection.secret_refs,
+            command_origin="local.cli",
+        )
+        source = self.commands.update(
+            **(
+                self.body
+                | {
+                    "source_brane_id": self.source.source_brane_id,
+                    "expected_revision": self.source.revision,
+                    "public_name": "Renamed source",
+                    "idempotency_key": str(uuid4()),
+                }
+            )
+        ).source
+        self.endpoint.close()
+        endpoint = AppOAuthCallbackEndpoint(
+            app_home=self.home,
+            plugin_source_roots=self.roots,
+            mounted_runtime=self.commands._mounted,
+            core_port=8765,
+            presenter_registry=self.registry,
+        )
+        self.addCleanup(endpoint.close)
+        client = callback_client(endpoint, FakeAuthorityVerifier())
+        self.addCleanup(client.close)
+        with patch("socket.getaddrinfo", side_effect=AssertionError("prepare used network")):
+            response = client.post(
+                f"/api/v1/connections/{self.connection.connection_id}/oauth/prepare",
+                headers={"Authorization": "Bearer fixture", "Origin": self.origin},
+                json={
+                    "presenter": self.presenter_identity,
+                    "source_id": source.source_brane_id,
+                    "expected_source_revision": source.revision,
+                    "replace_existing": True,
+                },
+            )
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()["step"], "client_setup")
+        self.assertEqual(response.json()["client_setup"]["state"], "metadata_review")
+        current = endpoint._setup._client_setup.inspect(self.connection.connection_id)
+        self.assertNotEqual(current.payload["id"], old_setup.payload["id"])
+        self.assertEqual(current.payload["parents"]["source_revision"], source.revision)
+        self.assertEqual(current.payload["effects"], ())
+        self.assertIsNone(current.payload["registration_id"])
+        self.assertEqual(self.inspect(), authorization)
+        self.assertEqual(
+            inspect_oauth_client_registration(
+                home=self.home, registration_id=old_setup.payload["registration_id"]
+            ),
+            old_registration,
+        )
 
     def test_metadata_document_oidc_discovery_and_optional_issuer_reach_ready(self):
         initial = self.prepare()
@@ -459,6 +529,27 @@ class OAuthClientSetupTests(OAuthDiscoveryScenario, unittest.TestCase):
             self.assertEqual(current.payload["state"], "outcome_unknown")
             self.assertIsNone(current.payload["registration_id"])
             self.assertEqual(current.payload["effects"][-1]["state"], "dispatched")
+            source = self.commands.update(
+                **(
+                    self.body
+                    | {
+                        "source_brane_id": self.source.source_brane_id,
+                        "expected_revision": self.source.revision,
+                        "public_name": "Changed after uncertain registration",
+                        "idempotency_key": str(uuid4()),
+                    }
+                )
+            ).source
+            before = last_event_sequence(self.home)
+            view = self.setup.prepare(
+                **self.target,
+                source_id=source.source_brane_id,
+                expected_source_revision=source.revision,
+                replace_existing=False,
+            )
+            self.assertEqual(view["request_id"], current.payload["id"])
+            self.assertEqual(view["client_setup"]["state"], "outcome_unknown")
+            self.assertEqual(last_event_sequence(self.home), before)
 
     def test_revoked_presenter_stops_before_the_second_metadata_request(self):
         initial, calls = self.prepare(), []

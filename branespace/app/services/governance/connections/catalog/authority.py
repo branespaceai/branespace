@@ -29,6 +29,7 @@ from branespace.app.services.governance.connections.catalog.client_options impor
     SNAPSHOT_LIFETIME_SECONDS,
     RemoteToolClientOptionsCatalog,
     RemoteToolClientSelection,
+    RemoteToolClientSelectionRequired,
 )
 from branespace.app.services.governance.connections.catalog.recipient_review import (
     StaticRecipientCandidate,
@@ -104,6 +105,14 @@ class RemoteCatalogAuthorityUnavailable(RuntimeError):
 
 class RemoteCatalogAuthorityConflict(RemoteCatalogAuthorityUnavailable):
     """An exact selector, reviewed revision or command key changed."""
+
+
+class RemoteCatalogClientSelectionRequired(RemoteCatalogAuthorityConflict):
+    """Review the current source/client/connection choice before catalog authority."""
+
+
+class RemoteCatalogOAuthReauthorizationRequired(RemoteCatalogAuthorityConflict):
+    """A consumed OAuth ceremony no longer covers the current connection or source."""
 
 
 class RemoteCatalogAuthorityOutcomeUnknown(RemoteCatalogAuthorityUnavailable):
@@ -257,7 +266,7 @@ class RemoteCatalogAuthority:
         with self._lock, _boundary():
             saved = self._options.read_selection(source_id=source_id, connection_id=connection_id)
             if saved is None or saved.payload["state"] != "selected":
-                raise RemoteCatalogAuthorityUnavailable("remote_client_selection_required")
+                raise RemoteCatalogClientSelectionRequired("remote_client_selection_required")
             options = self.client_options(source_id=source_id, connection_id=connection_id)
             matches = tuple(
                 item
@@ -265,7 +274,7 @@ class RemoteCatalogAuthority:
                 if item.client_id == saved.payload["client_binding"]["client_id"]
             )
             if len(matches) != 1:
-                raise RemoteCatalogAuthorityUnavailable("remote_client_selection_required")
+                raise RemoteCatalogClientSelectionRequired("remote_client_selection_required")
             return self.inspect(
                 source_id=source_id,
                 connection_id=connection_id,
@@ -735,17 +744,23 @@ class RemoteCatalogAuthority:
 
     def _oauth(self, selection, *, admission=True, maintenance=False):
         from branespace.app.services.governance.authorizations.lifecycle.readiness import (
+            OAuthResourceReauthorizationRequired,
             resolve_oauth_mcp_authorization,
         )
 
-        return resolve_oauth_mcp_authorization(
-            home=self._home,
-            plugin_source_roots=self._roots,
-            mounted_runtime=self._mounted,
-            selection=selection,
-            admission=admission,
-            maintenance=maintenance,
-        )
+        try:
+            return resolve_oauth_mcp_authorization(
+                home=self._home,
+                plugin_source_roots=self._roots,
+                mounted_runtime=self._mounted,
+                selection=selection,
+                admission=admission,
+                maintenance=maintenance,
+            )
+        except OAuthResourceReauthorizationRequired:
+            raise RemoteCatalogOAuthReauthorizationRequired(
+                "remote_oauth_reauthorization_required"
+            ) from None
 
     def _require_current(self, requirement, *, maintenance=False, _runtime_observation=None):
         selected = requirement.selection
@@ -896,6 +911,8 @@ def _boundary():
         yield
     except TransactionOutcomeUnknownError:
         raise RemoteCatalogAuthorityOutcomeUnknown("remote_catalog_grant_outcome_unknown") from None
+    except RemoteToolClientSelectionRequired:
+        raise RemoteCatalogClientSelectionRequired("remote_client_selection_required") from None
     except RemoteCatalogAuthorityUnavailable:
         raise
     except Exception:

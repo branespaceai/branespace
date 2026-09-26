@@ -3,7 +3,7 @@
 import sqlite3
 import threading
 import time
-from contextlib import closing, contextmanager
+from contextlib import closing, contextmanager, nullcontext
 
 from branespace.data_layer.sqlite.database.manager import (
     connect_existing_database,
@@ -24,8 +24,8 @@ def held_read_snapshot(home):
 
 
 @contextmanager
-def pending_commit(home):
-    """A writer cannot finish until the yielded reader releases its snapshot."""
+def pending_commit(home, *, held_database=None):
+    """A writer awaits this reader; a supplied reader must close before exit."""
     started = threading.Event()
     failures = []
 
@@ -42,7 +42,9 @@ def pending_commit(home):
 
     worker = threading.Thread(target=commit, daemon=True)
     try:
-        with held_read_snapshot(home) as database:
+        with (
+            held_read_snapshot(home) if held_database is None else nullcontext(held_database)
+        ) as database:
             worker.start()
             if not started.wait(1):
                 raise AssertionError("fixture writer did not start")

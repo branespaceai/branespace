@@ -2,12 +2,100 @@ import { createWorkspaceFixture } from "../interactionFixtures/workspace.test.fi
 import { describe, test, vi, expect } from "vitest";
 import type { AgenticViewOperations } from "../../../contracts/agents/agentic";
 import { completedSubmission, completedSessionTurn } from "../interactionFixtures/sessions.test.fixture";
-import { profileMenuItems, selectComposerProfile, waitFor, waitForElement, queryButton } from "../interactionFixtures/browser.test.fixture";
+import { deferred, profileMenuItems, selectComposerProfile, waitFor, waitForElement, waitForToolPermissionRead, queryButton } from "../interactionFixtures/browser.test.fixture";
 import { SEQUENTIAL_PRESET_ID, AGENT_PROVIDER, MODEL_PROVIDER, MODEL_ID, sequentialPresetV5, QWEN_SEQUENTIAL_PRESET_ID, QWEN_SEQUENTIAL_PRESET_REVISION, OLLAMA_MODEL_PROVIDER, OLLAMA_MODEL_PLUGIN, QWEN_MODEL_ID, authority, defaultModelOptions, AGENT_PLUGIN, PRESET_ID, defaultCatalog, preset, sequentialPresetV4, defaultSequentialCatalog } from "../interactionFixtures/profiles.test.fixture";
 import { ApiClientError } from "../../../bridge/transport/apiClient";
 import { functionToolOperations, CONVERSATION_TOOL_PROFILE } from "../../../../test-support/functionToolConversation";
+import { ACTIVE_GRANT_REVIEW } from "../../../../test-support/functionToolGrants";
+import type { FunctionToolProfile } from "../../../contracts/functionTools/functionTools";
 describe("Agentic workspace interaction boundary", () => {
   const { renderAgentic, renderAgenticWithoutCommands } = createWorkspaceFixture();
+
+  test("does not label an indeterminate tool profile unavailable before or after its permission read", async () => {
+    const tools = functionToolOperations();
+    const permissionRead = deferred<typeof ACTIVE_GRANT_REVIEW>();
+    tools.inspectFunctionToolGrants.mockReturnValueOnce(permissionRead.promise);
+    const { host, operations } = await renderAgentic({
+      functionTools: tools,
+      sequentialCatalog: { defaultPresetId: CONVERSATION_TOOL_PROFILE.presetId, presets: [] },
+    });
+    await waitFor(() => tools.inspectFunctionToolGrants.mock.calls.length === 1);
+    const message = host.querySelector<HTMLElement>(".agentic-provider-message")!;
+    const details = host.querySelector<HTMLDetailsElement>(".agentic-run-details")!;
+
+    expect(message.textContent).toBe("");
+    expect(message.hidden).toBe(true);
+    expect(details.hidden).toBe(true);
+    expect(profileMenuItems(host)[0]?.textContent).not.toContain("Unavailable");
+    expect(host.textContent).toContain(`Model ${CONVERSATION_TOOL_PROFILE.modelId} · saved in profile`);
+
+    permissionRead.resolve(ACTIVE_GRANT_REVIEW);
+    await waitForToolPermissionRead(tools);
+    expect(message.textContent).toBe("");
+    expect(message.hidden).toBe(true);
+    expect(details.hidden).toBe(true);
+    expect(tools.inspectFunctionToolGrants).toHaveBeenCalledOnce();
+    expect(tools.refreshFunctionToolCatalogs).not.toHaveBeenCalled();
+    expect(tools.submit).not.toHaveBeenCalled();
+    expect(operations.grantModelOnlyRunAuthority).not.toHaveBeenCalled();
+    expect(operations.submitAgentSessionTurn).not.toHaveBeenCalled();
+  });
+
+  test.each(["refresh", "switch"] as const)(
+    "clears a real unavailable warning when %s selects an indeterminate tool profile", async (recovery) => {
+      const tools = functionToolOperations();
+      const unavailable = {
+        ...CONVERSATION_TOOL_PROFILE,
+        presetId: recovery === "switch" ? "unavailable-tool-profile" : CONVERSATION_TOOL_PROFILE.presetId,
+        availability: "unavailable" as const,
+        availabilityReason: "This profile's saved tool binding is unavailable.",
+      };
+      let profiles: readonly FunctionToolProfile[] = recovery === "switch"
+        ? [unavailable, CONVERSATION_TOOL_PROFILE] : [unavailable];
+      tools.listFunctionToolProfiles.mockImplementation(async () => ({
+        presets: profiles, limit: 50, returnedCount: profiles.length, nextAfterPresetId: null,
+      }));
+      let invalidate: (() => void) | undefined;
+      const { host, operations } = await renderAgentic({
+        functionTools: tools,
+        sequentialCatalog: { defaultPresetId: unavailable.presetId, presets: [] },
+        subscribeCoreConfigurationInvalidation(listener) {
+          invalidate = listener;
+          return { dispose() {} };
+        },
+      });
+      const message = host.querySelector<HTMLElement>(".agentic-provider-message")!;
+      const details = host.querySelector<HTMLDetailsElement>(".agentic-run-details")!;
+      expect(message.textContent).toBe(unavailable.availabilityReason);
+      expect(message.hidden).toBe(false);
+      expect(details.hidden).toBe(false);
+      expect(profileMenuItems(host)[0]?.textContent).toContain("Unavailable");
+      expect(tools.inspectFunctionToolGrants).not.toHaveBeenCalled();
+      const goal = host.querySelector<HTMLTextAreaElement>("textarea")!;
+      goal.value = "Keep this unsent draft.";
+      goal.dispatchEvent(new Event("input", { bubbles: true }));
+
+      if (recovery === "refresh") {
+        profiles = [CONVERSATION_TOOL_PROFILE];
+        invalidate!();
+      } else {
+        selectComposerProfile(host, CONVERSATION_TOOL_PROFILE.presetId);
+      }
+      await waitForToolPermissionRead(tools);
+      await waitFor(() => !host.querySelector(".agentic-form")?.hasAttribute("aria-busy"));
+      expect(message.textContent).toBe("");
+      expect(message.hidden).toBe(true);
+      expect(details.hidden).toBe(true);
+      expect(goal.value).toBe("Keep this unsent draft.");
+      expect(host.querySelector<HTMLButtonElement>(".agentic-profile-trigger")?.value).toBe(CONVERSATION_TOOL_PROFILE.presetId);
+      expect(profileMenuItems(host).find((item) => item.dataset.profileId === CONVERSATION_TOOL_PROFILE.presetId)?.textContent).not.toContain("Unavailable");
+      expect(tools.inspectFunctionToolGrants).toHaveBeenCalledOnce();
+      expect(tools.refreshFunctionToolCatalogs).not.toHaveBeenCalled();
+      expect(tools.submit).not.toHaveBeenCalled();
+      expect(operations.grantModelOnlyRunAuthority).not.toHaveBeenCalled();
+      expect(operations.submitAgentSessionTurn).not.toHaveBeenCalled();
+    },
+  );
 
 
   test.each(["listModelOnlyCompositionPresets", "listSequentialCompositionPresets"] as const)(
@@ -406,12 +494,12 @@ describe("Agentic workspace interaction boundary", () => {
     );
   });
 
-  test("preserves an unavailable default and explains why without substituting", async () => {
+  test.each(["unavailable", "indeterminate"] as const)("preserves an %s sequential default and explains why without substituting", async (availability) => {
     const inspect = vi.fn<AgenticViewOperations["inspectModelOnlyRunAuthority"]>();
     const defaultSequential = defaultSequentialCatalog().presets[0]!;
     const unavailable = {
       ...defaultSequential,
-      availability: "unavailable",
+      availability,
       availabilityReason: "Configured model is not currently advertised.",
     } as const;
     const { host } = await renderAgentic({

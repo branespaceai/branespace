@@ -279,6 +279,7 @@ function ProductShell(props: ProductShellProps) {
           spatialSemanticRecords={props.commands}
           feedback={props.commands}
           operationalFailures={props.commands}
+          notifications={props.commands}
           workspaceCommands={props.workspaceCommands}
           workspaceAuthorityState={props.workspaceAuthorityState}
         />

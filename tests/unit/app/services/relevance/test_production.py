@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import tempfile
 import unittest
+from contextlib import ExitStack
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
@@ -27,6 +28,9 @@ from branespace.app.services.relevance.runtime.production import (
     _ProductionRelevanceResolver,
     create_production_relevance_composition,
 )
+from branespace.app.services.relevance.runtime.query_recovery import (
+    prepare_query_recovery_revalidation,
+)
 from branespace.app.services.relevance.sources.coordinates import (
     CORE_LOCAL_DOMAIN_RECORD_SOURCE_AUTHORITY_ID,
     CORE_LOCAL_DOMAIN_RECORD_SOURCE_CORPUS_ID,
@@ -42,6 +46,7 @@ from branespace.kernel.domain.extensions.domain_records import (
     domain_record_declaration_digest,
 )
 from branespace.kernel.domain.extensions.plugin_settings import PluginSettingsSchemaArtifact
+from branespace.kernel.domain.extensions.plugins import PluginLifecycleState
 from branespace.kernel.domain.governance.scoped_permissions import (
     ScopedPermissionGrantRecord,
     ScopedPermissionGrantStatus,
@@ -64,6 +69,124 @@ def _digest(character: str) -> str:
 
 
 class ProductionRelevanceCompositionTests(unittest.TestCase):
+    def test_query_recovery_rechecks_local_dependencies_without_provider_callbacks(self):
+        prefix = "branespace.app.services.relevance.runtime.query_recovery."
+        binding = SimpleNamespace(
+            provider_plugin_id="example.embedding",
+            provider_activated_manifest_digest=_digest("a"),
+            provider_runtime_artifact_revision=_digest("b"),
+            connection_type_id="example.embedding.connection",
+            digest=_digest("c"),
+        )
+        facts = SimpleNamespace(
+            settings_revision="1",
+            activated_provider=SimpleNamespace(plugin_id="example.vector"),
+        )
+        selected = SimpleNamespace(binding=binding, facts=facts, authority_scope=object())
+        resolver = object.__new__(_ProductionRelevanceResolver)
+        resolver._app_home = Path("/unused")
+        resolver._plugin_source_roots = ()
+        resolver._current_planner_facts = MagicMock(return_value=facts)
+        resolver._select_embedding = MagicMock(side_effect=AssertionError("no metadata calls"))
+        resolver._invoke_planner = MagicMock(side_effect=AssertionError("no planner calls"))
+        lifecycle = SimpleNamespace(
+            plugin_id=binding.provider_plugin_id,
+            state=PluginLifecycleState.ENABLED,
+            version="1.0.0",
+            updated_at="first",
+        )
+        activation = SimpleNamespace(
+            activated=True,
+            version="1.0.0",
+            manifest_digest=binding.provider_activated_manifest_digest,
+            runtime_artifact_revision=binding.provider_runtime_artifact_revision,
+            event_sequence=1,
+        )
+        initial = {
+            "lifecycle_records_for_home": ((lifecycle,), None),
+            "activation_statuses_for_home": ({binding.provider_plugin_id: activation}, None),
+            "get_plugin_settings": SimpleNamespace(snapshot={"revision": "1"}),
+            "resolve_global_default_connection": SimpleNamespace(
+                available=True, connection={"connection_id": "first"}
+            ),
+        }
+        with ExitStack() as stack:
+            readers = {
+                name: stack.enter_context(patch(prefix + name, return_value=value))
+                for name, value in initial.items()
+            }
+            maintenance = stack.enter_context(
+                patch(prefix + "require_relevance_host_projection_maintenance_authorization")
+            )
+            embedding = stack.enter_context(patch(prefix + "require_embedding_grant"))
+            sealed = object()
+            scope = object()
+            guard = prepare_query_recovery_revalidation(
+                resolver=resolver, sealed_route=sealed, selected=selected, maintenance_scope=scope
+            )
+            self.assertIsNotNone(guard)
+            guard()
+            maintenance.assert_called_once_with(app_home=resolver._app_home, authority_scope=scope)
+            embedding.assert_called_once_with(
+                app_home=resolver._app_home,
+                caller_plugin_id="example.vector",
+                authority_scope=selected.authority_scope,
+                binding_digest=binding.digest,
+            )
+            drift = {
+                "lifecycle_records_for_home": (
+                    (SimpleNamespace(**{**vars(lifecycle), "updated_at": "second"}),),
+                    None,
+                ),
+                "activation_statuses_for_home": (
+                    {
+                        binding.provider_plugin_id: SimpleNamespace(
+                            **{**vars(activation), "event_sequence": 2}
+                        )
+                    },
+                    None,
+                ),
+                "get_plugin_settings": SimpleNamespace(snapshot={"revision": "2"}),
+                "resolve_global_default_connection": SimpleNamespace(
+                    available=True, connection={"connection_id": "second"}
+                ),
+            }
+            for name, changed in drift.items():
+                with self.subTest(dependency=name):
+                    readers[name].return_value = changed
+                    with self.assertRaises(ValueError):
+                        guard()
+                    readers[name].return_value = initial[name]
+            resolver._current_planner_facts.return_value = SimpleNamespace(
+                **{**vars(facts), "settings_revision": "2"}
+            )
+            with self.assertRaises(ValueError):
+                guard()
+            resolver._current_planner_facts.return_value = facts
+            for permission in (maintenance, embedding):
+                with self.subTest(permission=permission):
+                    permission.side_effect = ValueError("grant revoked")
+                    with self.assertRaises(ValueError):
+                        guard()
+                    permission.side_effect = None
+            resolver._select_embedding.assert_not_called()
+            resolver._invoke_planner.assert_not_called()
+
+    def test_query_recovery_unreadable_capture_does_not_supply_recovery_proof(self):
+        resolver = SimpleNamespace(_app_home=Path("/unused"))
+        with patch(
+            "branespace.app.services.relevance.runtime.query_recovery.lifecycle_records_for_home",
+            side_effect=OSError("unavailable"),
+        ):
+            self.assertIsNone(
+                prepare_query_recovery_revalidation(
+                    resolver=resolver,
+                    sealed_route=object(),
+                    selected=SimpleNamespace(binding=object()),
+                    maintenance_scope=object(),
+                )
+            )
+
     def test_old_job_is_retired_before_requiring_new_target_maintenance_permission(self):
         planner = object.__new__(RelevanceHostProjectionPlanner)
         item = SimpleNamespace(source_plugin_id="example.records")
@@ -249,6 +372,11 @@ class ProductionRelevanceCompositionTests(unittest.TestCase):
             database_sessions,
         )
         self.assertIs(query_resolver.__self__, maintenance_preplan.__self__)
+        self.assertEqual(
+            composition.query_service._host_local_maintenance_pending,
+            composition.maintenance_runtime.incremental_maintenance_pending,
+        )
+        self.assertFalse(composition.maintenance_runtime.snapshot.running)
         self.assertIs(maintenance_completion.__self__, maintenance_preplan.__self__)
         self.assertIs(
             composition.maintenance_authorization_ceremony._planner._resolve_embedding_preplan.__self__,

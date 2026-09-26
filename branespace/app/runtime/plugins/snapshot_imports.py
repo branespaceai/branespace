@@ -19,6 +19,11 @@ from branespace.app.runtime.plugins.artifacts import (
     PluginRuntimeArtifactSnapshot,
 )
 from branespace.app.runtime.plugins.code_cache import compile_snapshot_module
+from branespace.app.runtime.plugins.private_modules import (
+    PrivateRuntimeModule,
+    PrivateRuntimeModules,
+    private_snapshot_owner,
+)
 
 __all__: tuple[str, ...] = ()
 
@@ -98,6 +103,12 @@ class RuntimeArtifactModuleFinder(importlib.abc.MetaPathFinder):
         self._code_objects: list[CodeType] = []
         self._code_artifact_paths: list[tuple[CodeType, str]] = []
         self._module_names: list[str] = []
+        self._private_modules = PrivateRuntimeModules(
+            snapshot=snapshot,
+            records=self._records,
+            record_code=self._record_compiled_code,
+            record_module=self._record_module_name,
+        )
 
     def find_spec(
         self,
@@ -127,6 +138,13 @@ class RuntimeArtifactModuleFinder(importlib.abc.MetaPathFinder):
             if record.is_package:
                 spec.submodule_search_locations = []
         return spec
+
+    def _record_module_name(self, name: str) -> None:
+        if name not in self._module_names:
+            self._module_names.append(name)
+
+    def import_private_module(self, name: str) -> ModuleType:
+        return self._private_modules.import_module(name)
 
     def provenance(self) -> RuntimeArtifactImportProvenance:
         return RuntimeArtifactImportProvenance(
@@ -232,6 +250,8 @@ def isolated_runtime_modules(
     module_snapshot = tuple(module_registry.items())
     exact_snapshot = {name: module for name, module in module_snapshot if type(name) is str}
     for name, module in module_snapshot:
+        if type(module) is PrivateRuntimeModule:
+            continue
         if module_name_is_owned(
             name,
             module_roots=module_roots,
@@ -243,6 +263,8 @@ def isolated_runtime_modules(
         if getattr(sys, "modules", None) is not module_registry:
             sys.modules = module_registry
         for name, module in tuple(module_registry.items()):
+            if type(module) is PrivateRuntimeModule:
+                continue
             if module_name_is_owned(
                 name,
                 module_roots=module_roots,
@@ -315,6 +337,10 @@ def restore_module_snapshot(
     module_snapshot: tuple[tuple[str, ModuleType], ...],
 ) -> None:
     for name, module in module_snapshot:
+        # Private snapshot scopes can finish concurrently with this legacy
+        # scope. Only their own reference-counted owner may publish/remove them.
+        if type(module) is PrivateRuntimeModule:
+            continue
         if type(name) is str:
             if module_registry.get(name, _MISSING_MODULE) is not module:
                 module_registry[name] = module
@@ -382,7 +408,13 @@ def runtime_import_scope(
     *,
     manifest_path: str,
     runtime_artifact_snapshot: PluginRuntimeArtifactSnapshot | None,
+    retained_callable: Callable[..., Any] | None = None,
 ) -> Iterator[RuntimeArtifactModuleFinder | None]:
+    private_owner = private_snapshot_owner(retained_callable, runtime_artifact_snapshot)
+    if runtime_artifact_snapshot is not None and private_owner is not None:
+        with private_owner.scope():
+            yield None
+        return
     plugin_dir = Path(manifest_path).parent
     if runtime_artifact_snapshot is None:
         owned_module_names = plugin_local_module_names(plugin_dir)
@@ -452,13 +484,30 @@ def runtime_entrypoint_target(
     if parent_package_error is not None:
         raise RuntimeEntrypointTargetImportError(parent_package_error)
 
-    with runtime_import_scope(
-        module_name,
-        manifest_path=manifest_path,
-        runtime_artifact_snapshot=runtime_artifact_snapshot,
-    ) as artifact_finder:
+    private_finder = (
+        RuntimeArtifactModuleFinder(runtime_artifact_snapshot)
+        if runtime_artifact_snapshot is not None
+        else None
+    )
+    scope = (
+        nullcontext(private_finder)
+        if private_finder is not None
+        else runtime_import_scope(
+            module_name,
+            manifest_path=manifest_path,
+            runtime_artifact_snapshot=None,
+        )
+    )
+    with (
+        scope as artifact_finder,
+        private_finder._private_modules.scope() if private_finder is not None else nullcontext(),
+    ):
         try:
-            module: ModuleType = importlib.import_module(module_name)
+            module: ModuleType = (
+                artifact_finder.import_private_module(module_name)
+                if private_finder is not None
+                else importlib.import_module(module_name)
+            )
         except Exception as exc:
             raise RuntimeEntrypointTargetImportError(
                 "python runtime entrypoint import failed."

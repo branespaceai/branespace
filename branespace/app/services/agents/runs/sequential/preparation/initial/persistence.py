@@ -445,6 +445,7 @@ def apply_implicit_per_operation_sequential_run_challenge_approval_with_receipt(
     expected: SequentialRunSupervisedChallenge,
     prepare_result: SequentialRunPrepareResult,
     authority_revalidator: Callable[[object], None],
+    _remote_turn=None,
 ) -> SequentialRunImplicitChallengeDecisionReceipt:
     """CAS outer approval while a caller revalidates its durable selection."""
 
@@ -460,6 +461,21 @@ def apply_implicit_per_operation_sequential_run_challenge_approval_with_receipt(
         )
         if not callable(authority_revalidator):
             raise TypeError("implicit challenge authority revalidator is unavailable.")
+        from branespace.app.services.governance.remote_channels.run import _RemoteTurnAuthority
+        from branespace.kernel.domain.agents.sequential.admission.sequential_run_challenge_states import (
+            approve_remote_run_challenge_without_effect_delegation,
+        )
+
+        remote = exact.payload["command_origin"] == "remote.channel"
+        if remote:
+            if (
+                type(_remote_turn) is not _RemoteTurnAuthority
+                or _remote_turn.context != exact.payload.get("remote_channel")
+                or _remote_turn.home != home
+            ):
+                raise ValueError("remote initial authority is unavailable.")
+        elif _remote_turn is not None:
+            raise ValueError("local initial authority cannot be remote.")
         with closing(connect_existing_database(database_path(home))) as connection:
             transactions = SQLiteUnitOfWork(connection)
             store = SQLiteSequentialRunChallengeStore(
@@ -467,6 +483,8 @@ def apply_implicit_per_operation_sequential_run_challenge_approval_with_receipt(
                 transactions=transactions,
             )
             with runtime_currentness_transaction(transactions) as scope:
+                if remote:
+                    _remote_turn.require_in_connection(connection)
                 authority_revalidator(connection)
                 transaction_now = _transaction_utc_timestamp(connection)
                 accessed = store.access(
@@ -477,7 +495,12 @@ def apply_implicit_per_operation_sequential_run_challenge_approval_with_receipt(
                 if accessed is None:
                     raise ValueError("initial Run challenge disappeared.")
                 if accessed == exact:
-                    replacement = approve_sequential_run_challenge_without_effect_delegation(
+                    approve = (
+                        approve_remote_run_challenge_without_effect_delegation
+                        if remote
+                        else approve_sequential_run_challenge_without_effect_delegation
+                    )
+                    replacement = approve(
                         exact,
                         prepare_result=prepare_result,
                         transitioned_at=transaction_now,

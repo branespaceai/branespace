@@ -53,6 +53,11 @@ class SQLiteDatabaseSessionFactory:
         yield from self._session(connect_existing_database)
 
     @contextmanager
+    def nonblocking_existing(self) -> Iterator[DatabaseConnection]:
+        """Short optional callbacks must not wait on database opening or writes."""
+        yield from self._session(lambda path: connect_existing_database(path, busy_timeout_ms=0))
+
+    @contextmanager
     def readonly(self) -> Iterator[DatabaseConnection]:
         yield from self._session(connect_readonly_database)
 
@@ -128,17 +133,21 @@ def connect_database(path: Path) -> sqlite3.Connection:
     return connection
 
 
-def connect_existing_database(path: Path) -> sqlite3.Connection:
+def connect_existing_database(
+    path: Path, *, busy_timeout_ms: int = DATABASE_BUSY_TIMEOUT_MS
+) -> sqlite3.Connection:
+    if type(busy_timeout_ms) is not int or not 0 <= busy_timeout_ms <= DATABASE_BUSY_TIMEOUT_MS:
+        raise ValueError("database busy timeout is invalid")
     database_file = path.expanduser().resolve()
     connection = sqlite3.connect(
         f"{database_file.as_uri()}?mode=rw",
         uri=True,
         isolation_level=None,
-        timeout=DATABASE_BUSY_TIMEOUT_MS / 1000,
+        timeout=busy_timeout_ms / 1000,
     )
     connection.row_factory = sqlite3.Row
     try:
-        configure_writable_database_connection(connection)
+        configure_writable_database_connection(connection, busy_timeout_ms=busy_timeout_ms)
     except Exception:
         connection.close()
         raise
@@ -168,8 +177,12 @@ def connect_readonly_database(path: Path, *, check_same_thread: bool = True) -> 
     return connection
 
 
-def configure_writable_database_connection(connection: sqlite3.Connection) -> None:
-    connection.execute(f"PRAGMA busy_timeout = {DATABASE_BUSY_TIMEOUT_MS}")
+def configure_writable_database_connection(
+    connection: sqlite3.Connection, *, busy_timeout_ms: int = DATABASE_BUSY_TIMEOUT_MS
+) -> None:
+    if type(busy_timeout_ms) is not int or not 0 <= busy_timeout_ms <= DATABASE_BUSY_TIMEOUT_MS:
+        raise ValueError("database busy timeout is invalid")
+    connection.execute(f"PRAGMA busy_timeout = {busy_timeout_ms}")
     connection.execute("PRAGMA foreign_keys = ON")
     journal_mode_row = connection.execute(
         f"PRAGMA journal_mode = {DATABASE_JOURNAL_MODE}"

@@ -142,7 +142,23 @@ def cancel_turn(
     idempotency_key: str,
     actor_id: str | None,
     origin: str,
+    _remote_control=None,
 ) -> AgentSessionTurnCancellationResult:
+    if _remote_control is not None or origin == "remote.channel":
+        from branespace.app.services.governance.remote_channels.control import (
+            _ChannelControlAdmission,
+        )
+
+        if type(_remote_control) is not _ChannelControlAdmission:
+            raise AgentSessionUnavailable("remote cancellation authority is unavailable.")
+        _remote_control.require_cancel(
+            home=app_home,
+            session_id=session_id,
+            origin=origin,
+            actor_id=actor_id,
+            authority_scope=authority_scope,
+            idempotency_key=idempotency_key,
+        )
     now_value = clock()
     timestamp = _timestamp_milliseconds(now_value)
     idempotency_now, expires_at = _idempotency_timestamps(now_value)
@@ -162,7 +178,9 @@ def cancel_turn(
             events = SQLiteEventStore(connection)
             idempotency = SQLiteCommandIdempotencyRegistry(connection)
             turns = SQLiteAgentSessionTurnStore(connection)
-            with transactions.transaction():
+            with transactions.transaction() as transaction_scope:
+                if _remote_control is not None:
+                    _remote_control.record(connection, transactions, transaction_scope)
                 reservation = idempotency.reserve(
                     scope=scope,
                     idempotency_key=idempotency_key,
@@ -192,6 +210,12 @@ def cancel_turn(
                 current = turns.get(turn_id)
                 if current is None or current.conversation_id != session_id:
                     raise AgentSessionNotFound("agent session turn was not found.")
+                if _remote_control is not None and (
+                    current.command_origin != "remote.channel"
+                    or current.selection.preset_id != _remote_control.binding.profile_id
+                    or current.selection.preset_revision != _remote_control.binding.profile_revision
+                ):
+                    raise AgentSessionUnavailable("remote cancellation target is unavailable.")
                 if current.state in {
                     AgentSessionTurnState.CANCELLATION_REQUESTED,
                     AgentSessionTurnState.CANCELLED,

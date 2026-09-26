@@ -2,7 +2,7 @@ import { Accordion, Button, Checkbox, Combobox, Icon, Select, TextField, type Ic
 import { Show, createEffect, createMemo, createSignal, onMount, type JSX } from "solid-js";
 import { UiTooltip } from "../../../ui/UiPrimitives";
 
-export interface ProfileOption { value: string; label: string; disabled?: boolean }
+export interface ProfileOption { value: string; label: string; description?: string; disabled?: boolean }
 
 export function ProfileSelect(props: {
   label: string; ariaLabel?: string; value: string; options: readonly ProfileOption[]; placeholder?: string;
@@ -51,14 +51,17 @@ export function ProfileModelCombobox(props: {
   return <div ref={root} class="profile-model-picker">
     <Combobox<ProfileOption> class="br-field" options={options()} optionValue={option => `profile:${encodeURIComponent(option.value)}`} optionTextValue="label"
       optionLabel="label" optionDisabled="disabled" value={options().find(item => item.value === props.value) ?? null}
-      onChange={item => props.onChange(item?.value ?? "")} onInputChange={setQuery}
+      onChange={item => {
+        if (item) props.onChange(item.value);
+        else if (!props.allowCustom) props.onChange("");
+      }} onInputChange={setQuery}
       onOpenChange={open => { if (open) interactedOutside = false; }}
       disabled={props.disabled} required validationState={error() ? "invalid" : "valid"}
       placeholder={props.placeholder ?? "Search available models…"} triggerMode="focus" allowsEmptyCollection
       defaultFilter={(item, input) => input === options().find(option => option.value === props.value)?.label || item.label.toLowerCase().includes(input.toLowerCase())}
       placement="bottom-start" gutter={6} fitViewport sameWidth
       itemComponent={item => <Combobox.Item item={item.item} class="br-menu-item" data-value={item.item.rawValue.value}>
-        <Combobox.ItemLabel>{item.item.rawValue.label}</Combobox.ItemLabel>
+        <Combobox.ItemLabel>{item.item.rawValue.label}<Show when={item.item.rawValue.description}>{description => <> · {description()}</>}</Show></Combobox.ItemLabel>
         <Combobox.ItemIndicator><Icon name="check" /></Combobox.ItemIndicator>
       </Combobox.Item>}>
       <Combobox.Label class="br-label">{props.label} *</Combobox.Label>

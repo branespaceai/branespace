@@ -1,5 +1,5 @@
 import {
-  RemoteToolMutationError,
+  RemoteCatalogAccessReviewError, RemoteToolMutationError,
   type RemoteCatalogCommand, type RemoteCatalogAuthorization, type RemoteCatalogAccess,
   type StaticMcpRecipientReview, type RemoteSourceCreate, type RemoteSourceTransition,
   type RemoteTargetRequest, type RemoteToolOperations,
@@ -163,20 +163,33 @@ export function createRemoteToolOperations(client: TrustedRouteClient, recipient
         return result;
       });
     },
-    reviewRemoteCatalogAccess(options: Options<"reviewRemoteCatalogAccess">) {
+    async reviewRemoteCatalogAccess(options: Options<"reviewRemoteCatalogAccess">) {
       const suffix = options.requirementId === undefined ? "" : `/${remoteIdentity(options.requirementId)}`;
-      return get(targetPath(options, `catalog-authority${suffix}`), options, (value) => {
-        const result = matchRemoteTarget(parseRemoteCatalogAccess(value), options);
-        if (options.requirementId !== undefined && result.requirementId !== options.requirementId) return invalidRemoteResponse();
-        for (const [identity, reviewed] of recipientReviews) {
-          if (Date.parse(reviewed.recipientReview!.expires_at) <= Date.now()) recipientReviews.delete(identity);
+      let value: unknown;
+      try {
+        value = await client.get(targetPath(options, `catalog-authority${suffix}`), {
+          signal: options.signal, maxResponseBytes: MAX_RESPONSE_BYTES,
+          errorDetails: { 409: ["remote_client_selection_required", "remote_oauth_reauthorization_required"] },
+        });
+      } catch (error) {
+        if (error instanceof ApiClientError && error.kind === "http" && error.status === 409) {
+          if (error.detailCode === "remote_client_selection_required")
+            throw new RemoteCatalogAccessReviewError("client_selection_required");
+          if (error.detailCode === "remote_oauth_reauthorization_required")
+            throw new RemoteCatalogAccessReviewError("oauth_reauthorization_required");
         }
-        if (result.recipientReview !== undefined) {
-          if (recipientReviews.size >= 16 && !recipientReviews.has(result.requirementId)) return invalidRemoteResponse();
-          recipientReviews.set(result.requirementId, result);
-        }
-        return result;
-      });
+        throw error;
+      }
+      const result = matchRemoteTarget(parseRemoteCatalogAccess(value), options);
+      if (options.requirementId !== undefined && result.requirementId !== options.requirementId) return invalidRemoteResponse();
+      for (const [identity, reviewed] of recipientReviews) {
+        if (Date.parse(reviewed.recipientReview!.expires_at) <= Date.now()) recipientReviews.delete(identity);
+      }
+      if (result.recipientReview !== undefined) {
+        if (recipientReviews.size >= 16 && !recipientReviews.has(result.requirementId)) return invalidRemoteResponse();
+        recipientReviews.set(result.requirementId, result);
+      }
+      return result;
     },
     authorizeRemoteCatalog(options: RemoteCatalogAuthorization) { return catalogCommand(options, "authorize"); },
     revokeRemoteCatalog(options: RemoteCatalogCommand) { return catalogCommand(options, "revoke"); },

@@ -3,7 +3,9 @@ from __future__ import annotations
 import unittest
 
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
+from branespace.kernel.domain.governance.remote_channels import RemoteRouteBinding
 from branespace.kernel.domain.tools.agent.authority.approvals import (
+    TOOL_REMOTE_OPERATION_APPROVAL_SCHEMA_ID,
     ToolDelegationAllowance,
     ToolOperationApproval,
 )
@@ -131,6 +133,63 @@ def approval_payload(bindings=None, origin="local.http"):
 
 
 class RunToolApprovalContractTests(unittest.TestCase):
+    def test_remote_format_is_distinct_and_cannot_inherit_local_or_remembered_authority(self):
+        route = RemoteRouteBinding(
+            IDENTITY,
+            2,
+            OTHER_IDENTITY,
+            "channel.example",
+            DIGEST,
+            "private-account",
+            "private-chat",
+            "private-participant",
+            IDENTITY,
+            "profile.example",
+            DIGEST,
+        )
+        payload = approval_payload(origin="remote.channel") | {
+            "schema_id": TOOL_REMOTE_OPERATION_APPROVAL_SCHEMA_ID,
+            "remote_channel": route.approval_context(OTHER_IDENTITY),
+        }
+        prepared = ToolOperationApproval(payload)
+        self.assertTrue(prepared.remote)
+        self.assertFalse(prepared.derived)
+        self.assertEqual(prepared.actor_id, route.actor_id)
+        self.assertNotIn("private-participant", canonical_json_bytes(prepared.payload).decode())
+        with self.assertRaises(AgentToolContractValidationError):
+            prepared.transition("approved", expected_revision=1, now=NOW)
+        approved = prepared.transition(
+            "approved",
+            expected_revision=1,
+            now=NOW,
+            presenter_decision_proof_digest=DIGEST,
+        )
+        prepared.require_successor(approved, now=NOW)
+        for mutation in (
+            {"presenter_origin": "local.cli"},
+            {"schema_id": "agent.run.tool_operation_approval.v1"},
+            {"remembered_approval_id": IDENTITY},
+            {"remote_channel": {**payload["remote_channel"], "route_revision": True}},
+        ):
+            with (
+                self.subTest(mutation=mutation),
+                self.assertRaises(AgentToolContractValidationError),
+            ):
+                ToolOperationApproval(payload | mutation)
+        other = ToolOperationApproval(
+            {
+                **approved.payload,
+                "remote_channel": {
+                    **payload["remote_channel"],
+                    "turn_id": IDENTITY,
+                },
+            }
+        )
+        with self.assertRaises(AgentToolContractValidationError):
+            prepared.require_successor(other, now=NOW)
+        with self.assertRaises(AgentToolContractValidationError):
+            ToolOperationApproval(approval_payload(origin="remote.channel"))
+
     def test_optional_profile_leaf_and_operation_keep_their_exact_model_scope(self):
         bindings = SavedToolBindingSet((SavedToolBinding(typed_binding_payload()),))
         profile = OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE

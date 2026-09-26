@@ -130,6 +130,8 @@ class HttpCatalogSetupTests(unittest.TestCase):
         self.assertEqual(discovered.status_code, 200, discovered.text)
         observed = discovered.json()
         self.assertEqual(observed["status"], "observed")
+        self.assertEqual(observed["accepted_count"], 1)
+        self.assertEqual(observed["rejected_count"], 0)
         self.assertTrue(observed["catalog_available"])
         self.assertFalse(observed["duplicate"])
         self.assertEqual(len(seen), 1)
@@ -197,7 +199,7 @@ class HttpCatalogSetupTests(unittest.TestCase):
                 for name in ("provider_id", "projection_id", "remote_tool_id"):
                     self.assertEqual(item[name], selected[name])
                 self.assertIsNone(item["catalog_operation_id"])
-                self.assertIsNone(item["connection_id"])
+                self.assertEqual(item["connection_id"], selected["connection_id"])
             self.assertEqual(
                 [item["source_class"] for item in saved["function_tool_bindings"]],
                 ["remote_mcp", "typed_capability"],
@@ -251,6 +253,8 @@ class HttpCatalogSetupTests(unittest.TestCase):
             self.assertEqual(recovered.status_code, 200, recovered.text)
             self.assertEqual(recovered.json()["operation"]["operation_id"], identity)
             self.assertFalse(recovered.json()["operation"]["catalog_available"])
+            self.assertEqual(recovered.json()["operation"]["accepted_count"], 1)
+            self.assertEqual(recovered.json()["operation"]["rejected_count"], 0)
             durable = restarted.post(self.base + "/catalog-operations", json=command)
             self.assertEqual(durable.status_code, 200, durable.text)
             self.assertTrue(durable.json()["duplicate"])
@@ -283,6 +287,29 @@ class HttpCatalogSetupTests(unittest.TestCase):
             cold_dependencies,
         ):
             self.assertEqual(response.headers["cache-control"], "no-store")
+
+    def test_empty_catalog_count_is_distinct_from_rejected_discovery(self):
+        command = self.choose_and_authorize()
+        with fault_server(self.f.http, lambda body, _: reply(body, {"tools": []})):
+            discovered = self.client.post(self.base + "/catalog-operations", json=command)
+        self.assertEqual(discovered.status_code, 200, discovered.text)
+        self.assertEqual(discovered.json()["status"], "observed")
+        self.assertEqual(discovered.json()["accepted_count"], 0)
+        self.assertEqual(discovered.json()["rejected_count"], 0)
+        self.assertTrue(discovered.json()["catalog_available"])
+
+        with fault_server(self.f.http, lambda body, _: reply(body, {"tools": False})):
+            rejected = self.client.post(
+                self.base + "/catalog-operations", json=self.command(self.review())
+            )
+        self.assertEqual(rejected.status_code, 200, rejected.text)
+        self.assertEqual(rejected.json()["status"], "rejected")
+        self.assertIsNone(rejected.json()["accepted_count"])
+        self.assertIsNone(rejected.json()["rejected_count"])
+        with patch("socket.getaddrinfo", side_effect=AssertionError("inspection did DNS")):
+            latest = self.client.get(self.base + "/catalog-operations", params=self.query)
+        self.assertEqual(latest.status_code, 200, latest.text)
+        self.assertEqual(latest.json()["operation"], rejected.json())
 
     def test_authority_and_closed_discovery_and_catalog_selectors_precede_effects(self):
         denied = self.http(self.profiles, allowed=False)

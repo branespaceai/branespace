@@ -11,6 +11,12 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
 
+from branespace.kernel.domain.agents.sequential.admission.remote_channels import (
+    REMOTE_COMPUTER_POLICY_SCHEMA_ID,
+    REMOTE_RUN_APPROVAL_METHOD,
+    REMOTE_RUN_PRESENTER_ID,
+    remote_actor,
+)
 from branespace.kernel.domain.agents.sequential.admission.sequential_run_delegations import (
     SEQUENTIAL_RUN_ACTOR_ID,
     SEQUENTIAL_RUN_COMPUTER_OUTPUT_FLOW_ID,
@@ -255,18 +261,28 @@ def seal_sequential_run_computer_policy(
     predicate_count: int,
     computer_allowance: int,
     delegation_lifetime_seconds: int,
+    remote_channel=None,
+    remote_actor_id=None,
 ) -> SequentialRunComputerPolicy:
     if type(limits) is not SequentialRunComputerLimits:
         raise SequentialRunComputerExecutionValidationError(
             "limits must be exact sequential Run computer limits."
         )
+    if remote_channel is not None:
+        if remote_actor_id is not None:
+            raise SequentialRunComputerExecutionValidationError("remote actor is ambiguous.")
+        remote_actor_id = remote_actor(remote_channel)
     return SequentialRunComputerPolicy(
         {
-            "schema_id": SEQUENTIAL_RUN_COMPUTER_POLICY_SCHEMA_ID,
+            "schema_id": SEQUENTIAL_RUN_COMPUTER_POLICY_SCHEMA_ID
+            if remote_actor_id is None
+            else REMOTE_COMPUTER_POLICY_SCHEMA_ID,
             "schema_version": 1,
             "profile_id": SEQUENTIAL_COMPUTER_EXECUTION_PROFILE,
-            "actor_id": SEQUENTIAL_RUN_ACTOR_ID,
-            "allowed_origins": ["local.cli", "local.http"],
+            "actor_id": SEQUENTIAL_RUN_ACTOR_ID if remote_actor_id is None else remote_actor_id,
+            "allowed_origins": ["local.cli", "local.http"]
+            if remote_actor_id is None
+            else ["remote.channel"],
             "risk_class": "critical",
             "trust_class": "trusted_host",
             "containment": "none",
@@ -287,16 +303,30 @@ def seal_sequential_run_computer_policy(
 
 
 def validate_sequential_run_computer_policy_payload(value: Any) -> Mapping[str, Any]:
+    value = strict_json_snapshot(value, "sequential computer policy")
+    remote = (
+        isinstance(value, Mapping) and value.get("schema_id") == REMOTE_COMPUTER_POLICY_SCHEMA_ID
+    )
     payload = exact_object(
-        strict_json_snapshot(value, "sequential computer policy"),
+        value,
         _POLICY_FIELDS,
         "sequential computer policy",
     )
-    schema(payload, SEQUENTIAL_RUN_COMPUTER_POLICY_SCHEMA_ID)
+    schema(
+        payload,
+        REMOTE_COMPUTER_POLICY_SCHEMA_ID if remote else SEQUENTIAL_RUN_COMPUTER_POLICY_SCHEMA_ID,
+    )
     literal("profile_id", payload["profile_id"], SEQUENTIAL_COMPUTER_EXECUTION_PROFILE)
-    literal("actor_id", payload["actor_id"], SEQUENTIAL_RUN_ACTOR_ID)
+    if remote:
+        if (
+            type(payload["actor_id"]) is not str
+            or re.fullmatch(r"remote\.channel:[0-9a-f]{64}", payload["actor_id"]) is None
+        ):
+            raise SequentialRunComputerExecutionValidationError("remote actor is invalid.")
+    else:
+        literal("actor_id", payload["actor_id"], SEQUENTIAL_RUN_ACTOR_ID)
     origins = exact_array(payload["allowed_origins"], "allowed_origins")
-    if tuple(origins) != ("local.cli", "local.http") or any(
+    if tuple(origins) != (("remote.channel",) if remote else ("local.cli", "local.http")) or any(
         type(origin) is not str for origin in origins
     ):
         raise SequentialRunComputerExecutionValidationError("allowed_origins are invalid.")
@@ -312,22 +342,29 @@ def validate_sequential_run_computer_policy_payload(value: Any) -> Mapping[str, 
     ):
         literal(field_name, payload[field_name], expected)
     presenter_pair = (payload["presenter_id"], payload["approval_method"])
-    if presenter_pair not in {
-        (
-            SEQUENTIAL_RUN_COMPUTER_CLI_PRESENTER_ID,
-            SEQUENTIAL_RUN_COMPUTER_CLI_APPROVAL_METHOD,
-        ),
-        (
-            SEQUENTIAL_RUN_COMPUTER_WEB_PRESENTER_ID,
-            SEQUENTIAL_RUN_COMPUTER_WEB_APPROVAL_METHOD,
-        ),
-    }:
+    accepted_presenters = (
+        {(REMOTE_RUN_PRESENTER_ID, REMOTE_RUN_APPROVAL_METHOD)}
+        if remote
+        else {
+            (
+                SEQUENTIAL_RUN_COMPUTER_CLI_PRESENTER_ID,
+                SEQUENTIAL_RUN_COMPUTER_CLI_APPROVAL_METHOD,
+            ),
+            (
+                SEQUENTIAL_RUN_COMPUTER_WEB_PRESENTER_ID,
+                SEQUENTIAL_RUN_COMPUTER_WEB_APPROVAL_METHOD,
+            ),
+        }
+    )
+    if presenter_pair not in accepted_presenters:
         raise SequentialRunComputerExecutionValidationError(
             "presenter_id and approval_method are not an accepted pair."
         )
     sha256("limits_digest", payload["limits_digest"])
     integer("predicate_count", payload["predicate_count"], minimum=1, maximum=16)
-    integer("computer_allowance", payload["computer_allowance"], minimum=1, maximum=MAX_EXACT_INTEGER)
+    integer(
+        "computer_allowance", payload["computer_allowance"], minimum=1, maximum=MAX_EXACT_INTEGER
+    )
     integer(
         "delegation_lifetime_seconds",
         payload["delegation_lifetime_seconds"],

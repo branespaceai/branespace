@@ -10,13 +10,19 @@ from unittest.mock import patch
 
 from branespace.app.runtime.plugins.artifacts import stage_plugin_runtime_artifacts
 from branespace.app.services.extensions.runtime import load_plugin_runtime_providers
+from branespace.app.services.governance.connections import update_connection
 from branespace.app.services.governance.connections.catalog.authority import (
     RemoteCatalogAuthority,
     RemoteCatalogAuthorityUnavailable,
+    RemoteCatalogClientSelectionRequired,
+    RemoteCatalogOAuthReauthorizationRequired,
 )
 from branespace.app.services.governance.connections.catalog.discovery import (
     RemoteCatalogDiscovery,
     RemoteCatalogDiscoveryUnavailable,
+)
+from branespace.app.services.governance.connections.catalog.sources import (
+    update_custom_remote_source,
 )
 from branespace.data_layer.sqlite.database.manager import connect_existing_database, database_path
 from branespace.data_layer.sqlite.governance.authorizations.resource_use import (
@@ -32,6 +38,7 @@ from tests.integration.extensions.authorization.discovery import (
 from tests.integration.extensions.authorization.discovery import (
     test_discovery_sources as source_fixture,
 )
+from tests.support.connections.fixtures import last_event_sequence
 from tests.support.extensions.contract_sidecars import install_and_activate
 from tests.support.extensions.mcp_gateway import (
     catalog_grant_command,
@@ -430,6 +437,64 @@ class OAuthMcpCatalogTests(unittest.TestCase):
         dns.assert_not_called()
         vault.assert_not_called()
         self.check_use()
+
+    def test_connection_rename_requires_new_oauth_review_after_explicit_gateway_reselection(self):
+        self._assert_edited_binding_requires_new_oauth_review(source_changed=False)
+
+    def test_source_change_requires_new_oauth_review_after_explicit_gateway_reselection(self):
+        self._assert_edited_binding_requires_new_oauth_review(source_changed=True)
+
+    def _assert_edited_binding_requires_new_oauth_review(self, *, source_changed):
+        authority = self.setup_catalog()
+        query = {
+            "source_id": self.exchange_source.source_brane_id,
+            "connection_id": self.connection.connection_id,
+        }
+        command = {
+            "home": self.home,
+            "plugin_source_roots": self.roots,
+            "connection_id": self.connection.connection_id,
+            "command_origin": "local.cli",
+        }
+        if source_changed:
+            update_custom_remote_source(
+                **command,
+                source_brane_id=self.exchange_source.source_brane_id,
+                expected_revision=self.exchange_source.revision,
+                content=self.exchange_source.content.payload | {"public_name": "Renamed source"},
+            )
+        else:
+            update_connection(
+                **command,
+                display_name="Renamed connection",
+                settings=self.connection.settings,
+                secret_refs=self.connection.secret_refs,
+            )
+        with (
+            patch("socket.getaddrinfo", side_effect=AssertionError("review did DNS")),
+            patch.object(
+                self.vault, "read_secret", side_effect=AssertionError("review read token")
+            ),
+        ):
+            before = last_event_sequence(self.home)
+            with self.assertRaises(RemoteCatalogClientSelectionRequired):
+                authority.inspect_saved(**query)
+            self.assertEqual(last_event_sequence(self.home), before)
+            save_client_selection(
+                authority,
+                query=query,
+                options=authority.client_options(**query),
+                expected_revision=1,
+            )
+            after_selection = last_event_sequence(self.home)
+            with self.assertRaisesRegex(
+                RemoteCatalogOAuthReauthorizationRequired,
+                "^remote_oauth_reauthorization_required$",
+            ):
+                authority.inspect_saved(**query)
+            # Historical sign-in state does not prove readiness for changed parents.
+            self.assertEqual(self.inspect().lifecycle.state, "ready")
+            self.assertEqual(last_event_sequence(self.home), after_selection)
 
     def test_reflected_bearer_blocks_the_generation_and_retains_its_use_fence(self):
         authority = self.setup_catalog()

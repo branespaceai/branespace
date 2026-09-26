@@ -269,7 +269,7 @@ def _classification(rows, *, success, closure, active, failed):
 def _validate_move(bundle, *, receipts, prior):
     move, metadata = bundle.move, receipts.job.payload
     actor = (
-        "local.node.operator"
+        metadata["initiator"]["actor_id"]
         if move.move_type == TOOL_INVOCATION_MOVE_TYPE
         else metadata["agent_provider_plugin_id"]
     )

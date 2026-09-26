@@ -8,9 +8,14 @@ import unittest
 from contextlib import closing
 from dataclasses import replace
 from pathlib import Path
+from unittest.mock import patch
 
 from branespace.app.services.agents.runs.sequential.execution.lifecycle.lifecycle_types import (
     SequentialMoveRole,
+)
+from branespace.app.services.agents.runs.sequential.preparation.session import (
+    diagnostics,
+    initialization,
 )
 from branespace.app.services.agents.runs.sequential.preparation.session.fixture_initialization import (
     _initialize_sequential_agent_session_for_test_fixture,
@@ -92,6 +97,25 @@ _PLAN_COMMITMENT = "hmac-sha256:" + ("a" * 64)
 
 
 class SequentialAgentSessionInitializationTests(unittest.TestCase):
+    def test_start_failure_logs_safe_location_without_retrying_or_exposing_content(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = _initialized_home(Path(tmpdir))
+            with (
+                patch.object(
+                    initialization,
+                    "connect_existing_database",
+                    side_effect=RuntimeError("private provider data must not be logged"),
+                ) as connect,
+                self.assertLogs(diagnostics._LOGGER, level="WARNING") as captured,
+            ):
+                result = _initialize(app_home, binding=_binding())
+            self.assertEqual(result.state, "unavailable")
+            self.assertIsNone(result.custody)
+            connect.assert_called_once()
+            self.assertIn("stage=initialization", captured.output[0])
+            self.assertIn("preparation.session.initialization:", captured.output[0])
+            self.assertNotIn("private provider data", captured.output[0])
+
     def test_current_policy_rejects_an_excessive_sealed_request_without_creating_lifecycle(self):
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = _initialized_home(Path(tmpdir))

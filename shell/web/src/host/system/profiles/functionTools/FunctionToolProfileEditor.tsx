@@ -43,10 +43,13 @@ import {
 } from "../configuration/ProfileMemoryFields";
 import { providerDisplayName } from "../catalog/SystemProfilePresentation";
 import { UiAlert } from "../../../ui/UiPrimitives";
+import { NativeToolFields, nativeToolBindings, nativeToolLabel } from "../configuration/NativeToolFields";
+import type { OnboardingOperations } from "../../../../contracts/onboarding/onboarding";
 
 export function FunctionToolProfileEditor(props: {
   readonly preset?: FunctionToolProfile;
   readonly services: FunctionToolProfileServices | undefined;
+  readonly nativeToolOperations?: Pick<OnboardingOperations, "listNativeToolOptions">;
   readonly providers: AgenticProviderCatalog | undefined;
   readonly onSaved: (profile: FunctionToolProfile) => void;
   readonly onInspectSaved: () => void;
@@ -62,6 +65,8 @@ export function FunctionToolProfileEditor(props: {
     props.preset?.displayName ?? props.draftName ?? "",
   );
   const [step, setStep] = createSignal<string>(props.initialStep ?? "basics");
+  const [nativeTools, setNativeTools] = createSignal(nativeToolBindings(props.preset));
+  const [nativeBusy, setNativeBusy] = createSignal(false);
   const [profile, setProfile] = createSignal<FunctionToolExecutionProfile | "">(
     props.preset?.executionProfile === CONTEXTUAL_FUNCTION_TOOLS
       ? OPTIONAL_CONTEXT_FUNCTION_TOOLS
@@ -158,6 +163,7 @@ export function FunctionToolProfileEditor(props: {
       !disabled() &&
       !error() &&
       !catalogBusy() &&
+      !nativeBusy() &&
       !choicesLoading() &&
       !toolsLoading() &&
       name().trim().length > 0 &&
@@ -169,7 +175,7 @@ export function FunctionToolProfileEditor(props: {
       memoryReady() &&
       selected().every((item) => item.current),
   );
-  createEffect(() => props.onBusyChange?.(busy() || catalogBusy()));
+  createEffect(() => props.onBusyChange?.(busy() || catalogBusy() || nativeBusy()));
   createEffect(() => {
     if (!catalogBusy()) return;
     toolsRead?.abort();
@@ -375,15 +381,7 @@ export function FunctionToolProfileEditor(props: {
       memoryRecallProviderId: memoryMode() === "bound" ? recallId() : null,
       memoryObserveProviderId: memoryMode() === "bound" ? observeId() : null,
       memoryScopeId: memoryMode() === "bound" ? scope().trim() : null,
-      imageGenerationProviderId:
-        props.preset?.imageGenerationProviderId ?? null,
-      imageGenerationProviderPluginId:
-        props.preset?.imageGenerationProviderPluginId ?? null,
-      imageGenerationModelId: props.preset?.imageGenerationModelId ?? null,
-      webSearchProviderId: props.preset?.webSearchProviderId ?? null,
-      webSearchProviderPluginId:
-        props.preset?.webSearchProviderPluginId ?? null,
-      webSearchModelId: props.preset?.webSearchModelId ?? null,
+      ...nativeTools(),
       snapshotId: options()!.snapshotId,
       bindingIds: selected().map((item) => item.option.bindingId),
       signal: active.signal,
@@ -479,7 +477,7 @@ export function FunctionToolProfileEditor(props: {
       step={step()}
       onStep={(value) => { setStep(value); if (value === "tools" && !options()) void loadTools(); }}
       editing={!!props.preset}
-      busy={busy() || catalogBusy() || choicesLoading() || toolsLoading()}
+      busy={busy() || catalogBusy() || nativeBusy() || choicesLoading() || toolsLoading()}
       canFinish={canSave()}
       onFinish={() => void save()}
       onCancel={props.onCancel}
@@ -524,7 +522,7 @@ export function FunctionToolProfileEditor(props: {
       <section hidden={step() !== "model"}>
         <div class="profile-editor-fields">
           <ProfileSelect label="Input support" ariaLabel="Function-tool input support" required value={profile()} disabled={disabled() || catalogBusy()}
-            options={[{ value: TEXT_FUNCTION_TOOLS, label: "Text conversation" }, { value: OPTIONAL_CONTEXT_FUNCTION_TOOLS, label: "Files optional" }]}
+            options={[{ value: TEXT_FUNCTION_TOOLS, label: "Text conversation" }, { value: OPTIONAL_CONTEXT_FUNCTION_TOOLS, label: "Text and files" }]}
             onChange={value => setProfile(value as FunctionToolExecutionProfile | "")} />
           <Show when={props.preset?.executionProfile === CONTEXTUAL_FUNCTION_TOOLS && profile() === OPTIONAL_CONTEXT_FUNCTION_TOOLS}>
             <p class="system-muted">Saving this profile upgrades file support so attachments are optional.</p>
@@ -590,16 +588,8 @@ export function FunctionToolProfileEditor(props: {
         </p>
       </section>
       <section hidden={step() !== "tools"}>
-        <Show
-          when={
-            props.preset?.imageGenerationProviderId ||
-            props.preset?.webSearchProviderId
-          }
-        >
-          <p class="system-callout">
-            Saved native image and Web bindings are retained by this edit.
-          </p>
-        </Show>
+        <NativeToolFields operations={props.nativeToolOperations} value={nativeTools()} disabled={disabled() || catalogBusy()}
+          onChange={setNativeTools} onBusy={setNativeBusy} />
         <FunctionToolCatalogPicker
           services={props.services}
           savedSourceIds={[...new Set(props.preset?.functionToolBindings.filter((item) => item.sourceClass === "remote_mcp").map((item) => item.sourceId) ?? [])]}
@@ -633,7 +623,7 @@ export function FunctionToolProfileEditor(props: {
               value:
                 profile() === TEXT_FUNCTION_TOOLS
                   ? "Text conversation"
-                  : "Files optional",
+                  : "Text and files",
             },
             {
               label: "Agent",
@@ -645,6 +635,9 @@ export function FunctionToolProfileEditor(props: {
                 : "Not selected",
             },
             { label: "Model", value: model()?.modelId ?? "Not selected" },
+            { label: "Inference provider", value: model() ? providerDisplayName(model()!.providerId, model()!.providerPluginId) : "Not selected" },
+            { label: "Image generation", value: nativeToolLabel(nativeTools(), "image") },
+            { label: "Web search", value: nativeToolLabel(nativeTools(), "web") },
             {
               label: "Memory",
               value:

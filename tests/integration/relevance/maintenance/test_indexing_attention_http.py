@@ -20,6 +20,18 @@ from branespace.app.server.features.relevance_federation import AppRelevanceFede
 from branespace.app.server.features.spatial_semantic_neighborhoods.relevance import (
     AppRelevanceMessageNeighborhoodEndpoint,
 )
+from branespace.app.services.relevance.maintenance.contracts import (
+    RelevanceHostProjectionMaintenanceUnavailable,
+)
+from branespace.app.services.relevance.maintenance.runtime import (
+    RelevanceHostProjectionMaintenanceRuntime,
+)
+from branespace.app.services.relevance.maintenance.service import (
+    RelevanceHostProjectionMaintenanceService,
+)
+from branespace.app.services.relevance.maintenance.worker import (
+    RelevanceHostProjectionMaintenanceWorker,
+)
 from branespace.app.services.relevance.query.coordinator import (
     RelevanceCoordinationLaneState,
     RelevanceCoordinationResult,
@@ -27,6 +39,9 @@ from branespace.app.services.relevance.query.coordinator import (
 from branespace.app.services.relevance.query.federation import (
     RelevanceFederationDiscoveryFailure,
     include_relevance_discovery_failures,
+)
+from branespace.app.services.relevance.query.local_execution import (
+    RelevanceHostLocalExecutionUnavailable,
 )
 from branespace.app.services.relevance.query.preparation import (
     ProductionRelevanceQueryService,
@@ -497,6 +512,218 @@ class IndexingAttentionHttpTests(unittest.TestCase):
         )
         self._assert_read_only_responses(((FEDERATION_PATH, 503), (SPATIAL_PATH, 503)))
         self.assertEqual(self.store.get(promoted.job_id), promoted)
+
+    def _prepare_incremental_wait(self):
+        promoted = self._promote()
+        self.message(self.other, "A later canonical message")
+        coordinate = replace(self.coordinate, corpus_revision=2)
+        self.discovered = replace(
+            self.discovered,
+            scope_facts=_ScopeFacts(
+                source=coordinate.scope_facts,
+                corpus_id=coordinate.source_corpus_id,
+                host_source_coordinate=coordinate,
+            ),
+        )
+        self.binding_resolver.side_effect = None
+        binding = RelevanceQueryLocalExecutionBinding(
+            vector_space=self.vector_space,
+            open_provider_database=Mock(side_effect=AssertionError("must not open")),
+            embed_query=Mock(side_effect=AssertionError("must not embed")),
+            revalidate_currentness=Mock(),
+        )
+        self.binding_resolver.return_value = binding
+        preplan = Mock(side_effect=AssertionError("must not plan"))
+        complete_plan = Mock(side_effect=AssertionError("must not plan"))
+        owner = RelevanceHostProjectionMaintenanceService(
+            app_home=self.home,
+            plugin_source_roots=(),
+            mounted_runtime=self.service._mounted_runtime,
+            database_sessions=self.service._database_sessions,
+            resolve_embedding_preplan=preplan,
+            complete_provider_plan=complete_plan,
+        )
+        # Only exact grant and mounted-facet facts are fixtures. The real owner
+        # thread is held before its next poll, with no successor Job admitted.
+        owner._active_authority_scopes = Mock(
+            return_value=(SimpleNamespace(digest=self.coordinate.maintenance_authority_scope_digest),)
+        )
+        owner._require_authorization = Mock()
+        owner._planner._worker_for_route = Mock(return_value=object())
+        entered, release = Event(), Event()
+
+        def reconcile():
+            entered.set()
+            release.wait(10)
+
+        worker = RelevanceHostProjectionMaintenanceWorker(
+            reconcile=reconcile,
+            run_once=lambda: False,
+            poll_interval_seconds=60,
+        )
+        runtime = RelevanceHostProjectionMaintenanceRuntime(service=owner, worker=worker)
+
+        def cleanup():
+            release.set()
+            worker.stop()
+            preplan.assert_not_called()
+            complete_plan.assert_not_called()
+            binding.open_provider_database.assert_not_called()
+            binding.embed_query.assert_not_called()
+            self.provider_call.assert_not_called()
+
+        self.addCleanup(cleanup)
+        self.service._host_local_maintenance_pending = runtime.incremental_maintenance_pending
+        return promoted, runtime, entered, release
+
+    def _assert_incremental_read_only_responses(self, status):
+        before = tuple(self.connection.iterdump())
+        with patch.object(self.service, "_create_operation") as create:
+            for path in (FEDERATION_PATH, SPATIAL_PATH):
+                response = self._post(path)
+                self.assertEqual(response.status_code, status, response.text)
+                if status == 425:
+                    self.assertEqual(response.headers["retry-after"], "2")
+            create.assert_not_called()
+        self.assertEqual(tuple(self.connection.iterdump()), before)
+
+    def test_authorized_incremental_catchup_is_pending_before_worker_admission(self):
+        promoted, runtime, entered, release = self._prepare_incremental_wait()
+        # Constructing an owner does not prove it is actually scheduling work.
+        self._assert_incremental_read_only_responses(503)
+        runtime.worker.start()
+        self.assertTrue(entered.wait(2))
+        self._assert_incremental_read_only_responses(425)
+        self.assertEqual(self.store.get(promoted.job_id), promoted)
+        release.set()
+        runtime.worker.stop()
+        self._assert_incremental_read_only_responses(503)
+
+    def test_incremental_wait_requires_current_target_grants_and_worker_facet(self):
+        _, runtime, entered, _ = self._prepare_incremental_wait()
+        runtime.worker.start()
+        self.assertTrue(entered.wait(2))
+        self._assert_incremental_read_only_responses(425)
+        owner = runtime.service
+        scopes = owner._active_authority_scopes.return_value
+        owner._active_authority_scopes.return_value = ()
+        self._assert_incremental_read_only_responses(503)
+        owner._active_authority_scopes.return_value = scopes
+        owner._active_authority_scopes.side_effect = (
+            RelevanceHostProjectionMaintenanceUnavailable("scope enumeration unavailable")
+        )
+        self._assert_incremental_read_only_responses(503)
+        owner._active_authority_scopes.side_effect = None
+        owner._planner._worker_for_route.side_effect = (
+            RelevanceHostProjectionMaintenanceUnavailable("runtime changed")
+        )
+        self._assert_incremental_read_only_responses(503)
+        owner._planner._worker_for_route.side_effect = None
+        for reason in ("embedding target changed", "model permission revoked"):
+            with self.subTest(reason=reason):
+                self.binding_resolver.side_effect = RelevanceHostLocalExecutionUnavailable(reason)
+                self._assert_incremental_read_only_responses(503)
+
+    def test_incremental_wait_survives_admission_during_binding_validation(self):
+        _, runtime, entered, _ = self._prepare_incremental_wait()
+        runtime.worker.start()
+        self.assertTrue(entered.wait(2))
+
+        def admit(**_):
+            self._admit_successor_from_request_thread()
+            return self.binding_resolver.return_value
+
+        self.binding_resolver.side_effect = admit
+        with patch.object(self.service, "_create_operation") as create:
+            response = self._post(FEDERATION_PATH)
+            self.assertEqual(response.status_code, 425, response.text)
+            create.assert_not_called()
+
+    def test_incremental_wait_survives_promotion_during_binding_validation(self):
+        _, runtime, entered, _ = self._prepare_incremental_wait()
+        runtime.worker.start()
+        self.assertTrue(entered.wait(2))
+
+        def promote(**_):
+            self._admit_successor_from_request_thread(promote=True)
+            return self.binding_resolver.return_value
+
+        self.binding_resolver.side_effect = promote
+        with patch.object(self.service, "_create_operation") as create:
+            response = self._post(FEDERATION_PATH)
+            self.assertEqual(response.status_code, 425, response.text)
+            create.assert_not_called()
+
+    def test_incremental_wait_rejects_target_drift_during_binding_validation(self):
+        _, runtime, entered, _ = self._prepare_incremental_wait()
+        runtime.worker.start()
+        self.assertTrue(entered.wait(2))
+        changed = RelevanceHostProjectionJobMetadata.from_payload(
+            {**self._metadata(2).payload, "embedding_target_digest": digest("c")}
+        )
+        admitted = []
+
+        def admit(**_):
+            admitted.append(self._admit_successor_from_request_thread(metadata=changed))
+            return self.binding_resolver.return_value
+
+        self.binding_resolver.side_effect = admit
+        with patch.object(self.service, "_create_operation") as create:
+            response = self._post(FEDERATION_PATH)
+            self.assertEqual(len(admitted), 1)
+            self.assertEqual(response.status_code, 503, response.text)
+            create.assert_not_called()
+
+    def _admit_successor_from_request_thread(self, *, promote=False, metadata=None):
+        # TestClient invokes the resolver in its HTTP thread; keep actual Job
+        # admission on a connection owned by that thread, just as a worker does.
+        with closing(connect_existing_database(database_path(self.home))) as connection:
+            transactions = SQLiteUnitOfWork(connection)
+            store = SQLiteRelevanceHostProjectionCoordinationStore(
+                connection, transactions=transactions
+            )
+            metadata = self._metadata(2) if metadata is None else metadata
+            with transactions.transaction() as scope:
+                job = SQLiteRuntimeStore(connection).create_job(
+                    job_type=RELEVANCE_HOST_PROJECTION_JOB_TYPE,
+                    payload=metadata.payload,
+                )
+                successor = store.create(
+                    scope=scope,
+                    authorization=RelevanceHostProjectionJobAuthorization.from_metadata(
+                        job_id=job.id, metadata=metadata
+                    ),
+                    target_corpus_revision=1,
+                    now=NOW,
+                )
+            if promote:
+                return self._promote(successor, store=store)
+            return successor
+
+    def test_incremental_wait_never_conceals_an_invalidated_successor(self):
+        _, runtime, entered, _ = self._prepare_incremental_wait()
+        runtime.worker.start()
+        self.assertTrue(entered.wait(2))
+        successor = self._create(generation=2)
+        self.store.invalidate(
+            job_id=successor.job_id,
+            authorization_digest=successor.authorization_digest,
+            expected_lifecycle_state=successor.lifecycle_state,
+            expected_acquisition_generation=successor.acquisition_generation,
+            expected_checkpoint_revision=successor.checkpoint.revision,
+            expected_target_revision=successor.checkpoint.target_revision,
+            now=NOW,
+        )
+        self._assert_incremental_read_only_responses(503)
+
+    def test_incremental_wait_never_conceals_an_unknown_successor(self):
+        _, runtime, entered, _ = self._prepare_incremental_wait()
+        runtime.worker.start()
+        self.assertTrue(entered.wait(2))
+        frozen = self._freeze(generation=2)
+        self._assert_incremental_read_only_responses(423)
+        self.assertEqual(self.store.get(frozen.job_id), frozen)
+        self.binding_resolver.assert_not_called()
 
     def test_pending_federation_requires_every_lane_to_be_undispatched_and_deferrable(self):
         self._create()

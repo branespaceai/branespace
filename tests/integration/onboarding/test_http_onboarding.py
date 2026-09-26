@@ -174,6 +174,7 @@ class HttpOnboardingTests(unittest.TestCase):
                 "state": "rejected",
                 "failure_code": "activation_runtime_artifact_drift",
                 "completed_steps": ["plugin:ai.branespace.core.agentic_engine:enabled"],
+                "repair_plugin_ids": [],
             },
         )
         self.assertNotIn("test-only-secret", response.text)

@@ -39,7 +39,7 @@ def _require_initial_composition(
         or type(computer_policy) is not SequentialRunComputerPolicy
         or type(computer_limits) is not SequentialRunComputerLimits
         or type(authority_scope) is not str
-        or expected_command_origin not in {"local.cli", "local.http"}
+        or expected_command_origin not in {"local.cli", "local.http", "remote.channel"}
     ):
         raise TypeError("initial Run composition values are not exact.")
     parsed = parse_sequential_run_prepare_result(prepare_result.to_transport_payload())
@@ -168,6 +168,18 @@ def _require_initial_composition(
             or (presenter_pair == web_pair and plan["presenter_session_id"] is not None)
         )
     )
+    if expected_command_origin == "remote.channel":
+        from branespace.kernel.domain.agents.sequential.admission.remote_channels import (
+            REMOTE_RUN_APPROVAL_METHOD,
+            REMOTE_RUN_PRESENTER_ID,
+            require_per_operation_run_plan,
+        )
+
+        require_per_operation_run_plan(plan, remote=True)
+        presenter_is_exact = (
+            presenter_pair == (REMOTE_RUN_PRESENTER_ID, REMOTE_RUN_APPROVAL_METHOD)
+            and policy["actor_id"] == plan["actor_id"]
+        )
     if (
         any(left != right for left, right in pairs)
         or not presenter_is_exact

@@ -491,6 +491,8 @@ class PluginListEntryResponse(BaseModel):
     enabled: bool | None
     activated: bool
     runtime_loaded: bool
+    runtime_reconciliation_required: bool | None = None
+    source_only: bool = False
 
     @classmethod
     def from_projection(
@@ -513,6 +515,8 @@ class PluginListEntryResponse(BaseModel):
             enabled=entry.enabled,
             activated=entry.activated,
             runtime_loaded=entry.runtime_loaded,
+            runtime_reconciliation_required=entry.runtime_reconciliation_required,
+            source_only=entry.source_only,
         )
 
 

@@ -129,7 +129,7 @@ export function AgentToolsFields(props: {
     <ProfileDisclosure title="Conversation inputs" class="function-tool-input-options">
     <div class="profile-editor-fields">
       <ProfileSelect label="Conversation inputs for tools" value={profile()} disabled={props.disabled || loading() || catalogBusy()}
-        options={[{ value: TEXT_FUNCTION_TOOLS, label: "Messages" }, { value: OPTIONAL_CONTEXT_FUNCTION_TOOLS, label: "Files optional" }]}
+        options={[{ value: TEXT_FUNCTION_TOOLS, label: "Messages" }, { value: OPTIONAL_CONTEXT_FUNCTION_TOOLS, label: "Text and files" }]}
         onChange={value => setProfile(value as FunctionToolExecutionProfile)} />
     </div>
     </ProfileDisclosure>

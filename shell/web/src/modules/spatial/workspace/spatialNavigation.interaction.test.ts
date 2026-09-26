@@ -227,7 +227,7 @@ describe("Spatial semantic surface interaction", () => {
     },
   );
 
-  test("preserves Related focus ownership while refreshing quietly with skeleton cards", async () => {
+  test("preserves Related focus ownership without recurring skeletons during refresh", async () => {
     vi.stubGlobal("WebGLRenderingContext", undefined);
     vi.stubGlobal("navigator", {});
     const { container, setFreshness } = await mountNeighborhoodSurface(
@@ -266,7 +266,7 @@ describe("Spatial semantic surface interaction", () => {
     expect(related.isConnected).toBe(true);
     expect(document.activeElement).toBe(summary);
     expect(related.disabled).toBe(true);
-    expect(loading.hidden).toBe(false);
+    expect(loading.hidden).toBe(true);
     expect(loading.querySelectorAll(".spatial-particle-skeleton")).toHaveLength(4);
     expect(loading.parentElement?.classList.contains("spatial-field")).toBe(true);
     expect(loading.getAttribute("role")).toBe("status");
@@ -347,6 +347,10 @@ describe("Spatial semantic surface interaction", () => {
     expect(inspector?.hidden).toBe(false);
     expect(inspector?.textContent).toContain("Semantic preview");
     expect(inspector?.textContent).toContain("Related answer");
+    callbacks?.onSatelliteHover?.(undefined);
+    await new Promise(resolve => setTimeout(resolve, 250));
+    expect(inspector?.hidden).toBe(true);
+    callbacks?.onSatelliteHover?.("brane-related");
     callbacks?.onSatelliteSelect?.({
       satelliteId: "brane-related",
       anchorId: "brane-current",

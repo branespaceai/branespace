@@ -222,7 +222,7 @@ export class ComputerApprovalController {
       this.#pendingComputerOperation = undefined;
       this.setComputerOperationApprovalAttention(false);
       hideComputerOperationApproval(elements);
-      elements.sessionStatus.textContent =
+      if (elements.sessionStatus.hidden) elements.sessionStatus.textContent =
         result.state === "approved"
           ? "Approved once. The agent is continuing…"
           : result.state === "denied"
@@ -264,7 +264,7 @@ export class ComputerApprovalController {
   private setComputerOperationApprovalAttention(pending: boolean): void {
     const elements = this.options.getElements(), summary = this.options.getSession()?.summary;
     if (elements && summary) {
-      elements.sessionStatus.textContent = this.#pendingComputerOperation
+      if (elements.sessionStatus.hidden) elements.sessionStatus.textContent = this.#pendingComputerOperation
         ? "Waiting for approval." : sessionStatusText(summary);
       elements.status.textContent = this.#pendingComputerOperation
         ? "Waiting for approval" : summary.activeTurnState === null ? "Ready" : "Working";

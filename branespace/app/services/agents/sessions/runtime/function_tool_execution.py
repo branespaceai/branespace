@@ -10,6 +10,7 @@ from branespace.app.services.agents.runs.function_tools.construction.execution i
 )
 from branespace.app.services.agents.runs.function_tools.execution.coordinator import (
     execute_function_tool_cli_launch,
+    execute_function_tool_remote_launch,
     execute_function_tool_web_launch,
 )
 from branespace.app.services.agents.runs.function_tools.inspection.runs import (
@@ -81,7 +82,7 @@ def fail_unpublished_function_tool_turn(
             if unknown or current.run_id is not None
             else "The approval expired before the Run started. Send your message again when you’re ready to approve."
             if initial_approval_expired
-            else "The function-tool Run could not start. Review its Profile and permissions."
+            else "The Agent Run could not start. The cause has not been established."
         ),
         agent_run_invocation_id=current.agent_run_invocation_id,
         job_id=current.job_id,
@@ -138,6 +139,17 @@ def execute_function_tool_cli_turn(
         activity_sink=activity_sink,
         answer_snapshot_publisher=answer_snapshot_publisher,
         **options,
+    )
+
+
+def execute_function_tool_remote_turn(
+    custody, *, computer_process_gates=None, live_control_ready=None
+):
+    return _execute_turn(
+        custody,
+        execute_function_tool_remote_launch,
+        computer_process_gates=computer_process_gates,
+        live_control_ready=live_control_ready,
     )
 
 

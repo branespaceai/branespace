@@ -33,6 +33,11 @@ ADR-153's 2026-09-19 amendment adds optional module placement and v2 exact
 same-plugin operation references to `view_types`. They are inert consumer
 requirements and never grants, routes, handlers or secret authority.
 
+ADR-153's 2026-09-25 amendment adds v3 contextual placement, finite same-manifest
+`subject_access` and a separately declared `propose_update` record operation.
+These remain inert eligibility requirements; subject binding grants no read,
+write, context disclosure or executable authority.
+
 Amended by ADR-154 on 2026-08-31 to admit the closed inert
 `domain_record_authority` manifest family. It binds one settings-selected mode
 across the complete same-manifest domain-record set to either unchanged

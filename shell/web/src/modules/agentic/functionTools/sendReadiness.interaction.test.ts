@@ -373,7 +373,13 @@ describe("Agentic workspace interaction boundary", () => {
     const send = host.querySelector<HTMLButtonElement>(".agentic-run-action")!;
     send.click();
     await waitFor(() => tools.refreshFunctionToolCatalogs.mock.calls.length === 1);
-    if (failure === "cancel") queryButton(host, "Cancel tool check")!.click();
+    if (failure === "cancel") {
+      const cancel = queryButton(host, "Cancel tool check")!;
+      expect(cancel.closest(".agentic-composer-footer__end")).not.toBeNull();
+      expect(cancel.querySelector(".br-icon")).not.toBeNull();
+      expect(host.querySelector<HTMLButtonElement>(".agentic-run-action")?.hidden).toBe(true);
+      cancel.click();
+    }
     if (failure === "profile") {
       invalidate(SEQUENTIAL_PRESET_ID);
     }

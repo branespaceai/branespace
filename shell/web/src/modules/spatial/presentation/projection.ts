@@ -51,3 +51,12 @@ export function readerSemanticFallbackEligible(
   return !fullSpatial && ((value.neighborhoodFreshness === "current" && value.satelliteById.size > 0) ||
     (value.domainRecordFreshness === "current" && value.domainRecordTargetById.size > 0));
 }
+
+/** Retained text may remain visible while its actions and media are fenced. */
+export function readerSemanticFallbackVisible(
+  value: SpatialViewProjection,
+  fullSpatial: boolean
+): boolean {
+  return !fullSpatial && ((value.neighborhoodFreshness !== "unavailable" && value.satelliteById.size > 0) ||
+    (value.domainRecordFreshness !== "unavailable" && value.domainRecordTargetById.size > 0));
+}

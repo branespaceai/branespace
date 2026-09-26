@@ -42,7 +42,6 @@ from branespace.kernel.domain.agents.sequential.admission.sequential_run_challen
     validate_sequential_run_challenge_prepare_result,
 )
 from branespace.kernel.domain.agents.sequential.admission.sequential_run_delegations import (
-    SEQUENTIAL_RUN_ACTOR_ID,
     SequentialRunDelegation,
     SequentialRunDelegationState,
 )
@@ -88,6 +87,7 @@ from .contracts import (
     SequentialRunDelegationScopeSeed,
     _require_exact_consumed_session_correlation,
 )
+from .diagnostics import report_run_failure
 from .lifecycle import _create_zero_move_lifecycle_in_current_transaction
 from .readback import (
     _strict_session_initialization_readback,
@@ -760,7 +760,8 @@ def _initialize_sequential_agent_session(
                 prepare_result=prepare_result,
             )
         if (
-            initiator.actor_id != SEQUENTIAL_RUN_ACTOR_ID
+            initiator.actor_id != computer_policy.payload["actor_id"]
+            or initiator.payload.get("remote_channel") != delegation_scope_seed.remote_channel
             or initiator.command_origin != delegation_scope_seed.command_origin
             or delegation_scope_seed.agent_binding_digest != binding.digest
             or delegation_scope_seed.computer_binding_digest != binding.computer_binding_digest
@@ -892,7 +893,17 @@ def _initialize_sequential_agent_session(
             custody=None,
             consumed_challenge=None,
         )
-    except Exception:
+    except Exception as error:
+        if not committed:
+            report_run_failure(
+                challenge_id=(
+                    approved_challenge.challenge_id
+                    if isinstance(approved_challenge, SequentialRunSupervisedChallenge)
+                    else None
+                ),
+                stage="initialization",
+                error=error,
+            )
         return SequentialAgentSessionInitializationResult(
             state="outcome_unknown" if committed else "unavailable",
             reason=(

@@ -17,6 +17,7 @@ from branespace.app.runtime.inspection.environment import (
     tls_trust_store_status,
 )
 from branespace.app.runtime.inspection.status import local_kernel_status
+from branespace.app.runtime.web_shell.processes import WebShellLaunchError
 from branespace.app.server.application.main import (
     DEFAULT_SERVER_HOST,
     DEFAULT_SERVER_PORT,
@@ -109,7 +110,9 @@ def register_node_parsers(
         default=None,
         help=(
             "Print a trusted Web Shell launch URL containing a one-time "
-            "handoff code. The authority token is never printed."
+            "handoff code, and supervise Core replacement after plugin changes. "
+            "Use http://127.0.0.1:<port>/ and Core host 127.0.0.1. "
+            "Vite remains separately owned. The authority token is never printed."
         ),
     )
     serve_parser.set_defaults(func=run_serve)
@@ -226,6 +229,7 @@ def run_serve(args: argparse.Namespace, *, server_runner: ServerRunner) -> int:
     warn_pending_plugin_release_replacements(
         app_home=app_home,
         plugin_source_roots=plugin_source_roots,
+        managed_shell=args.shell_url is not None,
     )
     try:
         return server_runner(
@@ -246,6 +250,9 @@ def run_serve(args: argparse.Namespace, *, server_runner: ServerRunner) -> int:
         return 1
     except InstalledRuntimeMetadataError as exc:
         print(f"Shell browser connection could not be prepared: {exc}", file=sys.stderr)
+        return 1
+    except WebShellLaunchError as exc:
+        print(f"Branespace development launch could not continue: {exc}", file=sys.stderr)
         return 1
 
 
@@ -308,6 +315,7 @@ def warn_pending_plugin_release_replacements(
     *,
     app_home: Path,
     plugin_source_roots: Sequence[Path],
+    managed_shell: bool = False,
 ) -> None:
     result = list_plugins(
         home=app_home,
@@ -324,8 +332,6 @@ def warn_pending_plugin_release_replacements(
     if not pending:
         return
 
-    activation_statuses, activation_error = activation_statuses_for_home(app_home)
-
     print(
         "Warning: plugin source releases differ from durable installed releases:",
         file=sys.stderr,
@@ -336,6 +342,16 @@ def warn_pending_plugin_release_replacements(
             f"source {entry.source_version}",
             file=sys.stderr,
         )
+    if managed_shell:
+        print(
+            "Review these releases in System → Settings → Plugins. "
+            "The supervised launcher applies approved lifecycle changes "
+            "through Core replacement and browser reconnection.",
+            file=sys.stderr,
+        )
+        return
+
+    activation_statuses, activation_error = activation_statuses_for_home(app_home)
     print(
         "Restarting Branespace does not replace or reactivate plugin releases. "
         "Stop this process, then run the state-aware replacement commands below "

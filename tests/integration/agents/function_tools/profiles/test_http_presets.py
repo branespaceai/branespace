@@ -217,6 +217,8 @@ class FunctionToolHttpLifecycleTests(unittest.TestCase):
             set(selected[0]),
             {
                 "binding_id",
+                "selection_key",
+                "review_digest",
                 "ordinal",
                 "source_class",
                 "source_id",
@@ -725,8 +727,8 @@ class FunctionToolGrantHttpTests(unittest.TestCase):
             for changes in (
                 {"computer_allowance": "01"},
                 {"computer_allowance": "true"},
-                {"computer_allowance": 17},
-                {"delegation_lifetime_seconds": 3601},
+                {"computer_allowance": 0},
+                {"delegation_lifetime_seconds": 0},
                 {"scope": "private-sentinel"},
             ):
                 refused = self.client.get(self.path, params=self.query | changes)

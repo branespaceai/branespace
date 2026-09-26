@@ -24,6 +24,9 @@ export function renderNotice(
     resultSection.hidden = false;
     resultSection.classList.add("agentic-result-card--notice");
   }
+  const existing = target.firstElementChild;
+  if (target.children.length === 1 && existing?.classList.contains(`agentic-notice--${state}`) &&
+    existing.querySelector(".agentic-notice__message")?.textContent === message) return;
   clearNode(target);
   target.append(feedbackNotice(message, state));
 }

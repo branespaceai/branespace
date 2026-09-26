@@ -152,6 +152,8 @@ class RemoteCatalogOperationResponse(BaseModel):
     expires_at_epoch_ms: int | None = Field(ge=1, lt=2**63)
     duplicate: bool
     catalog_available: bool
+    accepted_count: int | None = Field(default=None, ge=0, le=128)
+    rejected_count: int | None = Field(default=None, ge=0, le=128)
 
 
 class RemoteCatalogLatestResponse(BaseModel):

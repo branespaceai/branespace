@@ -1,0 +1,348 @@
+"""Foreground channel host: one bounded listener and one original Run at a time."""
+
+from contextlib import ExitStack, suppress
+from threading import Event, RLock, Thread
+from uuid import uuid4
+
+from branespace.app.services.agents.runs.function_tools.preparation.owner import (
+    function_tool_initial_preparation_transition,
+    prepare_function_tool_remote_initial_run,
+)
+from branespace.app.services.agents.sessions.context.function_tool_context import (
+    prepare_function_tool_remote_turn,
+)
+from branespace.app.services.agents.sessions.lifecycle.commands import AgentSessionService
+from branespace.app.services.agents.sessions.lifecycle.submission import (
+    submit_function_tool_remote_turn,
+)
+from branespace.app.services.agents.sessions.runtime.function_tool_execution import (
+    execute_function_tool_remote_turn,
+    fail_unpublished_function_tool_turn,
+)
+from branespace.app.services.agents.sessions.runtime.function_tool_preparation import (
+    prepare_function_tool_remote_roles,
+)
+from branespace.app.services.agents.tools.preparation.profile import prepare_function_tool_profile
+from branespace.app.services.computer_executions.custody.gates import ComputerExecutionProcessGates
+from branespace.app.services.governance.connections.catalog.authority import RemoteCatalogAuthority
+from branespace.app.services.governance.connections.catalog.discovery import RemoteCatalogDiscovery
+from branespace.bootstrap.adapters.secrets.registry import default_secret_vault_registry
+from branespace.kernel.domain.governance.remote_channels import (
+    RemoteChannelUnavailable,
+    parse_remote_input,
+)
+
+from .commands import _ChannelRouteTransport
+from .control import cancel_channel_turn, new_channel_session, record_channel_notice
+from .presenter import _ChannelRouteControls
+from .run import _RemoteTurnAuthority
+
+
+class ChannelConversationHost:
+    def __init__(self, transport, *, computer_predicates, computer_allowance, lifetime_seconds):
+        if type(transport) is not _ChannelRouteTransport:
+            raise RemoteChannelUnavailable("channel_host_unavailable")
+        # An exact local policy selection; no incoming text chooses these values.
+        predicates = tuple(dict(p) for p in computer_predicates)
+        if not 1 <= len(predicates) <= 16 or any(
+            p.get("approval_requirement") != "per_operation" for p in predicates
+        ):
+            raise RemoteChannelUnavailable("channel_policy_unavailable")
+        if any(
+            type(v) is not int or not 1 <= v <= 86_400
+            for v in (computer_allowance, lifetime_seconds)
+        ):
+            raise RemoteChannelUnavailable("channel_policy_unavailable")
+        self.transport, self.predicates = transport, predicates
+        self.allowance, self.lifetime = computer_allowance, lifetime_seconds
+        self.controls = _ChannelRouteControls(transport)
+        self.sessions = AgentSessionService(
+            app_home=transport.calls.home, plugin_source_roots=transport.calls.roots
+        )
+        self._lock, self._stop = RLock(), Event()
+        self._worker = self._listener = self._remote = self._claimed = self._live = None
+        self._pending_cancel = None
+        self._gates = ComputerExecutionProcessGates()
+        self._generation = str(uuid4())
+        self.last_terminal = None
+
+    def run(self, *, stop=None):
+        """Listen only for fresh messages. A failed listener is never restarted."""
+        self._start_listener()
+        try:
+            while not self._stop.is_set() and (stop is None or not stop.is_set()):
+                message = self.transport.receiver.take(timeout=0.25)
+                if message is not None:
+                    try:
+                        self.handle(message)
+                    except RemoteChannelUnavailable:
+                        if not self.transport.receiver.active:
+                            raise
+        finally:
+            self.close()
+
+    def _start_listener(self):
+        def listen():
+            # Native error text is never forwarded or logged.
+            with suppress(Exception):
+                self.transport.listen()
+
+        self._listener = Thread(target=listen, name="channel-listener", daemon=True)
+        self._listener.start()
+
+    def handle(self, message):
+        """Dispatcher remains available while the Run owner waits for phone consent."""
+        try:
+            control = parse_remote_input(message.text)
+        except ValueError:
+            return  # A malformed command cannot stop listening or become model input.
+        if control.kind in ("approve", "deny"):
+            # Stale or unsolicited approvals never enter model context.
+            with suppress(RemoteChannelUnavailable):
+                self.controls.receive_decision(message)
+            return
+        with self._lock:
+            busy = self._worker is not None and self._worker.is_alive()
+            claimed, live = self._claimed, self._live
+        if control.kind == "message":
+            if busy:
+                self._notice(
+                    message,
+                    "A task is running. Use /status or /cancel, then send your next message.",
+                    rejection="busy",
+                )
+                return
+            with self._lock:
+                self._claimed = self._remote = self._live = self._pending_cancel = None
+                self._worker = Thread(
+                    target=self._run_message, args=(message,), name="channel-agent-run", daemon=True
+                )
+                self._worker.start()
+            return
+        if control.kind == "cancel" and busy:
+            with self._lock:
+                claimed, live = self._claimed, self._live
+                if claimed is None:
+                    self._pending_cancel = message
+                    return
+            try:
+                result = cancel_channel_turn(self.transport, message, turn_id=claimed.turn_id)
+                if not result.duplicate and live is not None:
+                    live.cancel(reason_code="operator_cancelled")
+                self._notice(
+                    message,
+                    "Cancellation requested. An action already sent may still finish.",
+                    recorded=True,
+                )
+            except Exception:
+                self._notice(
+                    message,
+                    "Cancellation could not be confirmed. Check the conversation on your Mac.",
+                )
+            return
+        if control.kind == "new" and not busy:
+            try:
+                new_channel_session(self.transport, message)
+            except Exception:
+                self._notice(
+                    message,
+                    "A new conversation could not be started. Finish the current task or check your Mac.",
+                )
+                return
+            self._replace_transport()
+            self.transport.send(
+                source_event_id=self.transport.route.source_event_id,
+                purpose="status",
+                text="[Branespace] New conversation ready. Send your next message.",
+            )
+            return
+        if control.kind == "status":
+            if busy:
+                try:
+                    pending = self.controls.approvals.pending_action()
+                except RemoteChannelUnavailable:
+                    pending = None
+                status = (
+                    "Waiting for your approval." if pending is not None else "Your task is running."
+                )
+            else:
+                summary = self.sessions.get_session(
+                    session_id=self.transport.binding.session_id, limit=1
+                ).summary
+                status = (
+                    "This conversation has an unfinished task. Check its status on your Mac."
+                    if summary.active_turn_id is not None
+                    else "Ready for your next message."
+                )
+            self._notice(message, status)
+            return
+        self._notice(message, "Finish the current task first." if busy else "No task is running.")
+
+    def _notice(self, message, text, *, rejection=None, recorded=False):
+        event, fresh = record_channel_notice(self.transport, message, rejection=rejection)
+        if fresh or recorded:
+            self.transport.send(
+                source_event_id=event.id, purpose="status", text="[Branespace] " + text
+            )
+
+    def _replace_transport(self):
+        previous = self.transport
+        previous.close()
+        self.controls.close()
+        if self._listener is not None:
+            self._listener.join(timeout=5)
+            if self._listener.is_alive():
+                raise RemoteChannelUnavailable("channel_listener_stop_unconfirmed")
+        self.transport = _ChannelRouteTransport(previous.calls, previous.binding.route_id)
+        self.controls = _ChannelRouteControls(self.transport)
+        self._start_listener()
+
+    def _run_message(self, message):
+        claimed = owner = None
+        try:
+            with ExitStack() as resources:
+                calls, config = self.transport.calls, self.transport.route.configuration
+                authority = RemoteCatalogAuthority(
+                    home=calls.home, plugin_source_roots=calls.roots, mounted_runtime=calls.mounted
+                )
+                resources.callback(authority.close)
+                catalog = RemoteCatalogDiscovery(
+                    authority=authority, vault=default_secret_vault_registry()
+                )
+                resources.callback(catalog.close)
+                selectors = dict(
+                    home=calls.home,
+                    plugin_source_roots=calls.roots,
+                    mounted_runtime=calls.mounted,
+                    preset_id=config.profile_id,
+                    expected_revision=config.profile_revision,
+                    remote_catalog=catalog,
+                )
+                profile = prepare_function_tool_profile(**selectors)
+                admission = self.transport.turn_admission(message)
+                _, claimed = submit_function_tool_remote_turn(
+                    service=self.sessions,
+                    profile=profile,
+                    admission=admission,
+                    generation_id=self._generation,
+                )
+                if claimed is None:
+                    return  # Durable duplicate: never replay a Run or an outbound attempt.
+                with self._lock:
+                    self._claimed = claimed
+                    pending = self._pending_cancel
+                if pending is not None:
+                    cancel_channel_turn(self.transport, pending, turn_id=claimed.turn_id)
+                    raise RemoteChannelUnavailable("channel_turn_cancelled_before_start")
+                remote = _RemoteTurnAuthority(
+                    admission, claimed, self.controls, lifetime_seconds=self.lifetime
+                )
+                resources.callback(remote.close)
+                with self._lock:
+                    self._remote = remote
+                roles = resources.enter_context(
+                    prepare_function_tool_remote_roles(
+                        **selectors,
+                        remote=remote,
+                        predicate_count=len(self.predicates),
+                        computer_allowance=self.allowance,
+                        delegation_lifetime_seconds=self.lifetime,
+                    )
+                )
+                prepared = prepare_function_tool_remote_turn(
+                    roles=roles, claimed=claimed, computer_predicates=list(self.predicates)
+                )
+                if prepared.memory_owner is not None:
+                    resources.callback(prepared.memory_owner.revoke)
+                with function_tool_initial_preparation_transition(prepared):
+                    owner = prepare_function_tool_remote_initial_run(prepared)
+                    resources.callback(owner.close)
+                    initialized = owner.consume_remote_without_effect_delegation()
+                if initialized.state.value == "initialized":
+                    resources.callback(initialized.custody.close)
+                    terminal = execute_function_tool_remote_turn(
+                        initialized.custody,
+                        computer_process_gates=self._gates,
+                        live_control_ready=self._control_ready,
+                    )
+                else:
+                    terminal = fail_unpublished_function_tool_turn(
+                        self.sessions, claimed, unknown=initialized.state.value == "outcome_unknown"
+                    )
+                self._publish(terminal)
+        except Exception:
+            if claimed is not None:
+                try:
+                    terminal = fail_unpublished_function_tool_turn(
+                        self.sessions,
+                        claimed,
+                        unknown=owner is not None and owner._consumption_attempted,
+                    )
+                    self._publish(terminal)
+                except Exception:
+                    pass  # Durable Run/delivery uncertainty remains local; no retries.
+            else:
+                with suppress(Exception):
+                    self._notice(
+                        message,
+                        "This task could not start. Review the paired Profile and permissions on your Mac.",
+                        rejection="unavailable",
+                    )
+
+    def _control_ready(self, control):
+        with self._lock:
+            self._live = control
+
+    def _publish(self, terminal):
+        # Read only the original conversation owner's canonical output.
+        self.last_terminal = terminal
+        view = self.sessions._turn_view(terminal)
+        if terminal.conversation_id != self.transport.binding.session_id:
+            raise RemoteChannelUnavailable("channel_reply_unavailable")
+        if terminal.state.value != "completed":
+            text = {
+                "cancelled": "Task cancelled. An action already sent may have finished.",
+                "failed": "The task failed. Check the conversation on your Mac for details.",
+                "outcome_unknown": "The task outcome is uncertain. Check your Mac before retrying.",
+            }[terminal.state.value]
+            self.transport.send(
+                source_event_id=terminal.latest_event_id,
+                purpose="status",
+                text="[Branespace] " + text,
+            )
+            return
+        text = "\n\n".join(view.output_text_blocks) or "Task completed."
+        if view.output_artifacts:
+            text += "\n\nFiles are available in this conversation on your Mac."
+        chunks = tuple(text[i : i + 3500] for i in range(0, len(text), 3500))
+        if len(chunks) > 64:
+            self.transport.send(
+                source_event_id=terminal.latest_event_id,
+                purpose="status",
+                text="[Branespace] The reply is too long for this channel. Read it on your Mac.",
+            )
+            return
+        for index, chunk in enumerate(chunks):
+            prefix = (
+                "[Branespace] " if len(chunks) == 1 else f"[Branespace] {index + 1}/{len(chunks)}\n"
+            )
+            receipt = self.transport.send(
+                source_event_id=terminal.latest_event_id,
+                purpose="answer",
+                text=prefix + chunk,
+                chunk=index,
+            )
+            if receipt.state != "accepted":
+                break
+
+    def close(self):
+        self._stop.set()
+        self.transport.close()
+        self.controls.close()
+        self._gates.begin_shutdown()
+        for thread in (self._listener, self._worker):
+            if thread is not None:
+                thread.join(timeout=5)
+        self._gates.finish_shutdown(timeout_seconds=1)
+        if any(t is not None and t.is_alive() for t in (self._listener, self._worker)):
+            raise RemoteChannelUnavailable("channel_shutdown_unconfirmed")

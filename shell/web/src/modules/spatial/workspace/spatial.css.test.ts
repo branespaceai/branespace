@@ -76,7 +76,7 @@ describe("spatial reader CSS contract", () => {
     expect(fullField).toContain("pointer-events: auto");
     expect(fullField).toContain("-webkit-user-select: none");
     expect(fullField).toContain("user-select: none");
-    expect(ruleBody(".spatial-inspector")).toContain("pointer-events: none");
+    expect(ruleBody(".spatial-inspector")).toContain("pointer-events: auto");
     expect(mediaBody("@media (max-width: 900px)")).not.toContain(
       ".spatial-enhancement--full .spatial-field",
     );
@@ -200,7 +200,7 @@ describe("spatial reader CSS contract", () => {
     expect(fullThumbnail).not.toContain("object-fit: cover");
     expect(wallThumbnail).toContain("width: 100%");
     expect(wallThumbnail).toContain("max-width: 100%");
-    expect(wallThumbnail).toContain("height: auto");
+    expect(wallThumbnail).toContain("height: 72px");
     expect(wallThumbnail).toContain("object-fit: contain");
     expect(wallThumbnail).not.toContain("object-fit: cover");
   });
@@ -234,10 +234,10 @@ describe("spatial reader CSS contract", () => {
       "grid-template-columns: repeat(2, minmax(0, 1fr))",
     );
     expect(gridLayer).toContain("grid-auto-rows: 4px");
-    expect(gridLayer).toContain("column-gap: 24px");
-    expect(gridLayer).toContain("row-gap: 16px");
-    expect(gridLayer).toContain("padding: 24px");
-    expect(CSS).toContain("min-height: 160px");
+    expect(gridLayer).toContain("column-gap: 12px");
+    expect(gridLayer).toContain("row-gap: 8px");
+    expect(gridLayer).toContain("padding: 12px");
+    expect(CSS).toContain("min-height: 80px");
     // Keep feedback in its own row rather than overlaying the toolbar or grid.
     expect(gridRoot).toContain("grid-template-rows: auto auto minmax(0, 1fr)");
     expect(ruleBody(
@@ -247,7 +247,7 @@ describe("spatial reader CSS contract", () => {
       '.product-shell .spatial-enhancement[data-reader-layout="grid"]:not(.spatial-enhancement--full) .spatial-field',
     )).toContain("grid-row: 3");
     expect(gridLayer).toContain("overflow-y: auto");
-    expect(CSS).toContain("--spatial-reader-preview-scale: 1.04");
+    expect(CSS).toContain("--spatial-reader-preview-scale: 1;");
 
     expect(gridRoot).toContain("background: transparent");
     expect(gridAtmosphere).toContain("mask-image: linear-gradient(");

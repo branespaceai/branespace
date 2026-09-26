@@ -201,6 +201,7 @@ def _invoke_memory_recall_profile_participant(
             parent_operation_id=parent_operation_id,
             command_origin=command_origin,
             revalidate_outer_flow=revalidate_outer_flow,
+            profile_owner=prepared_owner,
         )
         admitted_lane = lane_custody._take_semantic_effect_for_profile_fanout(
             _guard=_MEMORY_PROFILE_LANE_EXECUTION_CUSTODY_GUARD,
@@ -309,6 +310,7 @@ def _run_memory_recall_profile_participant(
             parent_operation_id=parent_operation_id,
             command_origin=command_origin,
             revalidate_outer_flow=revalidate_outer_flow,
+            profile_owner=prepared_owner,
         )
         if (
             type(prepared_owner) is not _PreparedMemoryRecallProfileCoordination

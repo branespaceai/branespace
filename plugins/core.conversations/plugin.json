@@ -6,12 +6,315 @@
   "entrypoints": {},
   "capabilities": {
     "provides": [],
-    "requires": []
+    "requires": [],
+    "contracts": [
+      {
+        "contract_id": "channel.inspect.v1",
+        "capability_name": "channel.inspect",
+        "semantic_profile": {
+          "profile_id": "channel.inspect.semantics.v1",
+          "media_type": "text/markdown;charset=utf-8",
+          "document": "All calls require the dedicated Core channel owner and current registered high-risk capability grants. Generic invocation is forbidden. Registration is inert. Settings are canonical bounded provider-owned JSON with no credentials; the local operator selects them. No remote message may select settings, provider, account, chat or path. Account, chat, participant, direction and settings are exact immutable route facts. Provider evidence confers no user or agent authority. No implicit fallback, helper installation, login service, private framework injection or network listener is allowed.\n\nInspection is explicitly local setup only. It returns at most 50 direct-text destinations with exact account and participant evidence; no message bodies. It may inspect the selected helper and chat metadata but may not send or listen."
+        },
+        "request_schema": {
+          "schema_id": "channel.inspect.request.v1",
+          "schema_language": "branespace.closed_json_schema.v1",
+          "schema": {
+            "type": "object",
+            "properties": {
+              "schema_version": {
+                "type": "integer",
+                "const": 1
+              },
+              "settings_json": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 8192
+              },
+              "direction": {
+                "type": "string",
+                "enum": [
+                  "incoming",
+                  "self"
+                ]
+              }
+            },
+            "required": [
+              "schema_version",
+              "settings_json",
+              "direction"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "response_schema": {
+          "schema_id": "channel.inspect.response.v1",
+          "schema_language": "branespace.closed_json_schema.v1",
+          "schema": {
+            "type": "object",
+            "properties": {
+              "schema_version": {
+                "type": "integer",
+                "const": 1
+              },
+              "destinations": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "account_id": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 512
+                    },
+                    "chat_id": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 512
+                    },
+                    "participant_id": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 512
+                    },
+                    "direction": {
+                      "type": "string",
+                      "enum": [
+                        "incoming",
+                        "self"
+                      ]
+                    },
+                    "settings_json": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 8192
+                    },
+                    "label": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 512
+                    }
+                  },
+                  "required": [
+                    "account_id",
+                    "chat_id",
+                    "participant_id",
+                    "direction",
+                    "settings_json",
+                    "label"
+                  ],
+                  "additionalProperties": false
+                },
+                "minItems": 0,
+                "maxItems": 50
+              }
+            },
+            "required": [
+              "schema_version",
+              "destinations"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      {
+        "contract_id": "channel.receive_text.v1",
+        "capability_name": "channel.receive_text",
+        "semantic_profile": {
+          "profile_id": "channel.receive_text.semantics.v1",
+          "media_type": "text/markdown;charset=utf-8",
+          "document": "All calls require the dedicated Core channel owner and current registered high-risk capability grants. Generic invocation is forbidden. Registration is inert. Settings are canonical bounded provider-owned JSON with no credentials; the local operator selects them. No remote message may select settings, provider, account, chat or path. Account, chat, participant, direction and settings are exact immutable route facts. Provider evidence confers no user or agent authority. No implicit fallback, helper installation, login service, private framework injection or network listener is allowed.\n\nReceive requires a live channel.receive.context.v1 supplied by Core. The handler owns one subscription and offers ChannelIncomingText evidence only while the context is active. It starts at the current tail, never replays offline messages, checks exact account and direct-chat membership before offering, rejects old or future messages, groups, attachments, reactions and identified forwards/quotes, and suppresses host echoes. Self-chat requires !brane and strips that prefix. Loss, overflow, identity drift or context revocation closes the helper and intake; no automatic restart. No message admission, model call or approval occurs here."
+        },
+        "request_schema": {
+          "schema_id": "channel.receive_text.request.v1",
+          "schema_language": "branespace.closed_json_schema.v1",
+          "schema": {
+            "type": "object",
+            "properties": {
+              "schema_version": {
+                "type": "integer",
+                "const": 1
+              },
+              "route": {
+                "type": "object",
+                "properties": {
+                  "account_id": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 512
+                  },
+                  "chat_id": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 512
+                  },
+                  "participant_id": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 512
+                  },
+                  "direction": {
+                    "type": "string",
+                    "enum": [
+                      "incoming",
+                      "self"
+                    ]
+                  },
+                  "settings_json": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 8192
+                  }
+                },
+                "required": [
+                  "account_id",
+                  "chat_id",
+                  "participant_id",
+                  "direction",
+                  "settings_json"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "schema_version",
+              "route"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "response_schema": {
+          "schema_id": "channel.receive_text.response.v1",
+          "schema_language": "branespace.closed_json_schema.v1",
+          "schema": {
+            "type": "object",
+            "properties": {
+              "schema_version": {
+                "type": "integer",
+                "const": 1
+              },
+              "state": {
+                "type": "string",
+                "const": "stopped"
+              }
+            },
+            "required": [
+              "schema_version",
+              "state"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      {
+        "contract_id": "channel.send_text.v1",
+        "capability_name": "channel.send_text",
+        "semantic_profile": {
+          "profile_id": "channel.send_text.semantics.v1",
+          "media_type": "text/markdown;charset=utf-8",
+          "document": "All calls require the dedicated Core channel owner and current registered high-risk capability grants. Generic invocation is forbidden. Registration is inert. Settings are canonical bounded provider-owned JSON with no credentials; the local operator selects them. No remote message may select settings, provider, account, chat or path. Account, chat, participant, direction and settings are exact immutable route facts. Provider evidence confers no user or agent authority. No implicit fallback, helper installation, login service, private framework injection or network listener is allowed.\n\nSend requires a committed one-use Core dispatch intent and independently current output or approval-disclosure authority. The text is complete host-approved output or an exact review, at most 16384 UTF-8 bytes, prefixed [Branespace]. It sends once to the sealed direct route using the locally selected native transport, without falling back to another protocol or recipient. It never accepts a recipient from text. Accepted means native helper acceptance, not delivery. Any uncertain dispatch result remains outcome_unknown, never retried. The dedicated helper is closed after this call, on every outcome."
+        },
+        "request_schema": {
+          "schema_id": "channel.send_text.request.v1",
+          "schema_language": "branespace.closed_json_schema.v1",
+          "schema": {
+            "type": "object",
+            "properties": {
+              "schema_version": {
+                "type": "integer",
+                "const": 1
+              },
+              "route": {
+                "type": "object",
+                "properties": {
+                  "account_id": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 512
+                  },
+                  "chat_id": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 512
+                  },
+                  "participant_id": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 512
+                  },
+                  "direction": {
+                    "type": "string",
+                    "enum": [
+                      "incoming",
+                      "self"
+                    ]
+                  },
+                  "settings_json": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 8192
+                  }
+                },
+                "required": [
+                  "account_id",
+                  "chat_id",
+                  "participant_id",
+                  "direction",
+                  "settings_json"
+                ],
+                "additionalProperties": false
+              },
+              "text": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 16384
+              }
+            },
+            "required": [
+              "schema_version",
+              "route",
+              "text"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "response_schema": {
+          "schema_id": "channel.send_text.response.v1",
+          "schema_language": "branespace.closed_json_schema.v1",
+          "schema": {
+            "type": "object",
+            "properties": {
+              "schema_version": {
+                "type": "integer",
+                "const": 1
+              },
+              "state": {
+                "type": "string",
+                "enum": [
+                  "accepted",
+                  "outcome_unknown"
+                ]
+              }
+            },
+            "required": [
+              "schema_version",
+              "state"
+            ],
+            "additionalProperties": false
+          }
+        }
+      }
+    ]
   },
   "brane_types": [
     "core.conversation",
     "core.message",
-    "core.conversation.turn"
+    "core.conversation.turn",
+    "channel.route",
+    "channel.admission",
+    "channel.delivery",
+    "channel.control",
+    "channel.review"
   ],
   "relation_types": [
     "core.conversation.has_message",
@@ -28,7 +331,12 @@
     "core.conversation.turn.executed_as_agent_run",
     "core.message.generated_by_agent_run",
     "core.conversation.turn.input_artifact_version",
-    "core.conversation.turn.generated_artifact_version"
+    "core.conversation.turn.generated_artifact_version",
+    "channel.conversation",
+    "channel.profile",
+    "channel.route",
+    "channel.result",
+    "channel.source"
   ],
   "event_types": [
     "kernel.conversation.session.renamed",
@@ -43,7 +351,9 @@
     "kernel.conversation.turn.context_selected",
     "kernel.conversation.turn.completed",
     "kernel.conversation.turn.failed",
-    "kernel.conversation.turn.outcome_unknown"
+    "kernel.conversation.turn.outcome_unknown",
+    "kernel.remote_channel.recorded",
+    "kernel.remote_channel.control_received"
   ],
   "projections": [
     "conversation_agent_turns",

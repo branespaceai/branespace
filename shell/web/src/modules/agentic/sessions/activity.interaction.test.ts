@@ -2,9 +2,49 @@ import { createWorkspaceFixture } from "../interactionFixtures/workspace.test.fi
 import { describe, test, vi, expect } from "vitest";
 import { completedSessionTurn, completedSubmission, sessionWithTurn, emptySession, sessionActivity, SESSION_ID } from "../interactionFixtures/sessions.test.fixture";
 import type { AgentSessionTurn, AgentSessionView, AgentSessionActivity, AgenticViewOperations } from "../../../contracts/agents/agentic";
-import { waitForAbort, waitFor, queryButton } from "../interactionFixtures/browser.test.fixture";
+import { waitForAbort, waitFor, queryButton, flushMicrotasks } from "../interactionFixtures/browser.test.fixture";
 describe("Agentic workspace interaction boundary", () => {
   const { renderAgentic } = createWorkspaceFixture();
+
+  test("resumes a background run's activity cursor without accepting its closed stream", async () => {
+    const running: AgentSessionTurn = {
+      ...completedSessionTurn(["Work while another session is open."], completedSubmission()),
+      state: "running", revision: 2, outputMessageId: null,
+      outputTextBlocks: [], terminalAt: null,
+    };
+    const streamAgentSession = vi.fn<NonNullable<AgenticViewOperations["streamAgentSession"]>>(
+      async ({ signal }) => waitForAbort(signal),
+    );
+    const { host, controller } = await renderAgentic({
+      durableSession: sessionWithTurn(emptySession(), running), streamAgentSession,
+    });
+    await waitFor(() => streamAgentSession.mock.calls.length === 1);
+    const firstStream = streamAgentSession.mock.calls[0]![0];
+    firstStream.onActivity?.(sessionActivity(running.turnId, 7, "First live update."));
+    await flushMicrotasks();
+    expect(host.textContent).toContain("First live update.");
+
+    await controller.deactivate?.();
+    expect(firstStream.signal?.aborted).toBe(true);
+    firstStream.onActivity?.(sessionActivity(running.turnId, 8, "Closed stream must be ignored."));
+    expect(host.textContent).not.toContain("Closed stream must be ignored.");
+    await controller.activate?.();
+    await waitFor(() => streamAgentSession.mock.calls.length === 2);
+    const nextStream = streamAgentSession.mock.calls[1]![0];
+    expect(nextStream.activityAfterByTurn).toEqual({ [running.turnId]: 7 });
+    nextStream.onActivity?.(sessionActivity(running.turnId, 7, "Duplicate replay must be ignored."));
+    nextStream.onActivity?.(sessionActivity(running.turnId, 8, "Resumed live update."));
+    await flushMicrotasks();
+    expect(host.textContent).not.toContain("Duplicate replay must be ignored.");
+    expect(host.textContent).toContain("Resumed live update.");
+    const history = host.querySelector<HTMLElement>(".agentic-history")!;
+    const removeChild = vi.spyOn(history, "removeChild");
+    nextStream.onActivity?.(sessionActivity(running.turnId, 9, "Disposed pending update."));
+    await controller.dispose();
+    await flushMicrotasks();
+    expect(removeChild).not.toHaveBeenCalled();
+    removeChild.mockRestore();
+  });
 
 
   test.each([
@@ -37,6 +77,7 @@ describe("Agentic workspace interaction boundary", () => {
       kind: "output_text_snapshot", sourceClass: "core", payload: { text_blocks: blocks },
     });
     preview(2, ["First complete answer."]);
+    await flushMicrotasks();
     expect(host.querySelector(".agentic-session-live-output")?.textContent).toBe("First complete answer.");
     preview(3, ["Replacement answer.", "Second block."]);
     preview(3, ["Duplicate must not replace."]);
@@ -45,6 +86,7 @@ describe("Agentic workspace interaction boundary", () => {
       ...sessionActivity(running.turnId, 4, ""),
       kind: "output_text_delta", sourceClass: "model", payload: { text: "Late delta." },
     });
+    await flushMicrotasks();
     expect(host.querySelector(".agentic-session-live-output")?.textContent)
       .toBe("Replacement answer.\n\nSecond block.");
     const assistant = host.querySelector<HTMLElement>(".agentic-session-message--assistant");
@@ -59,12 +101,20 @@ describe("Agentic workspace interaction boundary", () => {
       outputMessageId: state === "completed" ? completed.outputMessageId : null,
       outputTextBlocks: state === "completed" ? ["Canonical final answer."] : [],
     };
+    preview(5, ["Queued preview must not survive the canonical snapshot."]);
     emitSnapshot?.(sessionWithTurn(emptySession(), stopped));
-    preview(5, ["Late snapshot must not revive."]);
+    const history = host.querySelector<HTMLElement>(".agentic-history")!;
+    const removeChild = vi.spyOn(history, "removeChild");
+    await flushMicrotasks();
+    expect(removeChild).not.toHaveBeenCalled();
+    removeChild.mockRestore();
+    preview(6, ["Late snapshot must not revive."]);
     emitSnapshot?.(sessionWithTurn(emptySession(), running));
-    preview(6, ["Stale running state must not revive."]);
+    preview(7, ["Stale running state must not revive."]);
+    await flushMicrotasks();
     expect(host.querySelector(".agentic-session-live-output")).toBeNull();
     expect(host.textContent).not.toContain("Replacement answer.");
+    expect(host.textContent).not.toContain("Queued preview");
     expect(host.textContent).not.toContain("Finishing…");
     expect(host.textContent).not.toContain("must not revive");
     expect(host.querySelector(".agentic-live-output-announcer")?.textContent).toBe("");
@@ -211,6 +261,7 @@ describe("Agentic workspace interaction boundary", () => {
       sourceClass: "model",
       payload: { text: " Another streamed fragment." },
     });
+    await flushMicrotasks();
     const activeProgress = rendered.host.querySelector<HTMLDetailsElement>(
       "details.agentic-live-activity",
     );
@@ -256,6 +307,7 @@ describe("Agentic workspace interaction boundary", () => {
       sourceClass: "agent",
       payload: { message: "Continuing bounded work." },
     });
+    await flushMicrotasks();
     const replacedProgress = rendered.host.querySelector<HTMLDetailsElement>(
       "details.agentic-live-activity",
     )!;
@@ -281,6 +333,7 @@ describe("Agentic workspace interaction boundary", () => {
       sourceClass: "agent",
       payload: { message: "Preparing the final response." },
     });
+    await flushMicrotasks();
     expect(
       rendered.host.querySelector<HTMLElement>(".agentic-session-status")
         ?.textContent,
@@ -348,6 +401,7 @@ describe("Agentic workspace interaction boundary", () => {
       sourceClass: "agent",
       payload: { message: "Retained terminal activity." },
     });
+    await flushMicrotasks();
     expect(rendered.host.textContent).toContain("Retained terminal activity.");
     expect(
       rendered.host.querySelector<HTMLElement>(".agentic-session-status")
@@ -410,6 +464,8 @@ describe("Agentic workspace interaction boundary", () => {
     });
 
     await waitFor(() => streamAgentSession.mock.calls.length === 1);
+    const history = rendered.host.querySelector<HTMLElement>(".agentic-history")!;
+    const removeChild = vi.spyOn(history, "removeChild");
     for (let sequence = 1; sequence <= 512; sequence += 1) {
       emitActivity?.({
         sessionId: SESSION_ID,
@@ -437,6 +493,12 @@ describe("Agentic workspace interaction boundary", () => {
       });
     }
 
+    expect(removeChild).not.toHaveBeenCalled();
+    await flushMicrotasks();
+    // One transcript replacement for the whole decoded burst, while all 512
+    // retained events and the latest cursor remain represented.
+    expect(removeChild).toHaveBeenCalledTimes(2);
+    removeChild.mockRestore();
     const items = rendered.host.querySelectorAll(
       ".agentic-session-activity__item",
     );
@@ -457,6 +519,11 @@ describe("Agentic workspace interaction boundary", () => {
     );
 
     await rendered.controller.deactivate?.();
+    await rendered.controller.activate?.();
+    await waitFor(() => streamAgentSession.mock.calls.length === 2);
+    expect(streamAgentSession.mock.calls[1]?.[0].activityAfterByTurn).toEqual({
+      [running.turnId]: 514,
+    });
   }, 10_000);
 
   test("replays retained terminal activity once after load and explicit refresh without polling", async () => {

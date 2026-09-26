@@ -6,6 +6,10 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
+from branespace.kernel.domain.governance.remote_channels import (
+    require_remote_approval_context,
+    text_commitment,
+)
 from branespace.kernel.domain.models.model_inference_authority import (
     MODEL_INFER_DATA_EGRESS_CLASSES,
 )
@@ -43,6 +47,7 @@ from branespace.kernel.domain.tools.agent.values.primitives import (
 )
 
 TOOL_OPERATION_APPROVAL_SCHEMA_ID = "agent.run.tool_operation_approval.v1"
+TOOL_REMOTE_OPERATION_APPROVAL_SCHEMA_ID = "agent.run.remote_tool_operation_approval.v1"
 TOOL_DELEGATED_OPERATION_APPROVAL_SCHEMA_ID = "agent.run.tool_delegated_operation_approval.v1"
 TOOL_REMEMBERED_OPERATION_APPROVAL_SCHEMA_ID = "agent.run.tool_remembered_operation_approval.v1"
 TOOL_DELEGATION_ALLOWANCE_SCHEMA_ID = "agent.run.tool_delegation_allowance.v1"
@@ -169,8 +174,10 @@ def _object(value: Any, fields: frozenset[str] | set[str]) -> Mapping[str, Any]:
 _time = tool_timestamp
 
 
-def _presenter(value: Mapping[str, Any], *, decision_required: bool) -> None:
-    if value["presenter_origin"] not in ("local.cli", "local.http"):
+def _presenter(value: Mapping[str, Any], *, decision_required: bool, remote=False) -> None:
+    if value["presenter_origin"] not in (
+        ("remote.channel",) if remote else ("local.cli", "local.http")
+    ):
         _invalid()
     require_correlation_id(value["presenter_session_id"])
     proof = value["presenter_decision_proof_digest"]
@@ -227,9 +234,15 @@ class ToolOperationApproval:
             isinstance(snapshot, Mapping)
             and snapshot.get("schema_id") == TOOL_REMEMBERED_OPERATION_APPROVAL_SCHEMA_ID
         )
+        remote = (
+            isinstance(snapshot, Mapping)
+            and snapshot.get("schema_id") == TOOL_REMOTE_OPERATION_APPROVAL_SCHEMA_ID
+        )
         fields = (
             _APPROVAL_FIELDS | {"delegation_allowance_id", "delegation_allowance_digest"}
             if delegated
+            else _APPROVAL_FIELDS | {"remote_channel"}
+            if remote
             else _APPROVAL_FIELDS
             | {
                 "remembered_approval_id",
@@ -246,6 +259,8 @@ class ToolOperationApproval:
             if delegated
             else TOOL_REMEMBERED_OPERATION_APPROVAL_SCHEMA_ID
             if remembered
+            else TOOL_REMOTE_OPERATION_APPROVAL_SCHEMA_ID
+            if remote
             else TOOL_OPERATION_APPROVAL_SCHEMA_ID,
         )
         state = value["state"]
@@ -319,7 +334,12 @@ class ToolOperationApproval:
         if value["result_disclosure_class"] != RESULT_DISCLOSURE_CLASS:
             _invalid()
         decided = state in ("approved", "consumed", "denied") or value["revision"] == 3
-        _presenter(value, decision_required=decided and not remembered)
+        _presenter(value, decision_required=decided and not remembered, remote=remote)
+        if remote:
+            try:
+                require_remote_approval_context(value["remote_channel"])
+            except ValueError:
+                _invalid()
         if not decided and value["presenter_decision_proof_digest"] is not None:
             _invalid()
         if (
@@ -357,6 +377,18 @@ class ToolOperationApproval:
     @property
     def delegated(self) -> bool:
         return self.payload["schema_id"] == TOOL_DELEGATED_OPERATION_APPROVAL_SCHEMA_ID
+
+    @property
+    def remote(self) -> bool:
+        return self.payload["schema_id"] == TOOL_REMOTE_OPERATION_APPROVAL_SCHEMA_ID
+
+    @property
+    def actor_id(self) -> str:
+        if self.remote:
+            return (
+                "remote.channel:" + text_commitment(self.payload["remote_channel"]["route_id"])[7:]
+            )
+        return "local.node.operator"
 
     @property
     def remembered(self) -> bool:

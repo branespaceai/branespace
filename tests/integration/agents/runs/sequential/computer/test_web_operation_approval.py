@@ -7,6 +7,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from threading import Event as ThreadEvent
 from threading import Lock, RLock, Thread
+from unittest.mock import patch
 
 from branespace.app.services.agents.runs.sequential.callbacks.computer.approval.approval import (
     SequentialComputerOperationApprovalCancelled,
@@ -33,6 +34,7 @@ from branespace.app.services.agents.runs.sequential.http.challenge.contracts imp
 from branespace.app.services.governance.local_access.web_shell_presenter import (
     InMemoryWebShellPresenterRegistry,
     WebShellPresenterBootstrap,
+    WebShellPresenterSession,
 )
 from branespace.bootstrap.home.paths import ensure_home
 from branespace.data_layer.sqlite.agents.delegations import (
@@ -136,16 +138,56 @@ class SequentialWebComputerOperationApprovalTests(unittest.TestCase):
         self.connection.close()
         self._tmpdir.cleanup()
 
+    def test_other_live_presenter_reports_no_approval_when_nothing_is_pending(self) -> None:
+        presenter = self._presenter()
+        other_session = self._another_presenter_session()
+
+        result = presenter.get_computer_operation_approval(
+            presenter_session_id=other_session.presenter_session_id
+        )
+
+        self.assertIs(result.state, SequentialHttpOperationApprovalQueryState.NONE)
+        self.assertIsNone(result.approval_id)
+        self.assertIsNone(result.packet)
+        self._assert_no_t1_facts()
+
+        for unavailable_selector in (_id(914), "not-a-session"):
+            with self.subTest(selector=unavailable_selector):
+                unavailable = presenter.get_computer_operation_approval(
+                    presenter_session_id=unavailable_selector
+                )
+                self.assertIs(
+                    unavailable.state,
+                    SequentialHttpOperationApprovalQueryState.UNAVAILABLE,
+                )
+                self.assertIsNone(unavailable.approval_id)
+                self.assertIsNone(unavailable.packet)
+
+        presenter.close()
+        self.assertIs(
+            presenter.get_computer_operation_approval(
+                presenter_session_id=other_session.presenter_session_id
+            ).state,
+            SequentialHttpOperationApprovalQueryState.UNAVAILABLE,
+        )
+
     def test_web_prepare_query_approve_replay_and_t1_consumption(self) -> None:
         presenter = self._presenter()
         results: list[SequentialHttpOperationApprovalDecisionState] = []
+        other_session = self._another_presenter_session()
 
         def decide() -> None:
             packet = self._wait_for_packet(presenter)
-            self.assertIs(
-                presenter.get_computer_operation_approval(presenter_session_id=_id(914)).state,
-                SequentialHttpOperationApprovalQueryState.UNAVAILABLE,
-            )
+            for selector in (_id(914), other_session.presenter_session_id):
+                unavailable = presenter.get_computer_operation_approval(
+                    presenter_session_id=selector
+                )
+                self.assertIs(
+                    unavailable.state,
+                    SequentialHttpOperationApprovalQueryState.UNAVAILABLE,
+                )
+                self.assertIsNone(unavailable.approval_id)
+                self.assertIsNone(unavailable.packet)
             command = self._command(packet, SequentialRunApprovalDecisionValue.APPROVE)
             results.append(presenter.decide_computer_operation_approval(command).state)
             results.append(presenter.decide_computer_operation_approval(command).state)
@@ -686,6 +728,54 @@ class SequentialWebComputerOperationApprovalTests(unittest.TestCase):
         self._join(thread)
         self.assertEqual(observed, [SequentialHttpOperationApprovalQueryState.UNAVAILABLE])
         self._assert_no_t1_facts()
+
+    def test_other_presenter_cannot_clear_recorded_decision_uncertainty(self) -> None:
+        presenter = self._presenter()
+        other_session = self._another_presenter_session()
+        decisions: list[SequentialHttpOperationApprovalDecisionState] = []
+
+        def fail_approval() -> None:
+            packet = self._wait_for_packet(presenter)
+            with patch.object(
+                InMemoryWebShellPresenterRegistry,
+                "apply_verified_proof",
+                side_effect=RuntimeError("deterministic approval persistence uncertainty"),
+            ):
+                decisions.append(
+                    presenter.decide_computer_operation_approval(
+                        self._command(packet, SequentialRunApprovalDecisionValue.APPROVE)
+                    ).state
+                )
+
+        thread = Thread(target=fail_approval)
+        thread.start()
+        with self.assertRaises(SequentialComputerOperationApprovalOutcomeUnknown):
+            self._ceremony(presenter).approve_operation(
+                delegation=self.delegation,
+                preparation=self._preparation(_id(117)),
+                request=_request(),
+                callback_ordinal=1,
+                predicate_ordinal=1,
+            )
+        self._join(thread)
+        self.assertEqual(decisions, [SequentialHttpOperationApprovalDecisionState.OUTCOME_UNKNOWN])
+
+        result = presenter.get_computer_operation_approval(
+            presenter_session_id=other_session.presenter_session_id
+        )
+        self.assertIs(result.state, SequentialHttpOperationApprovalQueryState.UNAVAILABLE)
+        self.assertIsNone(result.approval_id)
+        self.assertIsNone(result.packet)
+        self._assert_no_t1_facts()
+
+    def _another_presenter_session(self) -> WebShellPresenterSession:
+        return self.registry.redeem(
+            bootstrap=WebShellPresenterBootstrap(handoff_code=self.registry.issue_handoff()),
+            shell_origin=_ORIGIN,
+            actor_id=SEQUENTIAL_RUN_ACTOR_ID,
+            authority_scope=_SCOPE,
+            host_generation_id=_id(4),
+        )
 
     def _presenter(
         self,

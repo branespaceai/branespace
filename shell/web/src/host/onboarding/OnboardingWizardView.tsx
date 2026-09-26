@@ -18,7 +18,7 @@ import { InfoIcon } from "../system/plugins/RegistryPresentation";
 import { UiAlert, UiAsyncButton, UiKeyValueTable, UiLoadingIndicator, UiTooltip } from "../ui/UiPrimitives";
 import { ProviderSetupTable } from "./ProviderSetupTable";
 import type { ProviderRole, ProviderSelection } from "./providerSelection";
-import { MissingPluginSources } from "./OnboardingNotices";
+import { MissingPluginSources, OnboardingPluginRepairActions } from "./OnboardingNotices";
 
 export type DiscoveryRole = ProviderRole;
 export type OnboardingStepIndex = 0 | 1 | 2 | 3 | 4;
@@ -47,6 +47,9 @@ export interface OnboardingWizardViewModel {
   readonly setRegistryAction: (action: RegistryContinueAction | undefined) => void;
   readonly refreshSources: () => Promise<void>;
   readonly error: Accessor<string | undefined>;
+  readonly repairPluginIds: Accessor<readonly string[]>;
+  readonly pluginRepairAvailable: Accessor<boolean>;
+  readonly openPluginRepair: (pluginId: string) => void;
   readonly progress: Accessor<string | undefined>;
   readonly activity: Accessor<OnboardingActivity | undefined>;
   readonly inference: ProviderSelection;
@@ -97,7 +100,8 @@ export function OnboardingWizardView(props: OnboardingWizardViewProps) {
         <div class="onboarding__footer-stack">
           <Show when={model.error()}>
             {(text) => (
-              <UiAlert severity="error" title="Setup could not continue" class="onboarding__notice">
+              <UiAlert severity="error" title="Setup could not continue" class="onboarding__notice"
+                actions={<OnboardingPluginRepairActions model={model} />}>
                 {text()}
               </UiAlert>
             )}
@@ -116,7 +120,8 @@ export function OnboardingWizardView(props: OnboardingWizardViewProps) {
               model.snapshot()?.readinessState !== "ready"
             }
           >
-            <UiAlert severity="warning" class="onboarding__notice" title="Setup needs attention">
+            <UiAlert severity="warning" class="onboarding__notice" title="Setup needs attention"
+              actions={<OnboardingPluginRepairActions model={model} />}>
               {onboardingReadinessMessage(model.snapshot()!)}
             </UiAlert>
           </Show>

@@ -18,6 +18,7 @@ import {
 } from "../catalog/SystemProfilePresentation";
 import { ProfileDisclosure, ProfileIconAction } from "../configuration/ProfileControls";
 import { SystemRunProfileEditor } from "./SystemRunProfileEditor";
+import type { NativeToolBindings } from "../configuration/NativeToolFields";
 import { UiAlert, UiAsyncButton, UiKeyValueTable, UiTooltip } from "../../../ui/UiPrimitives";
 import type {
   FunctionToolProfile,
@@ -271,7 +272,7 @@ export function SystemRunProfilesPanel(props: SystemRunProfilesPanelProps) {
     closeDelete();
   }
 
-  async function submitEditor(tools?: AgentToolSelection) {
+  async function submitEditor(tools?: AgentToolSelection, nativeTools?: NativeToolBindings) {
     const state = editor();
     if (state === undefined) return;
     if (
@@ -287,14 +288,14 @@ export function SystemRunProfilesPanel(props: SystemRunProfilesPanelProps) {
       state.mode === "create"
         ? family === "model-only"
           ? await controller.createCompositionPreset(makeDefault())
-          : await controller.createSequentialPreset(makeDefault(), tools, props.functionTools?.profiles)
+          : await controller.createSequentialPreset(makeDefault(), tools, props.functionTools?.profiles, nativeTools)
         : state.profile.family === "model-only"
           ? await controller.replaceCompositionPreset(
               state.profile.preset.presetId,
               state.profile.preset.revision,
             )
           : state.profile.family === "sequential" &&
-            (await controller.replaceSequentialPreset(state.profile.preset, tools, props.functionTools?.profiles));
+            (await controller.replaceSequentialPreset(state.profile.preset, tools, props.functionTools?.profiles, nativeTools));
     if (tools) await props.functionProfiles.refresh();
     if (succeeded) closeEditor();
   }
@@ -495,6 +496,7 @@ export function SystemRunProfilesPanel(props: SystemRunProfilesPanelProps) {
                     createMode={state().mode === "create"}
                     makeDefault={makeDefault()}
                     operationsAvailable={props.operations !== undefined}
+                    nativeToolOperations={props.operations}
                     agenticHostAvailable={props.agenticHost !== undefined}
                     controller={controller}
                     memoryManagement={props.memoryManagement}
@@ -504,7 +506,7 @@ export function SystemRunProfilesPanel(props: SystemRunProfilesPanelProps) {
                     onBusyChange={setFunctionEditorBusy}
                     onMakeDefaultChange={setMakeDefault}
                     onCancel={dismissEditor}
-                    onSubmit={(tools) => void submitEditor(tools)}
+                    onSubmit={(tools, nativeTools) => void submitEditor(tools, nativeTools)}
                   />
                 }
               >
@@ -512,6 +514,7 @@ export function SystemRunProfilesPanel(props: SystemRunProfilesPanelProps) {
                   preset={functionPreset(state())}
                   initialStep={editorInitialStep(state())}
                   services={props.functionTools}
+                  nativeToolOperations={props.operations}
                   providers={controller.agenticProviders()}
                   memoryManagement={props.memoryManagement}
                   draftName={controller.compositionDisplayName()}

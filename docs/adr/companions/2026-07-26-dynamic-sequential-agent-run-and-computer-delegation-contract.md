@@ -20,6 +20,12 @@ consent, finite computer delegation, typed callback behavior, per-Move effect
 ordering, worker custody, CLI/HTTP mapping, restart classification, and
 conformance remain profile-correlated.
 
+ADR-123's 2026-09-25 approval-absence amendment narrows only the live approval
+GET's empty result: Section 12 permits another explicitly selected live
+presenter to receive content-free `none` under the same actor, authority scope,
+Shell Origin, and host generation. Pending packets, decisions, uncertain
+outcomes, public package identities, and invocation authority remain unchanged.
+
 ADR-159's 2026-09-16 optional-attachment amendment admits its additive
 `agent.run.sequential.conversation_contextual_function_tools_trusted_host.v2`
 profile with request `agent.run.request.sequential_conversation_contextual.v4`.
@@ -3634,11 +3640,22 @@ approval state change and signals its already-live owner.
 
 The live operation-approval GET is authenticated, no-store, and bound to the
 outer challenge plus exact presenter session. It requires the single request
-header `Branespace-Presenter-Session-Id` with one canonical UUID exactly equal
-to the Run-bound session id. The header is a selector, not a credential, and
+header `Branespace-Presenter-Session-Id` with one canonical UUID. Packet reads
+require that selector to equal the current Run-bound presenter session id or
+its authenticated rotation successor. The header is a selector, not a credential, and
 is otherwise accepted only by ADR-147's durable sequential-turn submission;
-absent, duplicate, malformed, null, or mismatched values reject without
-session search. The GET returns the sole
+absent, duplicate, malformed, or null values reject without session search.
+A different selector permits only a content-free `none` response when the
+same server-generation owner is live, its Run-bound presenter remains live,
+and it proves no approval is pending. The explicitly supplied requester must
+resolve as a live exact presenter with the same actor, authority scope, Shell
+Origin, and host generation. An unknown, stale, expired, wrong-scope, or
+wrong-generation requester remains unavailable. This performs no session
+search, chooses no presenter, and grants no packet or decision authority.
+When an approval is pending, a mismatched selector remains unavailable.
+Closed or missing ownership remains unavailable; recorded uncertainty cannot
+become `none` through this exception.
+The GET returns the sole
 transient packet only while that same server-generation coordinator owns the
 pending callback. It exposes no challenge token, session key, or proof
 material. No live owner returns metadata-only

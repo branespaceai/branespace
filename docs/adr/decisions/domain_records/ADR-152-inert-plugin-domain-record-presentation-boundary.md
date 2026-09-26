@@ -17,6 +17,13 @@ closed bridge. The declaration and renderer here remain inert and host-owned;
 the iframe supplies no values, action id, direct mutation, or tombstone
 confirmation.
 
+ADR-153's owner-approved 2026-09-25 v3 amendment separately permits bound-record
+draft proposals followed by trusted host review. Its `propose_update` path does
+not require this ADR's presentation declaration and does not change the inert
+renderer, the existing `present_*` methods, or canonical CRUD semantics. Only
+that new path may receive proposed values from a frame; target authority,
+schema/revision validation, action identity and approval remain host-owned.
+
 Amended in place on 2026-08-31 after ADR-150's bounded same-manifest record
 references and one bounded integer field required the existing fixed host
 renderer to represent those two generic schema shapes. The old rule admitted

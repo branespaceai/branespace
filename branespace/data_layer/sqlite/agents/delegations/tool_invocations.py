@@ -281,7 +281,7 @@ class SQLiteToolInvocationStore:
             event = self._events.append(
                 event_type=TOOL_INVOCATION_RESERVED_EVENT,
                 source=TOOL_INVOCATION_EVENT_SOURCE,
-                actor_id="local.node.operator",
+                actor_id=approved.actor_id,
                 payload=exact.reserved_fact(),
             )
             self._branes.create_brane(
@@ -331,7 +331,7 @@ class SQLiteToolInvocationStore:
             self._events.append(
                 event_type=TOOL_INVOCATION_DISPATCH_EVENT,
                 source=TOOL_INVOCATION_EVENT_SOURCE,
-                actor_id="local.node.operator",
+                actor_id=current.reservation.approval.actor_id,
                 payload=fact,
             )
             result = self._read(current.reservation.payload["invocation_id"])
@@ -376,7 +376,7 @@ class SQLiteToolInvocationStore:
             self._events.append(
                 event_type=TOOL_INVOCATION_SETTLED_EVENT,
                 source=TOOL_INVOCATION_EVENT_SOURCE,
-                actor_id="local.node.operator",
+                actor_id=current.reservation.approval.actor_id,
                 payload=fact,
             )
             result = self._read(current.reservation.payload["invocation_id"])

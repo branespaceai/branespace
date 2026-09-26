@@ -32,6 +32,9 @@ from branespace.app.services.agents.runs.sequential.execution.currentness.durabl
     _inspect_lifecycle_durable_currentness,
     _lineage_matches,
 )
+from branespace.app.services.agents.runs.sequential.execution.currentness.transactions import (
+    runtime_currentness_transaction,
+)
 from branespace.app.services.agents.runs.sequential.execution.lifecycle.lifecycle_types import (
     SequentialMoveRole,
 )
@@ -226,11 +229,16 @@ class FunctionToolRunCurrentness:
         )
 
     def _read_boundary(self, selected, *, allow_cancellation=False):
+        remote = self._computer._run_resource._remote_presenter_context_for_operation_approval()
+        if remote is not None and not allow_cancellation:
+            remote.require_in_connection(self._connection)
         self._require_live_worker()
         delegation = self._rows(allow_cancellation=allow_cancellation)
         evidence = self._read_composition(delegation, selected)
         self._require_live_worker()
         self._rows(allow_cancellation=allow_cancellation)
+        if remote is not None and not allow_cancellation:
+            remote.require_in_connection(self._connection)
         return evidence
 
     def _read_composition(self, delegation, selected, *, connection=None, cancellation=False):
@@ -439,7 +447,7 @@ class FunctionToolRunCurrentness:
 
     def prepare_computer_operation(self, *, delegation, run_id, operation_id):
         self._check()
-        with self._transactions.transaction() as scope:
+        with runtime_currentness_transaction(self._transactions) as scope:
             self.read_current_boundary(scope, ())
             if run_id != self._run.id or self._rows() != delegation:
                 raise FunctionToolSessionUnavailable("function_tool_session_computer_changed")
@@ -519,7 +527,7 @@ class FunctionToolRunCurrentness:
             if role is not SequentialMoveRole.MODEL_INFERENCE:
                 self._require_retained_role(role)
             self._require_live_worker(allow_ready=False)
-            with self._transactions.transaction() as scope:
+            with runtime_currentness_transaction(self._transactions) as scope:
                 self.read_current_boundary(scope, ())
                 self._model_move(move_id, callback_ordinal, MoveState.COMPLETED, role=role)
             return True

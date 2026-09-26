@@ -253,6 +253,28 @@ class AcceptedPluginDomainRecordAdrTests(unittest.TestCase):
             with self.subTest(clause=clause):
                 self.assertIn(clause, decision)
 
+    def test_expected_authority_guards_source_identity_without_selecting_a_dataset(self) -> None:
+        for number in ("150", "154"):
+            decision = _normalized_decision(number)
+            for clause in (
+                "`expected_authority`",
+                "`mode_id`",
+                "`settings_revision`",
+                "`scope_digest`",
+            ):
+                with self.subTest(number=number, clause=clause):
+                    self.assertIn(clause, decision)
+        decision = _normalized_decision("154")
+        for clause in (
+            "all fields with the actual sealed dispatch route before provider entry",
+            "never a way to choose a mode, connection or old dataset",
+            "scope digest detects connection replacement",
+            "guard remains host-private for installed views",
+            "public provider-contract bytes remain unchanged",
+        ):
+            with self.subTest(clause=clause):
+                self.assertIn(clause, decision)
+
 
 if __name__ == "__main__":
     unittest.main()

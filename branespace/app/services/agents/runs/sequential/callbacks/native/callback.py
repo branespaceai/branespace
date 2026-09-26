@@ -360,6 +360,8 @@ class SequentialNativeToolMoveFacts:
             "vault": self._custody.vault,
             "pre_provider_revalidation": revalidate,
         }
+        if self._custody.remote is not None:
+            common["remote"] = self._custody.remote
         if self._identity.role is SequentialMoveRole.IMAGE_GENERATION:
             drafts = self._custody.image_drafts
             if (

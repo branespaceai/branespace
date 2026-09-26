@@ -76,6 +76,7 @@ class HttpPluginSurfaceTests(unittest.TestCase):
             root = Path(tmpdir)
             app_home = ensure_home(root / ".branespace")
             initialize_database(app_home)
+            (app_home / "plugins").mkdir(exist_ok=True)
             plugin_source_root = root / "plugin-sources"
             enabled_manifest = plugin_source_root / "fixture.enabled" / "plugin.json"
             source_only_manifest = plugin_source_root / "fixture.source_only" / "plugin.json"
@@ -114,7 +115,7 @@ class HttpPluginSurfaceTests(unittest.TestCase):
                 response.json(),
                 {
                     "app_home": str(app_home),
-                    "source_roots": [str(plugin_source_root)],
+                    "source_roots": [str(plugin_source_root), str(app_home / "plugins")],
                     "source_discovered_count": 2,
                     "source_error_count": 0,
                     "source_conflict_count": 0,
@@ -140,6 +141,10 @@ class HttpPluginSurfaceTests(unittest.TestCase):
                             "enabled": True,
                             "activated": False,
                             "runtime_loaded": False,
+                            "source_only": False,
+                            "summary": None,
+                            "description": None,
+                            "runtime_reconciliation_required": None,
                         },
                         {
                             "plugin_id": source_only_plugin_id,
@@ -157,6 +162,10 @@ class HttpPluginSurfaceTests(unittest.TestCase):
                             "enabled": False,
                             "activated": False,
                             "runtime_loaded": False,
+                            "source_only": False,
+                            "summary": None,
+                            "description": None,
+                            "runtime_reconciliation_required": None,
                         },
                     ],
                 },
@@ -246,6 +255,10 @@ class HttpPluginSurfaceTests(unittest.TestCase):
                         "enabled": True,
                         "activated": True,
                         "runtime_loaded": True,
+                        "source_only": False,
+                        "summary": None,
+                        "description": None,
+                        "runtime_reconciliation_required": False,
                     }
                 ],
             )

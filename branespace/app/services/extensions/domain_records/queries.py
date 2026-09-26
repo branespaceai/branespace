@@ -6,6 +6,9 @@ from collections.abc import Iterable, Mapping
 from pathlib import Path
 from typing import Any
 
+from branespace.app.services.extensions.domain_records.authority import (
+    require_expected_local_domain_record_authority,
+)
 from branespace.app.services.extensions.domain_records.catalog import (
     ActivatedDomainRecordType,
     DomainRecordCatalogUnavailable,
@@ -91,6 +94,7 @@ def read_domain_record(
     record_type_id: str,
     declaration_digest: str,
     record_id: str,
+    expected_authority: Mapping[str, Any] | None = None,
 ) -> DomainRecordReadResult | None:
     source_roots = tuple(plugin_source_roots)
     activated = resolve_activated_domain_record_type(
@@ -99,6 +103,12 @@ def read_domain_record(
         declaring_plugin_id=declaring_plugin_id,
         record_type_id=record_type_id,
         declaration_digest=declaration_digest,
+    )
+    require_expected_local_domain_record_authority(
+        app_home=app_home,
+        plugin_source_roots=source_roots,
+        declaring_plugin_id=declaring_plugin_id,
+        expected_authority=expected_authority,
     )
     reference_target_types = _reference_target_brane_types(
         app_home=app_home,
@@ -132,6 +142,12 @@ def read_domain_record(
             )
     finally:
         connection.close()
+    require_expected_local_domain_record_authority(
+        app_home=app_home,
+        plugin_source_roots=source_roots,
+        declaring_plugin_id=declaring_plugin_id,
+        expected_authority=expected_authority,
+    )
     if row is None:
         return None
     if exact_document is None:

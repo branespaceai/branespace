@@ -1,4 +1,4 @@
-import { profileButton, profileOptions, profileValue, changeProfileControl } from "../configuration/profileTestControls";
+import { profileButton, profileStep, profileOptions, profileValue, changeProfileControl } from "../configuration/profileTestControls";
 export { profileOptions, profileValue } from "../configuration/profileTestControls";
 import { createSignal } from "solid-js";
 import { render } from "solid-js/web";
@@ -201,14 +201,14 @@ export function input(host: HTMLElement, label: string) {
 export const button = profileButton;
 
 export function finishButton(host: HTMLElement) {
-  button(host, "Review").dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+  profileStep(host, "Review").dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
   return button(host, "Finish");
 }
 
 export const change = changeProfileControl;
 
 export async function chooseComposition(host: HTMLElement) {
-  await vi.waitFor(() => expect(button(host, "Purpose").disabled).toBe(false));
+  await vi.waitFor(() => expect(button(host, "Go to profile step").disabled).toBe(false));
   change(input(host, "Profile name"), DRAFT.displayName);
   change(select(host, "Function-tool input support"), TEXT_FUNCTION_TOOLS);
   await vi.waitFor(() =>
@@ -240,10 +240,10 @@ export async function loadConnection(host: HTMLElement) {
 }
 
 export async function loadTools(host: HTMLElement) {
-  await vi.waitFor(() => expect(button(host, "Review").disabled).toBe(false));
+  await vi.waitFor(() => expect(button(host, "Go to profile step").disabled).toBe(false));
   toolLoadButton(host).click();
   await vi.waitFor(() =>
     expect(input(host, "Select tool Read notes")).not.toBeNull(),
   );
-  await vi.waitFor(() => expect(button(host, "Review").disabled).toBe(false));
+  await vi.waitFor(() => expect(button(host, "Go to profile step").disabled).toBe(false));
 }

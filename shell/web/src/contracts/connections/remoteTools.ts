@@ -109,6 +109,9 @@ export interface RemoteCatalogOperation extends RemoteTarget {
   readonly expiresAtEpochMs: number | null;
   readonly duplicate: boolean;
   readonly catalogAvailable: boolean;
+  /** Recorded discovery counts; unavailable in older Core projections. */
+  readonly acceptedCount?: number | null;
+  readonly rejectedCount?: number | null;
 }
 
 export interface RemoteCatalogLatest extends RemoteTarget {
@@ -158,6 +161,15 @@ export interface RemoteCatalogAuthorization extends RemoteCatalogCommand {
 
 export interface RemoteCatalogDiscover extends RemoteCatalogCommand {
   readonly expectedGrantRevision: number;
+}
+
+export class RemoteCatalogAccessReviewError extends Error {
+  constructor(readonly reason: "client_selection_required" | "oauth_reauthorization_required") {
+    super(reason === "client_selection_required"
+      ? "The connection changed. Review and confirm its connection method before reviewing catalog access."
+      : "The connection changed since this account was authorized. Review sign-in and sign in again for the current connection.");
+    this.name = "RemoteCatalogAccessReviewError";
+  }
 }
 
 export class RemoteToolMutationError extends Error {

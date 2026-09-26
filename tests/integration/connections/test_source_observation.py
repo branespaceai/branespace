@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import json
 import tempfile
 import unittest
 from contextlib import closing
 from dataclasses import replace
+from pathlib import Path
 from unittest.mock import patch
 
 from branespace.app.services.agents.tools.native.provider_options import _connection_is_ready
@@ -248,3 +250,60 @@ class ConnectionSourceObservationTests(unittest.TestCase):
                 self.assertRaises(contracts.ConnectionContractResolutionError),
             ):
                 contracts._resolve_connection_type_from_activated(rows, OPENAI_CONNECTION_TYPE_ID)
+
+
+class MountedConnectionReadinessTests(unittest.TestCase):
+    def test_http_default_uses_published_contract_until_canonical_lifecycle_changes(self):
+        from fastapi.testclient import TestClient
+
+        from branespace.app.server.application.main import create_server_app
+        from tests.integration.onboarding.test_first_run_runtime_expansion import (
+            AUTHORIZATION,
+            OLLAMA_PLUGIN_ID,
+            stage_first_run_bundle_catalogs,
+        )
+
+        with (
+            tempfile.TemporaryDirectory() as directory,
+            patch(
+                "branespace.app.server.application.main."
+                "generate_local_http_command_authority_token",
+                return_value="local-secret",
+            ),
+        ):
+            root = Path(directory)
+            home = initialized_home(root / "home")
+            roots = stage_first_run_bundle_catalogs(root / "plugins")
+            with TestClient(create_server_app(app_home=home, plugin_source_roots=roots)) as client:
+                prepared = client.post(
+                    "/api/v1/onboarding/prepare-provider",
+                    headers=AUTHORIZATION,
+                    json={
+                        "provider_key": "ollama",
+                        "settings": {"base_url": "http://127.0.0.1:9"},
+                        "secret_values": {},
+                    },
+                )
+                self.assertEqual(prepared.status_code, 200, prepared.text)
+                before = client.get("/api/v1/connections", headers=AUTHORIZATION)
+                self.assertEqual(before.status_code, 200, before.text)
+                self.assertTrue(before.json()["defaults"][0]["available"])
+                manifest_path = roots[1] / "provider.ollama/plugin.json"
+                manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+                manifest["version"] = "999.0.0"
+                manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+                events = read_events(home)
+                current = client.get("/api/v1/connections", headers=AUTHORIZATION)
+                self.assertEqual(current.status_code, 200, current.text)
+                self.assertEqual(current.json(), before.json())
+                self.assertEqual(read_events(home), events)
+                disable_plugin(
+                    home=home,
+                    plugin_id=OLLAMA_PLUGIN_ID,
+                    plugin_source_roots=roots,
+                    command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                )
+                disabled = client.get("/api/v1/connections", headers=AUTHORIZATION)
+                self.assertEqual(disabled.status_code, 200, disabled.text)
+                self.assertFalse(disabled.json()["defaults"][0]["available"])
+                self.assertEqual(disabled.json()["connections"], before.json()["connections"])

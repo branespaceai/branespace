@@ -14,6 +14,7 @@ from branespace.data_layer.sqlite.relevance.projections.store import (
 )
 from branespace.kernel.domain.extensions.runtime import JobState
 from branespace.kernel.domain.relevance.host_projection_jobs import (
+    MAX_RELEVANCE_HOST_PROJECTION_REVISION,
     RelevanceHostProjectionCoverageState,
     RelevanceHostProjectionLifecycleState,
 )
@@ -23,6 +24,8 @@ from branespace.kernel.ports.relevance.relevance_projections import (
 from branespace.kernel.ports.substrate.secrets import SecretVault
 
 from ..sources.canonical import canonical_source_corpus_revision
+from ..sources.coordinates import RelevanceHostLocalSourceCoordinate
+from ..sources.routes import SealedRelevanceRoute
 from .contracts import (
     RelevanceHostProjectionEmbeddingPreplanResolver,
     RelevanceHostProjectionMaintenanceAttempt,
@@ -74,6 +77,74 @@ class RelevanceHostProjectionMaintenanceRuntime:
         """Wake the worker after an authorized source/configuration change."""
 
         self.worker.wake()
+
+    def incremental_maintenance_pending(
+        self,
+        *,
+        sealed_route: SealedRelevanceRoute,
+        source_coordinate: RelevanceHostLocalSourceCoordinate,
+        promoted_record: RelevanceHostProjectionCoordinationRecord,
+    ) -> bool:
+        """Observe scheduled incremental admission; never plan, wake or acquire work.
+
+        Query preparation separately proves the promoted target/recipe and current
+        model authority. Only an unchanged target with a successful predecessor,
+        its exact active grant and a running owner admits this narrow wait state.
+        """
+        if not self.snapshot.running or (
+            promoted_record.authorization.target_generation.generation
+            >= MAX_RELEVANCE_HOST_PROJECTION_REVISION
+        ):
+            return False
+        try:
+            # Share reconciliation's bounded registry/read-health admission
+            # gate; one readable grant alone does not prove that polling can
+            # enumerate and admit work for this source.
+            scope = next(
+                (
+                    item
+                    for item in self.service._active_authority_scopes()
+                    if item.digest
+                    == promoted_record.authorization.payload["maintenance_authority_scope_digest"]
+                ),
+                None,
+            )
+            if scope is None:
+                return False
+            self.service._require_authorization(scope)
+            self.service._planner._worker_for_route(sealed_route)
+            with self.service._database_sessions.readonly() as connection:
+                latest = SQLiteRelevanceHostProjectionCoordinationStore(
+                    connection
+                ).get_latest_for_source(
+                    source_plugin_id=sealed_route.dataset.source_plugin_id,
+                    source_authority_id=source_coordinate.source_authority_id,
+                    source_corpus_id=source_coordinate.source_corpus_id,
+                )
+            # The worker can admit or promote the successor while the query
+            # validates its older snapshot. That is still a deferrable read,
+            # provided the exact target/authority did not change or fail.
+            return (
+                latest is not None
+                and latest.lifecycle_state
+                in {
+                    RelevanceHostProjectionLifecycleState.ACTIVE,
+                    RelevanceHostProjectionLifecycleState.PROMOTION_RESERVED,
+                    RelevanceHostProjectionLifecycleState.PROMOTED,
+                }
+                and latest.maintenance_route_digest == promoted_record.maintenance_route_digest
+                and all(
+                    latest.authorization.payload[key] == promoted_record.authorization.payload[key]
+                    for key in (
+                        "embedding_target_digest",
+                        "embedding_binding_digest",
+                        "maintenance_authority_scope_digest",
+                    )
+                )
+                and self.snapshot.running
+            )
+        except RelevanceHostProjectionMaintenanceUnavailable:
+            return False
 
     def reconcile(self) -> RelevanceHostProjectionReconciliation:
         """Manually discover/coalesce Jobs without doing projection work."""
@@ -257,6 +328,9 @@ def run_maintenance_attempt(
     *,
     target: RelevanceExactRecoveryTarget | None = None,
 ) -> RelevanceHostProjectionMaintenanceAttempt:
+    from branespace.app.services.governance.notifications.completions import (
+        publish_index_completion,
+    )
     from branespace.app.services.operational_failures.relevance import (
         capture_active_failure,
         report_maintenance_attempt,
@@ -287,6 +361,8 @@ def run_maintenance_attempt(
         return attempt
     captured = capture_active_failure(owner, record)
     attempt = _drive_maintenance_attempt(owner, record, exact=target is not None)
+    if attempt.state is RelevanceHostProjectionMaintenanceState.PROMOTED:
+        publish_index_completion(owner.app_home, record.job_id)
     report_maintenance_attempt(owner, attempt, captured=captured)
     return attempt
 

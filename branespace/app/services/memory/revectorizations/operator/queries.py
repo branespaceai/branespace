@@ -62,7 +62,7 @@ from .dtos import (
     _require_sha256_digest,
 )
 
-__all__ = ("get_memory_revectorization_status",)
+__all__ = ("get_memory_revectorization_status", "project_memory_revectorization_status")
 
 _STATUS_FOUND_REASON = "Memory revectorization status found."
 _STATUS_NOT_FOUND_REASON = "Memory revectorization Job not found."
@@ -114,36 +114,11 @@ def get_memory_revectorization_status(
                     result_reason=_STATUS_NOT_FOUND_REASON,
                     job_id=exact_job_id,
                 )
-            metadata = MemoryRevectorizeJobMetadata.from_payload(job.payload)
             authorization_record = SQLiteMemoryRevectorizeJobAuthorizationStore(connection).get(
                 exact_job_id
             )
-            _require_exact_status_evidence(
-                job=job,
-                metadata=metadata,
-                authorization_record=authorization_record,
-            )
-            if authorization_record is None:
-                raise ValueError
-            payload = metadata.payload
-            target = payload["target_embedding"]
-            return MemoryRevectorizationStatusResult(
-                result_state="found",
-                result_reason=_STATUS_FOUND_REASON,
-                job_id=job.id,
-                job_type=job.job_type,
-                job_state=job.state.value,
-                memory_provider_id=payload["provider"]["provider_id"],
-                memory_provider_plugin_id=payload["provider"]["provider_plugin_id"],
-                memory_scope_id=payload["memory_scope"]["memory_scope_id"],
-                desired_settings_revision=payload["desired_settings_revision"],
-                target_embedding_provider_id=target["provider"]["provider_id"],
-                target_embedding_model_id=target["model"]["model_id"],
-                target_vector_space_digest=target["vector_space"]["digest"],
-                authorization_state=authorization_record.state.value,
-                created_at=job.created_at,
-                updated_at=job.updated_at,
-            )
+            return project_memory_revectorization_status(job, authorization_record)
+
     except (
         MemoryRevectorizationValidationError,
         OSError,
@@ -162,6 +137,38 @@ def get_memory_revectorization_status(
             result_reason=_STATUS_UNAVAILABLE_REASON,
             job_id=exact_job_id,
         )
+
+
+def project_memory_revectorization_status(
+    job: Job,
+    authorization_record: MemoryRevectorizeJobAuthorizationRecord | None,
+) -> MemoryRevectorizationStatusResult:
+    """Project exact owner evidence supplied by a caller's coherent read snapshot."""
+    metadata = MemoryRevectorizeJobMetadata.from_payload(job.payload)
+    _require_exact_status_evidence(
+        job=job, metadata=metadata, authorization_record=authorization_record
+    )
+    if authorization_record is None:
+        raise ValueError("Memory authorization evidence is unavailable.")
+    payload = metadata.payload
+    target = payload["target_embedding"]
+    return MemoryRevectorizationStatusResult(
+        result_state="found",
+        result_reason=_STATUS_FOUND_REASON,
+        job_id=job.id,
+        job_type=job.job_type,
+        job_state=job.state.value,
+        memory_provider_id=payload["provider"]["provider_id"],
+        memory_provider_plugin_id=payload["provider"]["provider_plugin_id"],
+        memory_scope_id=payload["memory_scope"]["memory_scope_id"],
+        desired_settings_revision=payload["desired_settings_revision"],
+        target_embedding_provider_id=target["provider"]["provider_id"],
+        target_embedding_model_id=target["model"]["model_id"],
+        target_vector_space_digest=target["vector_space"]["digest"],
+        authorization_state=authorization_record.state.value,
+        created_at=job.created_at,
+        updated_at=job.updated_at,
+    )
 
 
 def _require_exact_status_evidence(

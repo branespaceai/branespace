@@ -125,6 +125,23 @@ describe("ThreeSpatialRenderer", () => {
       clientY: sourceClientY,
     }));
     expect(connector.visible).toBe(true);
+    container.dispatchEvent(new MouseEvent("pointerdown", {
+      bubbles: true, clientX: 20, clientY: 20,
+    }));
+    container.dispatchEvent(new MouseEvent("pointermove", {
+      bubbles: true, buttons: 1, clientX: sourceClientX, clientY: sourceClientY,
+    }));
+    container.dispatchEvent(new MouseEvent("pointerup", {
+      bubbles: true, clientX: sourceClientX, clientY: sourceClientY,
+    }));
+    container.dispatchEvent(new MouseEvent("click", {
+      bubbles: true, cancelable: true, detail: 1,
+      clientX: sourceClientX, clientY: sourceClientY,
+    }));
+    drainFrames(frameCallbacks);
+    expect(sourceCard.getAttribute("aria-pressed")).toBe("false");
+    expect(onPrimarySelect).not.toHaveBeenCalled();
+    expect(onSatelliteSelect).not.toHaveBeenCalled();
     container.dispatchEvent(new MouseEvent("click", {
       bubbles: true,
       cancelable: true,
@@ -824,7 +841,7 @@ describe("ThreeSpatialRenderer", () => {
     }));
     emptyDepth.mockRestore();
     drainFrames(frameCallbacks);
-    expect(dragClickAccepted).toBe(true);
+    expect(dragClickAccepted).toBe(false);
     expect(source.element.getAttribute("aria-pressed")).toBe("true");
     expect(camera.position.distanceTo(homePosition)).toBeGreaterThan(0.1);
     expect(renderer?.clearFocus()).toBe(true);
@@ -889,7 +906,7 @@ describe("ThreeSpatialRenderer", () => {
 
     const onContainerPointerDown = vi.fn();
     container.addEventListener("pointerdown", onContainerPointerDown);
-    source.element.dispatchEvent(new Event("pointerdown", {
+    source.element.dispatchEvent(new MouseEvent("pointerdown", {
       bubbles: true,
       cancelable: true,
     }));

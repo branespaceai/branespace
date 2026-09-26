@@ -401,6 +401,16 @@ class BoundNativeToolInvocationTests(unittest.TestCase):
         self.assertEqual(invalid_id.invocation_state, "request_invalid")
         self.assertEqual(wrong_caller.invocation_state, "authority_denied")
 
+        for remote in (None, object()):
+            with self.subTest(remote=type(remote).__name__):
+                unowned = invoke_bound_web_search(
+                    **(common | {"command_origin": "remote.channel"}),
+                    invocation_id=_WEB_INVOCATION_ID,
+                    caller_plugin_id=_CALLER_PLUGIN_ID,
+                    remote=remote,
+                )
+                self.assertEqual(unowned.invocation_state, "unavailable")
+
     def test_currentness_requires_same_route_options_handler_and_exact_grant(self) -> None:
         prepared = _prepared(IMAGE_GENERATE_CAPABILITY_NAME)
         runtime = _runtime(prepared)

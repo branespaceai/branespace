@@ -154,6 +154,8 @@ class AppSequentialAgentRunsHttpEndpoint:
         authority_scope: str,
         agent_provider_id: str,
         memory_scope_candidates: tuple[tuple[str, str, str], ...],
+        exact_model_provider_id: str | None = None,
+        exact_model_id: str | None = None,
     ) -> SequentialRunCompositionOptionsProjection | None:
         if not self._authority_matches(authority_scope):
             return None
@@ -168,6 +170,8 @@ class AppSequentialAgentRunsHttpEndpoint:
             mounted_runtime=self._mounted_runtime,
             agent_provider_id=agent_provider_id,
             memory_scope_candidates=candidates,
+            exact_model_provider_id=exact_model_provider_id,
+            exact_model_id=exact_model_id,
         )
         return sequential_run_composition_options_projection_from_result(result)
 

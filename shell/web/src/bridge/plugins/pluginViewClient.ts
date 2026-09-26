@@ -9,6 +9,7 @@ import type {
   PluginViewTypeDescriptor,
   PluginViewOperation,
   PluginViewOperationResult,
+  PluginViewSubjectAccess,
 } from "../../contracts/plugins/pluginViews";
 import type { JsonValue } from "../../contracts/plugins/pluginSettings";
 import { MAX_PLUGIN_VIEW_OPERATION_REPLY_BYTES } from "../../contracts/plugins/pluginViews";
@@ -24,7 +25,8 @@ const MAX_SCRIPT_BYTES = 4 * 1_024 * 1_024;
 const MAX_STYLE_BYTES = 1 * 1_024 * 1_024;
 const MAX_PATH_LENGTH = 1_024;
 const ROUTE_ID = /^[a-z0-9](?:[a-z0-9._-]{0,254})$/;
-const VIEW_TYPE_ID = /^[a-z0-9](?:[a-z0-9.]{0,254})$/;
+// Match Core's versioned declaration identity, including underscore segments.
+const VIEW_TYPE_ID = /^(?=.{1,255}$)[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)*\.v[1-9][0-9]*$/;
 const SHA256_DIGEST = /^sha256:[0-9a-f]{64}$/;
 const ASSET_ROLES = new Set<PluginViewAssetRole>(["script", "style"]);
 const RECORD_OPERATIONS = new Set<PluginViewRecordOperation>([
@@ -33,6 +35,7 @@ const RECORD_OPERATIONS = new Set<PluginViewRecordOperation>([
   "present_create",
   "present_update",
   "present_delete",
+  "propose_update",
 ]);
 
 export function createPluginViewOperations(
@@ -43,7 +46,7 @@ export function createPluginViewOperations(
   const operations: PluginViewOperations = {
     async invokePluginViewOperation(options): Promise<PluginViewOperationResult> {
       const view = requireCurrentView(options.view, currentViews);
-      if (view.bridgeVersion !== 2 || !view.operationAccess?.some((item) => item.operationId === options.operationId)) {
+      if ((view.bridgeVersion !== 2 && view.bridgeVersion !== 3) || !view.operationAccess?.some((item) => item.operationId === options.operationId)) {
         return { outcome: "refused" };
       }
       const response = requireRecord(await client.post("/api/v1/plugin-view-operations/invoke", {
@@ -129,7 +132,8 @@ function parseCatalog(value: unknown): PluginViewTypeCatalog {
 function parseViewType(value: unknown): PluginViewTypeDescriptor {
   const record = requireRecord(value, "Plugin view type");
   requireKeys(record, [
-    ...(record.bridge_version === 2 ? ["bridge_version", "placement", "operation_access"] : []),
+    ...(record.bridge_version === 2 || record.bridge_version === 3 ? ["bridge_version", "placement", "operation_access"] : []),
+    ...(record.bridge_version === 3 ? ["subject_access"] : []),
     "declaring_plugin_id",
     "plugin_name",
     "plugin_version",
@@ -161,8 +165,19 @@ function parseViewType(value: unknown): PluginViewTypeDescriptor {
     recordAccess.map((access) => access.recordTypeId),
     "Plugin view contains duplicate record access.",
   );
+  const subjectAccess = record.bridge_version === 3 ? parseSubjectAccess(record, recordAccess) : undefined;
+  if (record.bridge_version === 3 && recordAccess.some((access) =>
+      access.operations.some((operation) => operation !== "read" && operation !== "propose_update"))) {
+    throw new TypeError("Contextual record access is subject-bound.");
+  }
+  if (recordAccess.some((access) => access.operations.includes("propose_update") &&
+      (record.bridge_version !== 3 || record.placement !== "contextual" ||
+       !subjectAccess?.some((subject) => subject.recordTypeId === access.recordTypeId)))) {
+    throw new TypeError("Record proposals require a declared contextual subject.");
+  }
   return {
-    ...(record.bridge_version === 2 ? parseOperationAccess(record) : {}),
+    ...(record.bridge_version === 2 || record.bridge_version === 3 ? parseOperationAccess(record) : {}),
+    ...(subjectAccess === undefined ? {} : { subjectAccess }),
     declaringPluginId: requireRouteId(
       record.declaring_plugin_id,
       "Plugin identity",
@@ -207,7 +222,9 @@ function parseViewType(value: unknown): PluginViewTypeDescriptor {
 }
 
 function parseOperationAccess(record: Record<string, unknown>): Pick<PluginViewTypeDescriptor, "bridgeVersion" | "placement" | "operationAccess"> {
-  if (record.placement !== "workspace" && record.placement !== "system.module") throw new TypeError("Invalid view placement.");
+  if (record.bridge_version === 3 && record.placement !== "contextual") throw new TypeError("Invalid contextual view placement.");
+  if (record.placement !== "workspace" && record.placement !== "system.module" &&
+      !(record.bridge_version === 3 && record.placement === "contextual")) throw new TypeError("Invalid view placement.");
   const declaringPluginId = requireRouteId(record.declaring_plugin_id, "Plugin identity");
   const operations: PluginViewOperation[] = requireArray(record.operation_access, 16, "View operations").map((value) => {
     const item = requireRecord(value, "View operation");
@@ -225,7 +242,27 @@ function parseOperationAccess(record: Record<string, unknown>): Pick<PluginViewT
     };
   });
   requireUnique(operations.map((item) => item.operationId), "Duplicate view operation.");
-  return { bridgeVersion: 2, placement: record.placement, operationAccess: operations };
+  return { bridgeVersion: record.bridge_version as 2 | 3, placement: record.placement as PluginViewTypeDescriptor["placement"], operationAccess: operations };
+}
+
+function parseSubjectAccess(record: Record<string, unknown>, recordAccess: readonly PluginViewRecordAccess[]): readonly PluginViewSubjectAccess[] {
+  const subjects = requireArray(record.subject_access, MAX_RECORD_TYPES, "View subjects").map((value): PluginViewSubjectAccess => {
+    const item = requireRecord(value, "View subject");
+    requireKeys(item, ["kind", "record_type_id", "declaration_digest"]);
+    if (item.kind !== "domain_record") throw new TypeError("Unsupported view subject.");
+    const recordTypeId = requireRouteId(item.record_type_id, "Subject record type");
+    const declarationDigest = requireDigest(item.declaration_digest, "Subject declaration digest");
+    if (!recordAccess.some((access) => access.recordTypeId === recordTypeId &&
+        access.declarationDigest === declarationDigest && access.operations.includes("read"))) {
+      throw new TypeError("View subject requires matching record read access.");
+    }
+    return { kind: "domain_record", recordTypeId, declarationDigest };
+  });
+  requireUnique(subjects.map((subject) => subject.recordTypeId), "Duplicate view subject.");
+  if ((record.placement === "contextual") !== (subjects.length > 0) || subjects.length !== recordAccess.length) {
+    throw new TypeError("Contextual view subject scope is invalid.");
+  }
+  return subjects;
 }
 
 function parseAssetDescriptor(value: unknown): PluginViewAssetDescriptor {
@@ -345,6 +382,7 @@ function sameViewCoordinate(
     left.bridgeVersion === right.bridgeVersion &&
     left.placement === right.placement &&
     JSON.stringify(left.operationAccess) === JSON.stringify(right.operationAccess) &&
+    JSON.stringify(left.subjectAccess) === JSON.stringify(right.subjectAccess) &&
     left.declaringPluginId === right.declaringPluginId &&
     left.pluginVersion === right.pluginVersion &&
     left.viewTypeId === right.viewTypeId &&

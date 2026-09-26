@@ -6,6 +6,22 @@ Date: 2026-06-19
 
 Accepted
 
+Amended by ADR-170 on 2026-09-25 for a locally paired remote channel route and
+host-owned, route-bound single-use approval presenter. Existing grants remain
+conjunctive; remote access and outbound disclosure require separate local
+authorization. Local CLI and Web authority are not inherited or impersonated.
+
+Amended by ADR-169 on 2026-09-25 for optional notification publication from an
+admitted app-lifecycle hook. Exact loaded attribution and callback lifetime are
+host-owned; publication is revoked when delivery ends and registration alone
+has no notification effect.
+
+Clarified on 2026-09-25 with ADR-118: verified in-process snapshot callbacks
+use a private module namespace owned by their loaded release. Independent
+callbacks need not serialize unrelated provider I/O merely to swap Python
+module names. This changes no activation, grant, currentness, worker-launch,
+or uncertain-effect rule. Unpinned legacy loading retains its isolated lane.
+
 Amended by ADR-159 on 2026-09-15: prepared Profile configuration consumes the
 published release snapshot and committed dependency changes instead of repeated
 source inspection. Out-of-band source edits leave that loaded release in use;
@@ -23,8 +39,8 @@ of a mounted generation for the closed first-party onboarding runtime set.
 Activation remains inert; generic load, reload, replacement, and unload remain
 unavailable.
 
-Amended by ADR-164 on 2026-09-05 to admit one supervisor-owned installed-runtime
-generation rollover after a durable successful lifecycle transition explicitly
+Amended by ADR-164 on 2026-09-05 to admit one supervisor-owned runtime
+generation rollover (including fixed-origin development under its 2026-09-25 amendment) after a durable successful lifecycle transition explicitly
 requires process reconciliation. The old mounted generation remains immutable;
 generic load, reload, replacement, unload, and plugin-controlled restart remain
 unavailable.
@@ -40,6 +56,17 @@ separate boundary that cannot be triggered by source inspection, read-only
 queries, routing, or invocation.
 
 ## Decision
+
+Verified Python snapshot loading may give each loaded release private process-local
+module identities and resolve its declared absolute, relative and lazy imports
+from the captured bytes. Module names remain implementation details, never
+release or authority identities. Ordinary plugin/host module entries are not
+swapped during a verified callback. Reflection-only private entries live through
+registration and all overlapping callbacks, then the owning scope removes them;
+a legacy import scope must not remove or resurrect them. Registered callable
+code provenance and logical imported-module evidence remain complete, including
+forbidden parent imports of clean-exec worker modules. Namespace isolation is
+not sandboxing, thread-safety of arbitrary plugin state, or unlimited capacity.
 
 The plugin execution sequence is:
 

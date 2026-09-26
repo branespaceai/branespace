@@ -273,6 +273,8 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             # ADR-122 admits its verified snapshot loader and only the exact
             # dedicated supervisor runtime-process symbol owners under app/runtime.
             Path("app/runtime/plugins/snapshot_imports.py"),
+            # ADR-016/118: callback-owned imports from the same verified snapshot.
+            Path("app/runtime/plugins/private_modules.py"),
             Path("app/runtime/computer/supervisor.py"),
             Path("app/runtime/computer/process.py"),
             Path("app/runtime/computer/proxy.py"),
@@ -304,6 +306,27 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             )
 
         self.assertEqual(offenders, [])
+
+    def test_private_snapshot_imports_preserve_exact_authority_and_worker_provenance(self) -> None:
+        from tools.repository.repository_paths import REPOSITORY_ROOT
+
+        paths = (
+            "docs/adr/decisions/extensions/ADR-016-runtime-loading-produces-active-provider-descriptors.md",
+            "docs/adr/decisions/extensions/ADR-118-activated-runtime-artifact-revision-and-provider-contract-sidecar-boundary.md",
+        )
+        for relative in paths:
+            document = (REPOSITORY_ROOT / relative).read_text(encoding="utf-8")
+            self.assertIn("Accepted", document)
+            self.assertIn("Clarified on 2026-09-25", document)
+            self.assertIn("private", document)
+            self.assertIn("provenance", document)
+        companion = (
+            REPOSITORY_ROOT
+            / "docs/adr/companions/2026-07-11-runtime-artifact-revision-and-provider-contract-sidecar.md"
+        ).read_text(encoding="utf-8")
+        self.assertIn("clean-exec worker bootstrap retains its isolated", companion)
+        self.assertIn("exact compiled-code provenance", companion)
+        self.assertIn("permission, provider, or execution authority", companion)
 
     def test_subprocess_custody_admission_retains_dynamic_runtime_loading_guard(self) -> None:
         process_source = (

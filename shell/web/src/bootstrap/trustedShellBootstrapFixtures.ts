@@ -320,6 +320,7 @@ function managedRuntimeInventoryDocuments(
           enabled: true,
           activated: true,
           runtime_loaded: runtimeState === "loaded",
+          runtime_reconciliation_required: false,
         },
       ],
     },

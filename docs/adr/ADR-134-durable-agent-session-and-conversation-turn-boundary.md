@@ -6,6 +6,17 @@ Date: 2026-08-22
 
 Accepted
 
+Amended by ADR-170 on 2026-09-25 for a locally paired remote channel route and
+host-owned, route-bound single-use approval presenter. Existing grants remain
+conjunctive; remote access and outbound disclosure require separate local
+authorization. Local CLI and Web authority are not inherited or impersonated.
+
+Amended in place on 2026-09-25: independent conversations use bounded concurrent
+Core-owned consumers instead of one global consumer. The owner requires usable
+parallel sessions; slow work in one conversation must not prevent another from
+dispatching. The per-conversation nonterminal-turn fence, atomic claims, exact
+authority, cancellation, and uncertain-outcome rules are unchanged.
+
 Clarified on 2026-09-20: acceptance recovery uses the exact original command
 receipt, and failed conversation publication preserves successful Run truth.
 This adds no execution, retry, grant, or durable identity authority.
@@ -348,10 +359,17 @@ Session reads that reveal message content require trusted local authority and
 may poll or reconstruct its entire visible state after reload; it cannot alter
 or complete work by rendering it.
 
-The server owns a bounded, single-consumer supported single-move turn worker in
-the first
-implementation. Graceful shutdown fences new claims and settles an in-flight
-call before unloading its runtime generation. Hard process loss follows the
+The server owns a bounded set of consumers for supported durable turns. Each
+consumer atomically claims at most one turn and retains its execution and
+settlement custody until completion. Independent conversations may run
+concurrently; at most one turn per conversation may remain nonterminal. The
+host fixes a finite concurrency bound, and excess accepted turns remain in the
+durable queue rather than spawning unbounded tasks or provider calls. This is
+bounded dispatch over the existing turn ledger, not a second scheduler, queue,
+or retry authority. Graceful shutdown fences new claims and settles every
+already-admitted claim before unloading its runtime generation. A failed
+consumer fences new claims while other admitted claims retain settlement
+custody. Hard process loss follows the
 `running|cancellation_requested -> outcome_unknown` rule above.
 
 An authority-verified HTTP client may subscribe to a bounded Server-Sent

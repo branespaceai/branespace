@@ -133,6 +133,21 @@ describe("explicit saved Profile catalog preflight", () => {
     expect(client.post).not.toHaveBeenCalled();
   });
 
+  test.each([
+    ["remote_client_selection_required", "client_selection_required"],
+    ["remote_oauth_reauthorization_required", "oauth_reauthorization_required"],
+  ])("review failure %s directs explicit connection setup without discovering or granting", async (code, reason) => {
+    const { operations, client } = bridge();
+    const read = client.get.getMockImplementation()!;
+    client.get.mockImplementation(async path => {
+      if (path.includes("/catalog-authority"))
+        throw new ApiClientError("private detail", "http", 409, code);
+      return read(path);
+    });
+    await expect(operations.refreshFunctionToolCatalogs(request)).rejects.toMatchObject({ state: reason });
+    expect(client.post).not.toHaveBeenCalled(); expect(client.put).not.toHaveBeenCalled(); expect(client.delete).not.toHaveBeenCalled();
+  });
+
   test("foreign target metadata never selects a different connection or dispatches", async () => {
     const { operations, client, state } = bridge();
     state.access = access({ connection_id: `conn_${"e".repeat(32)}` });

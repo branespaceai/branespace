@@ -138,10 +138,10 @@ export function ProfileWizard(props: {
               </DropdownMenu.Trigger>
               <DropdownMenu.Portal mount={popupOwner()}><DropdownMenu.Content class="br-popup br-menu">
                 <For each={props.steps}>{(item, position) =>
-                  <DropdownMenu.Item as={Button} variant="quiet" type="button" class="br-menu-item"
+                  <DropdownMenu.Item class="br-menu-item"
                     disabled={props.busy} aria-label={item.title} aria-current={item.id === props.step ? "step" : undefined}
                     onSelect={() => move(position())}>
-                    {item.title}<Show when={item.id === props.step}><Icon name="check" /></Show>
+                    <span>{item.title}</span><Show when={item.id === props.step}><Icon name="check" /></Show>
                   </DropdownMenu.Item>
                 }</For>
               </DropdownMenu.Content></DropdownMenu.Portal>

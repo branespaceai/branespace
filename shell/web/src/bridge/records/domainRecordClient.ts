@@ -1,5 +1,7 @@
+import { DomainRecordAuthorityConflictError } from "../../contracts/records/domainRecords";
 import type {
   DomainRecord,
+  DomainRecordAuthorityExpectation,
   DomainRecordControlKind,
   DomainRecordLifecycleState,
   DomainRecordMutationResult,
@@ -37,6 +39,7 @@ import {
   serializeDocument,
   typeKey,
   validatePresentedDocument,
+  validateRecordDocument,
 } from "./domainRecordContractValidation";
 import {
   parseDomainRecordMutation,
@@ -159,10 +162,13 @@ export function createDomainRecordOperations(
           record_type_id: declared.recordTypeId,
           declaration_digest: declared.declarationDigest,
           record_id: recordId,
+          ...expectedAuthorityBody(options.expectedAuthority),
         },
         signal: options.signal,
+        ...(options.expectedAuthority === undefined ? {} : { acceptedStatuses: [409] }),
         maxResponseBytes: MAX_RESPONSE_BYTES,
       });
+      rejectAuthorityConflict(response);
       return parseRecord(response, declared, recordId);
     },
 
@@ -214,7 +220,7 @@ export function createDomainRecordOperations(
         "Record revision",
       );
       const document = serializeDocument(options.document);
-      validatePresentedDocument(document, declared, "update");
+      validateRecordDocument(document, declared);
       const response = await client.post(
         "/api/v1/domain-records/replace",
         {
@@ -226,6 +232,7 @@ export function createDomainRecordOperations(
             record_id: recordId,
             expected_revision: expectedRevision,
             document,
+            ...expectedAuthorityBody(options.expectedAuthority),
           },
           headers: { "Idempotency-Key": actionId },
           signal: options.signal,
@@ -233,6 +240,7 @@ export function createDomainRecordOperations(
           maxResponseBytes: MAX_RESPONSE_BYTES,
         },
       );
+      rejectAuthorityConflict(response);
       const recovered = await recoverDomainRecordMutationOutcome({
         client,
         response,
@@ -944,4 +952,27 @@ function parseRecord(
     ),
     document,
   };
+}
+
+function expectedAuthorityBody(expected: DomainRecordAuthorityExpectation | undefined) {
+  if (expected === undefined) return {};
+  const settingsRevision = expected.settingsRevision === null
+    ? null
+    : requireScalarString(expected.settingsRevision, 1, 255, "Authority settings revision");
+  return {
+    expected_authority: {
+      mode_id: requireRouteId(expected.modeId, "Authority mode"),
+      settings_revision: settingsRevision,
+      scope_digest: requireMatchingString(expected.scopeDigest, SHA256_DIGEST, "Authority scope digest"),
+    },
+  };
+}
+
+function rejectAuthorityConflict(response: unknown): void {
+  if (
+    typeof response === "object" && response !== null && "detail" in response &&
+    response.detail === "Domain-record authority changed. Reopen the record."
+  ) {
+    throw new DomainRecordAuthorityConflictError();
+  }
 }

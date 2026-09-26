@@ -35,6 +35,10 @@ from branespace.app.services.extensions.runtime import (
 from branespace.app.services.extensions.runtime.facets.requirement_normalization import (
     AgentRunSequentialWorkerRuntimeFacet,
 )
+from branespace.app.services.extensions.runtime.mounted.mounted_currentness import (
+    _MountedRuntimeParticipantChanged,
+    _require_mounted_runtime_current,
+)
 from branespace.app.services.models.inference.bound_invocations import (
     _CurrentInferenceChild,
     _CurrentInferenceChildState,
@@ -78,7 +82,7 @@ def _inspect_sequential_agent_runtime_currentness(
     recipe: AgentRunSequentialWorkerLaunchRecipe,
     model_child: _PresealedModelInferenceChild,
 ) -> SequentialExecutionCurrentnessResult:
-    """Re-resolve one exact worker facet without importing its staged module."""
+    """Revalidate one mounted worker facet and its pinned executable bytes."""
 
     try:
         if (
@@ -108,10 +112,23 @@ def _inspect_sequential_agent_runtime_currentness(
         return SEQUENTIAL_EXECUTION_CURRENTNESS_UNAVAILABLE
 
     try:
-        fresh = load_plugin_runtime_providers(
-            home=app_home,
-            plugin_source_roots=source_roots,
-        )
+        if mounted_loading_result._publication_metadata is None:
+            # Legacy snapshots lack publication evidence and retain their full
+            # observation. Published generations must not re-register a new,
+            # unmounted source-catalog snapshot during preflight or execution.
+            fresh = load_plugin_runtime_providers(
+                home=app_home,
+                plugin_source_roots=source_roots,
+            )
+        else:
+            fresh = _require_mounted_runtime_current(
+                home=app_home,
+                plugin_source_roots=source_roots,
+                mounted_runtime=mounted_runtime,
+                selected_plugin_ids=(recipe.provider_plugin_id,),
+            )
+            if fresh is not mounted_loading_result:
+                return SEQUENTIAL_EXECUTION_CURRENTNESS_DENIED
         if type(fresh) is not PluginRuntimeLoadingResult:
             return SEQUENTIAL_EXECUTION_CURRENTNESS_UNAVAILABLE
         if (
@@ -151,7 +168,7 @@ def _inspect_sequential_agent_runtime_currentness(
             provider_id=recipe.provider_id,
             provider_plugin_id=recipe.provider_plugin_id,
         )
-    except _SequentialRuntimeIdentityDrift:
+    except _SequentialRuntimeIdentityDrift, _MountedRuntimeParticipantChanged:
         return SEQUENTIAL_EXECUTION_CURRENTNESS_DENIED
     except Exception:
         return SEQUENTIAL_EXECUTION_CURRENTNESS_UNAVAILABLE

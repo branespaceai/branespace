@@ -1,6 +1,13 @@
+import {
+  SANDBOX_VIEW_PROTOCOL, SANDBOX_VIEW_PROTOCOL_V2, SANDBOX_VIEW_PROTOCOL_V3,
+  SANDBOX_VIEW_HOST_PROTOCOL, parseRequest, safeRequestAddress, isReadyMessage,
+  messageWithinBound, hostMessage, type ParsedRequest, type SandboxViewMethod,
+} from "./sandboxViewProtocol";
+export { SANDBOX_VIEW_PROTOCOL, SANDBOX_VIEW_PROTOCOL_V2, SANDBOX_VIEW_PROTOCOL_V3, SANDBOX_VIEW_HOST_PROTOCOL } from "./sandboxViewProtocol";
 import type { Disposable } from "../../composition/contracts";
 import type {
   DomainRecord,
+  DomainRecordDocument,
   DomainRecordOperations,
   DomainRecordPage,
   DomainRecordType,
@@ -17,20 +24,10 @@ import type { JsonValue } from "../../contracts/plugins/pluginSettings";
 import { MAX_PLUGIN_VIEW_OPERATION_REPLY_BYTES, MAX_PLUGIN_VIEW_OPERATION_RESULT_BYTES } from "../../contracts/plugins/pluginViews";
 import { samePluginViewCoordinate } from "../../bridge/plugins/pluginViewClient";
 import type { DomainRecordPresentationOutcome } from "../recordPresentations/domainRecordPresentationHost";
-import {
-  canonicalJsonV1Bytes,
-  type CanonicalJsonValue,
-} from "../../presenter/canonicalJson";
 
-export const SANDBOX_VIEW_PROTOCOL = "branespace.sandbox_view.bridge.v1";
-export const SANDBOX_VIEW_PROTOCOL_V2 = "branespace.sandbox_view.bridge.v2";
-export const SANDBOX_VIEW_HOST_PROTOCOL = "branespace.sandbox_view.host.v1";
 export const SANDBOX_VIEW_HOST_PATH = "/plugin-view-host.html";
 
-const MAX_MESSAGE_BYTES = 1 * 1_024 * 1_024;
 const MAX_IN_FLIGHT = 16;
-const MAX_REQUEST_ID_LENGTH = 128;
-const MAX_CURSOR_LENGTH = 512;
 const MAX_ISSUED_CURSORS = 256;
 const MAX_SEEN_REQUESTS = 1_024;
 const MAX_REQUESTS_PER_WINDOW = 64;
@@ -38,25 +35,6 @@ const REQUEST_RATE_WINDOW_MS = 10_000;
 const HANDSHAKE_DEADLINE_MS = 5_000;
 const RECORD_REQUEST_DEADLINE_MS = 30_000;
 const PRESENTATION_REQUEST_DEADLINE_MS = 30 * 60_000;
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
-const ROUTE_ID = /^[a-z0-9](?:[a-z0-9._-]{0,254})$/;
-const METHODS = new Set<SandboxViewMethod>([
-  "plugin.operation",
-  "domain_records.query",
-  "domain_records.read",
-  "domain_records.present_create",
-  "domain_records.present_update",
-  "domain_records.present_delete",
-]);
-
-type SandboxViewMethod =
-  | "plugin.operation"
-  | "domain_records.query"
-  | "domain_records.read"
-  | "domain_records.present_create"
-  | "domain_records.present_update"
-  | "domain_records.present_delete";
-
 type SandboxViewErrorCode =
   | "invalid_request"
   | "not_found"
@@ -83,6 +61,27 @@ export interface SandboxedPluginPresentationGateway {
   ): Promise<DomainRecordPresentationOutcome>;
 }
 
+/** Host-bound target identity; plugin requests cannot choose or replace it. */
+export interface SandboxedPluginContextualSubject extends DomainRecordTypeReference {
+  readonly kind: "domain_record";
+  readonly recordId: string;
+  readonly observedRevision: number;
+  readonly authorityId?: string;
+}
+
+export interface SandboxedPluginContextualGateway {
+  readonly subject: SandboxedPluginContextualSubject;
+  read(signal: AbortSignal): Promise<{
+    readonly subject: SandboxedPluginContextualSubject;
+    readonly record: DomainRecord;
+    readonly host: { readonly theme: "light" | "dark"; readonly displayMode: "inline" | "expanded" };
+  }>;
+  proposeUpdate(proposal: {
+    readonly expectedRevision: number;
+    readonly document: DomainRecordDocument;
+  }, signal: AbortSignal): Promise<DomainRecordPresentationOutcome>;
+}
+
 export interface SandboxedPluginViewOptions {
   readonly view: PluginViewTypeDescriptor;
   readonly pluginViews: PluginViewOperations;
@@ -91,6 +90,7 @@ export interface SandboxedPluginViewOptions {
     invoke(operationId: string, payload: Readonly<Record<string, JsonValue>>, signal: AbortSignal): Promise<PluginViewOperationResult>;
   };
   readonly presentations: SandboxedPluginPresentationGateway;
+  readonly contextual?: SandboxedPluginContextualGateway;
   readonly onTerminated?: (message: string) => void;
   /** Test seam retained inside the trusted host; never exposed to a plugin. */
   readonly postHostChallenge?: (
@@ -98,22 +98,6 @@ export interface SandboxedPluginViewOptions {
     message: Readonly<Record<string, unknown>>,
     port: MessagePort,
   ) => void;
-}
-
-type ParsedRequest = RecordRequest | OperationRequest;
-interface OperationRequest {
-  readonly requestId: string;
-  readonly method: "plugin.operation";
-  readonly operationId: string;
-  readonly payload: Readonly<Record<string, JsonValue>>;
-}
-interface RecordRequest {
-  readonly requestId: string;
-  readonly method: Exclude<SandboxViewMethod, "plugin.operation">;
-  readonly recordTypeId: string;
-  readonly limit?: number;
-  readonly cursor?: string;
-  readonly recordId?: string;
 }
 
 class NotCurrentError extends Error {}
@@ -147,7 +131,8 @@ export class SandboxedPluginViewController implements Disposable {
   constructor(readonly options: SandboxedPluginViewOptions) {}
 
   private get protocol(): string {
-    return this.options.view.bridgeVersion === 2 ? SANDBOX_VIEW_PROTOCOL_V2 : SANDBOX_VIEW_PROTOCOL;
+    return this.options.view.bridgeVersion === 3 ? SANDBOX_VIEW_PROTOCOL_V3 :
+      this.options.view.bridgeVersion === 2 ? SANDBOX_VIEW_PROTOCOL_V2 : SANDBOX_VIEW_PROTOCOL;
   }
 
   async mount(container: HTMLElement): Promise<void> {
@@ -320,7 +305,7 @@ export class SandboxedPluginViewController implements Disposable {
       mount_nonce: this.#mountNonce,
       view_type_id: this.options.view.viewTypeId,
       script_bytes_base64: scriptBytesBase64,
-      ...(this.options.view.bridgeVersion === 2 ? { application_protocol: this.protocol } : {}),
+      ...(this.options.view.bridgeVersion === undefined ? {} : { application_protocol: this.protocol }),
       ...(this.#styleBytesBase64 === undefined
         ? {}
         : { style_bytes_base64: this.#styleBytesBase64 }),
@@ -390,6 +375,41 @@ export class SandboxedPluginViewController implements Disposable {
     }, requestDeadlineMilliseconds(request.method));
     try {
       const types = await this.revalidateCurrent(controller.signal);
+      if (request.method === "context.read" || request.method === "domain_records.propose_update") {
+        const gateway = this.requireContextualGateway(request.method === "domain_records.propose_update");
+        if (request.method === "context.read") {
+          const context = await gateway.read(controller.signal);
+          await this.revalidateCurrent(controller.signal);
+          if (!sameContextualSubject(gateway.subject, context.subject) ||
+              !recordMatchesSubject(context.record, gateway.subject)) throw new NotCurrentError();
+          const result = {
+            schema_version: 1,
+            subject: {
+              kind: context.subject.kind,
+              declaring_plugin_id: context.subject.declaringPluginId,
+              record_type_id: context.subject.recordTypeId,
+              declaration_digest: context.subject.declarationDigest,
+              record_id: context.subject.recordId,
+              observed_revision: context.subject.observedRevision,
+              ...(context.subject.authorityId === undefined ? {} : { authority_id: context.subject.authorityId }),
+            },
+            record: readBridgeResult(context.record),
+            host: { theme: context.host.theme, display_mode: context.host.displayMode },
+          };
+          if (!messageWithinBound(result)) throw new TypeError();
+          if (!timedOut) this.postResponse(request, result);
+          else this.postError(request.requestId, "deadline_exceeded", "The view request deadline elapsed.");
+        } else {
+          // The host retains action identity and authority. A frame can only
+          // submit an expected revision and complete document for human review.
+          operationRequested = true;
+          const outcome = await gateway.proposeUpdate({ expectedRevision: request.expectedRevision, document: request.document }, controller.signal);
+          if (this.#disposed) return;
+          await this.revalidateCurrent(controller.signal);
+          this.postPresentationResponse(request, timedOut ? "outcome_unknown" : outcome);
+        }
+        return;
+      }
       if (request.method === "plugin.operation") {
         operationRequested = this.options.operations !== undefined;
         const result = await this.options.operations?.invoke(request.operationId, request.payload, controller.signal)
@@ -509,10 +529,27 @@ export class SandboxedPluginViewController implements Disposable {
     ) {
       throw new NotCurrentError();
     }
+    if (currentView.placement === "contextual") this.requireContextualGateway(false);
     if (currentView.recordAccess.length === 0) return new Map();
     if (!this.options.domainRecords) throw new NotCurrentError();
     const domainCatalog = await this.options.domainRecords.listDomainRecordTypes({ signal });
     return closeRecordTypes(currentView, domainCatalog);
+  }
+
+  private requireContextualGateway(proposal: boolean): SandboxedPluginContextualGateway {
+    const view = this.options.view;
+    const gateway = this.options.contextual;
+    const subject = gateway?.subject;
+    const access = view.recordAccess.find((entry) => entry.recordTypeId === subject?.recordTypeId &&
+      entry.declarationDigest === subject.declarationDigest);
+    if (view.bridgeVersion !== 3 || view.placement !== "contextual" || gateway === undefined ||
+        subject?.kind !== "domain_record" || subject.declaringPluginId !== view.declaringPluginId ||
+        !view.subjectAccess?.some((entry) => entry.kind === subject.kind && entry.recordTypeId === subject.recordTypeId &&
+          entry.declarationDigest === subject.declarationDigest) ||
+        !access?.operations.includes("read") || (proposal && !access.operations.includes("propose_update"))) {
+      throw new NotCurrentError();
+    }
+    return gateway;
   }
 
   private postResponse(request: ParsedRequest, result: unknown): void {
@@ -618,9 +655,21 @@ function bridgeOperation(method: SandboxViewMethod): PluginViewRecordOperation {
 }
 
 function requestDeadlineMilliseconds(method: SandboxViewMethod): number {
-  return method === "domain_records.query" || method === "domain_records.read"
+  return method === "domain_records.query" || method === "domain_records.read" || method === "context.read"
     ? RECORD_REQUEST_DEADLINE_MS
     : PRESENTATION_REQUEST_DEADLINE_MS;
+}
+
+function sameContextualSubject(left: SandboxedPluginContextualSubject, right: SandboxedPluginContextualSubject): boolean {
+  return left.kind === right.kind && left.declaringPluginId === right.declaringPluginId &&
+    left.recordTypeId === right.recordTypeId && left.declarationDigest === right.declarationDigest &&
+    left.recordId === right.recordId && left.observedRevision === right.observedRevision && left.authorityId === right.authorityId;
+}
+
+function recordMatchesSubject(record: DomainRecord, subject: SandboxedPluginContextualSubject): boolean {
+  return record.declaringPluginId === subject.declaringPluginId && record.recordTypeId === subject.recordTypeId &&
+    record.declarationDigest === subject.declarationDigest && record.recordId === subject.recordId &&
+    record.lifecycleState === "active" && record.document !== null;
 }
 
 function queryBridgeResult(page: DomainRecordPage): unknown {
@@ -667,90 +716,6 @@ function readBridgeResult(record: DomainRecord): unknown {
   };
 }
 
-function parseRequest(value: unknown, mountNonce: string, protocol = SANDBOX_VIEW_PROTOCOL): ParsedRequest {
-  const record = requireObject(value);
-  const method = requireEnum(record.method, METHODS);
-  if (method === "plugin.operation") {
-    requireExactKeys(record, ["protocol", "kind", "mount_nonce", "request_id", "method", "operation_id", "payload"]);
-    if (protocol !== SANDBOX_VIEW_PROTOCOL_V2 || record.protocol !== protocol || record.kind !== "request" || record.mount_nonce !== mountNonce) throw new TypeError();
-    const payload = requireObject(record.payload);
-    if (canonicalJsonV1Bytes(payload as CanonicalJsonValue).byteLength > 65_536) throw new TypeError();
-    return { method, requestId: requireText(record.request_id, 1, MAX_REQUEST_ID_LENGTH),
-      operationId: requireMatchingText(record.operation_id, ROUTE_ID), payload: payload as Record<string, JsonValue> };
-  }
-  const common = ["protocol", "kind", "mount_nonce", "request_id", "method", "record_type_id"];
-  const optional: string[] = [];
-  if (method === "domain_records.query") {
-    common.push("limit");
-    optional.push("cursor");
-  } else if (method !== "domain_records.present_create") {
-    common.push("record_id");
-  }
-  requireExactKeys(record, common, optional);
-  if (
-    record.protocol !== protocol ||
-    record.kind !== "request" ||
-    record.mount_nonce !== mountNonce
-  ) throw new TypeError();
-  const requestId = requireText(record.request_id, 1, MAX_REQUEST_ID_LENGTH);
-  const recordTypeId = requireMatchingText(record.record_type_id, ROUTE_ID);
-  if (method === "domain_records.query") {
-    return {
-      requestId,
-      method,
-      recordTypeId,
-      limit: requireInteger(record.limit, 1, 50),
-      ...(record.cursor === undefined
-        ? {}
-        : { cursor: requireUnpaddedText(record.cursor, 1, MAX_CURSOR_LENGTH) }),
-    };
-  }
-  return {
-    requestId,
-    method,
-    recordTypeId,
-    ...(method === "domain_records.present_create"
-      ? {}
-      : { recordId: requireMatchingText(record.record_id, UUID) }),
-  };
-}
-
-function safeRequestAddress(value: unknown, mountNonce: string, protocol = SANDBOX_VIEW_PROTOCOL): string | undefined {
-  try {
-    const record = requireObject(value);
-    if (
-      record.protocol !== protocol ||
-      record.kind !== "request" ||
-      record.mount_nonce !== mountNonce
-    ) return undefined;
-    return requireText(record.request_id, 1, MAX_REQUEST_ID_LENGTH);
-  } catch {
-    return undefined;
-  }
-}
-
-function isReadyMessage(value: unknown, mountNonce: string, protocol = SANDBOX_VIEW_PROTOCOL): boolean {
-  try {
-    const record = requireObject(value);
-    requireExactKeys(record, ["protocol", "kind", "mount_nonce"]);
-    return record.protocol === protocol &&
-      record.kind === "ready" &&
-      record.mount_nonce === mountNonce;
-  } catch {
-    return false;
-  }
-}
-
-function messageWithinBound(value: unknown, maximumBytes = MAX_MESSAGE_BYTES): boolean {
-  try {
-    requireStrictJson(value);
-    return canonicalJsonV1Bytes(value as CanonicalJsonValue).byteLength <=
-      maximumBytes;
-  } catch {
-    return false;
-  }
-}
-
 export function exactPluginViewHostUrl(location: Location = window.location): string {
   const url = new URL(SANDBOX_VIEW_HOST_PATH, location.href);
   if (
@@ -762,33 +727,6 @@ export function exactPluginViewHostUrl(location: Location = window.location): st
     throw new Error("The installed plugin view host URL is invalid.");
   }
   return url.href;
-}
-
-function hostMessage(
-  value: unknown,
-  challenge: string,
-): { readonly kind: "ready" | "installed" | "failed" } | undefined {
-  try {
-    const record = requireObject(value);
-    const kind = requireEnum(
-      record.kind,
-      new Set(["ready", "installed", "failed"] as const),
-    );
-    requireExactKeys(
-      record,
-      kind === "failed"
-        ? ["protocol", "kind", "challenge", "message"]
-        : ["protocol", "kind", "challenge"],
-    );
-    if (
-      record.protocol !== SANDBOX_VIEW_HOST_PROTOCOL ||
-      record.challenge !== challenge
-    ) return undefined;
-    if (kind === "failed") requireText(record.message, 1, 256);
-    return { kind };
-  } catch {
-    return undefined;
-  }
 }
 
 async function verifyUtf8Asset(
@@ -828,92 +766,4 @@ function randomNonce(bytes: number): string {
   let binary = "";
   for (const value of buffer) binary += String.fromCharCode(value);
   return btoa(binary).replace(/\+/gu, "-").replace(/\//gu, "_").replace(/=+$/u, "");
-}
-
-function requireObject(value: unknown): Record<string, unknown> {
-  if (typeof value !== "object" || value === null || Array.isArray(value)) {
-    throw new TypeError();
-  }
-  return value as Record<string, unknown>;
-}
-
-function requireExactKeys(
-  record: Record<string, unknown>,
-  required: readonly string[],
-  optional: readonly string[] = [],
-): void {
-  const allowed = new Set([...required, ...optional]);
-  if (
-    !required.every((key) => Object.hasOwn(record, key)) ||
-    Object.keys(record).some((key) => !allowed.has(key))
-  ) throw new TypeError();
-}
-
-function requireEnum<T extends string>(value: unknown, allowed: ReadonlySet<T>): T {
-  if (typeof value !== "string" || !allowed.has(value as T)) throw new TypeError();
-  return value as T;
-}
-
-function requireMatchingText(value: unknown, pattern: RegExp): string {
-  if (typeof value !== "string" || !pattern.test(value)) throw new TypeError();
-  return value;
-}
-
-function requireInteger(value: unknown, minimum: number, maximum: number): number {
-  if (!Number.isSafeInteger(value) || (value as number) < minimum || (value as number) > maximum) {
-    throw new TypeError();
-  }
-  return value as number;
-}
-
-function requireText(value: unknown, minimum: number, maximum: number): string {
-  if (typeof value !== "string" || [...value].length < minimum || [...value].length > maximum) {
-    throw new TypeError();
-  }
-  return value;
-}
-
-function requireUnpaddedText(
-  value: unknown,
-  minimum: number,
-  maximum: number,
-): string {
-  const text = requireText(value, minimum, maximum);
-  if (text.trim() !== text) throw new TypeError();
-  return text;
-}
-
-function requireStrictJson(value: unknown, depth = 0): void {
-  if (depth > 32) throw new TypeError();
-  if (
-    value === null ||
-    typeof value === "boolean" ||
-    typeof value === "string"
-  ) return;
-  if (typeof value === "number") {
-    if (!Number.isSafeInteger(value) || Object.is(value, -0)) throw new TypeError();
-    return;
-  }
-  if (Array.isArray(value)) {
-    const keys = Reflect.ownKeys(value);
-    if (keys.some((key) => typeof key !== "string")) throw new TypeError();
-    for (let index = 0; index < value.length; index += 1) {
-      if (!Object.hasOwn(value, index)) throw new TypeError();
-      requireStrictJson(value[index], depth + 1);
-    }
-    return;
-  }
-  if (typeof value !== "object" || value === null) throw new TypeError();
-  const prototype = Object.getPrototypeOf(value);
-  if (prototype !== Object.prototype && prototype !== null) throw new TypeError();
-  for (const key of Reflect.ownKeys(value)) {
-    if (typeof key !== "string") throw new TypeError();
-    const descriptor = Object.getOwnPropertyDescriptor(value, key);
-    if (
-      descriptor === undefined ||
-      !descriptor.enumerable ||
-      !("value" in descriptor)
-    ) throw new TypeError();
-    requireStrictJson(descriptor.value, depth + 1);
-  }
 }

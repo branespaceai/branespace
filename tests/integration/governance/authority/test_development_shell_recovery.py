@@ -1,10 +1,8 @@
 from __future__ import annotations
 
 import hmac
-import io
 import tempfile
 import unittest
-from contextlib import redirect_stdout
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from unittest.mock import patch
@@ -16,6 +14,7 @@ from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.hazmat.primitives.asymmetric.utils import decode_dss_signature
 from fastapi.testclient import TestClient
 
+from branespace.app.runtime.web_shell.development_binding import prepare_development_shell_binding
 from branespace.app.server.application import main
 from branespace.app.services.governance.local_access.browser_bindings import (
     decode_canonical_base64url,
@@ -39,12 +38,9 @@ class DevelopmentShellRecoveryTests(unittest.TestCase):
         self.binding_id = str(uuid4())
 
     def start_generation(self):
-        captured = {}
-        output = io.StringIO()
         presenter_factory = main.InMemoryWebShellPresenterRegistry
         binding_factory = main.BrowserBindingAuthorityCoordinator
         with (
-            patch.object(main, "_run_uvicorn", side_effect=lambda **kw: captured.update(kw)),
             patch.object(
                 main,
                 "InMemoryWebShellPresenterRegistry",
@@ -55,15 +51,18 @@ class DevelopmentShellRecoveryTests(unittest.TestCase):
                 "BrowserBindingAuthorityCoordinator",
                 side_effect=lambda **kw: binding_factory(**kw, utc_now=lambda: self.now),
             ),
-            redirect_stdout(output),
         ):
-            main.run_server(app_home=self.home, shell_launch_url=f"{ORIGIN}/")
-        launch = next(
-            line.split(": ", 1)[1]
-            for line in output.getvalue().splitlines()
-            if line.startswith("Trusted Web Shell launch URL: ")
-        )
-        return captured["app"], parse_qs(urlsplit(launch).fragment)
+            binding = prepare_development_shell_binding(app_home=self.home, shell_url=ORIGIN)
+            app = main.create_server_app(
+                app_home=self.home,
+                local_shell_authority_handoff_shell_url=f"{ORIGIN}/",
+                installed_runtime_installation_id=binding.installation_id,
+                supervisor_lifetime_id=str(uuid4()),
+                reconcile_standard_agentic_foundation_on_start=True,
+            )
+        launch = app.state.shell_authority_handoff_launch_url
+        del app.state.shell_authority_handoff_launch_url
+        return app, parse_qs(urlsplit(launch).fragment)
 
     def post(self, client, path, body, headers=CONTEXT):
         response = client.post(path, headers=headers, json=body)

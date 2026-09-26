@@ -15,6 +15,54 @@ const REQUEST_DIGEST = `sha256:${"c".repeat(64)}`;
 const AUTHORITY_SCOPE_DIGEST = `sha256:${"d".repeat(64)}`;
 
 describe("trusted domain-record bridge", () => {
+  test("fences host reads and replacements to the observed full authority coordinate", async () => {
+    const get = vi.fn<TrustedRouteClient["get"]>().mockResolvedValue(catalog());
+    const post = vi.fn<TrustedRouteClient["post"]>()
+      .mockResolvedValueOnce(record()).mockResolvedValueOnce(mutation("updated"));
+    const operations = createDomainRecordOperations({ get, post } as unknown as TrustedRouteClient);
+    await operations.listDomainRecordTypes();
+    const reference = {
+      declaringPluginId: PLUGIN_ID, recordTypeId: RECORD_TYPE_ID,
+      declarationDigest: DECLARATION_DIGEST, recordId: RECORD_ID,
+      expectedAuthority: {
+        modeId: "local", settingsRevision: null, scopeDigest: AUTHORITY_SCOPE_DIGEST,
+      },
+    };
+    await operations.readDomainRecord(reference);
+    await operations.replaceDomainRecord({
+      ...reference, actionId: ACTION_ID, expectedRevision: 1,
+      document: { label: "Example", tags: ["alpha"], status: "open" },
+    });
+    for (const [, options] of post.mock.calls) {
+      expect(options?.body).toMatchObject({ expected_authority: {
+        mode_id: "local", settings_revision: null, scope_digest: AUTHORITY_SCOPE_DIGEST,
+      } });
+    }
+  });
+
+  test("authority conflicts are proven refusals without recovery or retry", async () => {
+    const get = vi.fn<TrustedRouteClient["get"]>().mockResolvedValue(catalog());
+    const post = vi.fn<TrustedRouteClient["post"]>().mockResolvedValue({
+      detail: "Domain-record authority changed. Reopen the record.",
+    });
+    const operations = createDomainRecordOperations({ get, post } as unknown as TrustedRouteClient);
+    await operations.listDomainRecordTypes();
+    await expect(operations.readDomainRecord({
+      declaringPluginId: PLUGIN_ID, recordTypeId: RECORD_TYPE_ID,
+      declarationDigest: DECLARATION_DIGEST, recordId: RECORD_ID,
+      expectedAuthority: {
+        modeId: "local", settingsRevision: null, scopeDigest: AUTHORITY_SCOPE_DIGEST,
+      },
+    })).rejects.toMatchObject({ outcome: "conflict" });
+    await expect(operations.replaceDomainRecord({
+      declaringPluginId: PLUGIN_ID, recordTypeId: RECORD_TYPE_ID,
+      declarationDigest: DECLARATION_DIGEST, recordId: RECORD_ID,
+      actionId: ACTION_ID, expectedRevision: 1,
+      document: { label: "Example", tags: ["alpha"], status: "open" },
+    })).rejects.toMatchObject({ outcome: "conflict" });
+    expect(post).toHaveBeenCalledTimes(2);
+  });
+
   test("parses one cross-validated activated catalog with four inert operations", async () => {
     const get = vi.fn<TrustedRouteClient["get"]>().mockResolvedValue(catalog());
     const operations = createDomainRecordOperations(

@@ -44,6 +44,7 @@ from ..runtime.context import (
     RELEVANCE_QUERY_OPERATION_BINDING_SCHEMA_ID,
     RelevanceQueryLocalExecutionBinding,
     RelevanceQueryOperationBindingContext,
+    _RelevanceQueryCompletionEvidence,
     _seal_relevance_query_provider_context,
 )
 from ..sources.query_access import RelevanceQuerySourceAccess
@@ -51,6 +52,11 @@ from ..sources.routes import (
     RelevanceRouteNoLongerCurrent,
     SealedRelevanceRoute,
     _relevance_provider_handler_for_invocation,
+)
+from .response_validation import (
+    RelevanceQueryResponseRevalidator,
+    RelevanceQueryResponseValidation,
+    _response_validation,
 )
 
 _RELEVANCE_QUERY_INVOCATION_COMMAND = "kernel.relevance.query.invoke"
@@ -65,15 +71,6 @@ class RelevanceQueryPreconditionRevalidator(Protocol):
     def __call__(
         self,
         request: RelevanceQueryRequest,
-        sealed_route: SealedRelevanceRoute,
-    ) -> bool: ...
-
-
-class RelevanceQueryResponseRevalidator(Protocol):
-    def __call__(
-        self,
-        request: RelevanceQueryRequest,
-        response: RelevanceQueryResponse,
         sealed_route: SealedRelevanceRoute,
     ) -> bool: ...
 
@@ -101,6 +98,10 @@ class RelevanceQueryInvocationReason(StrEnum):
     PROVIDER_FAILED = "provider_failed"
     PROVIDER_RESPONSE_INVALID = "provider_response_invalid"
     RESPONSE_REVALIDATION_UNAVAILABLE = "response_revalidation_unavailable"
+    RESPONSE_LANE_UNAVAILABLE = "response_lane_unavailable"
+    RESPONSE_EXECUTION_BINDING_UNAVAILABLE = "response_execution_binding_unavailable"
+    RESPONSE_CLAIMS_UNAVAILABLE = "response_claims_unavailable"
+    RESPONSE_AUTHORITY_READINESS_UNAVAILABLE = "response_authority_readiness_unavailable"
 
 
 @dataclass(frozen=True, slots=True, repr=False)
@@ -108,12 +109,22 @@ class RelevanceQueryInvocationResult:
     state: RelevanceQueryInvocationState
     reason: RelevanceQueryInvocationReason
     response: RelevanceQueryResponse | None = None
+    completion_proven: bool = False
 
     def __post_init__(self) -> None:
         if type(self.state) is not RelevanceQueryInvocationState:
             raise ValueError("state must be a relevance query invocation state.")
         if type(self.reason) is not RelevanceQueryInvocationReason:
             raise ValueError("reason must be a relevance query invocation reason.")
+        if type(self.completion_proven) is not bool or (
+            self.completion_proven
+            and self.state
+            not in (
+                RelevanceQueryInvocationState.RESPONSE_ACCEPTED,
+                RelevanceQueryInvocationState.UNAVAILABLE,
+            )
+        ):
+            raise ValueError("completion evidence requires a returned relevance response.")
         accepted = self.state is RelevanceQueryInvocationState.RESPONSE_ACCEPTED
         if accepted != (type(self.response) is RelevanceQueryResponse):
             raise ValueError("only an accepted relevance invocation can expose a response.")
@@ -378,6 +389,7 @@ def _invoke_while_mounted(
     local_execution_binding: RelevanceQueryLocalExecutionBinding | None,
     clock: Callable[[], int],
 ) -> RelevanceQueryInvocationResult:
+    completion = _RelevanceQueryCompletionEvidence()
     try:
         handler = _relevance_provider_handler_for_invocation(
             sealed_route,
@@ -435,6 +447,13 @@ def _invoke_while_mounted(
                 else None
             ),
             operation_authority_guard=operation_authority_guard,
+            completion=(
+                completion
+                if sealed_route.provider.route_kind is RelevanceRouteKind.HOST_LOCAL_PROJECTION
+                and sealed_route.provider.connection_type_id is None
+                and operation_binding_context.connection_type_id is None
+                else None
+            ),
         )
     except Exception:
         return _result(
@@ -527,6 +546,7 @@ def _invoke_while_mounted(
             RelevanceQueryInvocationState.DEADLINE_EXCEEDED,
             RelevanceQueryInvocationReason.DEADLINE_EXCEEDED,
         )
+    completion_proven = completion._proven
     try:
         current_handler = _relevance_provider_handler_for_invocation(
             sealed_route,
@@ -538,18 +558,21 @@ def _invoke_while_mounted(
         return _result(
             RelevanceQueryInvocationState.UNAVAILABLE,
             RelevanceQueryInvocationReason.ROUTE_NO_LONGER_CURRENT,
+            completion_proven=completion_proven,
         )
     if not _callback_succeeds(revalidate_currentness, request, sealed_route):
         return _result(
             RelevanceQueryInvocationState.UNAVAILABLE,
             RelevanceQueryInvocationReason.SOURCE_NO_LONGER_CURRENT,
+            completion_proven=completion_proven,
         )
     if not _callback_succeeds(revalidate_grant, request, sealed_route):
         return _result(
             RelevanceQueryInvocationState.UNAVAILABLE,
             RelevanceQueryInvocationReason.GRANT_NO_LONGER_CURRENT,
+            completion_proven=completion_proven,
         )
-    response_is_current = _callback_succeeds(
+    validation = _response_validation(
         revalidate_response,
         request,
         response,
@@ -560,10 +583,15 @@ def _invoke_while_mounted(
             RelevanceQueryInvocationState.DEADLINE_EXCEEDED,
             RelevanceQueryInvocationReason.DEADLINE_EXCEEDED,
         )
-    if not response_is_current:
+    if validation is not RelevanceQueryResponseValidation.CURRENT:
         return _result(
             RelevanceQueryInvocationState.UNAVAILABLE,
-            RelevanceQueryInvocationReason.RESPONSE_REVALIDATION_UNAVAILABLE,
+            (
+                RelevanceQueryInvocationReason.RESPONSE_REVALIDATION_UNAVAILABLE
+                if validation is RelevanceQueryResponseValidation.UNAVAILABLE
+                else RelevanceQueryInvocationReason(f"response_{validation.value}")
+            ),
+            completion_proven=completion_proven,
         )
     try:
         current_handler = _relevance_provider_handler_for_invocation(
@@ -576,11 +604,13 @@ def _invoke_while_mounted(
         return _result(
             RelevanceQueryInvocationState.UNAVAILABLE,
             RelevanceQueryInvocationReason.ROUTE_NO_LONGER_CURRENT,
+            completion_proven=completion_proven,
         )
     if not _callback_succeeds(revalidate_grant, request, sealed_route):
         return _result(
             RelevanceQueryInvocationState.UNAVAILABLE,
             RelevanceQueryInvocationReason.GRANT_NO_LONGER_CURRENT,
+            completion_proven=completion_proven,
         )
     if _deadline_expired(request, clock=clock):
         return _result(
@@ -591,6 +621,7 @@ def _invoke_while_mounted(
         RelevanceQueryInvocationState.RESPONSE_ACCEPTED,
         RelevanceQueryInvocationReason.RESPONSE_ACCEPTED,
         response=response,
+        completion_proven=completion_proven,
     )
 
 
@@ -648,6 +679,7 @@ def _narrow_context_handler(
     query_text_inputs: tuple[str, ...],
     source_access: RelevanceQuerySourceAccess | None = None,
     operation_authority_guard: Callable[[], bool],
+    completion: _RelevanceQueryCompletionEvidence | None = None,
 ) -> ProviderHandlerReference:
     if not handler.accepts_context or not callable(operation_authority_guard):
         raise RelevanceRouteNoLongerCurrent
@@ -665,6 +697,7 @@ def _narrow_context_handler(
                 operation_binding_context,
                 query_text_inputs=query_text_inputs,
                 operation_authority_guard=operation_authority_guard,
+                _completion=completion,
             )
         )
         context = _seal_relevance_query_provider_context(
@@ -673,10 +706,15 @@ def _narrow_context_handler(
             local_execution=local_execution,
             source_access=source_access,
         )
+        returned = False
         try:
-            return handler.handler(request_envelope, context)
+            response = handler.handler(request_envelope, context)
+            returned = True
+            return response
         finally:
             context._revoke()
+            if completion is not None:
+                completion._returned = returned
 
     return ProviderHandlerReference(
         provider_id=handler.provider_id,
@@ -899,11 +937,13 @@ def _result(
     reason: RelevanceQueryInvocationReason,
     *,
     response: RelevanceQueryResponse | None = None,
+    completion_proven: bool = False,
 ) -> RelevanceQueryInvocationResult:
     return RelevanceQueryInvocationResult(
         state=state,
         reason=reason,
         response=response,
+        completion_proven=completion_proven,
     )
 
 
@@ -915,5 +955,6 @@ __all__ = (
     "RelevanceQueryNonceConsumer",
     "RelevanceQueryPreconditionRevalidator",
     "RelevanceQueryResponseRevalidator",
+    "RelevanceQueryResponseValidation",
     "invoke_relevance_query",
 )

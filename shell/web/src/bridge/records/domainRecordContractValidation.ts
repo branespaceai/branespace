@@ -14,6 +14,23 @@ const ACTION_ID =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const ROUTE_ID = /^[a-z0-9](?:[a-z0-9._-]{0,254})$/;
 
+/**
+ * Validate the catalog's available field constraints without requiring an
+ * inert form. The catalog contains presentation fields, not the full schema:
+ * other JSON members remain intact and Core validates the complete document.
+ */
+export function validateRecordDocument(
+  document: DomainRecordDocument,
+  declared: DomainRecordType,
+): void {
+  for (const field of declared.fields) {
+    if (field.required && !Object.hasOwn(document, field.fieldId)) {
+      throw new TypeError(`Required domain record field ${field.fieldId} is missing.`);
+    }
+    if (Object.hasOwn(document, field.fieldId)) serializeFieldValue(document[field.fieldId], field);
+  }
+}
+
 export function validatePresentedDocument(
   document: DomainRecordDocument,
   declared: DomainRecordType,
@@ -127,7 +144,14 @@ function parseJsonValue(
       MAX_ID_LENGTH,
       "Record document member name",
     );
-    result[safeKey] = parseJsonValue(member, depth + 1, budget);
+    // JSON members are data, including a literal "__proto__" member. Ordinary
+    // assignment would reinterpret that key and silently change the document.
+    Object.defineProperty(result, safeKey, {
+      value: parseJsonValue(member, depth + 1, budget),
+      enumerable: true,
+      configurable: true,
+      writable: true,
+    });
   }
   return result;
 }

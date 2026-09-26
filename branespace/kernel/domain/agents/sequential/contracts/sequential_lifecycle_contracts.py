@@ -463,7 +463,10 @@ def validate_agent_run_sequential_model_inference_intent_payload(payload: Any) -
         "model_input_selection_event_id",
     ):
         uuid(field_name, value[field_name])
-    value["initiator"] = local_initiator(value["initiator"])
+    value["initiator"] = local_initiator(
+        value["initiator"], remote=isinstance(value["initiator"], Mapping)
+        and value["initiator"].get("kind") == "remote_channel",
+    )
     for field_name in (
         "model_provider_id",
         "model_provider_plugin_id",
@@ -510,7 +513,10 @@ def validate_agent_run_sequential_terminal_closure_payload(payload: Any) -> Mapp
     common_durable_identity(value)
     for field_name in ("job_id", "run_id", "delegation_id"):
         uuid(field_name, value[field_name])
-    value["initiator"] = local_initiator(value["initiator"])
+    value["initiator"] = local_initiator(
+        value["initiator"], remote=isinstance(value["initiator"], Mapping)
+        and value["initiator"].get("kind") == "remote_channel",
+    )
     sha256("delegation_scope_digest", value["delegation_scope_digest"])
     integer(
         "delegation_revision_before_close", value["delegation_revision_before_close"], minimum=1

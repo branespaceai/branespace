@@ -300,23 +300,16 @@ describe("SystemPluginsPanel dense inventory projection", () => {
       ],
     });
 
-    await vi.waitFor(() => {
-      expect(document.body.textContent).toContain("Higher numeric version advertised");
-    });
-    expect(document.body.textContent).toContain("Installed v1.0.0 → advertised v1.1.0");
-    expect(document.body.textContent).toContain(
-      "Local registry · ai.branespace.registry.local",
-    );
-    expect(document.body.textContent).toContain(
-      "cannot yet prove candidate compatibility or installability",
-    );
-    expect(document.body.textContent).toContain("Remote acquisition is unavailable.");
-    expect(button(document.body, "Review local release")).not.toBeNull();
-    expect(
-      Array.from(document.body.querySelectorAll("button")).some((item) =>
-        /install update|update now/i.test(item.textContent ?? ""),
-      ),
-    ).toBe(false);
+    await vi.waitFor(() => expect(host.querySelector(".plugin-card .br-badge")?.textContent).toBe("New version"));
+    expect(button(host, "Registry check details").getAttribute("aria-expanded")).toBe("false");
+    expect(host.textContent).not.toContain("Remote acquisition is unavailable.");
+    buttonByAriaLabel(host, "Open details for Plugin 0").click();
+    const details = document.body.querySelector(".plugin-detail-dialog")!;
+    expect(details.textContent).toContain("installed v1.0.0; registry v1.1.0");
+    expect(details.textContent).toContain("A local release with this version is available");
+    expect(details.textContent).toContain("Matching version labels alone do not verify");
+    expect(button(details, "Replace release")).not.toBeNull();
+    expect(Array.from(details.querySelectorAll("button")).some((item) => /update now/i.test(item.textContent ?? ""))).toBe(false);
     expect(listPluginRegistryCatalog).toHaveBeenCalledWith(
       expect.objectContaining({
         sourceId: source.sourceId,
@@ -381,8 +374,10 @@ describe("SystemPluginsPanel dense inventory projection", () => {
     button(document.body, "Check for updates").click();
     await vi.waitFor(() => expect(document.body.textContent).toContain("Registry conflict"));
 
-    expect(document.body.textContent).toContain("advertised v1.1.0");
-    expect(document.body.textContent).toContain("advertised v2.0.0");
+    expect(host.querySelector(".plugin-card .br-badge")?.textContent).toBe("Registry conflict");
+    buttonByAriaLabel(host, "Open details for Plugin 0").click();
+    expect(document.body.textContent).toContain("registry v1.1.0");
+    expect(document.body.textContent).toContain("registry v2.0.0");
     expect(document.body.textContent).toContain("Local registry");
     expect(document.body.textContent).toContain("Second registry");
   });

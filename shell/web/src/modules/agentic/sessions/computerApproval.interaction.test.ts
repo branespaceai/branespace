@@ -272,9 +272,11 @@ describe("Agentic workspace interaction boundary", () => {
       streamSignal = signal;
       await waitForAbort(signal);
     });
+    let currentSession = sessionWithTurn(emptySession(), runningTurn);
     const { host, controller } = await renderAgentic({
       functionTools: functionToolOperations(),
-      durableSession: sessionWithTurn(emptySession(), runningTurn),
+      durableSession: currentSession,
+      getAgentSession: vi.fn(async () => currentSession),
       getAgentSessionComputerOperationApproval: getApproval,
       streamAgentSession,
       onComputerOperationApprovalAttentionChange: attention,
@@ -282,7 +284,7 @@ describe("Agentic workspace interaction boundary", () => {
     await waitFor(() => getApproval.mock.calls.length === 1);
     await waitFor(() => publishSnapshot !== undefined);
     await controller.deactivate?.();
-    expect(streamSignal?.aborted).toBe(false);
+    expect(streamSignal?.aborted).toBe(true);
 
     approval.resolve(pendingComputerOperationApproval());
     await waitFor(() => attention.mock.calls.some(([, pending]) => pending));
@@ -301,23 +303,28 @@ describe("Agentic workspace interaction boundary", () => {
 
     await controller.activate?.();
     await waitFor(() => document.activeElement === panel);
+    await waitFor(() => streamAgentSession.mock.calls.length === 2);
     expect(panel?.textContent).toContain("Allow this computer operation?");
 
     publishSnapshot?.(sessionWithTurn(emptySession(), runningTurn));
     expect(host.querySelector(".agentic-session-status")?.textContent)
       .toBe("Waiting for approval.");
+    vi.useFakeTimers();
     await controller.deactivate?.();
     const terminalTurn = {
       ...completedSessionTurn(["Use the computer."], completedSubmission()),
       executionProfile,
     };
-    publishSnapshot?.(sessionWithTurn(emptySession(), terminalTurn));
-    await waitFor(() =>
-      attention.mock.calls.some(([, pending]) => pending === false),
-    );
+    currentSession = sessionWithTurn(emptySession(), terminalTurn);
+    publishSnapshot?.(currentSession);
+    // Closing the projection stream cannot invent terminal truth. Its late
+    // callback is fenced; the existing bounded read recovers the canonical end.
+    expect(panel?.hidden).toBe(false);
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(attention.mock.calls.some(([, pending]) => pending === false)).toBe(true);
     expect(panel?.hidden).toBe(true);
     const approvalPollCount = getApproval.mock.calls.length;
-    await new Promise((resolve) => window.setTimeout(resolve, 550));
+    await vi.advanceTimersByTimeAsync(550);
     expect(getApproval).toHaveBeenCalledTimes(approvalPollCount);
   });
 

@@ -140,6 +140,117 @@ class OperationalFailureTests(unittest.TestCase):
         self.assertEqual(len(self.store.history(first.failure_id)), 3)
         self.assertEqual(self.store.active_count(), 1)
 
+    def test_owner_proof_resolves_only_its_exact_episode_across_restart_and_rebuild(self):
+        observation = FailureObservation(
+            problem_key="catalog:source-a",
+            plugin_id="example.catalog",
+            operation="catalog.refresh",
+            scope_id="source-a",
+            diagnostic_code="operation_failed",
+            evidence=(FailureEvidence("object", "refresh-a", "1"),),
+        )
+        captured = self.observe(observation)
+        independent = self.observe(
+            FailureObservation(
+                problem_key="delivery:operation-b",
+                plugin_id="example.delivery",
+                operation="delivery.submit",
+                scope_id="destination-b",
+                diagnostic_code="outcome_unconfirmed",
+                evidence=(FailureEvidence("object", "operation-b"),),
+                outcome="outcome_unknown",
+            )
+        )
+        current = self.observe(
+            replace(observation, evidence=(FailureEvidence("object", "refresh-a", "2"),))
+        )
+        with self.transactions.transaction() as scope:
+            event = self.events.append(
+                event_type="example.catalog.refresh_completed",
+                actor_id=None,
+                source="example.catalog",
+                payload={"operation_id": "refresh-a", "revision": 2},
+            )
+            proof = (FailureEvidence("event", event.id, str(event.sequence)),)
+            with self.assertRaises(OperationalFailureConflict):
+                self.service.resolve_failure(
+                    failure_id=captured.failure_id,
+                    expected_revision=captured.revision,
+                    evidence=proof,
+                    scope=scope,
+                )
+            # The owner admits its completion proof; the shared service only
+            # applies it to the captured episode and observation revision.
+            resolved = self.service.resolve_failure(
+                failure_id=current.failure_id,
+                expected_revision=current.revision,
+                evidence=proof,
+                scope=scope,
+            )
+        self.assertFalse(resolved.active)
+        self.assertEqual(resolved.outcome, "failed")
+        self.assertEqual(self.service.list_active_failures(), (independent,))
+        history = self.store.history(resolved.failure_id)
+        self.assertEqual(len(history), 3)
+        self.assertEqual(
+            history[-1].payload["evidence"],
+            [{"target_type": "event", "target_id": event.id, "revision": str(event.sequence)}],
+        )
+
+        reopened = connect_database(self.path)
+        try:
+            service, store, transactions = compose(reopened)
+            self.assertEqual(service.list_active_failures(), (independent,))
+            with transactions.transaction():
+                store.rebuild()
+            self.assertEqual(service.get_failure(resolved.failure_id), resolved)
+            self.assertEqual(service.list_active_failures(), (independent,))
+            self.assertEqual(store.history(resolved.failure_id), history)
+            self.assertEqual(len(store.history(independent.failure_id)), 1)
+            self.assertEqual(store.active_count(), 1)
+        finally:
+            reopened.close()
+
+    def test_direct_owner_resolution_cannot_bypass_unsettled_recovery(self):
+        action = RecoveryAction(
+            action_id="inspect",
+            capability_id="example.catalog.inspect",
+            plugin_id="example.catalog",
+            binding_id="binding-a",
+            target_id="refresh-a",
+            label_key="check_request_outcome",
+            mode="reconcile",
+        )
+        failure = self.observe(
+            FailureObservation(
+                problem_key="catalog:source-a",
+                plugin_id="example.catalog",
+                operation="catalog.refresh",
+                scope_id="source-a",
+                diagnostic_code="operation_failed",
+                evidence=(FailureEvidence("object", "refresh-a"),),
+                actions=(action,),
+            )
+        )
+        self.claim(failure, action_id=action.action_id)
+        for status in ("pending", "outcome_unknown"):
+            with self.subTest(status=status):
+                if status == "outcome_unknown":
+                    self.result(status=status)
+                current = self.service.get_failure(failure.failure_id)
+                self.assertEqual(current.last_request.status, status)
+                with (
+                    self.transactions.transaction() as scope,
+                    self.assertRaises(OperationalFailureConflict),
+                ):
+                    self.service.resolve_failure(
+                        failure_id=current.failure_id,
+                        expected_revision=current.revision,
+                        evidence=self.proof,
+                        scope=scope,
+                    )
+                self.assertEqual(self.service.get_failure(failure.failure_id), current)
+
     def test_request_duplicates_and_competing_clicks_never_claim_twice(self) -> None:
         failure = self.observe()
         self.assertTrue(self.claim(failure).claimed)

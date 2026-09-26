@@ -9,6 +9,7 @@ from collections import deque
 from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Protocol
 
 WEB_SHELL_PROCESS_POLL_SECONDS = 0.1
 
@@ -21,6 +22,13 @@ class WebShellLaunchError(RuntimeError):
 
 class WebShellRuntimeAlreadyActiveError(WebShellLaunchError):
     """The per-home runtime lock is held by another active supervisor."""
+
+
+class CoreLaunchSpec(Protocol):
+    """Coordinates common to installed and development Core children."""
+
+    app_home: Path
+    plugin_source_roots: tuple[Path, ...]
 
 
 @dataclass(frozen=True, slots=True)
@@ -53,11 +61,16 @@ class _BoundedTail:
     """Drain one child pipe while retaining only a bounded private tail."""
 
     def __init__(
-        self, stream: object, *, maximum_bytes: int = MAX_CHILD_DIAGNOSTIC_TAIL_BYTES
+        self,
+        stream: object,
+        *,
+        maximum_bytes: int = MAX_CHILD_DIAGNOSTIC_TAIL_BYTES,
+        forward: object | None = None,
     ) -> None:
         if not hasattr(stream, "read") or not 1 <= maximum_bytes <= 1024 * 1024:
             raise WebShellLaunchError("child diagnostic stream is invalid.")
         self._stream = stream
+        self._forward = forward
         self._maximum = maximum_bytes
         self._chunks: deque[bytes] = deque()
         self._size = 0
@@ -78,11 +91,15 @@ class _BoundedTail:
         try:
             while True:
                 try:
-                    chunk = self._stream.read(4096)
+                    chunk = getattr(self._stream, "read1", self._stream.read)(4096)
                 except OSError, ValueError:
                     return
                 if not chunk:
                     return
+                if self._forward is not None:
+                    with suppress(OSError, ValueError, UnicodeError):
+                        self._forward.write(chunk.decode("utf-8", errors="replace"))
+                        self._forward.flush()
                 with self._lock:
                     self._chunks.append(bytes(chunk))
                     self._size += len(chunk)
@@ -125,15 +142,18 @@ def _child(
     liveness: int,
     *,
     control: socket.socket | None = None,
+    forward_output: bool = False,
 ) -> _Child:
     if process.stdout is None or process.stderr is None:
         raise WebShellLaunchError("child diagnostic custody is unavailable.")
+    import sys
+
     return _Child(
         role=role,
         process=process,
         parent_liveness_descriptor=liveness,
-        output=_BoundedTail(process.stdout),
-        errors=_BoundedTail(process.stderr),
+        output=_BoundedTail(process.stdout, forward=sys.stdout if forward_output else None),
+        errors=_BoundedTail(process.stderr, forward=sys.stderr if forward_output else None),
         control=control,
     )
 

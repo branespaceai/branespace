@@ -155,6 +155,34 @@ describe("plugin runtime inventory bridge", () => {
     }
   });
 
+  test("preserves Core reload evidence independently from matching mounted manifest digests", async () => {
+    const documents = inventoryDocuments();
+    const entry = (documents["/api/v1/plugins"] as { entries: Record<string, unknown>[] }).entries[0]!;
+    const operations = createPluginInventoryOperations(routeClient(async path => documents[path]));
+    for (const value of [true, false, null]) {
+      entry.runtime_reconciliation_required = value;
+      await expect(operations.inspectPluginInventory()).resolves.toMatchObject({ entries: [{ runtimeReconciliationRequired: value }] });
+    }
+    delete entry.runtime_reconciliation_required;
+    await expect(operations.inspectPluginInventory()).resolves.toMatchObject({ entries: [{ runtimeReconciliationRequired: null }] });
+  });
+
+  test.each(["true", 1, {}, []])("rejects malformed Core reload evidence %j", async value => {
+    const documents = inventoryDocuments();
+    const entry = (documents["/api/v1/plugins"] as { entries: Record<string, unknown>[] }).entries[0]!;
+    entry.runtime_reconciliation_required = value;
+    const operations = createPluginInventoryOperations(routeClient(async path => documents[path]));
+    await expect(operations.inspectPluginInventory()).rejects.toThrow("Runtime reconciliation state is invalid");
+  });
+
+  test("rejects reload evidence without a current canonical activation", async () => {
+    const documents = inventoryDocuments();
+    const entry = (documents["/api/v1/plugins"] as { entries: Record<string, unknown>[] }).entries[0]!;
+    Object.assign(entry, { activated: false, runtime_reconciliation_required: true });
+    const operations = createPluginInventoryOperations(routeClient(async path => documents[path]));
+    await expect(operations.inspectPluginInventory()).rejects.toThrow("runtime reconciliation state is inconsistent");
+  });
+
   test("rejects duplicate activated runtime identities", async () => {
     const documents = inventoryDocuments();
     const runtime = documents["/api/v1/plugins/runtime"] as Record<
@@ -278,6 +306,37 @@ describe("plugin runtime inventory bridge", () => {
     await expect(operations.inspectPluginInventory()).rejects.toThrow("Plugin description is invalid.");
     list.entries[0]!.description = "bad\u0000text";
     await expect(operations.inspectPluginInventory()).rejects.toThrow("Plugin description is invalid.");
+  });
+
+  test("preserves Core's source-only classification without inferring it for other plugins", async () => {
+    const documents = inventoryDocuments();
+    const list = documents["/api/v1/plugins"] as { entries: Record<string, unknown>[] };
+    const operations = createPluginInventoryOperations(routeClient(async path => documents[path]));
+    expect((await operations.inspectPluginInventory()).entries[0]?.sourceOnly).toBe(false);
+    Object.assign(list.entries[0]!, { source_only: true, activated: false, runtime_loaded: false });
+    const preflight = documents["/api/v1/plugins/preflight"] as { eligible_count: number; blocked_count: number; entries: Record<string, unknown>[] };
+    preflight.eligible_count = 0;
+    preflight.blocked_count = 1;
+    Object.assign(preflight.entries[0]!, { preflight_state: "blocked", manifest_version: null,
+      blockers: [{ code: "activation_manifest_invalid", detail: "entrypoints must not be empty" }] });
+    await expect(operations.inspectPluginInventory()).resolves.toMatchObject({ entries: [{
+      sourceOnly: true, installed: true, enabled: true, activated: false, runtimeLoaded: false,
+      preflightState: "blocked", preflightBlockers: [{ code: "activation_manifest_invalid", detail: "entrypoints must not be empty" }],
+    }] });
+    list.entries[0]!.source_only = "true";
+    await expect(operations.inspectPluginInventory()).rejects.toThrow("Source-only state");
+  });
+
+  test.each([
+    { activated: true },
+    { runtime_loaded: true },
+    { source_discovered: false, manifest_path: null, source_version: null, source_manifest_digest: null },
+  ])("rejects source-only classification with contradictory operational facts: %j", async (facts) => {
+    const documents = inventoryDocuments();
+    const list = documents["/api/v1/plugins"] as { entries: Record<string, unknown>[] };
+    Object.assign(list.entries[0]!, { source_only: true, activated: false, runtime_loaded: false }, facts);
+    const operations = createPluginInventoryOperations(routeClient(async path => documents[path]));
+    await expect(operations.inspectPluginInventory()).rejects.toThrow("Plugin list source-only state is inconsistent");
   });
 
   test("accepts multiple handler registrations for one active provider", () => {

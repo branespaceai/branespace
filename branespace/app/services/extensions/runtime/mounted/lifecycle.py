@@ -9,12 +9,18 @@ from __future__ import annotations
 
 import asyncio
 import inspect
+import math
 from collections.abc import Awaitable, Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from enum import StrEnum
 from pathlib import Path
 from typing import Any, Protocol
 
+from branespace.app.services.governance.notifications.publication import (
+    NotificationPublicationError,
+    PluginNotificationPublisher,
+    create_lifecycle_notification_publisher,
+)
 from branespace.app.services.operational_failures.fallback import (
     capture_lifecycle_failures,
     report_lifecycle_delivery,
@@ -22,6 +28,7 @@ from branespace.app.services.operational_failures.fallback import (
 
 from ..loading.dtos import (
     APP_LIFECYCLE_READY_SIGNAL,
+    ActivatedPluginManifestDigest,
     AppLifecycleHookDescriptor,
     require_non_empty,
     validate_app_lifecycle_signal,
@@ -31,6 +38,7 @@ from ..loading.dtos import (
 class AppLifecycleLoadingSnapshot(Protocol):
     app_lifecycle_hooks: tuple[AppLifecycleHookDescriptor, ...]
     app_lifecycle_hook_handlers: tuple[AppLifecycleHookHandlerReference, ...]
+    activated_manifest_digests: tuple[ActivatedPluginManifestDigest, ...]
 
 
 class PluginRuntimeObservationRecorder(Protocol):
@@ -54,6 +62,9 @@ class AppLifecycleSignalContext:
         default=None,
         repr=False,
         compare=False,
+    )
+    _notification_publisher: PluginNotificationPublisher | None = field(
+        default=None, repr=False, compare=False, kw_only=True
     )
 
     def __post_init__(self) -> None:
@@ -83,6 +94,20 @@ class AppLifecycleSignalContext:
             signal_name=self.signal_name,
             kind=kind,
             data={} if data is None else data,
+        )
+
+    def publish_notification(
+        self,
+        *,
+        source_key: str,
+        title: str,
+        body: str,
+        severity: str = "info",
+    ) -> str:
+        if self._notification_publisher is None:
+            raise NotificationPublicationError("Notification publication is not configured.")
+        return self._notification_publisher(
+            source_key=source_key, title=title, body=body, severity=severity
         )
 
 
@@ -194,6 +219,7 @@ async def deliver_app_lifecycle_ready(
         home=home,
         descriptors=loading_result.app_lifecycle_hooks,
         handlers=loading_result.app_lifecycle_hook_handlers,
+        activated_manifest_digests=loading_result.activated_manifest_digests,
         observation_recorder=observation_recorder,
         per_hook_timeout_seconds=per_hook_timeout_seconds,
         total_timeout_seconds=total_timeout_seconds,
@@ -206,6 +232,7 @@ async def deliver_app_lifecycle_signal(
     signal_name: str,
     descriptors: Iterable[AppLifecycleHookDescriptor],
     handlers: Iterable[AppLifecycleHookHandlerReference],
+    activated_manifest_digests: Iterable[ActivatedPluginManifestDigest] = (),
     observation_recorder: PluginRuntimeObservationRecorder | None = None,
     per_hook_timeout_seconds: float = APP_LIFECYCLE_PER_HOOK_TIMEOUT_SECONDS,
     total_timeout_seconds: float = APP_LIFECYCLE_TOTAL_TIMEOUT_SECONDS,
@@ -230,6 +257,7 @@ async def deliver_app_lifecycle_signal(
         for handler in handlers
         if handler.signal_name == signal_name
     }
+    loaded_releases = tuple(activated_manifest_digests)
     results: list[AppLifecycleHookDeliveryResult] = []
     previous_failures = capture_lifecycle_failures(home, descriptors)
     loop = asyncio.get_running_loop()
@@ -275,13 +303,13 @@ async def deliver_app_lifecycle_signal(
         timeout_seconds = min(per_hook_timeout_seconds, remaining_seconds)
         try:
             returned = await asyncio.wait_for(
-                handler_ref.handler(
-                    AppLifecycleSignalContext(
-                        hook_id=descriptor.hook_id,
-                        hook_plugin_id=descriptor.hook_plugin_id,
-                        signal_name=descriptor.signal_name,
-                        observation_recorder=observation_recorder,
-                    )
+                _invoke_lifecycle_hook(
+                    handler_ref,
+                    descriptor=descriptor,
+                    home=home,
+                    loaded_releases=loaded_releases,
+                    observation_recorder=observation_recorder,
+                    deadline=loop.time() + timeout_seconds,
                 ),
                 timeout=timeout_seconds,
             )
@@ -327,12 +355,58 @@ async def deliver_app_lifecycle_signal(
     )
 
 
+async def _invoke_lifecycle_hook(
+    handler_ref: AppLifecycleHookHandlerReference,
+    *,
+    descriptor: AppLifecycleHookDescriptor,
+    home: Path | None,
+    loaded_releases: tuple[ActivatedPluginManifestDigest, ...],
+    observation_recorder: PluginRuntimeObservationRecorder | None,
+    deadline: float,
+) -> Any:
+    publisher = None
+    revoke = None
+    releases = tuple(
+        release for release in loaded_releases if release.plugin_id == descriptor.hook_plugin_id
+    )
+    # A manifest alone cannot identify exact executable bytes. Legacy hooks
+    # still run, but receive no publisher until their loaded release is pinned.
+    if (
+        home is not None
+        and len(releases) == 1
+        and releases[0].runtime_artifact_revision is not None
+    ):
+        release = releases[0]
+        publisher, revoke = create_lifecycle_notification_publisher(
+            home=home,
+            plugin_id=descriptor.hook_plugin_id,
+            manifest_digest=release.manifest_digest,
+            runtime_artifact_revision=release.runtime_artifact_revision,
+            hook_id=descriptor.hook_id,
+            signal_name=descriptor.signal_name,
+            deadline=deadline,
+        )
+    try:
+        return await handler_ref.handler(
+            AppLifecycleSignalContext(
+                hook_id=descriptor.hook_id,
+                hook_plugin_id=descriptor.hook_plugin_id,
+                signal_name=descriptor.signal_name,
+                observation_recorder=observation_recorder,
+                _notification_publisher=publisher,
+            )
+        )
+    finally:
+        if revoke is not None:
+            revoke()
+
+
 def validate_delivery_budget(field_name: str, value: float) -> float:
     if isinstance(value, bool) or not isinstance(value, int | float):
         raise TypeError(f"{field_name} must be a number.")
     normalized = float(value)
-    if normalized <= 0:
-        raise ValueError(f"{field_name} must be greater than zero.")
+    if not math.isfinite(normalized) or normalized <= 0:
+        raise ValueError(f"{field_name} must be finite and greater than zero.")
     return normalized
 
 

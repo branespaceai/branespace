@@ -1,14 +1,21 @@
 from __future__ import annotations
 
+import tempfile
 import unittest
 from dataclasses import replace
-from typing import Any
+from pathlib import Path
+from typing import Any, cast
+from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 from httpx import Response
 
 from branespace.app.server.features.agents.agent_runs.sequential_composition import (
+    AppSequentialAgentRunsHttpEndpoint,
     sequential_run_composition_options_projection_from_result,
+)
+from branespace.app.server.features.agents.agent_runs.sequential_execution_lanes import (
+    SequentialHttpServerExecutionLanes,
 )
 from branespace.app.services.agents.runs.sequential.inspection.option_values import (
     SEQUENTIAL_RUN_COMPOSITION_OPTIONS_SCHEMA_ID,
@@ -20,6 +27,7 @@ from branespace.app.services.agents.runs.sequential.inspection.option_values imp
     SequentialRunComputerCompositionOption,
     SequentialRunModelCompositionOption,
 )
+from branespace.app.services.models.provider_options import MODEL_PROVIDER_OPTION_UNAVAILABLE
 from branespace.kernel.domain.computer.resources.resource_selections import (
     ComputerSelectionId,
 )
@@ -39,8 +47,19 @@ from branespace.surfaces.http.features.agents.agent_runs.sequential.contracts im
     SequentialRunMemoryBoundOptionProjection,
     SequentialRunModelOptionProjection,
 )
+from tests.integration.agents.runs.composition.test_sequential_options import (
+    _HANDLER_SOURCE,
+    _model_options_result,
+)
+from tests.support.agents.sequential.runtime import (
+    AGENT_PROVIDER_ID as FIXTURE_AGENT_PROVIDER_ID,
+)
+from tests.support.agents.sequential.runtime import (
+    sequential_runtime_fixture,
+)
 from tests.support.computer.resources.descriptors import _descriptor
 from tests.support.http.fakes import StaticStatusService
+from tests.support.memory.operations.operation_plan_dependencies import MODEL_INFER_PROVIDER_ID
 
 PATH = "/api/v1/agent-runs/sequential/composition-options"
 AGENT_PROVIDER_ID = "ai.branespace.core.agentic_engine.sequential"
@@ -53,6 +72,89 @@ COMPUTER_SELECTION_ID = ComputerSelectionId("sha256:" + ("a" * 64))
 
 
 class SequentialHttpCompositionOptionsTests(unittest.TestCase):
+    def test_http_resolves_exact_saved_model_outside_recommended_catalog_without_substitution(
+        self,
+    ) -> None:
+        exact_model_id = "account-visible-exact-model"
+        lanes = SequentialHttpServerExecutionLanes(start_max_workers=1)
+        self.addCleanup(lanes.close_after_custody_settlement)
+        with (
+            tempfile.TemporaryDirectory() as temporary,
+            sequential_runtime_fixture(
+                Path(temporary),
+                handler_source=_HANDLER_SOURCE,
+            ) as fixture,
+            patch(
+                "branespace.app.services.agents.runs.sequential.inspection.options."
+                "list_model_provider_options_from_mounted_runtime",
+                side_effect=lambda **values: _model_options_result(
+                    fixture,
+                    requested_provider_id=values["provider_id"],
+                ),
+            ),
+        ):
+            agent_provider_id = FIXTURE_AGENT_PROVIDER_ID
+            endpoint = AppSequentialAgentRunsHttpEndpoint(
+                app_home=fixture.app_home,
+                plugin_source_roots=(fixture.source_root,),
+                mounted_runtime=fixture.mounted_runtime,
+                authority_scope="app_home:/test",
+                challenge_custody=cast(Any, object()),
+                command_coordinator=cast(Any, object()),
+                execution_lanes=lanes,
+                shell_origin=None,
+            )
+            client = self._client(endpoint)
+            query = (
+                f"{PATH}?agent_provider_id={agent_provider_id}"
+                f"&exact_model_provider_id={MODEL_INFER_PROVIDER_ID}"
+                f"&exact_model_id={exact_model_id}"
+            )
+            listed = _model_options_result(
+                fixture,
+                requested_provider_id=MODEL_INFER_PROVIDER_ID,
+            ).options[0]
+            self.assertNotEqual(listed.model_id, exact_model_id)
+            with patch(
+                "branespace.app.services.agents.runs.sequential.inspection.options."
+                "resolve_model_provider_option",
+                return_value=replace(listed, model_id=exact_model_id),
+            ) as resolve:
+                response = client.get(query, headers={"Authorization": AUTHORIZATION})
+            self.assertEqual(response.status_code, 200, response.text)
+            self.assert_no_store(response)
+            self.assertIn(
+                (MODEL_INFER_PROVIDER_ID, exact_model_id),
+                tuple(
+                    (item["model_provider_id"], item["model_id"])
+                    for item in response.json()["model_options"]
+                ),
+            )
+            self.assertEqual(resolve.call_args.kwargs["model_id"], exact_model_id)
+            with patch(
+                "branespace.app.services.agents.runs.sequential.inspection.options."
+                "resolve_model_provider_option",
+                return_value=replace(
+                    listed,
+                    model_id=exact_model_id,
+                    availability=MODEL_PROVIDER_OPTION_UNAVAILABLE,
+                ),
+            ):
+                unsupported = client.get(query, headers={"Authorization": AUTHORIZATION})
+            self.assertEqual(unsupported.status_code, 503, unsupported.text)
+            self.assert_no_store(unsupported)
+            self.assertNotIn("model_options", unsupported.json())
+            with patch(
+                "branespace.app.services.agents.runs.sequential.inspection.options."
+                "resolve_model_provider_option",
+                side_effect=ValueError("PRIVATE model unavailable"),
+            ):
+                unavailable = client.get(query, headers={"Authorization": AUTHORIZATION})
+            self.assertEqual(unavailable.status_code, 503, unavailable.text)
+            self.assert_no_store(unavailable)
+            self.assertNotIn("PRIVATE", unavailable.text)
+            self.assertNotIn("model_options", unavailable.json())
+
     def test_server_composition_maps_only_exact_ready_or_unavailable_results(self) -> None:
         descriptor = _descriptor()
         options = SequentialRunCompositionOptions(
@@ -249,6 +351,24 @@ class SequentialHttpCompositionOptionsTests(unittest.TestCase):
         self.assertTrue(response.json()["memory_disabled_available"])
         self.assertEqual(response.json()["memory_bound_options"], [])
 
+    def test_exact_model_probe_can_follow_memory_without_rebinding_either(self) -> None:
+        endpoint = _Endpoint(_ready_projection(memory_bound=True))
+        response = self._client(endpoint).get(
+            f"{PATH}?agent_provider_id={AGENT_PROVIDER_ID}"
+            f"&memory_recall_provider_id={MEMORY_RECALL_PROVIDER_ID}"
+            f"&memory_observe_provider_id={MEMORY_OBSERVE_PROVIDER_ID}"
+            f"&memory_scope_id={MEMORY_SCOPE_ID}"
+            "&exact_model_provider_id=model.local&exact_model_id=model-a",
+            headers={"Authorization": AUTHORIZATION},
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(endpoint.calls[0]["exact_model_provider_id"], "model.local")
+        self.assertEqual(endpoint.calls[0]["exact_model_id"], "model-a")
+        self.assertEqual(
+            endpoint.calls[0]["memory_scope_candidates"],
+            ((MEMORY_RECALL_PROVIDER_ID, MEMORY_OBSERVE_PROVIDER_ID, MEMORY_SCOPE_ID),),
+        )
+
     def test_query_rejects_partial_duplicate_unknown_overlong_and_reordered_inputs(self) -> None:
         endpoint = _Endpoint(_ready_projection())
         client = self._client(endpoint)
@@ -261,6 +381,18 @@ class SequentialHttpCompositionOptionsTests(unittest.TestCase):
             f"{PATH}?agent_provider_id=%20{AGENT_PROVIDER_ID}%20",
             f"{PATH}?agent_provider_id={'a' * 256}",
             f"{PATH}?agent_provider_id=agent%00provider",
+            f"{base}&exact_model_provider_id=model.local",
+            f"{base}&exact_model_id=model-a",
+            f"{base}&exact_model_provider_id=model.local&exact_model_id=model-a"
+            "&exact_model_id=model-b",
+            f"{base}&exact_model_provider_id=model.local&exact_model_provider_id=model.other"
+            "&exact_model_id=model-a",
+            f"{base}&exact_model_id=model-a&exact_model_provider_id=model.local",
+            f"{base}&exact_model_provider_id=model.local&exact_model_id=%20model-a",
+            f"{base}&exact_model_provider_id=model.local&exact_model_id=",
+            f"{base}&exact_model_provider_id=model.local&exact_model_id=model%00a",
+            f"{base}&exact_model_provider_id=model.local&exact_model_id={'a' * 256}",
+            f"{base}&exact_model_provider_id={'a' * 256}&exact_model_id=model-a",
             f"{base}&memory_recall_provider_id={MEMORY_RECALL_PROVIDER_ID}",
             (
                 f"{base}&memory_recall_provider_id={MEMORY_RECALL_PROVIDER_ID}"
@@ -398,6 +530,8 @@ class _Endpoint:
         authority_scope: str,
         agent_provider_id: str,
         memory_scope_candidates: tuple[tuple[str, str, str], ...],
+        exact_model_provider_id: str | None = None,
+        exact_model_id: str | None = None,
     ) -> Any:
         self.calls.append(
             {
@@ -406,6 +540,11 @@ class _Endpoint:
                 "memory_scope_candidates": memory_scope_candidates,
             }
         )
+        if exact_model_provider_id is not None or exact_model_id is not None:
+            self.calls[-1].update(
+                exact_model_provider_id=exact_model_provider_id,
+                exact_model_id=exact_model_id,
+            )
         if self.failure is not None:
             raise self.failure
         return self.projection

@@ -196,6 +196,8 @@ export function parseDomainRecordAuthority(
       "record_type_ids",
       "disclosure_codes",
       "modes",
+      ...(typeof value === "object" && value !== null && "authority_scope_digest" in value
+        ? ["authority_scope_digest"] : []),
     ],
     "Domain-record authority response is invalid.",
   );
@@ -216,6 +218,11 @@ export function parseDomainRecordAuthority(
     throw new TypeError("Manifest digest is invalid.");
   }
   const settingsRevision = requireNullableRevision(record.settings_revision);
+  const authorityScopeDigest = record.authority_scope_digest;
+  if (authorityScopeDigest !== undefined && authorityScopeDigest !== null &&
+      (typeof authorityScopeDigest !== "string" || !DIGEST.test(authorityScopeDigest))) {
+    throw new TypeError("Authority scope digest is invalid.");
+  }
   const selectedModeId = requireIdentifier(
     record.selected_mode_id,
     "Selected authority mode",
@@ -253,6 +260,7 @@ export function parseDomainRecordAuthority(
     pluginVersion,
     manifestDigest,
     settingsRevision,
+    ...(authorityScopeDigest === undefined ? {} : { authorityScopeDigest }),
     selectedModeId,
     recordTypeIds: Object.freeze(recordTypeIds),
     disclosureCodes,

@@ -418,16 +418,27 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         )
         self.assertEqual(manifest["id"], "ai.branespace.core.conversations")
         self.assertEqual(manifest["name"], "Core Conversations")
-        self.assertEqual(manifest["version"], "0.2.3")
+        self.assertEqual(manifest["version"], "0.2.4")
         self.assertEqual(manifest["type"], "feature")
         self.assertEqual(manifest["entrypoints"], {})
-        self.assertEqual(manifest["capabilities"], {"provides": [], "requires": []})
+        self.assertEqual(set(manifest["capabilities"]), {"provides", "requires", "contracts"})
+        self.assertEqual(manifest["capabilities"]["provides"], [])
+        self.assertEqual(manifest["capabilities"]["requires"], [])
+        self.assertEqual(
+            [c["contract_id"] for c in manifest["capabilities"]["contracts"]],
+            ["channel.inspect.v1", "channel.receive_text.v1", "channel.send_text.v1"],
+        )
         self.assertEqual(
             manifest["brane_types"],
             [
                 "core.conversation",
                 "core.message",
                 "core.conversation.turn",
+                "channel.route",
+                "channel.admission",
+                "channel.delivery",
+                "channel.control",
+                "channel.review",
             ],
         )
         self.assertEqual(
@@ -448,6 +459,11 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 "core.message.generated_by_agent_run",
                 "core.conversation.turn.input_artifact_version",
                 "core.conversation.turn.generated_artifact_version",
+                "channel.conversation",
+                "channel.profile",
+                "channel.route",
+                "channel.result",
+                "channel.source",
             ],
         )
         self.assertEqual(
@@ -466,6 +482,8 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 "kernel.conversation.turn.completed",
                 "kernel.conversation.turn.failed",
                 "kernel.conversation.turn.outcome_unknown",
+                "kernel.remote_channel.recorded",
+                "kernel.remote_channel.control_received",
             ],
         )
         self.assertEqual(
@@ -493,6 +511,19 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                     "representation_recipe_id": "message.text.v1",
                     "presentable_source_relation_type": "core.conversation.has_message",
                 },
+                *(
+                    {
+                        "facet_id": f"message.generated_image_{index + 1}",
+                        "stable_brane_type": "core.message",
+                        "version_brane_type": "core.message",
+                        "has_version_relation_type": None,
+                        "material_kind": "raster_image",
+                        "material_selector": f"/output_artifacts/{index}",
+                        "representation_recipe_id": "message.generated_image.original_static.v1",
+                        "presentable_source_relation_type": "core.conversation.has_message",
+                    }
+                    for index in range(4)
+                ),
             ],
         )
         self.assertEqual(

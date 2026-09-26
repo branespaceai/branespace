@@ -14,6 +14,9 @@ from threading import get_ident
 from typing import Any
 from uuid import uuid4
 
+from branespace.app.services.agents.runs.sequential.execution.currentness.transactions import (
+    runtime_currentness_transaction,
+)
 from branespace.data_layer.sqlite.agents.delegations.tool_invocations import (
     SQLiteToolInvocationStore,
     ToolInvocationRecord,
@@ -192,7 +195,7 @@ class FunctionToolInvocationJournal:
             raise ToolInvocationJournalError("tool_journal_preparation_unavailable")
 
         def read():
-            with self._transactions.transaction() as scope:
+            with runtime_currentness_transaction(self._transactions) as scope:
                 approvals = SQLiteToolOperationApprovalStore(
                     self._store._connection,
                     transactions=self._transactions,
@@ -272,7 +275,7 @@ class FunctionToolInvocationJournal:
         invocation_id = str(uuid4())
         self._busy = True
         try:
-            with self._transactions.transaction() as scope:
+            with runtime_currentness_transaction(self._transactions) as scope:
                 if self._require_current(scope, approval) is not None:
                     raise ToolInvocationJournalError("tool_journal_currentness_invalid")
                 # Lock acquisition and authority reads may outlive an approval.
@@ -305,13 +308,13 @@ class FunctionToolInvocationJournal:
                     payload=tool_invocation_move_metadata(
                         invocation_id=invocation_id, approval=approval
                     ),
-                    actor_id="local.node.operator",
+                    actor_id=approval.actor_id,
                 )
                 self._runtime.transition_move_in_current_transaction(
                     scope=scope,
                     move_id=move.id,
                     state=MoveState.RUNNING,
-                    actor_id="local.node.operator",
+                    actor_id=approval.actor_id,
                 )
                 operation_fields = {
                     "schema_id": TOOL_INVOCATION_RESERVATION_SCHEMA_ID,
@@ -398,7 +401,7 @@ class FunctionToolInvocationJournal:
         self._consumed = True
         self._busy = True
         try:
-            with self._transactions.transaction() as scope:
+            with runtime_currentness_transaction(self._transactions) as scope:
                 if self._require_current(scope, record.reservation.approval) is not None:
                     raise ToolInvocationJournalError("tool_journal_currentness_invalid")
                 if (
@@ -448,6 +451,8 @@ class FunctionToolInvocationJournal:
         expected = self.inspect(seal)
         if expected.dispatch is None:
             raise ToolInvocationJournalError("tool_settlement_dispatch_required")
+        if expected.reservation.approval.remote:
+            return self._revalidate(seal, settlement=True)
         return self._with_presenter(
             expected.reservation.approval, lambda: self._revalidate(seal, settlement=True)
         )
@@ -456,7 +461,7 @@ class FunctionToolInvocationJournal:
         expected = self.inspect(seal)
         self._busy = True
         try:
-            with self._transactions.transaction() as scope:
+            with runtime_currentness_transaction(self._transactions) as scope:
                 require = self._require_settlement_current if settlement else self._require_current
                 if require(scope, expected.reservation.approval) is not None:
                     raise ToolInvocationJournalError("tool_journal_currentness_invalid")
@@ -493,7 +498,12 @@ class FunctionToolInvocationJournal:
                 result_bytes=result_bytes,
             )
 
-        if observation.payload["effect_certainty"] == "no_effect":
+        if (
+            observation.payload["effect_certainty"] == "no_effect"
+            or self.inspect(seal).reservation.approval.remote
+        ):
+            # Route revocation withdraws future effects, not the responsibility
+            # to record the result of a tool request already dispatched.
             return operation()
         return self._with_presenter(self.inspect(seal).reservation.approval, operation)
 
@@ -501,7 +511,7 @@ class FunctionToolInvocationJournal:
         record = self.inspect(seal)
         self._busy = True
         try:
-            with self._transactions.transaction() as scope:
+            with runtime_currentness_transaction(self._transactions) as scope:
                 if (
                     observation.payload["settlement"] == "succeeded"
                     or observation.payload["effect_certainty"] != "no_effect"
@@ -513,7 +523,7 @@ class FunctionToolInvocationJournal:
                     scope=scope,
                     move_id=record.reservation.payload["move_id"],
                     state=MoveState.COMPLETED,
-                    actor_id="local.node.operator",
+                    actor_id=record.reservation.approval.actor_id,
                 )
                 settled = self._store.record_settlement(
                     scope=scope,

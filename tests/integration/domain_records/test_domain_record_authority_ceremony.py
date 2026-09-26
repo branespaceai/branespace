@@ -7,6 +7,9 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
+from branespace.app.services.extensions.domain_records.authority import (
+    ResolvedDomainRecordAuthority,
+)
 from branespace.app.services.extensions.domain_records.authority_ceremony import (
     DomainRecordAuthorityCeremony,
     DomainRecordAuthorityCeremonyUnavailable,
@@ -55,6 +58,7 @@ from branespace.kernel.services.extensions.plugin_settings import PluginSettings
 from branespace.kernel.services.permissions.scoped_grants import (
     ScopedPermissionGrantService,
 )
+from tests.integration.domain_records.external_authority_fixtures import _declaration
 
 _PLUGIN_ID = "example.records"
 _VERSION = "1.2.3"
@@ -302,7 +306,7 @@ class DomainRecordAuthorityAtomicCeremonyTests(unittest.TestCase):
                 patch(
                     "branespace.app.services.extensions.domain_records.authority_ceremony."
                     "resolve_domain_record_authority",
-                    return_value=SimpleNamespace(
+                    return_value=ResolvedDomainRecordAuthority(
                         mode=anchor.authority.modes[0],
                         settings_revision=None,
                     ),
@@ -338,7 +342,7 @@ class DomainRecordAuthorityAtomicCeremonyTests(unittest.TestCase):
             patch(
                 "branespace.app.services.extensions.domain_records.authority_ceremony."
                 "resolve_domain_record_authority",
-                return_value=SimpleNamespace(
+                return_value=ResolvedDomainRecordAuthority(
                     mode=anchor.authority.modes[0],
                     settings_revision=settings.revision,
                 ),
@@ -362,7 +366,7 @@ class DomainRecordAuthorityAtomicCeremonyTests(unittest.TestCase):
             patch(
                 "branespace.app.services.extensions.domain_records.authority_ceremony."
                 "resolve_domain_record_authority",
-                return_value=SimpleNamespace(
+                return_value=ResolvedDomainRecordAuthority(
                     mode=anchor.authority.modes[0],
                     settings_revision=None,
                 ),
@@ -542,7 +546,8 @@ def _authority_anchor():
         manifest_digest=_MANIFEST_DIGEST,
         authority_digest="sha256:" + "6" * 64,
         authority=authority,
-        declaration=SimpleNamespace(record_type_id="example.record.v1"),
+        runtime_artifact_revision="sha256:" + "8" * 64,
+        declaration=_declaration("record"),
     )
 
 
@@ -564,7 +569,8 @@ def _plugin_local_authority_anchor():
         manifest_digest=_MANIFEST_DIGEST,
         authority_digest="sha256:" + "7" * 64,
         authority=authority,
-        declaration=SimpleNamespace(record_type_id="example.record.v1"),
+        runtime_artifact_revision="sha256:" + "8" * 64,
+        declaration=_declaration("record"),
     )
 
 

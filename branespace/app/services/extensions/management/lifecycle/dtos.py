@@ -34,6 +34,7 @@ class PluginListEntry:
     runtime_loaded: bool = False
     summary: str | None = None
     description: str | None = None
+    source_only: bool = False
 
 
 @dataclass(frozen=True)

@@ -19,6 +19,9 @@ from branespace.app.services.agents.runs.sequential.callbacks.model.contracts im
     SequentialAgentResolvedModelLayout,
     SequentialBoundModelSessionCustody,
 )
+from branespace.app.services.agents.runs.sequential.execution.currentness.transactions import (
+    runtime_currentness_transaction,
+)
 from branespace.app.services.agents.runs.sequential.execution.lifecycle.lifecycle_types import (
     SequentialMoveOutcomeUnknown,
 )
@@ -264,7 +267,7 @@ class _BoundFunctionToolModel:
         require_move: Callable[[TransactionScope, Move], None],
     ) -> tuple[CapabilityProviderInvocationResult, ModelInferenceToolsResponse | None, str | None]:
         def current():
-            with self.transactions.transaction() as scope:
+            with runtime_currentness_transaction(self.transactions) as scope:
                 require_move(scope, move)
                 self.require_current(scope, move)
 

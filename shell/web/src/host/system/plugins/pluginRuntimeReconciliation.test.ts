@@ -42,6 +42,32 @@ describe("plugin lifecycle summaries", () => {
 });
 
 describe("plugin runtime reconciliation proof", () => {
+  test.each([null, undefined])("unknown Core correspondence %s cannot release an activated runtime hold", (runtimeReconciliationRequired) => {
+    const plugin = projection({ runtimeReconciliationRequired });
+    const inventory = runtimeInventory(plugin);
+    for (const operation of ["activate", "enable"] as const) {
+      expect(pluginRuntimeReconciliationVerified(inventory, plugin, operation, undefined)).toBe(false);
+      expect(pluginRuntimeReconciliationVerified(inventory, plugin, operation, mutationResult({ operation }))).toBe(false);
+    }
+  });
+
+  test("unactivated enablement still proves lifecycle state without an activation comparison", () => {
+    const plugin = projection({ activated: false, runtimeLoaded: false,
+      runtimeState: "skipped_not_activated", runtimeReconciliationRequired: null });
+    const inventory = runtimeInventory(plugin, { activatedRuntimeIdentities: [] });
+    expect(pluginRuntimeReconciliationVerified(inventory, plugin, "enable", undefined)).toBe(true);
+  });
+
+  test("Core reconciliation evidence overrides matching manifest and mounted artifact observations", () => {
+    const plugin = projection({ runtimeReconciliationRequired: true });
+    const inventory = runtimeInventory(plugin);
+    expect(pluginRuntimeReconciliationVerified(inventory, plugin, "activate", undefined)).toBe(false);
+    expect(pluginRuntimeReconciliationVerified(inventory, plugin, "enable", undefined)).toBe(false);
+    expect(pluginSummary(plugin, inventory)).toContain("Choose Reload activated release");
+    const current = { ...plugin, runtimeReconciliationRequired: false };
+    expect(pluginRuntimeReconciliationVerified(runtimeInventory(current), current, "activate", undefined)).toBe(true);
+  });
+
   test("binds activation to the returned identity and exact loaded state", () => {
     const plugin = projection();
     const inventory = runtimeInventory(plugin);
@@ -757,6 +783,7 @@ function projection(
     enabled: true,
     activated: true,
     runtimeLoaded: true,
+    runtimeReconciliationRequired: false,
     preflightState: "ready",
     preflightBlockers: [],
     runtimeState: "loaded",

@@ -97,6 +97,12 @@ from .dtos import (
     OnboardingPlanResult,
     OnboardingProviderPreparationResult,
 )
+from .plugin_readiness import (
+    require_current_onboarding_runtime,
+)
+from .plugin_readiness import (
+    require_plugin_sources as _require_plugin_sources,
+)
 from .provider_catalog import (
     AGENT_PLUGIN_ID,
     AGENT_PROVIDER_ID,
@@ -193,6 +199,7 @@ def apply_onboarding(
         embedding_secret_values=embedding_secret_values,
     )
     _preflight_apply(home=home, roots=roots, prepared=prepared)
+    require_current_onboarding_runtime(home=home, roots=roots, mounted_runtime=mounted_runtime)
     completed: list[str] = []
     restart_required = False
     try:
@@ -367,6 +374,7 @@ def apply_onboarding(
             str(exc),
             completed_steps=(*completed, *exc.completed_steps),
             failure_code=exc.failure_code,
+            repair_plugin_ids=exc.repair_plugin_ids,
         ) from exc
     except (
         AgentRunCompositionPresetCommandError,
@@ -442,6 +450,7 @@ def prepare_onboarding_provider(
             provider=provider,
             connection=connection,
         )
+        require_current_onboarding_runtime(home=home, roots=roots, mounted_runtime=mounted_runtime)
     except (
         ConnectionContractResolutionError,
         ConnectionQueryError,
@@ -513,6 +522,7 @@ def prepare_onboarding_provider(
             str(exc),
             completed_steps=(*completed, *exc.completed_steps),
             failure_code=exc.failure_code,
+            repair_plugin_ids=exc.repair_plugin_ids,
         ) from exc
     except (
         ConnectionCommandError,
@@ -728,25 +738,6 @@ def _preflight_provider_preparation(
     _preflight_connection(home=home, roots=roots, connection=connection)
 
 
-def _require_plugin_sources(
-    *,
-    home: Path | None,
-    roots: tuple[Path, ...],
-    plugin_ids: Iterable[str],
-) -> None:
-    inventory = list_plugins(home=home, plugin_source_roots=roots)
-    entries = {entry.plugin_id: entry for entry in inventory.entries}
-    missing = tuple(
-        plugin_id
-        for plugin_id in plugin_ids
-        if not (entries.get(plugin_id) and entries[plugin_id].source_discovered)
-    )
-    if missing:
-        raise OnboardingCommandError(
-            "required plugin source is unavailable: " + ", ".join(missing) + "."
-        )
-
-
 def _preflight_connection(
     *,
     home: Path | None,
@@ -804,6 +795,9 @@ def _ensure_plugin_enabled(
     actor_id: str | None,
 ) -> bool:
     entry = _current_plugin(home=home, roots=roots, plugin_id=plugin_id)
+    # Capture the command identity before rechecking release review. An external
+    # edit after this check must lose the existing exact-identity command fence.
+    _require_plugin_sources(home=home, roots=roots, plugin_ids=(plugin_id,))
     changed = False
     installed = install_plugin(
         home=home,
@@ -838,6 +832,7 @@ def _ensure_plugin_activated(
     actor_id: str | None,
 ) -> bool:
     entry = _current_plugin(home=home, roots=roots, plugin_id=plugin_id)
+    _require_plugin_sources(home=home, roots=roots, plugin_ids=(plugin_id,))
     if not entry.activated:
         result = activate_plugin(
             home=home,
@@ -851,6 +846,7 @@ def _ensure_plugin_activated(
             raise OnboardingCommandError(
                 result.failure_detail or f"plugin activation failed: {plugin_id}.",
                 failure_code=result.failure_code or "plugin_activation_failed",
+                repair_plugin_ids=(plugin_id,),
             )
         return True
     return False

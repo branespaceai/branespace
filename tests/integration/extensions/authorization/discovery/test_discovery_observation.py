@@ -6,7 +6,7 @@ import json
 import sys
 import tempfile
 import unittest
-from contextlib import closing, contextmanager
+from contextlib import closing, contextmanager, nullcontext
 from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
@@ -21,6 +21,10 @@ from branespace.app.services.extensions.management.lifecycle.commands import (
 )
 from branespace.app.services.extensions.runtime import load_plugin_runtime_providers
 from branespace.app.services.extensions.runtime.loading.dtos import PluginRuntimeLoadState
+from branespace.app.services.extensions.runtime.mounted.mounted_currentness import (
+    _borrow_published_runtime_sources,
+    _MountedRuntimeNamespaceChanged,
+)
 from branespace.app.services.extensions.runtime.mounted.publication_metadata import (
     RuntimePublicationMetadata,
 )
@@ -90,7 +94,21 @@ class _DiscoveryInspection:
 
     def inspect_source(self, source, *, runtime=None, mounted=False):
         def inspect():
-            with closing(connect_existing_database(database_path(self.home))) as database:
+            generation = self.runtime if runtime is None else runtime
+            source_fence = (
+                _borrow_published_runtime_sources(
+                    home=self.home,
+                    plugin_source_roots=self.roots,
+                    runtime=generation,
+                    mounted_runtime=self.commands._mounted,
+                )
+                if mounted
+                else nullcontext(None)
+            )
+            with (
+                source_fence as source_inputs,
+                closing(connect_existing_database(database_path(self.home))) as database,
+            ):
                 transactions = SQLiteUnitOfWork(database)
                 with transactions.transaction():
                     return inspect_oauth_discovery_source(
@@ -98,13 +116,13 @@ class _DiscoveryInspection:
                         transactions=transactions,
                         home=self.home,
                         plugin_source_roots=self.roots,
-                        runtime=self.runtime if runtime is None else runtime,
+                        runtime=generation,
                         source_id=source if type(source) is str else source.source_brane_id,
                         revision=None if type(source) is str else source.revision,
                         connection_id=self.connection.connection_id,
                         consumer_class=getattr(self, "consumer_class", "remote_mcp"),
                         callback_uri="http://127.0.0.1:8765/api/v1/oauth/callback",
-                        **({"_mounted_runtime": self.commands._mounted} if mounted else {}),
+                        _source_inputs=source_inputs,
                     )
 
         with self.commands._mounted.open_operation_scope() as scope:
@@ -274,7 +292,7 @@ class CustomDiscoveryObservationTests(_DiscoveryInspection, unittest.TestCase):
         before = last_event_sequence(self.home)
         with self.discoveries(materializers=True) as reads:
             for _ in range(2):
-                with self.assertRaises(OAuthDiscoverySourceUnavailable):
+                with self.assertRaises(_MountedRuntimeNamespaceChanged):
                     self.inspect_source(source, mounted=True)
             self.assertEqual(reads, [])
         self.assertEqual(last_event_sequence(self.home), before)
@@ -332,7 +350,7 @@ class CustomDiscoveryObservationTests(_DiscoveryInspection, unittest.TestCase):
         self.assertEqual(self.inspect_source(source), expected)
         before = last_event_sequence(self.home)
         with self.discoveries(materializers=True) as reads:
-            with self.assertRaises(OAuthDiscoverySourceUnavailable):
+            with self.assertRaises(_MountedRuntimeNamespaceChanged):
                 self.inspect_source(source, mounted=True)
             self.assertEqual(reads, [])
         self.assertEqual(last_event_sequence(self.home), before)

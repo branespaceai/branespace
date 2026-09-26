@@ -13,7 +13,12 @@ In-place amended on 2026-09-22, with ADR-161, after the owner authorized explici
 retirement and rebuilding of an unfinished index while preserving failed-attempt
 history and disclosing possible repeated embedding calls.
 
-Amends: ADR-004, ADR-161
+In-place amended on 2026-09-25 with owner approval for contract-owned recovery
+from proved response rejection and reconciliation of missed resolution reports.
+ADR-156 records the exact query completion boundary; historical unknown effects
+retain their original meaning.
+
+Amends: ADR-004, ADR-156, ADR-161
 
 Builds on ADR-001, ADR-002, ADR-010, ADR-016, ADR-023, ADR-034, ADR-040,
 ADR-118, ADR-139, ADR-156, ADR-159, and ADR-160.
@@ -127,6 +132,32 @@ failure through a canonical metadata event. This changes neither its original
 evidence nor its observation revision or uncertain outcome. Repeated unchanged
 options are idempotent, and stale options cannot supply execution authority.
 
+### Contract-Owned Recovery Evidence
+
+Normal and Alternate are consequences of the shared failure projection. The
+kernel does not recognize particular plugin IDs, algorithms, model names, or
+repair actions as proof. Existing contract owners validate completion, current
+dependencies and exact affected scope, then submit evidence through the same
+conditional resolution port. Plugins supply facts through their admitted
+contracts; they receive no ambient operational-status writer. This rule applies
+equally to unrelated owners and requires no generic dependency scanner.
+
+A completed operation whose result was withheld is distinct from an operation
+with an uncertain effect. Completion requires owner evidence for the invocation
+and every admitted child effect; a returned envelope alone is insufficient.
+Known result-availability failures may be resolved by a later independently
+authorized, fully validated result for the same affected scope, captured before
+that execution. A different conversation, authority, release or permission scope
+cannot prove that recovery. Unknown operations retain independent evidence and cannot
+be downgraded by a later success. Missing historical proof is never inferred.
+
+Normal owner workflows may publish resolution without an additional repair
+command. If publication was interrupted after durable completion, owner startup
+reconciliation may verify the same proof and append the missed resolution.
+Reconciliation performs no provider call or effect. Reindex promotion proves
+index availability under ADR-161; it does not independently prove query recovery.
+Neither replay nor reconciliation may clear a newer observed failure revision.
+
 ### Exact Amendments
 
 **ADR-004:** its kernel-mediated durable-facts and capability rules now include
@@ -145,6 +176,20 @@ Status/query reads and ordinary Shell traffic never acquire work. Frozen unknown
 generations remain frozen unless the existing owner obtains accepted terminal
 proof. Authority-local work remains provider-owned; Core observes bounded failure
 and readiness without creating a Job or inspecting its private ledger.
+
+**ADR-156:** a host-local read-only query with a typed returned response, closed
+execution context and proved child-call completion may settle as
+`response_rejected` when release validation fails. It remains unavailable to the
+caller, with a closed host-authored diagnostic for the failed validation stage.
+Unproved child calls, opaque authority-local effects, lost responses and timeout
+remain conservative unknown outcomes. The query owner may resolve a known
+rejection only from a later complete/current accepted query for the same exact
+route, conversation and authority scope; it never reruns a query to obtain that proof.
+The invocation retains its exact focus digest, while the continuing availability
+scope names the conversation. Current focus advancement can restore availability
+without declaring an old withheld response valid. Local source, generation and
+grant currentness are rechecked with settlement; missing legacy conversation
+identity supplies no recovery proof.
 
 ### Status And User Choices
 

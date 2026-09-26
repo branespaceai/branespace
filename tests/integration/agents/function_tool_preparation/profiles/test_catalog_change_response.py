@@ -169,6 +169,47 @@ class FunctionToolCatalogChangeResponseTests(unittest.TestCase):
         self.assertEqual(retained.status_code, 409, retained.text)
         self.assertEqual(retained.json(), {"detail": "profile_tools_changed"})
 
+    def test_reselected_gateway_rejects_old_profile_and_receipt_without_effects(self):
+        binding = next(
+            value.payload
+            for value in self.profile.record.document.function_tool_bindings.bindings
+            if value.payload["source_class"] == "remote_mcp"
+        )
+        query = dict(
+            source_id=binding["source_id"], connection_id=self.remote.connection.connection_id
+        )
+        authority = self.remote.authority
+        previous = authority._options.read_selection(**query)
+        options = authority.client_options(**query)
+        self.assertNotEqual(
+            options.remote_client_options_snapshot_id,
+            binding["remote_client_options_snapshot_id"],
+        )
+        selected = authority.save_client_selection(
+            **query,
+            remote_client_options_snapshot_id=options.remote_client_options_snapshot_id,
+            option_id=options.options[0].option_id,
+            expected_revision=previous.payload["revision"],
+            idempotency_key=str(uuid4()),
+            command_origin="local.cli",
+        )
+        self.assertEqual(selected.selection.payload["revision"], previous.payload["revision"] + 1)
+        self._assert_controls_reject_without_effects(self.f.key)
+
+    def test_missing_gateway_selection_does_not_claim_a_known_profile_change(self):
+        before = self._durable_and_effect_state()
+        with patch.object(self.remote.authority._options, "read_selection", return_value=None):
+            submitted = self.client.post(self.f.path, headers=self.f.headers, json=self.f.body)
+            self.assertEqual(submitted.status_code, 503, submitted.text)
+            owner = self.endpoint._owners[self.f.key][1]
+            self.assertTrue(owner._finished.wait(timeout=10))
+            receipt = self.client.get(f"{self.f.path}/submission", headers=self.f.headers)
+            self.assertEqual(receipt.status_code, 503, receipt.text)
+            for response in (submitted, receipt):
+                self.assertNotEqual(response.json(), {"detail": "profile_tools_changed"})
+        self.assertIsNone(owner._turn)
+        self.assertEqual(self._durable_and_effect_state(), before)
+
     def test_catalog_change_after_acceptance_preserves_accepted_submission_receipt(self):
         with (
             patch.object(

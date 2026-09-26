@@ -8,6 +8,9 @@ from pathlib import Path
 from typing import Any
 
 from branespace.app.services.extensions.runtime import PluginRuntimeLoadingResult
+from branespace.app.services.extensions.runtime.mounted.mounted_currentness import (
+    _capture_published_runtime_participant,
+)
 from branespace.app.services.memory.operation_contracts.bindings import (
     MemoryDocumentEmbeddingDependency,
     MemoryRetentionInferenceDependency,
@@ -27,6 +30,7 @@ from branespace.app.services.memory.operation_coordination.plans.runtime_evidenc
     _source_evidence,
 )
 from branespace.app.services.models.embedding.bindings import (
+    _resolve_profile_scoped_model_embedding_operation_binding,
     resolve_model_embedding_operation_binding,
 )
 from branespace.kernel.domain.governance.permissions import RiskClass
@@ -88,7 +92,26 @@ def prepare_sequential_memory_child_authority(
             raise ValueError
         MemoryScopeProfile(memory_scope_id)
         memory_activation = _exact_activation(runtime_snapshot, memory_plugin_id)
-        source = _source_evidence(home=app_home, source_roots=source_roots)
+        publication = _capture_published_runtime_participant(
+            home=app_home,
+            plugin_source_roots=source_roots,
+            runtime_snapshot=runtime_snapshot,
+            selected_plugin_ids=(memory_plugin_id,),
+        )
+
+        def require_memory_current() -> None:
+            if publication is not None:
+                publication._require_current(
+                    runtime_snapshot=runtime_snapshot,
+                    home=app_home,
+                    plugin_source_roots=source_roots,
+                )
+
+        source = _source_evidence(
+            home=app_home,
+            source_roots=source_roots,
+            _source_discovery=None if publication is None else publication._source_discovery(),
+        )
         recall = _resolve_memory_provider_prebinding_runtime_evidence(
             runtime_snapshot=runtime_snapshot,
             capability_name=MEMORY_RECALL_CAPABILITY_NAME,
@@ -129,8 +152,9 @@ def prepare_sequential_memory_child_authority(
             source_roots=source_roots,
             memory_activation=memory_activation,
             capability_name=MODEL_EMBED_CAPABILITY_NAME,
+            runtime_snapshot=runtime_snapshot,
         )
-        embedding_binding = resolve_model_embedding_operation_binding(
+        binding_inputs = dict(
             home=app_home,
             plugin_source_roots=source_roots,
             runtime_snapshot=runtime_snapshot,
@@ -138,11 +162,19 @@ def prepare_sequential_memory_child_authority(
             provider_id=embedding_selector.provider_id,
             model_id=embedding_selector.model_id,
         )
+        if publication is None:
+            embedding_binding = resolve_model_embedding_operation_binding(**binding_inputs)
+        else:
+            embedding_binding, _ = _resolve_profile_scoped_model_embedding_operation_binding(
+                **binding_inputs,
+                host_revalidate=require_memory_current,
+            )
         embedding = MemoryDocumentEmbeddingDependency(embedding_binding)
         requirements = (
             _retention_requirement(retention),
             _embedding_requirement(embedding),
         )
+        require_memory_current()
         return PreparedSequentialMemoryChildAuthority(
             memory_plugin_id=memory_plugin_id,
             requirements=requirements,

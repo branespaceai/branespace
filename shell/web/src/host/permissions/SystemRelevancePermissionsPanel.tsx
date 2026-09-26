@@ -242,14 +242,12 @@ export function SystemRelevancePermissionsPanel(
       return true;
     } catch {
       if (sequence !== querySequence) return false;
-      setRoutes([]);
+      // Keep the inspected item open. A failed read is not evidence that the
+      // route disappeared; queryError/needsRefresh fence its former actions.
+      setQueryError("Branespace could not load permissions for this conversation. Refresh permissions to try again. Indexing permissions can still be managed separately.");
       if (preserveMutationFeedback) {
         setError(
           "The command completed, but the current route projection could not be refreshed. Refresh before making another change.",
-        );
-      } else {
-        setQueryError(
-          "Branespace could not load permissions for this conversation. Refresh permissions to try again. Indexing permissions can still be managed separately.",
         );
       }
       return false;
@@ -285,14 +283,10 @@ export function SystemRelevancePermissionsPanel(
       return true;
     } catch {
       if (sequence !== maintenanceSequence) return false;
-      setMaintenanceRoutes([]);
+      setMaintenanceError("Branespace could not load indexing permissions. Refresh permissions to try again. Conversation permissions can still be managed separately.");
       if (preserveMutationFeedback) {
         setError(
           "The command completed, but host-managed indexing authority could not be refreshed. Refresh before making another change.",
-        );
-      } else {
-        setMaintenanceError(
-          "Branespace could not load indexing permissions. Refresh permissions to try again. Conversation permissions can still be managed separately.",
         );
       }
       return false;
@@ -628,6 +622,11 @@ export function SystemRelevancePermissionsPanel(
           </>}</Show>
         </div>
       </div></Show>}>
+      <Show when={selection().kind === "query" ? queryError() : maintenanceError()}>{message =>
+        <UiAlert severity="error" title="Permission details could not be refreshed">
+          {message()} Previously loaded details remain visible. Refresh this dialog before making another permission change.
+        </UiAlert>
+      }</Show>
       <RelevancePermissionDetails selection={selection()} moduleName={moduleLabel(selection().route.sourcePluginId)}
         settingsModuleName={selection().kind === "maintenance" && (selection().route as RelevanceMaintenanceAuthorizationRoute).settingsReview
           ? moduleLabel((selection().route as RelevanceMaintenanceAuthorizationRoute).settingsReview!.pluginId) : undefined}

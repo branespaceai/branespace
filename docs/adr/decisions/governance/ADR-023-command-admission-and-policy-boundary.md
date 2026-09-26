@@ -6,6 +6,11 @@ Date: 2026-06-21
 
 Accepted
 
+Amended by ADR-170 on 2026-09-25 for a locally paired remote channel route and
+host-owned, route-bound single-use approval presenter. Existing grants remain
+conjunctive; remote access and outbound disclosure require separate local
+authorization. Local CLI and Web authority are not inherited or impersonated.
+
 Clarified on 2026-07-14 to distinguish direct surface initiators from plugin
 callers.
 

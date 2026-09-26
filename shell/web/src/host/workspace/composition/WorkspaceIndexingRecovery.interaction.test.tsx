@@ -2,7 +2,8 @@ import { createSignal } from "solid-js";
 import { render } from "solid-js/web";
 import { describe, expect, test, vi } from "vitest";
 import type { IndexingNoticeSource } from "../../../contracts/relevance/recovery";
-import { SpatialRelevanceQueryError } from "../../../contracts/relevance/spatial";
+import { SpatialRelevanceIndexingPending, SpatialRelevanceQueryError } from "../../../contracts/relevance/spatial";
+import type { AgenticViewOperations, AgentSessionView } from "../../../contracts/agents/agentic";
 import { ShellCompositionWorkspace, type WorkspaceCommandRequest } from "./ShellCompositionWorkspace";
 import { activeDisposers, agenticHost, agenticViewOperationsForSessions, bindAgenticView,
   sessionWorkspace, setupWorkspaceFixtures, spatialAgentSession, secondaryAgentSession, semanticNeighborhoodForSessions, waitFor } from "./workspaceFixtures";
@@ -19,6 +20,48 @@ describe("Conversation index recovery", () => {
     };
     return { source, listeners, update(value: number) { count = value; for (const listener of listeners) listener(); } };
   }
+
+  test("keeps the same failure panel through snapshots and pending indexing until recovery is confirmed", async () => {
+    const session = spatialAgentSession();
+    const target = secondaryAgentSession();
+    const operations = agenticViewOperationsForSessions([session, target]);
+    let snapshot: ((view: AgentSessionView) => void) | undefined;
+    operations.streamAgentSession = vi.fn(({ signal, onSnapshot }) => new Promise<void>((resolve) => {
+      snapshot = onSnapshot;
+      signal?.addEventListener("abort", () => resolve(), { once: true });
+    }));
+    const query = vi.fn<NonNullable<AgenticViewOperations["querySpatialSemanticNeighborhood"]>>()
+      .mockRejectedValueOnce(new SpatialRelevanceQueryError("unavailable", "Unavailable"))
+      .mockRejectedValueOnce(new SpatialRelevanceIndexingPending())
+      .mockImplementation(async (options) => semanticNeighborhoodForSessions(session, target, options.focusSessionId, options.focusTurnId));
+    operations.querySpatialSemanticNeighborhood = query;
+    bindAgenticView.mockImplementation(() => operations);
+    const host = document.createElement("div"); document.body.append(host);
+    const dispose = render(() => <ShellCompositionWorkspace agenticHost={agenticHost()} spatialEnabledByDefault />, host);
+    activeDisposers.push(() => { dispose(); host.remove(); });
+    await waitFor(() => host.textContent?.includes("Related conversations could not be checked.") === true);
+    const panel = host.querySelector<HTMLElement>(".conversation-recovery")!;
+    const notice = panel.querySelector('[role="alert"]');
+    const retry = panel.querySelector<HTMLButtonElement>(".spatial-retrieval-retry")!;
+    retry.focus();
+    vi.useFakeTimers();
+    try {
+      snapshot?.({ ...session });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(query).toHaveBeenCalledOnce();
+      expect(panel.querySelector('[role="alert"]')).toBe(notice);
+      expect(document.activeElement).toBe(retry);
+      retry.click();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(query).toHaveBeenCalledTimes(2);
+      expect(panel.hidden).toBe(false);
+      expect(panel.querySelector('[role="alert"]')).toBe(notice);
+      expect(document.activeElement).toBe(retry);
+      await vi.advanceTimersByTimeAsync(2_000);
+      expect(query).toHaveBeenCalledTimes(3);
+      expect(panel.hidden).toBe(true);
+    } finally { vi.useRealTimers(); }
+  });
 
   test("combines reindexing and a failed lookup without confusing their recovery or duplicating alerts", async () => {
     const index = noticeSource();

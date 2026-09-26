@@ -68,6 +68,13 @@ export function managedRuntimeSubjectVerified(
   ) {
     return false;
   }
+  if (
+    plugin.runtimeReconciliationRequired !== false &&
+    (requestedPlugin.operation === "activate" ||
+      (requestedPlugin.operation === "enable" && plugin.activated))
+  ) {
+    return false;
+  }
   const runtimeIdentities = inventory.activatedRuntimeIdentities.filter(
     (identity) => identity.pluginId === requestedPlugin.pluginId,
   );

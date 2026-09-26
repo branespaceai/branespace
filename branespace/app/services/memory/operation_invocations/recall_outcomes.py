@@ -89,6 +89,7 @@ def _validate_structural_inputs(
     parent_operation_id: str,
     command_origin: str,
     revalidate_outer_flow: Callable[[], str | None],
+    profile_owner=None,
 ) -> tuple[Path, tuple[Path, ...]]:
     if not isinstance(app_home, Path):
         raise ValueError
@@ -100,13 +101,17 @@ def _validate_structural_inputs(
         or type(participant) is not PreparedMemoryRecallParticipant
         or type(text_inputs) is not tuple
         or type(command_origin) is not str
-        or command_origin not in _COMMAND_ORIGINS
+        or command_origin not in (*_COMMAND_ORIGINS, "remote.channel")
         or not callable(revalidate_outer_flow)
     ):
         raise ValueError
     for value in (operation_id, parent_operation_id):
         if type(value) is not str or str(UUID(value)) != value:
             raise ValueError
+    if command_origin == "remote.channel":
+        if type(profile_owner) is not _PreparedMemoryRecallProfileCoordination:
+            raise ValueError
+        profile_owner._require_remote_channel_origin()
     return resolved_home, tuple(Path(root) for root in plugin_source_roots)
 
 

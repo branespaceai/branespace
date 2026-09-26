@@ -6,6 +6,15 @@ Date: 2026-06-08
 
 Accepted
 
+Amended by ADR-170 on 2026-09-25 for a locally paired remote channel route and
+host-owned, route-bound single-use approval presenter. Existing grants remain
+conjunctive; remote access and outbound disclosure require separate local
+authorization. Local CLI and Web authority are not inherited or impersonated.
+
+Amended by ADR-169 on 2026-09-25 for the local notification inbox and bounded,
+host-attributed app-lifecycle notification publisher. No model, Memory,
+construction, generic invocation, or ambient background publishing is admitted.
+
 Amended by ADR-168 on 2026-09-21 for optional Core-native statistics through
 a revocable, host-attributed invocation context. Providers receive no ledger,
 metric-definition registry writer, database or additional effect authority.

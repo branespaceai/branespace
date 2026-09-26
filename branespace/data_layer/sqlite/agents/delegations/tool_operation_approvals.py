@@ -159,7 +159,7 @@ class SQLiteToolOperationApprovalStore:
             event = self._events.append(
                 event_type=TOOL_APPROVAL_EVENT_TYPE,
                 source=TOOL_APPROVAL_EVENT_SOURCE,
-                actor_id="local.node.operator",
+                actor_id=approval.actor_id,
                 payload=tool_approval_transition_fact(
                     None, approval, transitioned_at=approval.payload["issued_at"]
                 ),
@@ -200,7 +200,7 @@ class SQLiteToolOperationApprovalStore:
             event = self._events.append(
                 event_type=TOOL_APPROVAL_EVENT_TYPE,
                 source=TOOL_APPROVAL_EVENT_SOURCE,
-                actor_id="local.node.operator",
+                actor_id=replacement.actor_id,
                 payload=tool_approval_transition_fact(
                     expected, replacement, transitioned_at=transitioned_at
                 ),

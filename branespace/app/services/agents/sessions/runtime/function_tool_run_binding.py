@@ -82,7 +82,7 @@ def bind_consumed_function_tool_turn(*, connection, transactions, scope, consent
     event = SQLiteEventStore(connection).append(
         event_type=FUNCTION_TOOL_TURN_RUN_BOUND_EVENT_TYPE,
         source=AGENT_SESSION_TURN_EVENT_SOURCE,
-        actor_id="local.node.operator",
+        actor_id=consent.prepare_result.plan.payload["actor_id"],
         payload=payload,
     )
     return SQLiteAgentSessionTurnStore(connection).mark_function_tool_run_bound(
@@ -117,6 +117,8 @@ def read_bound_function_tool_turn(*, consent, challenge):
 
 def _turn_for_consent(connection, consent):
     plan = consent.prepare_result.plan.payload
+    if consent.remote is not None:
+        consent.remote.require_in_connection(connection)
     metadata = plan["request"]["metadata"]["branespace.conversation_turn.v1"]
     rows = function_tool_turn_by_id(connection, turn_id=metadata["turn_id"])
     if rows is None:
@@ -127,7 +129,8 @@ def _turn_for_consent(connection, consent):
         turn.state is not AgentSessionTurnState.RUNNING
         or turn.execution_profile != binding["execution_profile"]
         or turn.command_origin != plan["command_origin"]
-        or turn.web_presenter_session_id != plan["presenter_session_id"]
+        or turn.web_presenter_session_id
+        != (None if consent.remote is not None else plan["presenter_session_id"])
         or turn.selection.preset_id != profile.preset_id
         or turn.selection.preset_revision != profile.revision
         or any(
@@ -158,7 +161,11 @@ def _turn_for_consent(connection, consent):
         consent.prepare_result.plan.payload["request"]
     )
     _require_submitted_input(
-        connection, home=consent.profile.home, turn=turn, text_blocks=request.text_goals
+        connection,
+        home=consent.profile.home,
+        turn=turn,
+        text_blocks=request.text_goals,
+        actor=plan["actor_id"],
     )
     from branespace.app.services.agents.sessions.context.function_tool_context import (
         require_function_tool_turn_context,
@@ -168,7 +175,7 @@ def _turn_for_consent(connection, consent):
     return rows
 
 
-def _require_submitted_input(connection, *, home, turn, text_blocks):
+def _require_submitted_input(connection, *, home, turn, text_blocks, actor="local.node.operator"):
     events, branes, relations = (
         SQLiteEventStore(connection),
         SQLiteBraneStore(connection),
@@ -189,7 +196,7 @@ def _require_submitted_input(connection, *, home, turn, text_blocks):
             or event.payload != {"brane_id": identity, "brane_type": kind}
             or event.sequence >= turn.accepted_event_sequence
             or kind == CORE_MESSAGE_BRANE_TYPE
-            and event.actor_id != "local.node.operator"
+            and event.actor_id != actor
         ):
             raise ValueError
     contents = relations.list_relations_for_target_by_types(
@@ -231,7 +238,7 @@ def _require_submitted_input(connection, *, home, turn, text_blocks):
             or event is None
             or event.event_type != RELATION_CREATED_EVENT_TYPE
             or event.source != RELATION_EVENT_SOURCE
-            or event.actor_id != "local.node.operator"
+            or event.actor_id != actor
             or event.sequence >= turn.accepted_event_sequence
             or event.payload
             != {

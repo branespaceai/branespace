@@ -112,6 +112,7 @@ def _projection(
         plugin_version=inspection.plugin_version,
         manifest_digest=inspection.manifest_digest,
         settings_revision=inspection.settings_revision,
+        authority_scope_digest=inspection.authority_scope_digest,
         selected_mode_id=inspection.selected_mode_id,
         record_type_ids=inspection.record_type_ids,
         disclosure_codes=inspection.disclosure_codes,

@@ -6,6 +6,11 @@ Date: 2026-08-29
 
 Accepted
 
+Amended in place on 2026-09-25 with owner approval, coordinated with ADR-154:
+trusted read and replacement callers may require an exact expected authority
+coordinate. This is a fail-closed equality guard, never authority selection or
+a grant. Existing callers and canonical CRUD lifecycle semantics remain exact.
+
 Accepted on 2026-08-29 after the owner required an independently released
 plugin to contribute a durable application record that other Branespace
 projections can discover, without teaching Core that plugin's domain model or
@@ -72,6 +77,15 @@ and display or semantic selection.
 
 No plugin runtime handler performs or owns a record mutation. Schema validation
 is host execution of inert activated data, not execution of plugin code.
+
+The additive optional `expected_authority` on trusted read/full-replace requests
+contains exactly `mode_id`, `settings_revision` (or null without saved settings),
+and `scope_digest`. The host compares it with the actual selected dispatch
+authority, including its existing complete scope digest. A mismatch refuses
+before source access or mutation; callers cannot select a dormant authority.
+Core-local replacement performs this check inside the same transaction that
+holds settings selection stable through commit. Omission preserves existing
+request semantics. Record UUID/revision equality never proves authority equality.
 
 This amends only ADR-004's previously abstract durable-facts allowance by
 admitting the closed host operation below, and ADR-064's closed vocabulary by

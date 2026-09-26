@@ -8,6 +8,7 @@ from typing import Any, Protocol
 
 from branespace.app.services.extensions.domain_records.authority import (
     DomainRecordAuthorityUnavailable,
+    local_domain_record_authority_coordinate_digest,
     resolve_domain_record_authority,
 )
 from branespace.app.services.extensions.domain_records.catalog import (
@@ -154,6 +155,7 @@ class DomainRecordAuthorityInspection:
     record_type_ids: tuple[str, ...]
     disclosure_codes: tuple[str, ...]
     modes: tuple[DomainRecordAuthorityModeInspection, ...]
+    authority_scope_digest: str | None = None
 
 
 class ExternalDomainRecordRouteInspection(Protocol):
@@ -197,7 +199,7 @@ class DomainRecordAuthorityCeremony:
         return tuple(self._inspect_records(grouped[plugin_id]) for plugin_id in sorted(grouped))
 
     def inspect(self, *, plugin_id: str) -> DomainRecordAuthorityInspection:
-        records = self._authority_plugins().get(plugin_id)
+        records = self._authority_plugins(include_implicit_local=True).get(plugin_id)
         if records is None:
             raise DomainRecordAuthorityCeremonyNotFound(
                 "Domain-record authority declaration was not found."
@@ -520,8 +522,36 @@ class DomainRecordAuthorityCeremony:
             resolved = resolve_domain_record_authority(app_home=self._app_home, activated=anchor)
         except DomainRecordAuthorityUnavailable as exc:
             raise DomainRecordAuthorityCeremonyUnavailable(str(exc)) from exc
+        if anchor.authority is None:
+            return DomainRecordAuthorityInspection(
+                plugin_id=anchor.declaring_plugin_id,
+                plugin_version=_required(anchor.plugin_version),
+                manifest_digest=_required(anchor.manifest_digest),
+                settings_revision=None,
+                selected_mode_id=resolved.mode.id,
+                record_type_ids=tuple(record.declaration.record_type_id for record in records),
+                disclosure_codes=DOMAIN_RECORD_AUTHORITY_DISCLOSURE_CODES,
+                modes=(
+                    DomainRecordAuthorityModeInspection(
+                        mode_id=resolved.mode.id,
+                        kind=resolved.mode.kind.value,
+                        selected=True,
+                        ready=True,
+                        blocker_codes=(),
+                    ),
+                ),
+                authority_scope_digest=local_domain_record_authority_coordinate_digest(
+                    records,
+                    selected=resolved,
+                ),
+            )
         settings = self._settings(anchor)
         modes: list[DomainRecordAuthorityModeInspection] = []
+        scope_digest = (
+            local_domain_record_authority_coordinate_digest(records, selected=resolved)
+            if resolved.is_core_local
+            else None
+        )
         for mode in anchor.authority.modes:
             selected = mode.id == resolved.mode.id
             if mode.kind is DomainRecordAuthorityKind.CORE_LOCAL:
@@ -551,6 +581,8 @@ class DomainRecordAuthorityCeremony:
                 mode_id=mode.id,
                 settings_revision=(resolved.settings_revision if selected else None),
             )
+            if selected and route.scope is not None:
+                scope_digest = route.scope.digest
             blockers = list(_authority_readiness_blocker_codes(route.blocker_codes))
             if settings is None and not self._selector_only_settings_are_valid(
                 anchor=anchor,
@@ -584,9 +616,14 @@ class DomainRecordAuthorityCeremony:
             record_type_ids=tuple(record.declaration.record_type_id for record in records),
             disclosure_codes=DOMAIN_RECORD_AUTHORITY_DISCLOSURE_CODES,
             modes=tuple(modes),
+            authority_scope_digest=scope_digest,
         )
 
-    def _authority_plugins(self) -> dict[str, tuple[ActivatedDomainRecordType, ...]]:
+    def _authority_plugins(
+        self,
+        *,
+        include_implicit_local: bool = False,
+    ) -> dict[str, tuple[ActivatedDomainRecordType, ...]]:
         try:
             catalog = list_activated_domain_record_types(
                 app_home=self._app_home,
@@ -598,7 +635,7 @@ class DomainRecordAuthorityCeremony:
             ) from exc
         grouped: dict[str, list[ActivatedDomainRecordType]] = {}
         for record in catalog:
-            if record.authority is not None:
+            if record.authority is not None or include_implicit_local:
                 grouped.setdefault(record.declaring_plugin_id, []).append(record)
         return {
             plugin_id: tuple(sorted(records, key=lambda item: item.declaration.record_type_id))

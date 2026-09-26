@@ -14,6 +14,43 @@ from tests.support.architecture.adr_corpus import (
 
 
 class AcceptedDurableAgentSessionAdrTests(unittest.TestCase):
+    def test_independent_sessions_have_bounded_consumers_and_unchanged_claim_authority(self):
+        adr = (ADR_DIRECTORY / "ADR-134-durable-agent-session-and-conversation-turn-boundary.md").read_text()
+        normalized = " ".join(adr.split())
+        self.assertEqual(adr_status(adr), "Accepted")
+        for rule in (
+            "independent conversations use bounded concurrent Core-owned consumers",
+            "Each consumer atomically claims at most one turn",
+            "at most one turn per conversation may remain nonterminal",
+            "excess accepted turns remain in the durable queue",
+            "settles every already-admitted claim before unloading its runtime generation",
+            "A failed consumer fences new claims",
+        ):
+            self.assertIn(rule, normalized)
+        spine = " ".join(markdown_section((ADR_DIRECTORY / "README.md").read_text(), "Current Decision Spine").split())
+        self.assertIn("bounded concurrent consumers across independent conversations", spine)
+
+    def test_other_presenter_can_only_read_proven_approval_absence(self):
+        adr = next(ADR_DIRECTORY.rglob("ADR-123-*.md")).read_text()
+        companion = (
+            ADR_DIRECTORY
+            / "companions/2026-07-26-dynamic-sequential-agent-run-and-computer-delegation-contract.md"
+        ).read_text()
+        normalized = " ".join(companion.split())
+        self.assertEqual(adr_status(adr), "Accepted")
+        self.assertIn("2026-09-25", adr)
+        self.assertIn("approval-absence amendment", (ADR_DIRECTORY / "README.md").read_text())
+        for rule in (
+            "A different selector permits only a content-free `none` response",
+            "its Run-bound presenter remains live",
+            "it proves no approval is pending",
+            "same actor, authority scope, Shell Origin, and host generation",
+            "When an approval is pending, a mismatched selector remains unavailable",
+            "recorded uncertainty cannot become `none` through this exception",
+            "grants no packet or decision authority",
+        ):
+            self.assertIn(rule, normalized)
+
     def test_terminal_request_context_amendment_preserves_historical_authority(self):
         from branespace.kernel.domain.agents.sessions import history_contracts as policy
 

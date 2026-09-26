@@ -198,19 +198,29 @@ def _inspect_source(service, source, records):
     return value, None
 
 
-def _with_progress(value, record):
+def project_index_work_progress(
+    record: RelevanceHostProjectionCoordinationRecord,
+) -> tuple[str, int, int]:
+    """Read owner-defined stage and revision coverage without planning or execution."""
     lifecycle = record.lifecycle_state
     completed = record.checkpoint.indexed_through_revision
     total = record.checkpoint.target_corpus_revision
     stage = (
         "outcome_unknown"
         if lifecycle is Lifecycle.OUTCOME_UNKNOWN
+        else "settling"
+        if lifecycle in {Lifecycle.PROMOTED, Lifecycle.INVALIDATED}
         else "finalizing"
         if lifecycle is Lifecycle.PROMOTION_RESERVED or completed == total
         else "indexing"
         if completed > 0
         else "preparing"
     )
+    return stage, completed, total
+
+
+def _with_progress(value, record):
+    stage, completed, total = project_index_work_progress(record)
     return replace(
         value,
         state=stage,

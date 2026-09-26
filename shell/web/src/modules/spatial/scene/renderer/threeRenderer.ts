@@ -30,6 +30,7 @@ import type {
 import { createRenderer } from "./backend";
 import { SpatialSourceCards, buildCurrentTopology, PRIMARY_BRANE_SCALE } from "./sourceCards";
 import { createSpatialTopologyGuides } from "./topologyGuides";
+import { trackSpatialPointerGesture } from "./pointerGesture";
 
 const CAMERA_FOV = 48;
 // CSS3D cards are not GPU-frustum clipped, while semantic meshes and lines are.
@@ -123,6 +124,7 @@ export async function mountThreeSpatialRenderer(
   const sourceShellSphere = new THREE.Sphere();
   const reducedMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)");
   const abort = new AbortController();
+  const rejectPointerClick = trackSpatialPointerGesture(container, () => mode !== "reader", abort.signal);
   const topologyGuides = createSpatialTopologyGuides(scene);
 
   const invalidate = (): void => {
@@ -854,6 +856,11 @@ export async function mountThreeSpatialRenderer(
       const sourceShellPress = sourceShellPointerDown;
       sourceShellPointerDown = undefined;
       if (event.detail === 0) return;
+      if (rejectPointerClick(event)) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        return;
+      }
       const eventTarget = event.target instanceof Element ? event.target : undefined;
       const overlay = eventTarget?.closest(
         ".spatial-toolbar, .spatial-alternative",

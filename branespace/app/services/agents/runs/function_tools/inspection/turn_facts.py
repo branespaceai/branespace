@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from dataclasses import asdict
 
 from branespace.kernel.domain.agents.sequential.admission.sequential_run_challenges import (
@@ -42,7 +43,16 @@ def require_function_tool_turn(rows, *, root=None, last_move=None):
     turn, events = rows.turn, rows.lifecycle
     first, last = events[0], events[-1]
     actor = "local.node.operator"
+    if turn.command_origin == "remote.channel":
+        if (
+            type(first.actor_id) is not str
+            or re.fullmatch(r"remote\.channel:[0-9a-f]{64}", first.actor_id) is None
+        ):
+            raise ValueError("function_tool_remote_turn_actor_invalid")
+        actor = first.actor_id
     actors = {actor, turn.selection.agent_provider_plugin_id}
+    if turn.command_origin == "remote.channel":
+        actors.add("local.node.operator")  # The local operator may cancel or recover this turn.
     if (
         rows.brane.id != turn.turn_id
         or rows.brane.brane_type != CORE_CONVERSATION_TURN_BRANE_TYPE
@@ -386,7 +396,7 @@ def _require_binding(rows, *, event, generation):
     turn, challenge = rows.turn, rows.challenge
     value = validate_function_tool_turn_run_bound(event.payload)
     if (
-        event.actor_id != "local.node.operator"
+        event.actor_id != rows.lifecycle[0].actor_id
         or challenge is None
         or challenge.state is not SequentialRunSupervisedChallengeState.CONSUMED
         or any(
@@ -417,7 +427,7 @@ def _require_binding(rows, *, event, generation):
                 "plan_commitment",
             )
         )
-        or challenge.payload["actor_id"] != "local.node.operator"
+        or challenge.payload["actor_id"] != rows.lifecycle[0].actor_id
         or challenge.payload["command_origin"] != turn.command_origin
     ):
         raise ValueError("function_tool_turn_binding_invalid")

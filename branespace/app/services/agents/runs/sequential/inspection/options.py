@@ -24,11 +24,9 @@ from typing import Any
 
 from branespace.app.services.agents.runs.memory_aware.outer_evidence import (
     _exact_provider,
+    _prepared_outer_source,
     _require_exact_model_contract_package,
     _resolve_model_role,
-)
-from branespace.app.services.agents.runs.memory_aware.outer_evidence import (
-    _source_evidence as _agent_model_source_evidence,
 )
 from branespace.app.services.agents.runs.sequential.execution.host.custody import (
     _sequential_exact_host_loading_result,
@@ -51,6 +49,9 @@ from branespace.app.services.extensions.runtime import (
 )
 from branespace.app.services.extensions.runtime.facets.requirement_normalization import (
     AgentRunSequentialWorkerRuntimeFacet,
+)
+from branespace.app.services.extensions.runtime.mounted.mounted_currentness import (
+    _capture_published_runtime_participant,
 )
 from branespace.app.services.memory.operation_coordination.active_generation.binding_resolution import (
     _exact_memory_profile_pin_resolver_or_none,
@@ -172,6 +173,7 @@ def query_sequential_run_composition_options(
             app_home=app_home,
             source_roots=source_roots,
             runtime=runtime,
+            mounted_runtime=mounted_runtime,
             agent_provider_id=exact_agent_provider_id,
         )
         model_witnesses = _model_witnesses(
@@ -187,6 +189,7 @@ def query_sequential_run_composition_options(
             app_home=app_home,
             source_roots=source_roots,
             runtime=runtime,
+            mounted_runtime=mounted_runtime,
             agent_plugin_id=agent.provider_snapshot.provider_plugin_id,
             agent_activation=agent.activation,
             model_witnesses=model_witnesses,
@@ -245,6 +248,7 @@ def _agent_witness(
     app_home: Path,
     source_roots: tuple[Path, ...],
     runtime: PluginRuntimeLoadingResult,
+    mounted_runtime: MountedPluginRuntime | None = None,
     agent_provider_id: str,
     execution_profile: str = AGENT_RUN_SEQUENTIAL_TRUSTED_HOST_EXECUTION_PROFILE,
 ) -> Any:
@@ -260,13 +264,17 @@ def _agent_witness(
     )
     if type(facet) is not AgentRunSequentialWorkerRuntimeFacet:
         raise ValueError(SEQUENTIAL_RUN_COMPOSITION_OPTIONS_UNAVAILABLE_REASON)
-    source = _agent_model_source_evidence(
+    source, _ = _prepared_outer_source(
         app_home=app_home,
         source_roots=source_roots,
-        selected_plugin_ids=(
+        runtime=runtime,
+        mounted_runtime=mounted_runtime,
+        selected_runtime_plugin_ids=(provider.provider_plugin_id,),
+        source_plugin_ids=(
             AGENT_RUN_SEQUENTIAL_CONTRACT_STEWARD_PLUGIN_ID,
             provider.provider_plugin_id,
         ),
+        prepared=None,
     )
     return _resolve_sequential_agent_role(
         runtime=runtime,
@@ -316,6 +324,7 @@ def _model_witnesses(
                 runtime_snapshot=runtime,
                 provider_id=provider_id,
                 model_id=exact_model[1],
+                _mounted_runtime=mounted_runtime,
             )
             raw_options = (exact_option,)
         else:
@@ -344,17 +353,22 @@ def _model_witnesses(
                     runtime_snapshot=runtime,
                     provider_id=provider_id,
                     model_id=exact_model[1],
+                    _mounted_runtime=mounted_runtime,
                 )
                 if all(option.model_id != exact_model[1] for option in raw_options):
                     raw_options = (*raw_options, exact_option)
         try:
-            source = _agent_model_source_evidence(
+            source, _ = _prepared_outer_source(
                 app_home=app_home,
                 source_roots=source_roots,
-                selected_plugin_ids=(
+                runtime=runtime,
+                mounted_runtime=mounted_runtime,
+                selected_runtime_plugin_ids=(provider_plugin_id,),
+                source_plugin_ids=(
                     MODEL_INFER_CONTRACT_STEWARD_PLUGIN_ID,
                     provider_plugin_id,
                 ),
+                prepared=None,
             )
             _require_exact_model_contract_package(source.catalog)
         except Exception:
@@ -490,6 +504,7 @@ def _memory_options(
     app_home: Path,
     source_roots: tuple[Path, ...],
     runtime: PluginRuntimeLoadingResult,
+    mounted_runtime: MountedPluginRuntime,
     agent_plugin_id: str,
     agent_activation: ActivatedPluginManifestDigest,
     model_witnesses: tuple[_ModelWitness, ...],
@@ -497,10 +512,32 @@ def _memory_options(
 ) -> tuple[SequentialRunMemoryBoundCompositionOption, ...]:
     if not candidates or not model_witnesses:
         return ()
-    source = _memory_source_evidence(home=app_home, source_roots=source_roots)
     options: list[SequentialRunMemoryBoundCompositionOption] = []
     for candidate in candidates:
         try:
+            selected_plugins = tuple(
+                dict.fromkeys(
+                    _exact_provider(
+                        runtime=runtime, capability_name=capability, provider_id=provider_id
+                    ).provider_plugin_id
+                    for capability, provider_id in (
+                        (MEMORY_RECALL_CAPABILITY_NAME, candidate.memory_recall_provider_id),
+                        (MEMORY_OBSERVE_CAPABILITY_NAME, candidate.memory_observe_provider_id),
+                    )
+                )
+            )
+            publication = _capture_published_runtime_participant(
+                home=app_home,
+                plugin_source_roots=source_roots,
+                runtime_snapshot=runtime,
+                mounted_runtime=mounted_runtime,
+                selected_plugin_ids=selected_plugins,
+            )
+            source = _memory_source_evidence(
+                home=app_home,
+                source_roots=source_roots,
+                _source_discovery=None if publication is None else publication._source_discovery(),
+            )
             recall = _resolve_memory_provider_prebinding_runtime_evidence(
                 runtime_snapshot=runtime,
                 capability_name=MEMORY_RECALL_CAPABILITY_NAME,
@@ -523,6 +560,10 @@ def _memory_options(
                 agent_activation=agent_activation,
                 model_witnesses=model_witnesses,
             )
+            if publication is not None:
+                publication._require_current(
+                    runtime_snapshot=runtime, home=app_home, plugin_source_roots=source_roots
+                )
         except Exception:
             continue
         options.append(

@@ -3,11 +3,12 @@ from __future__ import annotations
 from pathlib import Path
 
 from branespace.app.services.agents.sessions.contracts.errors import AgentSessionUnavailable
+from branespace.data_layer.sqlite.agents.conversation_turns.corpus_revision import (
+    read_corpus_revision_watermarks,
+)
 from branespace.data_layer.sqlite.database.manager import database_path
 from branespace.data_layer.sqlite.substrate.events.store import (
     EventReadError,
-    read_latest_event_sequence_by_types,
-    read_latest_job_event_sequence_by_type,
 )
 from branespace.kernel.domain.agents.sessions.session_turns import (
     AGENT_SESSION_ARCHIVED_EVENT_TYPE,
@@ -31,6 +32,7 @@ from branespace.kernel.domain.extensions.plugins import (
     PLUGIN_INSTALLED_EVENT_TYPE,
     PLUGIN_RELEASE_REPLACED_EVENT_TYPE,
 )
+from branespace.kernel.domain.substrate.feedback import FEEDBACK_SET_EVENT_TYPE
 
 # Disposable presentation invalidation. Provider interpretation remains in
 # plugins; this cursor contains no transcript, identities, or assessment values.
@@ -61,23 +63,20 @@ SPATIAL_SEMANTIC_PROVIDER_REVISION_EVENT_TYPES = (
 
 
 def read_agent_session_corpus_revision(*, app_home: Path) -> int:
+    return read_agent_session_corpus_revision_details(app_home=app_home)[0]
+
+
+def read_agent_session_corpus_revision_details(*, app_home: Path) -> tuple[int, int]:
+    """Read overall and non-feedback invalidation watermarks coherently."""
     try:
-        path = database_path(app_home)
-        session_revision = read_latest_event_sequence_by_types(
-            path,
+        return read_corpus_revision_watermarks(
+            database_path(app_home),
             event_types=(
                 *AGENT_SESSION_CORPUS_REVISION_EVENT_TYPES,
-                "core.feedback.assessment.set",
+                *SPATIAL_SEMANTIC_PROVIDER_REVISION_EVENT_TYPES,
             ),
+            feedback_event_type=FEEDBACK_SET_EVENT_TYPE,
+            projection_job_type="relevance.projection.host_local.v1",
         )
-        provider_revision = read_latest_event_sequence_by_types(
-            path,
-            event_types=SPATIAL_SEMANTIC_PROVIDER_REVISION_EVENT_TYPES,
-        )
-        projection_revision = read_latest_job_event_sequence_by_type(
-            path,
-            job_type="relevance.projection.host_local.v1",
-        )
-        return max(session_revision, provider_revision, projection_revision)
     except (EventReadError, OSError) as exc:
         raise AgentSessionUnavailable("Agent session corpus revision is unavailable.") from exc

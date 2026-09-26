@@ -6,6 +6,11 @@ Date: 2026-08-27
 
 Accepted
 
+Amended by ADR-170 on 2026-09-25 for a locally paired remote channel route and
+host-owned, route-bound single-use approval presenter. Existing grants remain
+conjunctive; remote access and outbound disclosure require separate local
+authorization. Local CLI and Web authority are not inherited or impersonated.
+
 Coordinated with ADR-138’s owner-approved 2026-09-24 text-selection amendment:
 current conversation context includes submitted text from failed/cancelled turns
 under selection v2 and fresh exact context authority. Historical scopes/events

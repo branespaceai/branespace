@@ -24,6 +24,34 @@ describe("workspace session corpus observation", () => {
     vi.useRealTimers();
   });
 
+  test("a canonical feedback-only change refreshes rankings without reloading the session catalog", async () => {
+    const feedback = deferred<AgentSessionCorpusRevisionObservation>();
+    const mixed = deferred<AgentSessionCorpusRevisionObservation>();
+    const workspace = operations();
+    workspace.waitForAgentSessionCorpusRevision.mockReset()
+      .mockResolvedValueOnce({ revision: 4, changed: true })
+      .mockReturnValueOnce(feedback.promise)
+      .mockReturnValueOnce(mixed.promise)
+      .mockReturnValue(new Promise(() => {}));
+    const monitor = new SpatialCandidateCorpusMonitor();
+    const observed = vi.fn();
+    monitor.subscribe(observed);
+    const observer = createSessionCorpusObserver({ workspace: () => workspace, monitor, onCatalog: vi.fn() });
+    observers.push(observer);
+    observer.start(workspace);
+    await vi.advanceTimersByTimeAsync(5);
+    expect(workspace.listAgentSessions).toHaveBeenCalledOnce();
+    feedback.resolve({ revision: 5, changed: true, feedbackOnly: true });
+    await vi.advanceTimersByTimeAsync(5);
+    expect(observed.mock.calls).toEqual([["feedback_changed"]]);
+    expect(workspace.listAgentSessions).toHaveBeenCalledOnce();
+    expect(workspace.waitForAgentSessionCorpusRevision.mock.calls.at(-1)?.[0]?.afterRevision).toBe(5);
+    mixed.resolve({ revision: 7, changed: true, feedbackOnly: false });
+    await vi.advanceTimersByTimeAsync(5);
+    expect(observed.mock.calls).toEqual([["feedback_changed"], ["changed"]]);
+    expect(workspace.listAgentSessions).toHaveBeenCalledTimes(2);
+  });
+
   test("requires the catalog fence before recovering an unavailable projection", async () => {
     const catalog = deferred<AgentSessionCatalog>();
     const workspace = operations();

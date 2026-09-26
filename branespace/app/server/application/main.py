@@ -9,11 +9,10 @@ from importlib.util import find_spec
 from pathlib import Path
 from types import FrameType
 from typing import Any
-from uuid import RFC_4122, UUID, uuid4
+from uuid import RFC_4122, UUID
 
 import branespace.app.services.agents.sessions as agent_sessions
 from branespace.app.runtime.inspection.status import local_status_service
-from branespace.app.runtime.web_shell.development_binding import prepare_development_shell_binding
 from branespace.app.server.application.lifespan import AppServerLifespan
 from branespace.app.server.application.shell_launch import (
     SHELL_AUTHORITY_HANDOFF_CODE_ERROR as SHELL_AUTHORITY_HANDOFF_CODE_ERROR,
@@ -228,6 +227,7 @@ from ..features.substrate_inspection.composition import (
     AppRuntimeReader,
     AppSettingRegistryReader,
 )
+from ..features.substrate_inspection.notifications import AppNotificationCenterEndpoint
 
 DEFAULT_SERVER_HOST = "127.0.0.1"
 DEFAULT_SERVER_PORT = 8765
@@ -634,6 +634,7 @@ def create_server_app(
             app_home=app_home
         ),
         feedback_endpoint=LocalFeedbackCommands(app_home),
+        notification_center_endpoint=AppNotificationCenterEndpoint(app_home=app_home),
         operational_endpoint=AppOperationalEndpoint(
             app_home=app_home,
             mounted_runtime=mounted_runtime,
@@ -706,6 +707,7 @@ def create_server_app(
         connection_reader=AppConnectionReader(
             app_home=app_home,
             plugin_source_roots=source_roots,
+            mounted_runtime=mounted_runtime,
         ),
         computer_execution_endpoint=computer_execution_endpoint,
         domain_record_endpoint=AppDomainRecordEndpoint(
@@ -784,6 +786,7 @@ def create_server_app(
             app_home=app_home,
             plugin_source_roots=source_roots,
             mounted_runtime=mounted_runtime,
+            lifecycle_admission=lifecycle_admission,
         ),
         permission_decision_reader=AppPermissionDecisionReader(
             app_home=app_home,
@@ -808,6 +811,7 @@ def create_server_app(
             app_home=app_home,
             plugin_source_roots=source_roots,
             lifecycle_admission=lifecycle_admission,
+            mounted_runtime=mounted_runtime,
         ),
         plugin_settings_service=AppPluginSettingsService(
             app_home=app_home,
@@ -872,29 +876,27 @@ def run_server(
     plugin_source_roots: Iterable[str | Path] = (),
     shell_launch_url: str | None = None,
 ) -> int:
+    require_server_dependency("uvicorn")
     if shell_launch_url is not None:
         _require_valid_shell_authority_handoff_shell_url(shell_launch_url)
-    require_server_dependency("uvicorn")
+        from branespace.app.runtime.web_shell.development_supervisor import run_development_server
+
+        return run_development_server(
+            app_home=app_home,
+            host=host,
+            port=port,
+            plugin_source_roots=tuple(Path(root) for root in plugin_source_roots),
+            shell_launch_url=shell_launch_url,
+        )
 
     import uvicorn
 
     request_drain_signal = asyncio.Event()
-    development_binding = (
-        None
-        if shell_launch_url is None
-        else prepare_development_shell_binding(
-            app_home=app_home, shell_url=shell_origin_from_launch_url(shell_launch_url)
-        )
-    )
     app = create_server_app(
         app_home=app_home,
         core_port=port,
         plugin_source_roots=plugin_source_roots,
         local_shell_authority_handoff_shell_url=shell_launch_url,
-        installed_runtime_installation_id=(
-            None if development_binding is None else development_binding.installation_id
-        ),
-        supervisor_lifetime_id=None if development_binding is None else str(uuid4()),
         request_drain_signal=request_drain_signal,
         reconcile_standard_agentic_foundation_on_start=True,
     )

@@ -49,12 +49,14 @@ export class SequentialPresetCompatibilityError extends TypeError {
 export class OnboardingCommandRejectedError extends Error {
   readonly failureCode: string;
   readonly completedSteps: readonly string[];
+  readonly repairPluginIds: readonly string[];
 
-  constructor(failureCode: string, completedSteps: readonly string[]) {
+  constructor(failureCode: string, completedSteps: readonly string[], repairPluginIds: readonly string[] = []) {
     super(onboardingFailureMessage(failureCode));
     this.name = "OnboardingCommandRejectedError";
     this.failureCode = failureCode;
     this.completedSteps = completedSteps;
+    this.repairPluginIds = repairPluginIds;
   }
 }
 
@@ -120,7 +122,8 @@ export function rejectOnboardingFailure(value: unknown): void {
   if (source.state !== "rejected") return;
   const rejected = exactRecord(
     source,
-    ["schema_version", "state", "failure_code", "completed_steps"],
+    ["schema_version", "state", "failure_code", "completed_steps",
+      ...(Object.hasOwn(source, "repair_plugin_ids") ? ["repair_plugin_ids"] : [])],
     "Onboarding rejection response is invalid.",
   );
   if (number(rejected.schema_version) !== 1) {
@@ -130,13 +133,23 @@ export function rejectOnboardingFailure(value: unknown): void {
   if (!/^[a-z][a-z0-9_]{0,63}$/.test(failureCode)) {
     throw new TypeError("Onboarding rejection code is invalid.");
   }
+  const repairPluginIds = Object.hasOwn(rejected, "repair_plugin_ids")
+    ? array(rejected.repair_plugin_ids).map(string) : [];
+  if (repairPluginIds.length > 32 || new Set(repairPluginIds).size !== repairPluginIds.length ||
+      repairPluginIds.some(id => !/^[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)*$/.test(id) || id.length > 255)) {
+    throw new TypeError("Onboarding repair targets are invalid.");
+  }
   throw new OnboardingCommandRejectedError(
     failureCode,
     array(rejected.completed_steps).map(string),
+    repairPluginIds,
   );
 }
 
 function onboardingFailureMessage(failureCode: string): string {
+  if (failureCode === "activation_manifest_invalid") {
+    return "A required plugin has an invalid manifest and could not be activated. Update or repair the affected plugin before continuing setup.";
+  }
   if (failureCode === "activation_runtime_artifact_drift") {
     return "A plugin's executable files changed under an already activated release version. Publish and activate a new plugin release, or restore the exact activated bytes; restarting or reauthorizing cannot repair this.";
   }
@@ -144,7 +157,19 @@ function onboardingFailureMessage(failureCode: string): string {
     return "Branespace could not publish the bounded onboarding runtime generation. Verify the exact activated plugin releases, then restart Branespace as an explicit recovery step.";
   }
   if (failureCode === "runtime_restart_required") {
-    return "A plugin release changed while Core was running. Restart Core to load the activated releases, then reopen setup if further changes are needed. Your saved configuration is preserved.";
+    return "An activated plugin is not loaded in this Core session. Review the affected plugin and load its activated release, then check setup again. Your saved configuration is preserved.";
+  }
+  if (failureCode === "plugin_release_review_required") {
+    return "A different plugin release is available locally. Review and apply the replacement in Plugins, then check setup again. Setup has not changed your saved configuration.";
+  }
+  if (failureCode === "plugin_agent_activity") {
+    return "An agent is still working. Wait for all agents to finish, then continue setup. No setup changes were applied.";
+  }
+  if (failureCode === "plugin_activity_unavailable") {
+    return "Branespace could not confirm whether an agent is still working. Check its operational status, then try setup again. No setup changes were applied.";
+  }
+  if (failureCode === "plugin_source_unavailable") {
+    return "A required plugin source is unavailable. Review the affected plugin and restore its source before continuing setup.";
   }
   if (failureCode === "runtime_composition_unavailable") {
     return "Core could not assemble the default Agent profile from the currently active plugins and providers. Review setup readiness, then activate or repair the missing runtime before trying again.";

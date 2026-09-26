@@ -24,7 +24,7 @@ class PluginViewTypesManifestTests(unittest.TestCase):
         self.assertEqual(declaration.style_path, "web/entries.css")
         self.assertEqual(
             declaration.record_access[0].operations,
-            tuple(ViewRecordOperation),
+            tuple(ViewRecordOperation(operation) for operation in valid_operations()),
         )
 
     def test_manifest_allows_omitted_or_explicit_empty_family(self) -> None:
@@ -189,6 +189,111 @@ class PluginViewTypesManifestTests(unittest.TestCase):
             manifest.view_types[0].record_access[0].operations,
             (ViewRecordOperation.QUERY, ViewRecordOperation.READ),
         )
+
+    def test_contextual_subject_and_proposal_do_not_require_crud_presentations(self) -> None:
+        manifest = PluginManifest.from_source_mapping(
+            manifest_data(view_types=[contextual_view_type()], presentations=[])
+        )
+
+        declaration = manifest.view_types[0]
+        self.assertEqual(declaration.bridge_version, 3)
+        self.assertEqual(declaration.placement, "contextual")
+        self.assertEqual(declaration.subject_access[0].kind, "domain_record")
+        self.assertEqual(declaration.subject_access[0].record_type_id, "fixture.entry.v1")
+        value = manifest_contract_payload(manifest)["view_types"][0]
+        self.assertEqual(value["subject_access"], contextual_view_type()["subject_access"])
+        self.assertEqual(value["operation_access"], [])
+        self.assertEqual(value["record_access"][0]["operations"], ["read", "propose_update"])
+
+    def test_contextual_subject_access_is_closed_owned_bounded_and_readable(self) -> None:
+        invalid_subjects = (
+            [],
+            [{"kind": "brane", "record_type_id": "fixture.entry.v1"}],
+            [{"kind": "domain_record", "record_type_id": "foreign.entry.v1"}],
+            [{"kind": "domain_record", "record_type_id": "fixture.entry.v1", "route": "/api"}],
+            [{"record_type_id": "fixture.entry.v1"}],
+            [{"kind": "domain_record", "record_type_id": "fixture.entry.v1"}] * 2,
+            [
+                {"kind": "domain_record", "record_type_id": f"fixture.entry_{index}.v1"}
+                for index in range(9)
+            ],
+        )
+        for subjects in invalid_subjects:
+            declaration = contextual_view_type() | {"subject_access": subjects}
+            with self.subTest(subjects=subjects), self.assertRaises(PluginManifestValidationError):
+                PluginManifest.from_source_mapping(manifest_data(view_types=[declaration]))
+        for operations in (
+            [],
+            ["query"],
+            ["propose_update"],
+            ["read", "query"],
+            ["read", "present_create"],
+            ["read", "present_update"],
+            ["read", "present_delete"],
+        ):
+            declaration = contextual_view_type() | {
+                "record_access": [{"record_type_id": "fixture.entry.v1", "operations": operations}]
+            }
+            with (
+                self.subTest(operations=operations),
+                self.assertRaises(PluginManifestValidationError),
+            ):
+                PluginManifest.from_source_mapping(manifest_data(view_types=[declaration]))
+
+    def test_contextual_profile_cannot_widen_legacy_view_grammars(self) -> None:
+        invalid_declarations = [
+            valid_view_type() | {"subject_access": []},
+            valid_view_type() | {"record_access": contextual_view_type()["record_access"]},
+            contextual_view_type() | {"bridge_version": 2},
+            contextual_view_type() | {"placement": "workspace"},
+            contextual_view_type() | {"placement": "system.module"},
+        ]
+        v2 = valid_view_type() | {"bridge_version": 2, "placement": "workspace"}
+        invalid_declarations.extend(
+            (
+                v2 | {"subject_access": []},
+                v2 | {"record_access": contextual_view_type()["record_access"]},
+            )
+        )
+        for declaration in invalid_declarations:
+            with (
+                self.subTest(declaration=declaration),
+                self.assertRaises(PluginManifestValidationError),
+            ):
+                PluginManifest.from_source_mapping(manifest_data(view_types=[declaration]))
+
+    def test_contextual_subject_cannot_claim_a_foreign_plugin_record(self) -> None:
+        declaration = contextual_view_type() | {
+            "subject_access": [{"kind": "domain_record", "record_type_id": "foreign.entry.v1"}],
+            "record_access": [{"record_type_id": "foreign.entry.v1", "operations": ["read"]}],
+        }
+        with self.assertRaisesRegex(PluginManifestValidationError, "same manifest"):
+            PluginManifest.from_source_mapping(manifest_data(view_types=[declaration]))
+
+    def test_contextual_record_access_cannot_name_an_unbound_record_type(self) -> None:
+        data = manifest_data(view_types=[contextual_view_type()])
+        other = {
+            key: value.replace("fixture.entry", "fixture.other")
+            if isinstance(value, str)
+            else value
+            for key, value in valid_domain_record_type().items()
+        }
+        data["domain_record_types"].append(other)
+        for field in ("brane_types", "relation_types", "event_types"):
+            data[field].extend(
+                item.replace("fixture.entry", "fixture.other") for item in data[field][:]
+            )
+
+        for operations in (["read"], ["read", "propose_update"]):
+            declaration = contextual_view_type()
+            declaration["record_access"].append(
+                {"record_type_id": "fixture.other.v1", "operations": operations}
+            )
+            with (
+                self.subTest(operations=operations),
+                self.assertRaisesRegex(PluginManifestValidationError, "subject"),
+            ):
+                PluginManifest.from_source_mapping(data | {"view_types": [declaration]})
 
     def test_asset_paths_must_name_distinct_declared_runtime_artifacts(self) -> None:
         invalid_values = (
@@ -364,7 +469,7 @@ def valid_presentations() -> list[dict[str, object]]:
 
 
 def valid_operations() -> list[str]:
-    return [operation.value for operation in ViewRecordOperation]
+    return ["query", "read", "present_create", "present_update", "present_delete"]
 
 
 def valid_record_access() -> dict[str, object]:
@@ -382,6 +487,19 @@ def valid_view_type() -> dict[str, object]:
         "script_path": "web/entries.js",
         "style_path": "web/entries.css",
         "record_access": [valid_record_access()],
+    }
+
+
+def contextual_view_type() -> dict[str, object]:
+    return valid_view_type() | {
+        "view_type_id": "fixture.contextual.view.v1",
+        "bridge_version": 3,
+        "placement": "contextual",
+        "subject_access": [{"kind": "domain_record", "record_type_id": "fixture.entry.v1"}],
+        "record_access": [
+            {"record_type_id": "fixture.entry.v1", "operations": ["read", "propose_update"]}
+        ],
+        "operation_access": [],
     }
 
 

@@ -84,18 +84,51 @@
 
 .spatial-reader-semantic-card__open {
   display: grid;
-  gap: 2px;
+  grid-template-columns: 1rem minmax(0, 1fr);
+  align-items: start;
+  justify-content: stretch;
+  gap: 4px 8px;
   width: 100%;
+  min-width: 0;
+  min-height: 0;
   padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
   text-align: left;
 }
 
-.spatial-feedback { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; margin-top: 6px; }
-.spatial-feedback[hidden] { display: none; }
-.spatial-feedback button, .spatial-feedback select {
-  min-height: 28px; padding: 3px 6px;
+.spatial-reader-semantic-card__open:not(:disabled):hover,
+.spatial-reader-semantic-card__open:not(:disabled):active {
+  background: transparent;
+  transform: none;
 }
-.spatial-feedback__status { flex-basis: 100%; font-size: 11px; }
+
+.spatial-reader-semantic-card__open > :not(.spatial-reader-semantic-card__type) { grid-column: 2; }
+.spatial-reader-semantic-card__open > [hidden] { display: none; }
+.spatial-reader-domain-record-card__interactive {
+  justify-self: start;
+  margin-inline-start: 1.5rem;
+  padding: 2px 6px;
+  font-size: 11px;
+  color: var(--br-accent);
+}
+.spatial-reader-domain-record-card__interactive[hidden] { display: none; }
+.spatial-feedback {
+  display: grid;
+  grid-template-columns: max-content max-content minmax(0, max-content) max-content;
+  align-items: center;
+  gap: 4px;
+  margin-top: 2px;
+}
+.spatial-feedback[hidden] { display: none; }
+.spatial-feedback select {
+  width: auto; min-width: 0; max-width: 100%; min-height: 28px; padding: 3px 6px;
+}
+.spatial-feedback > [hidden] { display: none; }
+.spatial-feedback button[aria-pressed="true"] { color: var(--br-accent); background: var(--br-highlight); }
+.spatial-feedback__status { grid-column: 1 / -1; font-size: 11px; }
 .spatial-feedback__status:empty { display: none; }
 
 .spatial-reader-semantic-card:hover,
@@ -121,7 +154,12 @@
   --spatial-reader-artifact-accent: var(--spatial-reader-response);
 }
 
-.spatial-reader-semantic-card__type,
+.spatial-reader-semantic-card__state {
+  color: var(--spatial-muted);
+  font-size: 0.7rem;
+  font-weight: 400;
+}
+
 .spatial-reader-semantic-card__title,
 .spatial-reader-semantic-card__media,
 .spatial-reader-semantic-card__summary {
@@ -162,12 +200,13 @@
 }
 
 .spatial-reader-semantic-card__type {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  grid-column: 1;
+  grid-row: 1;
+  padding-top: 1px;
   color: var(--spatial-reader-artifact-accent);
-  font-size: 0.49rem;
-  font-weight: 550;
-  letter-spacing: 0.08em;
-  line-height: 1.15;
-  text-transform: uppercase;
 }
 
 .spatial-reader-semantic-card__title {

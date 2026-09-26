@@ -1,6 +1,7 @@
 import type {
   ConnectionOnboardingInput,
   EmbeddingTargetPresetCreateInput,
+  NativeToolOption,
   OnboardingOperations,
   PresetCreateInput,
   SequentialCompositionPresetCreateInput,
@@ -38,6 +39,46 @@ export function createOnboardingOperations(
   client: TrustedRouteClient,
 ): OnboardingOperations {
   return Object.freeze({
+    async listNativeToolOptions(options: { signal?: AbortSignal } = {}) {
+      const response = exactRecord(
+        await client.get("/api/v1/onboarding/native-tool-options", {
+          signal: options.signal,
+          maxResponseBytes: 262_144,
+        }),
+        ["schema_version", "options"],
+        "Native tool options response is invalid.",
+      );
+      if (response.schema_version !== 1) throw new TypeError("Native tool options version is unsupported.");
+      const items = array(response.options);
+      if (items.length > 256) throw new TypeError("Native tool options exceed their limit.");
+      const seen = new Set<string>();
+      const identifier = (value: unknown) => {
+        const result = string(value);
+        if (new TextEncoder().encode(result).length > 255 || /[\uD800-\uDFFF]/u.test(result)) {
+          throw new TypeError("Native tool identifier is invalid.");
+        }
+        return result;
+      };
+      return items.map((item): NativeToolOption => {
+        const fields = exactRecord(item,
+          ["capability_name", "provider_id", "provider_plugin_id", "model_id"],
+          "Native tool option is invalid.",
+        );
+        if (fields.capability_name !== "image.generate" && fields.capability_name !== "web.search") {
+          throw new TypeError("Native tool capability is unsupported.");
+        }
+        const option: NativeToolOption = {
+          capabilityName: fields.capability_name,
+          providerId: identifier(fields.provider_id),
+          providerPluginId: identifier(fields.provider_plugin_id),
+          modelId: identifier(fields.model_id),
+        };
+        const identity = JSON.stringify(option);
+        if (seen.has(identity)) throw new TypeError("Native tool options contain duplicate identities.");
+        seen.add(identity);
+        return Object.freeze(option);
+      });
+    },
     async inspectOnboarding(options: { signal?: AbortSignal } = {}) {
       return parseOnboarding(
         await client.get("/api/v1/onboarding", {
@@ -339,6 +380,10 @@ export function createOnboardingOperations(
           input.memoryCandidate.memoryObserveProviderId,
         );
         query.append("memory_scope_id", input.memoryCandidate.memoryScopeId);
+      }
+      if (input.exactModel !== undefined) {
+        query.append("exact_model_provider_id", input.exactModel.modelProviderId);
+        query.append("exact_model_id", input.exactModel.modelId);
       }
       return parseSequentialCompositionOptions(
         await client.get(

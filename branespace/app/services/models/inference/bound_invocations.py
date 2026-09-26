@@ -11,6 +11,7 @@ from branespace.app.services.extensions.runtime import (
     ActivatedPluginManifestDigest,
     ActiveProviderInspectionResult,
     ModelInferenceProviderAuthorityDescriptor,
+    MountedPluginRuntime,
     PluginRuntimeLoadingResult,
     PluginRuntimeLoadResult,
     PluginRuntimeLoadState,
@@ -143,10 +144,29 @@ class _PresealedModelInferenceChild:
     provider_contract: ProviderContractSidecarResult = field(repr=False)
     authority_scope: ModelInferenceAuthorityScope = field(repr=False)
     binding_context: ModelInferenceProviderBindingContext = field(repr=False)
+    _runtime_snapshot: PluginRuntimeLoadingResult | None = field(
+        default=None, repr=False, compare=False
+    )
+    _publication: _PublishedRuntimeParticipant | None = field(
+        default=None, repr=False, compare=False
+    )
 
     def __post_init__(self) -> None:
         try:
             _validate_child_evidence(self)
+            if (self._publication is None) != (self._runtime_snapshot is None):
+                raise ValueError
+            if self._publication is not None and (
+                type(self._publication) is not _PublishedRuntimeParticipant
+                or type(self._runtime_snapshot) is not PluginRuntimeLoadingResult
+                or self._publication._selected
+                != tuple(
+                    dict.fromkeys(
+                        (self.caller_activation.plugin_id, self.provider.provider_plugin_id)
+                    )
+                )
+            ):
+                raise ValueError
         except Exception:
             raise ValueError(_BOUND_INFERENCE_UNAVAILABLE_REASON) from None
 
@@ -159,6 +179,9 @@ def _preseal_model_inference_child(
     provider_contract: ProviderContractSidecarResult,
     authority_scope: ModelInferenceAuthorityScope,
     loading_result: PluginRuntimeLoadingResult,
+    app_home: Path,
+    plugin_source_roots: tuple[Path, ...],
+    mounted_runtime: MountedPluginRuntime,
 ) -> _PresealedModelInferenceChild:
     """Keep provider binding context construction inside the model service boundary."""
 
@@ -174,6 +197,13 @@ def _preseal_model_inference_child(
     binding_context = model_inference_provider_binding_context_from_plan(plan)
     if binding_context is None:
         raise ValueError
+    publication = _capture_published_runtime_participant(
+        home=app_home,
+        plugin_source_roots=plugin_source_roots,
+        runtime_snapshot=loading_result,
+        mounted_runtime=mounted_runtime,
+        selected_plugin_ids=(caller_activation.plugin_id, provider.provider_plugin_id),
+    )
     return _PresealedModelInferenceChild(
         caller_activation=caller_activation,
         provider=provider,
@@ -181,6 +211,8 @@ def _preseal_model_inference_child(
         provider_contract=provider_contract,
         authority_scope=authority_scope,
         binding_context=binding_context,
+        _runtime_snapshot=loading_result if publication is not None else None,
+        _publication=publication,
     )
 
 
@@ -487,13 +519,13 @@ def _inspect_current_inference_child(
         _validate_child(child)
         if _previous is not None and _previous._child is not child:
             raise ValueError
-        publication = None if _previous is None else _previous._publication
+        publication = child._publication if _previous is None else _previous._publication
         if publication is None:
             runtime = load_plugin_runtime_providers(
                 home=app_home, plugin_source_roots=plugin_source_roots
             )
         else:
-            runtime = _previous.runtime
+            runtime = child._runtime_snapshot if _previous is None else _previous.runtime
             publication._require_current(
                 runtime_snapshot=runtime, home=app_home, plugin_source_roots=plugin_source_roots
             )

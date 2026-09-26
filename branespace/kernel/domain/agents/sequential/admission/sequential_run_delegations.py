@@ -466,14 +466,29 @@ def close_sequential_run_delegation(
 
 
 def validate_sequential_run_delegation_scope(payload: Any) -> Mapping[str, Any]:
+    from .remote_channels import REMOTE_DELEGATION_SCOPE_SCHEMA_ID, remote_actor
+
     exact = _json_object(payload, "delegation scope")
-    _require_exact_fields(exact, _SCOPE_FIELDS, "delegation scope")
-    _require_literal("schema_id", exact["schema_id"], SEQUENTIAL_RUN_DELEGATION_SCOPE_SCHEMA_ID)
+    remote = exact.get("schema_id") == REMOTE_DELEGATION_SCOPE_SCHEMA_ID
+    _require_exact_fields(
+        exact, _SCOPE_FIELDS | ({"remote_channel"} if remote else set()), "delegation scope"
+    )
+    _require_literal(
+        "schema_id",
+        exact["schema_id"],
+        REMOTE_DELEGATION_SCOPE_SCHEMA_ID if remote else SEQUENTIAL_RUN_DELEGATION_SCOPE_SCHEMA_ID,
+    )
     _require_integer("schema_version", exact["schema_version"], minimum=1, maximum=1)
     for field_name in ("delegation_id", "challenge_id", "invocation_id", "job_id", "run_id"):
         _require_uuid(field_name, exact[field_name])
-    _require_literal("actor_id", exact["actor_id"], SEQUENTIAL_RUN_ACTOR_ID)
-    if exact["command_origin"] not in {"local.cli", "local.http"}:
+    _require_literal(
+        "actor_id",
+        exact["actor_id"],
+        remote_actor(exact["remote_channel"]) if remote else SEQUENTIAL_RUN_ACTOR_ID,
+    )
+    if exact["command_origin"] not in (
+        {"remote.channel"} if remote else {"local.cli", "local.http"}
+    ):
         raise SequentialRunDelegationValidationError("command_origin is unsupported.")
     _require_text("authority_scope", exact["authority_scope"])
     if exact["execution_profile"] not in (
@@ -506,7 +521,10 @@ def validate_sequential_run_delegation_scope(payload: Any) -> Mapping[str, Any]:
     consumed = _require_timestamp("consumed_at", exact["consumed_at"])
     expires = _require_timestamp("expires_at", exact["expires_at"])
     lifetime_seconds = (expires - consumed).total_seconds()
-    if not issued <= approved <= consumed < expires or not 1 <= lifetime_seconds <= MAX_EXACT_INTEGER:
+    if (
+        not issued <= approved <= consumed < expires
+        or not 1 <= lifetime_seconds <= MAX_EXACT_INTEGER
+    ):
         raise SequentialRunDelegationValidationError(
             "delegation timestamps are not monotonically ordered."
         )

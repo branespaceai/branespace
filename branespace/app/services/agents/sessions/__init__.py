@@ -28,6 +28,7 @@ from .projections.activity import (
 from .projections.corpus_revision import (
     AGENT_SESSION_CORPUS_REVISION_EVENT_TYPES,
     read_agent_session_corpus_revision,
+    read_agent_session_corpus_revision_details,
 )
 from .projections.provider_failures import (
     AgentSessionProviderFailureCodeReader,
@@ -61,5 +62,6 @@ __all__ = [
     "AGENT_SESSION_CORPUS_REVISION_EVENT_TYPES",
     "provider_failure_code_from_validated_agent_run_facts",
     "read_agent_session_corpus_revision",
+    "read_agent_session_corpus_revision_details",
     "read_agent_session_turn_provider_failure_code",
 ]

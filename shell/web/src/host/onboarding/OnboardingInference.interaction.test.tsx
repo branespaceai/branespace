@@ -28,7 +28,8 @@ async function mount(snapshot = state(), overrides: Partial<OnboardingOperations
   const host = document.createElement("div"); document.body.append(host);
   const configured = vi.fn();
   disposers.push(render(() => <OnboardingWizard operations={operations} agenticHost={hostOperations}
-    registryOperations={registryOperations()} onConfigured={configured} />, host));
+    registryOperations={registryOperations()} onConfigured={configured}
+    openRequest={snapshot.state === "configured" ? 1 : undefined} />, host));
   await waitFor(() => document.body.textContent?.includes("Next: Inference"));
   advanceWizard(document.body, 1);
   return { host: document.body, operations, configured };

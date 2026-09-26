@@ -1,16 +1,31 @@
 from __future__ import annotations
 
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
-from types import MappingProxyType
+from types import MappingProxyType, SimpleNamespace
+from typing import Any, cast
 
 from fastapi import HTTPException
 
+from branespace.app.server.features.agents.agent_runs.sequential_composition import (
+    AppSequentialAgentRunsHttpEndpoint,
+)
+from branespace.app.server.features.agents.agent_runs.sequential_execution_lanes import (
+    SequentialHttpServerExecutionLanes,
+)
+from branespace.app.services.agents.runs.sequential.callbacks.computer.approval.approval import (
+    SequentialComputerOperationApprovalDenied,
+)
+from branespace.app.services.governance.local_access.web_shell_presenter import (
+    WebShellPresenterBootstrap,
+)
 from branespace.kernel.domain.agents.sequential.admission.sequential_command_results import (
     AgentRunSequentialCommandResultState,
 )
 from branespace.kernel.domain.agents.sequential.admission.sequential_run_challenges import (
     SequentialRunApprovalDecisionResultState,
+    SequentialRunApprovalDecisionValue,
     new_sequential_run_approval_decision_result,
 )
 from branespace.kernel.domain.substrate.json_values import to_json_compatible
@@ -32,6 +47,12 @@ from branespace.surfaces.http.features.agents.agent_runs.sequential.routes impor
 )
 from branespace.surfaces.http.features.agents.agent_runs.sequential.schema_primitives import (
     MAX_HTTP_RESPONSE_BYTES,
+)
+from tests.integration.agents.runs.sequential.computer import (
+    test_web_operation_approval as presenter_tests,
+)
+from tests.integration.agents.runs.sequential.computer import (
+    web_operation_fixtures as presenter_fixtures,
 )
 from tests.integration.agents.runs.sequential.http import test_routes as route_tests
 from tests.integration.agents.runs.sequential.http.test_routes import (
@@ -58,6 +79,87 @@ class SequentialHttpRouteResponseTests(unittest.TestCase):
     assert_no_store = route_tests.SequentialHttpRouteTests.assert_no_store
     _headers = route_tests.SequentialHttpRouteTests._headers
     _client = route_tests.SequentialHttpRouteTests._client
+
+    def test_second_live_tab_reads_absence_but_cannot_read_another_tabs_pending_packet(self):
+        fixture = presenter_tests.SequentialWebComputerOperationApprovalTests()
+        fixture.setUp()
+        self.addCleanup(fixture.tearDown)
+        presenter = fixture._presenter()
+        self.addCleanup(presenter.close)
+        other = fixture.registry.redeem(
+            bootstrap=WebShellPresenterBootstrap(handoff_code=fixture.registry.issue_handoff()),
+            shell_origin=presenter_fixtures._ORIGIN,
+            actor_id=fixture.session.actor_id,
+            authority_scope=fixture.session.authority_scope,
+            host_generation_id=fixture.context.session.host_generation_id,
+        )
+        challenge_id = fixture.delegation.scope.challenge_id
+        lanes = SequentialHttpServerExecutionLanes(start_max_workers=1)
+        self.addCleanup(lanes.close_after_custody_settlement)
+        endpoint = AppSequentialAgentRunsHttpEndpoint(
+            app_home=fixture.app_home,
+            plugin_source_roots=(),
+            mounted_runtime=cast(Any, object()),
+            authority_scope=route_tests.AUTHORITY_SCOPE,
+            challenge_custody=cast(Any, object()),
+            command_coordinator=cast(Any, object()),
+            execution_lanes=lanes,
+            shell_origin=presenter_fixtures._ORIGIN,
+            function_tool_control=SimpleNamespace(
+                computer_presenter_for_challenge=lambda selected: (
+                    presenter if selected == challenge_id else None
+                ),
+            ),
+        )
+        client = self._client(endpoint, _Verifier())
+        self.addCleanup(client.close)
+        path = f"{CHALLENGES}/{challenge_id}/computer-operation-approval"
+
+        def read(selector):
+            return client.get(
+                path,
+                headers={
+                    "Authorization": AUTHORIZATION,
+                    "Branespace-Presenter-Session-Id": selector,
+                },
+            )
+
+        initial = read(other.presenter_session_id)
+        self.assertEqual(initial.status_code, 200, initial.text)
+        self.assertEqual(initial.json()["state"], "none")
+        self.assert_no_store(initial)
+        self.assertEqual(client.get(path).status_code, 401)
+        self.assertEqual(read(_id(914)).json()["state"], "unavailable")
+
+        def inspect_then_deny():
+            packet = fixture._wait_for_packet(presenter)
+            blocked = read(other.presenter_session_id)
+            allowed = read(fixture.session.presenter_session_id)
+            presenter.decide_computer_operation_approval(
+                fixture._command(packet, SequentialRunApprovalDecisionValue.DENY)
+            )
+            return blocked, allowed
+
+        with ThreadPoolExecutor(max_workers=1) as executor:
+            observation = executor.submit(inspect_then_deny)
+            with self.assertRaises(SequentialComputerOperationApprovalDenied):
+                fixture._ceremony(presenter).approve_operation(
+                    delegation=fixture.delegation,
+                    preparation=fixture._preparation(_id(109)),
+                    request=presenter_fixtures._request(),
+                    callback_ordinal=1,
+                    predicate_ordinal=1,
+                )
+            blocked, allowed = observation.result(timeout=5)
+        self.assertEqual(blocked.status_code, 503, blocked.text)
+        self.assertEqual(blocked.json()["state"], "unavailable")
+        self.assertIsNone(blocked.json()["packet"])
+        self.assertEqual(allowed.status_code, 200, allowed.text)
+        self.assertEqual(allowed.json()["state"], "pending")
+        self.assert_no_store(blocked)
+        self.assert_no_store(allowed)
+        self.assertEqual(read(other.presenter_session_id).json()["state"], "none")
+        fixture._assert_no_t1_facts()
 
     def test_endpoint_response_identities_and_response_ceiling_fail_closed(self) -> None:
         self.endpoint.prepare_result = _prepare_result(web=False)

@@ -245,7 +245,9 @@ describe("onboarding trusted route client", () => {
 
   test.each([
     ["activation_runtime_artifact_drift", "new plugin release"],
-    ["runtime_restart_required", "Restart Core to load the activated releases"],
+    ["activation_manifest_invalid", "invalid manifest"],
+    ["runtime_restart_required", "load its activated release"],
+    ["plugin_release_review_required", "Review and apply the replacement"],
   ])("preserves %s without exposing raw diagnostics", async (failureCode, explanation) => {
     const client: TrustedRouteClient = {
       get: vi.fn(),
@@ -256,6 +258,7 @@ describe("onboarding trusted route client", () => {
         completed_steps: [
           "plugin:ai.branespace.core.agentic_engine:enabled",
         ],
+        repair_plugin_ids: ["ai.branespace.core.agentic_engine"],
       })),
       postBinary: vi.fn(),
       put: vi.fn(),
@@ -285,6 +288,7 @@ describe("onboarding trusted route client", () => {
       completedSteps: [
         "plugin:ai.branespace.core.agentic_engine:enabled",
       ],
+      repairPluginIds: ["ai.branespace.core.agentic_engine"],
     });
     expect((error as Error).message).toContain(explanation);
     expect(client.post).toHaveBeenCalledWith(
@@ -378,6 +382,7 @@ describe("onboarding trusted route client", () => {
 
     const options = await operations.listSequentialCompositionOptions({
       agentProviderId: "ai.branespace.core.agentic_engine.agent_run",
+      exactModel: { modelProviderId: "ai.branespace.provider.openai.default", modelId: "account-only-model" },
       memoryCandidate: {
         memoryRecallProviderId: "ai.branespace.memory.default.recall",
         memoryObserveProviderId: "ai.branespace.memory.default.observe",
@@ -394,6 +399,7 @@ describe("onboarding trusted route client", () => {
     expect(get.mock.calls[1]?.[0]).toContain(
       "memory_scope_id=research",
     );
+    expect(get.mock.calls[1]?.[0]).toContain("exact_model_provider_id=ai.branespace.provider.openai.default&exact_model_id=account-only-model");
 
     await operations.createSequentialCompositionPreset({
       displayName: "Research workstation",

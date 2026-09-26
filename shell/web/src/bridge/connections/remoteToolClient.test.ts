@@ -17,6 +17,25 @@ const GRANT = { ...TARGET, requirementId: REQUIREMENT, expectedSelectionRevision
   expectedGrantRevision: null, idempotencyKey: KEY };
 
 describe("remote tool trusted routes", () => {
+  test.each([
+    ["remote_client_selection_required", "client_selection_required"],
+    ["remote_oauth_reauthorization_required", "oauth_reauthorization_required"],
+  ])("classifies only the exact review code %s without changing the connection", async (code, reason) => {
+    const { client, operations } = bridge();
+    client.get.mockRejectedValueOnce(new ApiClientError("private detail", "http", 409, code));
+    await expect(operations.reviewRemoteCatalogAccess(TARGET)).rejects.toMatchObject({
+      name: "RemoteCatalogAccessReviewError", reason,
+    });
+    expect(client.get).toHaveBeenCalledExactlyOnceWith(`${ROOT}/catalog-authority?connection_id=${CONNECTION}`,
+      expect.objectContaining({ errorDetails: { 409: ["remote_client_selection_required", "remote_oauth_reauthorization_required"] } }));
+    for (const failure of [new ApiClientError("private detail", "http", 503, "remote_client_selection_required"),
+      new ApiClientError("private detail", "http", 409), new ApiClientError("private detail", "network")]) {
+      client.get.mockRejectedValueOnce(failure);
+      await expect(operations.reviewRemoteCatalogAccess(TARGET)).rejects.toBe(failure);
+    }
+    expect(client.put).not.toHaveBeenCalled(); expect(client.post).not.toHaveBeenCalled(); expect(client.delete).not.toHaveBeenCalled();
+  });
+
   test("reads paged canonical intent and exact gateway options without choosing one", async () => {
     const { client, operations } = bridge();
     client.get.mockResolvedValueOnce(page()).mockResolvedValueOnce(source()).mockResolvedValueOnce(options());
@@ -126,6 +145,25 @@ describe("remote tool trusted routes", () => {
     expect(client.post).not.toHaveBeenCalled();
     expect(client.put).not.toHaveBeenCalled();
     expect(client.delete).not.toHaveBeenCalled();
+  });
+
+  test("retains observed catalog counts after custody loss and rejects invented or malformed counts", async () => {
+    const { client, operations } = bridge();
+    client.get.mockResolvedValueOnce(operation({ catalog_available: false, accepted_count: 3, rejected_count: 0 }));
+    await expect(operations.inspectRemoteCatalogOperation({ ...TARGET, operationId: OPERATION }))
+      .resolves.toMatchObject({ catalogAvailable: false, acceptedCount: 3, rejectedCount: 0 });
+    client.get.mockResolvedValueOnce(operation({ accepted_count: 0, rejected_count: 0 }));
+    await expect(operations.inspectRemoteCatalogOperation({ ...TARGET, operationId: OPERATION }))
+      .resolves.toMatchObject({ acceptedCount: 0 });
+    for (const invalid of [
+      { accepted_count: 3 }, { accepted_count: -1, rejected_count: 0 },
+      { accepted_count: 129, rejected_count: 0 }, { accepted_count: 0, rejected_count: null },
+      { status: "rejected", catalog_available: false, accepted_count: 0, rejected_count: 0 },
+    ]) {
+      client.get.mockResolvedValueOnce(operation(invalid));
+      await expect(operations.inspectRemoteCatalogOperation({ ...TARGET, operationId: OPERATION }))
+        .rejects.toThrow("Remote tool response is invalid");
+    }
   });
 
   test("preserves unknown outcomes without retry or provider diagnostics", async () => {

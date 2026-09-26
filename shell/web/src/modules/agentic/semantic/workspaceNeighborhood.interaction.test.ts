@@ -132,6 +132,27 @@ describe("Agentic workspace interaction boundary", () => {
     expect(querySessionA.mock.calls[1]?.[0]).not.toHaveProperty("focusTurnId");
   });
 
+  test("reuses an unchanged semantic projection through repeated view activation", async () => {
+    const durableSession = sessionWithTurn(
+      emptySession(), completedSessionTurn(["Find related work."], completedSubmission()),
+    );
+    const query = vi.fn<NonNullable<AgenticViewOperations["querySpatialSemanticNeighborhood"]>>()
+      .mockResolvedValue(semanticNeighborhood(SESSION_ID, 1));
+    const { controller, getSpatialSurface } = await renderAgentic({
+      durableSession, querySpatialSemanticNeighborhood: query,
+    });
+    await waitFor(() => getSpatialSurface().getSemanticNeighborhoodFreshness() === "current");
+    const projection = getSpatialSurface().getSemanticNeighborhood();
+    for (let index = 0; index < 3; index += 1) {
+      await controller.deactivate?.();
+      await controller.activate?.();
+      await new Promise(resolve => setTimeout(resolve, 0));
+      expect(getSpatialSurface().getSemanticNeighborhoodFreshness()).toBe("current");
+      expect(getSpatialSurface().getSemanticNeighborhood()).toBe(projection);
+    }
+    expect(query).toHaveBeenCalledOnce();
+  });
+
   test("defers the initial semantic neighborhood until required profile loading settles", async () => {
     const catalog = deferred<ModelOnlyCompositionPresetCatalog>();
     const durableSession = sessionWithTurn(
@@ -414,7 +435,7 @@ describe("Agentic workspace interaction boundary", () => {
     await waitFor(() => streamSessionB.mock.calls.length === 1);
     expect(querySessionB).not.toHaveBeenCalled();
     expect(spatialSurfaceA?.getSemanticNeighborhoodFreshness()).toBe(
-      "degraded",
+      "refreshing",
     );
 
     const settledB = sessionWithTurn(emptySessionFor(sessionBId), {
@@ -439,7 +460,7 @@ describe("Agentic workspace interaction boundary", () => {
     );
   });
 
-  test("coalesces activation refreshes and keeps the last valid semantic projection on failure", async () => {
+  test("coalesces invalidated activation refreshes and keeps the last valid semantic projection on failure", async () => {
     const durable = sessionWithTurn(
       emptySession(),
       completedSessionTurn(["Durable focus."], completedSubmission()),
@@ -476,8 +497,7 @@ describe("Agentic workspace interaction boundary", () => {
       rendered.getSpatialSurface().getSemanticNeighborhoodFreshness(),
     ).toBe("current");
 
-    await rendered.controller.deactivate?.();
-    await rendered.controller.activate?.();
+    rendered.getSpatialSurface().refreshSemanticNeighborhood?.();
     await waitFor(() => query.mock.calls.length === 2);
     expect(
       rendered.getSpatialSurface().getSemanticNeighborhoodFreshness(),
@@ -499,8 +519,7 @@ describe("Agentic workspace interaction boundary", () => {
       rendered.getSpatialSurface().getSemanticNeighborhoodFreshness(),
     ).toBe("current");
 
-    await rendered.controller.deactivate?.();
-    await rendered.controller.activate?.();
+    rendered.getSpatialSurface().refreshSemanticNeighborhood?.();
     await waitFor(() => query.mock.calls.length === 4);
     await waitFor(
       () =>
@@ -562,6 +581,8 @@ describe("Agentic workspace interaction boundary", () => {
     expect(surface.getSemanticNeighborhoodProblem?.()).toBe(problem);
     await rendered.controller.deactivate?.();
     await rendered.controller.activate?.();
+    expect(query).toHaveBeenCalledOnce();
+    surface.refreshSemanticNeighborhood?.();
     await waitFor(() => surface.getSemanticNeighborhoodFreshness() === "current");
     expect(surface.getSemanticNeighborhoodProblem?.()).toBeUndefined();
   });

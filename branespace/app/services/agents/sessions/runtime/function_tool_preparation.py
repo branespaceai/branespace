@@ -130,6 +130,44 @@ def prepare_function_tool_cli_roles(**selectors):
     return _prepare_roles(surface=_LOCAL_CLI_SURFACE, **selectors)
 
 
+def prepare_function_tool_channel_grants(*, review, **selectors):
+    """Local grant inspection only: this preparation cannot start a remote Run."""
+    from branespace.app.services.governance.remote_channels.setup import _ChannelGrantReview
+
+    if type(review) is not _ChannelGrantReview:
+        raise FunctionToolRunRolesUnavailable(_UNAVAILABLE)
+    review.require_current()
+    if (selectors.get("preset_id"), selectors.get("expected_revision")) != (
+        review.route.configuration.profile_id,
+        review.route.configuration.profile_revision,
+    ):
+        raise FunctionToolRunRolesUnavailable(_UNAVAILABLE)
+    return _prepare_roles(surface=_LOCAL_CLI_SURFACE, channel_grant_review=review, **selectors)
+
+
+def prepare_function_tool_remote_roles(*, remote, **selectors):
+    from branespace.app.services.governance.remote_channels.run import _RemoteTurnAuthority
+    from branespace.kernel.domain.agents.sequential.admission.remote_channels import (
+        REMOTE_RUN_APPROVAL_METHOD,
+        REMOTE_RUN_PRESENTER_ID,
+    )
+
+    if type(remote) is not _RemoteTurnAuthority:
+        raise FunctionToolRunRolesUnavailable(_UNAVAILABLE)
+    remote.require_current()
+    surface = _SequentialPreparationSurface(
+        "remote.channel",
+        f"app_home:{remote.home}",
+        REMOTE_RUN_PRESENTER_ID,
+        REMOTE_RUN_APPROVAL_METHOD,
+        remote.session.presenter_session_id,
+        None,
+        None,
+        remote,
+    )
+    return _prepare_roles(surface=surface, **selectors)
+
+
 def prepare_function_tool_web_roles(
     *,
     verified_authority_scope,
@@ -167,6 +205,7 @@ def _prepare_roles(
     computer_allowance,
     delegation_lifetime_seconds,
     remote_catalog=None,
+    channel_grant_review=None,
 ):
     with ExitStack() as resources:
         try:
@@ -214,13 +253,19 @@ def _prepare_roles(
                 app_home=profile.home,
                 catalog=catalog,
                 prepared_resource=raw,
-                presenter_id=surface.presenter_id,
-                approval_method=surface.approval_method,
+                presenter_id=surface.presenter_id
+                if channel_grant_review is None
+                else channel_grant_review.presenter_id,
+                approval_method=surface.approval_method
+                if channel_grant_review is None
+                else channel_grant_review.approval_method,
                 predicate_count=predicate_count,
                 computer_allowance=computer_allowance,
                 delegation_lifetime_seconds=delegation_lifetime_seconds,
                 challenge_token=SequentialRunChallengeToken.generate().to_transport_value(),
                 web_presenter=_web_presenter_context(surface, presenter_session=presenter),
+                remote_presenter=surface.remote,
+                channel_grant_review=channel_grant_review,
             )
             resources.callback(computer._revoke_initial_challenge_preparation)
             document = profile.record.document

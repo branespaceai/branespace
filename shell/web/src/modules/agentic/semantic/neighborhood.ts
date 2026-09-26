@@ -41,12 +41,14 @@ export class SpatialNeighborhoodController {
   #problem: SpatialReadProblem | undefined;
   #sequence = 0;
   #request: BoundedRequest | undefined;
+  #pendingQuerySequence: number | undefined;
+  #pagePending = false;
   #disposed = false;
   readonly #subscription: Disposable;
 
   constructor(private readonly options: SpatialNeighborhoodOptions) {
-    this.#subscription = options.candidateGeneration.subscribe((available) => {
-      if (available) this.invalidate();
+    this.#subscription = options.candidateGeneration.subscribe((available, background) => {
+      if (available) this.invalidate(background);
       else this.degrade();
     });
   }
@@ -56,15 +58,20 @@ export class SpatialNeighborhoodController {
   get problem(): SpatialReadProblem | undefined { return this.#problem; }
 
   prepareActivation(): void {
-    this.#queryKey = undefined;
-    this.#freshness = this.#projection === null ? "unavailable" : "refreshing";
+    // Switching views does not change the observed corpus or authority. Keep
+    // a settled result; inactive invalidations still clear its key below.
+    if (this.#queryKey === undefined) {
+      this.#freshness = this.#projection === null ? "unavailable" : "refreshing";
+    }
     this.options.onChange();
   }
 
   sessionReadFailed(): void {
-    if (this.options.isActive() && this.#freshness === "refreshing") {
-      this.#freshness = this.#projection === null ? "unavailable" : "degraded";
-      this.options.onChange();
+    if (this.options.isActive() &&
+      (this.#freshness === "current" || this.#freshness === "refreshing")) {
+      // A failed canonical revalidation cannot keep a warm view current, even
+      // before the separate corpus monitor observes the same interruption.
+      this.degrade();
     }
   }
 
@@ -79,19 +86,27 @@ export class SpatialNeighborhoodController {
     return this.#disposed || this.options.isDisposed();
   }
 
-  invalidate(): void {
+  invalidate(background = false): void {
+    const selected = this.options.getSession();
+    const retainProjection = background && selected !== undefined &&
+      this.#freshness === "current" && this.#projection !== null &&
+      this.#queryKey === spatialQueryKey(selected);
     this.#queryKey = undefined;
-    if (!this.options.isActive() || this.isDisposed()) return;
-    if (this.#projection !== null) {
+    this.#sequence += 1;
+    if (this.isDisposed()) return;
+    if (this.#projection !== null && !retainProjection) {
       // The retained projection is no longer known to describe Core's bounded
       // candidate corpus. It remains visible only as non-current context while
       // the active view performs the bounded reread.
+      this.#projection = discardSpatialContinuation(this.#projection);
       this.#freshness = "refreshing";
-      this.options.onChange();
     }
-    const selected = this.options.getSession();
+    // Presentations retain media even while hidden. Notify before the active
+    // guard so invalidation immediately revokes their thumbnails and actions.
+    if (!retainProjection) this.options.onChange();
+    if (!this.options.isActive()) return;
     if (selected === undefined) return;
-    this.refresh(selected);
+    this.refresh(selected, 0, retainProjection);
   }
 
   degrade(): void {
@@ -104,6 +119,7 @@ export class SpatialNeighborhoodController {
     if (!this.options.isActive()) {
       this.#projection = null;
       this.#freshness = "unavailable";
+      this.options.onChange();
       return;
     }
     this.#projection = discardSpatialContinuation(
@@ -115,21 +131,25 @@ export class SpatialNeighborhoodController {
   }
 
   release(): void {
-    this.#queryKey = undefined;
+    const pending = this.#pendingQuerySequence !== undefined || this.#pagePending;
     this.#sequence += 1;
     // Detach without aborting for the same single-flight reason documented in
-    // degrade(). A late result is rejected by the sequence
-    // and active-view checks below.
+    // degrade(). Pending results remain fenced, but a settled view projection
+    // and exact continuation can survive navigation until real invalidation.
     this.#request = undefined;
-    this.#projection = discardSpatialContinuation(
-      this.#projection,
-    );
-    this.#freshness =
-      this.#projection === null ? "unavailable" : "degraded";
+    this.#pendingQuerySequence = undefined;
+    if (pending) {
+      this.#queryKey = undefined;
+      this.#projection = discardSpatialContinuation(this.#projection);
+      this.#freshness = this.#projection === null ? "unavailable" : "refreshing";
+    }
     this.options.onChange();
   }
 
-  refresh(view: AgentSessionView, admissionDeferrals = 0): void {
+  refresh(view: AgentSessionView, admissionDeferrals = 0, background = false): void {
+    // Background canonical polling does not prove semantic recovery. Preserve
+    // the last observed result or problem until this exact focus is invalidated.
+    if (this.isDisposed() || !this.options.isActive()) return;
     const query = this.options.query;
     const latest = view.turns.at(-1);
     const turnActive = view.summary.activeTurnId != null ||
@@ -144,6 +164,8 @@ export class SpatialNeighborhoodController {
       this.options.onChange();
       return;
     }
+    if (this.options.candidateGeneration.isAvailable() &&
+      this.#queryKey !== undefined && this.#queryKey === spatialQueryKey(view)) return;
     // Required run-profile initialization and its Core catalog reads own the
     // startup path. Defer this optional projection until they settle so the
     // one ADR-140 provider attempt is not spent contending with cold startup
@@ -183,37 +205,44 @@ export class SpatialNeighborhoodController {
       this.options.onChange();
       return;
     }
-    const queryKey = [
-      view.summary.sessionId,
-      latestTurn.submittedMessageId,
-      latestTurn.outputMessageId ?? "pending",
-    ].join(":");
+    const queryKey = spatialQueryKey(view);
     if (queryKey === this.#queryKey) {
       return;
     }
     this.#queryKey = queryKey;
-    this.#freshness = "refreshing";
-    this.options.onChange();
+    // A feedback-only change alters ranking, not the retained card identities
+    // or disclosure authority. Replace that same-focus result atomically;
+    // ordinary corpus, session and permission changes still fence immediately.
+    if (!background || this.#freshness !== "current") {
+      this.#freshness = "refreshing";
+      this.options.onChange();
+    }
     const sequence = ++this.#sequence;
-    const request = this.options.request(20_000);
-    this.#request = request;
+    this.#pendingQuerySequence = sequence;
+    let request: BoundedRequest | undefined;
+    let retryScheduled = false;
     const isCurrent = () =>
       sequence === this.#sequence &&
       this.options.isActive() &&
       !this.isDisposed() &&
       !this.options.abortSignal.aborted &&
       this.options.candidateGeneration.isAvailable();
-    const isEligible = () => isCurrent() && !request.signal.aborted;
+    const isEligible = () => isCurrent() && request?.signal.aborted !== true;
     // Retry only explicit pre-dispatch refusals, while this focus still owns
     // the read. A lost response or provider timeout never enters this path.
     void this.options.queryLane
       .invoke(
-        () =>
-          query({
+        () => {
+          // Queue residence is not a failed Core request. Start its deadline
+          // only when this still-current view actually gets the shared lane.
+          request = this.options.request(20_000);
+          this.#request = request;
+          return query({
             focusSessionId: view.summary.sessionId,
             pageSize: MAX_SPATIAL_NEIGHBORS,
             signal: request.signal,
-          }),
+          });
+        },
         isEligible,
       )
       .then((projection) => {
@@ -230,30 +259,36 @@ export class SpatialNeighborhoodController {
       })
       .catch((error: unknown) => {
         if (isEligible() && error instanceof SpatialRelevanceQueryBusy && admissionDeferrals < 3) {
+          retryScheduled = true;
           window.setTimeout(() => {
             const selected = this.options.getSession();
             if (!isEligible() || selected === undefined) return;
             this.#queryKey = undefined;
-            this.refresh(selected, admissionDeferrals + 1);
+            this.refresh(selected, admissionDeferrals + 1, background);
           }, 2_000);
           return;
         }
         if (isEligible() && error instanceof SpatialRelevanceIndexingPending) {
-          this.#problem = undefined;
-          this.options.onChange();
+          retryScheduled = true;
+          // Pending work is not evidence that a previously reported failure
+          // has recovered. Only a validated result (or no routes) can clear it.
           window.setTimeout(() => {
             const selected = this.options.getSession();
             if (!isEligible() || selected === undefined) return;
             this.#queryKey = undefined;
-            this.refresh(selected);
+            this.refresh(selected, 0, background);
           }, 2_000);
           return;
         }
         if (isCurrent()) {
           // Request failure is separate from freshness. Routine invalidation
           // and indexing must not produce warning banners.
-          this.#problem = spatialReadProblem(error);
-          this.#queryKey = undefined;
+          const problem = spatialReadProblem(error);
+          if (problem !== undefined || error instanceof SpatialRelevanceQueryError && error.outcome === "no_routes") {
+            this.#problem = problem;
+          }
+          // Retain this focus key. Ordinary canonical snapshots must not
+          // automatically repeat a request whose outcome may be uncertain.
           this.#projection = discardSpatialContinuation(
             this.#projection,
           );
@@ -263,7 +298,9 @@ export class SpatialNeighborhoodController {
         }
       })
       .finally(() => {
-        request.finish();
+        if (!retryScheduled && this.#pendingQuerySequence === sequence)
+          this.#pendingQuerySequence = undefined;
+        request?.finish();
         if (this.#request === request) {
           this.#request = undefined;
         }
@@ -279,6 +316,8 @@ export class SpatialNeighborhoodController {
       current.nextCursor === null ||
       this.#freshness !== "current" ||
       this.#request !== undefined ||
+      this.#pendingQuerySequence !== undefined ||
+      this.#pagePending ||
       this.isDisposed() ||
       !this.options.isActive() ||
       !this.options.candidateGeneration.isAvailable()
@@ -288,27 +327,31 @@ export class SpatialNeighborhoodController {
 
     const cursor = current.nextCursor;
     const sequence = this.#sequence;
-    const request = this.options.request(QUERY_DEADLINE_MS);
-    this.#request = request;
-    const isEligible = () =>
+    this.#pagePending = true;
+    let request: BoundedRequest | undefined;
+    const isCurrent = () =>
       sequence === this.#sequence &&
       this.#projection === current &&
       this.#freshness === "current" &&
       this.options.isActive() &&
       !this.isDisposed() &&
-      !request.signal.aborted &&
+      !this.options.abortSignal.aborted &&
       this.options.candidateGeneration.isAvailable();
+    const isEligible = () => isCurrent() && request?.signal.aborted !== true;
     try {
       const nextPage = await this.options.queryLane.invoke(
-        () =>
-          query({
+        () => {
+          request = this.options.request(QUERY_DEADLINE_MS);
+          this.#request = request;
+          return query({
             focusSessionId: current.focusSessionId,
             ...(current.focusTurnId === null
               ? {}
               : { focusTurnId: current.focusTurnId }),
             cursor,
             signal: request.signal,
-          }),
+          });
+        },
         isEligible,
       );
       if (!isEligible()) return false;
@@ -319,24 +362,37 @@ export class SpatialNeighborhoodController {
       this.options.onChange();
       return true;
     } catch (error: unknown) {
-      if (isEligible()) {
+      if (isCurrent()) {
         // Cursor expiry, eviction, watermark drift, and malformed continuation
         // all invalidate this exact snapshot. Keep its already rendered prefix
         // only as stale context and never restart or merge implicitly.
         this.#projection = discardSpatialContinuation(current);
         this.#freshness = "degraded";
-        this.#problem = spatialReadProblem(error);
+        const problem = spatialReadProblem(error);
+        if (problem !== undefined || error instanceof SpatialRelevanceQueryError && error.outcome === "no_routes") {
+          this.#problem = problem;
+        }
         this.options.onChange();
       }
       return false;
     } finally {
-      request.finish();
+      this.#pagePending = false;
+      request?.finish();
       if (this.#request === request) {
         this.#request = undefined;
       }
     }
   }
 
+}
+
+function spatialQueryKey(view: AgentSessionView): string | undefined {
+  const latestTurn = view.turns.at(-1);
+  return latestTurn === undefined ? undefined : [
+    view.summary.sessionId,
+    latestTurn.submittedMessageId,
+    latestTurn.outputMessageId ?? "pending",
+  ].join(":");
 }
 
 function discardSpatialContinuation(

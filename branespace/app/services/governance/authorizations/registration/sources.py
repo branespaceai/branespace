@@ -82,7 +82,7 @@ class OAuthSourceUnavailable(ValueError):
 
 
 class OAuthSourceRegistrationRequired(OAuthSourceUnavailable):
-    """A current custom source exists, but has no locally registered client."""
+    """A current custom source needs an eligible, explicitly reviewed client registration."""
 
 
 @dataclass(frozen=True, slots=True, repr=False)
@@ -413,6 +413,15 @@ def resolve_oauth_source_registration(
         raise OAuthSourceRegistrationRequired
     value, source = registration.payload, origin.source.content.payload
     provenance = value["origin"]
+    if (
+        provenance["origin_class"] == "local_operator"
+        and provenance["remote_source_brane_id"] == source_id
+        and provenance["source_revision"] < revision
+    ):
+        # The canonical source advanced after this immutable registration. It is
+        # still historical evidence, but cannot be selected for the new revision.
+        # Re-enter the existing signed client-setup reviews; do not rebind it.
+        raise OAuthSourceRegistrationRequired
     if (
         value["callback_uri"] != callback_uri
         or provenance["origin_class"] != "local_operator"

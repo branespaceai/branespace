@@ -1,3 +1,5 @@
+import { createIconElement, type IconName } from "@brane-uikit";
+import { setUiTooltip } from "../../../host/ui/tooltipOverlay";
 import type { FeedbackAssessment, FeedbackOperations, FeedbackSubject } from "../../../contracts/feedback/feedback";
 
 /** Local contextual votes. A failed mutation is reconciled before another vote. */
@@ -5,14 +7,13 @@ export function feedbackControls(options: {
   operations: () => FeedbackOperations | undefined;
   subject: () => FeedbackSubject | undefined;
   signal: AbortSignal;
-  changed: () => void;
 }): HTMLElement {
   const root = document.createElement("div");
   root.className = "spatial-feedback";
   root.setAttribute("role", "group");
   root.setAttribute("aria-label", "Usefulness in this conversation");
-  const up = control("👍", "Useful in this conversation");
-  const down = control("👎", "Less useful in this conversation");
+  const up = control("thumbsUp", "Useful in this conversation");
+  const down = control("thumbsDown", "Less useful in this conversation");
   const strength = document.createElement("select");
   strength.className = "br-input br-native-select";
   strength.setAttribute("aria-label", "Feedback strength");
@@ -22,20 +23,23 @@ export function feedbackControls(options: {
     option.textContent = label;
     strength.append(option);
   }
-  const clear = control("Clear", "Clear feedback");
+  const clear = control("reset", "Clear feedback");
   const status = document.createElement("span");
-  status.className = "spatial-feedback__status";
+  status.className = "spatial-feedback__status br-sr-only";
   status.setAttribute("role", "status");
   root.append(up, down, strength, clear, status);
   let current: FeedbackAssessment | null = null;
   let loadedKey: string | undefined;
   let busy = false;
   let loading: Promise<void> | undefined;
+  let pending: { key: string; direction: -1 | 0 | 1; strength: 0 | 1 | 2 | 3 } | undefined;
 
   function render() {
     const available = options.subject() !== undefined && options.operations() !== undefined;
-    const assessment = loadedKey === JSON.stringify(options.subject()) ? current : null;
+    const key = JSON.stringify(options.subject());
+    const assessment = pending?.key === key ? pending : loadedKey === key ? current : null;
     root.hidden = !available;
+    root.setAttribute("aria-busy", String(busy));
     for (const control of [up, down, strength, clear]) control.disabled = busy || !available;
     up.setAttribute("aria-pressed", String(assessment?.direction === 1));
     down.setAttribute("aria-pressed", String(assessment?.direction === -1));
@@ -58,7 +62,11 @@ export function feedbackControls(options: {
     const operations = options.operations();
     if (busy || !subject || !operations) return;
     busy = true;
-    status.textContent = "";
+    const previous = loadedKey === JSON.stringify(subject) ? current : null;
+    pending = { key: JSON.stringify(subject), direction,
+      strength: direction === 0 ? 0 : requestedStrength ?? (previous?.strength || 2) };
+    status.classList.add("br-sr-only");
+    status.textContent = "Saving feedback";
     render();
     try {
       await load(subject, operations);
@@ -68,12 +76,22 @@ export function feedbackControls(options: {
         revision: current?.revision ?? 0, direction,
         strength: direction === 0 ? 0 : requestedStrength ?? (current?.strength || 2),
       }, options.signal);
-      status.textContent = direction === 0 ? "Cleared" : "Saved";
-      options.changed();
+      if (!options.signal.aborted) {
+        status.textContent = direction === 0 ? "Cleared" : "Saved";
+      }
     } catch {
       loadedKey = undefined;
+      status.classList.remove("br-sr-only");
       status.textContent = "Could not confirm. Refresh or try again.";
-    } finally { busy = false; render(); }
+    } finally {
+      pending = undefined;
+      busy = false;
+      render();
+      // The canonical ranking notification can arrive before the write reply.
+      // Inspect the new exact subject rather than transplanting the old receipt.
+      if (!options.signal.aborted && JSON.stringify(options.subject()) !== JSON.stringify(subject))
+        void preview();
+    }
   }
   root.addEventListener("click", event => event.stopPropagation());
   root.addEventListener("keydown", event => { if (event.key !== "Escape") event.stopPropagation(); });
@@ -96,13 +114,14 @@ export function feedbackControls(options: {
   return root;
 }
 
-function control(text: string, label: string): HTMLButtonElement {
+function control(icon: IconName, label: string): HTMLButtonElement {
   const button = document.createElement("button");
-  button.className = "br-button";
+  button.className = "br-button br-icon-button";
+  button.dataset.size = "small";
   button.dataset.variant = "quiet";
   button.type = "button";
-  button.textContent = text;
+  button.append(createIconElement(icon));
   button.setAttribute("aria-label", label);
-  button.title = label;
+  setUiTooltip(button, label);
   return button;
 }

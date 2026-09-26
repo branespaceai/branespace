@@ -226,6 +226,7 @@ class FunctionToolRunAdmission:
         self._owner_thread = get_ident()
         self._checking = False
         self._closed = False
+        self._remote_presenter = None
         self._requirements: tuple[ToolLeafConsumerRequirement, ...] | None = None
 
     @property
@@ -289,6 +290,18 @@ class FunctionToolRunAdmission:
         if type(approval) is not ToolOperationApproval or self._requirements is None:
             raise FunctionToolAdmissionError("tool_leaf_requirements_unbound")
         value = approval.payload
+        if approval.remote != (self._remote_presenter is not None):
+            raise FunctionToolAdmissionError("tool_remote_presenter_required")
+        if self._remote_presenter is not None and not settlement:
+            try:
+                self._remote_presenter.require_in_transaction(
+                    self._connection,
+                    self._transactions,
+                    scope,
+                    approval=approval,
+                )
+            except Exception:
+                raise FunctionToolAdmissionError("tool_remote_presenter_unavailable") from None
         if (
             value["job_id"],
             value["run_id"],
@@ -366,6 +379,15 @@ class FunctionToolRunAdmission:
         if self._closed or get_ident() != self._owner_thread or self._checking:
             raise FunctionToolAdmissionError("tool_run_admission_unavailable")
         self._transactions.require_active_for_connection(scope, connection=self._connection)
+        if self._remote_presenter is not None and not settlement:
+            try:
+                self._remote_presenter.require_in_transaction(
+                    self._connection,
+                    self._transactions,
+                    scope,
+                )
+            except Exception:
+                raise FunctionToolAdmissionError("tool_remote_presenter_unavailable") from None
         self._checking = True
         try:
             selected_bindings = (

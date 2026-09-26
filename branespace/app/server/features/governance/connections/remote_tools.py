@@ -10,11 +10,14 @@ from branespace.app.services.governance.connections.catalog.authority import (
     RemoteCatalogAuthorityConflict,
     RemoteCatalogAuthorityOutcomeUnknown,
     RemoteCatalogAuthorityUnavailable,
+    RemoteCatalogClientSelectionRequired,
+    RemoteCatalogOAuthReauthorizationRequired,
 )
 from branespace.app.services.governance.connections.catalog.client_options import (
     RemoteToolClientOptionsConflict,
     RemoteToolClientOptionsUnavailable,
     RemoteToolClientSelectionOutcomeUnknown,
+    RemoteToolClientSelectionRequired,
 )
 from branespace.app.services.governance.connections.catalog.discovery import (
     RemoteCatalogDiscovery,
@@ -44,7 +47,9 @@ from branespace.surfaces.http.features.governance.connections.remote_tool_contra
     RemoteSourceMutationProjection,
     RemoteSourceOAuthUnavailable,
     RemoteSourceProjection,
+    RemoteToolEndpointClientSelectionRequired,
     RemoteToolEndpointConflict,
+    RemoteToolEndpointOAuthReauthorizationRequired,
     RemoteToolEndpointOutcomeUnknown,
     RemoteToolEndpointUnavailable,
 )
@@ -226,6 +231,8 @@ class AppRemoteToolEndpoint:
             expires_at_epoch_ms=result.expires_at_epoch_ms,
             duplicate=result.duplicate,
             catalog_available=available,
+            accepted_count=result.accepted_count,
+            rejected_count=result.rejected_count,
         )
 
     def close(self):
@@ -281,6 +288,14 @@ def _endpoint_errors():
         CustomRemoteSourceOutcomeUnknown,
     ):
         raise RemoteToolEndpointOutcomeUnknown("remote_tool_command_outcome_unknown") from None
+    except RemoteToolClientSelectionRequired, RemoteCatalogClientSelectionRequired:
+        raise RemoteToolEndpointClientSelectionRequired(
+            "remote_client_selection_required"
+        ) from None
+    except RemoteCatalogOAuthReauthorizationRequired:
+        raise RemoteToolEndpointOAuthReauthorizationRequired(
+            "remote_oauth_reauthorization_required"
+        ) from None
     except (
         RemoteToolClientOptionsConflict,
         RemoteCatalogAuthorityConflict,

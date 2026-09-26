@@ -2,11 +2,69 @@ import { createWorkspaceFixture } from "../interactionFixtures/workspace.test.fi
 import { describe, test, vi, expect } from "vitest";
 import { functionToolOperations, CONVERSATION_TOOL_PROFILE, toolReview } from "../../../../test-support/functionToolConversation";
 import { ApiClientError } from "../../../bridge/transport/apiClient";
+import { FunctionToolProfileToolsChangedError } from "../../../contracts/functionTools/functionToolGrants";
 import { completedSessionTurn, completedSubmission, emptySession, sessionWithTurn, functionToolSessionTurn, SESSION_ID } from "../interactionFixtures/sessions.test.fixture";
 import type { AgenticViewOperations, AgentSessionTurn } from "../../../contracts/agents/agentic";
 import { queryButton, waitForAbort, deferred } from "../interactionFixtures/browser.test.fixture";
 describe("Agentic workspace interaction boundary", () => {
   const { renderAgentic, disposeRenderedAgenticViews } = createWorkspaceFixture();
+
+  test("an unavailable acceptance receipt preserves the transcript and warning during background reconciliation", async () => {
+    const tools = functionToolOperations();
+    tools.submit.mockRejectedValue(new ApiClientError("Acceptance response lost", "network"));
+    tools.recoverSubmission.mockRejectedValue(new ApiClientError("Receipt unavailable", "http", 503));
+    const prior = sessionWithTurn(emptySession(), completedSessionTurn(["Earlier message."], completedSubmission()));
+    const poll = deferred<typeof prior>();
+    const getAgentSession = vi.fn<NonNullable<AgenticViewOperations["getAgentSession"]>>()
+      .mockResolvedValue(prior).mockResolvedValueOnce(prior).mockResolvedValueOnce(prior)
+      .mockImplementationOnce(() => poll.promise);
+    const streamAgentSession = vi.fn<NonNullable<AgenticViewOperations["streamAgentSession"]>>(async ({ onSnapshot }) => onSnapshot(prior));
+    vi.useFakeTimers();
+    const mounted = renderAgentic({ functionTools: tools, getAgentSession, streamAgentSession,
+      sequentialCatalog: { defaultPresetId: CONVERSATION_TOOL_PROFILE.presetId, presets: [] } });
+    await vi.advanceTimersByTimeAsync(250);
+    const { host } = await mounted;
+    const goal = host.querySelector<HTMLTextAreaElement>(".agentic-field--goal textarea")!;
+    goal.value = "Try again";
+    goal.dispatchEvent(new Event("input", { bubbles: true }));
+    queryButton(host, "Send")!.click();
+    await vi.advanceTimersByTimeAsync(0);
+    const history = host.querySelector(".agentic-history")!;
+    const message = history.firstElementChild;
+    const warning = host.querySelector(".agentic-result-card .agentic-notice--warning");
+    expect(warning).not.toBeNull();
+    await vi.advanceTimersByTimeAsync(4_999);
+    expect(getAgentSession).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(getAgentSession).toHaveBeenCalledTimes(3);
+    expect(host.querySelector<HTMLElement>(".agentic-session-loading")?.hidden).toBe(true);
+    poll.resolve(prior);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(history.firstElementChild).toBe(message);
+    expect(host.querySelector(".agentic-result-card .agentic-notice--warning")).toBe(warning);
+    expect(goal.value).toBe("Try again");
+    expect(queryButton(host, "Locked pending reconciliation")?.disabled).toBe(true);
+    expect(tools.submit).toHaveBeenCalledOnce();
+    const receipts = tools.recoverSubmission.mock.calls.length;
+    await vi.advanceTimersByTimeAsync(4_999);
+    expect(tools.recoverSubmission).toHaveBeenCalledTimes(receipts);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(tools.recoverSubmission).toHaveBeenCalledTimes(receipts + 1);
+    expect(history.firstElementChild).toBe(message);
+    expect(host.querySelector(".agentic-result-card .agentic-notice--warning")).toBe(warning);
+    tools.recoverSubmission.mockRejectedValue(new FunctionToolProfileToolsChangedError());
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(goal.value).toBe("Try again");
+    expect(goal.disabled).toBe(false);
+    expect(queryButton(host, "Locked pending reconciliation")).toBeUndefined();
+    expect(host.textContent).toContain("Tools changed. Review this profile’s tools before sending.");
+    const stoppedReads = getAgentSession.mock.calls.length;
+    const stoppedReceipts = tools.recoverSubmission.mock.calls.length;
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(getAgentSession).toHaveBeenCalledTimes(stoppedReads);
+    expect(tools.recoverSubmission).toHaveBeenCalledTimes(stoppedReceipts);
+    expect(tools.submit).toHaveBeenCalledOnce();
+  });
 
   test("ordinary acceptance ignores another browser's turn and recovers only its exact receipt", async () => {
     const original = completedSessionTurn(["My original message."], completedSubmission());
@@ -177,7 +235,8 @@ describe("Agentic workspace interaction boundary", () => {
       expect(panel.querySelector("pre")?.textContent).toBe(review.rendering);
       expect(tools.observeInitial.mock.calls.map(([request]) => request.afterRevision)).toEqual([0, 1]);
     } else {
-      expect(host.textContent).toContain(turn.reason);
+      expect(host.textContent).toContain("Core couldn’t start the Agent, and the cause has not been established.");
+      expect(queryButton(host, "Review profile")).toBeDefined();
       expect(goal.disabled).toBe(false);
       expect(queryButton(host, "Send")).toBeDefined();
       expect(tools.observeInitial).not.toHaveBeenCalled();
@@ -281,7 +340,8 @@ describe("Agentic workspace interaction boundary", () => {
     expect(getAgentSession).toHaveBeenCalledTimes(2);
     expect(queryButton(host, "Locked pending reconciliation")?.disabled).toBe(true);
     await vi.advanceTimersByTimeAsync(4_500);
-    expect(host.textContent).toContain(failedTurn.reason);
+    expect(host.textContent).toContain("Core couldn’t start the Agent, and the cause has not been established.");
+    expect(queryButton(host, "Review profile")).toBeDefined();
     expect(host.textContent).toContain("1 exchange");
     expect(host.querySelectorAll(`[data-turn-id="${failedTurn.turnId}"]`).length).toBeGreaterThan(0);
     expect(goal.disabled).toBe(false);

@@ -1,14 +1,15 @@
 import { Show, createSignal } from "solid-js";
 import type { SystemProfilesController } from "../catalog/systemProfilesController";
+import { profileModelChoice } from "../catalog/modelDiscovery";
 import {
   computerOptionLabel,
   providerDisplayName,
   providerOptionLabel,
-  sequentialModelKey,
 } from "../catalog/SystemProfilePresentation";
 import type { RunFamily } from "./SystemRunProfilesPanel";
 import type { FunctionToolProfileServices } from "../functionTools/functionToolProfilesController";
-import type { SequentialCompositionPreset } from "../../../../contracts/onboarding/onboarding";
+import type { OnboardingOperations, SequentialCompositionPreset } from "../../../../contracts/onboarding/onboarding";
+import { NativeToolFields, nativeToolBindings, nativeToolLabel, type NativeToolBindings } from "../configuration/NativeToolFields";
 import type { AgentToolSelection } from "../../../../contracts/functionTools/functionTools";
 import { AgentToolsFields, type AgentToolsDraft } from "../configuration/AgentToolsFields";
 import { ProfileCheckbox, ProfileFetchButton, ProfileModelCombobox, ProfileSelect } from "../configuration/ProfileControls";
@@ -28,6 +29,7 @@ export function SystemRunProfileEditor(props: {
   readonly createMode: boolean;
   readonly makeDefault: boolean;
   readonly operationsAvailable: boolean;
+  readonly nativeToolOperations?: Pick<OnboardingOperations, "listNativeToolOptions">;
   readonly agenticHostAvailable: boolean;
   readonly controller: SystemProfilesController;
   readonly memoryManagement?: ProfileMemoryManagement;
@@ -37,13 +39,15 @@ export function SystemRunProfileEditor(props: {
   readonly onBusyChange?: (busy: boolean) => void;
   readonly onMakeDefaultChange: (makeDefault: boolean) => void;
   readonly onCancel: () => void;
-  readonly onSubmit: (tools?: AgentToolSelection) => void;
+  readonly onSubmit: (tools?: AgentToolSelection, nativeTools?: NativeToolBindings) => void;
 }) {
   const controller = props.controller;
   const [step, setStep] = createSignal("basics");
   const [tools, setTools] = createSignal<AgentToolsDraft>({ names: [] });
   const [toolsBusy, setToolsBusy] = createSignal(false);
   const [toolsVisited, setToolsVisited] = createSignal(false);
+  const [nativeTools, setNativeTools] = createSignal(nativeToolBindings(props.preset));
+  const [nativeBusy, setNativeBusy] = createSignal(false);
   const disabled = () =>
     !props.operationsAvailable ||
     controller.providersLoading() ||
@@ -57,7 +61,7 @@ export function SystemRunProfileEditor(props: {
     if (!modelReady()) return "Choose an agent engine and an inference model.";
     if (props.family === "sequential" && !controller.sequentialOptions()?.modelOptions.some(
       item => item.modelProviderId === controller.modelProviderId() && item.modelId === controller.modelId(),
-    )) return "The selected inference model is not in the current compatible choices. Fetch models again or explicitly choose another model. Your selection has been kept.";
+    )) return "The selected inference model is not in the current compatible choices. Fetch models to check this exact selection or explicitly choose another model. Your selection has been kept.";
     return undefined;
   };
   const memoryReady = () =>
@@ -160,7 +164,7 @@ export function SystemRunProfileEditor(props: {
       onStep={changeStep}
       editing={!props.createMode}
       busy={
-        toolsBusy() || controller.busyPresetId() !== undefined ||
+        toolsBusy() || nativeBusy() || controller.busyPresetId() !== undefined ||
         controller.providersLoading() ||
         controller.presetsLoading()
       }
@@ -170,7 +174,8 @@ export function SystemRunProfileEditor(props: {
           setStep("tools");
           return;
         }
-        props.onSubmit(props.family === "sequential" ? tools().selection : undefined);
+        props.onSubmit(props.family === "sequential" ? tools().selection : undefined,
+          props.family === "sequential" ? nativeTools() : undefined);
       })()}
       onCancel={props.onCancel}
 
@@ -201,8 +206,8 @@ export function SystemRunProfileEditor(props: {
               onChange={value => { controller.setModelProviderId(value); controller.setModelId(""); controller.setModelOptions([]); }} />
             <div class="profile-editor-fields__wide">
               <ProfileModelCombobox label="Inference model ID" value={controller.modelId()} disabled={disabled()}
-                allowCustom={controller.modelOptions().length === 0}
-                options={controller.modelOptions().map(option => ({ value: option.modelId, label: option.modelId }))}
+                allowCustom
+                options={controller.modelOptions().map(profileModelChoice)}
                 onChange={controller.setModelId} />
             </div>
             <ProfileFetchButton busy={controller.busyPresetId() === "composition-options"}
@@ -213,8 +218,9 @@ export function SystemRunProfileEditor(props: {
         <Show when={props.family === "sequential"}>
           <ProfileFetchButton busy={controller.busyPresetId() === "sequential-options"}
             disabled={disabled() || !controller.agentProviderId()}
-            onClick={() => void controller.discoverSequentialOptions(controller.memoryMode() === "bound", props.createMode)} />
+            onClick={() => void controller.discoverSequentialOptions(controller.memoryMode() === "bound", props.createMode, true)} />
         </Show>
+        <Show when={controller.modelDiscoveryWarning()}>{warning => <p role="status" class="profile-wizard__hint">{warning()}</p>}</Show>
         <p class="profile-wizard__hint">Providers use their saved connections. Remote models receive the context needed for your request and may charge for usage.</p>
       </section>
       <Show when={props.family === "sequential"}>
@@ -256,6 +262,8 @@ export function SystemRunProfileEditor(props: {
             onClick={() => void controller.discoverSequentialOptions(controller.memoryMode() === "bound", props.createMode)} />
         </section>
         <section hidden={step() !== "tools"}>
+          <NativeToolFields operations={props.nativeToolOperations} value={nativeTools()} disabled={disabled() || toolsBusy()}
+            onChange={setNativeTools} onBusy={busy => { setNativeBusy(busy); props.onBusyChange?.(busy || toolsBusy()); }} />
           <Show when={toolsVisited()}>
             <AgentToolsFields
               services={props.functionTools}
@@ -264,11 +272,11 @@ export function SystemRunProfileEditor(props: {
               modelId={controller.modelId()}
               presetId={props.preset?.presetId}
               presetRevision={props.preset?.revision}
-              disabled={disabled()}
+              disabled={disabled() || nativeBusy()}
               onChange={setTools}
               onBusyChange={(busy) => {
                 setToolsBusy(busy);
-                props.onBusyChange?.(busy);
+                props.onBusyChange?.(busy || nativeBusy());
               }}
             />
           </Show>
@@ -297,6 +305,8 @@ export function SystemRunProfileEditor(props: {
               ),
             },
             { label: "Model", value: controller.modelId() },
+            { label: "Inference provider", value: providerDisplayName(controller.modelProviderId(),
+              controller.agenticProviders()?.modelProviders.find(item => item.providerId === controller.modelProviderId())?.providerPluginId ?? "") },
             ...(props.family === "sequential"
               ? [
                   {
@@ -313,6 +323,8 @@ export function SystemRunProfileEditor(props: {
                       : "Not selected",
                   },
                   { label: "Tools", value: tools().names.join(", ") || "None selected" },
+                  { label: "Image generation", value: nativeToolLabel(nativeTools(), "image") },
+                  { label: "Web search", value: nativeToolLabel(nativeTools(), "web") },
                 ]
               : []),
           ]}
@@ -330,16 +342,27 @@ export function SystemRunProfileEditor(props: {
 }
 function SequentialModelField(props: { readonly controller: SystemProfilesController; readonly disabled: boolean }) {
   const c = props.controller;
-  return <ProfileModelCombobox label="Inference model" ariaLabel="Autonomous inference model" value={c.modelId() ? sequentialModelKey(c.modelProviderId(), c.modelId()) : ""}
-    disabled={props.disabled || !c.sequentialOptions()?.modelOptions.length}
-    options={(c.sequentialOptions()?.modelOptions ?? []).map(option => {
-      const provider = c.agenticProviders()?.modelProviders.find(item => item.providerId === option.modelProviderId);
-      return { value: sequentialModelKey(option.modelProviderId, option.modelId), label: provider ? `${providerDisplayName(provider.providerId, provider.providerPluginId)} (${option.modelId})` : option.modelId };
-    })}
-    onChange={value => {
-      const selected = c.sequentialOptions()?.modelOptions.find(option => sequentialModelKey(option.modelProviderId, option.modelId) === value);
-      c.setModelProviderId(selected?.modelProviderId ?? ""); c.setModelId(selected?.modelId ?? "");
-    }} />;
+  const choices = () => {
+    const options = c.modelOptions().map(profileModelChoice);
+    for (const item of c.sequentialOptions()?.modelOptions ?? []) {
+      if (item.modelProviderId === c.modelProviderId() && !options.some(option => option.value === item.modelId)) {
+        options.push({ value: item.modelId, label: item.modelId, description: "Compatible profile model" });
+      }
+    }
+    return options;
+  };
+  return <>
+    <ProfileSelect label="Inference provider" required value={c.modelProviderId()} disabled={props.disabled}
+      options={(c.agenticProviders()?.modelProviders ?? []).map(provider => ({ value: provider.providerId, label: providerOptionLabel(provider, c.agenticProviders()?.modelProviders ?? []) }))}
+      onChange={value => {
+        if (value === c.modelProviderId()) return;
+        c.setModelProviderId(value); c.setModelId(""); c.setModelOptions([]); c.invalidateSequentialOptions();
+      }} />
+    <ProfileModelCombobox label="Inference model" ariaLabel="Autonomous inference model" value={c.modelId()}
+      disabled={props.disabled || !c.modelProviderId()} allowCustom options={choices()}
+      placeholder="Search models or enter an exact model ID…" onChange={c.setModelId} />
+    <p class="profile-wizard__hint">Fetch models from the selected provider. You can enter another model ID; Core checks that exact model before this profile can be saved.</p>
+  </>;
 }
 function ComputerField(props: { readonly controller: SystemProfilesController; readonly disabled: boolean }) {
   const c = props.controller;

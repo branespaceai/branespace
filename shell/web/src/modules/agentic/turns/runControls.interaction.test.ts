@@ -99,7 +99,13 @@ describe("Agentic workspace interaction boundary", () => {
     host.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
     await Promise.resolve();
     expect(defaults.refresh).toHaveBeenCalledOnce();
-    if (state === "cancel") queryButton(host, "Cancel controls check")!.click();
+    if (state === "cancel") {
+      const cancel = queryButton(host, "Cancel controls check")!;
+      expect(cancel.closest(".agentic-composer-footer__end")).not.toBeNull();
+      expect(cancel.querySelector(".br-icon")).not.toBeNull();
+      expect(host.querySelector<HTMLButtonElement>(".agentic-run-action")?.hidden).toBe(true);
+      cancel.click();
+    }
     if (state === "profile") {
       invalidate(SEQUENTIAL_PRESET_ID);
     }

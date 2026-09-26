@@ -247,12 +247,16 @@ describe("Profile permission review", () => {
     expect(operations.authorizeFunctionToolGrants).not.toHaveBeenCalled();
   });
 
-  test("catalog refresh failure shows its bounded recovery and never grants or begins permission inspection", async () => {
+  test.each([
+    ["authorization_required", "Catalog access is required"],
+    ["client_selection_required", "Open its Tools setup and confirm the connection method"],
+    ["oauth_reauthorization_required", "Open its Tools setup and sign in again"],
+  ] as const)("catalog refresh failure %s shows its bounded recovery and never grants or begins permission inspection", async (state, message) => {
     const { host, operations } = fixture();
-    operations.refreshFunctionToolCatalogs.mockRejectedValueOnce(new FunctionToolCatalogReadinessError("authorization_required"));
+    operations.refreshFunctionToolCatalogs.mockRejectedValueOnce(new FunctionToolCatalogReadinessError(state));
     reviewButton(host).click();
     await flush();
-    expect(host.textContent).toContain("Catalog access is required");
+    expect(host.textContent).toContain(message);
     expect(operations.inspectFunctionToolGrants).not.toHaveBeenCalled();
     expect(operations.authorizeFunctionToolGrants).not.toHaveBeenCalled();
     expect(reviewButton(host).disabled).toBe(false);

@@ -194,7 +194,7 @@ def _require_context(rows):
     if len({item.payload["worker_generation"] for item in rows.approvals}) > 1:
         raise ValueError
     if any(
-        event.actor_id != "local.node.operator" or event.sequence <= run_created.sequence
+        event.actor_id != metadata["initiator"]["actor_id"] or event.sequence <= run_created.sequence
         for event in rows.invocation_events
     ):
         raise ValueError

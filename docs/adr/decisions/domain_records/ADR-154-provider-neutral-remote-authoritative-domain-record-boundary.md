@@ -6,6 +6,15 @@ Date: 2026-08-31
 
 Accepted
 
+Amended by ADR-153 on 2026-09-25 only for its additive contextual view bridge:
+bound-record draft proposals and ephemeral renderer-and-conversation consent
+replace the no-iframe-values and per-instance-only rules only on that path.
+V1/v2 requests, external authority and connection/secret custody remain exact.
+
+Amended in place on 2026-09-25 with owner approval, coordinated with ADR-150:
+trusted reads/replacements may carry an expected authority equality guard.
+This adds no authority selector, new grant, external contract revision or retry.
+
 Accepted on 2026-08-31 after the owner approved a remote-authoritative mode
 for plugin-authored application records, with local mode remaining the default,
 no local mirror or synchronization, and exact connection, egress, mutation,
@@ -104,6 +113,18 @@ When no settings record exists, the default applies; an existing malformed or
 drifted setting fails closed. Selection is evaluated only from the current
 validated settings projection. It is never accepted from an HTTP request,
 iframe, record body, provider result, cursor, or connection setting.
+
+Trusted read and replacement requests may additionally carry
+`expected_authority` with exactly `mode_id`, `settings_revision` (or null without
+saved settings), and `scope_digest`. Current authority inspection exposes the
+existing complete authority-scope digest, or unavailable; absence is not proof
+of a match. The host compares all fields with the actual sealed dispatch route
+before provider entry. This is only an equality guard on host-selected authority,
+never a way to choose a mode, connection or old dataset. Including the complete
+scope digest detects connection replacement even when mode and settings revision
+are unchanged. Core-local replacement checks selection inside its transaction.
+The guard remains host-private for installed views. Omission preserves existing
+callers and the public provider-contract bytes remain unchanged.
 
 2026-09-23 clarification: after a version-only contract update, an explicit
 settings save may revalidate the saved document against the current release
@@ -272,6 +293,12 @@ query, read, and host-owned `present_*`; it receives no provider, connection,
 secret, grant, cursor interior, action id, expected revision, mutation value,
 or fetch proxy. View-instance data-release consent remains separate from the
 external-authority grant and still ends with that exact frame.
+
+Those bridge restrictions describe the unchanged v1/v2 record path. ADR-153's
+v3 contextual path separately admits bound-subject full-document proposals with
+trusted review and ephemeral renderer-and-conversation disclosure consent. The
+host still owns exact source/connection authority, action identities and final
+mutation admission; no frame can select an authority or bypass canonical CRUD.
 
 Remote schema provisioning is not an ADR-013 migration. A connection to an
 existing remote service does not prove that its schema, grants, functions, or

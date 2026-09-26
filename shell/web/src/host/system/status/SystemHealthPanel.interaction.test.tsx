@@ -138,6 +138,7 @@ describe("SystemHealthPanel typed Core projection", () => {
       operationalIssueCount={2} inventory={inventory([
         blockedPlugin("probe", "System Runtime Probe", "source_manifest_missing"),
         blockedPlugin("dependent", "Dependent plugin", "required_capability_unavailable"),
+        { ...blockedPlugin("contracts", "Contract definitions", "activation_manifest_invalid"), sourceOnly: true },
         { ...blockedPlugin("disabled", "Disabled plugin", "source_manifest_missing"), enabled: false, preflightState: "skipped" },
       ])} onOpenPlugins={onOpenPlugins} />, host);
 
@@ -150,6 +151,8 @@ describe("SystemHealthPanel typed Core projection", () => {
     expect(notice.textContent).toContain("Source files are missing");
     expect(notice.textContent).toContain("disable it in Plugins Manager");
     expect(notice.textContent).toContain("A required capability is unavailable");
+    expect(notice.textContent).toContain("This source supplies shared contract definitions and needs no activation");
+    expect(notice.textContent).not.toContain("The plugin manifest is invalid");
     expect(notice.textContent).not.toContain("Disabled plugin");
     expect(notice.textContent).not.toContain("Operational status");
     const header = host.querySelector(".system-health > header")!;

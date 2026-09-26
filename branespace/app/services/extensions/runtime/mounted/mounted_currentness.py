@@ -154,6 +154,13 @@ class _PublishedRuntimeParticipant:
         # caller-mutable graph as the shared generation's canonical evidence.
         return self._state.publication.source_discovery()
 
+    def _source_inputs(self):
+        """Materialize matching inert source and activation inputs for one checked join."""
+        return (
+            self._state.publication.source_discovery(),
+            self._state.publication.materialize_activation_candidates(),
+        )
+
     def _read_runtime_history(self, path, **selectors):
         """Borrow the exact mount's transport, never a historical result."""
         if type(self._mounted) is not MountedPluginRuntime:

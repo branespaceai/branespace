@@ -1,3 +1,4 @@
+import { profileStep } from "../configuration/profileTestControls";
 import { createSignal } from "solid-js";
 import { render } from "solid-js/web";
 import {
@@ -93,7 +94,9 @@ describe("function-tool Profile editor", () => {
       controller.setComputerSelectionId(CHOICES.computerOptions[0]!.computerSelectionId);
       controller.setSequentialOptions({
         hostGenerationId: CHOICES.hostGenerationId, agentProviderId: DRAFT.agentProviderId,
-        modelOptions: [], memoryDisabledAvailable: true, memoryBoundOptions: [],
+        modelOptions: [{ modelProviderId: DRAFT.modelProviderId, modelId: DRAFT.modelId,
+          modelProviderClass: "cloud_api", modelDataEgressClass: "external" }],
+        memoryDisabledAvailable: true, memoryBoundOptions: [],
         computerOptions: CHOICES.computerOptions.map((item) => ({ ...item, descriptor: {} })),
       });
       return <SystemRunProfileEditor family="sequential" createMode={false} makeDefault={false}
@@ -101,8 +104,8 @@ describe("function-tool Profile editor", () => {
         onFamilyChange={vi.fn()} onMakeDefaultChange={vi.fn()} onCancel={vi.fn()} onSubmit={submit} />;
     }, context.host));
     const { host } = context;
-    await vi.waitFor(() => expect(button(host, "Tools & connections").disabled).toBe(false));
-    button(host, "Tools & connections").dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    await vi.waitFor(() => expect(button(host, "Go to profile step").disabled).toBe(false));
+    profileStep(host, "Tools & connections").dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
     await vi.waitFor(() => expect(profileOptions(select(host, "MCP connection")).length).toBe(1));
     change(select(host, "MCP connection"), SOURCE);
     button(host, "Load connection tools").click();
@@ -119,7 +122,7 @@ describe("function-tool Profile editor", () => {
     expect(submit).toHaveBeenCalledWith({
       executionProfile: TEXT_FUNCTION_TOOLS, snapshotId: UUID(String(load)),
       bindingIds: [0, 1, 2].map((index) => UUID(String(load * 3 + index))),
-    });
+    }, expect.objectContaining({ imageGenerationProviderId: null, webSearchProviderId: null }));
     expect(host.textContent).toContain("3 selected · 3 available");
     expect(host.textContent).not.toContain("Tool options expired");
     expect(host.textContent).not.toContain("Needs review");
@@ -503,7 +506,7 @@ describe("function-tool Profile editor", () => {
     });
     button(host, "Use these tools").click();
     await vi.waitFor(() => expect(input(host, "Select tool Remote lookup")).not.toBeNull());
-    await vi.waitFor(() => expect(button(host, "Review").disabled).toBe(false));
+    await vi.waitFor(() => expect(button(host, "Go to profile step").disabled).toBe(false));
     expect(profiles.listFunctionToolOptions).toHaveBeenLastCalledWith(
       expect.objectContaining({ remoteCatalogOperationIds: [UUID("d")] }),
     );
@@ -732,7 +735,7 @@ describe("function-tool Profile editor", () => {
 
   test("a model-contract change fences a late choices response and never selects its only provider", async () => {
     const { host, profiles } = fixture();
-    await vi.waitFor(() => expect(button(host, "Purpose").disabled).toBe(false));
+    await vi.waitFor(() => expect(button(host, "Go to profile step").disabled).toBe(false));
     let resolve!: (value: unknown) => void;
     profiles.listFunctionToolCompositionOptions.mockImplementationOnce(
       () =>
@@ -784,7 +787,7 @@ describe("function-tool Profile editor", () => {
       if (state === "read failure") profiles.listFunctionToolOptions.mockRejectedValueOnce(new Error("Unavailable"));
       else profiles.listFunctionToolOptions.mockResolvedValueOnce({ ...OPTIONS, snapshotId: UUID("d"), options: state === "missing" ? [] : [freshTool] });
       finishButton(host).click();
-      await vi.waitFor(() => expect(button(host, "Review").disabled).toBe(false));
+      await vi.waitFor(() => expect(button(host, "Go to profile step").disabled).toBe(false));
       expect(profiles.listFunctionToolOptions).toHaveBeenCalledTimes(reads + 1);
       if (state === "unchanged") {
         expect(profiles.createFunctionToolProfile).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ snapshotId: UUID("d"), bindingIds: [UUID("e")] }));
@@ -814,7 +817,7 @@ describe("function-tool Profile editor", () => {
       options: query.remoteCatalogOperationIds?.length && state === "unchanged" ? definitions : [],
     }));
     await vi.waitFor(() => expect(profiles.listFunctionToolOptions).toHaveBeenCalled());
-    await vi.waitFor(() => expect(button(host, "Review").disabled).toBe(false));
+    await vi.waitFor(() => expect(button(host, "Go to profile step").disabled).toBe(false));
     expect(host.textContent).toContain("3 selected");
     expect(host.textContent).not.toContain("0 available");
     expect(host.textContent).not.toContain("No compatible tools");
@@ -838,7 +841,7 @@ describe("function-tool Profile editor", () => {
     button(host, "Load connection tools").click();
     await vi.waitFor(() => expect(profiles.listFunctionToolOptions).toHaveBeenLastCalledWith(
       expect.objectContaining({ remoteCatalogOperationIds: [UUID("9")] })));
-    await vi.waitFor(() => expect(button(host, "Review").disabled).toBe(false));
+    await vi.waitFor(() => expect(button(host, "Go to profile step").disabled).toBe(false));
     expect(host.querySelectorAll(".function-tool-selected li")).toHaveLength(3);
     expect(host.textContent).not.toContain("Not checked yet");
     if (state === "unchanged") {
@@ -881,14 +884,14 @@ describe("function-tool Profile editor", () => {
       })) },
     }));
     await vi.waitFor(() => expect(context.host.textContent).toContain("3 selected · 3 available"));
-    await vi.waitFor(() => expect(button(context.host, "Review").disabled).toBe(false));
+    await vi.waitFor(() => expect(button(context.host, "Go to profile step").disabled).toBe(false));
     expect(input(context.host, "Select all shown tools").checked).toBe(true);
     input(context.host, "Select all shown tools").click();
     expect(context.host.textContent).toContain("0 selected · 3 available");
     input(context.host, "Select all shown tools").click();
     expect(context.host.textContent).toContain("3 selected · 3 available");
     button(context.host, "Refresh tools").click();
-    await vi.waitFor(() => expect(button(context.host, "Review").disabled).toBe(false));
+    await vi.waitFor(() => expect(button(context.host, "Go to profile step").disabled).toBe(false));
     expect(context.host.querySelectorAll(".function-tool-selected li")).toHaveLength(3);
     expect(input(context.host, "Select all shown tools").checked).toBe(true);
     await vi.advanceTimersByTimeAsync(61_000);
@@ -913,7 +916,7 @@ describe("function-tool Profile editor", () => {
     vi.useFakeTimers();
     const { host, profiles } = fixture(fixtureProfile());
     await vi.waitFor(() => expect(host.textContent).toContain("2 selected · 2 available"));
-    await vi.waitFor(() => expect(button(host, "Review").disabled).toBe(false));
+    await vi.waitFor(() => expect(button(host, "Go to profile step").disabled).toBe(false));
     input(host, "Select all shown tools").click();
     expect(host.textContent).toContain("0 selected · 2 available");
     await vi.advanceTimersByTimeAsync(61_000);
@@ -930,14 +933,14 @@ describe("function-tool Profile editor", () => {
   test("clearing selected tools recovers from a failed refresh and validates an empty set before saving", async () => {
     const { host, profiles } = fixture(fixtureProfile());
     await vi.waitFor(() => expect(host.textContent).toContain("2 selected · 2 available"));
-    await vi.waitFor(() => expect(button(host, "Review").disabled).toBe(false));
+    await vi.waitFor(() => expect(button(host, "Go to profile step").disabled).toBe(false));
     profiles.listFunctionToolOptions.mockImplementation(async (query) => {
       if (query.remoteCatalogOperationIds?.length) throw new Error("Old catalog expired");
       return { ...OPTIONS, snapshotId: UUID("e"), options: [TOOL_OPTIONS[0]] };
     });
     button(host, "Refresh tools").click();
     await vi.waitFor(() => expect(host.textContent).toContain("Tool options are unavailable"));
-    await vi.waitFor(() => expect(button(host, "Review").disabled).toBe(false));
+    await vi.waitFor(() => expect(button(host, "Go to profile step").disabled).toBe(false));
     input(host, "Select all shown tools").click();
     expect(host.textContent).toContain("0 selected · 2 available");
     const finish = finishButton(host);

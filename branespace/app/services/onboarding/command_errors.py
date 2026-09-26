@@ -12,10 +12,12 @@ class OnboardingCommandError(RuntimeError):
         *,
         completed_steps: Iterable[str] = (),
         failure_code: str = "onboarding_rejected",
+        repair_plugin_ids: Iterable[str] = (),
     ) -> None:
         super().__init__(message)
         self.completed_steps = tuple(completed_steps)
         self.failure_code = failure_code
+        self.repair_plugin_ids = tuple(repair_plugin_ids)
 
 
 class OnboardingCommandOutcomeUnknown(OnboardingCommandError):

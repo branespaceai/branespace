@@ -13,6 +13,7 @@ import { durableSessionOperations, isTerminalSessionTurn, sessionViewForExactTur
 import { SESSION_ACTIVE_POLL_MS, type SessionController } from "../sessions/session";
 const QUERY_DEADLINE_MS = 8_000;
 const SESSION_COMMAND_DEADLINE_MS = 15_000;
+const UNAVAILABLE_RECEIPT_POLL_MS = 5_000;
 // Catalog preparation (five minutes) plus permission inspection (one).
 const TOOL_PREFLIGHT_DEADLINE_MS = 360_000;
 interface TurnSubmissionOptions {
@@ -48,6 +49,7 @@ export class TurnSubmissionController {
     profile: SelectableSequentialProfile;
     sessionId: string;
     knownPending: boolean;
+    recoveryUnavailable?: boolean;
     acceptedTurn?: AgentSessionTurn;
     recovery?: Promise<void>;
   } | undefined;
@@ -55,6 +57,9 @@ export class TurnSubmissionController {
   get running(): boolean { return this.#running; }
   get cancelling(): boolean { return this.#cancelling; }
   get uncertain(): boolean { return this.#uncertainLock; }
+  get reconciliationDelayMs(): number {
+    return this.#pendingSubmission?.recoveryUnavailable ? UNAVAILABLE_RECEIPT_POLL_MS : SESSION_ACTIVE_POLL_MS;
+  }
   get checkingControls(): boolean { return this.#controlsCheck !== undefined; }
   get checkingTools(): boolean { return this.#toolPreflight !== undefined; }
   abortControlsCheck(): void { this.#controlsCheck?.abort(); }
@@ -96,11 +101,13 @@ export class TurnSubmissionController {
       try {
         const receipt = await pending.recover(signal);
         if (!current()) return;
+        pending.recoveryUnavailable = signal.aborted;
         pending.knownPending = pending.functionTools && receipt === null && !signal.aborted;
         if (receipt !== null) {
           // A validated receipt remains a durable fact when its read deadline
           // wins the race. Retain it for the next canonical read of this view.
           pending.acceptedTurn = receipt.turn;
+          pending.recoveryUnavailable = false;
           this.#submissionAcceptanceConfirmed = true;
           if (!pending.functionTools && this.options.session.selected !== undefined) {
             this.options.session.applySessionView(sessionViewForExactTurn(this.options.session.selected, receipt.turn));
@@ -118,10 +125,11 @@ export class TurnSubmissionController {
           return;
         }
         pending.knownPending = false;
+        pending.recoveryUnavailable = true;
       }
       if (current()) {
-        if (signal.aborted) this.options.session.scheduleSessionPoll(SESSION_ACTIVE_POLL_MS);
-        else this.renderSubmissionReconciliationNotice();
+        this.options.session.scheduleSessionPoll(this.reconciliationDelayMs);
+        if (!signal.aborted) this.renderSubmissionReconciliationNotice();
       }
     })();
     pending.recovery = recovery;
@@ -174,7 +182,6 @@ export class TurnSubmissionController {
     }
     this.#cancelling = true;
     this.options.onChange();
-    elements.cancelTurn.textContent = "Requesting stop…";
     const request = this.options.request(SESSION_COMMAND_DEADLINE_MS);
     try {
       const outcome = await cancel({
@@ -242,8 +249,6 @@ export class TurnSubmissionController {
       if (this.#controlsCheck === checking) this.#controlsCheck = undefined;
       if (this.options.getElements()) {
         setRunActionLabel(this.options.getElements()!.run, this.#uncertainLock ? "Locked pending reconciliation" : "Send");
-        this.options.getElements()!.cancelTurn.hidden = this.options.session.selected?.summary.activeTurnId == null;
-        this.options.getElements()!.cancelTurn.textContent = "Stop";
         this.options.onChange();
       }
     }
@@ -360,8 +365,7 @@ export class TurnSubmissionController {
         } finally {
           checking.finish();
           if (this.#toolPreflight === checking) this.#toolPreflight = undefined;
-          elements.cancelTurn.hidden = this.options.session.selected?.summary.activeTurnId == null;
-          elements.cancelTurn.textContent = "Stop";
+          this.options.onChange();
         }
         setRunActionLabel(elements.run, "Sending…");
         renderNotice(elements.result, `Sending with ${sequentialPreset.displayName}…`, "working");
@@ -396,7 +400,7 @@ export class TurnSubmissionController {
       this.options.onDraftAccepted();
       this.options.artifacts.syncDefaultArtifactContext(this.options.session.selected!);
       this.options.onProjectionChanged(this.options.session.selected!);
-      elements.sessionStatus.textContent = "Working…";
+      if (elements.sessionStatus.hidden) elements.sessionStatus.textContent = "Working…";
       this.options.onSpatialChanged();
       this.options.session.startSessionStream();
     } catch (error) {

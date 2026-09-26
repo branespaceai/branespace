@@ -165,6 +165,7 @@ export function SystemSurface(props: SystemSurfaceProps) {
   let previousCoreConfigurationRevision =
     props.coreConfigurationRevision ?? 0;
   let previousPluginLifecycle = props.pluginLifecycle;
+  let previouslyVisible = props.visible !== false;
 
   onMount(() => {
     void refreshSystem();
@@ -184,6 +185,13 @@ export function SystemSurface(props: SystemSurfaceProps) {
       setPluginDetailsRequest(request.section === "plugins" && request.pluginId
         ? { id: ++pluginDetailsRequestId, pluginId: request.pluginId } : undefined);
     }
+  });
+
+  createEffect(() => {
+    const visible = props.visible !== false;
+    const reopened = visible && !previouslyVisible;
+    previouslyVisible = visible;
+    if (reopened) void refreshSystem();
   });
 
   createEffect(() => {
@@ -263,7 +271,6 @@ export function SystemSurface(props: SystemSurfaceProps) {
     if (nextInventory !== undefined) {
       setInventory(nextInventory);
     } else {
-      setInventory(undefined);
       setInventoryError(nextInventoryError);
     }
     if (settingsCatalogResult.status === "fulfilled") {
@@ -638,7 +645,7 @@ export function SystemSurface(props: SystemSurfaceProps) {
             <SystemSkillsPanel operations={operations()} inventory={inventory()} onChanged={() => { void refreshSystem(); }} />
           }</Show>}>
           <SystemPluginsPanel
-            detailsRequest={section() === "plugins" ? pluginDetailsRequest() : undefined}
+            detailsRequest={props.visible !== false && section() === "plugins" ? pluginDetailsRequest() : undefined}
             authorityAvailable={props.pluginLifecycle !== undefined}
             registryOperations={props.pluginRegistries}
             inventory={inventory()}
@@ -679,6 +686,7 @@ export function SystemSurface(props: SystemSurfaceProps) {
           catalogError={settingsCatalogError()}
           catalogLoading={systemLoading()}
           refreshRevision={props.coreConfigurationRevision ?? 0}
+          onOpenProfiles={() => setSection("profiles")}
         />
       </SystemPanel>
 
@@ -723,7 +731,7 @@ export function SystemSurface(props: SystemSurfaceProps) {
           runControlOperations={props.runControlOperations}
           capabilityContractsRequest={props.sectionRequest?.profileCategory === "contracts" ? props.sectionRequest.id : undefined}
           onOpenRunControls={props.onOpenRunControls}
-          profileDetailsRequest={section() === "profiles" && props.sectionRequest?.profileDetails
+          profileDetailsRequest={props.visible !== false && section() === "profiles" && props.sectionRequest?.profileDetails
             ? { id: props.sectionRequest.id, target: props.sectionRequest.profileDetails } : undefined}
           onProfileDetailsClose={props.onClose}
           memoryRebuilds={props.memoryRebuilds}

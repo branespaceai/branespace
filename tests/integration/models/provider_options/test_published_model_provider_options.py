@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import tempfile
 import unittest
@@ -13,6 +14,7 @@ from branespace.app.services.extensions.management.lifecycle.commands import (
     disable_plugin,
     enable_plugin,
 )
+from branespace.app.services.extensions.runtime import mount_plugin_runtime
 from branespace.app.services.governance.connections.lifecycle import contract_resolution
 from branespace.app.services.governance.connections.lifecycle.commands import (
     create_connection,
@@ -26,6 +28,7 @@ from branespace.app.services.governance.connections.lifecycle.queries import (
 )
 from branespace.app.services.models.provider_options import (
     ModelProviderOptionsError,
+    list_model_provider_options_from_mounted_runtime,
     resolve_model_provider_option,
 )
 from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
@@ -43,6 +46,38 @@ from tests.support.models.provider_options import (
 
 
 class PublishedModelProviderOptionsTests(unittest.TestCase):
+    def test_mounted_options_keep_loaded_source_but_observe_canonical_disable(self) -> None:
+        mounted = mount_plugin_runtime(
+            home=self.fixture.app_home,
+            loading_result=self.runtime,
+            source_roots=(self.fixture.plugin_source_root,),
+        )
+        self.addCleanup(lambda: asyncio.run(mounted.stop()))
+        self.edit_source_contract()
+        listed = list_model_provider_options_from_mounted_runtime(
+            home=self.fixture.app_home,
+            plugin_source_roots=(self.fixture.plugin_source_root,),
+            mounted_runtime=mounted,
+            provider_id=PROVIDER_ID,
+        )
+        self.assertEqual(listed.state, "ready", listed.reason)
+        exact = resolve_model_provider_option(**self.arguments, _mounted_runtime=mounted)
+        self.assertEqual(exact.model_id, MODEL_ID)
+        disable_plugin(
+            **self.command,
+            plugin_id=PROVIDER_PLUGIN_ID,
+            plugin_source_roots=(self.fixture.plugin_source_root,),
+        )
+        with self.assertRaises(ModelProviderOptionsError):
+            resolve_model_provider_option(**self.arguments, _mounted_runtime=mounted)
+        unavailable = list_model_provider_options_from_mounted_runtime(
+            home=self.fixture.app_home,
+            plugin_source_roots=(self.fixture.plugin_source_root,),
+            mounted_runtime=mounted,
+            provider_id=PROVIDER_ID,
+        )
+        self.assertEqual(unavailable.state, "unavailable")
+
     def setUp(self) -> None:
         temporary = tempfile.TemporaryDirectory(prefix="branespace-published-model-options-")
         self.addCleanup(temporary.cleanup)

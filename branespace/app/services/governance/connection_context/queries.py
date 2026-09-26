@@ -163,6 +163,7 @@ class ProviderInvocationContext:
         "_operation_binding_context",
         "_require_default_connection_by_type",
         "_native_stats_recorder",
+        "_channel_receive_context",
     )
 
     def __init__(
@@ -180,10 +181,20 @@ class ProviderInvocationContext:
         activity_sink: Callable[[str, Mapping[str, Any]], None] | None = None,
         operation_authority_guard: Callable[[], bool] | None = None,
         native_stats_sink: Callable[[Mapping[str, Any]], None] | None = None,
+        channel_receive_context=None,
     ) -> None:
         resolved_app_home = app_home
         resolved_source_roots = tuple(Path(root) for root in plugin_source_roots)
         operation_scope = _OperationScope(authority_guard=operation_authority_guard)
+        self._channel_receive_context = None
+        if channel_receive_context is not None:
+            from branespace.app.services.governance.remote_channels.commands import (
+                scoped_channel_receiver,
+            )
+
+            self._channel_receive_context = scoped_channel_receiver(
+                channel_receive_context, operation_scope
+            )
 
         def require_default_connection_by_type(connection_type_id: str) -> RuntimeConnection:
             if enforce_bound_connection_type and (
@@ -242,6 +253,12 @@ class ProviderInvocationContext:
         return self._operation_binding_context
 
     @property
+    def channel_receive(self):
+        if self._channel_receive_context is None:
+            raise RuntimeConnectionResolutionError("channel receive unavailable")
+        return self._channel_receive_context
+
+    @property
     def activity_available(self) -> bool:
         """Report whether this operation has a live Core-owned activity sink."""
 
@@ -269,6 +286,7 @@ class ProviderInvocationContext:
         self._bound_model_inference_invoker = None
         self._activity_emitter = None
         self._native_stats_recorder = None
+        self._channel_receive_context = None
 
     def _invalidate_bound_invoker(self) -> None:
         """Compatibility alias for invocation hosts predating shared scope revocation."""

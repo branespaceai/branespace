@@ -4,6 +4,14 @@ from collections.abc import Iterable
 from dataclasses import asdict
 from pathlib import Path
 
+from branespace.app.services.agents.tools.native.provider_options import (
+    list_available_agent_tool_provider_options,
+)
+from branespace.app.services.extensions.management.lifecycle.admission import (
+    PluginLifecycleAdmission,
+    PluginLifecycleAdmissionUnavailable,
+    PluginLifecycleAgentActivity,
+)
 from branespace.app.services.extensions.runtime import MountedPluginRuntime, PluginRuntimeLoadState
 from branespace.app.services.onboarding import (
     OnboardingCommandError,
@@ -13,8 +21,21 @@ from branespace.app.services.onboarding import (
     inspect_onboarding,
     prepare_onboarding_provider,
 )
+from branespace.data_layer.sqlite.database.manager import database_path
+from branespace.data_layer.sqlite.extensions.plugins.agent_activity import (
+    has_pending_agent_activity,
+)
 from branespace.kernel.domain.governance.commands import LOCAL_HTTP_COMMAND_ORIGIN
+from branespace.kernel.domain.tools.capabilities.image_generation_v2 import (
+    IMAGE_GENERATE_CONTRACT_DIGEST,
+    IMAGE_GENERATE_CONTRACT_ID,
+)
+from branespace.kernel.domain.tools.capabilities.web_search import (
+    WEB_SEARCH_CONTRACT_DIGEST,
+    WEB_SEARCH_CONTRACT_ID,
+)
 from branespace.surfaces.http.features.onboarding.contracts import (
+    NativeToolOptionProjection,
     OnboardingApplyProjection,
     OnboardingCommandRejected,
     OnboardingDefaultSelectionProjection,
@@ -43,6 +64,69 @@ class AppOnboardingReader:
         self._plugin_source_roots = tuple(Path(root) for root in plugin_source_roots)
         self._runtime_loaded_plugin_ids = tuple(runtime_loaded_plugin_ids)
         self._mounted_runtime = mounted_runtime
+
+    def list_native_tool_options(self) -> tuple[NativeToolOptionProjection, ...]:
+        """Project current provider-owned targets; listing grants no tool authority."""
+        mounted = self._mounted_runtime
+        if mounted is None:
+            raise OnboardingReaderUnavailable
+        runtime = mounted.loading_result_for_host(
+            app_home=self._app_home,
+            source_roots=self._plugin_source_roots,
+        )
+        if runtime is None:
+            raise OnboardingReaderUnavailable
+        options: list[NativeToolOptionProjection] = []
+        for capability, contract_id, contract_digest in (
+            ("image.generate", IMAGE_GENERATE_CONTRACT_ID, IMAGE_GENERATE_CONTRACT_DIGEST),
+            ("web.search", WEB_SEARCH_CONTRACT_ID, WEB_SEARCH_CONTRACT_DIGEST),
+        ):
+            providers = runtime.active_capabilities.descriptors_for(capability)
+            if len(providers) > 256:
+                raise OnboardingReaderUnavailable
+            for provider in providers:
+                for resolved in list_available_agent_tool_provider_options(
+                    home=self._app_home,
+                    plugin_source_roots=self._plugin_source_roots,
+                    mounted_runtime=mounted,
+                    capability_name=capability,
+                    provider_id=provider.provider_id,
+                    provider_plugin_id=provider.provider_plugin_id,
+                ):
+                    if (resolved.contract.contract_id, resolved.contract.contract_digest) != (
+                        contract_id,
+                        contract_digest,
+                    ):
+                        continue
+                    options.append(
+                        NativeToolOptionProjection(
+                            capability_name=capability,
+                            provider_id=resolved.provider.provider_id,
+                            provider_plugin_id=resolved.provider.provider_plugin_id,
+                            model_id=resolved.option.model_id,
+                        )
+                    )
+                    if len(options) > 256:
+                        raise OnboardingReaderUnavailable
+        if (
+            mounted.loading_result_for_host(
+                app_home=self._app_home,
+                source_roots=self._plugin_source_roots,
+            )
+            is not runtime
+        ):
+            raise OnboardingReaderUnavailable
+        return tuple(
+            sorted(
+                options,
+                key=lambda option: (
+                    option.capability_name,
+                    option.provider_plugin_id,
+                    option.provider_id,
+                    option.model_id,
+                ),
+            )
+        )
 
     def inspect(self) -> OnboardingProjection:
         try:
@@ -97,7 +181,11 @@ class AppOnboardingCommand:
         plugin_source_roots: Iterable[str | Path],
         runtime_loaded_plugin_ids: Iterable[str] = (),
         mounted_runtime: MountedPluginRuntime | None = None,
+        lifecycle_admission: PluginLifecycleAdmission | None = None,
     ) -> None:
+        self._lifecycle_admission = lifecycle_admission or PluginLifecycleAdmission(
+            has_pending_activity=lambda: has_pending_agent_activity(database_path(app_home)),
+        )
         self._app_home = app_home
         self._plugin_source_roots = tuple(Path(root) for root in plugin_source_roots)
         self._runtime_loaded_plugin_ids = tuple(runtime_loaded_plugin_ids)
@@ -111,7 +199,8 @@ class AppOnboardingCommand:
         secret_values: dict[str, str],
     ) -> OnboardingProviderPreparationProjection:
         try:
-            result = prepare_onboarding_provider(
+            result = self._lifecycle_admission.change_plugin(
+                prepare_onboarding_provider,
                 home=self._app_home,
                 plugin_source_roots=self._plugin_source_roots,
                 provider_key=provider_key,
@@ -121,10 +210,15 @@ class AppOnboardingCommand:
                 command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
                 mounted_runtime=self._mounted_runtime,
             )
+        except PluginLifecycleAgentActivity:
+            raise OnboardingCommandRejected(failure_code="plugin_agent_activity") from None
+        except PluginLifecycleAdmissionUnavailable:
+            raise OnboardingCommandRejected(failure_code="plugin_activity_unavailable") from None
         except OnboardingCommandError as exc:
             raise OnboardingCommandRejected(
                 failure_code=exc.failure_code,
                 completed_steps=exc.completed_steps,
+                repair_plugin_ids=exc.repair_plugin_ids,
             ) from None
         return OnboardingProviderPreparationProjection(
             schema_version=result.schema_version,
@@ -147,7 +241,8 @@ class AppOnboardingCommand:
         embedding_secret_values: dict[str, str],
     ) -> OnboardingApplyProjection:
         try:
-            result = apply_onboarding(
+            result = self._lifecycle_admission.change_plugin(
+                apply_onboarding,
                 home=self._app_home,
                 plugin_source_roots=self._plugin_source_roots,
                 inference_provider_key=inference_provider_key,
@@ -161,15 +256,21 @@ class AppOnboardingCommand:
                 command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
                 mounted_runtime=self._mounted_runtime,
             )
+        except PluginLifecycleAgentActivity:
+            raise OnboardingCommandRejected(failure_code="plugin_agent_activity") from None
+        except PluginLifecycleAdmissionUnavailable:
+            raise OnboardingCommandRejected(failure_code="plugin_activity_unavailable") from None
         except OnboardingCommandOutcomeUnknown as exc:
             raise HttpOnboardingCommandOutcomeUnknown(
                 failure_code=exc.failure_code,
                 completed_steps=exc.completed_steps,
+                repair_plugin_ids=exc.repair_plugin_ids,
             ) from None
         except OnboardingCommandError as exc:
             raise OnboardingCommandRejected(
                 failure_code=exc.failure_code,
                 completed_steps=exc.completed_steps,
+                repair_plugin_ids=exc.repair_plugin_ids,
             ) from None
         return OnboardingApplyProjection(
             schema_version=result.schema_version,

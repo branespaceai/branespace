@@ -132,8 +132,12 @@ Section 9's per-plugin sequence rule; absence alone is not proof.
 
 Runtime loading resolves only the event-pinned content-addressed directory,
 re-verifies its complete revision, and captures every verified byte in one
-bounded snapshot. A host meta-path loader compiles declared Python modules from
-that snapshot. It never reopens their pathnames for executable import and never
+bounded snapshot. A host snapshot loader compiles declared Python modules from
+that snapshot. Verified in-process callbacks may use private loaded-release
+module namespaces; the clean-exec worker bootstrap retains its isolated
+meta-path loader. Both preserve complete logical imported-module evidence and
+exact compiled-code provenance. Private namespace identity supplies no durable
+release, permission, provider, or execution authority. It never reopens their pathnames for executable import and never
 adds the staged root to `sys.path`. Declared packages use synthetic empty
 search locations so undeclared plugin-local submodules cannot fall through to
 the filesystem. The host re-verifies the complete stage after registration and

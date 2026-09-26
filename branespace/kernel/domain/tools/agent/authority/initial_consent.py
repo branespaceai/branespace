@@ -9,6 +9,9 @@ from branespace.kernel.domain.agents.presets.composition_presets import (
     validate_preset_id,
     validate_preset_revision,
 )
+from branespace.kernel.domain.agents.sequential.admission.remote_channels import (
+    validate_remote_prepare_context,
+)
 from branespace.kernel.domain.agents.sequential.admission.sequential_run_challenge_primitives import (
     _DISPLAYED_PLAN_FIELDS,
     _HMAC_PATTERN,
@@ -80,23 +83,43 @@ FUNCTION_TOOL_DELEGATED_CONSTRUCTION_CHALLENGE_SCHEMAS = {
     name: f"agent.run.{name}.sequential_function_tools_delegated_constructed_trusted_host.v1"
     for name in FUNCTION_TOOL_CHALLENGE_SCHEMAS
 }
+FUNCTION_TOOL_REMOTE_CHALLENGE_SCHEMAS = {
+    name: f"agent.run.{name}.remote_function_tools_trusted_host.v1"
+    for name in FUNCTION_TOOL_CHALLENGE_SCHEMAS
+}
+FUNCTION_TOOL_REMOTE_CONSTRUCTION_CHALLENGE_SCHEMAS = {
+    name: f"agent.run.{name}.remote_function_tools_constructed_trusted_host.v1"
+    for name in FUNCTION_TOOL_CHALLENGE_SCHEMAS
+}
 _VARIANTS = (
     FUNCTION_TOOL_CHALLENGE_SCHEMAS,
     FUNCTION_TOOL_DELEGATED_CHALLENGE_SCHEMAS,
     FUNCTION_TOOL_CONSTRUCTION_CHALLENGE_SCHEMAS,
     FUNCTION_TOOL_DELEGATED_CONSTRUCTION_CHALLENGE_SCHEMAS,
+    FUNCTION_TOOL_REMOTE_CHALLENGE_SCHEMAS,
+    FUNCTION_TOOL_REMOTE_CONSTRUCTION_CHALLENGE_SCHEMAS,
 )
 
 
-def function_tool_initial_schemas(*, delegated=False, constructed=False):
+def function_tool_initial_schemas(*, delegated=False, constructed=False, remote=False):
+    if remote:
+        if delegated:
+            raise SequentialRunChallengeValidationError("remote initial delegation is unavailable.")
+        return _VARIANTS[4 + int(constructed)]
     return _VARIANTS[int(delegated) + 2 * int(constructed)]
 
 
 def _variant(value, kind):
     for index, schemas in enumerate(_VARIANTS):
         if value.get("schema_id") == schemas[kind]:
-            return schemas, bool(index & 1), bool(index & 2)
+            return schemas, index < 4 and bool(index & 1), index in (2, 3, 5)
     raise SequentialRunChallengeValidationError("function-tool consent variant is invalid.")
+
+
+def is_remote_function_tool_variant(value, kind):
+    return isinstance(value, Mapping) and value.get("schema_id") in {
+        schemas[kind] for schemas in _VARIANTS[4:]
+    }
 
 
 FUNCTION_TOOL_PLAN_COMMITMENT_PROTOCOL = "agent.run.plan_commitment.function_tools.hmac_sha256.v1"
@@ -214,6 +237,9 @@ def validate_function_tool_prepare_request_payload(value: Any) -> Mapping[str, A
     fields = _REQUEST_FIELDS | {"function_tool_delegations"} if delegated else _REQUEST_FIELDS
     if constructed:
         fields = fields | {"response_construction"}
+    remote = is_remote_function_tool_variant(snapshot, "prepare_request")
+    if remote:
+        fields = fields | {"remote_channel"}
     payload = exact_object(snapshot, fields, "function-tool prepare request")
     schema(payload, schemas["prepare_request"])
     if constructed:
@@ -221,6 +247,13 @@ def validate_function_tool_prepare_request_payload(value: Any) -> Mapping[str, A
             payload["response_construction"]
         ).payload
     _validate_common_prepare_fields(payload, native_tools=True)
+    if remote:
+        try:
+            validate_remote_prepare_context(payload)
+        except ValueError, KeyError, TypeError:
+            raise SequentialRunChallengeValidationError(
+                "remote initial context is invalid."
+            ) from None
     _validate_profile_request(payload)
     if delegated:
         payload["function_tool_delegations"] = validate_tool_delegation_requests(
@@ -244,6 +277,9 @@ def validate_function_tool_displayed_plan_payload(value: Any) -> Mapping[str, An
     )
     if constructed:
         fields = fields | {"response_construction"}
+    remote = is_remote_function_tool_variant(snapshot, "plan")
+    if remote:
+        fields = fields | {"remote_channel"}
     if "agent_run_policy" in snapshot:
         fields = fields | {"agent_run_policy"}
     payload = exact_object(snapshot, fields, "function-tool displayed plan")
@@ -256,7 +292,7 @@ def validate_function_tool_displayed_plan_payload(value: Any) -> Mapping[str, An
         payload["response_construction"] = validate_construction_display(
             payload["response_construction"]
         )
-    _validate_common_displayed_plan_fields(payload)
+    _validate_common_displayed_plan_fields(payload, remote=remote)
     if (
         function_tool_request_schema_id(payload["execution_profile"])
         != payload["request_schema_id"]
@@ -265,6 +301,13 @@ def validate_function_tool_displayed_plan_payload(value: Any) -> Mapping[str, An
             "function-tool profile and request schema differ."
         )
     payload["request"] = _validate_agent_request(payload["request"])
+    if remote:
+        try:
+            validate_remote_prepare_context(payload)
+        except ValueError, KeyError, TypeError:
+            raise SequentialRunChallengeValidationError(
+                "remote initial context is invalid."
+            ) from None
     _validate_profile_request(payload)
     literal(
         "function_tool_warning_id", payload["function_tool_warning_id"], FUNCTION_TOOL_WARNING_ID
@@ -315,6 +358,10 @@ def validate_function_tool_packet_plan_correlation(
         raise SequentialRunChallengeValidationError(
             "function-tool packet and plan do not correlate."
         )
+    if is_remote_function_tool_variant(prepare, "prepare_request") and (
+        prepare["remote_channel"] != plan["remote_channel"]
+    ):
+        raise SequentialRunChallengeValidationError("remote packet and plan do not correlate.")
     if request_is_function_tool and "function_tool_delegations" in prepare:
         displayed = [
             {key: item for key, item in entry.items() if key != "destination"}

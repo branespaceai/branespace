@@ -116,6 +116,79 @@ describe("SystemSurface Core projection boundary", () => {
     expect(document.getElementById("system-panel-settings")).toBeNull();
   });
 
+  test("opens requested plugin repair above retained Settings and refreshes its source on every reopen", async () => {
+    let updatePending = false;
+    fetchMock.mockImplementation(async input => jsonResponse(readProjection(String(input), {
+      restartPending: true, updatePending,
+    })));
+    const [open, setOpen] = createSignal(false);
+    const [ready, setReady] = createSignal(false);
+    const [request, setRequest] = createSignal<SystemSectionRequest>();
+    let requestId = 0;
+    const host = document.createElement("div"); document.body.append(host);
+    activeDisposers.push(render(() => <DialogWindow title="Onboarding" onClose={vi.fn()}>
+      <button onClick={() => {
+        setRequest({ id: ++requestId, section: "plugins", pluginId: PLUGIN_ID });
+        setOpen(true);
+      }}>Review plugin</button>
+      <DialogWindow title="Branespace Settings" class="system-modal" open={open()} keepContentMounted
+        closeLabel="Close system settings" onOpenAutoFocus={() => setReady(true)}
+        onClose={() => { setReady(false); setOpen(false); setRequest(undefined); }}>
+        <SystemSurface visible={open() && ready()} sectionRequest={request()}
+          pluginLifecycle={undefined} pluginSettings={undefined} />
+      </DialogWindow>
+    </DialogWindow>, host));
+    await waitFor(() => !buttonByLabel(document.body, "Refresh system settings").disabled);
+    const inventoryReads = () => fetchMock.mock.calls.filter(([input]) => String(input) === "/api/v1/plugins").length;
+    for (let visit = 0; visit < 2; visit += 1) {
+      updatePending = visit === 0;
+      const readsBefore = inventoryReads();
+      clickButton(document.body, "Review plugin");
+      await vi.waitFor(() => expect(document.querySelector(".plugin-detail-dialog")?.contains(document.activeElement),
+        `Visit ${visit}: active ${document.activeElement?.outerHTML.slice(0, 200)}`).toBe(true));
+      await waitFor(() => inventoryReads() > readsBefore &&
+        !buttonByLabel(document.body, "Refresh system settings").disabled);
+      const dialog = document.querySelector<HTMLElement>(".plugin-detail-dialog")!;
+      expect(dialog.closest('[aria-hidden="true"]')).toBeNull();
+      expect(dialog.textContent?.includes("Replace release")).toBe(updatePending);
+      expect(dialog.textContent?.includes("1.1.0")).toBe(updatePending);
+      const dialogs = [...document.querySelectorAll('[role="dialog"]')];
+      expect(dialogs.indexOf(dialog)).toBeGreaterThan(dialogs.indexOf(document.querySelector(".system-modal")!));
+      clickButton(dialog, "Close plugin details");
+      await waitFor(() => document.querySelector(".plugin-detail-dialog") === null);
+      expect(document.querySelector(".system-modal")).not.toBeNull();
+      clickButton(document.body, "Close system settings");
+      await waitFor(() => document.querySelector(".system-modal") === null);
+    }
+  });
+
+  test("retains exact plugin details through a failed inventory refresh and locks stale actions until recovery", async () => {
+    let unavailable = false;
+    fetchMock.mockImplementation(async input => {
+      if (unavailable && String(input) === "/api/v1/plugins") throw new TypeError("Offline");
+      return jsonResponse(readProjection(String(input), { updatePending: true }));
+    });
+    const operations = lifecycleOperations({});
+    const { host } = renderSystem(undefined, operations);
+    await waitFor(() => !buttonByLabel(host, "Refresh system settings").disabled);
+    clickButton(host, "Plugins");
+    clickButton(host, "Open details for Example plugin");
+    const dialog = document.querySelector<HTMLElement>(".plugin-detail-dialog")!;
+    expect(buttonByLabel(dialog, "Replace release").disabled).toBe(false);
+    unavailable = true;
+    buttonByLabel(host, "Refresh system settings").click();
+    await waitFor(() => !buttonByLabel(host, "Refresh system settings").disabled);
+    expect(document.querySelector(".plugin-detail-dialog")).toBe(dialog);
+    expect(buttonByLabel(dialog, "Replace release").disabled).toBe(true);
+    expect(dialog.querySelector('[role="alert"]')).not.toBeNull();
+    unavailable = false;
+    buttonByLabel(host, "Refresh system settings").click();
+    await waitFor(() => !buttonByLabel(dialog, "Replace release").disabled);
+    expect(document.querySelector(".plugin-detail-dialog")).toBe(dialog);
+    expect(dialog.querySelector('[role="alert"]')).toBeNull();
+    expect(operations.installPlugin).not.toHaveBeenCalled();
+  });
+
   test("separates plugins and skills, preserves drafts, and reveals requested plugin details", async () => {
     const host = document.createElement("div");
     document.body.append(host);
@@ -341,14 +414,14 @@ describe("SystemSurface Core projection boundary", () => {
     lifecycleHelp.focus();
     await waitFor(() =>
       describedTooltip(lifecycleHelp)?.textContent?.includes(
-        "reconnects automatically",
+        "reconnect automatically",
       ),
     );
     expect(describedTooltip(lifecycleHelp)?.textContent).toContain(
-      "Installed Branespace reconnects automatically after a changed enable, disable, activation, or replacement command",
+      "Supervised installed and development launches reconnect automatically after a changed enable, disable, activation, or replacement command",
     );
     expect(describedTooltip(lifecycleHelp)?.textContent).toContain(
-      "source development runs may ask you to restart the development server",
+      "An unsupervised development server may require a restart",
     );
     buttonByLabel(document.body, "Actions and details for Example plugin").dispatchEvent(
       new PointerEvent("pointerdown", { button: 0, pointerType: "mouse", bubbles: true }),

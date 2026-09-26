@@ -9,6 +9,15 @@ const DIGEST_C = `sha256:${"c".repeat(64)}`;
 const DIGEST_D = `sha256:${"d".repeat(64)}`;
 
 describe("trusted plugin-view asset facade", () => {
+  test("admits Core-valid underscore segments in contextual view identities", async () => {
+    const response = contextualCatalog();
+    response.view_types[0]!.view_type_id = "example.stock_position.contextual.v1";
+    const operations = createPluginViewOperations({ get: vi.fn().mockResolvedValue(response) } as unknown as TrustedRouteClient);
+    await expect(operations.listPluginViewTypes()).resolves.toMatchObject({
+      viewTypes: [{ viewTypeId: "example.stock_position.contextual.v1", bridgeVersion: 3 }],
+    });
+  });
+
   test("parses a sealed catalog and reads only its exact asset coordinate", async () => {
     const get = vi.fn<TrustedRouteClient["get"]>().mockResolvedValue(catalog());
     const post = vi.fn<TrustedRouteClient["post"]>().mockResolvedValue(assetResponse());
@@ -109,7 +118,42 @@ describe("trusted plugin-view asset facade", () => {
       asset: listed.viewTypes[0]!.assets[0]!,
     })).rejects.toThrow("byte length");
   });
+
+  test("v3 closes subject metadata against declared reads and includes it in currentness", async () => {
+    const value = contextualCatalog();
+    const get = vi.fn().mockResolvedValue(value);
+    const ops = createPluginViewOperations({ get, post: vi.fn() } as unknown as TrustedRouteClient);
+    const view = (await ops.listPluginViewTypes()).viewTypes[0]!;
+    expect(view).toMatchObject({ bridgeVersion: 3, placement: "contextual", subjectAccess: [
+      { kind: "domain_record", recordTypeId: "example.record.v1", declarationDigest: DIGEST_A },
+    ] });
+    await expect(ops.readPluginViewAsset({ view: { ...view, subjectAccess: [] }, asset: view.assets[0]! })).rejects.toThrow("current activated catalog");
+  });
+
+  test.each([
+    ["legacy subjects", { bridge_version: 2, placement: "workspace" }],
+    ["wrong placement", { placement: "workspace" }],
+    ["missing read", { record_access: [{ record_type_id: "example.record.v1", declaration_digest: DIGEST_A, operations: ["propose_update"] }] }],
+    ["broad access", { record_access: [{ record_type_id: "example.record.v1", declaration_digest: DIGEST_A, operations: ["read", "query"] }] }],
+    ["mismatched subject", { subject_access: [{ kind: "domain_record", record_type_id: "example.record.v1", declaration_digest: DIGEST_B }] }],
+    ["unbound access", { subject_access: [] }],
+    ["duplicate subjects", { subject_access: Array(2).fill({ kind: "domain_record", record_type_id: "example.record.v1", declaration_digest: DIGEST_A }) }],
+  ])("v3 refuses %s", async (_name, override) => {
+    const value = contextualCatalog();
+    Object.assign(value.view_types[0]!, override);
+    const ops = createPluginViewOperations({ get: vi.fn().mockResolvedValue(value) } as unknown as TrustedRouteClient);
+    await expect(ops.listPluginViewTypes()).rejects.toThrow();
+  });
 });
+
+function contextualCatalog() {
+  const value = catalog();
+  Object.assign(value.view_types[0]!, { bridge_version: 3, placement: "contextual", operation_access: [],
+    subject_access: [{ kind: "domain_record", record_type_id: "example.record.v1", declaration_digest: DIGEST_A }],
+    record_access: [{ record_type_id: "example.record.v1", declaration_digest: DIGEST_A, operations: ["read", "propose_update"] }],
+  });
+  return value;
+}
 
 function catalog() {
   return {

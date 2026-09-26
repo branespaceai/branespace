@@ -4,6 +4,9 @@ from __future__ import annotations
 
 from threading import get_ident
 
+from branespace.app.services.agents.runs.sequential.execution.currentness.transactions import (
+    runtime_currentness_transaction,
+)
 from branespace.app.services.agents.tools.execution.model_moves import FunctionToolModelMoves
 from branespace.data_layer.sqlite.agents.delegations.tool_proposal_rejections import (
     SQLiteToolProposalRejectionStore,
@@ -41,7 +44,7 @@ class FunctionToolProposalRejections:
         )
         scope = None
         try:
-            with self._transactions.transaction() as scope:
+            with runtime_currentness_transaction(self._transactions) as scope:
                 self._model._clock()
                 self._admission.require_rejection_record_current(scope=scope)
                 prefix = self._model._completed_prefix()

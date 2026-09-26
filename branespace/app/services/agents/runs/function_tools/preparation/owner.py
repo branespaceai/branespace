@@ -7,6 +7,7 @@ transfers it once, only after canonical initialization and strict readback.
 
 from __future__ import annotations
 
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from threading import RLock, current_thread
@@ -46,6 +47,9 @@ from branespace.app.services.agents.runs.sequential.preparation.session.challeng
 )
 from branespace.app.services.agents.runs.sequential.preparation.session.contracts import (
     _delegation_scope_seed_for_consumed_challenge,
+)
+from branespace.app.services.agents.runs.sequential.preparation.session.diagnostics import (
+    report_run_failure,
 )
 from branespace.app.services.agents.sessions.runtime.function_tool_run_binding import (
     require_unbound_function_tool_turn,
@@ -251,6 +255,21 @@ class FunctionToolInitialRunOwner:
         self._presented = True
         return self._start(self._consume_web_without_effect_delegation)
 
+    def consume_remote_without_effect_delegation(self):
+        """Admit paired input while retaining a separate ceremony for every effect."""
+        from branespace.app.services.governance.remote_channels.run import _RemoteTurnAuthority
+        from branespace.kernel.domain.agents.sequential.admission.remote_channels import (
+            require_per_operation_run_plan,
+        )
+
+        self._require_ready()
+        if type(self._prepared.remote) is not _RemoteTurnAuthority or self._presented:
+            raise FunctionToolInitialOwnerUnavailable(_UNAVAILABLE)
+        self._prepared.remote.require_current()
+        require_per_operation_run_plan(self._prepared.prepare_result.plan.payload, remote=True)
+        self._presented = True
+        return self._start(self._consume_web_without_effect_delegation)
+
     def _consume_web_without_effect_delegation(self):
         current = self._read_current()
         if current != self._challenge or current.state is not _ChallengeState.PREPARED:
@@ -283,6 +302,7 @@ class FunctionToolInitialRunOwner:
                 expected=current,
                 prepare_result=self._prepared.prepare_result,
                 authority_revalidator=revalidate,
+                _remote_turn=self._prepared.remote,
             )
         except SequentialRunInitialChallengePersistenceUnavailableError:
             raise FunctionToolInitialOwnerUnavailable(_UNAVAILABLE) from None
@@ -300,9 +320,15 @@ class FunctionToolInitialRunOwner:
         except (
             SequentialRunInitialChallengePersistenceOutcomeUnknownError,
             FunctionToolInitialOwnerOutcomeUnknown,
-        ):
+        ) as error:
+            report_run_failure(
+                challenge_id=self._challenge.challenge_id, stage="consumption", error=error
+            )
             result = FunctionToolInitialStartResult(_State.OUTCOME_UNKNOWN)
-        except Exception:
+        except Exception as error:
+            report_run_failure(
+                challenge_id=self._challenge.challenge_id, stage="consumption", error=error
+            )
             result = FunctionToolInitialStartResult(
                 _State.OUTCOME_UNKNOWN if self._consumption_attempted else _State.UNAVAILABLE
             )
@@ -397,8 +423,12 @@ class FunctionToolInitialRunOwner:
             # Consumption still compares them to fresh canonical records and
             # revalidates the complete live consent in its own write transaction.
             sealed = expected_authority
-        initiator = AgentRunInitiator.for_local_operator(
-            command_origin=prepared.prepare_result.plan.payload["command_origin"]
+        initiator = (
+            prepared.remote.initiator
+            if prepared.remote is not None
+            else AgentRunInitiator.for_local_operator(
+                command_origin=prepared.prepare_result.plan.payload["command_origin"]
+            )
         )
         authority = sequential_agent_run_authority_scope(
             initiator=initiator,
@@ -542,6 +572,23 @@ class FunctionToolInitialRunOwner:
         raise TypeError(_UNAVAILABLE)
 
 
+@contextmanager
+def function_tool_initial_preparation_transition(prepared):
+    """Keep automatic initial admission within one existing resource transition.
+
+    Release this window before a human decision wait or any worker execution.
+    The durable challenge still uses the same tuple, states and exact CAS.
+    """
+    if type(prepared) is not PreparedFunctionToolInitialConsent:
+        raise FunctionToolInitialOwnerUnavailable(_UNAVAILABLE)
+    with live_computer_challenge_transition(
+        app_home=prepared.profile.home,
+        authority_scope=prepared.prepare_result.plan.payload["authority_scope"],
+        physical_resource_lock_id=prepared.computer.physical_resource_lock_id,
+    ):
+        yield
+
+
 def prepare_function_tool_cli_initial_run(prepared):
     """Adopt the exact preparation; no reconstruction from a serialized plan."""
     return _prepare_initial_run(prepared, command_origin="local.cli")
@@ -550,6 +597,10 @@ def prepare_function_tool_cli_initial_run(prepared):
 def prepare_function_tool_web_initial_run(prepared):
     """Retain the actual Web roles for the existing signed initial ceremony."""
     return _prepare_initial_run(prepared, command_origin="local.http")
+
+
+def prepare_function_tool_remote_initial_run(prepared):
+    return _prepare_initial_run(prepared, command_origin="remote.channel")
 
 
 def _prepare_initial_run(prepared, *, command_origin):

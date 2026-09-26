@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import hashlib
 from collections.abc import Callable, Iterable
 from pathlib import Path
 from typing import Any, Protocol
@@ -15,14 +14,12 @@ from branespace.data_layer.sqlite.extensions.domain_records.store import (
     DomainRecordProjectionConflict,
     SQLiteDomainRecordProjectionStore,
 )
-from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
 from branespace.kernel.domain.domain_records.external_authority import (
     DOMAIN_RECORD_EXTERNAL_AUTHORITY_SCHEMA_VERSION,
     DomainRecordExternalAuthorityRequest,
 )
 from branespace.kernel.domain.extensions.domain_record_authorities import (
     DomainRecordAuthorityKind,
-    domain_record_declaration_set_digest,
 )
 from branespace.kernel.domain.extensions.domain_records import DomainRecordValidationError
 from branespace.kernel.ports.substrate.secrets import SecretVault
@@ -30,6 +27,7 @@ from branespace.kernel.ports.substrate.secrets import SecretVault
 from .authority import (
     DomainRecordAuthorityUnavailable,
     ResolvedDomainRecordAuthority,
+    local_domain_record_authority_coordinate_digest,
     resolve_domain_record_authority,
 )
 from .catalog import (
@@ -230,7 +228,7 @@ def _read_local_partition(
             verified.append((row, declaration))
     finally:
         connection.close()
-    coordinate = _local_authority_coordinate_digest(records, selected=selected)
+    coordinate = local_domain_record_authority_coordinate_digest(records, selected=selected)
     return DomainRecordSemanticAuthorityPartition(
         authority_id=_authority_id(plugin_id, selected.mode.id),
         authority_coordinate_digest=coordinate,
@@ -433,30 +431,6 @@ def _validate_group(records: tuple[ActivatedDomainRecordType, ...]) -> None:
         raise DomainRecordCatalogUnavailable(
             "Activated domain-record declarations are unavailable."
         )
-
-
-def _local_authority_coordinate_digest(
-    records: tuple[ActivatedDomainRecordType, ...],
-    *,
-    selected: ResolvedDomainRecordAuthority,
-) -> str:
-    anchor = records[0]
-    payload = {
-        "protocol": "branespace.domain_record_authority_coordinate.v1",
-        "kind": "core_local",
-        "declaring_plugin_id": anchor.declaring_plugin_id,
-        "plugin_version": anchor.plugin_version,
-        "manifest_digest": anchor.manifest_digest,
-        "runtime_artifact_revision": anchor.runtime_artifact_revision,
-        "mode_id": selected.mode.id,
-        "settings_revision": selected.settings_revision,
-        "authority_declaration_digest": anchor.authority_digest,
-        "record_declaration_set_digest": domain_record_declaration_set_digest(
-            anchor.declaring_plugin_id,
-            tuple(item.declaration for item in records),
-        ),
-    }
-    return "sha256:" + hashlib.sha256(canonical_json_bytes(payload)).hexdigest()
 
 
 def _authority_id(plugin_id: str, mode_id: str) -> str:

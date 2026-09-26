@@ -8,7 +8,8 @@ export function hasLocalPluginReleaseDifference(
     plugin.installed === true &&
     plugin.sourceVersion !== null &&
     plugin.lifecycleVersion !== null &&
-    plugin.sourceVersion !== plugin.lifecycleVersion
+    (plugin.sourceVersion !== plugin.lifecycleVersion
+      || plugin.preflightBlockers.some((blocker) => blocker.code === "manifest_path_mismatch"))
   );
 }
 

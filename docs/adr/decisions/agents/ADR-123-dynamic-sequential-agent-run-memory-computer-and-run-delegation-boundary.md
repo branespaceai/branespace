@@ -6,6 +6,19 @@ Date: 2026-07-26
 
 Accepted
 
+Amended by ADR-170 on 2026-09-25 for a locally paired remote channel route and
+host-owned, route-bound single-use approval presenter. Existing grants remain
+conjunctive; remote access and outbound disclosure require separate local
+authorization. Local CLI and Web authority are not inherited or impersonated.
+
+Amended in place on 2026-09-25 for content-free approval absence queries. When
+the live Run owner proves no computer approval is pending, an explicitly
+selected other live presenter in the same actor, authority scope, Shell Origin,
+and host generation may receive only `none`. This exact-session read performs
+no search or rebinding. Pending packets and every decision retain exact
+Run-bound presenter affinity; unavailable ownership and unknown outcomes remain
+unavailable or unknown. No public package, grant, or effect authority changes.
+
 Amended by ADR-159's owner-approved 2026-09-22 model-round policy amendment only
 for its function-tool execution profiles: a prepared/current `agent.run` policy
 replaces their fixed 33-round ceiling, with initial and historical value 33.

@@ -6,6 +6,13 @@ Date: 2026-08-29
 
 Accepted
 
+Amended by ADR-153 on 2026-09-25 only for separately authorized v3 contextual
+views of exact current semantic subjects. The generic particle-only rendering
+rule does not prohibit an eligible installed view in the host-owned container.
+Rank refresh invalidates ranking evidence, not an independently bound open
+editor; current source authority, revision and lifecycle checks still apply.
+Relevance publication itself grants no executable presentation or mutation.
+
 Accepted on 2026-08-29 after the owner required plugin-defined domain-record
 branes to appear as semantically relevant spatial context beside an ordinary
 conversation without adding domain names or fields to Core or the Shell.
@@ -231,6 +238,11 @@ frontend bytes, same-realm code, menu registration, dynamic URL, generic
 transport, or opaque `plugin_id + payload` dispatch. Declarative interactive
 record presentations and CRUD intents require a separate accepted boundary;
 ADR-151 supplies only the typed semantic target they may consume.
+
+ADR-153's v3 contextual profile supplies that separate executable boundary.
+It binds an independently authorized view to one exact subject; refresh never
+silently retargets the view or replaces a dirty draft. The historical v1/v2
+semantic projection and their stale/non-interactive result rules remain exact.
 
 ## Alternatives Considered
 

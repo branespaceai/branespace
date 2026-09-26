@@ -471,7 +471,7 @@ async def post_plugin_activate(
         raise_http_error(422, "Plugin activation was rejected.")
     reconciliation = runtime_reconciliation(
         required=projection.activated
-        and not projection.already_activated
+        and (not projection.already_activated or projection.runtime_reconciliation_required)
         and _plugin_runtime_change(services, validated_plugin_id),
         services=services,
     )

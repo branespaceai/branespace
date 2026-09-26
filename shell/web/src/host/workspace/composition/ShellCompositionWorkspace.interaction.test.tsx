@@ -118,7 +118,15 @@ describe("Shell contribution workspace", () => {
     const view = installedViewDescriptor();
     const pluginViews = {
       listPluginViewTypes: vi.fn<PluginViewOperations["listPluginViewTypes"]>(
-        async () => ({ schemaVersion: 1, viewTypes: [view] }),
+        async () => ({ schemaVersion: 1, viewTypes: [
+          view,
+          { ...view, bridgeVersion: 3, placement: "contextual",
+            viewTypeId: "example.records.contextual.v1", title: "Contextual record view",
+            subjectAccess: [{ kind: "domain_record", recordTypeId: "example.record.v1",
+              declarationDigest: view.recordAccess[0]!.declarationDigest }] },
+          { ...view, bridgeVersion: 2, placement: "system.module",
+            viewTypeId: "example.records.settings.v1", title: "Record settings" },
+        ] }),
       ),
       readPluginViewAsset: vi.fn<PluginViewOperations["readPluginViewAsset"]>(),
     } satisfies PluginViewOperations;
@@ -152,6 +160,8 @@ describe("Shell contribution workspace", () => {
       viewChoices.querySelectorAll<HTMLElement>('[role="menuitem"]'),
     ).find((button) => button.querySelector("strong")?.textContent === view.title);
     expect(exactChoice).not.toBeUndefined();
+    expect(viewChoices.textContent).not.toContain("Contextual record view");
+    expect(viewChoices.textContent).not.toContain("Record settings");
     chooseViewType(host, view.title);
 
     const consent = await waitForElement<HTMLElement>(host, ".plugin-view-consent");
@@ -200,7 +210,7 @@ describe("Shell contribution workspace", () => {
     await waitFor(() => document.body.querySelectorAll(".spatial-enhancement").length === 1);
     expect(document.body.textContent).toContain("Spatial: loaded");
     await waitFor(() =>
-      document.body.querySelector(".spatial-enhancement [data-renderer-state]")
+      document.body.querySelector(".spatial-status[data-renderer-state]")
         ?.getAttribute("data-renderer-state") === "reader-only",
     );
     expect(viewMenuTrigger(host)?.getAttribute("aria-expanded")).toBe("false");

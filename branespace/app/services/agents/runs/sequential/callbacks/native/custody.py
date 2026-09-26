@@ -141,10 +141,17 @@ class SequentialNativeToolEffectCustody:
         repr=False,
         compare=False,
     )
+    remote: object | None = field(default=None, repr=False, compare=False)
 
     def __post_init__(self) -> None:
         home = resolve_home(self.app_home)
         roots = _canonical_source_roots(self.plugin_source_roots)
+        if self.remote is not None:
+            from branespace.app.services.governance.remote_channels.run import _RemoteTurnAuthority
+
+            if type(self.remote) is not _RemoteTurnAuthority or self.remote.home != home:
+                raise ValueError("native remote custody unavailable")
+            self.remote.require_current()
         if (
             type(self.mounted_runtime) is not MountedPluginRuntime
             or type(self.prepared) is not PreparedSequentialNativeTool

@@ -3,21 +3,31 @@ import type { DomainRecordOperations, DomainRecordTypeCatalog } from "../../../c
 import {
   SPATIAL_LOCAL_LEXICAL_PLUGIN_ID,
   SPATIAL_LOCAL_LEXICAL_RECORD_V2_PROVIDER_ID,
+  SPATIAL_RELEVANCE_RECORD_NEIGHBORHOOD_SCHEMA_ID,
+  RELEVANCE_FEDERATION_PROVIDER_ID,
+  RELEVANCE_FEDERATION_PROVIDER_PLUGIN_ID,
+  RELEVANCE_QUERY_CAPABILITY,
   SPATIAL_SEMANTIC_RECORD_NEIGHBORHOOD_CAPABILITY,
   SPATIAL_SEMANTIC_RECORD_NEIGHBORHOOD_V2_SCHEMA_ID,
   SpatialRelevanceQueryBusy,
   SpatialRelevanceIndexingPending,
   SpatialRelevanceQueryError,
   type SpatialSemanticRecordNeighborhoodV2,
+  type SpatialRelevanceRecordNeighborhoodV1,
   type SpatialSemanticRecordOperations,
   type SpatialSemanticRecordPagedQueryOptions,
 } from "../../../contracts/relevance/spatial";
 import { SpatialRecordNeighborhood } from "./neighborhood";
+import type { SpatialModuleOptions } from "../workspace/options";
+import { SpatialNeighborhoodController } from "../../agentic/semantic/neighborhood";
+import { SpatialCandidateGeneration, SpatialNeighborhoodQueryLane } from "../../agentic/semantic/candidates";
+import { sessionFixture, neighborhoodFixture, requestFixture, flushPromises } from "../../agentic/semantic/testFixtures";
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
-  const promise = new Promise<T>((finish) => { resolve = finish; });
-  return { promise, resolve };
+  let reject!: (reason: unknown) => void;
+  const promise = new Promise<T>((finish, fail) => { resolve = finish; reject = fail; });
+  return { promise, resolve, reject };
 }
 
 const emptyCatalog: DomainRecordTypeCatalog = { schemaVersion: 1, recordTypes: [] };
@@ -63,8 +73,291 @@ function page(revision: number): SpatialSemanticRecordNeighborhoodV2 {
   };
 }
 
+function feedbackHarness(
+  query: SpatialSemanticRecordOperations["queryPagedSpatialSemanticRecordNeighborhood"],
+  options: SpatialModuleOptions = {},
+) {
+  let feedback!: () => void;
+  let authorization!: () => void;
+  const unsubscribe = vi.fn();
+  const records = domainOperations();
+  const semantic: SpatialSemanticRecordOperations = {
+    queryPagedSpatialSemanticRecordNeighborhood: query,
+    querySpatialSemanticRecordNeighborhood: async () => { throw new Error("Unexpected v1 query"); },
+  };
+  const changed = vi.fn();
+  const owner = new SpatialRecordNeighborhood({
+    domainRecords: () => records,
+    semanticRecords: () => semantic,
+    subscribeFeedbackInvalidation(listener) {
+      feedback = listener;
+      return { dispose: unsubscribe };
+    },
+    subscribeRelevanceAuthorizationInvalidation(listener) {
+      authorization = listener;
+      return { dispose() {} };
+    },
+    ...options,
+  }, changed);
+  owner.mount(document.createElement("div"), document.createElement("section"));
+  return { owner, changed, feedback: () => feedback(), authorization: () => authorization(), unsubscribe };
+}
+
 describe("record neighborhood lifetime", () => {
   afterEach(() => { document.body.replaceChildren(); vi.restoreAllMocks(); vi.useRealTimers(); });
+
+  test("retains both semantic lanes across warm view switches and refreshes after corpus invalidation", async () => {
+    const session = sessionFixture();
+    const queryRecords = vi.fn<SpatialSemanticRecordOperations["queryPagedSpatialSemanticRecordNeighborhood"]>()
+      .mockResolvedValue({ ...page(1), focusSessionId: session.summary.sessionId });
+    const { owner: records } = feedbackHarness(queryRecords);
+    const queryMessages = vi.fn().mockResolvedValue(neighborhoodFixture());
+    const candidates = new SpatialCandidateGeneration();
+    let active = true;
+    const messages = new SpatialNeighborhoodController({
+      sessionId: session.summary.sessionId, query: queryMessages,
+      candidateGeneration: candidates, queryLane: new SpatialNeighborhoodQueryLane(),
+      abortSignal: new AbortController().signal, isActive: () => active,
+      isDisposed: () => false, isProfileLoading: () => false,
+      getSession: () => session, request: requestFixture,
+      onChange: () => records.sync({ ...context(1),
+        focus: { sessionId: session.summary.sessionId, conversationRevision: 1 },
+        neighborhood: messages.projection,
+        neighborhoodFreshness: messages.freshness,
+      }),
+    });
+    try {
+      messages.refresh(session);
+      await flushPromises();
+      expect(queryMessages).toHaveBeenCalledOnce();
+      expect(queryRecords).toHaveBeenCalledOnce();
+      expect(records.freshness).toBe("current");
+      for (let index = 0; index < 3; index += 1) {
+        active = false;
+        messages.release();
+        active = true;
+        messages.prepareActivation();
+        messages.refresh(session);
+        await flushPromises();
+      }
+      expect(queryMessages).toHaveBeenCalledOnce();
+      expect(queryRecords).toHaveBeenCalledOnce();
+      expect(records.freshness).toBe("current");
+      active = false;
+      messages.release();
+      candidates.observeCorpus("changed");
+      active = true;
+      messages.prepareActivation();
+      expect(records.freshness).toBe("refreshing");
+      messages.refresh(session);
+      await flushPromises();
+      expect(queryMessages).toHaveBeenCalledTimes(2);
+      expect(queryRecords).toHaveBeenCalledTimes(2);
+      expect(records.freshness).toBe("current");
+    } finally { messages.dispose(); records.dispose(); candidates.dispose(); }
+  });
+
+  test("feedback keeps current cards usable and coalesces updates without cancelling the active read", async () => {
+    vi.useFakeTimers();
+    const next = deferred<SpatialSemanticRecordNeighborhoodV2>();
+    const latest = deferred<SpatialSemanticRecordNeighborhoodV2>();
+    const initial = { ...page(1), nextCursor: "older-page" };
+    const query = vi.fn<SpatialSemanticRecordOperations["queryPagedSpatialSemanticRecordNeighborhood"]>()
+      .mockResolvedValueOnce(initial).mockReturnValueOnce(next.promise).mockReturnValueOnce(latest.promise);
+    const { owner, changed, feedback, unsubscribe } = feedbackHarness(query);
+    try {
+      owner.sync(context(1));
+      await vi.advanceTimersByTimeAsync(0);
+      changed.mockClear();
+      feedback();
+      expect(owner.neighborhood).toBe(initial);
+      expect(owner.freshness).toBe("current");
+      expect(owner.relevanceState).toBe("complete");
+      expect(changed).not.toHaveBeenCalled();
+      expect(await owner.loadMoreDomainRecordNeighborhood()).toBe(false);
+      feedback();
+      feedback();
+      expect(query).toHaveBeenCalledTimes(2);
+      expect(query.mock.calls[1]![0].signal?.aborted).toBe(false);
+      next.resolve(page(1));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(query).toHaveBeenCalledTimes(3);
+      expect(owner.freshness).toBe("current");
+      expect(owner.neighborhood).toBe(initial);
+      expect(changed).not.toHaveBeenCalled();
+      latest.resolve(page(1));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(changed.mock.calls).toEqual([["result"]]);
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(query).toHaveBeenCalledTimes(3);
+      expect(owner.freshness).toBe("current");
+      owner.dispose();
+      feedback();
+      expect(unsubscribe).toHaveBeenCalledOnce();
+      expect(query).toHaveBeenCalledTimes(3);
+    } finally { owner.dispose(); }
+  });
+
+  test("feedback admission delay blocks old pagination until the replacement ranking arrives", async () => {
+    vi.useFakeTimers();
+    const next = deferred<SpatialSemanticRecordNeighborhoodV2>();
+    const initial = { ...page(1), nextCursor: "older-page" };
+    const query = vi.fn<SpatialSemanticRecordOperations["queryPagedSpatialSemanticRecordNeighborhood"]>()
+      .mockResolvedValueOnce(initial).mockRejectedValueOnce(new SpatialRelevanceQueryBusy())
+      .mockReturnValueOnce(next.promise);
+    const { owner, feedback, changed } = feedbackHarness(query);
+    try {
+      owner.sync(context(1));
+      await vi.advanceTimersByTimeAsync(0);
+      changed.mockClear();
+      feedback();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(owner.freshness).toBe("current");
+      expect(owner.neighborhood).toBe(initial);
+      expect(owner.hasDomainRecordContinuation()).toBe(false);
+      expect(await owner.loadMoreDomainRecordNeighborhood()).toBe(false);
+      expect(query).toHaveBeenCalledTimes(2);
+      feedback();
+      await vi.advanceTimersByTimeAsync(2_000);
+      expect(query).toHaveBeenCalledTimes(3);
+      expect(query.mock.calls[2]![0].cursor).toBeUndefined();
+      expect(await owner.loadMoreDomainRecordNeighborhood()).toBe(false);
+      next.resolve(initial);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(owner.hasDomainRecordContinuation()).toBe(true);
+      expect(changed.mock.calls).toEqual([["result"]]);
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(query).toHaveBeenCalledTimes(3);
+    } finally { owner.dispose(); }
+  });
+
+  test("feedback waiting for a continuation discards that old page and starts one replacement read", async () => {
+    vi.useFakeTimers();
+    const continuation = deferred<SpatialSemanticRecordNeighborhoodV2>();
+    const refreshed = deferred<SpatialSemanticRecordNeighborhoodV2>();
+    const initial = { ...page(1), nextCursor: "older-page" };
+    const query = vi.fn<SpatialSemanticRecordOperations["queryPagedSpatialSemanticRecordNeighborhood"]>()
+      .mockResolvedValueOnce(initial).mockReturnValueOnce(continuation.promise).mockReturnValueOnce(refreshed.promise);
+    const { owner, feedback, changed } = feedbackHarness(query);
+    try {
+      owner.sync(context(1));
+      await vi.advanceTimersByTimeAsync(0);
+      changed.mockClear();
+      const loading = owner.loadMoreDomainRecordNeighborhood();
+      expect(query.mock.calls[1]![0].cursor).toBe("older-page");
+      feedback();
+      feedback();
+      expect(query).toHaveBeenCalledTimes(2);
+      expect(query.mock.calls[1]![0].signal?.aborted).toBe(false);
+      continuation.resolve(page(1));
+      expect(await loading).toBe(false);
+      expect(owner.neighborhood).toBe(initial);
+      expect(owner.freshness).toBe("current");
+      expect(changed).not.toHaveBeenCalled();
+      expect(query).toHaveBeenCalledTimes(3);
+      expect(query.mock.calls[2]![0].cursor).toBeUndefined();
+      refreshed.resolve(page(1));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(owner.freshness).toBe("current");
+    } finally { owner.dispose(); }
+  });
+
+  test.each(["authorization", "context", "catalog"] as const)("%s changes fence background feedback results", async (invalidation) => {
+    vi.useFakeTimers();
+    const next = deferred<SpatialSemanticRecordNeighborhoodV2>();
+    const replacement = deferred<SpatialSemanticRecordNeighborhoodV2>();
+    const catalog = deferred<DomainRecordTypeCatalog>();
+    let catalogRevision = 1;
+    const list = vi.fn().mockResolvedValueOnce(recordCatalog).mockReturnValue(catalog.promise);
+    const records = domainOperations(list);
+    const initial = page(1);
+    const query = vi.fn<SpatialSemanticRecordOperations["queryPagedSpatialSemanticRecordNeighborhood"]>()
+      .mockResolvedValueOnce(initial).mockReturnValueOnce(next.promise).mockReturnValueOnce(replacement.promise);
+    const { owner, feedback, authorization } = feedbackHarness(query, {
+      domainRecords: () => records, catalogRevision: () => catalogRevision,
+    });
+    try {
+      owner.sync(context(1));
+      await vi.advanceTimersByTimeAsync(0);
+      feedback();
+      feedback();
+      if (invalidation === "authorization") authorization();
+      else if (invalidation === "context") owner.sync(context(2));
+      else {
+        catalogRevision += 1;
+        owner.sync(context(1));
+      }
+      expect(query.mock.calls[1]![0].signal?.aborted).toBe(true);
+      expect(owner.freshness).toBe("refreshing");
+      next.resolve(page(1));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(owner.neighborhood).toBe(initial);
+      expect(owner.freshness).toBe("refreshing");
+      if (invalidation === "catalog") {
+        authorization();
+        expect(query).toHaveBeenCalledTimes(2);
+        catalog.resolve(emptyCatalog);
+        await vi.advanceTimersByTimeAsync(0);
+        expect(owner.neighborhood).toBeNull();
+        expect(owner.freshness).toBe("unavailable");
+      } else {
+        replacement.resolve(page(invalidation === "context" ? 2 : 1));
+        await vi.advanceTimersByTimeAsync(0);
+        expect(owner.freshness).toBe("current");
+        expect(query).toHaveBeenCalledTimes(3);
+      }
+    } finally { owner.dispose(); }
+  });
+
+  test("failed background reads remain visible and queued feedback does not replay an uncertain read", async () => {
+    vi.useFakeTimers();
+    const next = deferred<SpatialSemanticRecordNeighborhoodV2>();
+    const query = vi.fn<SpatialSemanticRecordOperations["queryPagedSpatialSemanticRecordNeighborhood"]>()
+      .mockResolvedValueOnce(page(1)).mockReturnValueOnce(next.promise);
+    const { owner, feedback } = feedbackHarness(query);
+    try {
+      owner.sync(context(1));
+      await vi.advanceTimersByTimeAsync(0);
+      feedback();
+      feedback();
+      next.reject(new SpatialRelevanceQueryError("indexing_needs_attention", "Unconfirmed"));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(owner.freshness).toBe("degraded");
+      expect(owner.relevanceState).toBe("indexing_needs_attention");
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(query).toHaveBeenCalledTimes(2);
+    } finally { owner.dispose(); }
+  });
+
+  test.each(["partial", "unavailable"] as const)("coalescing preserves known %s federation results", async (federationState) => {
+    vi.useFakeTimers();
+    const next = deferred<SpatialRelevanceRecordNeighborhoodV1>();
+    const latest = deferred<SpatialSemanticRecordNeighborhoodV2>();
+    const query = vi.fn<SpatialSemanticRecordOperations["queryPagedSpatialSemanticRecordNeighborhood"]>()
+      .mockResolvedValueOnce(page(1)).mockReturnValueOnce(next.promise).mockReturnValueOnce(latest.promise);
+    const { owner, feedback, changed } = feedbackHarness(query);
+    try {
+      owner.sync(context(1));
+      await vi.advanceTimersByTimeAsync(0);
+      changed.mockClear();
+      feedback();
+      feedback();
+      next.resolve({
+        schemaId: SPATIAL_RELEVANCE_RECORD_NEIGHBORHOOD_SCHEMA_ID, state: "empty",
+        federationState, focusSessionId: "session", focusTurnId: null, projectionIdentity: "failure",
+        providerId: RELEVANCE_FEDERATION_PROVIDER_ID,
+        providerPluginId: RELEVANCE_FEDERATION_PROVIDER_PLUGIN_ID,
+        providerCapabilityName: RELEVANCE_QUERY_CAPABILITY,
+        candidateSnapshotTruncated: false, nextCursor: null, records: [], edges: [],
+      });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(owner.relevanceState).toBe(federationState);
+      expect(changed).toHaveBeenCalledWith("result");
+      latest.resolve(page(1));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(owner.relevanceState).toBe("complete");
+    } finally { owner.dispose(); }
+  });
 
   test("allows canonical presentation after a slow successful federation without replaying it", async () => {
     vi.useFakeTimers();

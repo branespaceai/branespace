@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Callable, Iterable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Protocol
 
@@ -105,12 +105,23 @@ class RelevanceHostLocalExecutionBindingResolver(Protocol):
     ) -> RelevanceQueryLocalExecutionBinding: ...
 
 
+class RelevanceHostLocalMaintenancePendingResolver(Protocol):
+    def __call__(
+        self,
+        *,
+        sealed_route: SealedRelevanceRoute,
+        source_coordinate: RelevanceHostLocalSourceCoordinate,
+        promoted_record: RelevanceHostProjectionCoordinationRecord,
+    ) -> bool: ...
+
+
 def resolve_host_local_query_projection(
     *,
     database_sessions: DatabaseSessionFactory,
     discovered: _DiscoveredRoute,
     sealed_route: SealedRelevanceRoute,
     resolver: RelevanceHostLocalExecutionBindingResolver | None,
+    maintenance_pending: RelevanceHostLocalMaintenancePendingResolver | None = None,
 ) -> RelevanceHostLocalQueryProjection:
     """Resolve one coherent host-local readiness view before binding execution."""
     facts = discovered.scope_facts
@@ -134,19 +145,18 @@ def resolve_host_local_query_projection(
             raise _LaneUnavailable(RelevanceLanePreparationState.INDEXING_NEEDS_ATTENTION)
         promoted = store.get_promoted_for_route(maintenance_route)
         building = store.get_build_for_route(maintenance_route)
-    if (
-        promoted is None
-        or promoted.checkpoint.indexed_through_revision < coordinate.corpus_revision
-    ):
+    lagging = promoted is not None and (
+        promoted.checkpoint.indexed_through_revision < coordinate.corpus_revision
+    )
+    if promoted is None or lagging:
         pending = building is not None and building.lifecycle_state.value in (
             "active",
             "promotion_reserved",
         )
-        raise _LaneUnavailable(
-            RelevanceLanePreparationState.INDEXING_PENDING
-            if pending
-            else RelevanceLanePreparationState.RANKING_UNAVAILABLE
-        )
+        if pending:
+            raise _LaneUnavailable(RelevanceLanePreparationState.INDEXING_PENDING)
+        if promoted is None or maintenance_pending is None:
+            raise _LaneUnavailable(RelevanceLanePreparationState.RANKING_UNAVAILABLE)
     try:
         coordinate = coordinate.with_maintenance_authority_scope_digest(
             promoted.authorization.payload["maintenance_authority_scope_digest"]
@@ -156,7 +166,11 @@ def resolve_host_local_query_projection(
     if not promoted_record_matches_route(
         promoted,
         sealed_route=sealed_route,
-        coordinate=coordinate,
+        coordinate=(
+            replace(coordinate, corpus_revision=promoted.checkpoint.indexed_through_revision)
+            if lagging
+            else coordinate
+        ),
     ):
         raise _LaneUnavailable(RelevanceLanePreparationState.RANKING_UNAVAILABLE)
     binding = resolver(
@@ -166,6 +180,20 @@ def resolve_host_local_query_projection(
     )
     if type(binding) is not RelevanceQueryLocalExecutionBinding:
         raise _LaneUnavailable(RelevanceLanePreparationState.RANKING_UNAVAILABLE)
+    if lagging:
+        # Binding validation proves current target, recipe and model/maintenance
+        # authority. The owner independently proves that incremental admission
+        # is still scheduled. Neither check opens a query or a maintenance Job.
+        pending = maintenance_pending(
+            sealed_route=sealed_route,
+            source_coordinate=coordinate,
+            promoted_record=promoted,
+        )
+        raise _LaneUnavailable(
+            RelevanceLanePreparationState.INDEXING_PENDING
+            if pending is True
+            else RelevanceLanePreparationState.RANKING_UNAVAILABLE
+        )
     return RelevanceHostLocalQueryProjection(
         source_coordinate=coordinate,
         maintenance_route_digest=maintenance_route,
@@ -227,6 +255,7 @@ def prepare_relevance_host_local_query_execution_binding(
     embedding_child: _PresealedModelEmbeddingChild,
     revalidate_operation_authority: Callable[[], None],
     revalidate_release_currentness: Callable[[], None],
+    revalidate_recovery_currentness: Callable[[], None] | None = None,
     vault: SecretVault | None = None,
 ) -> RelevanceQueryLocalExecutionBinding:
     """Prepare one query binding without exposing paths, DB handles, or model routes."""
@@ -317,6 +346,7 @@ def prepare_relevance_host_local_query_execution_binding(
             open_provider_database=open_database,
             embed_query=embed_query,
             revalidate_currentness=revalidate_release_currentness,
+            revalidate_recovery_currentness=revalidate_recovery_currentness,
         )
     except RelevanceHostLocalExecutionUnavailable:
         raise

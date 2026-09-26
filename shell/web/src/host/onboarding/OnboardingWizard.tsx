@@ -19,6 +19,7 @@ import type {
 import type { PluginRegistryOperations } from "../../contracts/plugins/pluginRegistry";
 import type { RelevanceAuthorizationFocus, RelevanceAuthorizationOperations } from "../../contracts/relevance/relevanceAuthorizations";
 import type { RegistryContinueAction } from "../system/plugins/registryManagerController";
+import { OnboardingCommandRejectedError } from "../../bridge/onboarding/onboardingClient";
 import { OnboardingStatusNotice } from "./OnboardingStatus";
 import {
   OnboardingWizardView,
@@ -42,6 +43,7 @@ interface OnboardingWizardProps {
   onAuthorizationChanged?: () => void;
   openRequest?: number;
   onConfigured?: (result: OnboardingApplyResult) => void;
+  onOpenPluginRepair?: (pluginId: string) => void;
 }
 
 export function OnboardingWizard(props: OnboardingWizardProps) {
@@ -56,6 +58,7 @@ export function OnboardingWizard(props: OnboardingWizardProps) {
   const [activeStep, setActiveStep] = createSignal<OnboardingStepIndex>(0);
   const [registryAction, setRegistryAction] = createSignal<RegistryContinueAction>();
   const [error, setError] = createSignal<string>();
+  const [repairPluginIds, setRepairPluginIds] = createSignal<readonly string[]>([]);
   const [progress, setProgress] = createSignal<string>();
   const [activity, setActivity] = createSignal<OnboardingActivity>();
   const [relevanceReadiness, setRelevanceReadiness] = createSignal({ ready: false, busy: false });
@@ -66,6 +69,7 @@ export function OnboardingWizard(props: OnboardingWizardProps) {
   });
   const permissionsReady = () => profileAuthorization.ready() && relevanceReadiness().ready;
   let controller: AbortController | undefined;
+  let inspectionController: AbortController | undefined;
   let discoveryController: AbortController | undefined;
   const automaticDiscoveryKeys: Record<string, string | undefined> = {};
 
@@ -86,9 +90,10 @@ export function OnboardingWizard(props: OnboardingWizardProps) {
     );
   });
 
-  onMount(() => void refresh());
+  onMount(() => { if (props.openRequest === undefined) void refresh(); });
   onCleanup(() => {
     controller?.abort();
+    inspectionController?.abort();
     discoveryController?.abort();
     clearSecretDrafts();
   });
@@ -101,6 +106,7 @@ export function OnboardingWizard(props: OnboardingWizardProps) {
       setError(undefined);
       setProgress(undefined);
       setExpanded(true);
+      untrack(() => void refresh({ preserveExpanded: true }));
     }
   });
 
@@ -151,11 +157,12 @@ export function OnboardingWizard(props: OnboardingWizardProps) {
   ): Promise<OnboardingSnapshot | undefined> {
     const operations = props.operations;
     if (operations === undefined) return;
-    controller?.abort();
-    controller = new AbortController();
+    inspectionController?.abort();
+    const current = new AbortController();
+    inspectionController = current;
     setError(undefined);
     const inspectionActivity: OnboardingActivity | undefined =
-      snapshot() === undefined && activity() === undefined
+      (snapshot() === undefined && activity() === undefined) || activity()?.kind === "inspecting_onboarding"
         ? {
             kind: "inspecting_onboarding",
             label: "Loading onboarding state from Core…",
@@ -163,7 +170,8 @@ export function OnboardingWizard(props: OnboardingWizardProps) {
         : undefined;
     if (inspectionActivity !== undefined) setActivity(inspectionActivity);
     try {
-      const next = await operations.inspectOnboarding({ signal: controller.signal });
+      const next = await operations.inspectOnboarding({ signal: current.signal });
+      if (current.signal.aborted || inspectionController !== current) return undefined;
       if (
         !options.preserveExpanded &&
         !(snapshot() === undefined && props.openRequest !== undefined)
@@ -174,12 +182,14 @@ export function OnboardingWizard(props: OnboardingWizardProps) {
       }
       if (!options.preserveSelections) hydrateSelections(next);
       setSnapshot(next);
+      setRepairPluginIds([]);
       return next;
     } catch (caught) {
+      if (current.signal.aborted || inspectionController !== current) return undefined;
       setError(message(caught));
       return undefined;
     } finally {
-      if (activity() === inspectionActivity) setActivity(undefined);
+      if (inspectionController === current && activity() === inspectionActivity) setActivity(undefined);
     }
   }
 
@@ -333,6 +343,7 @@ export function OnboardingWizard(props: OnboardingWizardProps) {
       blocker.pluginId === provider.pluginId && blocker.code === "activation_runtime_artifact_drift");
     if (artifactDrift) {
       setProgress(undefined);
+      setRepairPluginIds([provider.pluginId]);
       setError(`${provider.label} plugin needs repair before models can be fetched. Install and activate a new version of the plugin, or restore its original files. Your API key has not been submitted.`);
       return;
     }
@@ -386,6 +397,7 @@ export function OnboardingWizard(props: OnboardingWizardProps) {
       } catch (caught) {
         const failure = messageWithoutSecrets(caught, [draft.apiKey]);
         await refresh({ preserveExpanded: true, preserveSelections: true });
+        if (caught instanceof OnboardingCommandRejectedError) setRepairPluginIds(caught.repairPluginIds);
         setError(failure);
       } finally {
         if (activity() === preparationActivity) setActivity(undefined);
@@ -576,6 +588,7 @@ export function OnboardingWizard(props: OnboardingWizardProps) {
       setProgress(undefined);
       await refresh({ preserveExpanded: true, preserveSelections: true });
       setExpanded(true);
+      if (caught instanceof OnboardingCommandRejectedError) setRepairPluginIds(caught.repairPluginIds);
       setError(defaultsApplied
         ? `Initial defaults were saved, but an additional provider profile could not be saved. ${failure} Review the selected providers before trying again.`
         : failure);
@@ -635,6 +648,11 @@ export function OnboardingWizard(props: OnboardingWizardProps) {
     registryStepReady,
     missingSource,
     error,
+    repairPluginIds: () => repairPluginIds().length ? repairPluginIds() :
+      snapshot()?.state === "configured" && snapshot()?.readinessState !== "ready"
+        ? [...new Set(snapshot()?.readinessBlockers.map(blocker => blocker.pluginId))] : [],
+    openPluginRepair: (pluginId: string) => props.onOpenPluginRepair?.(pluginId),
+    pluginRepairAvailable: () => props.onOpenPluginRepair !== undefined,
     progress,
     activity,
     inference,

@@ -76,17 +76,29 @@ export function FunctionToolSelectionFields(props: {
       ? `${option.publicName} · ${sourceLabel(option)} · ${toolDefinitionLabel(option)}`
       : option.publicName;
   }
-  function choose(option: FunctionToolOption, checked: boolean) {
+  function selectedAfter(option: FunctionToolOption, checked: boolean, selected = props.selected): readonly SelectedFunctionTool[] {
+    if (!checked) return selected.filter((item) => !sameTool(item.option, option));
+    const available = props.options?.options ?? [];
+    const obsolete = selected.filter((item) => !item.current && sameRemoteToolTarget(item.option, option) &&
+      !available.some((current) => sameTool(item.option, current)));
+    // A deliberate row choice can replace one obsolete binding at the same
+    // known target. Ambiguous/current alternatives and unknown accounts remain.
+    const replaceObsolete = available.filter((current) => sameRemoteToolTarget(current, option)).length === 1 &&
+      new Set(obsolete.map((item) => item.option.selectionKey)).size === 1 &&
+      !selected.some((item) => item.current && sameRemoteToolTarget(item.option, option) && !sameTool(item.option, option));
+    const matches = (item: SelectedFunctionTool) => sameTool(item.option, option) || replaceObsolete && obsolete.includes(item);
+    const existing = selected.find(matches);
+    return existing ? selected.flatMap((item) =>
+      item === existing ? [{ option, current: true }] : matches(item) ? [] : [item])
+      : [...selected, { option, current: true }];
+  }
+  function shownSelection(checked: boolean) {
+    return visibleOptions().reduce((selected, option) => selectedAfter(option, checked, selected), props.selected);
+  }
+  function choose(options: readonly FunctionToolOption[], checked: boolean) {
     if (props.disabled || props.loading) return;
-    const matches = (item: SelectedFunctionTool) => sameTool(item.option, option);
-    const existing = props.selected.find(matches);
-    if (checked) {
-      // The host key retains exact tool/account identity across snapshots and
-      // saved summaries. This explicit choice also accepts a changed definition.
-      if (existing) props.onChange(props.selected.flatMap((item) =>
-        item === existing ? [{ option, current: true }] : matches(item) ? [] : [item]));
-      else if (props.selected.length < 32) props.onChange([...props.selected, { option, current: true }]);
-    } else props.onChange(props.selected.filter((item) => !matches(item)));
+    const selected = options.reduce((values, option) => selectedAfter(option, checked, values), props.selected);
+    if (selected.length <= 32) props.onChange(selected);
   }
   function move(index: number, direction: -1 | 1) {
     const next = index + direction;
@@ -121,15 +133,15 @@ export function FunctionToolSelectionFields(props: {
           <table class="function-tool-grid" aria-label="Available tools">
             <thead><tr><th scope="col"><ProfileCheckbox hideLabel label="Select all shown tools"
               checked={visibleOptions().length > 0 && visibleOptions().every((option) => props.selected.some((item) => item.current && sameTool(item.option, option)))}
-              disabled={props.disabled || props.loading || visibleOptions().length === 0 || new Set([...props.selected.map((item) => item.option.selectionKey), ...visibleOptions().map((item) => item.selectionKey)]).size > 32}
-              onChange={checked => visibleOptions().forEach(option => choose(option, checked))} /></th><th scope="col">Tool</th><th scope="col">Connection / integration</th><th scope="col">Risk</th><th scope="col"><span class="system-visually-hidden">Details</span></th></tr></thead>
+              disabled={props.disabled || props.loading || visibleOptions().length === 0 || shownSelection(true).length > 32}
+              onChange={checked => choose(visibleOptions(), checked)} /></th><th scope="col">Tool</th><th scope="col">Connection / integration</th><th scope="col">Risk</th><th scope="col"><span class="system-visually-hidden">Details</span></th></tr></thead>
             <For each={groups()}>{(group) => <tbody class="function-tool-source-group">
               <For each={group}>{(option) => <>
                 <tr classList={{ "function-tool-grid__selected": props.selected.some((item) => item.current && item.option.bindingId === option.bindingId) }}>
                   <td><ProfileCheckbox hideLabel label={`Select tool ${selectionLabel(option)}`}
                     checked={props.selected.some((item) => item.current && item.option.bindingId === option.bindingId)}
-                    disabled={props.disabled || props.loading || (props.selected.length >= 32 && !props.selected.some((item) => sameTool(item.option, option)))}
-                    onChange={checked => choose(option, checked)} /></td>
+                    disabled={props.disabled || props.loading || selectedAfter(option, true).length > 32}
+                    onChange={checked => choose([option], checked)} /></td>
                   <th scope="row"><span class="function-tool-cell-text" title={option.publicName}>{option.publicName}</span></th>
                   <td><span class="function-tool-cell-text" title={sourceLabel(option)}>{sourceLabel(option)}</span></td>
                   <td><span class="function-tool-risk" title={`${toolEffectLabel(option)} · ${egressLabel(option)}`}>{option.riskClass}</span></td>
@@ -190,6 +202,13 @@ function sameTool(previous: FunctionToolOption, current: FunctionToolOption): bo
     previous.sourceClass === current.sourceClass && previous.sourceId === current.sourceId &&
     previous.providerId === current.providerId && previous.projectionId === current.projectionId &&
     previous.remoteToolId === current.remoteToolId;
+}
+
+function sameRemoteToolTarget(previous: FunctionToolOption, current: FunctionToolOption): boolean {
+  return previous.sourceClass === "remote_mcp" && current.sourceClass === "remote_mcp" &&
+    previous.connectionId !== null && previous.connectionId === current.connectionId &&
+    previous.sourceId === current.sourceId && previous.providerId === current.providerId &&
+    previous.projectionId === current.projectionId && previous.remoteToolId !== null && previous.remoteToolId === current.remoteToolId;
 }
 
 export function reconcileFunctionToolSelection(

@@ -3392,3 +3392,2456 @@ TypeScript typecheck and whitespace checks passed. The agent-owned fixture
 server and diagnostic tabs were stopped/closed. User-owned tabs and servers
 were left running. Exhaustive suites, release artifacts, compatibility locks,
 Registry publication and live provider calls were not run.
+
+## 2026-09-25 — Fresh setup, profile, connection and runtime workflow audit
+
+R&D baseline: `c09a6c8a` (`fixes`), initially clean Core worktree. The goal is
+completion through supported user interfaces on a disposable home, including
+runtime transitions after startup. The old development home is deliberately
+excluded from repairs. No claim of exhaustive combinations or release
+qualification is made. Provider network behavior uses deterministic loopback
+fixtures; actual supported plugins go through normal lifecycle operations.
+
+Initial risk priorities and bounded scenarios (results updated below):
+
+| ID | Sequence and expected behavior | Baseline evidence / status |
+| --- | --- | --- |
+| FRESH-01 | Blank home → provider discovery → defaults → exact permissions → two Agent turns. Finish setup without a hidden restart or missing authorization. | Existing onboarding tests: 66 passed, one obsolete test expected configured repair to open setup automatically. Corrected fixture to explicitly reopen setup; no product auto-open regression. Browser rehearsal started on isolated Core8877/Shell5273 with real plugins and synthetic Ollama. |
+| FRESH-02 | Saved default → edit → Next → missing/late account catalog → explicit replacement only. Never change provider/model incidentally. | Confirmed differing catalog paths: onboarding uses provider account catalog; sequential editor only used recommended compatibility options. Existing exact-model resolution was omitted by HTTP adapter. |
+| FRESH-03 | Source release changes → reopen setup → review exact plugin → lifecycle update → Core generation replacement → return to setup. | Confirmed setup could change lifecycle then demand manual restart; direct Web development launch lacked installed supervisor rollover. Repair must precede configuration writes and preserve exact identity. |
+| FRESH-04 | Agent running → onboarding or plugin mutation → definite refusal → finish Agent → explicit mutation succeeds. | Plugin Manager has activity admission; onboarding bypassed that gate. Backend owner is correcting shared admission. |
+| FRESH-05 | Check Registry → newer/older/missing advertised entry → plugin card/details → valid local replacement or honest unavailable acquisition. | Card badges absent; opaque disabled activation hid already projected blockers. Same-version moved source could not be replaced from Shell. |
+| FRESH-06 | Reviewed Registry snapshot A → newer B → replay A; prose-only changes; additive catalog imports. | Real disposable SQLite reproduction found old snapshot replay could regress advertised version; snapshot identity omitted listing prose. No automatic source mirroring or live publication. |
+| FRESH-07 | OAuth setup loses response → bounded unconfirmed display → read same operation; discovery succeeds with zero tools or expires. | Confirmed missing UI deadlines could leave permanent busy state; success presentation did not distinguish zero admitted tools. No automatic effect retry. |
+| FRESH-08 | Reopen setup after settings changes → delayed prior inspection → repair dialog → check readiness. | Added stale inspection fence and fresh explicit-open read; preserves current defaults and keeps setup/conversation mounted during exact-plugin repair. |
+| FRESH-09 | Explicit image/web role selection → save customized profile → fresh authorization → provider-owned execution. | Backend already supports exact optional roles, but editors had no controls to add missing roles. Extend existing contracts without implicit authority expansion. |
+
+Focused parent verification after the first repair/navigation slice:
+`npm run test:interaction -- src/host/onboarding/OnboardingWizard.interaction.test.tsx src/host/onboarding/OnboardingInference.interaction.test.tsx src/host/onboarding/OnboardingProviders.interaction.test.tsx src/host/onboarding/OnboardingWizard.secrets.interaction.test.tsx src/bridge/onboarding/onboardingClient.test.ts`
+from `shell/web`: **83 passed (5 files, 3.78 seconds)**. This is slice evidence,
+not the final integrated result. Final cross-boundary checks and cleanup follow.
+
+Additional reproduced boundary defect (FRESH-10): profile/model/Memory/connection
+inspection sometimes joined a mounted immutable release against the latest
+mutable source catalog. An unactivated source edit therefore removed valid
+choices or availability. These reads now borrow checked mounted publication
+evidence; canonical lifecycle changes still invalidate it. New-loading and
+worker-launch artifact checks retain their existing semantics. Regression
+evidence includes the actual function-tool composition HTTP route, static and
+exact model choices, sequential Memory child authority, and connection defaults.
+
+Focused verification completed during this audit:
+
+- `npm run test:interaction -- src/host/app/SurfaceHost.interaction.test.ts src/host/onboarding/OnboardingWizard.interaction.test.tsx src/bridge/onboarding/onboardingClient.test.ts`
+  from `shell/web`: **62 passed**, including nested repair focus return and
+  superseded onboarding inspection/spinner ownership.
+- `npm run test:interaction -- src/host/system/connections/OAuthConnectionSetup.interaction.test.tsx src/host/system/connections/RemoteToolSetup.interaction.test.tsx src/bridge/connections/remoteToolClient.test.ts src/host/system/connections/SystemConnectionsPanel.interaction.test.tsx src/host/permissions/SystemRelevancePermissionsPanel.interaction.test.tsx src/host/permissions/FunctionToolGrantPanel.interaction.test.tsx`:
+  **109 passed**. After adding explicit Open profiles navigation, its two affected
+  connection panel/setup test files passed **37 tests**.
+- `.venv/bin/python -m unittest tests.integration.extensions.catalogs.test_http_catalog_setup -q`:
+  **4 passed** (56.364 seconds).
+- `.venv/bin/python -m unittest tests.integration.connections.test_source_observation tests.integration.connections.test_http_connections.HttpConnectionRouteTests.test_get_connections_smoke_lists_record_and_resolved_default -q`:
+  **10 passed** (126.008 seconds); mounted-default regression failed before its fix.
+- `.venv/bin/python -m unittest tests.integration.agents.function_tools.profiles.test_composition_choice_continuity -q`:
+  **2 passed** (25.119 seconds). Source edit preserves exact choices without journal
+  changes; disable before/during metadata inspection returns unavailable.
+- `.venv/bin/python -m unittest tests.integration.models.provider_options.test_published_model_provider_options tests.integration.agents.runs.composition.test_sequential_options -q`:
+  **10 passed** (116.522 seconds).
+- `.venv/bin/python -m unittest tests.integration.onboarding.test_http_onboarding tests.unit.app.services.onboarding.test_commands tests.integration.extensions.lifecycle.test_http_plugin_lifecycle -q`:
+  **31 passed** (90.755 seconds).
+- `.venv/bin/python -m unittest tests.unit.app.development.test_development_supervisor_process -q`:
+  **1 passed** (21.824 seconds), real CLI/HTTP install → enable → activate → disable,
+  three replacements with stable listener/lifetime/browser binding, then clean stop.
+- `.venv/bin/python -m tools.development.reliability_rehearsal --plugin-root /Users/ivansivak/dev/projects/branespace_plugins --work-dir /private/tmp/branespace-reliability-integrated-20260925`:
+  **passed, exit 0**, all twelve milestones; `embedding_calls=15`, `indexes=1`.
+  Includes concurrent turns/indexing, finalization source advance, deterministic
+  receipt failure, restart, partial rebuild/revocation, explicit recovery, release
+  and 4D→8D changes, query contention, and record-plugin disable/recovery. Injected
+  uncertain-receipt warnings are expected evidence and remain authoritative.
+
+Actual browser slices used production components and isolated fixtures: saved
+model/Next/custom provider model and image-role selection (5287); plugin badges,
+moved-source replacement and detail actions (5288); OAuth lost-read recovery,
+empty→three-tool discovery and permission refresh failure/recovery (5289).
+Those slice servers and tabs were closed. These are deterministic compatibility
+checks, not live Cloudflare OAuth or paid image-generation validation.
+
+Registry checks in the sibling Web monorepo: the development catalog verifier
+passed **16 tests**, the source Worker metadata verifier and Worker TypeScript
+check passed. The real Ollama 0.1.17 reviewed snapshot was imported into disposable
+D1/R2 only. Core's actual Registry client verified discovery, manifest/artifact
+digests and stable whole-catalog revision via port 5291 using
+`apps/registry/scripts/verify_development_http.py --core-root /Users/ivansivak/dev/projects/branespace --bundle /private/tmp/branespace-registry-audit-20260925/real-ollama-review --origin http://127.0.0.1:5291`.
+Remote acquisition remains explicitly unavailable under the current decision;
+advertised metadata never authorizes executable installation.
+
+Combined browser rehearsal, first pass (real Registry 5291, normal supervised
+Core 8877, Shell 5273, deterministic Ollama HTTP fixture 8878): blank home →
+Registry identity confirmation → real Ollama preparation → inference/embedding
+selection → defaults → separate profile/query/model/indexing grants → Finish
+setup passed. Two Agent turns completed, and the second inference received the
+first turn's retained Memory marker. No indexing incident was logged. Browser
+reload retained both replies and the authorized exact profile.
+
+The combined pass also exposed three additional defects that isolated slices
+missed; they are regression seeds and must be resolved before closeout:
+
+- FRESH-11: a second tab opened during an ordinary Agent turn displayed
+  “Computer-operation approval unavailable” and an approval badge despite no
+  pending computer operation. It cleared at turn completion. The read path
+  checked presenter affinity before checking absence. Recovery must distinguish
+  absence for another valid same-authority tab from access to an actual pending
+  packet; exact decision ownership remains unchanged.
+- FRESH-12: onboarding's exact-plugin repair opened the plugin dialog before
+  its parent Settings dialog. The child existed in the DOM but was hidden behind
+  the modal parent; Settings also retained the old source inventory on reopening.
+  Real accessibility state, not just dialog text existence, exposed this defect.
+- FRESH-13: after successful monotonic onboarding expansion, the source-only
+  Core Conversations plugin incorrectly offered Reload activated release. Its
+  exact inert declaration was present in publication metadata, but omitted from
+  the runtime-bearing digest list used by the new flag.
+
+Focused architecture command:
+`.venv/bin/python -m unittest tests.architecture.repository.test_import_and_core_boundaries tests.architecture.plugins.test_source_catalog_boundaries tests.architecture.plugins.test_runtime_activation_boundaries tests.architecture.memory.test_memory_runtime_boundaries tests.architecture.connections.test_connection_lifecycle_boundaries tests.architecture.models.inference.test_bound_model_inference_architecture -q`
+ran **101 tests: 99 passed, 2 failed**. One new failure correctly rejected a
+runtime-aware helper inside the inert connection lifecycle module; that helper
+was moved to the runtime-aware composition boundary without relaxing the
+guard. The other was a pre-existing stale Core Conversations 0.2.3/text-only
+fixture: `HEAD` already contains 0.2.4 and four image facets. Its exact expected
+manifest was aligned with that baseline, and the individual guard then passed.
+
+The connection architecture guard and mounted-default HTTP regression then
+passed together (**2 tests, 14.813 seconds**). The runtime-aware code belongs in
+server composition; the inert lifecycle query module has no remaining change.
+
+Combined-pass corrections and retests:
+
+- FRESH-11: the presenter now permits another explicitly identified, live tab
+  under the same authority to read only proven absence of a pending approval.
+  Pending packets, decisions and uncertain inspections retain their original
+  presenter rules. Accepted ADR-123 and its exact companion record this narrow
+  distinction. The real HTTP sequence none → pending → wrong-tab refusal →
+  owner denial → none and its ADR guard passed (**2 tests, 12.775 seconds**).
+- FRESH-12: Settings opens/registers before its requested nested dialog and
+  refreshes its plugin inventory on reopening. Actual browser retest passed:
+  onboarding → Review Agentic engine → focused/topmost plugin details, showing
+  installed 0.3.25 and staged source 0.3.26 → close details → close Settings →
+  focus returns to Review in the preserved onboarding wizard. No manual Refresh
+  was needed. Failed inventory reads retain details but disable stale actions.
+- FRESH-13: exact inert declarations captured during first-run expansion count
+  as current without requiring a runtime entrypoint. Regression first failed
+  with a false reload flag; the inert-release and different-artifact cases then
+  passed (**2 tests, 28.654 seconds**).
+- FRESH-14: staged source-only engine version change left the exact saved
+  profile Ready, but a third actual Agent turn failed before Run admission.
+  Read-only `SQLiteAgentSessionTurnStore` inspection found `unavailable`, with
+  no invocation/job/run identity; the first two turns completed. Execution
+  currentness and bound model callback paths still read mutable source catalogs
+  rather than the checked mounted publication. This is a separate execution
+  join from the FRESH-10 inspection fix; final regression/rehearsal follows.
+
+Exact focused commands for these fixes:
+
+```sh
+.venv/bin/python -m unittest tests.integration.agents.runs.sequential.http.test_route_responses.SequentialHttpRouteResponseTests.test_second_live_tab_reads_absence_but_cannot_read_another_tabs_pending_packet tests.architecture.conversations.test_accepted_durable_agent_session_adr.AcceptedDurableAgentSessionAdrTests.test_other_presenter_can_only_read_proven_approval_absence -q
+.venv/bin/python -m unittest tests.integration.onboarding.test_upgrade_recovery.OnboardingUpgradeRecoveryTests.test_inert_onboarding_release_is_current_until_explicit_replacement tests.integration.onboarding.test_upgrade_recovery.OnboardingUpgradeRecoveryTests.test_inventory_detects_same_manifest_with_different_activated_artifact -q
+```
+
+Additional final model/editor checks: seven Shell files passed **85 tests**;
+native-tool/onboarding bridge files passed **28 tests**. Sequential HTTP options
+passed **11**, endpoint composition **9**, native-tool options **3**, and the
+final Memory/model rejection subset **8**. These verify exact custom/saved
+choices, explicit provider preservation, native role identity including plugin
+owner, and retained rejection after a source edit; no model-name list was added
+to Core or Shell.
+
+```sh
+npm --prefix shell/web run test:interaction -- src/host/system/composition/SystemProfileSelection.interaction.test.tsx src/host/system/composition/SystemProfileConfiguration.interaction.test.tsx src/host/system/composition/SystemProfileMutations.interaction.test.tsx src/host/system/profiles/functionTools/FunctionToolProfileEditor.interaction.test.tsx src/host/system/profiles/configuration/ProfileControls.interaction.test.tsx src/host/system/profiles/configuration/NativeToolFields.interaction.test.tsx src/bridge/onboarding/onboardingClient.test.ts
+npm --prefix shell/web run test:interaction -- src/bridge/onboarding/nativeToolOptions.test.ts src/bridge/onboarding/onboardingClient.test.ts
+.venv/bin/python -m unittest tests.integration.agents.runs.composition.test_sequential_http_options -q
+.venv/bin/python -m unittest tests.integration.agents.runs.sequential.http.test_endpoint_composition -q
+.venv/bin/python -m unittest tests.integration.onboarding.test_native_tool_options -q
+.venv/bin/python -m unittest tests.integration.agents.runs.sequential.memory.test_child_authority.SequentialMemoryChildAuthorityTests.test_retention_model_rejection_survives_unactivated_source_edit tests.integration.agents.runs.sequential.memory.test_child_authority.SequentialMemoryChildAuthorityTests.test_clean_home_derives_exact_settings_children_without_granting_them tests.integration.extensions.settings.test_plugin_settings_commands.ModelProviderOptionInspectionTests tests.integration.models.provider_options.test_model_provider_options_facet.ModelProviderOptionsQueryTests.test_exact_inspection_treats_a_substituted_model_as_trusted_rejection -q
+```
+
+Supervisor/browser-authority slice: **60 tests passed (14.865 seconds)**;
+runtime-activation/ADR slice **23 passed (4.790 seconds)**. Two additional
+coordinator startup-stop cases brought the final coordinator/ADR subset to
+**9 passed**. The real process test above remains the integration evidence.
+
+```sh
+.venv/bin/python -m unittest tests.unit.app.development.test_development_supervisor tests.unit.app.runtime.test_web_shell_supervisor tests.unit.app.runtime.test_web_shell_supervisor_restart_safety tests.integration.governance.authority.test_development_shell_recovery tests.integration.governance.authority.test_http_shell_authority_handoff tests.architecture.repository.test_project_metadata.AcceptedControlledRuntimeRolloverAdrTests -q
+.venv/bin/python -m unittest tests.architecture.repository.test_project_metadata.AcceptedControlledRuntimeRolloverAdrTests tests.architecture.plugins.test_runtime_activation_boundaries -q
+.venv/bin/python -m unittest tests.unit.app.development.test_development_supervisor tests.architecture.repository.test_project_metadata.AcceptedControlledRuntimeRolloverAdrTests -q
+```
+
+FRESH-14 correction: initial Agent currentness now checks the captured mounted
+generation against canonical lifecycle state. The presealed model child retains
+the same checked publication for subsequent callbacks. Its exact caller/provider
+selection is validated, and incomplete or substituted publication custody is
+rejected. Source edits do not silently load a new release; staged executable
+tampering, canonical disablement and revoked grants still stop execution.
+The following commands passed **19 + 3 + 1 + 1 tests**, respectively
+(245.262, 78.821, 14.858 and 14.563 seconds):
+
+```sh
+.venv/bin/python -m unittest tests.integration.agents.runs.sequential.execution.test_prelaunch_currentness tests.integration.agents.runs.sequential.execution.test_currentness -q
+.venv/bin/python -m unittest tests.integration.models.inference.test_bound_model_inference_invocations.BoundModelInferenceInvocationTests.test_published_child_loads_once_but_rechecks_revocation_and_changeback tests.integration.models.inference.test_bound_model_inference_invocations.BoundModelInferenceInvocationTests.test_legacy_child_keeps_full_runtime_observations tests.integration.agents.runs.sequential.execution.test_model_callback.SequentialAgentModelCallbackTests.test_currentness_and_grant_drift_fail_before_the_bound_leaf_effect -q
+.venv/bin/python -m unittest tests.integration.agents.runs.sequential.admission.test_consumption_authority_fence.SequentialAgentConsumptionAuthorityFenceTests.test_model_grant_revoked_before_begin_invalidates_zero_lifecycle -q
+.venv/bin/python -m unittest tests.integration.agents.runs.sequential.admission.test_published_execution -q
+```
+
+Final independent review found FRESH-15: lost-response activation recovery could
+self-verify an observed mounted artifact when the owner's canonical comparison
+was unknown. Recovery now requires explicit owner confirmation that canonical
+activation and mounted release correspond. Null or omitted comparison evidence
+retains the authority hold. This also means older Core inventory responses that
+omit the field cannot certify managed activation recovery. Normal inactive
+enablement remains verifiable. Exact helper and bootstrap-path tests passed
+**28 + 37 tests**; typecheck and the amended ADR structural assertion passed.
+
+```sh
+npm --prefix shell/web run test:interaction -- src/host/system/plugins/pluginRuntimeReconciliation.test.ts
+npm --prefix shell/web run test:interaction -- src/bootstrap/trustedShellRecovery.test.ts src/bootstrap/trustedShellBootstrap.test.ts
+.venv/bin/python -m unittest tests.architecture.repository.test_project_metadata.AcceptedControlledRuntimeRolloverAdrTests.test_adr_164_is_accepted_bounded_and_reciprocal -q
+```
+
+Combined browser update sequence passed: exact Engine replacement 0.3.25 →
+0.3.26, enable, confirm activation, three controlled Core replacements on the
+same listener, browser authority recovery, explicitly reopened onboarding,
+unchanged inference/embedding selections, review the changed exact context
+permission, Finish setup, conversation Ready. No manual Core restart was needed
+for this update. A concurrent development HMR source edit reloaded the page
+after activation, so setup was explicitly reopened rather than claiming that
+an open wizard survived that source-code reload.
+
+A subsequent deliberately separate cold restart failed before child readiness
+and was retained as FRESH-16. Evidence is in the disposable
+`core.log`; the successful generation chain was also copied to
+`core-first-generation-chain.log`. No startup result was represented as success.
+
+FRESH-16 diagnosis reproduced macOS `TIME_WAIT`: closed accepted connections
+prevented the development launch from immediately reserving its fixed port
+with `SO_REUSEADDR=0`. Development now uses address reuse without `SO_REUSEPORT`;
+installed listener defaults are unchanged. An occupied live listener still
+refuses startup, and a bind failure now reports a bounded useful diagnostic.
+The final process regression and cleanup are recorded below.
+
+Final combined browser retest passed on the corrected sources. A complete
+Core stop/start recovered the existing bookmarked conversation without consuming
+the new one-time launch link. With canonical engine 0.3.26 still active, a source
+manifest was temporarily changed to 0.3.27 and the exact previously failing
+prompt was submitted again. It completed in **26 seconds**, with one real Agent
+fixture inference, one Memory retention inference, three embedding calls and
+confirmed recalled Memory. The second tab was observed during execution with
+normal progress and no false approval warning, then returned to Ready.
+Operational status was **Normal**. No indexing receipt incident or Core
+exception was logged during this successful run. The temporary source manifest
+was restored to 0.3.26 afterward; no lifecycle event was hidden or rewritten.
+
+The final architecture check initially caught the two new private model custody
+fields missing from its exact structural fixture. The fixture now includes
+their exact types and asserts nonserialized/noncomparison defaults; the existing
+behavior test rejects half-missing and wrong-caller proof. Its **7 architecture
+tests pass**. Final Ruff check/format passed all **61 changed Python files**;
+TypeScript typecheck and whitespace checks passed. The skill structure checker
+passed the final **62 affected source-directory scopes** without exceptions.
+
+Remaining bounded performance gap: the first two-tab rehearsal made 3,879
+Ollama `/api/show` metadata requests over approximately 25 minutes versus four
+generation requests. Exact provider inspection intentionally verifies `/tags`
+before and after `/show`; no provider metadata cache exists or was bypassed.
+Inference, Memory inference and Memory embeddings each request inspection during
+availability checks. HTTP access logs were not enabled, so the exact share due
+to profile polling versus indexing inspection is unmeasured. No speculative
+cache or authority shortcut was introduced. This does not block the verified
+lifecycle/recovery flow but merits a separate measured performance slice.
+
+Unsupported/unrun boundaries remain explicit: no live Cloudflare OAuth/tool
+call, paid cloud inference or image generation was performed; those adapter/UI
+paths used deterministic fixtures. Remote plugin acquisition remains outside
+the current accepted milestone. No exhaustive suite, release qualification,
+compatibility repin, production Registry publication or release-artifact build
+was run. The old user home and user-owned servers were not changed.
+
+FRESH-16 final verification passed:
+
+```sh
+.venv/bin/python -m unittest tests.unit.app.development.test_development_supervisor_process -q
+.venv/bin/python -m unittest tests.unit.app.development.test_development_supervisor tests.unit.app.runtime.test_web_shell_supervisor tests.unit.app.runtime.test_web_shell_supervisor_restart_safety -q
+```
+
+The process module passed **2 tests (25.335 seconds)**: actual CLI lifecycle,
+open HTTP keep-alive → SIGTERM → proven `TIME_WAIT` refusal with the old bind
+policy → immediate same-home/same-port restart → existing browser binding
+renewal under a new supervisor lifetime; and refusal of an occupied live
+listener. The coordinator/shared-supervisor subset passed **33 tests**.
+
+The complete browser harness was launched with
+`.venv/bin/python -u /private/tmp/branespace-fresh-workflow-20260925/driver.py --registry-url http://127.0.0.1:5291`,
+then with `--resume` for the full restart. It staged supported plugin sources,
+used a disposable home and an HTTP Ollama fixture, and launched the normal
+`branespace serve --shell-url` interface. The final source-change turn passed
+after restart; the initial failure remains visible in history as evidence.
+
+Cleanup confirmed: both rehearsal tabs closed; driver/Core/model exited **0**;
+Vite and Registry stopped intentionally with SIGINT. `lsof -nP -iTCP:5273
+-iTCP:5291 -iTCP:8877 -iTCP:8878 -iTCP:9230 -sTCP:LISTEN` returned no listeners.
+The recorded final `launch_consumed=false` confirms bookmark renewal used the
+existing browser binding, not a new trusted launch. Disposable evidence remains
+under `/private/tmp/branespace-fresh-workflow-20260925`,
+`/private/tmp/branespace-reliability-integrated-20260925` and
+`/private/tmp/branespace-registry-audit-20260925`.
+
+
+### User-requested fresh development reset — 2026-09-25, 11:38 UTC
+
+Operational reset only. The user stopped all three servers and requested a
+fresh environment. Guarded checks confirmed no listeners on 8774, 5173 or 5179
+and no open files under the reset targets. Three existing paths (development
+home, local Registry state and Shell Vite cache) were moved into the private
+archive `/Users/ivansivak/Branespace-reset-archives/20260925T113814.317619Z`.
+Source trees, earlier archives and browser storage were preserved.
+
+The normal initializer applied 67 migrations to the new 0700
+`/Users/ivansivak/.branespace-dev`. Doctor reports healthy, 30 valid source
+manifests, zero installed/enabled/activated/loaded plugins and zero active
+grants. Onboarding is `needs_setup`, without provider connections or model
+defaults. The local Registry was initialized with four migrations and seven
+current, verified, non-publishable development snapshots. Catalog/source check
+reports `matches: true`, no differences. All three servers remain stopped.
+
+Commands (all successful; final lsof returned 1 with no listeners):
+
+```sh
+.venv/bin/python -B /Users/ivansivak/dev/projects/branespace_web/apps/registry/scripts/development_catalog.py --core-root /Users/ivansivak/dev/projects/branespace --sources /private/tmp/branespace-reset-20260925T113739.457707Z/sources.json --output /private/tmp/branespace-reset-20260925T113739.457707Z/catalog
+.venv/bin/python -B /Users/ivansivak/dev/projects/branespace_web/apps/registry/scripts/development_catalog.py --verify /private/tmp/branespace-reset-20260925T113739.457707Z/catalog
+.venv/bin/python -B /private/tmp/branespace-reset-20260925T113739.457707Z/reset.py
+# From ../branespace_web:
+WRANGLER_SEND_METRICS=false CI=1 WRANGLER_LOG_PATH=/private/tmp/branespace-reset-20260925T113739.457707Z/registry-import.log npm run registry:catalog:import:local -- --core-root /Users/ivansivak/dev/projects/branespace --bundle /private/tmp/branespace-reset-20260925T113739.457707Z/catalog --persist-to /Users/ivansivak/dev/projects/branespace_web/.wrangler/state/registry
+# From Core:
+.venv/bin/python -B -m branespace doctor --home /Users/ivansivak/.branespace-dev --plugin-source-root plugins --plugin-source-root ../branespace_plugins --plugin-source-root ../branespace_plugins/agentic_computer_resource_local/plugins
+.venv/bin/python -B -m branespace onboarding status --home /Users/ivansivak/.branespace-dev --plugin-source-root plugins --plugin-source-root ../branespace_plugins --plugin-source-root ../branespace_plugins/agentic_computer_resource_local/plugins
+.venv/bin/python -B /Users/ivansivak/dev/projects/branespace_web/apps/registry/scripts/development_catalog.py --core-root /Users/ivansivak/dev/projects/branespace --sources /private/tmp/branespace-reset-20260925T113739.457707Z/sources.json --check /private/tmp/branespace-reset-20260925T113739.457707Z/catalog
+lsof -nP -iTCP:8774 -iTCP:5173 -iTCP:5179 -sTCP:LISTEN
+```
+
+Safe reset metadata is `/private/tmp/branespace-reset-20260925T113739.457707Z/result.json`.
+No model calls, product suites, production publication or release qualification
+were performed. Use the new trusted launch URL from Core in a fresh tab when
+retesting; the old home's browser authority is not carried into the new home.
+
+
+### Concurrent sessions and authorization responsiveness — 2026-09-25
+
+R&D slice prompted by a new session's authorization timing out while another
+session was running. This is a bounded concurrency investigation, not release
+qualification or an unlimited-session throughput claim. The existing dirty
+worktree and user-owned services/home remain separate from this rehearsal.
+
+| Scenario | Expected result | Baseline / evidence | Verification status |
+| --- | --- | --- | --- |
+| CONC-01: held inference → open another session → inspect profile | Read completes independently of the first inference | Actual staged Ollama/Agent/Memory plugins, normal supervised Core, disposable home, Vite and browser: second session reaches `Run profiles unavailable` / request timed out while first response remains held; read recovers after release. `/private/tmp/branespace-concurrency-20260925/baseline-evidence.json` and model-arrivals timeline preserve failure. | Fixed; four real-plugin model calls overlapped and all four turns completed |
+| CONC-02: concurrent callbacks from exact snapshot, including overlapping local module names | Independent callbacks overlap without changing release provenance | Event-barrier baseline `/private/tmp/test_snapshot_overlap.py`: second callback cannot enter before first completes. | Fixed; focused concurrency, provenance, import and reflection regressions passed |
+| CONC-03: navigate through eight working session views with a six-connection transport budget | Background projections do not starve authorization/control reads | Shell regression reproduces starvation from retained inactive SSE streams. | Focused stream/visibility correction passed; native visibility limitation recorded below |
+| CONC-04: two browser pages, hide/reveal/reconnect while turns continue | Hidden transcript releases stream; selected visible transcript resumes cursor and exact approval attention | Visibility was not tied to stream lifetime. | Focused stream/visibility correction passed; native visibility limitation recorded below |
+| CONC-05: ordinary session worker with independent queued turns | Bounded overlap across sessions; same-session serialization, queued overflow, cancellation and shutdown remain exact | Worker awaited each entire turn before claiming another; ADR-134 explicitly documented the first implementation as single consumer. | Fixed; four running/two queued, shutdown, cancellation and unknown-outcome regressions passed |
+
+Disposable baseline commands:
+
+```sh
+PYTHONPATH=/Users/ivansivak/dev/projects/branespace .venv/bin/python /private/tmp/branespace-concurrency-20260925/driver.py
+BRANESPACE_API_TARGET=http://127.0.0.1:8877 npm --prefix shell/web run dev -- --port 5273 --strictPort
+```
+
+The driver stages actual supported sources, applies the normal stopped-node
+onboarding command, starts the normal supervised `serve --shell-url` interface,
+and directs model traffic exclusively to its loopback protocol fixture. Exact
+profile grants are exercised in the disposable Web Shell. A fixture barrier
+holds the first model response for 43.334 seconds; no live or paid model is
+contacted. The first and second session IDs are retained in the private evidence.
+
+
+The global runtime import lock enclosed complete retained plugin callbacks,
+including network waits. Verified snapshot callbacks now resolve their own
+private modules without replacing ordinary process-global plugin names.
+Registration continues recording logical imported-module provenance, and
+worker-import exclusions, pinned-byte checks and exact grants are retained.
+The independent review caught and closed recursive-package, star/dynamic import,
+reflection, failed-module cleanup and legacy-scope cleanup regressions before
+final verification. Legacy callbacks and clean-exec bootstrap keep their
+existing guarded import path. ADR-016/118 and the exact companion clarify the
+implementation without changing permission or release identities.
+
+The separate ordinary session worker now owns four bounded consumers instead
+of a global single consumer. Excess accepted turns remain in the durable queue;
+same-session nonterminal exclusion and per-resource admission are preserved.
+ADR-134 and its current spine entry were amended before implementation.
+Function-tool Web sessions retain their existing separate 16-owner bound.
+
+In the disposable browser, four independent sessions reached the actual Ollama
+adapter's inference endpoint before any response was released. All four later
+published the expected answer and canonical `completed` turns; Memory retention
+and recalled context also completed. Evidence: `four-active-evidence.json`,
+`completed-evidence.json` and four CLI inspection outputs under
+`/private/tmp/branespace-concurrency-20260925`. This includes actual staged
+plugins, ordinary lifecycle/setup commands and the real Web Shell, not only
+mocked registry callbacks. Related-source authorization was deliberately not
+part of the CLI setup; the expected permission guidance remained visible.
+
+Focused commands/results:
+
+```sh
+.venv/bin/python -m unittest tests.unit.app.runtime.test_plugin_runtime_concurrency tests.unit.app.runtime.test_plugin_runtime_snapshot_imports tests.integration.extensions.runtime_models.test_plugin_runtime_model_embedding_authorities.ModelEmbeddingRuntimeRegistrationTests.test_retained_options_resolver_executes_inside_runtime_import_scope tests.integration.extensions.runtime_memory.test_plugin_runtime_memory_active_generation_pins.MemoryActiveGenerationPinRuntimeRegistrationTests.test_retained_resolver_executes_inside_runtime_import_scope tests.integration.extensions.runtime_agents.test_plugin_runtime_sequential_agent_worker_facets -q
+# 27 passed, 0.024s.
+.venv/bin/python -m unittest tests.unit.app.runtime.test_plugin_runtime_concurrency tests.integration.agents.runs.sequential.admission.test_published_execution -q
+# 11 passed at that checkpoint, 14.226s; later-added loader tests are in the 27-test final selection above.
+.venv/bin/python -m unittest tests.integration.agents.session_execution.test_concurrent_worker.ConcurrentSessionWorkerTests.test_consumer_failure_fences_claims_without_cancelling_sibling_effects tests.integration.agents.sessions.test_agent_sessions.DurableAgentSessionServiceTests.test_concurrent_queue_prechecks_still_claim_a_turn_only_once tests.integration.agents.sessions.test_http_session_activity.HttpDurableAgentSessionTests.test_browser_projection_can_disconnect_while_core_finishes_and_a_fresh_client_reopens tests.integration.agents.sessions.test_response_construction -q
+# 9 passed, 135.875s.
+```
+
+An initial broader runtime compatibility batch was interrupted during expensive
+fixture database migrations; it did not establish a pass and was replaced by
+the focused selection above. No exhaustive suite or qualification gate ran.
+
+
+Additional exact focused commands:
+
+```sh
+.venv/bin/python -m unittest tests.integration.agents.session_execution.test_concurrent_worker tests.architecture.conversations.test_accepted_durable_agent_session_adr.AcceptedDurableAgentSessionAdrTests.test_independent_sessions_have_bounded_consumers_and_unchanged_claim_authority -q
+# 3 passed, 26.432s at the initial two-test concurrency-module checkpoint.
+# The later consumer-failure test was verified separately above.
+.venv/bin/python -m unittest tests.architecture.plugins.test_runtime_activation_boundaries.ArchitectureBoundaryTests.test_runtime_loading_imports_are_confined_to_admitted_composition_paths tests.architecture.plugins.test_runtime_activation_boundaries.ArchitectureBoundaryTests.test_private_snapshot_imports_preserve_exact_authority_and_worker_provenance -q
+# 2 passed, 3.531s after the exact new loader path was added to the owner guard.
+npm --prefix shell/web run test:interaction -- src/modules/agentic/sessions/reconnection.interaction.test.ts src/modules/agentic/sessions/computerApproval.interaction.test.ts src/modules/agentic/sessions/activity.interaction.test.ts src/modules/agentic/sessions/readerFollow.interaction.test.ts
+# Final 44 passed, 2.43s; no excluded activity test.
+npm --prefix shell/web run typecheck
+# Passed.
+git diff --check
+# Passed.
+```
+
+The first architecture batch had 24 passes and one failure because the new
+private loader was outside the explicit approved import-owner list. Only its
+exact application-runtime path was added, with the ADR-016/118 rationale; the
+updated owner guard and new provenance invariant passed. No generic import
+allowance was introduced. Scoped Ruff and affected-directory structure checks
+also passed.
+
+CONC-06: the pre-existing 512-item activity burst exceeded its unchanged ten-
+second test budget (10.81s and 10.39s). Source inspection showed a complete
+transcript rebuild per item. DOM rendering now coalesces a synchronous decoded
+burst into one microtask while all validated items and cursors are accepted
+immediately. Canonical state, stop/terminal transitions and disposal invalidate
+pending paints. The final full four-file interaction selection above passes,
+including the original burst bound, exact cursor 514 and stale preview fences.
+
+Final integrated check used the completed Core source after a second controlled
+restart of only the disposable driver (`driver.py --resume`). The existing
+bookmarked browser session renewed its binding without consuming the newly
+printed handoff. With its inference held, a second browser page opened another
+saved session, inspected the same exact profile and dispatched its own turn.
+Both requests overlapped and completed; a browser reload preserved the two
+canonical exchanges. Evidence: `restart-two-tabs-evidence.json`,
+`final-completed-evidence.json` and `final-session-*.txt` under the rehearsal
+root. No profile reauthorization, warning suppression or effect replay was
+used to obtain this result.
+
+Cleanup: both rehearsal browser pages closed; driver/Core/model exited 0;
+Vite 5273 stopped deliberately with SIGINT (130). The separate visibility-only
+fixture's Vite 5286 and pages were also removed. Final
+`lsof -nP -iTCP:5273 -iTCP:5286 -iTCP:8877 -iTCP:8878 -sTCP:LISTEN`
+returned no listeners (exit 1). Disposable evidence is retained; no live home,
+user service, Registry state or paid model was changed.
+
+Remaining limits: this proves four real-plugin sessions and two browser pages,
+plus eight-session bounded-transport and six-turn admission regressions; it is
+not a large-scale capacity benchmark. Ordinary durable dispatch is bounded to
+four consumers, and hosted function-tool turns keep their separate 16-owner
+bound. Same-session, physical-computer-resource, exact relevance-route and
+lifecycle admission fences remain intentional. Metadata polling amplification
+and large-scale background approval polling are not characterized by this
+slice. Native browser hide/reveal could not be certified because automation
+kept the document visible and its security check denied changing focus
+emulation; deterministic visibility, late-response and cleanup tests passed.
+No general Python serialization compatibility, provider GPU parallelism,
+remote multi-user support or release qualification is claimed.
+
+## Related-conversation warning stability — 2026-09-25
+
+R&D follow-up to the reported blinking error above the composer. Expected:
+ordinary loading, safe pre-dispatch deferral and obsolete responses do not
+manufacture failures; a confirmed failure remains actionable until a validated
+result or authoritative no-routes response proves it resolved. This is bounded
+transition coverage, not a claim about every transient network failure.
+
+| Scenario | Baseline / finding | Correction and regression evidence |
+| --- | --- | --- |
+| WARN-01: failed lookup → unchanged canonical snapshots | Failure cleared its focus key; the next snapshot automatically repeated the same query and could erase the warning. Existing no-retry tests only advanced timers. | Retain the failed focus key. Snapshots cannot retry it; explicit retry/new focus still work. Controller and complete Workspace/alert tests cover stable failure and focus. |
+| WARN-02: known failure → indexing pending or stale read | Pending indexing erased the failure before a successful replacement; background inactive snapshots also cleared it. | Preserve known failure through pending/409/inactive refresh. A validated result clears it. Tests cover unavailable, revoked permission and unconfirmed indexing, plus stale replies and release/reactivation. |
+| WARN-03: shared query lane busy before dispatch | Both first-page and continuation deadlines began in the queue. A still-current view could expire without dispatch. | Allocate the request deadline when the still-eligible view receives the lane. Real deadline regressions hold the preceding call beyond 20s/8s and then admit exactly once. |
+| WARN-04: dispatched continuation times out | Aborted signal made the catch ignore its own failure, preserving current freshness and a reusable cursor. | Keep only a degraded prefix, discard the cursor and retain the failure; no automatic retry. Duplicate queued continuation is fenced. |
+| WARN-05: canonical append → next indexing Job not yet admitted | Both message and federation HTTP pipelines returned 503 during normal incremental catch-up. | Read the maintenance owner's bounded scheduling eligibility, existing promoted binding and exact authority. Return 425 only for an unchanged eligible target with a live owner; queries neither plan nor start maintenance. Missing index, stopped owner, invalid/revoked binding, unavailable worker, failed/unknown successor and failed scope enumeration stay unavailable/attention. |
+| WARN-06: worker admits/promotes successor during query validation | Strict equality to the prior promoted record could reintroduce 503 while the next generation was proceeding normally. | Accept only exact same route/target/binding/maintenance scope in active, promotion-reserved or promoted state as a deferrable read; preserve invalidation/unknown fences. |
+| WARN-07: isolated lookup transport failure → healthy Core | Any network error or 502 retired the entire Shell authority, causing successful renewal and repeated lookup/inventory refresh. | One coalesced, two-second public status read distinguishes reachability from a single failed operation. Keep the original failure; never replay it. 401, expiry, explicit retirement and genuine connectivity loss still retire authority. Focused tests and the final real-browser fault/recovery sequence pass. |
+
+Baseline: the pre-existing three-file Shell selection passed 32 tests. Added
+controller regressions then reproduced six failures (same-focus retry, three
+pending-after-failure variants, inactive clearing, queued deadline), preserved
+in `/private/tmp/branespace-semantic-warning-baseline.log`. Two additional
+continuation regressions failed before their correction. The backend HTTP gap
+regression also failed with actual 503 versus expected 425 before its patch.
+
+The Shell fix changes the owning state transitions, not alert styling or an
+arbitrary debounce. Chrome already retained the same shared alert through a
+refresh. Confirmed failures are not hidden because an agent is working.
+No permission, exact release identity, canonical source, ranking algorithm,
+persistence contract or uncertain-effect retry policy changed. The maintenance
+observation is application composition over existing owner facts; there is no
+new kernel abstraction, query-triggered indexing or model call.
+
+Focused Shell verification:
+
+```sh
+npm --prefix shell/web run test:interaction -- src/modules/agentic/semantic/neighborhood.test.ts src/modules/agentic/semantic/workspaceNeighborhood.interaction.test.ts src/modules/spatial/workspace/module.interaction.test.ts src/host/workspace/composition/WorkspaceIndexingRecovery.interaction.test.tsx
+# 53 passed, 2.50s.
+npm --prefix shell/web run typecheck
+# Passed.
+```
+
+Disposable real-interface evidence is under
+`/private/tmp/branespace-semantic-warning-20260925`. The normal supervised
+`branespace serve` uses a fresh home, staged actual Ollama/Agentic Engine/Memory/
+Local Vector/Core Conversations plugins, Core 8877, Vite 5273 and a free loopback
+model-protocol fixture on 8878. Setup uses the normal onboarding command, then
+exact profile, embedding, indexing and relevance grants through the actual UI.
+No live home, user service, paid provider, Registry or active live release is
+modified. Safe manifests/versions are retained in `staged-plugins.json`.
+
+The first completed chat produced 16 explicit 425 responses followed by two
+200 responses over 34.456s; the Shell loaded zero related results, correctly for
+one conversation, with no observed failure panel. The canonical source reached
+revision 2 and the actual index promoted generation 2. Evidence:
+`first-conversation-evidence.json`. Recovery/failure rehearsal and final backend
+verification follow below.
+
+Final backend verification:
+
+```sh
+.venv/bin/python -m unittest tests.integration.relevance.maintenance.test_indexing_attention_http tests.unit.app.services.relevance.test_production -q
+# 27 passed, 17.352s.
+.venv/bin/ruff check branespace/app/services/relevance/maintenance/runtime.py branespace/app/services/relevance/query/local_execution.py branespace/app/services/relevance/query/preparation.py branespace/app/services/relevance/runtime/production.py tests/integration/relevance/maintenance/test_indexing_attention_http.py tests/unit/app/services/relevance/test_production.py
+# Passed.
+```
+
+Independent review found the successor-observation race and the existing
+512-active-scope admission gate. Both are included in the final implementation
+and negative coverage. Two intermediate successor-race tests initially failed
+because the fixture used a SQLite connection from the wrong thread; those are
+fixture mistakes, not evidence of a product defect. Final race tests perform
+actual admission/promotion on the request thread's own connection. The final
+bounded review reported no remaining concrete blocker.
+
+The installed skill's read-only structure checker passed for
+`shell/web/src/modules/agentic/semantic`,
+`shell/web/src/host/workspace/composition`,
+`branespace/app/services/relevance`, and
+`tests/integration/relevance/maintenance`, using:
+
+```sh
+python3 -B /Users/ivansivak/.agents/skills/elite-software-engineering/scripts/check_repository_structure.py --root <scope> --json
+```
+
+Final source was loaded by restarting only the owned disposable Core after
+focused tests passed; saved grants and the bookmarked browser session were
+retained, without replaying the completed turn or consuming a new handoff.
+
+The next completed browser turn on the final backend produced 14 explicit 425
+responses followed by two 200 responses, with no observed lookup-failure panel.
+The real index reached promoted generation 3, indexed through canonical revision
+4 (`final-durable-index-evidence.json`). This is a bounded two-turn rehearsal,
+not a throughput or indefinite-liveness claim.
+
+Architecture checks also passed:
+
+```sh
+.venv/bin/python -m unittest tests.architecture.application.test_service_and_cli_layout_boundaries.ArchitectureBoundaryTests.test_operational_recovery_uses_public_relevance_owner_contracts tests.architecture.application.test_service_and_cli_layout_boundaries.ArchitectureBoundaryTests.test_app_services_do_not_import_surfaces_server_or_cli tests.architecture.repository.test_import_and_core_boundaries.ArchitectureBoundaryTests.test_sqlite_code_lives_only_in_data_layer -q
+# 3 passed, 6.255s.
+```
+
+The final negative browser check blocked only the disposable tab's related-query
+URL using CDP. It exposed another concrete interaction: one failed optional
+request invalidated the entire retained Shell authority. Core remained reachable,
+renewals succeeded, and inventory recovery repeatedly started another related
+query. This was not a provider failure, a Core restart, or an uncertain indexing
+effect. The block was removed after preserving the observation; its correction
+and final recovery evidence follow below.
+
+The transport correction uses the existing typed public status reader. It does
+not establish authority or runtime identity, mint credentials, or release a
+managed-restart hold. Protected commands still validate their process-local
+bearer in Core; a replacement Core rejects an old bearer with 401. Independent
+review against current Accepted ADR-162 and its exact companion found no new
+authority contract or effect-replay path.
+
+```sh
+cd shell/web
+npm run test:interaction -- src/bridge/authority/trustedShellSession.test.ts src/bridge/operational/statusClient.test.ts
+# 27 passed, 611ms.
+npm run typecheck
+# Passed.
+```
+
+The two isolated network/502 regressions failed against the baseline before the
+fix. Final coverage includes concurrent failures sharing one probe, a stalled
+response header or body, malformed status, uncertain mutation responses, and
+late replies after 401, expiry or explicit retirement. One existing exact-command
+fixture omitted the already-defined `listNativeToolOptions`; its expectation
+was repaired without adding a product operation. Structure checks also passed
+for `shell/web/src/bridge/authority` and `shell/web/src/bridge/operational`.
+
+Final browser verification on the unchanged disposable home:
+
+- Reloaded the bookmarked session with the final Shell source; both completed
+  turns and saved authorizations remained available.
+- Blocked only the related-query URL. The shared error panel appeared with
+  **Try again**, while command authority remained active.
+- Clicked the ordinary conversation **Refresh** control. Canonical session,
+  stream and corpus responses were 200; the complete post-failure capture had
+  zero repeated lookup requests and zero browser renewals. The same warning
+  and control remained visible.
+- Removed the block. The warning remained until **Try again** made exactly one
+  lookup, received 200, loaded zero related results and cleared the panel.
+  There were zero browser renewals during this recovery. Initial page-load
+  network capture was truncated by module traffic, so it is not used to claim
+  complete startup request counts.
+
+Safe final observations are in `final-browser-recovery-evidence.json`; durable
+index evidence is in `final-durable-index-evidence.json`. The temporary tab was
+closed, the block removed, the owned Core/model supervisor exited 0, and Vite
+exited 130 after Ctrl-C. `lsof -nP -iTCP:5273 -iTCP:8877 -iTCP:8878 -sTCP:LISTEN`
+returned no listeners (exit 1). Evidence and the disposable home were retained.
+
+Limits: 110 focused tests in the four selections above passed, plus typecheck,
+Ruff and scoped structural checks. No exhaustive suite, release artifact,
+compatibility repin or release qualification was run. No live failure trace was
+read, so these reproduced paths do not establish the exact cause of every
+reported flash. The rehearsal uses actual plugins with a deterministic free
+provider-protocol fixture, not paid model compatibility evidence. Vite logged
+development hot-reload disposal errors while source changed; an ordinary full
+page reload recovered, and hot-reload teardown is not qualified here. Metadata
+polling amplification and indefinite worker liveness remain unbenchmarked;
+the maintenance observation proves bounded eligibility and thread liveness,
+not that arbitrary provider work will eventually finish.
+
+## 2026-09-25 — Stop in the composer
+
+Mode: R&D. Bounded presentation correction requested during the conversation
+rehearsal. The existing exact-turn cancellation contract is unchanged.
+
+| Scenario | Expected behavior | Actual result and coverage |
+| --- | --- | --- |
+| Accepted running turn | Composer Send becomes an accessible Stop icon; activity stays in the conversation without a second Working/Stop toolbar. | Reproduced the old toolbar placement with the focused interaction test before changing source. Final test and real browser pass; the toolbar has computed `display: none` and only Stop is visible in the composer. |
+| Cancellation pending and canonical activity refresh | One exact cancellation request; Stop stays disabled while pending and retains its icon and accessible label. | Focused test covers a double click, an unresolved cancellation response, and a canonical snapshot during that response. Browser shows disabled “Stopping when safe…”. |
+| Canonical terminal state | Stop disappears and Send returns. | Focused test and normal browser cancellation both pass. The conversation shows “Stopped” / “Cancelled”. |
+| Controls or tool preflight | Composer offers the existing cancel-check action and restores Send afterwards. | Both focused preflight tests pass, including icon placement and mutually exclusive visibility. |
+| Enter, approval, and reconnect failures | Enter must not trigger Stop; existing approval controls and visible read failures remain available. | Existing relevant suites plus the extended Enter assertion pass. Routine activity and approval text cannot overwrite a visible session read failure. |
+
+The workspace availability projection now owns Send/Stop visibility and pending
+labels. Transcript rerenders no longer overwrite the button's icon or re-enable
+it while a cancellation request is pending. Shared UIKit icon, circular composer
+button styling, tooltip, and accessible labels are retained. No Core, plugin,
+permission, cancellation-policy, or persistence changes were needed.
+
+Verification from the repository root:
+
+```sh
+npm --prefix shell/web run test:interaction -- src/modules/agentic/sessions/reconnection.interaction.test.ts -t 'replaces composer Send'
+# Baseline: 1 failed, 10 skipped (Stop had no composer-footer ancestor).
+
+npm --prefix shell/web run test:interaction -- src/modules/agentic/sessions/reconnection.interaction.test.ts src/modules/agentic/turns/submission.interaction.test.ts src/modules/agentic/turns/runControls.interaction.test.ts src/modules/agentic/profiles/loading.interaction.test.ts src/modules/agentic/functionTools/sendReadiness.interaction.test.ts src/modules/agentic/sessions/activity.interaction.test.ts src/modules/agentic/sessions/computerApproval.interaction.test.ts
+# Final: 85 passed, 7 files, 2.12s.
+
+npm --prefix shell/web run typecheck
+# Passed.
+
+python3 -B /Users/ivansivak/.agents/skills/elite-software-engineering/scripts/check_repository_structure.py --root <scope> --json
+# Compliant for each scope below; zero errors or violations.
+```
+
+Structure scopes: `shell/web/src/modules/agentic/workspace`, `sessions`, `turns`,
+`profiles`, and `functionTools` (all relative to the same agentic directory).
+Independent read-only review found no introduced cancellation, accessibility,
+or visibility blocker.
+
+Disposable integrated browser rehearsal reused the preceding isolated home and
+actual staged plugins, with the deterministic free model-protocol fixture:
+
+```sh
+PYTHONPATH=/Users/ivansivak/dev/projects/branespace .venv/bin/python /private/tmp/branespace-semantic-warning-20260925/driver.py --resume
+BRANESPACE_API_TARGET=http://127.0.0.1:8877 npm --prefix shell/web run dev -- --port 5273 --strictPort
+```
+
+Opened the retained bookmarked test session in a temporary browser tab. Held
+only the fixture inference response, submitted one synthetic message, inspected
+the actual rendered layout, then clicked Stop. The running composer contained
+one visible action: a 33.59 px square Stop icon button. The normal top toolbar
+was absent. Core acknowledged cancellation and the button became disabled with
+the label “Stopping when safe…”. Released the fixture response, observed the
+canonical cancelled turn, and verified that Send returned while Stop was hidden.
+Safe observations are retained in `composer-stop-browser-evidence.json` under
+the disposable root.
+
+The test tab was closed and the fixture hold was removed. The owned Core/model
+supervisor exited 0 and Vite exited 130 after Ctrl-C. No user service, live home,
+paid provider, or active release was changed. This is focused UI conformance
+with an actual Core and plugin path, not an exhaustive suite, release
+qualification, provider hard-interruption guarantee, or all-device visual audit.
+
+
+## 2026-09-25 — Global Notification Center
+
+Mode: R&D. New durable local inbox and a common read-only view of existing
+background-work owners. ADR-169 records the distinct attention lifecycle and
+bounded producer authority; it amends ADR-004 and ADR-016. The initial database
+inventory found no general notification inbox: operational failures have a
+different recovery lifecycle, and UIKit notifications are transient toasts.
+
+The implementation adds `notifications`, `notification_attention`, and
+`notification_projection` through migration 0068. Published/read/dismissed
+events, notification branes, and typed evidence remain canonical. Migration
+0069 indexes active work and exact conversation-turn Job linkage. Ongoing work
+uses owner state and disclosed progress, with no new task ledger or scheduler.
+The old generic Job listing capped the oldest 100 records and was unsuitable
+for this view; the new query filters active membership before pagination.
+
+| Scenario | Expected behavior | Actual result / regression |
+| --- | --- | --- |
+| Publish, close/reopen storage, read, dismiss, rebuild | Preserve immutable notice and shared local-operator attention; opening is read-only. | Storage and real HTTP persistence tests pass. Rebuild uses canonical events without rerunning producers. |
+| Concurrent attention and repeated publication | Read/dismiss never resurrect state; exact retries deduplicate; changed content or provenance conflicts. | Real two-connection race, rollback, deduplication, and pagination regressions pass. |
+| Missing/corrupt projection | Report unavailable, never a false empty inbox. | Missing attention, changed content, and missing historical projection regressions pass. Independent review also reproduced an unchecked missing evidence relation; correction and verification recorded below. |
+| Plugin publisher lifetime and attribution | Host fixes exact plugin/release/hook/signal; callback return, failure, cancellation, or timeout revokes publication. | Twelve focused publisher tests and eleven existing lifecycle tests pass, including retained references, bounds, spoofing, and immediate/exclusive database lock contention. |
+| Normal plugin lifecycle | Inert discovery; only a pinned admitted hook publishes. | Real install → enable → activate → load → ready-hook test passes, including repeat delivery and source/manifest drift checks. |
+| Owner completion versus notification failure | Notice failure cannot fail completed work, change uncertainty, or repeat effects. | Seven Agent/index completion cases pass; existing Agent history and index generation-cutover regressions also pass. |
+| Historical Jobs and simultaneous work | Old terminal history cannot hide current tasks; exact linked Turn/Job appears once. | Focused owner-inventory tests cover >100 historical Jobs, keyset pages, queued-before-Job, terminal/unfinished combinations, unknown outcome, changing live pages, and ambiguous linkage. |
+| Index and Memory progress | Use current owner counts/phase only; no planning, private-table reads, or provider calls. | Relevance finalization and unknown outcome keep actual source-revision coverage; Memory cancellation remains indeterminate. |
+| Authenticated HTTP | Closed bounded inputs; only read/dismiss writes; no origin spoofing or operation execution. | Eight HTTP cases pass, including a migrated real database. Review found `before=01` incorrectly became 503; strict HTTP validation now returns 422 and exact regression passes. |
+| Shell refresh and authority change | Standard dialog first in System, stable rows/open details, stale responses rejected, failed reads distinct from empty state. | 57 focused bridge, interaction, menu/focus, and trusted-facade tests pass. TypeScript passes. |
+| Unicode plain text | Backend-valid text remains valid through the Shell; HTML remains inert. | Independent review reproduced UTF-16/code-point disagreement. Code-point-aware title/body bounds now pass four bridge cases, including 160/2,000 emoji characters and one-over rejection. |
+
+Bounded scope: one installation-local operator shared by authorized browser
+profiles; no remote/multi-user/OS push delivery. Plugins publish only from an
+admitted lifecycle hook with exact runtime artifact identity. Arbitrary
+scheduled jobs, messaging receivers, and long-lived plugin threads have no
+new ambient publisher; model/Memory invocation contexts expose none. Future
+background handlers need their own lifetime and authority admission. Core
+completion delivery is best effort after owner commit: a crash in that gap can
+lose a notice, but cannot repeat its effect. Private progress can be unknown.
+Dismissed-history query cost is history-dependent; the independent bounded
+probe stayed sub-millisecond at 200 and 1,000 dismissed items. No high-volume
+load or release qualification is claimed.
+
+Verification commands/results and integrated browser observations follow.
+
+
+Focused commands (repository root unless noted):
+
+```sh
+.venv/bin/python -m unittest tests.integration.substrate.status.test_notifications -q
+# Final: 14 passed, 11.786s, including missing explicit/plugin-origin evidence links.
+
+.venv/bin/python -m unittest tests.integration.substrate.status.test_notification_publication -q
+# 12 passed, 12.039s; held IMMEDIATE/EXCLUSIVE lock paths returned within 0.5s.
+
+.venv/bin/python -m unittest tests.integration.extensions.runtime_core.test_plugin_runtime_notifications -q
+# 1 passed, 11.587s; real pinned plugin lifecycle.
+
+.venv/bin/python -m unittest tests.integration.substrate.status.test_notification_completions -q
+# First run: 6 passed, 1 setup failure while new migration files were changing.
+# Exact failed-case rerun passed; two neighboring Agent/index owner regressions
+# also passed (3 tests, 34.653s). Seven new completion scenarios verified.
+
+.venv/bin/python -m unittest tests.integration.substrate.operational.test_notifications_http -q
+# 8 passed, 16.047s. A later exact leading-zero input test also passed.
+# After moving publication under governance, real HTTP persistence passed again.
+
+npm --prefix shell/web run test:interaction -- src/bridge/operational/notificationClient.test.ts src/host/notifications/NotificationCenter.interaction.test.tsx src/bridge/authority/trustedShellSession.test.ts src/host/app/SurfaceHost.interaction.test.ts
+# 57 passed / 4 files, 2.28s before the additional Unicode regression.
+npm --prefix shell/web run test:interaction -- src/bridge/operational/notificationClient.test.ts
+# Unicode follow-up: 4 passed, 360ms.
+npm --prefix shell/web run typecheck
+# Passed, including Unicode correction.
+
+.venv/bin/python -m unittest tests.architecture.repository.test_accepted_operational_failure_adr tests.architecture.repository.test_project_metadata tests.architecture.repository.test_import_and_core_boundaries -q
+# 73 tests, 24.346s: 68 passed, 4 failures, 1 error.
+# Fixed this slice's ADR core-heading failure; exact rerun passed.
+# Remaining pre-existing issues: three dependency/qualified-input assertions
+# disagree about Pillow; ADR-162 is 304 lines against its 300-line guard.
+
+.venv/bin/python -m unittest tests.architecture.application.test_app_service_package_layout.ArchitectureBoundaryTests.test_app_services_use_explicit_package_layout tests.integration.substrate.operational.test_notifications_http.NotificationPersistenceHttpTests -q
+# HTTP passed. Layout reports two unrelated earlier modules absent from its
+# inventory: onboarding/plugin_readiness.py and operational_failures/query.py.
+```
+
+The final correction run contained the three operational/notification ADR
+checks, the core ADR heading check, and strict HTTP query input check: five
+passed in 1.974s. Kernel import, data-layer import, and SQLite ownership checks
+also passed independently (three tests, 5.541s). Existing lifecycle checks:
+eleven passed in 0.167s. Scoped Ruff checks, formatting, TypeScript, and diff
+checks passed. New packages and affected local directory counts remain within
+the skill's limits. The new application package was placed under
+`governance/notifications` instead of adding to the already oversized legacy
+`app/services` root; no unrelated mass reorganization or exclusions were made.
+The broader existing architecture failures above remain explicit, and no
+release qualification, compatibility repin, or release build was attempted.
+
+The disposable rehearsal applied only the two new migrations to the stopped
+retained test home using:
+
+```sh
+.venv/bin/python -m branespace init --home /private/tmp/branespace-semantic-warning-20260925/home
+# Applied migrations: 2.
+PYTHONPATH=/Users/ivansivak/dev/projects/branespace .venv/bin/python /private/tmp/branespace-semantic-warning-20260925/driver.py --resume
+BRANESPACE_API_TARGET=http://127.0.0.1:8877 npm --prefix shell/web run dev -- --port 5273 --strictPort
+```
+
+Sandbox listener attempts first returned EPERM; the authorized isolated-port
+commands then ran with the necessary process permission. Actual staged Core,
+Ollama, Agentic, Memory, and Local Vector plugins used the deterministic free
+local model fixture. No cloud model or user home was used.
+
+Initial browser observations: Notification Center is first above Modules;
+Ongoing work showed Agent work and real indexing at 5 of 6 source revisions.
+After releasing the bounded fixture embedding response, a “Local index updated”
+notice appeared. Explicit Mark as read changed its state, Dismiss removed it
+from the inbox, and Show dismissed retained it with zero unread. A second tab
+saw that same state alongside later Agent completion and index-promotion
+notices. A screenshot exposed an unstyled refresh SVG; the panel now uses the
+standard UIKit reset icon. The run completed, indexing drained, and the owned
+Core/model supervisor stopped with exit 0. Safe first-run evidence is retained
+in `notification-active-baseline.json` and `notification-completion-evidence.json`
+under that disposable root.
+
+The same rehearsal found an early-run duplicate: the conversation Turn's Job
+link is populated after result publication, while an internal sequential Job
+already exists. The first inventory therefore displayed both. This is a real
+integration defect, not a completed-history fixture issue; the exact host-owned
+invocation reservation provides the candidate linkage for the correction.
+Final correction/rehearsal evidence follows below.
+
+
+The inventory plus existing Memory status extraction command completed before
+the early-link correction:
+
+```sh
+.venv/bin/python -m unittest tests.integration.substrate.runtime.test_background_work tests.integration.memory.revectorization_lifecycle.test_memory_revectorization_status -q
+# 15 passed, 346.839s. No provider calls; fresh-home state-matrix setup dominates.
+```
+
+During the owned Core shutdown, the open browser panel remained mounted and
+showed “Notifications are unavailable. Reconnect to Core to inspect the inbox.”
+It did not show a false empty inbox or claim work completion. The standard reset
+icon was visually confirmed. TypeScript passed again after that icon correction.
+
+The early-link correction uses the existing closed conversation command
+reservation, sequential delegation, sealed binding, and Run identity. It adds no
+time-based inference or durable execution fact. Query-plan inspection confirmed
+indexed command namespace, Turn, delegation invocation, and Job lookups. Exact
+ambiguity checks include terminal Turns that claim a completed Job still linked
+to an active Turn. Verification:
+
+```sh
+.venv/bin/python -m unittest tests.integration.substrate.runtime.test_background_work_early_link tests.integration.substrate.runtime.test_background_work.BackgroundWorkTests.test_ambiguous_and_mismatched_owner_links_fail_closed tests.integration.substrate.runtime.test_background_work.BackgroundWorkTests.test_old_completed_history_does_not_consume_active_page_and_reads_are_read_only -q
+# 3 passed, 37.546s.
+.venv/bin/python -m unittest tests.integration.substrate.runtime.test_background_work.BackgroundWorkTests.test_ambiguous_and_mismatched_owner_links_fail_closed -q
+# Added completed-Job/terminal-Turn ambiguity assertion: 1 passed, 11.786s.
+.venv/bin/python -m unittest tests.integration.extensions.runtime_core.test_plugin_runtime_lifecycle
+# Existing lifecycle compatibility: 11 passed, 0.167s.
+```
+
+After restarting only the owned disposable Core/model fixture, the still-open
+Notification Center recovered its two unread notices and the earlier explicitly
+read/dismissed notice. Reloading the bookmarked disposable conversation restored
+its history. A second synthetic turn then showed exactly one Agent row with its
+real Job/Run identities alongside indexing at **7 of 8 source revisions**, both
+through the application reader and the browser panel. Releasing the bounded
+fixture pauses produced a new Agent completion notice. Safe corrected work
+evidence is `notification-active-corrected.json` under the same disposable root.
+
+The final promotion emitted “Local index updated” at 15:50:08 local time. The
+browser then showed zero ongoing items; the final read-only capture confirmed
+four unread notices and one retained dismissal. The complete safe projection is
+`notification-final-evidence.json`. All fixture pause files were removed. The
+owned Core/model driver exited 0, the owned Vite process stopped on SIGINT
+(exit 130), both temporary browser tabs were closed, and `lsof -nP -iTCP:8877
+-iTCP:8878 -iTCP:5273 -sTCP:LISTEN` found no remaining listeners. The live home,
+user servers, active releases, and permissions were untouched.
+
+Bounded remaining limitation: legacy sequential early linkage is covered by the
+new bridge, and function-tool Turns already record their links. An ordinary
+single-Move Run uses a different early-link contract and may show two owner
+records until its explicit Turn linkage settles. No guessed identity is used to
+hide that gap. Provider-private activity remains outside the shared inventory;
+the panel reports only existing owner-disclosed work. High-volume inbox
+performance and release qualification were not established by these tests.
+
+
+## 2026-09-25 — Notification unread badges
+
+Mode: R&D. Previously the Notification Center fetched its unread count only
+while open; its System menu item had no badge. The System trigger and first
+menu item now share a neutral Kobalte `Badge`, separate from the operational
+issue count. A confirmed zero hides both notification badges.
+
+The existing notification controller remains the single observation owner.
+Closed-panel reads use the existing endpoint with `limit=1`, preserving the
+global unread count without fetching background work or replacing a retained
+history page. Visible closed panels poll every 15 seconds; open panels retain
+their 5-second cadence. Focus/visibility recovery and attention settlement
+refresh the count. Hidden pages stop polling; each read has an 8-second deadline
+and stale-response, authority, and disposal fences. Failures retain the last
+known count with explicit unavailable wording. No opening, poll, or refresh
+marks notices read or repeats an attention command.
+
+Focused verification:
+
+```sh
+npm --prefix shell/web run test:interaction -- src/host/notifications/unread.interaction.test.tsx src/host/notifications/NotificationCenter.interaction.test.tsx src/bridge/operational/notificationClient.test.ts src/host/app/SurfaceHost.interaction.test.ts
+# 41 tests passed, 4 files, 2.70s.
+npm --prefix shell/web run test:interaction -- src/host/notifications/unread.interaction.test.tsx src/host/notifications/NotificationCenter.interaction.test.tsx src/bridge/operational/notificationClient.test.ts
+# After review correction: 16 tests passed, 3 files, 2.17s.
+npm --prefix shell/web run typecheck
+# The badge fixture's missing appearance defaults were corrected.
+# Remaining errors are outside this slice: feedbackControls.interaction.test.ts
+# lines 15 and 54 have Promise<unknown> mocks instead of FeedbackAssessment.
+git diff --check
+# Passed.
+```
+
+Coverage includes count changes with the center closed, zero, independent red
+issue counts, retained failures, older global revisions, late responses from
+replaced authority, hidden/disposed polling, hanging reads, and an attention
+command settling after the panel closes. Review removed a proposed comparison
+between per-notification attention revisions and the page's global event
+sequence; only like-for-like page revisions are ordered. Scoped structure
+checks passed for `host/notifications`, `host/app`, and `bridge/operational`.
+
+Disposable browser rehearsal used the real ProductSurfaceHost, SystemMenu,
+Notification Center, and UIKit with in-memory notification operations:
+
+```sh
+node /private/tmp/branespace-notification-badges-20260925/server.mjs
+```
+
+On isolated port 5374, both neutral badges showed 3. A synthetic publication
+changed the open System menu badge to 4 without opening the center or closing
+the menu. Mark as read reduced the count to 3; dismissing another and closing
+the panel left the System trigger at 2. Screenshot inspection confirmed the
+standard neutral badge styling. The temporary browser tab was closed, the
+owned Vite server exited 0 on SIGINT, and `lsof -nP -iTCP:5374 -sTCP:LISTEN`
+found no listener. No live Core, home, model call, or database migration was
+used. This is focused Shell verification, not release qualification.
+
+## 2026-09-25 — Compact semantic particle cards
+
+Mode: R&D. Presentation-only correction for the related-message and record
+cards. The screenshot and source showed a filled `br-button` nested inside each
+card, inherited centering, and a grid with a 160px minimum card height, 16px card
+padding and 24px field padding. No provider or retrieval contract changed.
+
+Cards now have one theme-token surface, a left-aligned icon/title/snippet grid,
+quiet circular UIKit feedback icons, and shared portaled tooltips for type and
+provenance. User messages use the message icon, assistant messages the spark,
+and domain records the layers icon with the owner-supplied type in the tooltip.
+Keyboard focus exposes the same description; opening remains a separate explicit
+action. Duplicate or empty snippets are hidden. The dedicated grid uses an 80px
+minimum card height, 10px/12px card padding, 12px field padding, and two-line
+snippets. Thumbnails retain their complete proportions inside a bounded 72px
+preview. Grid hover no longer scales cards into neighboring rows. Ambient
+placement, source identity, ranking, navigation and feedback contracts remain.
+
+| Scenario | Expected | Result |
+| --- | --- | --- |
+| Text and short greeting cards | Compact, consistent alignment; no white inner panel or repeated type heading | Browser: 80px greeting cards and approximately 111px two-line cards, transparent inner button, no horizontal overflow. |
+| Type/provenance disclosure | Available on keyboard focus without opening a record or conversation | Interaction test and browser pass; shared tooltip appears outside the clipped card. |
+| Feedback and opening | Voting does not navigate; existing selected state, strength and clear behavior survive | Focused tests pass; browser saved and cleared a synthetic vote, then independently opened the synthetic record. |
+| Theme and width changes | Readable themed surfaces and a compact single-column layout | Browser checked Pearl, Lunar and Eclipse, two columns and a 360px card column. |
+| Pagination, media, and stale projections | Smaller cards still paginate by measured height; preview proportions and freshness gates remain | Relevant interaction and CSS suites pass. |
+
+Verification from the repository root:
+
+```sh
+npm --prefix shell/web run test:interaction -- src/modules/spatial/workspace/semanticCards.interaction.test.ts src/modules/spatial/records/feedbackControls.interaction.test.ts src/modules/spatial/records/domainRecordSpatial.integration.test.ts
+# 12 passed, 3 files, 1.78s.
+npm --prefix shell/web run test:interaction -- src/modules/spatial/workspace/mediaPresentation.interaction.test.ts src/modules/spatial/workspace/spatial.css.test.ts
+# Media: 11 passed. Two CSS expectations still described the old large-card recipe.
+npm --prefix shell/web run test:interaction -- src/modules/spatial/workspace/spatial.css.test.ts
+# After updating those recipe expectations: 16 passed, 356ms.
+npm --prefix shell/web run typecheck
+# Passed.
+```
+
+Total: 39 focused tests passed. Pagination fixtures were resized to retain the
+reveal-before-fetch boundary with the smaller cards. Two older status assertions
+were corrected to locate the existing composer-owned notice outside the spatial
+container. No notice ownership changed in this slice. The existing jsdom
+`Window.scrollTo` diagnostic did not fail the tests.
+
+The disposable UI rehearsal used the actual `SpatialCards`, `SpatialChrome`,
+`SpatialReaderLayout`, feedback controls, and UIKit styles with synthetic
+projection data and in-memory feedback operations. Its source is retained in
+`/private/tmp/branespace-particle-cards-20260925`; command:
+
+```sh
+node /private/tmp/branespace-particle-cards-20260925/server.mjs
+```
+
+Only isolated port 5373 was used. The temporary browser tab was closed and the
+owned Vite process exited 0 after SIGINT. No live home, user server, permission,
+plugin activation or paid model was touched. This was a browser component
+rehearsal, not another Core/plugin lifecycle or release-qualification run.
+
+Scoped structure checks passed with zero errors/violations for spatial
+`presentation`, `workspace`, `records`, and UIKit `components/icon` using the
+installed skill's `check_repository_structure.py --root <scope> --json`.
+Final diff review checked shared-control ownership, preserved action boundaries,
+accessible labels, hidden states, and CSS/layout measurement agreement. Full 3D
+texture rendering and physical touch devices were not requalified.
+
+## 2026-09-25 — Standard profile wizard step menu
+
+R&D scope: Settings → Profiles → Edit profile → footer step selector.
+The popup already used Kobalte DropdownMenu, but its items rendered through
+UIKit Button. The browser reproduced separate, content-width buttons with 1px
+borders inside the menu (approximately 64–141px wide in a 208px popup).
+
+The shared ProfileWizard now uses ordinary DropdownMenu.Item with the existing
+`br-menu-item` recipe. Wrapping the text in a span lets the shared menu recipe
+align the current-step checkmark at the opposite edge. No new CSS or menu
+implementation was added. Test helpers now distinguish menu steps from buttons
+and inspect the actual trigger for navigation availability.
+
+| Scenario | Expected behavior | Actual evidence / final status |
+| --- | --- | --- |
+| Open step selector | Standard full-width menu rows; no individual button borders | Browser: all six rows share the same width, 0px borders and `br-menu-item` styling. Fixed and verified. |
+| Keyboard step selection | Arrow navigation and Enter change the step without saving or losing the draft | Browser navigated Purpose → Agent & model → Memory; draft preserved, save count 0. Regression passes. |
+| Escape in popup | Close the menu, retain editor, return focus to trigger | Browser: trigger collapsed and focused; one editor dialog, no discard confirmation. Pass. |
+| Saving and theme styling | Navigation disabled during saving; popup uses shared theme styles | Browser: disabled trigger during synthetic save; Pearl and Lunar visually inspected. Pass. |
+| Existing profile workflows | Validation, draft retention, cancellation and saving keep their behavior | 68 focused tests pass across the wizard, editor and settings panel. |
+
+Exact verification commands from the repository root:
+
+```sh
+npm --prefix shell/web run test:interaction -- src/host/system/profiles/configuration/ProfileWizard.interaction.test.tsx
+# Before fix: 5 passed, new standard-menu regression failed as expected.
+# After fix: 6 passed, 1.43s.
+npm --prefix shell/web run test:interaction -- src/host/system/profiles/functionTools/FunctionToolProfileEditor.interaction.test.tsx src/host/system/profiles/functionTools/FunctionToolProfilesPanel.interaction.test.tsx
+# 62 passed, 10.53s.
+npm --prefix shell/web run typecheck
+# Passed.
+python3 -B /Users/ivansivak/.agents/skills/elite-software-engineering/scripts/check_repository_structure.py --root shell/web/src/host/system/profiles/configuration --json
+python3 -B /Users/ivansivak/.agents/skills/elite-software-engineering/scripts/check_repository_structure.py --root shell/web/src/host/system/profiles/functionTools --json
+# Both scoped checks passed; no exclusions or exceptions.
+node /private/tmp/branespace-profile-step-menu-20260925/server.mjs
+# Disposable browser rehearsal on isolated port 5373 using actual ProfileDialog,
+# ProfileWizard and shared styles with synthetic, in-memory state.
+```
+
+The browser fixture initially imported a second Solid runtime by an absolute
+package path, which prevented its synthetic state from updating. Changing its
+imports to the same deduplicated Solid runtime resolved that fixture issue;
+keyboard selection and draft/save observations above use the corrected fixture.
+
+Final diff review checked menu ownership, portal placement inside the dialog,
+ARIA current-step semantics, preserved callbacks and unrelated working changes.
+The owned browser tab was closed and the fixture server stopped. No live home,
+user service, saved profile or model call was touched. This is focused UI R&D,
+not release qualification; no backend or exhaustive suites were run.
+
+## 2026-09-25 — Particle feedback without foreground reloads
+
+R&D scope: thumbs up/down, strength and clear on related-message and related-record
+cards. The click path invalidated the entire candidate corpus immediately, and
+the subsequent canonical feedback event caused another invalidation. Both used
+the same stale/loading presentation as a conversation or authority change.
+
+Feedback now updates the selected control immediately while its save remains
+pending. Only that card's feedback controls wait; other cards and the composer
+remain usable. Pending and successful status is announced without a visible
+status row; an unconfirmed save still displays its error. The strength selector
+uses its intrinsic width, avoiding an extra row and card-height jump.
+
+The canonical corpus observation now supplies a content-free `feedback_only`
+flag. A single data-layer statement reads the overall and non-feedback event
+watermarks coherently. The flag is true only if every relevant change since the
+requested cursor is feedback. Missing legacy metadata, mixed changes, reconnects
+and failed observation retain the conservative catalog/freshness behavior.
+Feedback changes do not reload the session catalog. Message and record owners
+refresh ranking in the background for the same eligible focus, replacing the
+result only when the current read succeeds. The immediate duplicate invalidation
+was removed. No provider ranking algorithm, permission, durable feedback identity
+or effect retry policy changed; Accepted ADR-166 remains the governing boundary.
+
+| Scenario | Expected behavior | Evidence / result |
+| --- | --- | --- |
+| Two votes while saves are pending | Immediate pressed states, independent saves, usable composer and other cards | Interaction regression and disposable browser pass. |
+| Canonical feedback notification | One coalesced ranking refresh, no catalog reload or foreground loading transition | Host observer, message/record owner tests and browser pass. |
+| Feedback plus deletion/lifecycle change | Do not classify the interval as ranking-only | Real SQLite/HTTP regression and bridge validation pass. |
+| Slow refresh, pagination and newer votes | Retain current cards; fence stale continuations; coalesce/discard superseded results | Message and record regressions pass. |
+| Focus or authorization changes during refresh | Retire the old request and apply normal currentness checks | Focused owner tests pass. |
+| Ranking notification precedes save receipt | Inspect the new exact feedback subject; never transplant the previous receipt | Feedback-control regression passes. |
+| Unconfirmed save or failed ranking read | Surface the failure; do not silently repeat an uncertain mutation | Focused error regressions pass. |
+
+Exact verification commands from the repository root:
+
+```sh
+npm --prefix shell/web run test:interaction -- src/modules/spatial/workspace/semanticCards.interaction.test.ts src/modules/spatial/workspace/spatial.css.test.ts src/modules/spatial/records/feedbackControls.interaction.test.ts src/host/workspace/runtime/sessionCorpusObserver.test.ts src/host/workspace/runtime/spatialCandidateCorpus.test.ts
+# 37 passed, 5 files, 2.07s.
+npm --prefix shell/web run test:interaction -- src/modules/spatial/records/feedbackControls.interaction.test.ts
+# After adding the receipt/subject race regression: 6 passed, 1.82s.
+npm --prefix shell/web run test:interaction -- src/modules/agentic/semantic/neighborhood.test.ts
+# 32 passed, 421ms.
+npm --prefix shell/web run test:interaction -- src/modules/agentic/semantic/workspaceNeighborhood.interaction.test.ts src/modules/agentic/semantic/relatedMedia.interaction.test.ts src/modules/agentic/semantic/surface.test.ts
+# 19 passed, 1.70s.
+npm --prefix shell/web run test:interaction -- src/modules/spatial/records/neighborhood.test.ts src/modules/spatial/records/domainRecordSpatial.integration.test.ts
+# 16 passed, 2 files. Existing jsdom Window.scrollTo diagnostic was non-failing.
+npm --prefix shell/web run test:interaction -- src/bridge/agents/agenticSessionClient.test.ts
+# 65 passed, 485ms.
+npm --prefix shell/web run typecheck
+# Passed after correcting generic Promise types in the new test fixtures.
+.venv/bin/python -m unittest tests.integration.agents.sessions.test_http_session_activity.CorpusRevisionFeedbackTests
+# 4 passed, 49.363s; includes durable-feedback wakeup and mixed-event classification.
+.venv/bin/python -m unittest tests.integration.agents.sessions.test_http_session_activity.CorpusRevisionFeedbackTests.test_a_waiting_client_wakes_on_durable_feedback tests.architecture.repository.test_accepted_contextual_feedback_adr tests.architecture.conversations.test_conversation_context_boundaries
+# 17 passed, 16.155s.
+.venv/bin/python -m unittest tests.integration.agents.sessions.test_http_session_activity.HttpDurableAgentSessionTests.test_corpus_revision_tracks_session_and_runtime_lifecycle_facts_only tests.integration.agents.sessions.test_http_session_activity.HttpDurableAgentSessionTests.test_corpus_revision_http_wait_is_authorized_bounded_and_metadata_only tests.integration.agents.sessions.test_http_session_activity.HttpDurableAgentSessionTests.test_corpus_revision_http_read_failure_is_sanitized_unavailable tests.integration.agents.sessions.test_http_session_activity.HttpDurableAgentSessionTests.test_corpus_revision_http_wait_finishes_when_request_drain_starts tests.integration.agents.sessions.test_http_session_activity.HttpDurableAgentSessionTests.test_corpus_revision_client_disconnect_is_not_task_cancellation
+# 5 passed, 12.538s.
+```
+
+Known baseline gap: the broader `test_http_session_activity -k corpus` selection
+also ran `test_corpus_revision_http_task_cancellation_propagates`, which failed
+because the already-modified ASGI middleware returns a sanitized 503 instead of
+propagating the expected `CancelledError`. Its assertion and middleware were left
+unchanged by this slice. This is not a passing whole-module or release gate.
+
+The browser component rehearsal uses actual spatial cards, layout, feedback
+controls, message neighborhood owner, query lane, corpus monitor and UIKit styles
+with synthetic records and deferred in-memory operations. Its source is retained
+at `/private/tmp/branespace-particle-feedback-20260925`; started with
+`node /private/tmp/branespace-particle-feedback-20260925/server.mjs` on isolated
+port 5373. With two saves and the ranking refresh held open, five cards remained
+usable, two votes stayed selected, composer text survived, and another record
+could be opened. Completion applied one result without a loading screen. Actual
+record-owner coordination is covered by the focused tests; the fixture does not
+claim real-plugin or paid-provider qualification.
+
+The final browser check caught a further interruption: completing the refresh
+dropped focus from a retained thumbs-up control to the page body. Card sync and
+layout temporarily hid retained cards, and the grid's order comparison still
+looked for button cards after their conversion to articles. It consequently
+detached every card on every layout. Retained eligible cards now stay mounted
+and visible; a real reorder restores focus only to a still-visible, eligible
+control. Removed/ineligible cards are not refocused. A full reload of the stable
+fixture verified completion with five visible cards, one selected vote, exactly
+two total queries (initial plus refresh), current freshness and keyboard focus
+still on the same thumbs-up control. An intervening HMR reload was excluded from
+that final result.
+
+```sh
+npm --prefix shell/web run test:interaction -- src/modules/spatial/workspace/semanticCards.interaction.test.ts
+# 9 passed, 1.74s; actual feedback control, stable DOM identity, reorder and removal.
+npm --prefix shell/web run test:interaction -- src/modules/spatial/records/domainRecordSpatial.integration.test.ts src/modules/spatial/workspace/spatialNavigation.interaction.test.ts src/modules/spatial/workspace/mediaDecoding.interaction.test.ts
+# 29 passed, 4.84s; existing non-failing jsdom Window.scrollTo diagnostic.
+npm --prefix shell/web run typecheck
+# Final layout change: passed.
+.venv/bin/ruff check branespace/data_layer/sqlite/agents/conversation_turns/corpus_revision.py branespace/app/services/agents/sessions/__init__.py branespace/app/services/agents/sessions/projections/corpus_revision.py branespace/app/server/features/agents/agent_sessions/composition.py branespace/surfaces/http/features/agents/agent_sessions/contracts.py branespace/surfaces/http/features/agents/agent_sessions/schemas.py branespace/surfaces/http/features/agents/agent_sessions/routes.py tests/integration/agents/sessions/test_http_session_activity.py
+# All checks passed.
+```
+
+Scoped skill structure checks passed for the affected backend conversation
+projection/HTTP/test packages, bridge/contracts, message semantics, spatial
+records/workspace/presentation and host runtime/composition, with no exclusions.
+Final scoped diff checks passed. Review confirmed SQL remains in the data layer,
+feedback remains canonical, plugin ranking remains plugin-owned, and unrelated
+working-tree changes were preserved. The temporary tab was closed; the owned
+Vite process exited 0 after SIGINT and port 5373 had no listener. No live home,
+user service, permission, plugin activation or model call was changed. Core
+restart and Web Shell refresh are needed to load both sides of the new metadata
+projection. Full suites, real-plugin lifecycle rehearsal and release qualification
+were not rerun for this focused feedback/UI slice.
+
+### Follow-up — keep feedback controls on one line
+
+The user requested a guaranteed single row after observing the strength selector
+and clear control below the thumbs. Replaced the wrapping flex layout with four
+grid columns; only a visible error/status message spans a separate row. Existing
+UIKit control sizes and feedback behavior remain unchanged. The disposable
+browser fixture verified negative feedback in wide and narrow layouts: at a
+334px inner row width, controls measured 30/30/81/30px, and all four shared the
+same vertical center. The wide layout also had identical control centerlines.
+
+`npm --prefix shell/web run test:interaction -- src/modules/spatial/workspace/spatial.css.test.ts`
+passed all 16 tests (455ms); scoped `git diff --check` passed. This was a CSS-only
+change; no backend tests or release gates were run. The test tab was closed and
+the owned port-5373 fixture server exited 0. No user service or home was changed.
+
+## 2026-09-25 — Orbit release must not select a particle
+
+R&D scope: the accelerated spatial renderer's pointer gesture boundary. The
+click handler ray-picked the release position before checking any drag history;
+only the central source-shell action had a movement threshold. A focused
+renderer regression reproduced a drag starting on empty space and ending over
+a source particle: its `aria-pressed` incorrectly became true.
+
+A renderer-local gesture tracker now rejects the click following an orbit/pan
+gesture before ray-picking or native card handlers run. It retains movement
+beyond 5 CSS pixels even after returning to the press point, checks the release
+position, observes captured movement outside the scene, and rejects cancelled
+and multiple-pointer gestures. Observation never prevents camera controls from
+receiving their gesture. A fresh ordinary click and keyboard activation remain
+available; listeners are removed with the renderer's existing abort lifecycle.
+
+Verification from the repository root:
+
+```sh
+npm --prefix shell/web run test:interaction -- src/modules/spatial/scene/renderer/threeRenderer.sources.test.ts -t 'keeps colliding'
+# Before fix: regression failed, particle selected after drag.
+npm --prefix shell/web run test:interaction -- src/modules/spatial/scene/renderer/pointerGesture.test.ts src/modules/spatial/scene/renderer/threeRenderer.sources.test.ts src/modules/spatial/scene/renderer/threeRenderer.test.ts
+# After fix: 21 passed, 660ms.
+npm --prefix shell/web run test:interaction -- src/modules/spatial/scene/renderer/pointerGesture.test.ts
+# After strengthening disposal coverage: 7 passed, 308ms.
+npm --prefix shell/web run typecheck
+# Passed.
+python3 -B /Users/ivansivak/.agents/skills/elite-software-engineering/scripts/check_repository_structure.py --root shell/web/src/modules/spatial/scene/renderer --json
+# Compliant: 12 entries, largest source 979 lines, no exclusions.
+```
+
+The existing source-shell drag test now expects the synthetic click to be
+cancelled, and one older test's generic pointerdown Event was corrected to a
+MouseEvent with actual pointer coordinates/button fields. Other source focus,
+occlusion and renderer tests remain passing.
+
+The disposable browser fixture at
+`/private/tmp/branespace-particle-feedback-20260925/orbit.html` used the actual
+renderer, real OrbitControls and WebGPU with three synthetic sources. A real
+mouse drag changed the camera transform while leaving every source unselected;
+an intentional subsequent click selected Alpha. The precise release-over-source
+case is covered by the renderer regression with real Three.js geometry and
+mocked GPU/controls. Physical touch devices were not exercised. The temporary
+browser tab was closed and the owned port-5373 server exited 0. No user service,
+Core home or model was touched. Final scoped diff checks passed; no backend or
+release-qualification suites were run. Web Shell refresh loads this fix.
+
+Browser verification limitation: the fixture's WebGPU console reported multiple
+Three.js instances and repeated unsupported `THREE.LineLoop` rendering for
+topology guides. Camera movement and source selection were observable, but this
+rehearsal does not qualify WebGPU guide rendering. Those warnings were not
+suppressed or addressed by the pointer-gesture change.
+
+## Retained related-conversation query incidents — 2026-09-25
+
+R&D diagnosis of four Operational status issues reported after a Core restart.
+The live home and services were inspected read-only. No live query, recovery,
+permission change, model invocation, restart, or incident dismissal was performed.
+
+| Scenario | Expected | Observed / evidence | Remaining gap |
+| --- | --- | --- | --- |
+| Restart with unresolved query receipts | Preserve exact uncertain outcomes and their operational history | Four `relevance.query` operations for `ai.branespace.core.conversations` through Local Vector ended `outcome_unknown`, all with `relevance.invocation.response_revalidation_unavailable`. Recorded at 16:14:54, 16:15:18, 16:15:46 and 16:16:18 Prague; current Core began at 16:28:12. Each has one observation and no recovery. Read-only recheck still returned the same four, with no newer failure. | Restart cannot resolve these historical records. No query-specific settlement proof or recovery was invented. |
+| Distinguish failed stage from indexing/permission/transport | Attribute only what recorded evidence supports | Each query took about 0.7–1.1 seconds. This code is reached after a structurally valid provider response, but combines final route/focus/generation, release/embedding-plan and canonical-claim checks. The current message index is promoted generation 4, through revision 6, last changed at 11:49:37 UTC. | The receipts do not retain the exact failing subcheck or rejected response. No exact historical root cause is established. |
+| Normal query with actual plugins and no related conversation | Accept validated empty result | Copied synthetic prior rehearsal home; actual activated Local Vector and Ollama plugins; loopback metadata fixture. Production query accepted zero claims; lane, binding and canonical-claim checks all returned current. | This does not reproduce the live incident. |
+| Normal query with actual plugins across several conversations | Authorize exact scope, index through the ordinary maintenance owner, accept current claims | Separate copied synthetic multi-session home; normal exact query/embedding/maintenance ceremonies, worker transitions through promotion. Production query accepted ten claims. One embedding protocol call went only to the deterministic loopback fixture. | Uses the synthetic Granite target, not the user's Nomic target or historical rejected candidates. |
+| Shell refresh after dispatched query failure | Do not silently replay a failed operation on unchanged snapshots | Existing focused controller tests passed: 47 tests, 1.31s. Query/operational settlement events do not advance the observed conversation corpus cursor. | The four recorded invocations cannot be attributed to specific browser actions from available evidence. |
+
+Exact focused commands:
+
+```sh
+cd shell/web && npm run test:interaction -- src/modules/agentic/semantic/neighborhood.test.ts src/modules/spatial/records/neighborhood.test.ts
+# 47 passed, 1.31s.
+.venv/bin/python /private/tmp/branespace-query-revalidation-20260925/probe.py
+# Accepted, zero claims; four loopback /api/show calls; exit 0.
+.venv/bin/python /private/tmp/branespace-query-revalidation-20260925/probe_multiple.py
+# Exact grants and maintenance promotion; accepted ten claims;
+# 85 loopback /api/show calls, one loopback /api/embed call; exit 0.
+```
+
+Probe output is in `baseline.log` and `multiple-baseline.log` in the same private
+scratch directory. Intermediate probe setup failures (sandbox socket binding,
+a session DTO field name, and selecting the maintenance rather than embedding
+binding digest) were diagnostic harness mistakes, not product failures. Final
+probes closed their loopback server, joined their fixture thread and exited;
+port 8878 was verified free. The user's Core PIDs 72640/72645 were left running.
+No product source fix, release qualification, claim of reproduced live failure,
+or proof of recovery is made by this slice.
+
+Read-only browser confirmation on the existing user tab (no navigation/reload):
+System menu displays `Operational status: Alternate · 4`; the conversation also
+already has four related results loaded. No lookup retry or prompt was submitted.
+The System menu was closed again, preserving the user's draft and selection.
+This confirms visible retrieval results coexist with retained unresolved
+incidents; it does not establish the historical rejected response's validity.
+
+## Contract-owned operational recovery — 2026-09-25
+
+R&D implementation following owner approval. No live home, service, plugin
+release, permission or incident was changed. The user's planned environment reset
+remains theirs to perform. This is bounded conformance evidence, not release
+qualification or exhaustive coverage.
+
+The shared kernel failure service already supplies event-backed conditional
+resolution, exact episode/revision checks, and pending/unknown recovery fences.
+It needed no vector-specific rule or new generic recovery engine. Operation
+owners now provide better completion and current-availability evidence through
+that existing service. ADR-167's accepted amendment, reciprocal ADR-156 metadata
+and the decision register document the distinction between a known withheld
+response and an uncertain effect. No plugin implementation or model list changed.
+
+Two concrete gaps were corrected. Maintenance startup previously skipped known
+failed episodes even when a current promotion proved recovery; two new tests
+failed before this correction. Query settlement previously called all dispatched
+release-validation failures unknown. A connectionless host-local read with a
+typed returned response, revoked execution context and proved child completion
+can now record `response_rejected`, retaining its exact diagnostic stage. A
+separate later authorized complete/current query can resolve known availability
+for the same conversation, route/release and authority scope. Each invocation
+retains its original focus digest and terminal receipt. No query is automatically
+repeated to collect proof.
+
+| Sequence / risk | Expected and actual result | Regression / evidence |
+| --- | --- | --- |
+| Known indexing failure, promotion commits, resolution publication is missed, owner restarts | Current matching promotion resolves the known episode. Same-job and safely invalidated predecessor/successor cases pass. | `test_relevance_settlement`: 13 passed; two cases were red before the fix. |
+| Changed authority, source/current binding or newer observation during recovery | No stale promotion clears the failure. Unknown operations still require their own accepted abort/history proof. | Maintenance settlement adversarial cases pass; no automatic worker replay. |
+| Generic catalog completion beside an unrelated uncertain delivery | Only the exact captured catalog episode resolves; history survives restart and projection rebuild. Pending/unknown repair requests cannot be bypassed. | Two added generic `test_operational_failures` cases pass using unrelated example owners. |
+| Typed query response rejected at final release validation | Preserve unavailable result and a closed diagnostic; mark known rejection only with private host completion proof. | Context/invocation/coordinator: 34 passed. Caught callback errors, `BaseException`, retained context, child threads, failed revocation, timeout/late return, and opaque connection custody do not gain proof. |
+| Known rejection followed by valid result in another conversation or authority/route | Incident remains active. | Query settlement tests and actual-plugin rehearsal pass. |
+| Known rejection followed by independently authorized current query in same conversation | Resolve captured availability episode, preserve original rejected receipt; recurrence creates another episode. Focus advancement is allowed without claiming the earlier withheld response valid. | Query settlement tests; real Local Vector/Ollama production query interface returns Alternate → Alternate → Normal. |
+| Partial/stale/unavailable result; changed settings, lifecycle, connection or grants at settlement | No availability proof. Final settlement reads local dependencies without model/planner/provider calls. | Production guard tests plus settlement tests pass. Actual transaction guards took 66.2ms and 57.8ms with zero protocol calls. |
+| Newer observation races with successful query, or resolution publication fails | Revision fence retains newer issue. Receipt and operational observation/resolution commit atomically; publication failure rolls back receipt and withholds Normal. | Query settlement: 9 passed. |
+| Legacy migration/restart and separate uncertain invocation beside known availability | Preserve legacy state verbatim; absent conversation/proof defaults remain absent/false. Later success does not clear independent unknown. | SQLite migration/receipt: 12 passed; query settlement retains independent unknown. |
+
+Focused verification commands and final results:
+
+```sh
+.venv/bin/python -m unittest tests.integration.substrate.operational_failures.test_query_settlement -q
+# 9 passed, 109.930s.
+.venv/bin/python -m unittest tests.integration.substrate.operational_failures.test_relevance_settlement
+# 13 passed, 15.355s.
+.venv/bin/python -m unittest tests.integration.relevance.federation.test_query_operations_sqlite -q
+# 12 passed, 24.887s.
+.venv/bin/python -m unittest tests.unit.app.services.relevance.test_provider_context tests.unit.app.services.relevance.test_invocations tests.unit.app.services.relevance.test_coordinator -q
+# 34 passed, 0.550s (final connection-custody restriction).
+.venv/bin/python -m unittest tests.unit.app.services.relevance.test_production -q
+# 11 passed, 0.013s.
+.venv/bin/python -m unittest tests.unit.app.services.relevance.test_preparation.ProductionRelevanceQueryServiceTests.test_authority_local_response_requires_matching_post_query_readiness tests.unit.app.services.relevance.test_preparation.ProductionRelevanceQueryServiceTests.test_host_projection_currentness_is_core_local_and_reader_backed tests.unit.app.services.relevance.test_preparation.ProductionRelevanceQueryServiceTests.test_host_projection_response_fails_closed_when_maintenance_grant_drifts -q
+# 3 passed, 34.869s.
+.venv/bin/python -m unittest tests.integration.substrate.status.test_operational_failures.OperationalFailureTests.test_owner_proof_resolves_only_its_exact_episode_across_restart_and_rebuild tests.integration.substrate.status.test_operational_failures.OperationalFailureTests.test_direct_owner_resolution_cannot_bypass_unsettled_recovery -q
+# 2 passed, 12.289s.
+.venv/bin/python -m unittest tests.architecture.repository.test_import_and_core_boundaries tests.architecture.repository.test_accepted_operational_failure_adr tests.architecture.repository.test_project_metadata.ProjectMetadataTests.test_adrs_have_valid_dates_core_sections_and_statuses tests.architecture.repository.test_project_metadata.ProjectMetadataTests.test_adr_references_resolve tests.architecture.repository.test_project_metadata.ProjectMetadataTests.test_current_decision_spine_is_the_complete_accepted_corpus tests.architecture.repository.test_project_metadata.ProjectMetadataTests.test_cross_adr_amendments_have_reciprocal_metadata tests.architecture.repository.test_project_metadata.ProjectMetadataTests.test_normative_companions_are_exact_single_layer_and_status_bound -q
+# 43 passed, 29.734s.
+.venv/bin/python -u /private/tmp/branespace-owner-recovery-20260925/rehearse.py > /private/tmp/branespace-owner-recovery-20260925/rehearsal.log 2>&1
+# Passed, exit 0. Synthetic disposable home; actual activated plugins; loopback fixture only.
+```
+
+The final rehearsal used a copied synthetic prior home, ordinary owner
+authorization/maintenance/query interfaces and an injected final claim-validation
+failure. Three distinct query receipts took 1.078–1.130s. Current indexed focus
+reuses its stored vector, so this path made zero embedding calls; normal
+preparation made 22 `/api/show` and 44 `/api/tags` requests only to the local
+fixture. Status reads and atomic recovery guards made none. Original rejection
+remained terminal with exactly observed/resolved failure history. Fixture PID
+98046 exited 0, its thread stopped, and port 8878 had no listener afterward.
+Earlier harness-only failures (sandbox socket denial and an incorrect expectation
+of one embedding call) remain in separate scratch logs. No live browser mutation
+or new Shell implementation was necessary for this owner-side correction.
+
+Scoped Ruff checks/format checks and `git diff --check` passed. The structure
+checker passed eight affected query/runtime/operational/data/domain/test scopes;
+no exclusions beyond generated bytecode, no new structure exceptions. A broader
+metadata run earlier in this slice encountered unrelated shared-tree failures:
+three Pillow dependency expectation failures and ADR-162 exceeding its 300-line
+bound (304 lines). Those files were not repaired here; the relevant ADR and
+package-boundary checks above passed. An early new test used the wrong DTO field
+(`law` instead of `mode`); it was corrected and the complete nine-test settlement
+module passed afterward.
+
+Remaining limits: the four historical live unknown queries lack sufficient
+completion/focus evidence and are not reclassified or cleared. Opaque
+authority-local/connection-backed effects, uncertain child calls and lost replies
+retain their existing uncertainty contract. Retiring an old release/scope does
+not implicitly resolve its incidents. Reindex promotion proves index recovery,
+not every query or unrelated plugin's recovery; an owner must provide the exact
+corresponding evidence. No background query probe, arbitrary plugin repair API,
+generic dependency scanner, paid model call, exhaustive suite, release artifact
+or compatibility repin was introduced. The actual-plugin rehearsal did not inject
+a lost embedding reply because this indexed-focus route makes no embedding call;
+uncertain-child preservation is covered by focused custody/settlement tests.
+
+## 2026-09-25 — Interactive semantic preview lifetime
+
+R&D scope: the bottom-right preview in the full spatial view. Two concrete
+presentation defects explained the report: the workspace ignored satellite
+hover exit in full spatial mode, and the inspector had `pointer-events: none`.
+Its feedback buttons were visible but could not receive pointer input. Rebuilding
+the entire inspector on each update also replaced its controls and focus.
+
+The workspace now clears hover normally. A presentation-owned inspector follows
+the current hovered or selected particle, allows a 200ms pointer handoff to the
+panel, and retains it while the pointer or keyboard focus is inside. It hides
+immediately for removed/stale targets or when leaving spatial mode. A shared
+UIKit close icon and Escape dismiss it; an unchanged selected snapshot does not
+reopen it. Same-target updates preserve the feedback controls and their pending
+save. The panel accepts pointer input, text selection, and bounded scrolling.
+
+| Scenario | Expected and observed after fix | Regression/evidence |
+| --- | --- | --- |
+| Enter spatial with no active particle; hover then leave | Hidden initially; preview disappears after the handoff window | Existing workspace scenario failed before the fix (`hidden` was false); now passes |
+| Move from a particle into its preview, then leave | Panel remains usable during pointer/focus interaction and hides afterward | New inspector interaction tests; disposable real-browser handoff and settled hidden-state check |
+| Save feedback while the same projection refreshes | One save, stable controls, eventual selected feedback state | New pending-save/focus regression; real WebGPU fixture with delayed synthetic save and snapshot refresh |
+| Thumbs, strength, Clear | Controls receive input above the renderer | Browser verified negative feedback, Strong strength, clear, and positive feedback: four synthetic saves completed |
+| Close or Escape; refresh; interact with another target | Closed preview stays dismissed for the same selection; another target opens normally; keyboard focus returns to spatial mode control | New regression and browser checks |
+| Remove target, invalidate projection, exit spatial, dispose | No retained stale preview or dangling hide timer | New adversarial/disposal tests |
+
+Exact commands from the repository root:
+
+```sh
+npm --prefix shell/web run test:interaction -- src/modules/spatial/workspace/spatialNavigation.interaction.test.ts -t 'routes a full-spatial brane'
+# Before fix: failed because hover exit left the inspector visible.
+npm --prefix shell/web run test:interaction -- src/modules/spatial/workspace/spatialNavigation.interaction.test.ts src/modules/spatial/workspace/spatial.css.test.ts
+# After fix: 36 passed, 5.05s.
+npm --prefix shell/web run test:interaction -- src/modules/spatial/presentation/inspector.interaction.test.ts
+# 8 passed, 1.21s.
+npm --prefix shell/web run test:interaction -- src/modules/spatial/workspace/semanticCards.interaction.test.ts src/modules/spatial/records/feedbackControls.interaction.test.ts src/modules/spatial/records/domainRecordSpatial.integration.test.ts
+# 16 passed, 2.07s; jsdom emitted its existing scrollTo-not-implemented notice.
+npm --prefix shell/web run typecheck
+# Passed.
+python3 -B /Users/ivansivak/.agents/skills/elite-software-engineering/scripts/check_repository_structure.py --root shell/web/src/modules/spatial/presentation --json
+# Compliant: 11 entries, largest source 585 lines, no exceptions.
+python3 -B /Users/ivansivak/.agents/skills/elite-software-engineering/scripts/check_repository_structure.py --root shell/web/src/modules/spatial/workspace --json
+# Compliant: 14 entries, largest source 940 lines, no exceptions.
+git diff --check -- shell/web/src/modules/spatial/presentation shell/web/src/modules/spatial/workspace docs/development/reliability-scenario-ledger.md
+# Passed.
+```
+
+Disposable integrated presentation rehearsal:
+`node /private/tmp/branespace-particle-feedback-20260925/server.mjs`, isolated
+port 5373, `preview.html` in that scratch directory. It composed the actual
+Chrome, Cards, feedback controls and WebGPU renderer with synthetic particles
+and local delayed feedback operations. The test tab was closed and the owned
+server exited 0. No live home, Core, registry, permission, model call or user
+service was changed. Web Shell refresh loads the change.
+
+This is focused presentation evidence, not backend/plugin or release
+qualification. Physical touch devices and exhaustive suites were not exercised.
+The previously recorded WebGPU topology-guide warning remains outside this
+slice; no renderer warning was suppressed as part of this fix.
+
+## User-requested fresh development reset — 2026-09-25, 19:02 UTC
+
+R&D operations only. The user explicitly authorized a fresh environment for
+onboarding. Pre/post `bash tools/development/stop-dev-services.sh --dry-run
+--ports 8774,5173,5179` found no development service processes. The guarded
+`/private/tmp/branespace-reset-latest-20260925.py` archived the existing dev home,
+local Registry state and Shell Vite cache (three existing targets) under
+`/Users/ivansivak/Branespace-reset-archives/20260925T190231.206801Z`, with an exact
+manifest and private permissions. Previous archives, source changes, dependencies
+and installed models were preserved.
+
+Standard `branespace init --home /Users/ivansivak/.branespace-dev` passed with
+76 migrations. Standard `WRANGLER_SEND_METRICS=false CI=1 npm run
+registry:db:prepare:local` in the web monorepo applied four local migrations.
+`branespace doctor` and `branespace onboarding status`, with all three documented
+source roots, passed: healthy; 31 valid discovered manifests; zero installed,
+enabled, activated or runtime-loaded plugins and active grants; `needs_setup`;
+no default inference/embedding presets or provider connections. Home mode is
+0700. Browser storage was left unchanged; use the new Core trusted launch URL
+in a fresh tab. No servers or model calls were started; onboarding is left to
+the user. No product tests or release gates were needed for this data reset.
+Safe result metadata: `/private/tmp/branespace-reset-latest-20260925-result.json`.
+
+
+## 2026-09-25 — Fresh onboarding rejects inert Conversations channel contracts
+
+R&D scope: final onboarding apply after the user's fresh environment reset.
+Read-only live inspection found `kernel.plugin.activation.failed` event 25 at
+`2026-09-25T19:23:24.696Z`: `ai.branespace.core.conversations` version `0.2.4`,
+`activation_manifest_invalid`, `entrypoints must not be empty.` Provider
+connections were saved, but foundation activation stopped before model defaults
+were saved. This is a concrete validator incompatibility with the recently added
+inert `channel.inspect.v1`, `channel.receive_text.v1` and `channel.send_text.v1`
+contract definitions, rather than evidence of a provider or permission failure.
+
+The generic semantic-source admission predicate incorrectly excluded capability
+contract definitions. Removing only that exclusion admits the existing inert
+source under ADR-117/156 while retaining every executable/effect exclusion. No
+plugin ID special case, dummy runtime, model allowlist, plugin release change,
+permission grant or settings rebinding was added. ADR-156 and the decision
+register clarify the existing inert composition rule. Pure contract stewards
+without semantic-source declarations remain source-only. Activation failures now
+supply the exact plugin review target, and the Shell explains invalid manifests
+without exposing raw diagnostics.
+
+| Scenario | Expected / observed | Coverage |
+| --- | --- | --- |
+| Existing Conversations manifest with inert channel packages | Activates without an entrypoint or executable provider | Two positive regressions first reproduced the old rejection; current real manifest passes |
+| Generic inert semantic source plus contract package | Package validated and included in exact manifest identity | Synthetic package admission, invalid package and digest regressions |
+| Runtime/effect declarations or pure contract steward | Existing entrypoint/source-only restrictions retained | Negative admission matrix and focused contract-steward architecture test |
+| Activation failure during onboarding | Exact failure code and affected plugin available for review | Backend command test and Shell safe-error projection test |
+| Fresh HTTP onboarding, restart, repeated apply | Ready runtime, defaults and bound Memory configuration survive restart; repeated setup succeeds | Disposable actual-plugin HTTP rehearsal below |
+
+Exact verification commands and results:
+
+```sh
+.venv/bin/python -m unittest tests.contract.extensions.catalogs.manifests.test_plugin_relevance_manifest tests.contract.extensions.catalogs.manifests.test_plugin_manifests tests.integration.capabilities.contracts.test_capability_contract_manifest -q
+# 63 passed, 0.027s.
+.venv/bin/python -m unittest tests.unit.app.services.onboarding.test_commands -q
+# 13 passed, 0.004s. An initial new fixture argument was corrected before this run.
+npm --prefix shell/web run test:interaction -- src/bridge/onboarding/onboardingClient.test.ts
+# 16 passed, 476ms total.
+.venv/bin/python -m unittest tests.integration.onboarding.test_first_run_runtime_expansion.FirstRunRuntimeExpansionTests.test_blank_http_node_prepares_ollama_and_discovers_models_without_restart -q
+# 1 passed, 20.199s. Initial sandbox attempt denied the ephemeral loopback bind;
+# rerun with sandbox permission completed and cleaned up its server and home.
+.venv/bin/python -m unittest tests.architecture.capabilities.test_adr121_capability_contract_packages.ADR121CapabilityContractPackageTests.test_contract_stewards_remain_non_activatable_source_data tests.architecture.repository.test_project_metadata.ProjectMetadataTests.test_adrs_have_valid_dates_core_sections_and_statuses tests.architecture.repository.test_project_metadata.ProjectMetadataTests.test_adr_references_resolve tests.architecture.repository.test_project_metadata.ProjectMetadataTests.test_current_decision_spine_is_the_complete_accepted_corpus tests.architecture.repository.test_project_metadata.ProjectMetadataTests.test_cross_adr_amendments_have_reciprocal_metadata -q
+# 5 passed, 0.123s.
+.venv/bin/ruff check branespace/kernel/domain/extensions/_plugin_manifest_shape.py branespace/app/services/onboarding/commands.py tests/contract/extensions/catalogs/manifests/test_plugin_relevance_manifest.py tests/unit/app/services/onboarding/test_commands.py
+.venv/bin/ruff format --check branespace/kernel/domain/extensions/_plugin_manifest_shape.py branespace/app/services/onboarding/commands.py tests/contract/extensions/catalogs/manifests/test_plugin_relevance_manifest.py tests/unit/app/services/onboarding/test_commands.py
+# Both passed; four files already formatted.
+```
+
+Structure checks using the elite skill's `check_repository_structure.py --root
+<path> --json` passed for kernel/domain/extensions, the manifest contract tests,
+app/services/onboarding, unit onboarding tests and shell/web/src/bridge/onboarding.
+Scoped final `git diff --check` passed. Other tasks' shared-tree edits were preserved.
+
+The HTTP rehearsal used actual current Conversations, Ollama, Agentic Engine,
+Memory, Computer and Local Vector plugin sources, a temporary home and an
+isolated loopback model-metadata fixture. It exercises normal provider prepare,
+model discovery, final apply, restart and repeated apply through FastAPI. It
+makes no model inference calls and is not a live OpenAI/Ollama compatibility
+qualification or a browser click-through. No exhaustive suite, release build,
+compatibility repin or paid call was run. The user's home, running services,
+permissions and active releases were not changed. Restarting the user's Core
+loads the validator correction; onboarding can then be retried without another
+environment reset. Live recovery remains for the user's retest.
+
+
+## 2026-09-25 — Contract stewards offered an impossible activation workflow
+
+R&D scope: Core Explicit Tools appeared to require a repaired release because
+its activation preflight reported `entrypoints must not be empty.` Read-only
+inspection of the user's current home confirmed `ai.branespace.core.tools`
+`0.1.2` was installed and enabled, not activated or runtime-loaded, with no
+recorded activation failure. The visible error was the preflight projection.
+The actual manifest contains five inert capability packages and no provider,
+requirement or executable entrypoint. ADR-117 deliberately keeps such contract
+stewards source-only; unlike the preceding Conversations defect, admitting
+activation would be the wrong correction.
+
+The source catalog now positively identifies validated inert contract stewards
+and exposes a `source_only` presentation fact through the existing HTTP list.
+Classification requires actual contract definitions, no executable/effect or
+capability-consumer declarations, and only known inert metadata. New manifest
+fields default to unclassified. Semantic sources, records, views, connections
+and skills retain their separate activation paths. Missing/conflicting sources,
+current activations and older still-loaded runtimes never receive this flag.
+No plugin identity list, lifecycle/admission change or authority grant was added.
+
+The Web Shell strictly validates this optional fact (absent means false), shows
+neutral contract-reference guidance and omits install/enable/activate/reload
+prompts for that class. Already-enabled entries retain explicit Disable. Health
+preserves the actual blocked entry/count and explains that disabling the
+unnecessary lifecycle entry clears its check. Existing validation diagnostics
+and durable failure evidence remain; executable-plugin repair messages remain
+available. No live cleanup, activation or service restart was performed.
+
+| Scenario | Expected / observed | Evidence |
+| --- | --- | --- |
+| Actual Tools and Models manifests discovered | Shared definitions identified without activation | New HTTP regression initially failed because the classification was absent; now passes |
+| Actual Conversations manifest also discovered | Its independent activation-only semantic role remains available | Same actual-source HTTP regression |
+| Install, enable and failed activation through normal HTTP, then restart | Inert source remains identified; no executable runtime admitted | Disposable lifecycle rehearsal uses actual command composition and exact identity requests |
+| Explicit Disable after restart | Entry disabled; source definitions still discoverable | Same HTTP rehearsal |
+| Duplicate/missing source, or older loaded runtime | Cannot claim verified source-only state | Adversarial HTTP/catalog assertions |
+| Runtime artifact, entrypoint, migration, stream, provided/required capability | Cannot be disguised as inert contract stewardship | Focused manifest classification matrix |
+| Plugin details and Health with an enabled contract reference | Disable available, no Activate or false publisher-repair instruction; actual blocker preserved | DOM interaction tests and strict bridge regression |
+| Absent, malformed or contradictory source-only field | Old responses default false; nonboolean/discovery/activation/runtime contradictions rejected | Bridge tests |
+
+Verification commands from the repository root:
+
+```sh
+.venv/bin/python -m unittest tests.integration.capabilities.contracts.test_capability_contract_manifest tests.integration.capabilities.contracts.test_source_contract_presentation -q
+# 18 passed, 14.157s, after the initial red actual-source HTTP regression.
+.venv/bin/python -m unittest tests.integration.extensions.lifecycle.test_http_plugins.HttpPluginSurfaceTests.test_plugins_endpoint_projects_source_and_durable_lifecycle_state tests.integration.extensions.lifecycle.test_http_plugins.HttpPluginSurfaceTests.test_plugins_endpoint_reports_runtime_loaded_from_server_snapshot tests.integration.capabilities.contracts.test_source_contract_presentation tests.integration.capabilities.contracts.test_capability_contract_manifest tests.contract.extensions.catalogs.manifests.test_plugin_relevance_manifest -q
+# 38 passed; two older HTTP expectations failed on existing managed-source-root,
+# publisher-prose and runtime-reconciliation additions. Their fixtures were updated
+# to the current response, including the new source_only field.
+.venv/bin/python -m unittest tests.integration.extensions.lifecycle.test_http_plugins.HttpPluginSurfaceTests.test_plugins_endpoint_projects_source_and_durable_lifecycle_state tests.integration.extensions.lifecycle.test_http_plugins.HttpPluginSurfaceTests.test_plugins_endpoint_reports_runtime_loaded_from_server_snapshot -q
+# Both corrected HTTP cases passed, 27.643s; the 40 selected cases now pass across these runs.
+.venv/bin/python -m unittest tests.architecture.capabilities.test_adr121_capability_contract_packages.ADR121CapabilityContractPackageTests.test_contract_stewards_remain_non_activatable_source_data tests.architecture.repository.test_import_and_core_boundaries.ArchitectureBoundaryTests.test_kernel_plugin_services_perform_no_filesystem_or_json_loading tests.architecture.repository.test_import_and_core_boundaries.ArchitectureBoundaryTests.test_kernel_does_not_import_concrete_layers tests.architecture.repository.test_import_and_core_boundaries.ArchitectureBoundaryTests.test_http_surface_does_not_import_concrete_layers -q
+# 4 passed, 0.544s.
+npm --prefix shell/web run test:interaction -- src/bridge/plugins/pluginSystemClient.test.ts src/host/system/composition/SystemPluginRecovery.interaction.test.tsx src/host/system/status/SystemHealthPanel.interaction.test.tsx src/host/system/plugins/SystemPluginsPanel.interaction.test.tsx
+# 94 passed, 2.19s. Existing jsdom scrollTo-not-implemented notices remain.
+npm --prefix shell/web run typecheck
+# Passed, including the final bridge coherence changes.
+```
+
+Ruff check and format check passed for the nine touched Python source/test files;
+scoped `git diff --check` passed. The skill structure checker passed for the
+changed kernel plugin services, lifecycle application services, HTTP plugin
+surface/composition, both backend test directories and the affected Shell
+scopes. The lifecycle HTTP fixture file remains below 1,000 lines; no directory
+limit was relaxed. The review additionally guarded against replacing evidence
+of a mounted executable with a newer inert-source classification.
+
+All homes were temporary and removed by the tests. HTTP rehearsal used the real
+Core Tools/Models/Conversations manifests and ordinary install/enable/activate/
+disable endpoints; transport authentication used the existing test verifier.
+No model call, live permission, release replacement, exhaustive suite or artifact
+build occurred. Browser click-through was not run; rendered behavior is covered
+by DOM interaction tests. This is focused R&D evidence, not release qualification.
+The user must restart Core to expose the new catalog fact and refresh Settings;
+then their already-enabled Tools entry can be explicitly disabled. Its source
+contracts remain available. Empty source placeholders without contract packages
+are outside this deliberately positive contract-steward classification.
+
+## 2026-09-25 — False unavailable label for current Agent profiles
+
+R&D scope: the composer displayed `This saved autonomous profile is currently
+unavailable.` despite a usable saved Agent profile. Read-only inspection through
+the data-layer preset store confirmed the user's default was an active
+function-tool profile with OpenAI `gpt-6-sol`; no live configuration was changed.
+
+The function-tool list projection deliberately returns `indeterminate` for
+nondeleted profiles because listing intent does not establish per-run readiness.
+The Shell already respected this distinction for the profile menu badge and
+repair panel, but the composer description independently treated every state
+other than `available` as unavailable. Removing a neutral explanatory description
+elsewhere exposed its generic error fallback. Three new interaction scenarios
+reproduced the exact sentence before the correction.
+
+The three presentation sites now use the same private predicate. Only the
+existing function-tool `indeterminate` exemption applies; no availability state,
+permission, admission check or saved binding is altered.
+
+| Scenario | Expected / observed | Evidence |
+| --- | --- | --- |
+| Initial current Agent selection while permission inspection is pending, then resolved | No false unavailable label or repair panel; independent permission read continues | New interaction regression |
+| Actual unavailable function-tool binding | Warning and unavailable badge remain; no permission read for that selection | New recovery regression preconditions |
+| Refresh repairs listing, or user selects an indeterminate tool profile | Previous unavailable label clears, draft remains, no grant or submission occurs | Two new interaction regressions |
+| Sequential profile unavailable or indeterminate | Existing diagnostic remains; no substitute model/profile selected | Parameterized existing regression |
+| Current browser after Vite source update | Selected default still shows OpenAI model label; composer description is empty | Read-only rendered DOM inspection; no click, reload, save or model call |
+
+Exact verification (repository root unless specified):
+
+```sh
+# From shell/web, before the production correction:
+npm run test:interaction -- src/modules/agentic/profiles/catalog.interaction.test.ts
+# 3 expected failures reproduced the exact label; 14 passed.
+# From shell/web, after the correction:
+npm run test:interaction -- src/modules/agentic/profiles/catalog.interaction.test.ts src/modules/agentic/profiles/selection.interaction.test.ts src/modules/agentic/profiles/loading.interaction.test.ts src/modules/agentic/functionTools/sendReadiness.interaction.test.ts
+# 45 passed.
+npm run typecheck
+# Passed.
+# From the repository root:
+.venv/bin/python tools/repository/architecture_guard.py --check
+# Passed, with 345 existing repository warnings; no broad remediation attempted.
+.venv/bin/python /Users/ivansivak/.agents/skills/elite-software-engineering/scripts/check_repository_structure.py --root shell/web/src/modules/agentic/profiles --json
+# Compliant: 11 immediate entries, maximum 755 physical source lines, no violations.
+git diff --check -- shell/web/src/modules/agentic/profiles/catalog.ts shell/web/src/modules/agentic/profiles/catalog.interaction.test.ts docs/development/reliability-scenario-ledger.md
+# Passed.
+```
+
+Focused review confirmed real unavailability is still presented and request,
+authorization and submission paths are unchanged. No Core restart, profile
+repair, authorization renewal or environment reset is required for this label
+correction. Live inspection was read-only; no server was started or stopped.
+Full suites, a new integrated Core rehearsal and release qualification were not
+run for this bounded presentation-only change. The observed browser result does
+not by itself establish that a subsequent model/tool execution will succeed;
+those existing readiness checks remain authoritative.
+
+
+## 2026-09-25 — Function-tool start fails during another conversation’s approval
+
+R&D scope: a new conversation reported `function_tool_initial_unavailable` and
+instructed the user to review permissions. Read-only inspection of its durable
+turn found acceptance, dispatch and context-selection events, followed by failure
+before any Job/Run binding. Another turn using the same saved profile revision
+was running and reached a prepared tool-operation approval during that interval.
+The normal Profile details permission review reported **all 12 permissions
+allowed**. No live grants, saved configuration or running services were changed.
+
+The live failure did not retain an exception, so its exact historical stack is
+not recoverable. A first disposable two-conversation HTTP probe reproduced the
+same no-Run start failure; instrumented repetitions did not. Investigation then
+found a concrete lock inversion: initial Run consumption takes the plugin
+callback gate before the SQLite writer; pending tool approval refresh took the
+writer before currentness could request the callback gate. A deterministic
+barrier at the real pending-review path reproduced `database is locked` without
+random timing. The initial-consumption catch can turn that precommit failure into
+precisely the observed unavailable result. This establishes a matching defect,
+without pretending the old turn contains evidence that was never recorded.
+
+The correction applies the existing `runtime_currentness_transaction` ordering
+to callback-bearing function-tool approval, journal, model admission and delivery
+transactions. Pure record settlement remains with its existing transaction
+owner. The host callback delivery window also takes the callback gate before its
+cancellation lock, matching cancellation’s existing order. Provider dispatch,
+network calls and waiting for operator approval remain outside these gates.
+No permission, exact binding, outcome-unknown or effect-retry rule is changed.
+
+Failed start diagnostics now retain a bounded set of Core source locations and
+local turn/challenge identifiers, including the previously swallowed
+initialization failure. Exception prose, provider paths, locals, model content
+and credentials are excluded; logging cannot alter terminalization. The generic
+backend reason no longer implies a permission failure. Historical Shell notices
+get honest wording and a **Review profile** button targeting the failed attempt’s
+exact saved profile revision. Navigation neither grants access nor resubmits the
+message, and preserves the composer’s independently selected profile and draft.
+
+| Scenario | Expected / observed | Evidence |
+| --- | --- | --- |
+| Fully authorized new turn while another same-profile turn waits for tool approval | Both can make progress; no writer/callback lock cycle | Initial HTTP probe failed once; deterministic pending-review regression red, then green |
+| Callback-bearing journal admission during another callback’s write | Same ordering throughout adjacent tool paths | Focused adjacent regression and source-boundary check |
+| Permission revoked after preparation | Invocation remains denied | Existing focused revocation regression |
+| Lost approval/readback or uncertain commit | Uncertainty retained; no repeat effect | Existing readback and transaction regressions |
+| Precommit initialization exception | Unavailable once; safe location diagnostic; no content or retry | New initialization regression and 3 diagnostic tests |
+| Historical failed turn after changing composer selection | Review opens failed turn’s exact profile; draft and current selection preserved | Shell interaction regression |
+| User’s existing browser | Correct new notice and Review profile action; returns to same one-exchange conversation | Actual GUI navigation, no submission or profile save |
+
+Exact verification (repository root unless specified):
+
+```sh
+.venv/bin/python -m unittest tests.integration.agents.function_tool_preparation.submissions.test_context_currentness tests.integration.agents.function_tool_preparation.initial_consent.test_implicit_initial_owner.FunctionToolImplicitWebInitialOwnerTests.test_exact_accepted_web_turn_initializes_once_without_approving_any_operation -v
+# 3 passed, 44.533s (rerun with permission for disposable loopback fixture).
+.venv/bin/python -m unittest tests.integration.agents.function_tool_preparation.coordinators.test_web_memory.FunctionToolWebMemoryHttpTests.test_bound_memory_and_three_tools_complete_without_structural_amplification -v
+# 1 passed, 21.898s; initial isolated baseline.
+.venv/bin/python -m unittest tests.integration.agents.function_tool_preparation.coordinators.test_web_memory.FunctionToolWebMemoryHttpTests.test_pending_tool_review_keeps_writer_free_while_waiting_for_callback_gate tests.integration.extensions.runtime_core.test_transaction_currentness -v
+# 6 passed, 67.605s; new deterministic regression failed before correction.
+.venv/bin/python -m unittest tests.unit.app.services.agent_sessions.test_function_tool_start_diagnostics tests.integration.agents.runs.sequential.execution.test_session_initialization -q
+# 14 passed, 139.279s.
+# From shell/web:
+npm run test:interaction -- src/modules/agentic/sessions/messageActions.interaction.test.ts src/modules/agentic/workspace/feedback.test.ts src/modules/agentic/turns/receiptRecovery.interaction.test.ts src/modules/agentic/functionTools/sendReadiness.interaction.test.ts src/host/system/profiles/functionTools/FunctionToolProfileDetailsNavigation.interaction.test.tsx
+# 72 passed; jsdom Window.scrollTo notices.
+npm run typecheck
+# Passed.
+# From repository root:
+.venv/bin/python tools/repository/architecture_guard.py --check
+# Passed: 345 repository warnings; no broad cleanup attempted.
+```
+
+The existing lock-order fixture required an explicit short timeout on its
+contending connection: changing a module constant no longer changes the bound
+connection function’s default parameter. The revised fixture still creates the
+same forced conflict and checks the real database write, rather than increasing
+timeouts to hide it.
+
+Additional focused approval checks and the concurrent HTTP probe:
+
+```sh
+.venv/bin/python -m unittest tests.integration.agents.function_tool_approval.review.test_remote_review.RemoteToolOperationReviewTests.test_leaf_revocation_invalidates_pending_review_but_preserves_model_continuation tests.integration.agents.function_tool_approval.review.test_remote_review.RemoteToolOperationReviewTests.test_lost_approved_readback_cannot_publish_consent_or_retry -v
+# 2 passed, 31.290s.
+PYTHONPATH=/Users/ivansivak/dev/projects/branespace .venv/bin/python /tmp/branespace_concurrent_function_tool_probe.py
+# 1 passed, 24.663s after correction.
+```
+
+The probe’s second Run deliberately throws a synthetic execution sentinel after
+binding; its resulting `outcome_unknown` is expected fixture evidence, not a
+claim that both synthetic Runs completed. The first Run completes. This probe
+verifies the previously failing second-start boundary with Memory, native roles
+and three MCP tool bindings while preserving uncertain execution semantics.
+
+Parent-owned diagnostics/presentation structure checks passed with the skill’s
+default policy for these exact roots: `runs/sequential/preparation/session`,
+`runs/function_tools/preparation`, `sessions/runtime` under
+`branespace/app/services/agents`; `tests/unit/app/services/agent_sessions`;
+`tests/integration/agents/runs/sequential/execution`; and `sessions`, `workspace`
+under `shell/web/src/modules/agentic`. Only generated Python `__pycache__`
+metadata was excluded. The command form was:
+
+```sh
+.venv/bin/python /Users/ivansivak/.agents/skills/elite-software-engineering/scripts/check_repository_structure.py --root <exact-root-above> --json
+```
+
+Adjacent lock-order verification:
+
+```sh
+.venv/bin/python -m unittest -q \
+  tests.integration.agents.function_tools.execution.test_callback_lock_order \
+  tests.integration.agents.function_tools.execution.test_session_authority \
+  tests.integration.agents.function_tools.admission.test_invocation_journal.ToolInvocationJournalTests.test_reservation_consumption_fence_and_known_success_are_atomic_and_content_free \
+  tests.integration.agents.function_tools.admission.test_invocation_journal.ToolInvocationJournalTests.test_invalid_or_lost_settlement_rolls_back_completion_and_preserves_dispatch \
+  tests.integration.agents.function_tools.execution.test_model_moves.FunctionToolModelMoveTests.test_lost_terminal_ack_never_releases_or_replays_known_response \
+  tests.integration.agents.function_tools.execution.test_worker_custody_protocol.FunctionToolWorkerCustodyProtocolTests.test_real_worker_finishes_after_pre_move_refusal_without_a_result_handle
+# 12 passed, 109.211s.
+```
+
+The new journal interleaving also failed deterministically with the former
+writer-first helper substituted (`OperationalError: database is locked`), then
+passed with the correction. Additional method-scoped AST assertions prevent
+reintroduction at the specifically audited callback-bearing boundaries; they do
+not claim dynamic concurrency coverage for every method. Structure checks also
+passed `tools/execution`, `runs/function_tools/execution`, `sessions/context`
+under the application Agent services and
+`tests/integration/agents/function_tools/execution` (9/12/8/10 immediate files).
+Ruff and scoped diff checks passed for these changed files.
+
+Independent review confirmed that no new gate encloses provider execution,
+network effects or operator waits. Delivery’s gate includes settled-response
+materialization and local currentness/rejection writes, followed by an IPC
+enqueue bounded to two seconds; the bound applies to enqueue, not to the entire
+currentness inspection. The separate private runtime callback mechanism and
+model/network concurrency remain unchanged.
+
+The subsequent real-plugin rehearsal exposed a second, independent admission
+race. Two simultaneous HTTP submissions used the same home/authority/resource
+tuple. The first initial challenge reached `APPROVED`; the competing preparation
+observed `APPROVED_EXISTS` before that first challenge was consumed, and refused
+the second turn before Run binding. Ordered overlap (start the second conversation
+while the first model call is still blocked) succeeded, distinguishing this brief
+admission race from serialization of model execution.
+
+The correction holds the existing per-resource transition guard across initial
+preparation and immediate per-operation consumption. Web and the adjacent remote
+channel consumer use the same helper. The guard exits before execution or a human
+initial-approval wait. Existing challenge identities, durable state transitions,
+exact compare-and-swap, expiry, grants and the one-active explicit challenge rule
+are unchanged. No automatic retry, new lock namespace or global execution gate
+was introduced.
+
+| Additional scenario | Expected / observed | Evidence |
+| --- | --- | --- |
+| Simultaneous automatic initial admission on one resource tuple | Each challenge consumes before the competing preparation proceeds; distinct Runs bind | Deterministic forced-`APPROVED` collision failed before correction, then passed |
+| Cancelled turn or exception during initial preparation | Guard and owner custody release; no Run execution | Focused lifecycle regression |
+| Human initial approval required | Transition guard released before waiting | Focused lifecycle regression |
+| Remote channel's immediate initial admission | Same transition ordering; execution outside guard; duplicate input does not replay | Existing real host/worker test strengthened with boundary assertions |
+
+The remote host regression failed before its callsite correction and then passed
+with the existing run-start checks:
+
+```sh
+.venv/bin/python -m unittest tests.integration.governance.channels.test_conversation_host.ChannelConversationHostTests.test_phone_message_uses_locally_reviewed_grants_and_returns_canonical_reply_once tests.integration.governance.channels.test_run_start -q
+# 3 passed, 44.201s.
+```
+
+Initial-admission verification:
+
+```sh
+.venv/bin/python -m unittest tests.integration.agents.function_tool_preparation.initial_consent.test_implicit_initial_owner.FunctionToolConcurrentInitialAdmissionTests -v
+# Before adding its lifecycle test: 1 deterministic overlap test failed before
+# correction (16.083s), then passed after correction (16.151s).
+.venv/bin/python -m unittest tests.integration.agents.function_tool_preparation.initial_consent.test_implicit_initial_owner -v
+# 8 tests, 185.023s: 6 passed; 2 test-fixture issues below were corrected.
+.venv/bin/python -m unittest tests.integration.agents.function_tool_preparation.initial_consent.test_implicit_initial_owner.FunctionToolConcurrentInitialAdmissionTests.test_initial_window_releases_on_cancellation_error_and_before_human_wait -v
+# 1 passed, 16.359s.
+.venv/bin/python -m unittest tests.integration.agents.function_tool_preparation.initial_consent.test_implicit_initial_owner.FunctionToolImplicitWebInitialOwnerTests.test_profile_or_presenter_changes_after_eligibility_cannot_approve_the_challenge -v
+# 1 passed, 30.997s.
+```
+
+The new cancellation fixture initially treated the projected state string as an
+enum; its assertion and explicit cleanup observation were corrected. The existing
+profile-drift fixture mocked a store reread no longer used by currentness checks.
+It now invalidates the actual prepared-configuration lease, retaining the
+assertions that initialization is never called and no events, Jobs or effects
+are added. It first proves that the public profile writer refuses an in-use
+revision. No production permission/currentness check was loosened. All eight
+behaviors passed across the module run and the two targeted reruns; the full
+module was not repeated after these test-only corrections.
+
+Independent final review found no callback-gate-to-resource-transition inverse
+in the audited production callers. Web exits the transition before human waits,
+execution and outer owner cleanup, including cancellation returns and exceptions.
+Remote execution, publishing and cleanup likewise occur after release. Existing
+reentrant preparation-failure cleanup, initialized custody transfer and exact
+challenge compare-and-swap remain intact.
+
+Structure checks also passed `branespace/app/services/governance/remote_channels`,
+`tests/integration/governance/channels` and
+`tests/integration/agents/function_tool_preparation/initial_consent` with the
+default policy (11/11/9 immediate files). Rechecked preparation and session runtime
+scopes remain compliant. Ruff passed for the admission helper, both consumers and
+their changed tests.
+
+The final disposable integrated rehearsal passed once through the normal HTTP
+onboarding, plugin inventory, composition/profile, grant and presenter paths.
+Activated/runtime-loaded inventory included the actual Agentic Engine 0.3.25,
+Ollama 0.1.17, local macOS computer 0.3.1 and Memory 0.2.4 plugins. The tested
+function-tool profile deliberately selected no tools and disabled Memory; a
+deterministic loopback Ollama protocol fixture supplied a model identity supported
+by the current provider. No external model or paid call was made.
+
+```sh
+/usr/bin/time -p .venv/bin/python /private/tmp/branespace-function-starts-20260925/final_simultaneous.py > /private/tmp/branespace-function-starts-20260925/final-simultaneous.log 2>&1
+# Exit 0, 25.00s. Two simultaneous starts, two distinct completed Runs.
+```
+
+Both model requests had to reach a barrier before either could return, proving
+overlap (arrival gap 1.33s). There were exactly two `/api/chat` requests, no
+`/api/embed`, and both terminal receipts reported zero tool attempts and zero
+unsuccessful attempts. The fresh home was
+`/private/tmp/branespace-function-starts-20260925/attempt-s69sgo1i`; final evidence
+is in `final-simultaneous.log` beside the script. Process 15627 exited, the fixture
+thread joined and port 51800 had no remaining listener. Earlier failed
+simultaneous traces (`run-2.log`, `run-3.log`) and the passing ordered-overlap trace
+remain in that directory. The failed attempts' single dispatched model request
+timed out at the deliberately unreleased fixture barrier after the other start
+was refused; their `outcome_unknown` preserves that fixture-induced uncertainty.
+
+The final architecture guard passed (4,568 source files, 986 Git-owned directories,
+708 legacy Python packages, 345 warnings). Scoped diff checks passed. This is
+focused concurrency and recovery evidence, not exhaustive load testing or release
+qualification. The integrated model fixture does not establish compatibility
+with every model, selected tool combination or Memory profile. No live home or
+running user service was modified, and no approval was granted in the user's
+browser. Loading the backend correction requires the user's next Core restart;
+the failed message is not resubmitted automatically.
+
+## 2026-09-26 — Cloudflare MCP connection recovery after an exact binding change
+
+R&D investigation of the reported conversation refusal, Profile permission review
+failure and Connections catalog-review dead end. These are two distinct temporal
+observations, not evidence that one cause explains every message.
+
+Read-only inspection through existing SQLite adapters and the Web Shell found:
+
+- The first API Spec Search completed at 21:34:52 UTC on September 25. The next
+  Code Executor operation was explicitly approved at 21:35:41.957, invalidated at
+  21:35:47.710, and rejected before reservation/dispatch at 21:35:48.307. The
+  generic `authorization_required` reason does not prove a missing user grant.
+- OAuth refresh had succeeded at 21:33:12.676. The new credential expired at
+  22:33:12.676, and the relevant equivalent catalog observation expired at
+  21:38:16.174. Neither wall-clock expiry explains that refusal. Read-only
+  canonical recipient checks also passed. No historical source-location
+  diagnostic was recorded at the credential-preparation catch.
+- At 21:44:45.463, a connection edit changed only its display name. The current
+  connection event revision became 1098; its saved MCP gateway choice and
+  consumed OAuth approval still covered revision 697. This later exact binding
+  mismatch explains the current recovery screens, not the preceding operation
+  refusal. Existing contracts bind these reviews to the whole connection
+  revision, including this metadata edit.
+- The Shell presented the stored OAuth lifecycle as “Signed in”, skipped saving
+  the same gateway when the user pressed Next, and reduced the currentness
+  refusals to generic errors. Thus normal navigation did not expose the explicit
+  reviews required by the owner-defined contracts.
+
+Selected nonsecret metadata is preserved at
+`/private/tmp/branespace-cloudflare-recovery-20260925/live-metadata.json`.
+No live home, grant, credential, account sign-in or service was changed during
+inspection. Tool arguments and private provider responses are not evidence
+artifacts.
+
+| Bounded scenario | Expected behavior | Result / regression evidence |
+| --- | --- | --- |
+| Rename a saved connection, then review catalog access | Identify the stale exact gateway choice; require an explicit current selection | Reproduced generic 503 before correction; focused HTTP regression now expects closed 409 `remote_client_selection_required` |
+| Confirm the current gateway after the same rename | Identify the consumed OAuth approval's stale parent; expose explicit fresh sign-in | Actual OAuth fixture reproduced generic unavailable before correction; now returns closed 409 `remote_oauth_reauthorization_required` |
+| Change the active source revision | Require the same exact parent review, without silently rebinding existing consent | Actual OAuth fixture covers source revision drift independently of connection revision drift |
+| Missing/disabled parent, unresolved credential, arbitrary internal failure | Preserve generic unavailable; do not claim sign-in will repair unrelated failures | Typed recovery classification is restricted to proven active-parent revision drift |
+| Renew sign-in while retaining the authorization ID | Clear Shell recovery only after a ready, new authorization generation | Focused Shell regression distinguishes authorization generation from credential/lease refresh |
+| Recover tool setup and review Profile permissions | Keep ordinary explicit gateway, OAuth, catalog and Profile authority steps; no automatic grant or Run replay | Disposable actual-plugin rehearsal and focused Shell verification recorded below |
+
+The application composition translates precise owner failures to closed HTTP
+codes; the Shell presents recovery navigation. No plugin identity or Cloudflare
+behavior is hard-coded into Core. Exact authority, uncertain-effect handling,
+and permission ownership are unchanged.
+
+Focused backend recovery verification:
+
+```sh
+.venv/bin/python -m unittest tests.integration.extensions.mcp_gateway.commands.test_http_catalog_grants tests.integration.extensions.authorization.catalog.test_oauth_mcp.OAuthMcpCatalogTests.test_connection_rename_requires_new_oauth_review_after_explicit_gateway_reselection tests.integration.extensions.authorization.catalog.test_oauth_mcp.OAuthMcpCatalogTests.test_source_change_requires_new_oauth_review_after_explicit_gateway_reselection -q
+# 9 passed, 32.425s. Rename and source-drift regressions failed before correction.
+```
+
+The complete disposable recovery sequence then passed through real application
+HTTP interfaces and normal install, enable and activate operations for the current
+supported OAuth (`core.connections` 0.1.2), MCP Connections (`integration.mcp`
+0.1.0) and MCP Gateway (`provider.mcp` 0.1.4) plugins. The catalog caller 0.1.0
+was also activated; Core Explicit Tools 0.1.2 was discovered as source-only.
+
+```sh
+/usr/bin/time -p .venv/bin/python /private/tmp/branespace-mcp-rename-20260926/rehearse.py > /private/tmp/branespace-mcp-rename-20260926/run-2.log 2>&1
+# Exit 0, 23.18s; cleanups_ok=true.
+```
+
+The normal authenticated HTTP flow established gateway revision 1, explicitly
+reviewed client registration, completed the signed two-phase OAuth ceremony and
+callback, and authorized/discovered the initial catalog. After the rename, review
+returned the first precise 409 without writes or effects. Explicitly confirming
+gateway revision 2 exposed the second precise 409, also without writes or
+effects. The fresh setup reused the registered client but required a fresh
+explicit registration selection and sign-in. Its authorization ID stayed the
+same while its authorization generation advanced from 1 to 2. Fresh catalog
+authority was initially missing, was explicitly granted, and produced a distinct
+successful catalog observation. Counts were one registration, two token
+exchanges, two `tools/list` calls and zero tool effects.
+
+The fresh home is
+`/private/tmp/branespace-mcp-rename-20260926/attempt-clc5okd3`. The script and log
+are retained beside it. HTTP used TestClient, the actual gateway used a loopback
+MCP fixture, and external OAuth protocol responses, vault and browser launch were
+synthetic. This establishes the application/plugin recovery sequence without
+claiming a fresh Cloudflare account sign-in or browser-rendered walkthrough. The
+Python process exited, all cleanup callbacks passed and its ephemeral loopback
+server closed; no user service was restarted. New Profile binding/grant review
+after renewed OAuth remains explicit and does not replay the rejected operation.
+
+Shell recovery verification (working directory `shell/web`):
+
+```sh
+npm run test:interaction -- src/bridge/connections/remoteToolClient.test.ts src/bridge/functionTools/profiles/functionToolCatalogReadiness.test.ts src/host/system/connections/RemoteToolSetup.interaction.test.tsx src/host/system/connections/OAuthConnectionSetup.interaction.test.tsx src/host/permissions/FunctionToolGrantPanel.interaction.test.tsx
+# 5 files, 110 tests passed, 4.21s.
+npm run typecheck
+# Passed.
+```
+
+These tests cover the two allowlisted HTTP codes, corresponding Profile guidance,
+explicit gateway confirmation, explicit renewed sign-in, preservation of the
+recovery warning across same-target refreshes and credential/lease changes, new
+authorization generation recovery, and stale response fencing. Independent review
+found no concrete issue in those paths or the backend's narrow active-parent
+classification. Ordinary failures retain redacted generic messages.
+
+Focused architecture check:
+
+```sh
+.venv/bin/python -m unittest tests.architecture.connections.test_connection_lifecycle_boundaries tests.architecture.capabilities.test_accepted_agent_tools_adrs -q
+# 59 tests, 4.302s: 58 passed; ADR-159 currently has 403 lines against its
+# 400-line guard. This slice did not change that ADR. Connection boundary checks passed.
+```
+
+This check failure is recorded rather than weakened or silently treated as a
+passing gate. The work remains focused R&D; no exhaustive suite, release artifact,
+compatibility repin or canonical qualification was run.
+
+### The earlier approved-operation refusal: reproduced SQLite reader cycle
+
+A deterministic real OAuth-to-Profile-to-executor regression reproduced a second
+concrete defect. OAuth readiness held its canonical SQLite read snapshot, then
+the source join borrowed published runtime declarations. That borrow independently
+read the committed runtime frontier on another SQLite connection. A concurrent
+writer waiting to commit needed the first reader to release; the second reader
+waited for that writer. Its timeout became a `ValueError` and then the executor's
+generic `ToolOAuthPreparationUnavailable: authorization_required` refusal.
+
+The test forces only this ordering after the source join owns the read snapshot.
+It shortens only the fixture's independent reader timeout to 250 ms; production
+timeouts and database mode are unchanged. Before correction, the actual executor
+failed in 17.920s with the same misleading reason and without dispatch. The live
+failure's timing is consistent with this defect, but no original source-location
+trace exists to prove that it was this exact historical occurrence.
+
+The correction borrows the existing inert runtime source inputs before opening
+the canonical read and performs its final frontier validation after that read
+closes. Fresh source, activation, connection, registration, credential and
+recipient joins remain inside the original snapshot. This ordering applies to
+the four existing owners: standalone MCP readiness, typed OAuth readiness, saved
+catalog observation and the final catalog bearer check. There is no new global
+lock, cached authorization, provider exception, deadline extension or effect
+retry. The source join can no longer open the nested borrow itself.
+
+The exact forced-ordering regression now completes with one synthetic MCP
+dispatch and a successful durable settlement. The targeted diagnostic test and
+four content-free diagnostic unit tests also passed: six tests in 35.708s. The
+credential-preparation refusal catch now records a controlled stage and bounded
+Core source locations, never exception prose, credentials, arguments or external
+file paths. Permission and uncertain-outcome classifications remain unchanged.
+
+Exact contention/diagnostic verification:
+
+```sh
+.venv/bin/python -m unittest tests.integration.agents.function_tools.execution.test_oauth_remote_execution.OAuthRemoteToolExecutionTests.test_oauth_preparation_releases_its_reader_before_rechecking_runtime_frontier tests.integration.agents.function_tools.execution.test_oauth_remote_execution.OAuthRemoteToolExecutionTests.test_pre_reservation_failure_reports_only_host_sites_without_credential_access tests.unit.app.services.agent_sessions.test_function_tool_start_diagnostics
+# 6 passed, 35.708s.
+.venv/bin/python -m unittest tests.integration.extensions.authorization.catalog.test_saved_catalog_read.SavedCatalogConjunctiveReadTests.test_clock_fences_and_failed_final_read_closure_never_publish_currentness tests.integration.extensions.authorization.catalog.test_saved_catalog_read.SavedCatalogConjunctiveReadTests.test_application_maintenance_does_not_turn_metadata_into_token_readiness tests.integration.extensions.authorization.catalog.test_recipient_history_read.RecipientHistoryReadTests.test_each_dispatch_bearer_callback_owns_one_fresh_recipient_scan tests.integration.extensions.authorization.catalog.test_recipient_history_read.RecipientHistoryReadTests.test_grant_revoked_after_dispatch_marker_blocks_oauth_credential_release tests.integration.extensions.authorization.catalog.test_oauth_mcp.OAuthMcpCatalogTests.test_connection_rename_requires_new_oauth_review_after_explicit_gateway_reselection tests.integration.extensions.authorization.catalog.test_oauth_mcp.OAuthMcpCatalogTests.test_source_change_requires_new_oauth_review_after_explicit_gateway_reselection tests.integration.extensions.authorization.discovery.test_typed_source.TypedOAuthSourceTests.test_ordinary_capability_call_uses_its_exact_oauth_context tests.integration.agents.function_tools.execution.test_oauth_remote_execution.OAuthRemoteToolExecutionTests.test_approved_tool_refreshes_before_its_dispatch_and_preserves_saved_profile_authority tests.integration.extensions.authorization.lifecycle.test_refresh_parent_checks.OAuthRefreshParentCheckTests.test_policy_callback_revocation_is_rejected_before_token_read_or_dispatch
+# 9 passed, 106.882s. One unattributed SQLite ResourceWarning, discussed below.
+.venv/bin/python -m unittest tests.integration.extensions.authorization.discovery.test_discovery_observation.CustomDiscoveryObservationTests.test_mounted_join_reuses_parsed_sources_but_rereads_registration_and_selection tests.integration.extensions.authorization.discovery.test_discovery_observation.CustomDiscoveryObservationTests.test_mounted_join_cannot_reuse_a_restored_activation_namespace tests.integration.extensions.authorization.discovery.test_discovery_observation.CustomDiscoveryObservationTests.test_cold_ineligible_publication_keeps_full_join_but_rejects_later_invalidation
+# 3 passed, 14.329s.
+```
+
+Independent source review approved the four production read boundaries and found
+one old private helper keyword in a test. That fixture was updated to own the
+same outer borrow and its three mounted-observation cases passed. Inert input
+fallback, canonical corruption and restored activation rejection remain covered.
+Ruff and format checks passed for all ten files in this second slice. Full red,
+green and lint command evidence is also retained at
+`/private/tmp/branespace-oauth-contention-rd-20260926.md`.
+
+The nine-case run emitted one `ResourceWarning` for an unclosed SQLite connection
+during proactive-refresh setup/garbage collection. The allocation was not
+reported. Bounded source review found all four changed readers use explicit
+connection/snapshot closure, mounted runtime shutdown owns the retained frontier
+reader, and the new pending-commit fixture was not used in that nine-case run.
+Its origin remains unproven; this is not claimed to be pre-existing or resolved.
+
+After these individual slices passed, the complete disposable actual-plugin
+recovery rehearsal passed again on the final source:
+
+```sh
+/usr/bin/time -p .venv/bin/python /private/tmp/branespace-mcp-rename-20260926/rehearse.py > /private/tmp/branespace-mcp-rename-20260926/run-final-loopback.log 2>&1
+# Exit 0, 22.09s; all recovery assertions passed; cleanups_ok=true.
+.venv/bin/python tools/repository/architecture_guard.py --check > /private/tmp/branespace-cloudflare-recovery-20260925/architecture-final.log 2>&1
+# Passed: 4,568 source files, 986 Git-owned directories, 708 legacy Python
+# packages; 345 warning-threshold findings. This does not override the separate
+# ADR-159 document-length test failure recorded above.
+git diff --check
+# Passed after the source and regression changes.
+```
+
+The first attempt at that final rehearsal was denied loopback socket binding by
+the tool sandbox (`PermissionError`, 17.62s); its cleanup passed and its failure
+log remains `run-final.log`. The succeeding run used approved loopback access and
+a different fresh home, `attempt-6ic896ec`, in the same temporary evidence
+directory. It made one registration, two token exchanges and two catalog reads,
+with zero tool effects; the process exited and its fixture server closed.
+
+The skill's default structure checker also passed these affected scopes, each
+using `python3 /Users/ivansivak/.agents/skills/elite-software-engineering/scripts/check_repository_structure.py --root <scope>`:
+
+- `branespace/app/services/governance/authorizations`
+- `branespace/app/services/governance/connections`
+- `tests/integration/agents/function_tools/execution`
+- `tests/integration/extensions/authorization/discovery`
+- `shell/web/src/host/system/connections`
+- `shell/web/src/bridge/connections`
+- `shell/web/src/bridge/functionTools/profiles`
+
+Implementation is in the source tree; the user's running Core has not been
+restarted or patched in memory. Activating the backend correction requires the
+next Core restart. Real Cloudflare reauthorization remains a user action, and a
+Profile must explicitly select/review its current tool bindings afterward. The
+failed tool operation is never replayed automatically. The disposable rehearsal
+verified actual plugin lifecycle and HTTP recovery with synthetic external
+services, not a live Cloudflare account or full browser-rendered journey.
+
+## 2026-09-26 — Sign-in repair with an older custom-source client registration
+
+Follow-up R&D after the user reached gateway confirmation but “Sign in again”
+returned “This step could not be confirmed.” The preceding rename-only rehearsal
+did not include an immutable OAuth client registration whose source provenance
+was older than the current custom source. This is a distinct missing recovery
+transition, not another permission grant to infer or an uncertain effect to retry.
+
+Read-only canonical adapter inspection found the current connection event at
+revision 1100 and the active custom source at revision 4. Its current immutable
+registration still named source revision 1, with different content and the same
+source relation/callback. The saved client-setup journal was `ready`, revision 12,
+with connection revision 697 and source revision 1. Account authorization remained
+`ready`, generation 1, with no unresolved mutation lease and only its original
+authorization/refresh operations. Selected nonsecret metadata is retained at
+`/private/tmp/branespace-mcp-reauthorization-20260926/live-metadata.json`.
+No live command, credential read, permission change or account sign-in was made.
+
+| Scenario | Expected / actual before correction | Correction and evidence |
+| --- | --- | --- |
+| Completed client setup and account sign-in; source edit; reopened HTTP setup owner; Sign in again | Fresh explicit client setup should be offered. Actual HTTP result was generic 503 with no new events | Canonical same-source registration with strictly older provenance is classified as registration-required; HTTP now returns a fresh metadata review |
+| Same stale registration during ordinary authorization/currentness reads | Old registration remains ineligible | No registration is returned, rebound or reused by the new branch; saved approval/selection checks remain exact |
+| Lost or interrupted client-registration response, then source edit and prepare | Preserve uncertainty; no duplicate registration | Existing `outcome_unknown` record and event frontier remain unchanged in the strengthened regression |
+| Callback/source change during explicit selection or registration replacement | Refuse stale selection; never substitute another registration | Three existing selection/currentness regressions passed |
+| Corrupt registration pointer or graph relation | Fail closed rather than offer authority from corrupted metadata | Existing canonical corruption regression passed |
+| Ready account status plus required reauthorization; serialized metadata-review response | Show “Read sign-in settings” after the explicit Sign in again click | Rendered production component + actual Shell bridge/JSON parser regression passed; no signed decision or browser launch occurs automatically |
+| Valid `client_metadata_unavailable` setup response | Preserve the owner-defined failure and existing recovery guidance | Found and fixed a separate missing Shell parser literal; serialized-response regression was red before the one-literal correction |
+
+The production backend change is restricted to a canonical `local_operator`
+registration for the same resolved active custom source whose recorded source
+revision is strictly older. Other mismatches retain their existing refusal. The
+existing signed client-setup workflow owns replacement: preparation opens a local
+review, and metadata/registration effects still require their separate explicit
+approvals. No state-machine, permission, plugin identity or kernel policy change
+was introduced. Independent review found no concrete issue, including uncertain
+registration preservation.
+
+Focused verification:
+
+```sh
+.venv/bin/python -m unittest tests.integration.extensions.authorization.registration.test_client_setup -q
+# 11 passed, 26.667s; new edited-source/reopened-owner HTTP regression was red 503 before correction.
+.venv/bin/python -m unittest tests.integration.extensions.authorization.registration.test_source_setup.OAuthSourceSetupTests.test_selection_never_defaults_and_rejects_missing_registration_or_changed_callback tests.integration.extensions.authorization.registration.test_source_setup.OAuthSourceSetupTests.test_source_change_during_selection_invalidates_fresh_option tests.integration.extensions.authorization.registration.test_source_setup.OAuthSourceSetupTests.test_registration_replacement_during_selection_never_substitutes_a_record -q
+# 3 passed, 13.823s.
+.venv/bin/python -m unittest tests.integration.extensions.authorization.registration.test_registration_journal.OAuthRegistrationJournalTests.test_tampered_pointer_and_adjacency_cannot_vouch_for_a_current_registration -q
+# 1 passed, 13.502s.
+```
+
+From `shell/web`:
+
+```sh
+npm run test:interaction -- src/host/system/connections/OAuthConnectionSetup.interaction.test.tsx src/bridge/connections/oauthConnectionClient.test.ts
+# 27 passed in 2 files, 3.15s.
+npm run typecheck
+# Passed after the final rendered-flow test was added.
+```
+
+The rendered test sends `replace_existing: true` and current source revision 4
+through the real bridge serializer. The backend-shaped HTTP 200 metadata-review
+body passes the real parser and exposes an enabled “Read sign-in settings” button.
+Only inspect and prepare requests occur; the signer is never invoked and no
+browser sign-in or approval is automatic. Arbitrary reason strings and extra
+private fields remain rejected. Ruff, format and scoped diff checks passed.
+Default structural checks passed both affected registration directories; no
+files or dependencies were added to the product or tests.
+
+After the individual slices passed, the disposable actual-plugin rehearsal was
+extended to edit both connection and custom source, then close/reopen the HTTP
+owners against the same durable home:
+
+```sh
+/usr/bin/time -p .venv/bin/python /private/tmp/branespace-mcp-source-recovery-20260926/rehearse.py > /private/tmp/branespace-mcp-source-recovery-20260926/run-1.log 2>&1
+# Exit 0, 25.04s, first run; cleanups_ok=true, all_listeners_closed=true.
+```
+
+The reopened owner observed persisted ready setup at source revision 1 and current
+source revision 2. After the two precise recovery refusals and explicit gateway
+confirmation, `/oauth/prepare` returned `metadata_review` with unchanged external
+protocol counts. Signed reviews then produced a new registration ID with source
+revision 2. Account authorization retained its ID and advanced generation 1 to 2.
+Fresh catalog authority was initially missing, was explicitly granted, and a
+second distinct catalog discovery succeeded. Counts were two registrations, two
+token exchanges, two catalog reads and zero tool calls.
+
+Actual normally installed/enabled/activated plugins were `core.connections`
+0.1.2, `integration.mcp` 0.1.0 and `provider.mcp` 0.1.4, with the catalog caller
+as in the preceding rehearsal. External OAuth protocol, vault and browser launch
+were synthetic; the actual MCP gateway used loopback. Process 9377 exited,
+listener 56289 closed, and `lsof` confirmed no listener. The fresh home is
+`/private/tmp/branespace-mcp-source-recovery-20260926/attempt-pwm_k1dx`; its
+`repair-prepare-response.json` preserves the actual public serialized response.
+
+This is focused R&D evidence, not release qualification or a real Cloudflare
+account sign-in. The user must restart Core to load the backend correction, then
+complete the newly available explicit setup reviews and account sign-in. No live
+service was restarted, no live release was activated, and no failed tool or
+uncertain external operation was replayed.
+
+## 2026-09-26 — Stale gateway choices, duplicate Profile tools and receipt recovery
+
+Focused R&D after the user's three observations: misleading input labels,
+duplicate MCP selections, and a locked “Try again” draft with a jumping page.
+ADR-159's current Accepted exact selection/review and uncertain-outcome rules
+remain unchanged. No new authority, persistence schema or automatic retry.
+
+The user's safe diagnostic (`turn=None stage=roles`, ending at
+`connections.catalog.discovery:752`) and read-only canonical inspection agree:
+the Profile retained gateway snapshot `0207a1d5-58ee-47cf-88a8-1082011f12f1`
+(catalog revision 755), while canonical gateway selection revision 2 referenced
+`208523e6-f6c5-438d-a6e6-71376a38ff63`. Only the two older completed conversation
+turns existed. Browser observation showed repeated submission-receipt GET 503s
+beside successful session/stream reads. No live prompt was sent or repeated.
+Selected metadata: `/private/tmp/branespace-profile-recovery-20260926/live-binding-metadata.json`.
+
+| Sequence | Expected behavior | Actual evidence and correction |
+| --- | --- | --- |
+| Explicit gateway reselection, unchanged saved Profile, new submission | Require Profile review before acceptance | Reproduced HTTP 503 instead of 409, with the user's exact safe failure path. A canonically read snapshot mismatch now preserves existing `profile_tools_changed`. The owner still proves non-acceptance and an unreserved exact key before returning that refusal. |
+| Missing/unreadable selection; accepted receipt; accepted key after owner restart | Preserve uncertainty and accepted history | Missing selection stays unavailable; accepted receipts stay accepted; an accepted key after restart/catalog change remains uncertain. No new retry path. |
+| Select current tools after a connection revision changes | Replace corresponding obsolete reviewed choices, retaining order | Changed selection keys previously appended duplicate rows. Explicit selection now replaces only an unambiguous obsolete binding at the same known connection/source/provider/projection/remote-tool identity. Automatic reconciliation stays strict. Different/unknown accounts, conflicting alternatives and same-label distinct tools stay separate. Replacement works at the 32-tool limit. |
+| OAuth review changes without selection-key change | Require explicit review | Separate regression distinguishes review-digest changes from connection-key changes; refreshed options do not automatically accept changed reviewed content. |
+| Repeated unavailable receipts with unchanged history | Retain draft and stable transcript; perform reads only | Baseline toggled loading rows and rebuilt transcript/warnings. Background reads are now quiet; full-projection equality preserves DOM, including reading position. Unchanged notices are reused. Failed receipt reads use a 5s interval; confirmed pending work retains 750ms. |
+| Two unavailable receipts, then a proved tools-changed refusal | Unlock for explicit repair without repeating submission | Regression verifies preserved draft, Profile review action, stopped polling and exactly one submission. Other-tab turns still cannot satisfy the original receipt. |
+| Input-support selector and review | Clear single-choice label | “Files optional” becomes “Text and files”; enum values and capabilities are unchanged. |
+
+Verification from repository root:
+
+```sh
+.venv/bin/python -m unittest tests.integration.agents.function_tool_preparation.profiles.test_catalog_change_response.FunctionToolCatalogChangeResponseTests
+# 5 passed, 76.873s. New gateway-reselection regression first failed 503 != 409 in 15.432s.
+.venv/bin/ruff check branespace/app/services/governance/connections/catalog/discovery.py tests/integration/agents/function_tool_preparation/profiles/test_catalog_change_response.py
+.venv/bin/ruff format --check branespace/app/services/governance/connections/catalog/discovery.py tests/integration/agents/function_tool_preparation/profiles/test_catalog_change_response.py
+# Both passed.
+.venv/bin/python tools/repository/architecture_guard.py --check
+# Passed: 4569 source files, 986 Git-owned directories, 708 legacy Python packages; 345 warning-threshold notices.
+```
+
+From `shell/web`:
+
+```sh
+npm run test:interaction -- src/host/system/profiles/functionTools/FunctionToolSelectionFields.interaction.test.tsx src/host/system/profiles/functionTools/FunctionToolProfileEditor.interaction.test.tsx
+# 50 passed, 2 files, 9.47s.
+npm run test:interaction -- src/host/system/profiles/functionTools/FunctionToolSelectionFields.interaction.test.tsx
+# Final OAuth/connection fixture distinction: 11 passed, 1.60s.
+npm run test:interaction -- src/modules/agentic/turns/receiptRecovery.interaction.test.ts src/modules/agentic/turns/submission.interaction.test.ts src/modules/agentic/sessions/reconnection.interaction.test.ts src/modules/agentic/sessions/readerFollow.interaction.test.ts src/modules/agentic/functionTools/sendReadiness.interaction.test.ts
+# 54 passed, 5 files, 2.26s.
+npm run test:interaction -- src/modules/agentic/turns/receiptRecovery.interaction.test.ts
+# Strengthened 503 -> known-refusal recovery: 12 passed, 1.74s.
+npm run typecheck
+# Passed for both completed Shell slices; subsequent edits added test assertions only.
+```
+
+Scoped whitespace checks passed. Default structure checks passed the changed
+Agentic turns/sessions/workspace directories; no entries were added there. The
+new selection test keeps its directory at 12 entries. The catalog owner is 997
+lines. Independent review found no concrete issue in replacement identity,
+asynchronous fences, full-projection comparison or known-refusal propagation.
+Existing unrelated work was preserved. Backend details, including the discarded
+unproven lock-contention hypothesis and initial fixture correction, are recorded
+at `/private/tmp/branespace-profile-recovery-20260926/backend-selection-recovery.md`.
+
+Disposable browser verification used actual SolidJS components, Kobalte controls
+and product styles on loopback 5199, with no Core API proxy. Three stale choices
+became three current choices after selecting one row and Select all, preserving
+docs → execute → search order. The actual input selector displayed and selected
+“Text and files”. Browser warnings/errors were empty. Only the fixture tab was
+closed; its Vite process stopped and `lsof` confirmed no listener on 5199.
+Fixture and observations: `/private/tmp/branespace-profile-recovery-20260926/browser`
+and `/private/tmp/branespace-profile-recovery-20260926/browser-evidence.md`.
+
+The existing live owner retains its original failed receipt; source edits do not
+rewrite that in-memory result. Loading the fix requires Core restart and Shell
+refresh, then explicit review/save of current Profile tools and any requested
+Profile authorization. No live restart, sign-in, grant change or retry occurred.
+Real Cloudflare account access and paid model calls are outside this evidence.
+No exhaustive suite or release-qualification gate was run.
+
+After the slices passed, the disposable integrated rehearsal used normal
+onboarding and actual activated Agentic Engine 0.3.25, Ollama 0.1.17,
+core.connections 0.1.2, integration.mcp 0.1.0 and provider.mcp 0.1.4 plugins,
+plus the providerless catalog caller and source-only core.tools contract.
+OAuth, MCP and model endpoints were synthetic local services.
+
+```sh
+.venv/bin/python -u /private/tmp/branespace-profile-rebind-20260926/rehearse.py > /private/tmp/branespace-profile-rebind-20260926/run-3.log 2>&1
+# Exit 0. Stale gateway choice -> known refusal -> explicit catalog/Profile repair -> completed Run.
+```
+
+The old Profile returned 409 after explicit gateway reselection revision 1 → 2,
+with zero accepted turns/model/tool calls and unchanged protocol counts.
+Explicit current catalog review, replacement of the same Profile, and its
+required grant review succeeded. A new submission completed with one inference
+through the actual Ollama adapter to the synthetic model server. Counts were two
+catalog reads, one client registration and one token exchange. This first
+completed rehearsal used a final-only model response and therefore exercised no
+tool invocation. Earlier two attempts stopped at corrected fixture assumptions
+about presenter HTTP status/response fields, before the target workflow; their
+listeners were cleaned up. Process 26487 exited; ports 63499 and 63574 were
+independently confirmed closed. Evidence is in `run-3.log` and `cleanup.json`
+under `/private/tmp/branespace-profile-rebind-20260926`.
+
+The rehearsal was then extended through actual MCP invocation, retaining normal
+exact Web approval instead of stopping at a final-only model response:
+
+```sh
+.venv/bin/python -u /private/tmp/branespace-profile-rebind-20260926/tool_execution.py > /private/tmp/branespace-profile-rebind-20260926/tool-run-2.log 2>&1
+# Exit 0; stale Profile refusal -> explicit repair -> approved MCP call -> completed Run.
+```
+
+The repaired Profile required one normally derived child-presenter, signed exact
+operation approval. The real MCP adapter dispatched one `tools/call` to the
+synthetic server; canonical reserved/dispatch/settled counts were each one, with
+a succeeded settlement. Run `37945dc9-b790-4fb2-a020-3d58735c3ff0` completed; its
+receipt reported one attempt and zero unsuccessful attempts. Three model calls
+covered proposal, post-result answer and completion finalization; both later
+calls verified receipt of the successful synthetic tool result. Total counts:
+two catalog reads, one tool call, one client registration, one token exchange,
+one exact approval. No permission or approval bypass was used.
+
+The first extended fixture incorrectly expected only two model rounds and
+aborted the normal finalizer request. Its tool had succeeded once; the failed
+model attempt truthfully left the Run outcome unknown, with no tool replay.
+That safe failure is preserved in `tool-run-1.log`. Correcting this fixture
+assumption required no product change; the final run used another fresh home.
+Process 30711 exited and ports 52913/52994 were independently confirmed closed.
+Final evidence and cleanup: `tool-run-2.log` and `tool-cleanup.json` under
+`/private/tmp/branespace-profile-rebind-20260926`. This completes the disposable
+recovery rehearsal, not live Cloudflare or paid-provider verification.
+
+## 2026-09-26 — Warm-view semantic caching and quiet background refresh
+
+R&D scope: returning to open conversations must reuse unchanged presentation
+state, avoid unnecessary semantic queries and keep particles in place during
+real refreshes. This is a disposable Shell projection change, not a provider,
+authorization, durable caching or release-qualification change. Current
+ADR-140/155 freshness rules, with ADR-156's active relevance path, still govern
+stale content and canonical revalidation.
+
+The semantic owner discarded its settled query key and continuation whenever
+its view deactivated; activation then queried again. The reader hid retained
+cards and displayed another skeleton cycle. Conversation activation also showed
+a foreground refresh indicator and rebuilt unchanged transcript DOM. Five new
+semantic assertions failed before correction (`/tmp/semantic-cache-red.log`);
+the focused warm-conversation assertion separately failed on the visible
+refresh indicator.
+
+| Scenario | Expected and actual after correction | Regression evidence |
+| --- | --- | --- |
+| Warm A → B → A, unchanged focus/corpus | Retain settled per-view message projection and exact continuation; no new semantic query; unchanged conversation DOM remains in place during canonical readback | `semantic/neighborhood.test.ts`, `sessions/reconnection.interaction.test.ts` |
+| Message and domain-record particles together | Three warm switches keep one query per lane; actual corpus invalidation produces one replacement query per lane | `spatial/records/domainRecordSpatial.integration.test.ts` |
+| Sequential and function-tool Profiles through actual Shell/Kobalte tabs | Existing profile cache already retains selection, unsent draft and mounted DOM; profile/model/grant read counts do not increase on warm switches | `WorkspaceChrome.interaction.test.tsx`, Profile selection/loading tests |
+| Configuration changes while inactive | Coalesce invalidations; reload current Profile and inspect exact authority on return, including revoked grants | `profiles/selection.interaction.test.ts` |
+| Pending semantic read, rapid switching and late reply | Fence abandoned generations; preserve the existing provider queue; late responses cannot replace current state | `semantic/neighborhood.test.ts`, `semantic/workspaceNeighborhood.interaction.test.ts` |
+| Corpus/permission invalidation while hidden | Notify presentation immediately, remove continuation, revoke thumbnail URLs and descriptors, and prevent stale navigation without issuing an inactive query | `spatial/media/presentationMedia.test.ts` |
+| Warm canonical read fails | Cached result becomes degraded and loses continuation; it is not represented as current | `semantic/neighborhood.test.ts` |
+| Slow refresh, failure and recovery | Keep real text cards visible, show quiet Updating/Stale labels, disable actions and remove stale media; no repeated skeleton cycle; current reply restores controls | spatial card/navigation/media and record integration tests |
+| Canonical content recovers without a revision change | Compare complete session projection, so recovered text renders even when durable revision is unchanged | `sessions/reconnection.interaction.test.ts` |
+
+No additional Profile cache was added: actual mounted Shell tests demonstrated
+that boundary already behaves correctly. No permission decision or provider
+result was made durable in the browser. Each open view retains only its bounded
+projection; closing/disposal releases it. Total retention still scales with the
+number of open views; this work establishes no unlimited-session memory claim.
+
+Review caught and corrected two cache hazards: hidden views initially failed to
+notify presentation of invalidation, and the default reader hid the Related
+control that carried the only stale label. The final implementation immediately
+revokes hidden-view media and labels retained reader cards directly. A further
+record-lane regression proved that a status-only refresh left its card controls
+visually enabled; retained-card synchronization now applies that fence before
+the replacement query settles. Failure and correction are preserved in
+`/tmp/semantic-record-label-red.log` and `...-green.log`.
+
+Focused verification from `shell/web`:
+
+```sh
+npm run test:interaction -- src/host/workspace/composition/WorkspaceChrome.interaction.test.tsx src/modules/agentic/profiles/selection.interaction.test.ts src/modules/agentic/profiles/loading.interaction.test.ts
+# 28 passed, 3 files, 2.31s. Profile cache baseline already passed before production changes.
+
+npm run test:interaction -- src/modules/agentic/semantic/neighborhood.test.ts src/modules/agentic/semantic/workspaceNeighborhood.interaction.test.ts src/modules/spatial/records/neighborhood.test.ts src/modules/spatial/records/domainRecordSpatial.integration.test.ts src/modules/spatial/media/presentationMedia.test.ts src/modules/spatial/workspace/mediaPresentation.interaction.test.ts src/modules/spatial/workspace/semanticCards.interaction.test.ts src/modules/spatial/workspace/spatialNavigation.interaction.test.ts src/modules/spatial/workspace/module.interaction.test.ts src/modules/spatial/workspace/spatial.css.test.ts
+# 141 passed, 10 files, 5.30s; /tmp/semantic-cache-final.log.
+
+npm run test:interaction -- src/modules/spatial/records/domainRecordSpatial.integration.test.ts src/modules/spatial/workspace/semanticCards.interaction.test.ts src/modules/spatial/workspace/spatialNavigation.interaction.test.ts src/modules/spatial/workspace/module.interaction.test.ts src/modules/spatial/workspace/spatial.css.test.ts
+# Final record-state correction: 58 passed, 5 files, 4.99s.
+
+npm run test:interaction -- src/modules/agentic/sessions/reconnection.interaction.test.ts src/modules/agentic/sessions/readerFollow.interaction.test.ts src/modules/agentic/sessions/activity.interaction.test.ts src/modules/agentic/turns/receiptRecovery.interaction.test.ts src/modules/agentic/functionTools/sendReadiness.interaction.test.ts
+# 54 passed, 5 files, 2.17s.
+
+npm run typecheck
+# Passed after final source edits.
+```
+
+The receipt suite initially had four assertions for old failure copy, while
+another existing working-tree change deliberately renders unknown start causes
+with a Review profile action. Updated those two assertions to the current
+presentation, preserving their acceptance/recovery/no-resubmission checks and
+the unrelated production change. No effect-recovery behavior was changed here.
+
+From the repository root, `.venv/bin/python tools/repository/architecture_guard.py
+--check` passed: 4569 source files, 986 Git-owned directories, 708 legacy Python
+packages, 346 size warnings. Scoped skill structure checks passed for Agentic
+semantic, sessions, workspace and profiles, spatial, and host workspace
+composition; no new source directories or exemptions. Scoped `git diff --check`
+passed. Independent review found no remaining concrete defect in this slice.
+
+Disposable Chrome rehearsal then exercised actual ShellCompositionWorkspace,
+Agentic and Spatial modules with deterministic synthetic operation responses:
+
+```sh
+# cwd: shell/web
+./node_modules/.bin/vite --config /private/tmp/browser-view-cache-20260926/vite.config.mjs > /private/tmp/browser-view-cache-20260926/vite.log 2>&1
+# Isolated loopback 5198; no Core proxy. All effect operations reject.
+```
+
+After both views settled, three tab switches added zero Profile, model,
+authority or semantic reads (counts remained 2/2/2/4); canonical session reads
+continued asynchronously (5 → 8). Visible profile-loading indicators and
+skeletons remained zero, and existing cards appeared immediately. The first
+observation of B had invalidated A's earlier candidate generation, accounting
+for the initial semantic count of four; this was not claimed as a warm-cache
+hit. A held query after a real corpus revision retained labelled inert cards.
+An overlong hold correctly fenced its late reply; a subsequent explicit corpus
+revision and timely completion restored current cards without a skeleton cycle.
+
+A final presentation check used the real pearl-theme and product-workspace
+wrappers. The old card remained visible with Updating… and native inert actions;
+timely query completion replaced it and restored interaction. Profile/model/
+authority reads stayed at one, semantic reads advanced one → two, and there
+were zero effects. Inspected images and complete fixture evidence are under
+`/private/tmp/browser-view-cache-20260926/`, especially `themed-updating.png`,
+`themed-recovered.png` and `evidence.md`. The initial minimal-host screenshots
+are retained as behavioral evidence only.
+
+Both owned browser tabs and Vite processes were closed; exit 130 and a separate
+`lsof -nP -iTCP:5198 -sTCP:LISTEN` check confirmed no remaining listener. No live
+home, Core, permission, model call, or user browser tab was changed. This
+frontend-only slice used synthetic transport responses; it adds no actual-plugin
+compatibility or production/release-qualification claim, and no exhaustive suite
+or release artifact was rebuilt.

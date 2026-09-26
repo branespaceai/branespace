@@ -1,4 +1,4 @@
-import { Button, SegmentedControl } from "@brane-uikit";
+import { Badge, Button, SegmentedControl } from "@brane-uikit";
 import {
   For,
   Show,
@@ -34,7 +34,7 @@ import {
   checkInstalledPluginRegistryReleases,
   type PluginUpdateCheckResult,
 } from "./pluginUpdateCheck";
-import { PluginUpdateCheckPanel, pluginUpdateFindings } from "./PluginUpdateCheckPanel";
+import { PluginUpdateCheckPanel, pluginUpdateBadgeLabel, pluginUpdateFindings } from "./PluginUpdateCheckPanel";
 
 export { PluginIcon, lifecycleOperationLabel } from "./pluginLifecyclePresentation";
 
@@ -134,6 +134,7 @@ export function SystemPluginsPanel(props: SystemPluginsPanelProps) {
   const updateFindings = createMemo(() =>
     pluginUpdateFindings(entries(), updateCheck()),
   );
+  const updateFinding = (pluginId: string) => updateFindings().find((finding) => finding.plugin.pluginId === pluginId);
   let detailController: AbortController | undefined;
   let detailSequence = 0;
   let detailFocusOrigin: HTMLElement | undefined;
@@ -467,7 +468,7 @@ export function SystemPluginsPanel(props: SystemPluginsPanelProps) {
               </Button>
             )}
           </UiTooltip>
-          <UiTooltip label="Installed shows plugins with a Branespace lifecycle record. Available shows plugins not currently installed from Branespace's configured source inventory. Source presence is distinct from installation, activation, and process-local runtime load. Activation stages the exact release. Installed Branespace reconnects automatically after a changed enable, disable, activation, or replacement command; source development runs may ask you to restart the development server.">
+          <UiTooltip label="Installed shows plugins with a Branespace lifecycle record. Available shows plugins not currently installed from Branespace's configured source inventory. Source presence is distinct from installation, activation, and process-local runtime load. Activation stages the exact release. Supervised installed and development launches reconnect automatically after a changed enable, disable, activation, or replacement command. An unsupervised development server may require a restart.">
             {(descriptionId) => (
               <Button variant="quiet"
                 size="small" class="br-icon-button plugin-help"
@@ -520,6 +521,9 @@ export function SystemPluginsPanel(props: SystemPluginsPanelProps) {
               <PluginCard pluginId={plugin.pluginId} name={plugin.name} summary={pluginSummary(plugin, props.inventory)}
                 release={<>
                   <span class="plugin-version">{primaryPluginReleaseLabel(plugin)}</span>
+                  <Show when={pluginUpdateBadgeLabel(updateFinding(plugin.pluginId))}>{(label) =>
+                    <Badge class="br-badge" data-tone={updateFinding(plugin.pluginId)?.conflict ? "danger" : "accent"}>{label()}</Badge>
+                  }</Show>
                   <Show when={differingLocalSourceReleaseLabel(plugin)}>{(label) =>
                     <span class="plugin-version plugin-version--difference">{label()}</span>
                   }</Show>
@@ -528,18 +532,19 @@ export function SystemPluginsPanel(props: SystemPluginsPanelProps) {
                 actions={pluginLifecycleActions(plugin).map((operation) => ({
                   label: props.busyPluginId === plugin.pluginId ? "Working…"
                     : operation === "activate" && props.activationConfirmation === plugin.pluginId
-                      ? "Confirm activation" : lifecycleOperationLabel(operation, plugin),
-                  disabled: !props.authorityAvailable || props.loading || props.busyPluginId !== undefined
+                      ? (plugin.activated ? "Confirm reload" : "Confirm activation") : lifecycleOperationLabel(operation, plugin),
+                  disabled: !props.authorityAvailable || props.loading || props.error !== undefined || props.busyPluginId !== undefined
                     || !pluginLifecycleOperationAvailable(plugin, operation),
                   onSelect: () => props.onAction(plugin, operation),
                 }))}
                 actionNote={plugin.preflightState !== "eligible" && pluginLifecycleActions(plugin).includes("activate")
-                  ? "Resolve Core preflight blockers before activation." : undefined}>
+                  ? "Activation needs attention. Open details for the reason and next steps." : undefined}>
                 <Show when={plugin.summary}><p class="plugin-card__lifecycle">{pluginLifecycleSummary(plugin, props.inventory)}</p></Show>
                 <Show when={props.activationConfirmation === plugin.pluginId && selectedPluginId() !== plugin.pluginId}>
                   <UiAlert severity="warning" role="status">
-                    Activation may stage artifacts and run plugin migrations. Open the plugin menu and select
-                    Confirm activation to proceed; disconnecting is not rollback.
+                    {plugin.activated
+                      ? "Open the plugin menu and select Confirm reload to request this exact activated release. Active work must finish before Core can reload."
+                      : "Activation may stage artifacts and run plugin migrations. Open the plugin menu and select Confirm activation to proceed; disconnecting is not rollback."}
                   </UiAlert>
                 </Show>
               </PluginCard>
@@ -570,11 +575,13 @@ export function SystemPluginsPanel(props: SystemPluginsPanelProps) {
           <PluginDetailsDialog
             plugin={plugin()}
             inventory={props.inventory}
+            updateFinding={updateFinding(plugin().pluginId)}
             catalogDetail={catalogDetail()}
             catalogLoading={catalogDetailLoading()}
             catalogError={catalogDetailError()}
             authorityAvailable={props.authorityAvailable}
             loading={props.loading}
+            inventoryError={props.error}
             busyPluginId={props.busyPluginId}
             lifecycleError={
               props.lifecycleFeedbackPluginId === plugin().pluginId

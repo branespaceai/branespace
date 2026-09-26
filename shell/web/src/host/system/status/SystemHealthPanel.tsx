@@ -151,9 +151,11 @@ export function SystemHealthPanel(props: {
                           <li>
                             <strong>{plugin.name}</strong>
                             <code>{plugin.pluginId}</code>
-                            <For each={[...new Set(plugin.preflightBlockers.map((blocker) => blocker.code))]}>
-                              {(code) => <p>{preflightGuidance(code)}</p>}
-                            </For>
+                            <Show when={plugin.sourceOnly} fallback={
+                              <For each={[...new Set(plugin.preflightBlockers.map((blocker) => blocker.code))]}>
+                                {(code) => <p>{preflightGuidance(code)}</p>}
+                              </For>
+                            }><p>This source supplies shared contract definitions and needs no activation. Disable it in Plugins Manager to clear the unnecessary activation check.</p></Show>
                             <Show when={props.onOpenPlugins}>
                               <Button variant="secondary" aria-label={`Open ${plugin.name} in Plugins Manager`}
                                 onClick={() => props.onOpenPlugins?.(plugin.pluginId)}>Open in Plugins Manager</Button>

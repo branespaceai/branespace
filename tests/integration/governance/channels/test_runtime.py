@@ -1,0 +1,283 @@
+from __future__ import annotations
+
+import json
+import shutil
+import tempfile
+import unittest
+from pathlib import Path
+from uuid import uuid4
+
+from branespace.app.services.extensions.runtime import load_and_mount_plugin_runtime
+from branespace.app.services.governance.permissions.commands import (
+    grant_permission,
+    revoke_permission,
+)
+from branespace.app.services.governance.remote_channels.commands import (
+    _ChannelProviderCalls,
+    _ChannelRouteTransport,
+)
+from branespace.app.services.governance.remote_channels.dtos import _GUARD
+from branespace.app.services.governance.remote_channels.queries import _channel_records
+from branespace.kernel.domain.agents.presets.sequential_composition_presets import (
+    SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_CREATED_EVENT_TYPE,
+    SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_EVENT_SOURCE,
+)
+from branespace.kernel.domain.governance.channel_contracts import CHANNEL_CONTRACT_DIGESTS
+from branespace.kernel.domain.governance.channel_transport import (
+    CHANNEL_CONTRACT_STEWARD,
+    CHANNEL_INSPECT_CAPABILITY,
+    CHANNEL_RECEIVE_CAPABILITY,
+    CHANNEL_SEND_CAPABILITY,
+)
+from branespace.kernel.domain.governance.remote_channels import (
+    CHANNEL_LOCAL_ACTOR,
+    ChannelRouteConfiguration,
+    RemoteChannelUnavailable,
+)
+from tests.support.plugins.lifecycle import install_enable_activate_plugin
+from tests.support.substrate.home import initialized_home
+
+_PLUGIN = "ai.example.channel"
+_RUNTIME = """
+from branespace.plugin_api.contracts.channels.text_v1 import (
+    CHANNEL_CONTRACT_DIGESTS, CHANNEL_CONTRACT_STEWARD,
+)
+def handle(request, context):
+    with open(CALL_LOG, "a") as stream:
+        stream.write(request.capability_name + "\\n")
+    if request.capability_name == "channel.send_text":
+        if request.payload["text"].endswith("uncertain"):
+            return {"invalid": True}
+        return {"schema_version": 1, "state": "accepted"}
+    return {"schema_version": 1, "destinations": []}
+def register(context):
+    for name, digest in CHANNEL_CONTRACT_DIGESTS.items():
+        provider = "ai.example.channel." + name.split(".")[1]
+        context.provide_capability(provider_id=provider, capability_name=name,
+                                   risk_class="high", handler=handle)
+        context.declare_provider_contract(provider_id=provider,
+            steward_plugin_id=CHANNEL_CONTRACT_STEWARD, contract_id=name+".v1",
+            contract_digest=digest)
+"""
+
+
+class ChannelRuntimeTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.folder = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(cls.folder.cleanup)
+        root = Path(cls.folder.name)
+        cls.home = initialized_home(root)
+        cls.sources = root / "plugins"
+        cls.sources.mkdir()
+        repository = Path(__file__).resolve().parents[4]
+        shutil.copytree(
+            repository / "plugins/core.conversations", cls.sources / "core.conversations"
+        )
+        provider = cls.sources / "channel.fixture"
+        provider.mkdir()
+        cls.marker = root / "invocations.txt"
+        (provider / "fixture_channel.py").write_text(
+            _RUNTIME.replace("CALL_LOG", repr(str(cls.marker)))
+        )
+        (provider / "plugin.json").write_text(
+            json.dumps(
+                {
+                    "id": _PLUGIN,
+                    "name": "Fixture channel",
+                    "version": "0.1.0",
+                    "type": "channel",
+                    "entrypoints": {"python": "fixture_channel:register"},
+                    "runtime_artifacts": ["fixture_channel.py"],
+                    "capabilities": {
+                        "requires": list(CHANNEL_CONTRACT_DIGESTS),
+                        "provides": [
+                            {
+                                "name": name,
+                                "risk_class": "high",
+                                "contract_references": [
+                                    {
+                                        "steward_plugin_id": CHANNEL_CONTRACT_STEWARD,
+                                        "contract_id": name + ".v1",
+                                        "contract_digest": digest,
+                                    }
+                                ],
+                            }
+                            for name, digest in CHANNEL_CONTRACT_DIGESTS.items()
+                        ],
+                        "contract_requirements": [
+                            {
+                                "name": name,
+                                "accepts": [
+                                    {
+                                        "steward_plugin_id": CHANNEL_CONTRACT_STEWARD,
+                                        "contract_id": name + ".v1",
+                                        "contract_digest": digest,
+                                    }
+                                ],
+                            }
+                            for name, digest in CHANNEL_CONTRACT_DIGESTS.items()
+                        ],
+                    },
+                    "brane_types": [],
+                    "relation_types": [],
+                    "event_types": [],
+                    "projections": [],
+                    "streams": [],
+                    "migrations": [],
+                    "settings_schema": {},
+                }
+            )
+        )
+        install_enable_activate_plugin(cls.home, _PLUGIN, cls.sources)
+        cls.mounted = load_and_mount_plugin_runtime(
+            home=cls.home, plugin_source_roots=(cls.sources,)
+        )
+        cls.calls = _ChannelProviderCalls(
+            home=cls.home,
+            roots=(cls.sources,),
+            mounted=cls.mounted,
+            plugin_id=_PLUGIN,
+            _guard=_GUARD,
+        )
+
+    @property
+    def invocations(self):
+        return self.marker.read_text().splitlines() if self.marker.exists() else []
+
+    def setUp(self):
+        self.marker.unlink(missing_ok=True)
+
+    def paired(self):
+        for capability in (CHANNEL_RECEIVE_CAPABILITY, CHANNEL_SEND_CAPABILITY):
+            grant_permission(
+                home=self.home,
+                caller_plugin_id=_PLUGIN,
+                capability_name=capability,
+                risk_class="high",
+                command_origin="local.cli",
+            )
+        provider = self.calls.require_current(CHANNEL_RECEIVE_CAPABILITY)
+        route_id = str(uuid4())
+        session_id = str(uuid4())
+        with (
+            _channel_records(self.home) as (service, transactions),
+            transactions.transaction() as scope,
+        ):
+            source = service.events.append(
+                event_type="fixture.output",
+                source="fixture",
+                payload={},
+                actor_id=CHANNEL_LOCAL_ACTOR,
+            )
+            service.branes.create_brane(
+                brane_id=session_id, brane_type="core.conversation", source_event_id=source.id
+            )
+            service.events.append(
+                event_type=SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_CREATED_EVENT_TYPE,
+                source=SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_EVENT_SOURCE,
+                actor_id=CHANNEL_LOCAL_ACTOR,
+                payload={"preset_id": route_id, "revision": "revision", "status": "active"},
+            )
+            config = ChannelRouteConfiguration(
+                route_id,
+                provider.provider_id,
+                _PLUGIN,
+                provider.runtime_artifact_revision,
+                route_id,
+                "chat",
+                "person",
+                session_id,
+                route_id,
+                "revision",
+                {},
+                True,
+                True,
+                True,
+                direction="incoming",
+            )
+            service.create_route(config, actor_id=CHANNEL_LOCAL_ACTOR, scope=scope)
+            service.transition_route(
+                route_id,
+                expected_revision=1,
+                state="enabled",
+                actor_id=CHANNEL_LOCAL_ACTOR,
+                scope=scope,
+            )
+        transport = _ChannelRouteTransport(self.calls, route_id)
+        self.addCleanup(transport.close)
+        return transport, source
+
+    def invoke(self, *, current=lambda: True, origin="local.cli"):
+        return self.calls.invoke(
+            CHANNEL_INSPECT_CAPABILITY,
+            {"schema_version": 1, "settings_json": "{}", "direction": "incoming"},
+            command_origin=origin,
+            require_authority=current,
+        )
+
+    def test_real_activation_and_grant_revocation_fence_invocation(self):
+        self.assertEqual(self.invocations, [])
+        with self.assertRaises(RemoteChannelUnavailable):
+            self.invoke()
+        self.assertEqual(self.invocations, [])
+        grant = dict(
+            home=self.home,
+            caller_plugin_id=_PLUGIN,
+            capability_name=CHANNEL_INSPECT_CAPABILITY,
+            risk_class="high",
+            command_origin="local.cli",
+        )
+        grant_permission(**grant)
+        self.assertEqual(self.invoke()["destinations"], ())
+        self.assertEqual(self.invocations, [CHANNEL_INSPECT_CAPABILITY])
+
+        with self.assertRaises(RemoteChannelUnavailable):
+            self.invoke(current=lambda: False)
+        with self.assertRaises(RemoteChannelUnavailable):
+            self.invoke(origin="remote.channel")
+        self.assertEqual(self.invocations, [CHANNEL_INSPECT_CAPABILITY])
+        revoke_permission(**grant)
+        with self.assertRaises(RemoteChannelUnavailable):
+            self.invoke()
+        self.assertEqual(self.invocations, [CHANNEL_INSPECT_CAPABILITY])
+
+    def test_canonical_dispatch_is_sent_once_and_survives_reopening(self):
+        transport, source = self.paired()
+        first = transport.send(
+            source_event_id=source.id, purpose="answer", text="[Branespace] result"
+        )
+        self.assertEqual(first.state, "accepted")
+        reopened = _ChannelRouteTransport(self.calls, transport.binding.route_id)
+        self.addCleanup(reopened.close)
+        second = reopened.send(
+            source_event_id=source.id, purpose="answer", text="[Branespace] result"
+        )
+        self.assertEqual(first, second)
+        self.assertEqual(self.invocations, [CHANNEL_SEND_CAPABILITY])
+
+    def test_malformed_provider_result_is_durably_uncertain_and_not_retried(self):
+        transport, source = self.paired()
+        result = transport.send(
+            source_event_id=source.id, purpose="answer", text="[Branespace] uncertain"
+        )
+        self.assertEqual(result.state, "outcome_unknown")
+        again = transport.send(
+            source_event_id=source.id, purpose="answer", text="[Branespace] uncertain"
+        )
+        self.assertEqual(again, result)
+        self.assertEqual(self.invocations, [CHANNEL_SEND_CAPABILITY])
+
+    def test_receiver_failure_pauses_canonical_route_and_closes_send_authority(self):
+        transport, source = self.paired()
+        with self.assertRaises(RemoteChannelUnavailable):
+            transport.listen()
+        with _channel_records(self.home) as (service, _):
+            self.assertEqual(service.route(transport.binding.route_id).state, "paused")
+        with self.assertRaises(RemoteChannelUnavailable):
+            transport.send(source_event_id=source.id, purpose="answer", text="[Branespace] blocked")
+        self.assertEqual(self.invocations, [CHANNEL_RECEIVE_CAPABILITY])
+
+
+if __name__ == "__main__":
+    unittest.main()

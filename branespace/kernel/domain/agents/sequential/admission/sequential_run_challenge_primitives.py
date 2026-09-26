@@ -900,15 +900,23 @@ def _validate_common_prepare_fields(payload: dict[str, Any], *, native_tools: bo
         )
 
 
-def _validate_common_displayed_plan_fields(payload: dict[str, Any]) -> None:
+def _validate_common_displayed_plan_fields(payload: dict[str, Any], *, remote=False) -> None:
     profile(payload)
     for field_name in ("challenge_id", "invocation_id", "host_generation_id"):
         uuid(field_name, payload[field_name])
     literal("command_name", payload["command_name"], SEQUENTIAL_RUN_COMMAND_NAME)
-    _command_origin(payload["command_origin"])
-    literal("actor_id", payload["actor_id"], SEQUENTIAL_RUN_ACTOR_ID)
+    if remote:
+        from .remote_channels import validate_remote_presenter_fields
+
+        try:
+            validate_remote_presenter_fields(payload)
+        except ValueError, KeyError, TypeError:
+            raise SequentialRunChallengeValidationError("remote presenter is invalid.") from None
+    else:
+        _command_origin(payload["command_origin"])
+        literal("actor_id", payload["actor_id"], SEQUENTIAL_RUN_ACTOR_ID)
+        _validate_presenter_shape(payload)
     _authority_scope(payload["authority_scope"])
-    _validate_presenter_shape(payload)
     literal("warning_id", payload["warning_id"], SEQUENTIAL_RUN_COMPUTER_WARNING_ID)
     _canonical_base64url_32("presenter_nonce", payload["presenter_nonce"])
     literal(

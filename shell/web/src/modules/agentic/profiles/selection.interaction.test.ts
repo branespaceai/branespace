@@ -12,6 +12,67 @@ afterEach(() => {
 });
 
 describe("Profile selection owner", () => {
+  test("keeps loaded profile and model observations when returning to a warm view", async () => {
+    const setup = fixture();
+    setup.controller.startRequestedRefresh();
+    await settle(() => !setup.controller.loading);
+    await setup.controller.selectProfile("second");
+    const selectedProfile = setup.controller.selectedProfile;
+    const profileReads = setup.operations.listSequentialCompositionPresets.mock.calls.length;
+    const modelReads = setup.operations.listProviderAccountModels.mock.calls.length;
+    const authorityReads = setup.operations.inspectModelOnlyRunAuthority.mock.calls.length;
+
+    setup.state.active = false;
+    setup.state.active = true;
+    setup.controller.startRequestedRefresh();
+    await Promise.resolve();
+
+    expect(setup.controller.loading).toBe(false);
+    expect(setup.elements.profileLoading.hidden).toBe(true);
+    expect(setup.controller.selectedProfile).toBe(selectedProfile);
+    expect(setup.controller.selectedModelId).toBe("model-second");
+    expect(setup.operations.listSequentialCompositionPresets).toHaveBeenCalledTimes(profileReads);
+    expect(setup.operations.listProviderAccountModels).toHaveBeenCalledTimes(modelReads);
+    expect(setup.operations.inspectModelOnlyRunAuthority).toHaveBeenCalledTimes(authorityReads);
+  });
+
+  test("coalesces inactive configuration invalidations and refreshes exact authority on return", async () => {
+    const setup = fixture();
+    setup.controller.startRequestedRefresh();
+    await settle(() => !setup.controller.loading);
+    const revoked = { ...authority("model-first"), state: "revoked" as const, conjunctionActive: false };
+    setup.operations.inspectModelOnlyRunAuthority.mockResolvedValue(revoked);
+
+    setup.state.active = false;
+    setup.controller.requestRefresh();
+    setup.controller.requestRefresh();
+    expect(setup.operations.listSequentialCompositionPresets).toHaveBeenCalledTimes(1);
+    setup.state.active = true;
+    setup.controller.startRequestedRefresh();
+    await settle(() => !setup.controller.loading);
+
+    expect(setup.operations.listSequentialCompositionPresets).toHaveBeenCalledTimes(2);
+    expect(setup.operations.listProviderAccountModels).toHaveBeenCalledTimes(2);
+    expect(setup.operations.inspectModelOnlyRunAuthority).toHaveBeenCalledTimes(2);
+    expect(setup.controller.authority).toBe(revoked);
+    expect(setup.controller.currentAuthorityIsActive()).toBe(false);
+  });
+
+  test("a pending first profile load survives switching away and back without a duplicate read", async () => {
+    const reply = deferred<Awaited<ReturnType<AgenticViewOperations["listModelOnlyCompositionPresets"]>>>();
+    const setup = fixture();
+    setup.operations.listModelOnlyCompositionPresets.mockReturnValue(reply.promise);
+    setup.controller.startRequestedRefresh();
+    setup.state.active = false;
+    setup.state.active = true;
+    setup.controller.startRequestedRefresh();
+    expect(setup.operations.listModelOnlyCompositionPresets).toHaveBeenCalledTimes(1);
+    reply.resolve({ defaultPresetId: "authority-first", presets: [companion("first")] });
+    await settle(() => !setup.controller.loading);
+    expect(setup.controller.selectedProfile?.preset.presetId).toBe("first");
+    expect(setup.operations.inspectModelOnlyRunAuthority).toHaveBeenCalledTimes(1);
+  });
+
   test("queues a preferred profile while inactive and resolves its exact companion on activation", async () => {
     const setup = fixture();
     setup.state.active = false;

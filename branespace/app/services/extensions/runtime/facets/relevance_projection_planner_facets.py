@@ -726,6 +726,7 @@ def _retained_planner_handler(
             module_name,
             manifest_path=manifest_path,
             runtime_artifact_snapshot=runtime_artifact_snapshot,
+            retained_callable=handler,
         ):
             return handler(request, context)
 

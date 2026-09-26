@@ -329,6 +329,8 @@ class PluginListEntryProjection:
 
     summary: str | None = None
     description: str | None = None
+    runtime_reconciliation_required: bool | None = None
+    source_only: bool = False
 
 
 @dataclass(frozen=True)
@@ -435,6 +437,7 @@ class PluginActivationCommandProjection:
     runtime_artifact_revision: str | None
     failure_code: str | None
     failure_detail: str | None
+    runtime_reconciliation_required: bool = False
 
 
 class PluginLifecycleCommand(Protocol):

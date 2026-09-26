@@ -224,16 +224,23 @@ export function parseRemoteCatalogMutation(value: unknown): RemoteCatalogAccessM
 }
 
 export function parseRemoteCatalogOperation(value: unknown): RemoteCatalogOperation {
+  const countsPresent = typeof value === "object" && value !== null &&
+    (Object.hasOwn(value, "accepted_count") || Object.hasOwn(value, "rejected_count"));
   const record = remoteRecord(value, ["operation_id", "source_id", "connection_id", "status", "dispatch_status",
-    "diagnostic_code", "expires_at_epoch_ms", "duplicate", "catalog_available"]);
+    "diagnostic_code", "expires_at_epoch_ms", "duplicate", "catalog_available",
+    ...(countsPresent ? ["accepted_count", "rejected_count"] : [])]);
   const result: RemoteCatalogOperation = { ...target(record), operationId: remoteIdentity(record.operation_id),
     status: remoteOneOf(record.status, ["reserved", "dispatch_started", "observed", "rejected", "unavailable"]),
     dispatchStatus: remoteOneOf(record.dispatch_status, ["started", "not_started", "unknown"]),
     diagnosticCode: record.diagnostic_code === null ? null : remoteOneOf(record.diagnostic_code, ["provider_unavailable", "catalog_invalid",
       "catalog_limit_exceeded", "endpoint_rejected", "authorization_required", "credential_reflection_blocked"]),
     expiresAtEpochMs: nullable(record.expires_at_epoch_ms, positive), duplicate: remoteBoolean(record.duplicate),
-    catalogAvailable: remoteBoolean(record.catalog_available) };
+    catalogAvailable: remoteBoolean(record.catalog_available),
+    acceptedCount: countsPresent ? nullable(record.accepted_count, value => remoteInteger(value, 0, 128)) : null,
+    rejectedCount: countsPresent ? nullable(record.rejected_count, value => remoteInteger(value, 0, 128)) : null };
   if (result.catalogAvailable && (result.status !== "observed" || result.dispatchStatus !== "started" || result.expiresAtEpochMs === null)) return invalidRemoteResponse();
+  if ((result.acceptedCount === null) !== (result.rejectedCount === null) ||
+      result.acceptedCount !== null && result.status !== "observed") return invalidRemoteResponse();
   return result;
 }
 

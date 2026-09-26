@@ -5,6 +5,9 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, Literal
 
+from branespace.app.services.extensions.domain_records.authority import (
+    require_expected_local_domain_record_authority,
+)
 from branespace.app.services.extensions.domain_records.catalog import (
     ActivatedDomainRecordType,
     DomainRecordCatalogUnavailable,
@@ -242,8 +245,10 @@ def replace_domain_record(
     record_id: str,
     expected_revision: int,
     document: Mapping[str, Any],
+    expected_authority: Mapping[str, Any] | None = None,
     clock: Callable[[], datetime] = lambda: datetime.now(UTC),
 ) -> DomainRecordMutationResult:
+    plugin_source_roots = tuple(plugin_source_roots)
     activated, reference_targets, action_id = _preflight(
         app_home=app_home,
         plugin_source_roots=plugin_source_roots,
@@ -267,6 +272,8 @@ def replace_domain_record(
     content_object_id = ObjectId.from_bytes(content).value
     return _mutate_existing(
         kind="replace",
+        expected_authority=expected_authority,
+        plugin_source_roots=plugin_source_roots,
         app_home=app_home,
         authority_scope=authority_scope,
         activated=activated,
@@ -353,6 +360,8 @@ def _mutate_existing(
     reference_document: Mapping[str, Any] | None,
     reference_targets: Mapping[str, ActivatedDomainRecordType],
     clock: Callable[[], datetime],
+    expected_authority: Mapping[str, Any] | None = None,
+    plugin_source_roots: Iterable[Path] = (),
 ) -> DomainRecordMutationResult:
     command_name = (
         DOMAIN_RECORD_REPLACE_COMMAND if kind == "replace" else DOMAIN_RECORD_TOMBSTONE_COMMAND
@@ -368,6 +377,13 @@ def _mutate_existing(
         uow, events, branes, projections, idempotency = _transaction_services(connection)
         try:
             with uow.transaction() as transaction:
+                # BEGIN IMMEDIATE holds settings writes until this mutation commits.
+                require_expected_local_domain_record_authority(
+                    app_home=app_home,
+                    plugin_source_roots=plugin_source_roots,
+                    declaring_plugin_id=activated.declaring_plugin_id,
+                    expected_authority=expected_authority,
+                )
                 reservation = _reserve(
                     idempotency,
                     scope=scope,

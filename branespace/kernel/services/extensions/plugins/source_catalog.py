@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, fields
 
 from branespace.kernel.domain.extensions.plugins import (
     PluginLifecycleState,
@@ -8,6 +8,39 @@ from branespace.kernel.domain.extensions.plugins import (
 )
 
 SOURCE_DISCOVERED_ONLY = frozenset({PluginLifecycleState.SOURCE_DISCOVERED})
+
+
+def is_source_only_contract_manifest(manifest: PluginManifest) -> bool:
+    """Identify inert package stewardship, never a broken executable release.
+
+    This is a catalog fact, not activation admission. Other declarative profiles
+    (semantic sources, records, views, connections and skills) keep their own
+    activation rules. New manifest fields fail closed until classified here.
+    """
+    inert_fields = {
+        "id",
+        "name",
+        "version",
+        "type",
+        "capabilities",
+        "brane_types",
+        "relation_types",
+        "event_types",
+        "projections",
+        "settings_schema",
+        "metadata_facet_schemas",
+    }
+    return (
+        bool(manifest.capabilities.contracts)
+        and not manifest.capabilities.provides
+        and not manifest.capabilities.requires
+        and not manifest.capabilities.contract_requirements
+        and not any(
+            getattr(manifest, field.name)
+            for field in fields(manifest)
+            if field.name not in inert_fields
+        )
+    )
 
 
 @dataclass(frozen=True)

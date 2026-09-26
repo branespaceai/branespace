@@ -8,6 +8,36 @@ import type { AgenticModuleBindings } from "../workspace/module";
 describe("Agentic workspace interaction boundary", () => {
   const { renderAgentic } = createWorkspaceFixture();
 
+  test("keeps the current tool profile and draft across warm view switches without reloading profiles", async () => {
+    const { functionToolOperations, CONVERSATION_TOOL_PROFILE } = await import("../../../../test-support/functionToolConversation");
+    const functionTools = functionToolOperations();
+    const { host, controller, operations } = await renderAgentic({
+      functionTools,
+      sequentialCatalog: { defaultPresetId: CONVERSATION_TOOL_PROFILE.presetId, presets: [] },
+    });
+    const goal = host.querySelector<HTMLTextAreaElement>("textarea")!;
+    goal.value = "Keep my draft while I check another view.";
+    goal.dispatchEvent(new Event("input", { bubbles: true }));
+    const trigger = host.querySelector<HTMLButtonElement>(".agentic-profile-trigger")!;
+    const profileLoading = host.querySelector<HTMLElement>(".agentic-profile-loading")!;
+    await waitFor(() => functionTools.inspectFunctionToolGrants.mock.calls.length === 1);
+
+    for (let index = 0; index < 3; index += 1) {
+      await controller.deactivate?.();
+      await controller.activate?.();
+      expect(profileLoading.hidden).toBe(true);
+      expect(trigger.value).toBe(CONVERSATION_TOOL_PROFILE.presetId);
+    }
+
+    expect(goal.value).toBe("Keep my draft while I check another view.");
+    expect(operations.listModelOnlyCompositionPresets).toHaveBeenCalledTimes(1);
+    expect(operations.listSequentialCompositionPresets).toHaveBeenCalledTimes(1);
+    expect(functionTools.listFunctionToolProfiles).toHaveBeenCalledTimes(1);
+    expect(functionTools.inspectFunctionToolGrants).toHaveBeenCalledTimes(1);
+    expect(operations.submitAgentSessionTurn).not.toHaveBeenCalled();
+    expect(functionTools.submit).not.toHaveBeenCalled();
+  });
+
   test("recovers a cancelled profile read through the standard warning without reloading the page", async () => {
     const retryRead = deferred<ModelOnlyCompositionPresetCatalog>();
     const listModelOnlyCompositionPresets = vi
@@ -133,7 +163,7 @@ describe("Agentic workspace interaction boundary", () => {
     await waitFor(() => sessionLoading.hidden === true);
     expect(
       host.querySelector<HTMLElement>(".agentic-session-status")?.hidden,
-    ).toBe(false);
+    ).toBe(true);
     expect(host.querySelector(".agentic-reader")?.hasAttribute("aria-busy")).toBe(
       false,
     );

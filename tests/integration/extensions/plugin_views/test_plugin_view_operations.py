@@ -18,6 +18,9 @@ from branespace.kernel.domain.capabilities.contract_declarations import (
 )
 from branespace.kernel.domain.capabilities.contract_manifests import capability_contract_digest
 from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
+from tests.contract.extensions.catalogs.manifests.test_plugin_view_types_manifest import (
+    manifest_data,
+)
 from tests.integration.extensions.plugin_views.test_http_plugin_views import (
     AUTHORIZATION,
     _route_app,
@@ -33,11 +36,13 @@ class PluginViewOperationTests(unittest.TestCase):
         self.root = Path(self.temp.name)
         self.home = initialized_home(self.root)
         self.sources = self.root / "plugins"
-        for plugin_id, capability in (
-            ("example.calendar", "calendar.shift"),
-            ("example.game", "game.move"),
+        for plugin_id, capability, bridge_version in (
+            ("example.calendar", "calendar.shift", 2),
+            ("example.game", "game.move", 3),
         ):
-            _write_operation_plugin(self.sources, plugin_id, capability)
+            _write_operation_plugin(
+                self.sources, plugin_id, capability, bridge_version=bridge_version
+            )
             result = _activate(self.home, self.sources, plugin_id=plugin_id)
             self.assertTrue(result.activated, result.failure_detail)
         self.runtime = load_and_mount_plugin_runtime(
@@ -88,6 +93,7 @@ class PluginViewOperationTests(unittest.TestCase):
         )
 
     def test_two_unrelated_plugins_invoke_their_own_exact_contracts_without_host_registration(self):
+        self.assertEqual([view["bridge_version"] for view in self.views], [2, 3])
         for index in (0, 1):
             with self.subTest(index=index):
                 self.assertEqual(
@@ -97,15 +103,18 @@ class PluginViewOperationTests(unittest.TestCase):
         self.assertEqual(self.calls(), 2)
 
     def test_invalid_undeclared_foreign_or_stale_requests_never_enter_handlers(self):
-        for overrides in (
-            {"operation_id": "undeclared"},
-            {"payload": {"value": "private-sentinel"}},
-            {"payload": {"value": 2, "caller_plugin_id": "example.game"}},
-            {"manifest_digest": "sha256:" + "f" * 64},
-            {"declaring_plugin_id": "example.foreign"},
-        ):
-            with self.subTest(overrides=overrides):
-                self.assertEqual(self.invoke(self.request(**overrides)), {"outcome": "refused"})
+        for index in (0, 1):
+            for overrides in (
+                {"operation_id": "undeclared"},
+                {"payload": {"value": "private-sentinel"}},
+                {"payload": {"value": 2, "caller_plugin_id": "example.game"}},
+                {"manifest_digest": "sha256:" + "f" * 64},
+                {"declaring_plugin_id": "example.foreign"},
+            ):
+                with self.subTest(index=index, overrides=overrides):
+                    self.assertEqual(
+                        self.invoke(self.request(index, **overrides)), {"outcome": "refused"}
+                    )
         self.assertEqual(self.calls(), 0)
 
     def test_response_schema_failure_and_provider_exception_preserve_unknown_without_replay(self):
@@ -149,8 +158,11 @@ class PluginViewOperationTests(unittest.TestCase):
 
     def test_declared_high_risk_operation_cannot_grant_its_own_permission(self):
         plugin_id = "example.privileged"
-        _write_operation_plugin(self.sources, plugin_id, "device.change", risk_class="high")
-        self.assertTrue(_activate(self.home, self.sources, plugin_id=plugin_id).activated)
+        _write_operation_plugin(
+            self.sources, plugin_id, "device.change", risk_class="high", bridge_version=3
+        )
+        activation = _activate(self.home, self.sources, plugin_id=plugin_id)
+        self.assertTrue(activation.activated, activation.failure_detail)
         runtime = load_and_mount_plugin_runtime(home=self.home, plugin_source_roots=(self.sources,))
         asyncio.run(runtime.start())
         self.addCleanup(lambda: asyncio.run(runtime.stop()))
@@ -214,7 +226,9 @@ class PluginViewOperationTests(unittest.TestCase):
         self.assertEqual(self.calls(), 0)
 
 
-def _write_operation_plugin(source_root: Path, plugin_id: str, capability: str, risk_class="low"):
+def _write_operation_plugin(
+    source_root: Path, plugin_id: str, capability: str, risk_class="low", *, bridge_version=2
+):
     plugin = source_root / plugin_id
     plugin.mkdir(parents=True)
     schema = {
@@ -291,6 +305,19 @@ def _write_operation_plugin(source_root: Path, plugin_id: str, capability: str, 
             }
         ],
     }
+    if bridge_version == 3:
+        record_manifest = json.loads(
+            json.dumps(manifest_data()).replace("fixture.entry", plugin_id + ".entry")
+        )
+        for field in ("brane_types", "relation_types", "event_types", "domain_record_types"):
+            manifest[field] = record_manifest[field]
+        manifest["view_types"][0].update(
+            view_type_id="manager.v3",
+            bridge_version=3,
+            placement="contextual",
+            subject_access=[{"kind": "domain_record", "record_type_id": plugin_id + ".entry.v1"}],
+            record_access=[{"record_type_id": plugin_id + ".entry.v1", "operations": ["read"]}],
+        )
     (plugin / "plugin.json").write_text(json.dumps(manifest), encoding="utf-8")
     (plugin / "view.js").write_text("globalThis.fixture = true;", encoding="utf-8")
     (plugin / "plugin_runtime.py").write_text(

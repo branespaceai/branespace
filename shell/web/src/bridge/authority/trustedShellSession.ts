@@ -58,6 +58,9 @@ import {
 import { createDomainRecordAuthorityOperations } from "../records/domainRecordAuthorityClient";
 import { createFeedbackOperations } from "../feedback/feedbackClient";
 import { createOperationalFailureOperations } from "../operational/client";
+import { createNotificationOperations } from "../operational/notificationClient";
+import type { NotificationOperations } from "../../contracts/operational/notifications";
+import { fetchKernelStatus } from "../operational/statusClient";
 import type { OperationalFailureOperations } from "../operational/types";
 import type { FeedbackOperations } from "../../contracts/feedback/feedback";
 import { createRelevanceAuthorizationOperations } from "../relevance/relevanceAuthorizationClient";
@@ -123,6 +126,7 @@ export interface TrustedCommandOperations
     RelevanceIndexOperations,
     FeedbackOperations,
     OperationalFailureOperations,
+    NotificationOperations,
     Partial<BrowserBindingOperations> {
   readonly nativeStats?: NativeStatsOperations;
 }
@@ -146,6 +150,7 @@ interface TrustedSessionOptions {
 }
 
 const MAX_EXPIRY_TIMER_DELAY_MS = 2_147_000_000;
+const REACHABILITY_DEADLINE_MS = 2_000;
 
 /**
  * Owns both credentials inside one closure. Callers receive only the fixed,
@@ -170,6 +175,8 @@ export function createTrustedShellSession(
   let releaseBrowserBindingOperations =
     options.releaseBrowserBindingOperations ?? (() => undefined);
   let expiryTimer: number | undefined;
+  let reachabilityProbe: Promise<void> | undefined;
+  let reachabilityController: AbortController | undefined;
   const invalidationListeners = new Set<() => void>();
 
   // Best-effort release of the factory arguments. JavaScript strings cannot be
@@ -197,6 +204,7 @@ export function createTrustedShellSession(
     retainedAuthorityToken = undefined;
     retainedPresenterMetadata = undefined;
     retainedPresenterKey = undefined;
+    reachabilityController?.abort();
     clearAgenticAttempts();
     releaseBrowserBindingOperations();
     releaseBrowserBindingOperations = () => undefined;
@@ -267,16 +275,38 @@ export function createTrustedShellSession(
     try {
       return await operation();
     } catch (error) {
-      if (
-        error instanceof ApiClientError &&
-        (error.status === 401 ||
-          error.status === 502 ||
-          error.kind === "network")
-      ) {
+      if (error instanceof ApiClientError && error.status === 401) {
         invalidate();
+      } else if (error instanceof ApiClientError &&
+        (error.status === 502 || error.kind === "network")) {
+        await confirmTransportLoss();
       }
       throw error;
     }
+  }
+
+  function confirmTransportLoss(): Promise<void> {
+    if (!isActive()) return Promise.resolve();
+    if (reachabilityProbe !== undefined) return reachabilityProbe;
+    const controller = new AbortController();
+    reachabilityController = controller;
+    const deadline = window.setTimeout(() => controller.abort(), REACHABILITY_DEADLINE_MS);
+    // One failed operation does not prove whole-Core or credential loss. This
+    // public typed read tests reachability only, never authority or runtime
+    // identity. A replacement Core still rejects the old bearer with 401.
+    const probe = fetchKernelStatus(options.apiBase, {
+      signal: controller.signal,
+      fetchImpl: options.fetchImpl,
+    }).then(
+      () => undefined,
+      () => invalidate(),
+    ).finally(() => {
+      window.clearTimeout(deadline);
+      if (reachabilityController === controller) reachabilityController = undefined;
+      if (reachabilityProbe === probe) reachabilityProbe = undefined;
+    });
+    reachabilityProbe = probe;
+    return probe;
   }
 
   const routeClient: TrustedRouteClient = Object.freeze({
@@ -537,6 +567,7 @@ export function createTrustedShellSession(
     ...createRelevanceIndexOperations(routeClient),
     ...createFeedbackOperations(routeClient),
     ...createOperationalFailureOperations(routeClient),
+    ...createNotificationOperations(routeClient),
     ...domainRecords,
     ...createSpatialSemanticRecordOperations(routeClient),
     ...createRelevanceSemanticRecordOperations(

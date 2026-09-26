@@ -162,12 +162,10 @@ export class SpatialChrome {
     this.mode.hidden = !this.#hasPresentedSemanticParticles;
     const freshness = combinedSemanticFreshness(projection);
     const updating = !emptyConversation && projectionsAvailable && freshness === "refreshing";
-    // Keep usable results visible when another source is loading. With no
-    // usable cards, the placeholders occupy the actual particles field.
-    this.semanticLoading.hidden = !this.#hasPresentedSemanticParticles || !updating || readerSemanticFallbackEligible(
-      projection,
-      fullSpatial
-    );
+    // Initial discovery keeps the particle field collapsed. Once displayed,
+    // retain the real text cards with their updating/stale label and fenced
+    // controls; never replace them with another animated skeleton cycle.
+    this.semanticLoading.hidden = true;
     if (updating) {
       this.root.setAttribute("aria-busy", "true");
     } else {

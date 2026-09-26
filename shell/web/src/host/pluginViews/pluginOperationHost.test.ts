@@ -11,25 +11,26 @@ function operation(id: string, memory = false): PluginViewOperation {
     contractReference: { stewardPluginId: memory ? "ai.branespace.core.memory" : "example.plugin",
       contractId: memory ? id === "query" ? "memory.items.query.v1" : "memory.item.forget.v1" : "game.move.v1", contractDigest: digest } };
 }
-function harness(memory = false) {
+function harness(memory = false, bridgeVersion: 2 | 3 = 2) {
   const view: PluginViewTypeDescriptor = { declaringPluginId: "example.plugin", pluginName: "Example plugin", pluginVersion: "1.0.0",
     viewTypeId: "example.manager.v2", title: "Manager", description: "Example", declarationDigest: digest, manifestDigest: digest,
-    activationLifecycleRevision: 1, runtimeArtifactRevision: digest, assets: [], recordAccess: [], bridgeVersion: 2,
-    placement: "system.module", operationAccess: memory ? [operation("query", true), operation("forget", true)] : [operation("move")] };
+    activationLifecycleRevision: 1, runtimeArtifactRevision: digest, assets: [], recordAccess: [], bridgeVersion,
+    placement: bridgeVersion === 3 ? "contextual" : "system.module", operationAccess: memory ? [operation("query", true), operation("forget", true)] : [operation("move")] };
   const invoke = vi.fn<NonNullable<PluginViewOperations["invokePluginViewOperation"]>>().mockResolvedValue({ outcome: "completed", result: {} });
   let authority: PluginViewOperations | undefined = { listPluginViewTypes: vi.fn().mockResolvedValue({schemaVersion: 1, viewTypes: [view]}),
     readPluginViewAsset: vi.fn(), invokePluginViewOperation: invoke };
   const confirm = vi.fn<typeof confirmPluginOperation>().mockResolvedValue(true);
   const host = new PluginOperationHost({ authority: () => authority, confirm, onPendingChanged: vi.fn() });
   const controller = new AbortController();
-  const gateway = host.forView(view);
+  const isCurrent = vi.fn<() => Promise<boolean>>().mockResolvedValue(true);
+  const gateway = host.forView(view, isCurrent);
   async function query() {
     invoke.mockResolvedValueOnce({ outcome: "completed", result: { items: [
       { memory_id: target.memory_id, memory_scope_id: target.memory_scope_id, revision: 2, text: "Host-read target text" },
     ] } });
     await gateway.invoke("query", { schema_version: 1, limit: 50 }, controller.signal);
   }
-  return { host, view, invoke, confirm, gateway, controller, query, catalog: authority.listPluginViewTypes,
+  return { host, view, invoke, confirm, gateway, controller, isCurrent, query, catalog: authority.listPluginViewTypes,
     revoke() { authority = undefined; host.clear(); } };
 }
 
@@ -51,6 +52,93 @@ describe("declared plugin operation host custody", () => {
     expect(h.invoke).toHaveBeenCalledWith(expect.objectContaining({view: h.view, operationId: "move", actionId: expect.any(String), payload: { square: 4 }}));
     h.confirm.mockImplementationOnce(async () => { h.revoke(); return true; });
     expect(await h.gateway.invoke("move", {}, h.controller.signal)).toEqual({ outcome: "refused" });
+    expect(h.invoke).toHaveBeenCalledOnce();
+  });
+
+  test("v3 retains a dispatched operation after frame close without aborting or retrying", async () => {
+    const h = harness(false, 3);
+    let finish!: () => void;
+    let executionSignal: AbortSignal | undefined;
+    h.invoke.mockImplementationOnce((options) => new Promise(resolve => {
+      executionSignal = options.signal;
+      finish = () => resolve({ outcome: "completed", result: { saved: true } });
+    }));
+    const pending = h.gateway.invoke("move", { square: 4 }, h.controller.signal);
+    await vi.waitFor(() => expect(finish).toBeDefined());
+    expect(h.host.contextualActions(h.view)).toEqual([expect.objectContaining({ operationId: "move", outcome: "in_progress" })]);
+    h.controller.abort();
+    expect(executionSignal?.aborted).toBe(false);
+    finish();
+    expect(await pending).toEqual({ outcome: "completed", result: { saved: true } });
+    expect(h.host.contextualActions(h.view)).toEqual([expect.objectContaining({ operationId: "move", outcome: "completed" })]);
+    expect(h.invoke).toHaveBeenCalledOnce();
+  });
+
+  test("v3 uncertainty survives remount and changed object-key order without repeat dispatch", async () => {
+    const h = harness(false, 3);
+    h.invoke.mockRejectedValueOnce(new Error("lost response"));
+    expect(await h.gateway.invoke("move", { square: 4, piece: "a" }, h.controller.signal)).toEqual({ outcome: "outcome_unknown" });
+    h.controller.abort();
+    const remounted = h.host.forView(h.view, h.isCurrent);
+    expect(await remounted.invoke("move", { piece: "a", square: 4 }, new AbortController().signal)).toEqual({ outcome: "outcome_unknown" });
+    expect(h.host.contextualActions(h.view)[0]?.outcome).toBe("outcome_unknown");
+    expect(h.invoke).toHaveBeenCalledOnce();
+    expect(h.confirm).toHaveBeenCalledOnce();
+  });
+
+  test("v3 retains bounded unresolved custody and refuses overflow without dispatch", async () => {
+    const h = harness(false, 3);
+    h.invoke.mockResolvedValue({ outcome: "outcome_unknown" });
+    for (let square = 0; square < 16; square += 1) {
+      expect(await h.gateway.invoke("move", { square }, h.controller.signal)).toEqual({ outcome: "outcome_unknown" });
+    }
+    expect(await h.gateway.invoke("move", { square: 16 }, h.controller.signal)).toEqual({ outcome: "refused" });
+    expect(h.host.contextualActions(h.view)).toHaveLength(16);
+    expect(h.invoke).toHaveBeenCalledTimes(16);
+    expect(h.confirm).toHaveBeenCalledTimes(16);
+  });
+
+  test.each(["clear", "release replacement"] as const)("v3 %s preserves running and uncertain custody", async (change) => {
+    const h = harness(false, 3);
+    let finish!: () => void;
+    h.invoke.mockImplementationOnce(() => new Promise(resolve => {
+      finish = () => resolve({ outcome: "outcome_unknown" });
+    }));
+    const pending = h.gateway.invoke("move", { square: 4 }, h.controller.signal);
+    await vi.waitFor(() => expect(finish).toBeDefined());
+    if (change === "clear") h.host.clear();
+    else h.host.reconcile([{ ...h.view, activationLifecycleRevision: 2 }]);
+    const outstanding = h.host.outstandingContextualActions();
+    expect(outstanding).toEqual([expect.objectContaining({ declaringPluginId: h.view.declaringPluginId,
+      viewTypeId: h.view.viewTypeId, title: h.view.title, operationId: "move", outcome: "in_progress" })]);
+    expect(outstanding[0]).not.toHaveProperty("payload");
+    finish();
+    expect(await pending).toEqual({ outcome: "outcome_unknown" });
+    expect(h.host.outstandingContextualActions()).toEqual([expect.objectContaining({ outcome: "outcome_unknown" })]);
+    h.host.clear();
+    expect(await h.host.forView(h.view, h.isCurrent).invoke("move", { square: 4 }, new AbortController().signal)).toEqual({ outcome: "outcome_unknown" });
+    expect(h.invoke).toHaveBeenCalledOnce();
+  });
+
+  test("v3 requires a current contextual grant before approval and after review", async () => {
+    const h = harness(false, 3);
+    expect(await h.host.forView(h.view).invoke("move", {}, h.controller.signal)).toEqual({ outcome: "refused" });
+    h.isCurrent.mockResolvedValueOnce(false);
+    expect(await h.gateway.invoke("move", {}, h.controller.signal)).toEqual({ outcome: "refused" });
+    expect(h.confirm).not.toHaveBeenCalled();
+    h.confirm.mockImplementationOnce(async () => { h.isCurrent.mockResolvedValue(false); return true; });
+    expect(await h.gateway.invoke("move", {}, h.controller.signal)).toEqual({ outcome: "refused" });
+    expect(h.invoke).not.toHaveBeenCalled();
+  });
+
+  test("v3 withholds results and retains uncertainty when contextual scope changes after dispatch", async () => {
+    const h = harness(false, 3);
+    h.invoke.mockImplementationOnce(async () => {
+      h.isCurrent.mockResolvedValue(false);
+      return { outcome: "completed", result: { privateValue: "must not be released" } };
+    });
+    expect(await h.gateway.invoke("move", {}, h.controller.signal)).toEqual({ outcome: "outcome_unknown" });
+    expect(h.host.outstandingContextualActions()).toEqual([expect.objectContaining({ outcome: "outcome_unknown" })]);
     expect(h.invoke).toHaveBeenCalledOnce();
   });
 

@@ -33,6 +33,8 @@ export class SessionActivityProjection {
   #autoFollowConversation = true;
   #conversationFollowFrame: number | undefined;
   #conversationFollowScrollTop: number | undefined;
+  #activityRenderSequence = 0;
+  #pendingActivityRender: number | undefined;
   #active = false;
   constructor(private readonly options: ActivityProjectionOptions) { }
   get activityCursors(): ReadonlyMap<string, number> { return this.#activityCursorByTurn; }
@@ -90,7 +92,11 @@ export class SessionActivityProjection {
       }
     }
   }
-  dispose(): void { this.cancelConversationFollow(); this.#conversationFollowScrollTop = undefined; }
+  dispose(): void {
+    this.#pendingActivityRender = undefined;
+    this.cancelConversationFollow();
+    this.#conversationFollowScrollTop = undefined;
+  }
 
 
   applySessionActivity(activity: AgentSessionActivity): void {
@@ -136,7 +142,7 @@ export class SessionActivityProjection {
       }
     }
     this.#liveActivityByTurn.set(activity.turnId, { outputText, items });
-    this.renderSessionProjection(elements, selected);
+    this.scheduleActivityRender();
     if (
       isActiveSessionTurn(turn) &&
       selected.summary.activeTurnId === turn.turnId
@@ -147,7 +153,7 @@ export class SessionActivityProjection {
       }
       const sessionStatus = this.options.hasPendingApproval()
         ? "Waiting for approval." : items.at(-1)?.text ?? "Working…";
-      if (elements.sessionStatus.textContent !== sessionStatus) {
+      if (elements.sessionStatus.hidden && elements.sessionStatus.textContent !== sessionStatus) {
         elements.sessionStatus.textContent = sessionStatus;
       }
     }
@@ -157,6 +163,9 @@ export class SessionActivityProjection {
     elements: WorkspaceElements,
     view: AgentSessionView,
   ): void {
+    // Canonical snapshots and explicit view changes supersede any queued live
+    // render; the delayed callback must never restore an older projection.
+    this.#pendingActivityRender = undefined;
     elements.root.dataset.emptyConversation = String(view.turns.length === 0);
     this.options.functionToolRun?.reconcile(view);
     this.options.functionToolReceipts?.reconcile(view);
@@ -174,6 +183,21 @@ export class SessionActivityProjection {
     );
     this.options.onThumbnailsChanged();
     this.scheduleConversationFollow(elements);
+  }
+
+  private scheduleActivityRender(): void {
+    if (this.#pendingActivityRender !== undefined || this.options.isDisposed()) return;
+    const sequence = ++this.#activityRenderSequence;
+    this.#pendingActivityRender = sequence;
+    // A single decoded stream chunk can carry hundreds of activity items. Keep
+    // every accepted item and cursor, but paint its final projection only once.
+    queueMicrotask(() => {
+      if (this.#pendingActivityRender !== sequence || this.options.isDisposed()) return;
+      this.#pendingActivityRender = undefined;
+      const elements = this.options.getElements();
+      const selected = this.options.getSession();
+      if (elements && selected) this.renderSessionProjection(elements, selected);
+    });
   }
 
   private scheduleConversationFollow(elements: WorkspaceElements): void {

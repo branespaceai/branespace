@@ -41,6 +41,13 @@ source without requiring a Python runtime, and seeds the vector provider's
 settings from the user's selected embedding target. Existing settings are
 preserved. These steps do not grant query, maintenance, or model authority.
 
+Clarified 2026-09-25 with ADR-040: authenticated onboarding prepare/apply
+commands share the lifecycle agent-activity admission fence. A required release
+replacement is rejected before onboarding writes and reviewed through the
+exact plugin lifecycle command and ADR-164 reconciliation before setup continues;
+onboarding cannot silently replace an already-mounted release or weaken
+monotonic expansion.
+
 ## Context
 
 Activation is durable administrative admission, while runtime loading is a

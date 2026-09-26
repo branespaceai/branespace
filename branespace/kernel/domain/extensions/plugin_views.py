@@ -39,6 +39,7 @@ MAX_PLUGIN_VIEW_TYPES = 16
 MAX_ACTIVATED_PLUGIN_VIEW_TYPES = 512
 MAX_PLUGIN_VIEW_TYPE_CATALOG_BYTES = 8 * 1_024 * 1_024
 MAX_PLUGIN_VIEW_RECORD_ACCESS = 8
+MAX_PLUGIN_VIEW_SUBJECT_ACCESS = 8
 MAX_PLUGIN_VIEW_TITLE_BYTES = 128
 MAX_PLUGIN_VIEW_DESCRIPTION_BYTES = 1_024
 MAX_PLUGIN_VIEW_SCRIPT_BYTES = 4_194_304
@@ -54,9 +55,10 @@ PLUGIN_VIEW_TYPE_REQUIRED_FIELDS = frozenset(
     }
 )
 PLUGIN_VIEW_TYPE_FIELDS = PLUGIN_VIEW_TYPE_REQUIRED_FIELDS | frozenset(
-    {"style_path", "bridge_version", "placement", "operation_access"}
+    {"style_path", "bridge_version", "placement", "operation_access", "subject_access"}
 )
 PLUGIN_VIEW_RECORD_ACCESS_FIELDS = frozenset({"record_type_id", "operations"})
+PLUGIN_VIEW_SUBJECT_ACCESS_FIELDS = frozenset({"kind", "record_type_id"})
 MAX_PLUGIN_VIEW_OPERATION_ACCESS = 16
 _OPERATION_FIELDS = frozenset(
     {"operation_id", "provider_id", "capability_name", "contract_reference"}
@@ -73,6 +75,7 @@ class ViewRecordOperation(StrEnum):
     PRESENT_CREATE = "present_create"
     PRESENT_UPDATE = "present_update"
     PRESENT_DELETE = "present_delete"
+    PROPOSE_UPDATE = "propose_update"
 
 
 _VIEW_RECORD_OPERATION_ORDER = {
@@ -117,6 +120,21 @@ class PluginViewRecordAccessDeclaration:
 
 
 @dataclass(frozen=True, slots=True)
+class PluginViewSubjectAccessDeclaration:
+    kind: str
+    record_type_id: str
+
+    def __post_init__(self) -> None:
+        if self.kind != "domain_record":
+            raise ViewTypeValidationError("view_types.subject_access.kind is unsupported.")
+        try:
+            record_type_id = validate_domain_record_declaration_identity(self.record_type_id)
+        except ValueError as exc:
+            raise ViewTypeValidationError(str(exc)) from exc
+        object.__setattr__(self, "record_type_id", record_type_id)
+
+
+@dataclass(frozen=True, slots=True)
 class PluginViewOperationDeclaration:
     operation_id: str
     provider_id: str
@@ -143,14 +161,34 @@ class PluginViewTypeDeclaration:
     bridge_version: int = 1
     placement: str = "workspace"
     operation_access: tuple[PluginViewOperationDeclaration, ...] = ()
+    subject_access: tuple[PluginViewSubjectAccessDeclaration, ...] = ()
 
     def __post_init__(self) -> None:
-        if type(self.bridge_version) is not int or self.bridge_version not in (1, 2):
+        if type(self.bridge_version) is not int or self.bridge_version not in (1, 2, 3):
             raise ViewTypeValidationError("view_types.bridge_version is unsupported.")
-        if self.placement not in ("workspace", "system.module"):
+        if self.placement not in ("workspace", "system.module", "contextual"):
             raise ViewTypeValidationError("view_types.placement is unsupported.")
+        if (self.bridge_version == 3) != (self.placement == "contextual"):
+            raise ViewTypeValidationError("v3 views require contextual placement exclusively.")
         if self.bridge_version == 1 and (self.placement != "workspace" or self.operation_access):
             raise ViewTypeValidationError("v1 views cannot declare module placement or operations.")
+        subjects = _bounded_sequence(
+            "view_types.subject_access",
+            self.subject_access,
+            maximum_items=MAX_PLUGIN_VIEW_SUBJECT_ACCESS,
+            require_non_empty=self.bridge_version == 3,
+        )
+        if subjects and self.bridge_version != 3:
+            raise ViewTypeValidationError("subject_access requires the v3 contextual profile.")
+        if not all(type(item) is PluginViewSubjectAccessDeclaration for item in subjects):
+            raise ViewTypeValidationError("view_types.subject_access is invalid.")
+        _reject_duplicates(
+            "view_types.subject_access record_type_id",
+            tuple(item.record_type_id for item in subjects),
+        )
+        object.__setattr__(
+            self, "subject_access", tuple(sorted(subjects, key=lambda item: item.record_type_id))
+        )
         operations = _bounded_sequence(
             "view_types.operation_access",
             self.operation_access,
@@ -215,6 +253,36 @@ class PluginViewTypeDeclaration:
             "view_types.record_access record_type_id",
             tuple(access.record_type_id for access in record_access),
         )
+        subject_type_ids = {subject.record_type_id for subject in subjects}
+        readable_type_ids = {
+            access.record_type_id
+            for access in record_access
+            if ViewRecordOperation.READ in access.operations
+        }
+        if not subject_type_ids.issubset(readable_type_ids):
+            raise ViewTypeValidationError(
+                "view_types.subject_access requires matching read access."
+            )
+        if self.bridge_version == 3:
+            if {access.record_type_id for access in record_access} != subject_type_ids:
+                raise ViewTypeValidationError(
+                    "contextual record_access must match subject_access exactly."
+                )
+            if any(
+                operation not in (ViewRecordOperation.READ, ViewRecordOperation.PROPOSE_UPDATE)
+                for access in record_access
+                for operation in access.operations
+            ):
+                raise ViewTypeValidationError(
+                    "contextual record_access permits only read and propose_update."
+                )
+        for access in record_access:
+            if ViewRecordOperation.PROPOSE_UPDATE in access.operations and (
+                self.bridge_version != 3 or access.record_type_id not in subject_type_ids
+            ):
+                raise ViewTypeValidationError(
+                    "propose_update requires a matching v3 contextual subject and read access."
+                )
 
         object.__setattr__(self, "script_path", script_path)
         object.__setattr__(self, "style_path", style_path)
@@ -311,14 +379,19 @@ def view_type_declaration_manifest_value(
     }
     if declaration.style_path is not None:
         value["style_path"] = declaration.style_path
-    if declaration.bridge_version == 2:
+    if declaration.bridge_version >= 2:
         value.update(
-            bridge_version=2,
+            bridge_version=declaration.bridge_version,
             placement=declaration.placement,
             operation_access=[
                 view_operation_manifest_value(item) for item in declaration.operation_access
             ],
         )
+    if declaration.bridge_version == 3:
+        value["subject_access"] = [
+            {"kind": access.kind, "record_type_id": access.record_type_id}
+            for access in declaration.subject_access
+        ]
     return value
 
 
@@ -401,6 +474,8 @@ def _parse_view_type_declaration(value: Any) -> PluginViewTypeDeclaration:
     )
     if "style_path" in mapping and mapping["style_path"] is None:
         raise ViewTypeValidationError("view_types.style_path must be omitted rather than null.")
+    if "subject_access" in mapping and mapping.get("bridge_version", 1) != 3:
+        raise ViewTypeValidationError("subject_access requires the v3 contextual profile.")
     if mapping.get("bridge_version", 1) == 1 and any(
         key in mapping for key in ("bridge_version", "placement", "operation_access")
     ):
@@ -413,6 +488,14 @@ def _parse_view_type_declaration(value: Any) -> PluginViewTypeDeclaration:
         style_path=mapping.get("style_path"),
         bridge_version=mapping.get("bridge_version", 1),
         placement=mapping.get("placement", "workspace"),
+        subject_access=tuple(
+            _parse_view_subject_access(item)
+            for item in _bounded_sequence(
+                "view_types.subject_access",
+                mapping.get("subject_access", ()),
+                maximum_items=MAX_PLUGIN_VIEW_SUBJECT_ACCESS,
+            )
+        ),
         operation_access=tuple(
             _parse_view_operation(item)
             for item in _bounded_sequence(
@@ -468,6 +551,18 @@ def _parse_view_record_access(value: Any) -> PluginViewRecordAccessDeclaration:
                 require_non_empty=True,
             )
         ),
+    )
+
+
+def _parse_view_subject_access(value: Any) -> PluginViewSubjectAccessDeclaration:
+    mapping = _closed_mapping(
+        "view_types.subject_access item",
+        value,
+        required=PLUGIN_VIEW_SUBJECT_ACCESS_FIELDS,
+        allowed=PLUGIN_VIEW_SUBJECT_ACCESS_FIELDS,
+    )
+    return PluginViewSubjectAccessDeclaration(
+        kind=mapping["kind"], record_type_id=mapping["record_type_id"]
     )
 
 
@@ -559,15 +654,18 @@ __all__ = [
     "MAX_ACTIVATED_PLUGIN_VIEW_TYPES",
     "MAX_PLUGIN_VIEW_DESCRIPTION_BYTES",
     "MAX_PLUGIN_VIEW_RECORD_ACCESS",
+    "MAX_PLUGIN_VIEW_SUBJECT_ACCESS",
     "MAX_PLUGIN_VIEW_SCRIPT_BYTES",
     "MAX_PLUGIN_VIEW_STYLE_BYTES",
     "MAX_PLUGIN_VIEW_TITLE_BYTES",
     "MAX_PLUGIN_VIEW_TYPES",
     "MAX_PLUGIN_VIEW_TYPE_CATALOG_BYTES",
     "PLUGIN_VIEW_RECORD_ACCESS_FIELDS",
+    "PLUGIN_VIEW_SUBJECT_ACCESS_FIELDS",
     "PLUGIN_VIEW_TYPE_FIELDS",
     "PLUGIN_VIEW_TYPE_REQUIRED_FIELDS",
     "PluginViewRecordAccessDeclaration",
+    "PluginViewSubjectAccessDeclaration",
     "PluginViewTypeDeclaration",
     "ViewRecordOperation",
     "ViewTypeValidationError",

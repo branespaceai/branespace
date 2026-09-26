@@ -9,7 +9,7 @@ import { CONTEXTUAL_FUNCTION_TOOLS, TEXT_FUNCTION_TOOLS, FUNCTION_TOOL_FAMILY } 
 import { AGENTIC_SPATIAL_EXTENSION_TARGET, type AgenticSpatialSurfaceV3, type SpatialSemanticNavigationTarget } from "../../../contracts/relevance/spatial";
 import { bindUiTooltips, setUiTooltip, type UiTooltipBinding } from "../../../host/ui/tooltipOverlay";
 import { AGENTIC_FRONTEND_MODULE_ID, AGENTIC_WORKSPACE_CONTRIBUTION_ID } from "./descriptor";
-import { buildWorkspace, clearNode, type WorkspaceElements } from "./view";
+import { buildWorkspace, clearNode, setCancelActionLabel, type WorkspaceElements } from "./view";
 import { bindComposerSizing } from "./composerSizing";
 import { authorityHasAnyActiveGrant, openAuthorityManagement } from "../profiles/presentation";
 import { collectSpatialItems } from "../semantic/items";
@@ -55,7 +55,7 @@ export interface AgenticModuleBindings {
   ) => Disposable;
   readonly subscribeSpatialCandidateCorpusInvalidation?: (
     listener: (
-      observation: "changed" | "unavailable" | "recovered",
+      observation: "changed" | "feedback_changed" | "unavailable" | "recovered",
     ) => void,
   ) => Disposable;
   readonly subscribeSemanticNavigationTargets?: (
@@ -137,6 +137,7 @@ class AgenticWorkspaceController implements FrontendViewController {
   readonly #spatialSurface: SpatialSurfacePublisher;
   #turns: TurnSubmissionController | undefined;
   #projection: SessionActivityProjection | undefined;
+  #renderedSession: AgentSessionView | undefined;
   #artifactPresentation: ArtifactPresentationController | undefined;
   #functionToolRun: FunctionToolRunControls | undefined;
   #functionToolReceipts: FunctionToolReceiptControls | undefined;
@@ -196,6 +197,7 @@ class AgenticWorkspaceController implements FrontendViewController {
     this.#session = new SessionController({
       operations: this.#operations, sessionId: this.#sessionId, getElements, isDisposed, isActive,
       isUncertain: () => this.#turns?.uncertain ?? false, request,
+      recoveryPollDelay: () => this.#turns?.reconciliationDelayMs ?? SESSION_ACTIVE_POLL_MS,
       onSelected: (view) => this.applySessionProjection(view),
       onActivity: (activity) => this.#projection?.applySessionActivity(activity),
       activityCursors: () => this.#projection?.activityCursors ?? new Map(),
@@ -213,7 +215,9 @@ class AgenticWorkspaceController implements FrontendViewController {
     });
     this.#messageActions = new MessageActions({
       viewId: context.view.id, sessionId: this.#sessionId,
-      getSession, isDisposed, onForkResponse: bindings.onForkResponse
+      getSession, isDisposed, onForkResponse: bindings.onForkResponse,
+      getRunControls: () => bindings.runControls?.getSnapshot()?.controls,
+      onOpenProfileDetails: bindings.onOpenFunctionToolProfileDetails,
     });
     this.#neighborhood = new SpatialNeighborhoodController({
       sessionId: this.#sessionId, query: this.#operations?.querySpatialSemanticNeighborhood,
@@ -360,7 +364,7 @@ class AgenticWorkspaceController implements FrontendViewController {
         const plainEnter = !event.ctrlKey && !event.metaKey && isSendShortcut(event, coarse);
         if (!plainEnter) return;
         event.preventDefault();
-        if (!elements.run.disabled) {
+        if (!elements.run.hidden && !elements.run.disabled) {
           elements.form.requestSubmit(elements.run);
         }
       },
@@ -464,7 +468,7 @@ class AgenticWorkspaceController implements FrontendViewController {
     if (!wasActive) {
       this.#profiles.startRequestedRefresh();
       this.#neighborhood.prepareActivation();
-      void this.#session.refreshSelectedSession();
+      void this.#session.refreshSelectedSession(true);
     }
   }
   deactivate(): void {
@@ -519,7 +523,10 @@ class AgenticWorkspaceController implements FrontendViewController {
   }
   private renderProjection(view: AgentSessionView): void {
     const elements = this.#elements;
-    if (elements) this.#projection?.renderSessionProjection(elements, view);
+    if (elements) {
+      this.#renderedSession = view;
+      this.#projection?.renderSessionProjection(elements, view);
+    }
   }
   private applySessionProjection(selected: AgentSessionView): void {
     const elements = this.#elements;
@@ -531,17 +538,24 @@ class AgenticWorkspaceController implements FrontendViewController {
     this.context.setTitle(selected.summary.title);
     this.spatialCandidateGeneration.observe(selected.summary);
     this.bindings.onSessionSnapshot?.(this.context.view.id, selected.summary);
-    this.renderProjection(selected);
+    // Readback does not alter an unchanged canonical transcript. Keep its DOM
+    // and reading position during warm activation and background recovery.
+    // Compare the complete projection: content-read recovery need not advance
+    // the durable turn revision.
+    if (JSON.stringify(this.#renderedSession) !== JSON.stringify(selected)) {
+      this.renderProjection(selected);
+    }
     this.#artifactPresentation?.refreshSession();
     this.#approval.syncComputerOperationApproval(selected);
     this.#responseConstruction?.sync(selected);
     if (this.#turns?.uncertain) {
-      this.#session.scheduleSessionPoll(SESSION_ACTIVE_POLL_MS);
+      this.#session.scheduleSessionPoll(this.#turns.reconciliationDelayMs);
       clearNode(elements.resultFacts);
       this.#turns.renderSubmissionReconciliationNotice();
     }
     const pendingApproval = this.#approval.pending || this.#responseConstruction?.pending === true;
     elements.sessionStatus.textContent = pendingApproval ? "Waiting for approval." : sessionStatusText(selected.summary);
+    elements.sessionStatus.hidden = true;
     elements.sessionStatus.removeAttribute("title");
     elements.sessionStatus.removeAttribute("aria-busy");
     elements.status.textContent = this.#turns?.uncertain ? "Waiting for confirmation" : pendingApproval ? "Waiting for approval" : selected.summary.activeTurnState === null ? "Ready" : "Working";
@@ -601,17 +615,15 @@ class AgenticWorkspaceController implements FrontendViewController {
     for (const remove of elements.attachmentList.querySelectorAll("button")) {
       remove.disabled = locked;
     }
-    elements.cancelTurn.disabled =
-      !this.#turns?.checkingControls && !this.#turns?.checkingTools && (this.#turns?.cancelling ||
-        this.#session.selected?.summary.activeTurnState === null ||
-        this.#session.selected?.summary.activeTurnState === "cancellation_requested");
-    if (this.#turns?.checkingTools) {
-      elements.cancelTurn.hidden = false;
-      elements.cancelTurn.textContent = "Cancel tool check";
-    } else if (this.#turns?.checkingControls) {
-      elements.cancelTurn.hidden = false;
-      elements.cancelTurn.textContent = "Cancel controls check";
-    }
+    const checking = this.#turns?.checkingControls || this.#turns?.checkingTools;
+    const stopping = this.#session.selected?.summary.activeTurnState === "cancellation_requested";
+    elements.cancelTurn.hidden = !checking && !sessionActive;
+    elements.cancelTurn.disabled = !authorityAvailable ||
+      (!checking && (!sessionActive || this.#turns?.cancelling || stopping));
+    setCancelActionLabel(elements.cancelTurn, this.#turns?.checkingTools ? "Cancel tool check"
+      : this.#turns?.checkingControls ? "Cancel controls check"
+        : this.#turns?.cancelling ? "Requesting stop…" : stopping ? "Stopping when safe…" : "Stop");
+    elements.run.hidden = !elements.cancelTurn.hidden;
     elements.run.disabled =
       locked ||
       !authorityAvailable ||

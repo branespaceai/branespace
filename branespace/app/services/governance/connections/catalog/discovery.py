@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import time
 import uuid
-from contextlib import closing
+from contextlib import closing, nullcontext
 from dataclasses import asdict, dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from threading import Event, RLock
@@ -17,6 +17,9 @@ from threading import Event, RLock
 from branespace.app.services.extensions.runtime.loading.queries import (
     _revalidate_exact_provider_runtime_route,
     _seal_exact_provider_runtime_route,
+)
+from branespace.app.services.extensions.runtime.mounted.mounted_currentness import (
+    _borrow_published_runtime_sources,
 )
 from branespace.app.services.governance.authorizations.lifecycle.readiness import (
     _resolve_saved_catalog_snapshot,
@@ -103,7 +106,7 @@ class RemoteCatalogDiscoveryUnavailable(RuntimeError):
 
 
 class RemoteCatalogObservationChanged(RemoteCatalogDiscoveryUnavailable):
-    """Saved tools need review against a later, different admitted catalog."""
+    """Saved tools need review after their catalog or saved client selection changed."""
 
 
 class RemoteCatalogDiscoveryConflict(RemoteCatalogDiscoveryUnavailable):
@@ -138,6 +141,8 @@ class CatalogDiscoveryResult:
     response: McpCatalogReadResponse | None = field(default=None, repr=False)
     expires_at_epoch_ms: int | None = None
     duplicate: bool = False
+    accepted_count: int | None = None
+    rejected_count: int | None = None
 
 
 @dataclass(frozen=True, slots=True, repr=False)
@@ -435,6 +440,8 @@ class RemoteCatalogDiscovery:
                 None,
                 response,
                 observed.terminal_fact["expires_at_epoch_ms"],
+                accepted_count=observed.terminal_fact["accepted_count"],
+                rejected_count=observed.terminal_fact["rejected_count"],
             )
             observation = _Observation(
                 result,
@@ -738,11 +745,10 @@ class RemoteCatalogDiscovery:
                         source_id=record["authority_scope"]["remote_source_id"],
                         connection_id=record["connection_id"],
                     )
-                    if (
-                        saved is None
-                        or saved.payload["remote_client_options_snapshot_id"] != snapshot_id
-                    ):
+                    if saved is None:
                         raise ValueError
+                    if saved.payload["remote_client_options_snapshot_id"] != snapshot_id:
+                        raise RemoteCatalogObservationChanged("profile_tools_changed")
                     _, choices, generation, _ = options._capture(
                         snapshot_id,
                         record["authority_scope"]["remote_source_id"],
@@ -764,11 +770,21 @@ class RemoteCatalogDiscovery:
                         participants = self._authority._prepare_catalog_participants(
                             selected, generation
                         )
+                        source_fence = _borrow_published_runtime_sources(
+                            home=self._authority._home,
+                            plugin_source_roots=self._authority._roots,
+                            mounted_runtime=self._mounted,
+                            runtime=generation,
+                        )
                     else:
+                        source_fence = nullcontext(None)
                         authority, grant, recipient = self._authority._derive_authority(
                             selected, generation, admission=False, maintenance=maintenance
                         )
-                    with closing(connect_readonly_database(self._path)) as database:
+                    with (
+                        source_fence as source_inputs,
+                        closing(connect_readonly_database(self._path)) as database,
+                    ):
                         transactions = SQLiteUnitOfWork(database)
                         with sqlite_read_snapshot(database):
                             if oauth:
@@ -783,6 +799,7 @@ class RemoteCatalogDiscovery:
                                         revision=revision,
                                         readiness_revision=readiness_revision,
                                         maintenance=maintenance,
+                                        source_inputs=source_inputs,
                                     )
                                 )
                             else:
@@ -839,7 +856,7 @@ class RemoteCatalogDiscovery:
                     )
 
                 return scope._run_while_active(read)
-        except CatalogObservationChanged:
+        except CatalogObservationChanged, RemoteCatalogObservationChanged:
             raise RemoteCatalogObservationChanged("profile_tools_changed") from None
         except Exception:
             raise RemoteCatalogDiscoveryUnavailable(
@@ -866,6 +883,12 @@ class RemoteCatalogDiscovery:
                     current.terminal_fact.get("expires_at_epoch_ms")
                     if current.terminal_fact
                     else None
+                ),
+                accepted_count=(
+                    current.terminal_fact["accepted_count"] if current.state == "observed" else None
+                ),
+                rejected_count=(
+                    current.terminal_fact["rejected_count"] if current.state == "observed" else None
                 ),
             )
         except Exception:

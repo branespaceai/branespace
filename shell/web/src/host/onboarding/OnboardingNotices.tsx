@@ -3,6 +3,21 @@ import { For, Show } from "solid-js";
 import { UiAlert } from "../ui/UiPrimitives";
 import type { OnboardingWizardViewModel } from "./OnboardingWizardView";
 
+export function OnboardingPluginRepairActions(props: { model: OnboardingWizardViewModel }) {
+  const label = (pluginId: string) => [...(props.model.snapshot()?.foundations ?? []),
+    ...(props.model.snapshot()?.providers ?? [])].find(plugin => plugin.pluginId === pluginId)?.label ?? pluginId;
+  return <Show when={props.model.repairPluginIds().length > 0}>
+    <Show when={props.model.pluginRepairAvailable()}>
+      <For each={props.model.repairPluginIds()}>{id => <Button variant="secondary"
+        disabled={props.model.busy()} onClick={() => props.model.openPluginRepair(id)}>
+        Review {label(id)}
+      </Button>}</For>
+    </Show>
+    <Button variant="secondary" disabled={props.model.busy()}
+      onClick={() => void props.model.refreshSources()}>Check setup again</Button>
+  </Show>;
+}
+
 export function MissingPluginSources(props: { model: OnboardingWizardViewModel }) {
   const model = props.model;
   return (

@@ -3,7 +3,7 @@ import {
   type FunctionToolGrantOperations,
 } from "../../../contracts/functionTools/functionToolGrants";
 import {
-  RemoteToolMutationError,
+  RemoteCatalogAccessReviewError, RemoteToolMutationError,
   type RemoteCatalogOperation,
   type RemoteTarget,
 } from "../../../contracts/connections/remoteTools";
@@ -150,6 +150,8 @@ export function createFunctionToolCatalogReadiness(
         if (freshnessDeadlines.some((deadline) => deadline - Date.now() <= READINESS_MARGIN_MS))
           throw new FunctionToolCatalogReadinessError("unavailable");
       } catch (error) {
+        if (error instanceof RemoteCatalogAccessReviewError)
+          throw new FunctionToolCatalogReadinessError(error.reason);
         if (error instanceof FunctionToolCatalogReadinessError ||
           error instanceof DOMException && error.name === "AbortError" && options.signal?.aborted) throw error;
         throw new FunctionToolCatalogReadinessError("unavailable");

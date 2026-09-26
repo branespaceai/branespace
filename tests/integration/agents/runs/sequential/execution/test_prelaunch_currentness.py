@@ -2,15 +2,19 @@ from __future__ import annotations
 
 import asyncio
 import copy
+import json
+import tempfile
 import unittest
 from contextlib import closing
 from dataclasses import replace
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
 from branespace.app.runtime.agent_worker.recipe import (
     AgentRunSequentialWorkerLaunchRecipe,
 )
+from branespace.app.runtime.plugins.artifacts import verify_plugin_runtime_artifact_stage
 from branespace.app.services.agents.runs.sequential.execution.currentness import (
     prelaunch as prelaunch_module,
 )
@@ -34,6 +38,7 @@ from branespace.app.services.agents.runs.sequential.execution.currentness.prelau
 from branespace.app.services.agents.runs.sequential.preparation.session.fixture_initialization import (
     _initialize_sequential_agent_session_for_test_fixture,
 )
+from branespace.app.services.extensions.management.lifecycle.commands import disable_plugin
 from branespace.app.services.extensions.runtime import mount_plugin_runtime
 from branespace.data_layer.sqlite.agents.delegations.store import (
     SQLiteSequentialRunDelegationStore,
@@ -52,15 +57,88 @@ from branespace.kernel.domain.agents.sequential.contracts.sequential_session_met
     SequentialAgentRunBinding,
     sequential_agent_run_authority_scope,
 )
+from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
 from branespace.kernel.services.capabilities.registry import ActiveCapabilityRegistry
 from tests.integration.agents.runs.sequential.execution.test_currentness import (
     _agent_runtime_loading,
     _currentness_harness,
     _scope_seed,
 )
+from tests.support.agents.sequential.runtime import (
+    AGENT_PLUGIN_ID,
+    sequential_runtime_fixture,
+)
 
 
 class SequentialAgentPrelaunchCurrentnessTests(unittest.TestCase):
+    def test_published_agent_survives_source_edit_but_not_stage_tamper_or_disable(self) -> None:
+        with (
+            tempfile.TemporaryDirectory() as temporary,
+            sequential_runtime_fixture(
+                Path(temporary),
+                handler_source=(
+                    "def handle(request, context):\n"
+                    "    return {'schema_version': 1, 'output': [{'type': 'text', 'text': 'ok'}]}\n"
+                ),
+            ) as fixture,
+            patch.object(
+                runtime_currentness_module,
+                "load_plugin_runtime_providers",
+                side_effect=AssertionError("Published agent currentness reloaded plugin code"),
+            ) as reloaded,
+        ):
+
+            def inspect():
+                return runtime_currentness_module._inspect_sequential_agent_runtime_currentness(
+                    app_home=fixture.app_home,
+                    source_roots=(fixture.source_root,),
+                    mounted_runtime=fixture.mounted_runtime,
+                    mounted_loading_result=fixture.mounted_runtime.loading_result,
+                    binding=fixture.binding,
+                    recipe=fixture.worker_recipe,
+                    model_child=fixture.model_child,
+                )
+
+            self.assertIs(inspect(), SEQUENTIAL_EXECUTION_CURRENT)
+            with patch.object(
+                runtime_currentness_module,
+                "_require_mounted_runtime_current",
+                side_effect=ValueError("canonical publication read unavailable"),
+            ):
+                self.assertIs(inspect(), SEQUENTIAL_EXECUTION_CURRENTNESS_UNAVAILABLE)
+            manifest_path = fixture.source_root / "sequential_agent" / "plugin.json"
+            manifest = json.loads(manifest_path.read_text())
+            manifest["name"] += " unactivated source edit"
+            manifest_path.write_text(json.dumps(manifest))
+            self.assertIs(inspect(), SEQUENTIAL_EXECUTION_CURRENT)
+
+            stage = verify_plugin_runtime_artifact_stage(
+                app_home=fixture.app_home,
+                plugin_id=AGENT_PLUGIN_ID,
+                runtime_artifact_revision=fixture.worker_recipe.runtime_artifact_revision,
+            )
+            staged_path = stage.root_path / "sequential.py"
+            original, mode = staged_path.read_bytes(), staged_path.stat().st_mode & 0o777
+            try:
+                staged_path.chmod(0o600)
+                staged_path.write_bytes(original + b"\n# changed staged worker bytes\n")
+                staged_path.chmod(mode)
+                self.assertIs(inspect(), SEQUENTIAL_EXECUTION_CURRENTNESS_DENIED)
+            finally:
+                staged_path.chmod(0o600)
+                staged_path.write_bytes(original)
+                staged_path.chmod(mode)
+            self.assertIs(inspect(), SEQUENTIAL_EXECUTION_CURRENT)
+
+            disable_plugin(
+                home=fixture.app_home,
+                plugin_id=AGENT_PLUGIN_ID,
+                plugin_source_roots=(fixture.source_root,),
+                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+            )
+            self.assertIs(inspect(), SEQUENTIAL_EXECUTION_CURRENTNESS_DENIED)
+            reloaded.assert_not_called()
+
     def test_model_currentness_rejects_non_nominal_inspection_result(self) -> None:
         with (
             _currentness_harness() as harness,

@@ -1,11 +1,14 @@
+import { createIconElement } from "@brane-uikit";
+import type { SpatialSemanticNeighborhoodFreshness } from "../../../contracts/relevance/spatial";
+import { setUiTooltip } from "../../../host/ui/tooltipOverlay";
 import { SpatialPresentationMedia } from "../media/presentationMedia";
 import type { SpatialRendererInteraction } from "../scene/renderer/contracts";
 import { SpatialChrome } from "./chrome";
+import { SpatialInspector } from "./inspector";
 import {
   button,
   compactSemanticIdentity,
   element,
-  facts,
   formatSpatialTime,
   renderSpatialMediaStrip,
   requireCardPart,
@@ -18,7 +21,7 @@ import {
 import { mediaForItem, mediaForSatellite } from "./media";
 import {
   combinedSemanticFreshness,
-  readerSemanticFallbackEligible,
+  readerSemanticFallbackVisible,
   type SpatialViewProjection
 } from "./projection";
 interface CardInteractions {
@@ -28,6 +31,8 @@ interface CardInteractions {
   readonly previewSatellite: (identity: string | undefined) => void;
   readonly selectSatellite: (identity: string) => Promise<void>;
   readonly selectDomainRecord: (identity: string, trigger?: HTMLElement) => Promise<void>;
+  readonly supportsInteractiveRecord: (identity: string) => boolean;
+  readonly openInteractiveRecord: (identity: string, trigger?: HTMLElement) => Promise<void>;
   readonly preview: (identity: string) => void;
   readonly clearPreview: (identity: string) => void;
   readonly toggleSelection: (identity: string) => void;
@@ -42,13 +47,16 @@ export class SpatialCards {
   readonly #relatedDomainRecordButtonById = new Map<string, HTMLButtonElement>();
   #projection!: SpatialViewProjection;
   #interaction: SpatialRendererInteraction = {};
+  readonly #inspector: SpatialInspector;
 
   constructor(
     private readonly chrome: SpatialChrome,
     private readonly media: SpatialPresentationMedia,
     private readonly signal: AbortSignal,
     private readonly callbacks: CardInteractions
-  ) { }
+  ) {
+    this.#inspector = new SpatialInspector(chrome.inspector, chrome.mode, callbacks.createFeedbackControls, signal);
+  }
 
   get primary(): ReadonlyMap<string, HTMLButtonElement> { return this.#cardById; }
 
@@ -57,6 +65,7 @@ export class SpatialCards {
   get records(): ReadonlyMap<string, HTMLElement> { return this.#readerDomainRecordCardById; }
 
   dispose(): void {
+    this.#inspector.dispose();
     for (const map of [this.#cardById, this.#readerSemanticCardById, this.#readerDomainRecordCardById, this.#relatedButtonById, this.#relatedDomainRecordButtonById])
       map.clear();
   }
@@ -179,8 +188,16 @@ export class SpatialCards {
       if (card === undefined) {
         card = element("article", "spatial-reader-semantic-card spatial-reader-domain-record-card");
         card.tabIndex = -1;
+        card.hidden = true;
         const open = button("", "spatial-reader-semantic-card__open");
-        card.append(open, this.callbacks.createFeedbackControls(target.id));
+        open.dataset.variant = "quiet";
+        const interactive = button("Interactive view", "spatial-reader-domain-record-card__interactive");
+        interactive.dataset.variant = "quiet";
+        interactive.addEventListener("click", (event) => {
+          event.stopPropagation();
+          void this.callbacks.openInteractiveRecord(target.id, interactive);
+        }, { signal: this.signal });
+        card.append(open, interactive, this.callbacks.createFeedbackControls(target.id));
         open.append(
           element(
             "span",
@@ -194,6 +211,7 @@ export class SpatialCards {
             "span",
             "spatial-reader-semantic-card__summary"
           ),
+          element("span", "spatial-reader-semantic-card__state"),
           semanticCardDetails()
         );
         card.addEventListener("mouseenter", () => {
@@ -231,16 +249,19 @@ export class SpatialCards {
         this.#readerDomainRecordCardById.set(target.id, card);
         this.chrome.readerSemanticLayer.insertBefore(card, this.chrome.readerSemanticFooter);
       }
-      card.hidden = true;
       card.dataset.spatialDomainRecordId = target.node.recordId;
       card.dataset.spatialDomainRecordTypeId = target.node.recordTypeId;
       card.dataset.spatialRole = "neutral";
-      card.inert = this.#projection.domainRecordFreshness !== "current";
+      this.updateReaderCardFreshness(card, this.#projection.domainRecordFreshness);
+      const interactive = requireElementPart(card, ".spatial-reader-domain-record-card__interactive") as HTMLButtonElement;
+      interactive.hidden = !this.callbacks.supportsInteractiveRecord(target.id);
+      interactive.disabled = this.#projection.domainRecordFreshness !== "current";
+      interactive.setAttribute("aria-label", `Open interactive view: ${target.node.label}`);
       card.querySelector(".spatial-feedback")?.dispatchEvent(new Event("feedbackrefresh"));
       requireElementPart(
         card,
         ".spatial-reader-semantic-card__type"
-      ).textContent = target.typeLabel;
+      ).replaceChildren(createIconElement("layers"));
       requireElementPart(
         card,
         ".spatial-reader-semantic-card__title"
@@ -249,6 +270,8 @@ export class SpatialCards {
         card,
         ".spatial-reader-semantic-card__summary"
       ).textContent = target.node.summary;
+      requireElementPart(card, ".spatial-reader-semantic-card__summary").hidden =
+        !target.node.summary.trim() || target.node.summary.trim() === target.node.label.trim();
       const provider = semanticProviderLabel(
         this.#projection.domainRecordNeighborhood?.providerPluginId ?? "Core"
       );
@@ -268,6 +291,8 @@ export class SpatialCards {
           "aria-label"
         ) ?? "Open record"
       );
+      setUiTooltip(requireElementPart(card, ".spatial-reader-semantic-card__open"),
+        `${target.typeLabel} · Revision ${target.node.revision} · ${provider}`);
       let alternative = this.#relatedDomainRecordButtonById.get(target.id);
       if (alternative === undefined) {
         alternative = button("", "spatial-alternative__item");
@@ -305,7 +330,9 @@ export class SpatialCards {
       if (card === undefined) {
         card = element("article", "spatial-reader-semantic-card");
         card.tabIndex = -1;
+        card.hidden = true;
         const open = button("", "spatial-reader-semantic-card__open");
+        open.dataset.variant = "quiet";
         card.append(open, this.callbacks.createFeedbackControls(node.braneId));
         open.append(
           element(
@@ -324,6 +351,7 @@ export class SpatialCards {
             "span",
             "spatial-reader-semantic-card__summary"
           ),
+          element("span", "spatial-reader-semantic-card__state"),
           semanticCardDetails()
         );
         card.addEventListener("mouseenter", () => {
@@ -366,22 +394,21 @@ export class SpatialCards {
         this.#readerSemanticCardById.set(node.braneId, card);
         this.chrome.readerSemanticLayer.insertBefore(card, this.chrome.readerSemanticFooter);
       }
-      card.hidden = true;
       card.dataset.spatialBraneId = node.braneId;
       card.dataset.spatialSessionId = node.sessionId;
       card.dataset.spatialTurnId = node.turnId;
       card.dataset.spatialRole = node.role;
-      card.inert = this.#projection.neighborhoodFreshness !== "current";
+      this.updateReaderCardFreshness(card, this.#projection.neighborhoodFreshness);
       card.querySelector(".spatial-feedback")?.dispatchEvent(new Event("feedbackrefresh"));
       card.setAttribute("aria-label", `Open related session: ${node.title}`);
       requireElementPart(
         card,
         ".spatial-reader-semantic-card__type"
-      ).textContent = node.role === "user"
-          ? "Related question"
-          : "Related response";
+      ).replaceChildren(createIconElement(node.role === "user" ? "message" : "spark"));
       requireElementPart(card, ".spatial-reader-semantic-card__title").textContent = node.title;
       requireElementPart(card, ".spatial-reader-semantic-card__summary").textContent = node.summary;
+      requireElementPart(card, ".spatial-reader-semantic-card__summary").hidden =
+        !node.summary.trim() || node.summary.trim() === node.title.trim();
       const media = mediaForSatellite(this.media, this.#projection, node);
       renderSpatialMediaStrip(
         requireElementPart(
@@ -412,12 +439,24 @@ export class SpatialCards {
         `session ${compactSemanticIdentity(node.sessionId)}; ` +
         `provider ${provider}.`
       );
+      const open = requireElementPart(card, ".spatial-reader-semantic-card__open");
+      open.setAttribute("aria-label", card.getAttribute("aria-label")!);
+      setUiTooltip(open, `${node.role === "user" ? "User message" : "Assistant message"}` +
+        ` · Conversation ${compactSemanticIdentity(node.sessionId)} · ${provider}`);
     }
     this.chrome.readerSemanticLayer.dataset.projectionState =
       this.#projection.neighborhoodFreshness;
-    if (!readerSemanticFallbackEligible(this.#projection, this.callbacks.isFullSpatial())) {
+    if (!readerSemanticFallbackVisible(this.#projection, this.callbacks.isFullSpatial())) {
       this.chrome.readerSemanticLayer.hidden = true;
     }
+  }
+
+  private updateReaderCardFreshness(card: HTMLElement, freshness: SpatialSemanticNeighborhoodFreshness): void {
+    card.inert = freshness !== "current";
+    card.dataset.projectionState = freshness;
+    const state = requireElementPart(card, ".spatial-reader-semantic-card__state");
+    state.hidden = freshness === "current";
+    state.textContent = freshness === "refreshing" ? "Updating…" : "Stale · actions paused";
   }
 
   private updateRelatedControl(): void {
@@ -535,114 +574,7 @@ export class SpatialCards {
 
   renderInspector(interaction: SpatialRendererInteraction): void {
     this.#interaction = interaction;
-    this.chrome.inspector.replaceChildren();
-    if (!this.callbacks.isFullSpatial()) {
-      this.chrome.inspector.hidden = true;
-      this.updateCardStates();
-      return;
-    }
-    const hoverActive = this.#interaction.hoveredPrimaryId !== undefined || this.#interaction.hoveredSatelliteId !== undefined;
-    const primaryId = this.#interaction.hoveredPrimaryId ?? (hoverActive ? undefined : this.#interaction.selectedPrimaryId);
-    const satelliteId = this.#interaction.hoveredSatelliteId ?? (hoverActive ? undefined : this.#interaction.selectedSatelliteId);
-    const item = this.#projection.itemById.get(primaryId ?? "");
-    const satellite = this.#projection.satelliteById.get(satelliteId ?? "");
-    const recordTarget = this.#projection.domainRecordTargetById.get(satelliteId ?? "");
-    this.chrome.inspector.hidden =
-      item === undefined && satellite === undefined && recordTarget === undefined;
-    if (item === undefined &&
-      satellite === undefined &&
-      recordTarget === undefined) {
-      this.updateCardStates();
-      return;
-    }
-    if (item !== undefined) {
-      const state = this.#interaction.selectedPrimaryId === item.id ? "Locked selection" : "Preview";
-      this.chrome.inspector.append(
-        element(
-          "p",
-          "spatial-inspector__eyebrow",
-          state
-        ),
-        element(
-          "h4",
-          "",
-          item.title
-        ),
-        element(
-          "p",
-          "spatial-inspector__summary",
-          item.summary
-        ),
-        facts(
-          [
-            ["Type", item.type],
-            ["Role", item.role],
-          ]
-        )
-      );
-    } else if (satellite !== undefined) {
-      const state = this.#interaction.selectedSatelliteId === satellite.braneId
-        ? "Related session"
-        : "Semantic preview";
-      this.chrome.inspector.append(
-        element(
-          "p",
-          "spatial-inspector__eyebrow",
-          state
-        ),
-        element(
-          "h4",
-          "",
-          satellite.title
-        ),
-        element(
-          "p",
-          "spatial-inspector__summary",
-          satellite.summary
-        ),
-        facts(
-          [
-            ["Role", satellite.role],
-            ["Session", satellite.sessionId],
-            ["Provider", this.#projection.neighborhood?.providerPluginId ?? "Core"],
-          ]
-        )
-      );
-    } else if (recordTarget !== undefined) {
-      const state = this.#interaction.selectedSatelliteId === recordTarget.id
-        ? "Record selected"
-        : "Record preview";
-      this.chrome.inspector.append(
-        element(
-          "p",
-          "spatial-inspector__eyebrow",
-          state
-        ),
-        element(
-          "h4",
-          "",
-          recordTarget.node.label
-        ),
-        element(
-          "p",
-          "spatial-inspector__summary",
-          recordTarget.node.summary
-        ),
-        facts(
-          [
-            ["Type", recordTarget.typeLabel],
-            ["Revision", String(recordTarget.node.revision)],
-            [
-              "Provider",
-              this.#projection.domainRecordNeighborhood?.providerPluginId ?? "Core",
-            ],
-          ]
-        )
-      );
-    }
-    if (satelliteId && (satellite || recordTarget)) {
-      this.chrome.inspector.append(this.callbacks.createFeedbackControls(satelliteId));
-    }
+    this.#inspector.render(this.#projection, interaction, this.callbacks.isFullSpatial());
     this.updateCardStates();
   }
 

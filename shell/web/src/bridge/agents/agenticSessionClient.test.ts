@@ -403,7 +403,7 @@ describe("Agentic Core HTTP adapter", () => {
         signal: controller.signal,
       });
 
-    expect(observation).toEqual({ revision: 42, changed: true });
+    expect(observation).toEqual({ revision: 42, changed: true, feedbackOnly: false });
     expect(get).toHaveBeenCalledWith(
       "/api/v1/agent-sessions/corpus-revision?after_revision=41&wait_ms=15000",
       {
@@ -411,6 +411,36 @@ describe("Agentic Core HTTP adapter", () => {
         maxResponseBytes: 1_024,
       },
     );
+    host.clear();
+  });
+
+  test("preserves Core's feedback-only interval classification", async () => {
+    const get = vi.fn<TrustedRouteClient["get"]>(async () => ({
+      revision: 42,
+      changed: true,
+      feedback_only: true,
+    }));
+    const host = createAgenticHostOperations(routeClient(get, vi.fn()));
+
+    expect(await host.operations.sessionWorkspace?.waitForAgentSessionCorpusRevision({
+      afterRevision: 41,
+      waitMilliseconds: 0,
+    })).toEqual({ revision: 42, changed: true, feedbackOnly: true });
+    host.clear();
+  });
+
+  test.each([
+    { revision: 41, changed: false, feedback_only: true },
+    { revision: 42, changed: true, feedback_only: "true" },
+    { revision: 42, changed: true, feedback_only: true, event_type: "private" },
+  ])("rejects invalid feedback-only classification %j", async (projection) => {
+    const get = vi.fn<TrustedRouteClient["get"]>(async () => projection);
+    const host = createAgenticHostOperations(routeClient(get, vi.fn()));
+
+    await expect(host.operations.sessionWorkspace?.waitForAgentSessionCorpusRevision({
+      afterRevision: 41,
+      waitMilliseconds: 0,
+    })).rejects.toThrow();
     host.clear();
   });
 

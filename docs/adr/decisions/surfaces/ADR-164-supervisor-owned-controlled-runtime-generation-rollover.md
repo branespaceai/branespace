@@ -10,6 +10,9 @@ Accepted on 2026-09-05 to remove manual restarts after plugin replacement.
 Owner-approved amendment, 2026-09-06: durable Shell holds across reloads/tabs,
 supervisor-lifetime restart proof, and nullable artifact identity for non-Python plugins.
 
+Owner-directed amendment, 2026-09-25: explicit fixed-origin development launches
+reuse controlled Core replacement; exact activated-but-unmounted repair may request it.
+
 Clarified by ADR-040's 2026-09-24 amendment: lifecycle commands refuse before
 effects during agent activity; the refusal releases the Shell hold without rollover.
 
@@ -38,7 +41,6 @@ supervisor, retained Shell and Core listeners, a stable Shell Origin, durable
 browser-profile binding, bearer-free authority renewal, and composition locking
 during transient process loss. ADR-123 and ADR-147 already define how host and
 worker loss must fence in-flight Agentic work and preserve uncertain effects.
-
 The architecture admission gate is met. The defect is present in the installed
 product; a controlled rollover changes supervisor ownership, the lifecycle
 response contract, process-exit meaning, crash accounting, and Shell authority
@@ -49,7 +51,6 @@ of one plugin, provider, or route implementation.
 ## Decision
 
 ### Durable Success May Request Reconciliation
-
 The existing lifecycle command remains the sole owner of install, enable,
 disable, activation, migration, artifact staging, event append, and strict
 readback. A runtime rollover is eligible only after that command returns a
@@ -63,23 +64,27 @@ provider, or runtime-contribution value as rollover input. No supported plugin
 or runtime contract exposes the requester, shutdown mechanism, exit status, or
 supervisor handle. This is contractual authority reduction, not containment of
 already-trusted in-process plugin code.
-
 The lifecycle response distinguishes:
 
 - no runtime reconciliation required;
-- installed-runtime managed reconnection; and
+- supervised-runtime managed reconnection; and
 - manual development-runtime restart required.
 
 Replacing an installed release is reconciliation-eligible when the command's
 durable result says `release_replaced`, even though replacement deliberately
-returns that plugin to the installed phase. A plain first install, an exact
-already-installed result, and another lifecycle no-op require no rollover.
+returns that plugin to the installed phase. A plain first install and an exact already-installed result require no rollover.
+An exact successful `already_activated` result may request rollover only when
+canonical activated release identity differs from the mounted generation; a
+coherent already-mounted identity remains a no-op. This repairs out-of-band
+lifecycle changes without generic restart authority.
 
-Only a Core child launched by the installed Web Shell supervisor receives the
-host-owned rollover requester. A directly launched development Core has no
-such requester and must report the manual development fallback honestly. It
-must not claim that a supervisor will reconnect it.
-
+Only a Core child launched by the installed Web Shell supervisor or explicit
+fixed-origin `serve --shell-url` coordinator receives the host-owned rollover
+requester. Development retains the requested Core listener, the pinned Vite
+Origin and one supervisor lifetime while replacing only Core. Vite remains
+externally owned. Each exact planned exit permits one replacement attempt;
+unexpected exit or failed replacement stops development without replay. Plain
+unsupervised `serve` reports manual development-runtime restart required.
 The lifecycle mutation and the rollover request are not one transaction. The
 successful durable lifecycle fact remains canonical if response delivery,
 shutdown, or replacement startup later fails. Core does not roll it back,
@@ -100,13 +105,11 @@ while that command settles. An eligible durable success arms rollover before
 the cancellation is restored to the request task; a rejected or failed command
 does not arm rollover. Cancellation never causes the lifecycle command to be
 replayed.
-
 The requester is process-local, host-owned, and one-shot for that Core
 generation. Concurrent eligible responses coalesce at one atomic arm. Only the
 winner sets one internal graceful-exit latch. A later caller observes that
 rollover is already armed and does not change the requested transition. This
 prevents duplicate responses from escalating or restarting orderly shutdown.
-
 The supervised Uvicorn adapter consumes that latch through its event-loop-owned
 shutdown path, sets both `request_drain_signal` and `should_exit`, and enters
 the existing Core shutdown path. HTTP admission drains, the application
@@ -138,18 +141,16 @@ exit status = exact reserved rollover status
 
 Exit zero, another status, an external signal without the armed requester,
 Shell exit, parent loss, and malformed or absent status remain ordinary
-shutdown or crash semantics. The reserved status is an installed-runtime
-process contract. It is not a public HTTP value, plugin API, durable event,
+shutdown or crash semantics. The reserved status is a supervised-runtime process contract. It is not a public HTTP value, plugin API, durable event,
 setting, or caller-selectable input. No new child-to-supervisor control message
 is required.
-
-The supervisor reuses ADR-162's retained Core and Shell listeners and replaces
-the complete child pair. It never mounts the new executable release beside the
+The installed supervisor reuses ADR-162's retained Core and Shell listeners and
+replaces the complete child pair. The development coordinator retains the Core
+listener and replaces Core only. Neither mounts the new executable release beside the
 old one, transfers callable objects between generations, mutates the old
 registry, or runs two authoritative Core generations concurrently. Ordinary
 startup reconstructs the replacement mounted snapshot from current durable
 lifecycle and exact activated artifact truth.
-
 The first replacement attempt caused by an exact planned rollover does not
 consume the ordinary crash-restart budget. Several legitimate lifecycle
 changes must not exhaust crash recovery merely because they occur close
@@ -160,7 +161,7 @@ reactivate the old plugin release.
 
 ### Stable Shell Reconnection And Verification
 
-Before an installed Shell submits a lifecycle mutation that can require runtime
+Before a supervised Shell submits a lifecycle mutation that can require runtime
 replacement, it atomically arms one Origin-scoped, IndexedDB-backed,
 single-flight reconciliation hold bound to the active browser binding,
 installation, Shell Origin, supervisor lifetime, Core generation, random hold
@@ -197,9 +198,8 @@ served by one Core generation and changes on whole-Core replacement. An early
 renewal from the command-accepting Core is therefore insufficient and is
 retired. The Shell accepts only an authority generation different from the
 held pre-command generation.
-
 The same v2 authority result also carries a non-secret `supervisor_lifetime_id`, minted once
-by the outer installed supervisor and held constant across every child-pair rollover it owns.
+by the outer supervisor and held constant across every controlled rollover it owns.
 A new outer supervisor launch mints a different value. For a validated current authority
 result, `supervisor_lifetime_id`, not Core `generation_id`, is the exact discriminator between
 a same-supervisor child-pair rollover and a full Branespace restart. A same-lifetime re-pair
@@ -212,11 +212,11 @@ a prior binding and installation as immutable evidence after explicit re-pairing
 may restore, but the neutral unverified notice survives reload and navigation until explicit
 exact UI dismissal. This recovery never claims that the earlier lifecycle command or requested runtime state was verified.
 
-Fresh runtime inspection also exposes its host-generation UUID. The Shell
-unlocks and reports completion only when that UUID equals the accepted
-authority-generation UUID and the bounded, complete inspection proves the
-exact current lifecycle and activation-matched runtime projection expected by
-the command. An activated plugin with no Python runtime entrypoint is coherent
+Fresh runtime inspection also exposes its host-generation UUID. The Shell unlocks
+only when that UUID equals the accepted authority-generation UUID and complete inspection
+proves the command's exact lifecycle and owner-confirmed canonical-to-mounted correspondence.
+Null or omitted correspondence remains unknown and locked for activated readiness.
+An activated plugin with no Python runtime entrypoint is coherent
 only when its exact activated manifest identity and exact activation
 runtime-artifact revision, whether null or non-null, match inspection and the
 runtime result is `skipped_no_runtime_entrypoint`. A non-null revision may bind
@@ -250,14 +250,15 @@ an unknown commit against the same mounted runtime.
 
 If authority renewal, replacement readiness, or exact runtime verification cannot complete, the Shell presents an actionable fail-closed state.
 It must not report the plugin, Profile, or provider as ready merely because durable lifecycle state changed or one response appeared successful.
-Clarified 2026-09-13: direct development retains manual runtime ownership even with ADR-162 v2 browser recovery.
+Amended 2026-09-25: supervised development uses the same durable hold, fresh
+authority renewal and exact new-generation verification as installed operation.
 First-party Shell composition distinguishes development from installed runtime independently of credential version.
-Only development may release its exact hold for a definite manual-development result; this never claims runtime readiness.
+Only unsupervised development may release its exact hold for a definite manual-development result; this never claims runtime readiness.
 Ambiguous results or failed hold cleanup remain locked in both modes. Installed manual replies remain deployment mismatches.
 
 ### Boundary
 
-This is one installed-runtime whole-generation replacement mechanism. It adds
+This is one supervised whole-generation replacement mechanism. It adds
 no generic runtime load, unload, reload, restart, signal, process, source-root,
 or plugin command. It gives plugins no supervisor handle and does not extend
 ADR-133's bounded monotonic onboarding expansion. It creates no automatic
@@ -286,11 +287,10 @@ selection, Profile mutation, daemon management, or release rollback.
 
 ## Consequences
 
-An installed Branespace user can replace or activate executable plugin state
-and continue through one managed Shell reconnection without knowing what Core
-is or restarting it manually. The old mounted generation remains immutable,
-the stable browser binding and Origin survive, and exact replacement readiness
-is verified before the UI claims success.
+Users of installed or supervised development Branespace can replace or activate
+plugins through managed Shell reconnection without manually restarting Core.
+The old mounted generation remains immutable, browser binding and Origin survive,
+and exact replacement readiness is verified before the UI claims success.
 
 The cost is a private one-shot requester, one reserved child-exit meaning,
 planned-versus-crash restart accounting, and a Shell reconciliation state that

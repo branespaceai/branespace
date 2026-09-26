@@ -14,7 +14,10 @@ import { LocalUiCommandRegistry } from "../../../composition/localUiCommandRegis
 import { FrontendModuleRuntimeManager } from "../../../composition/moduleRuntime";
 import { PresentationRegistry } from "../../../composition/presentationRegistry";
 import { FrontendViewManager } from "../../../composition/viewManager";
-import type { AgentSessionWorkspaceOperations } from "../../../contracts/agents/agentic";
+import type { AgenticViewOperations, AgentSessionWorkspaceOperations } from "../../../contracts/agents/agentic";
+import { testSessionOperations } from "../../../modules/agentic/interactionFixtures/workspace.test.fixture";
+import { runControlsFixture } from "../../../modules/agentic/interactionFixtures/profiles.test.fixture";
+import { CONVERSATION_TOOL_PROFILE, functionToolOperations } from "../../../../test-support/functionToolConversation";
 import { ShellCompositionWorkspace, WorkspaceViewPane } from "./ShellCompositionWorkspace";
 import {
   activeDisposers,
@@ -39,6 +42,79 @@ import {
 
 describe("Shell contribution workspace", () => {
   setupWorkspaceFixtures();
+
+  test.each(["sequential", "tools"] as const)("retains %s profile state across actual A → B → A tab switches", async (family) => {
+    const sessions = [numberedAgentSession(1), numberedAgentSession(2)];
+    sessionWorkspace.listAgentSessions = vi.fn(async () => ({ sessions: sessions.map(session => session.summary) }));
+    const viewOperations: AgenticViewOperations[] = [];
+    const tools = functionToolOperations();
+    bindAgenticView.mockImplementation(() => {
+      const operations = testSessionOperations(sessions[0]!, {
+        getAgentSession: vi.fn(async ({ sessionId }) => sessions.find(session => session.summary.sessionId === sessionId)!),
+        ...(family === "tools" ? {
+          functionTools: tools,
+          listSequentialCompositionPresets: vi.fn(async () => ({ defaultPresetId: CONVERSATION_TOOL_PROFILE.presetId, presets: [] })),
+        } : {}),
+      });
+      viewOperations.push(operations);
+      return operations;
+    });
+    const host = document.createElement("div");
+    document.body.append(host);
+    const controls = runControlsFixture({ computerAllowance: 16, delegationLifetimeSeconds: 1800, responseOperators: null });
+    const dispose = render(() => <ShellCompositionWorkspace agenticHost={agenticHost()} runControls={controls.source} />, host);
+    activeDisposers.push(() => { dispose(); host.remove(); });
+    await waitFor(() => host.querySelectorAll<HTMLButtonElement>("[role='tab']").length === 2);
+    const tabs = Array.from(host.querySelectorAll<HTMLButtonElement>("[role='tab']"));
+    const panes = tabs.map(tab => document.getElementById(tab.getAttribute("aria-controls")!)!);
+    const activate = async (index: number) => {
+      tabs[index]!.click();
+      await waitFor(() => tabs[index]!.getAttribute("aria-selected") === "true" &&
+        panes[index]!.querySelector<HTMLElement>(".agentic-profile-loading")?.hidden === true);
+    };
+    await activate(0);
+    await activate(1);
+    const workspaces = panes.map(pane => pane.querySelector(".agentic-workspace"));
+    const triggers = panes.map(pane => pane.querySelector<HTMLButtonElement>(".agentic-profile-trigger")!);
+    const selections = triggers.map(trigger => trigger.value);
+    const drafts = panes.map((pane, index) => {
+      const goal = pane.querySelector<HTMLTextAreaElement>("textarea")!;
+      goal.value = `Unsent draft in view ${index}`;
+      goal.dispatchEvent(new Event("input", { bubbles: true }));
+      return goal;
+    });
+    const readCounts = viewOperations.map(operations => [
+      vi.mocked(operations.listModelOnlyCompositionPresets).mock.calls.length,
+      vi.mocked(operations.listSequentialCompositionPresets!).mock.calls.length,
+      vi.mocked(operations.listProviderAccountModels).mock.calls.length,
+      vi.mocked(operations.inspectModelOnlyRunAuthority).mock.calls.length,
+    ]);
+    expect(readCounts).toEqual(family === "sequential" ? [[1, 1, 1, 1], [1, 1, 1, 1]] : [[1, 1, 0, 0], [1, 1, 0, 0]]);
+    const toolReads = tools.listFunctionToolProfiles.mock.calls.length;
+    const grantReads = tools.inspectFunctionToolGrants.mock.calls.length;
+    expect(toolReads).toBe(family === "tools" ? 2 : 0);
+    expect(grantReads).toBe(family === "tools" ? 2 : 0);
+
+    for (const index of [0, 1, 0]) {
+      await activate(index);
+      expect(panes[index]!.querySelector(".agentic-workspace")).toBe(workspaces[index]);
+      expect(panes[index]!.querySelector<HTMLElement>(".agentic-profile-loading")?.hidden).toBe(true);
+      expect(triggers[index]!.value).toBe(selections[index]);
+      expect(drafts[index]!.value).toBe(`Unsent draft in view ${index}`);
+    }
+
+    expect(bindAgenticView).toHaveBeenCalledTimes(2);
+    expect(viewOperations.map(operations => [
+      vi.mocked(operations.listModelOnlyCompositionPresets).mock.calls.length,
+      vi.mocked(operations.listSequentialCompositionPresets!).mock.calls.length,
+      vi.mocked(operations.listProviderAccountModels).mock.calls.length,
+      vi.mocked(operations.inspectModelOnlyRunAuthority).mock.calls.length,
+    ])).toEqual(readCounts);
+    expect(tools.listFunctionToolProfiles).toHaveBeenCalledTimes(toolReads);
+    expect(tools.inspectFunctionToolGrants).toHaveBeenCalledTimes(grantReads);
+    for (const operations of viewOperations) expect(operations.submitAgentSessionTurn).not.toHaveBeenCalled();
+    expect(tools.submit).not.toHaveBeenCalled();
+  });
 
   test("onboarding restores the conversation source that was unavailable on blank startup", async () => {
     sessionWorkspace.listAgentSessions = vi.fn<AgentSessionWorkspaceOperations["listAgentSessions"]>()

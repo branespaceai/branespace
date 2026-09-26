@@ -173,6 +173,7 @@ def _invoke_memory_observe_profile_participant(
             operation_id=operation_id,
             command_origin=command_origin,
             revalidate_outer_flow=revalidate_outer_flow,
+            profile_owner=prepared_owner,
         )
         execution_profile = _resolve_memory_observe_execution_profile(
             participant=metadata,
@@ -311,6 +312,7 @@ def _run_memory_observe_profile_participant(
             operation_id=operation_id,
             command_origin=command_origin,
             revalidate_outer_flow=revalidate_outer_flow,
+            profile_owner=prepared_owner,
         )
         if (
             type(prepared_owner) is not _PreparedMemoryObserveProfileCoordination

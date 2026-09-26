@@ -145,6 +145,43 @@ otherwise it merely builds on the prior decision.
 
 ## Current Decision Spine
 
+ADR-153's owner-approved 2026-09-25 amendment adds v3 contextual installed
+plugin views. Exact verified renderers bind to current authority-qualified
+subjects under ephemeral renderer-and-conversation disclosure consent; semantic
+rank churn does not retarget active editors. Declared operations remain typed
+and policy-mediated. Bound full-record proposals require independent schema,
+revision and authority checks plus trusted review before existing CRUD. It
+amends ADR-064/151/152/154 only for this new path; v1/v2, relevance authority and
+the installed-code trust limit remain exact. No new ADR identity is allocated.
+The coordinated ADR-150/154 amendment admits an optional host-private expected
+authority equality guard on reads/replacements, including the existing complete
+scope digest, so a dataset switch cannot retarget an open contextual editor.
+
+ADR-170 owns locally paired remote channel conversation and approval authority.
+Exact account/chat/participant and Profile bindings govern a dedicated remote
+origin. Core owns canonical admissions, single-use approvals, disclosure and
+uncertain delivery; verified plugins own bounded transport. It amends
+ADR-004/016/023/123/134/147/159 only for that route; local authority remains exact.
+
+ADR-169 owns a durable local-operator notification inbox and read-only ongoing
+work projection. Read/dismiss state is independent of operational recovery.
+Core owners publish through kernel ports; the initial plugin entry is a bounded,
+revoked app-lifecycle hook publisher, never a model-output side channel.
+Existing Job, turn, relevance, and Memory owners retain execution and progress.
+
+ADR-016/118's 2026-09-25 clarification permits private loaded-release Python
+module namespaces for concurrent verified in-process callbacks. Snapshot bytes,
+logical import provenance, forbidden parent worker imports and all authority
+fences remain exact. Private reflection entries have callback-scoped ownership;
+legacy import cleanup cannot remove or resurrect them. This supplies neither
+plugin thread-safety nor unbounded execution capacity.
+
+ADR-123's 2026-09-25 approval-absence amendment permits a content-free `none`
+read by an explicitly selected other live presenter only while the live Run
+owner proves no approval is pending. Actor, authority scope, Shell Origin, and
+host generation must match. Pending packets and decisions retain exact
+Run-bound presenter affinity; no search, rebinding, grant, or effect is added.
+
 ADR-081's owner-approved 2026-09-24 long-input amendment permits complete-text,
 model-metadata-sized chunk preprocessing in embedding providers. Its exact
 preprocessing identity binds the recipe and capacity; one-vector-per-input
@@ -214,6 +251,11 @@ revision, and uncertain-effect fences. ADR-004 admits the shared fact boundary;
 ADR-161 admits only exact-target recovery through its existing maintenance owner.
 Normal means no unresolved observed failures in a complete current projection,
 not universal plugin health. Status reads perform no recovery.
+Its 2026-09-25 amendment keeps recovery evidence with each contract owner and
+distinguishes ADR-156's proved completed response rejection from uncertain
+execution. Exact-scope successful work and owner startup reconciliation can
+publish conditional resolution; plugin identities and repair algorithms never
+enter the shared kernel lifecycle. Historical unknown effects remain unchanged.
 
 ```text
 global operational envelope and owner-specific recovery
@@ -334,6 +376,7 @@ spine authority.
 kernel truth, storage, and package boundaries
 ADR-001 -> ADR-002 -> ADR-003 -> ADR-004 -> ADR-005 -> ADR-143
                               -> ADR-150 -> ADR-154 -> ADR-158 -> ADR-161
+ADR-002 -> ADR-004 -> ADR-016 -> ADR-169
 
 human-facing local surfaces
 ADR-005 -> ADR-006 -> ADR-040 -> ADR-042 -> ADR-126 -> ADR-129 -> ADR-130 -> ADR-146 -> ADR-147 -> ADR-148 -> ADR-149 -> ADR-152 -> ADR-153 -> ADR-154 -> ADR-162 -> ADR-164
@@ -676,6 +719,12 @@ never give the iframe raw mutation. Compile-time `bundled-trusted` modules stay
 same-realm and separate. Opened tabs, ports, grants, DOM, and layout remain
 disposable. The sandbox is authority reduction, not a confidentiality,
 process-isolation, or availability guarantee against malicious JavaScript.
+The additive v3 contextual profile admits finite `subject_access`, bound
+`context.read`, and separately declared `domain_records.propose_update` with
+trusted full-document review. Its explicit renderer-and-conversation consent
+may cover multiple eligible instances, while every subject read and effect
+still requires current authority. Arbitrary plugin controls do not require a
+Core widget vocabulary, conversation disclosure, or remote executable assets.
 
 ADR-162 gives one installed home a stable OS-assigned loopback Shell Origin and
 one durable ECDSA P-256 public-key binding per paired browser profile. An
@@ -691,8 +740,8 @@ the same Core-owned home.
 ADR-162's 2026-09-13 in-place amendment applies the same v2 pairing and renewal
 to the explicitly launched fixed-origin Vite development topology. Home metadata
 pins that origin; conflicts require explicit recovery. Vite validates and
-supplies the protected proxy Host. Development retains manual process ownership
-and no supervised availability claim; ordinary bookmarks and saved onboarding
+supplies the protected proxy Host. ADR-164's 2026-09-25 amendment supervises controlled Core replacement while
+Vite remains externally owned; ordinary bookmarks and saved onboarding
 state never create browser authority.
 
 ADR-162's owner-directed 2026-09-21 in-place amendment removes the initial
@@ -713,19 +762,26 @@ Run starts; definite refusals release the Shell hold without rollover or retry.
 Concurrent out-of-band CLI administration is outside that process-local gate.
 The rollover occurs only
 after an authenticated plugin lifecycle command has durably succeeded and its
-closed result requires process reconciliation. Only an installed supervised
-Core receives the private one-shot requester; response finalization arms one
+closed result requires process reconciliation. Only an installed supervised Core
+or a Core child of the explicit fixed-origin development coordinator receives
+the private one-shot requester; response finalization arms one
 internal graceful-exit latch after outer response handling returns or fails,
 and therefore after the final body-send attempt when one occurs; an exact
 reserved Core exit status distinguishes the planned transition from a crash. The
 supervised Uvicorn adapter sets its drain signal and `should_exit`; existing
 effect settlement, retained listeners, whole-pair restart, stable Shell
-reconnection, and exact new-runtime verification apply. The first planned
+reconnection, and exact new-runtime verification apply; activated readiness requires
+owner-confirmed canonical-to-mounted correspondence, with null or omitted evidence still unknown. The first planned
 replacement attempt does not consume crash budget, but failed replacement
-startup remains bounded and fail-closed. Development reports a manual fallback,
-including with durable v2 pairing: first-party composition distinguishes runtime
+startup remains bounded and fail-closed. Supervised development retains the
+Core listener and one lifetime while Vite stays external; unexpected exit or
+failed replacement stops that launch. Plain unsupervised development reports a
+manual fallback: first-party composition distinguishes runtime
 topology from browser recovery. Only a definite development result may release
 its exact hold; ambiguous results and failed cleanup stay locked in both modes.
+A successful exact `already_activated` repair may also request reconciliation
+only when canonical activated identity differs from the mounted generation.
+Onboarding lifecycle mutations share the same agent-activity fence.
 No plugin-controlled restart, generic reload, retry, rollback, or uncertain-
 effect replay is admitted. The installed Shell atomically pre-arms a durable,
 owner-bound local hold, treats an ambiguous response as success-unknown, and
@@ -932,7 +988,10 @@ machine. Turn acceptance is event-first and idempotent; a server worker owns
 model-only dispatch independently of the browser; object-backed submitted and
 generated messages survive refresh and restart; queued work may resume, while
 possibly dispatched work becomes `outcome_unknown` rather than being blindly
-retried. Its 2026-08-22 in-place amendment adds event-backed rename/archive
+retried. Its 2026-09-25 amendment permits bounded concurrent consumers across
+independent conversations, retains one nonterminal turn per conversation,
+leaves excess accepted turns queued, and drains all admitted claims on shutdown.
+Its 2026-08-22 in-place amendment adds event-backed rename/archive
 metadata, one-session-per-Agentic-view restoration, reconnectable lifecycle
 snapshots, and cancellation that fences output without claiming provider
 rollback. Its 2026-08-25 clarification permits an archived session to appear
@@ -1029,6 +1088,9 @@ cursors. V1 remains immutable, each existing 256-target candidate universe
 remains bounded, and no durable index, background subscription, cross-lane
 score normalization, remote-record mirror, or browser ranking follows.
 
+ADR-156's 2026-09-25 clarification allows inert ADR-117 contract packages on
+otherwise admissible semantic-only sources; this adds no executable or effect
+authority and leaves pure contract stewards source-only.
 ADR-156 admits one provider-neutral relevance federation over exact declared
 semantic facets. Canonical authority determines whether an enabled route uses a
 host-local projection or an authority-local provider; nonparticipation is
@@ -1263,7 +1325,7 @@ is preserved at annotated tag `adr-baseline-2026-07-12`, commit
 its current anchor where one exists. Current files must not cite removed ADRs;
 historical records available through named baselines may retain old references
 that resolve through the map and baseline. Removed and allocated numbers are
-permanently reserved. The next eligible number is `169`.
+permanently reserved. The next eligible number is `171`.
 
 Do not create redirect stubs, symlink forests, duplicate archive ADRs, or a
 second authoritative register.

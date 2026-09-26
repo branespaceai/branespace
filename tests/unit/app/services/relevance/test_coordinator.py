@@ -24,6 +24,7 @@ from branespace.app.services.relevance.query.invocations import (
     RelevanceQueryInvocationReason,
     RelevanceQueryInvocationResult,
     RelevanceQueryInvocationState,
+    RelevanceQueryResponseValidation,
 )
 from branespace.app.services.relevance.sources.routes import (
     ActivatedRelevanceSource,
@@ -58,6 +59,9 @@ from tests.unit.app.services.relevance._route_fixtures import (
 )
 from tests.unit.app.services.relevance._route_fixtures import (
     route as _route,
+)
+from tests.unit.app.services.relevance._route_fixtures import (
+    runtime_support as _runtime_support,
 )
 from tests.unit.app.services.relevance._route_fixtures import (
     selected as _selected,
@@ -251,6 +255,92 @@ def _lane_resolver() -> Callable[[SealedRelevanceRoute], RelevanceProviderInvoca
 
 
 class RelevanceCoordinatorTests(unittest.TestCase):
+    def test_completion_and_closed_response_diagnosis_survive_coordination(self) -> None:
+        source = _source()
+        mounted = _mounted_runtime(
+            supports=(
+                _runtime_support(
+                    authority_kind="core_local",
+                    route_kind=RelevanceRouteKind.HOST_LOCAL_PROJECTION,
+                    query_mode=RelevanceQueryMode.AUTHORITY_QUERY,
+                    data_egress_class="local_process",
+                ),
+            )
+        )
+        resolution = resolve_relevance_route(
+            source=source,
+            selected_authority=_selected(source.authority, "local", "settings-9"),
+            mounted_runtime=mounted,
+            provider_selection=_selection(
+                query_mode=RelevanceQueryMode.AUTHORITY_QUERY,
+                data_egress_class="local_process",
+            ),
+        )
+        validation = RelevanceQueryResponseValidation.CLAIMS_UNAVAILABLE
+        facts = replace(
+            _facts(source, operation=1),
+            connection_binding_digest=None,
+            response_is_current=lambda *_args: validation,
+        )
+        for accepted in (True, False):
+            with self.subTest(accepted=accepted):
+
+                def invoke(*, accepted=accepted, **kwargs):
+                    response = _accepted_response(kwargs["request"])
+                    self.assertIs(
+                        kwargs["revalidate_response"](
+                            kwargs["request"],
+                            response,
+                            kwargs["sealed_route"],
+                        ),
+                        validation,
+                    )
+                    return RelevanceQueryInvocationResult(
+                        state=(
+                            RelevanceQueryInvocationState.RESPONSE_ACCEPTED
+                            if accepted
+                            else RelevanceQueryInvocationState.UNAVAILABLE
+                        ),
+                        reason=(
+                            RelevanceQueryInvocationReason.RESPONSE_ACCEPTED
+                            if accepted
+                            else RelevanceQueryInvocationReason.RESPONSE_CLAIMS_UNAVAILABLE
+                        ),
+                        response=response if accepted else None,
+                        completion_proven=True,
+                    )
+
+                with patch(
+                    "branespace.app.services.relevance.query.coordinator.invoke_relevance_query",
+                    side_effect=invoke,
+                ):
+                    result = coordinate_relevance_query(
+                        app_home=unittest.mock.ANY,
+                        plugin_source_roots=(),
+                        mounted_runtime=mounted,
+                        context=_context(),
+                        routes=(
+                            RelevanceCoordinationRouteInput(
+                                source_plugin_id=source.source_plugin_id,
+                                resolution=resolution,
+                                resolve_facts=lambda _route: RelevanceLanePreparation.ready(facts),
+                            ),
+                        ),
+                        max_results=8,
+                        resolve_invocation_lane=_lane_resolver(),
+                    )
+                lane = result.lanes[0]
+                self.assertTrue(lane.completion_proven)
+                if accepted:
+                    self.assertIsNotNone(lane.response)
+                    self.assertEqual(result.federation.state, "complete")
+                else:
+                    self.assertIsNone(lane.response)
+                    self.assertEqual(result.federation.state, "unavailable")
+                    self.assertEqual(
+                        lane.reason_code, "relevance.invocation.response_claims_unavailable"
+                    )
+
     def test_slow_readiness_cannot_expire_a_healthy_query_before_dispatch(self):
         from branespace.app.services.relevance.query.preparation import (
             ProductionRelevanceQueryService,
@@ -303,6 +393,10 @@ class RelevanceCoordinatorTests(unittest.TestCase):
             patch.object(service, "_prepare_query_lane", side_effect=prepare),
             patch.object(service, "_settle_query_operation") as settle,
             patch(
+                "branespace.app.services.relevance.query.preparation.capture_query_failure",
+                return_value=None,
+            ),
+            patch(
                 "branespace.app.services.relevance.query.invocations._invoke_in_mounted_scope",
                 side_effect=_accepted_invocation,
             ) as provider,
@@ -320,9 +414,10 @@ class RelevanceCoordinatorTests(unittest.TestCase):
         self.assertIs(healthy.state, RelevanceCoordinationLaneState.RESPONSE_ACCEPTED)
         self.assertEqual(healthy.request.payload["deadline_unix_ms"], clock[0] + 15_000)
         self.assertEqual(len(result.federation.failed_routes), 4)
-        settle.assert_called_once_with(
-            operation, succeeded=True, failure_code="relevance.query_failed"
-        )
+        settle.assert_called_once()
+        self.assertEqual(settle.call_args.args, (operation,))
+        self.assertTrue(settle.call_args.kwargs["succeeded"])
+        self.assertIs(settle.call_args.kwargs["response"], healthy.response)
 
     def test_builds_exact_scope_seal_request_and_federates_accepted_response(self) -> None:
         source, resolution = _resolved_external_route()

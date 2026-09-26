@@ -161,11 +161,21 @@ def create_operation_approval(
 
 def validate_operation_approval_for_t1(
     value: object,
+    *, transactions=None, scope=None,
     **kwargs: object,
 ) -> None:
     """Invoke the generalized seam or its CLI-only compatibility alias."""
 
     require_preparation(value)
+    if "remote_channel" in kwargs["approval"].payload:
+        from branespace.app.services.governance.remote_channels.computer_presenter import (
+            require_remote_computer_approval,
+        )
+
+        require_remote_computer_approval(
+            value, transactions=transactions, scope=scope,
+            approval=kwargs["approval"], packet=kwargs["packet"],
+        )
     method = getattr(value, "validate_operation_approval_for_t1", None)
     if not callable(method):
         method = value.validate_cli_operation_approval_for_t1

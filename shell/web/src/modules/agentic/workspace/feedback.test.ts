@@ -325,13 +325,16 @@ describe("agentic conversation feedback", () => {
     });
     expect(elements.history.textContent).toContain("The Run outcome could not be proven.");
     expect(elements.history.textContent).not.toContain("Send your message again");
+    expect(elements.history.querySelector('[data-message-action="review-profile"]')).toBeNull();
 
     renderAgentSession(elements, {
       ...session,
       turns: [{ ...initialExpiry, reasonCode: "function_tool_initial_unavailable" }],
     });
-    expect(elements.history.textContent).toContain("Review its Profile and permissions");
+    expect(elements.history.textContent).toContain("Core couldn’t start the Agent, and the cause has not been established.");
+    expect(elements.history.textContent).not.toContain("Review its Profile and permissions");
     expect(elements.history.textContent).not.toContain("approval expired");
+    expect(elements.history.querySelector('[data-message-action="review-profile"]')?.textContent).toBe("Review profile");
 
     renderAgentSession(elements, {
       ...session,

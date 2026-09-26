@@ -27,6 +27,29 @@ class OnboardingRoleRequest(BaseModel):
         return value
 
 
+class NativeToolOptionResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    capability_name: Literal["image.generate", "web.search"]
+    provider_id: str = Field(min_length=1, max_length=255)
+    provider_plugin_id: str = Field(min_length=1, max_length=255)
+    model_id: str = Field(min_length=1, max_length=255)
+
+    @field_validator("provider_id", "provider_plugin_id", "model_id")
+    @classmethod
+    def require_identifier(cls, value: str) -> str:
+        if value != value.strip() or "\x00" in value or len(value.encode("utf-8")) > 255:
+            raise ValueError("Native tool identifier is invalid.")
+        return value
+
+
+class NativeToolOptionsResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    schema_version: Literal[1] = 1
+    options: list[NativeToolOptionResponse] = Field(max_length=256)
+
+
 class OnboardingApplyRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
 
@@ -144,6 +167,7 @@ class OnboardingRejectedResponse(BaseModel):
     state: Literal["rejected"] = "rejected"
     failure_code: str = Field(pattern=r"^[a-z][a-z0-9_]{0,63}$")
     completed_steps: list[str] = Field(max_length=128)
+    repair_plugin_ids: list[str] = Field(default_factory=list, max_length=32)
 
 
 class OnboardingResponse(BaseModel):

@@ -133,6 +133,11 @@
   background: var(--br-surface);
 }
 
+.agentic-session-bar:has(.agentic-session-loading[hidden]):has(.agentic-session-status[hidden]),
+.agentic-composer-footer__end > button[hidden] {
+  display: none;
+}
+
 .agentic-session-bar__copy {
   display: flex;
   min-width: 0;

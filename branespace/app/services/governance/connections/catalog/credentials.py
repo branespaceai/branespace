@@ -7,6 +7,9 @@ from contextlib import closing
 from branespace.app.services.extensions.runtime.loading.queries import (
     _revalidate_exact_provider_runtime_route,
 )
+from branespace.app.services.extensions.runtime.mounted.mounted_currentness import (
+    _borrow_published_runtime_sources,
+)
 from branespace.app.services.governance.connections.catalog.authority import (
     RemoteCatalogAuthorityUnavailable,
 )
@@ -93,7 +96,15 @@ def _require_oauth_bearer_current(context):
         participants = authority._prepare_catalog_participants(selection, requirement.generation)
 
         def read():
-            with closing(connect_readonly_database(owner._path)) as database:
+            with (
+                _borrow_published_runtime_sources(
+                    home=authority._home,
+                    plugin_source_roots=authority._roots,
+                    mounted_runtime=authority._mounted,
+                    runtime=requirement.generation,
+                ) as source_inputs,
+                closing(connect_readonly_database(owner._path)) as database,
+            ):
                 transactions = SQLiteUnitOfWork(database)
                 with sqlite_read_snapshot(database):
                     store = SQLiteCatalogOperationStore(database, transactions=transactions)
@@ -108,6 +119,7 @@ def _require_oauth_bearer_current(context):
                         mounted=authority._mounted,
                         selection=selection,
                         expected=current,
+                        source_inputs=source_inputs,
                     )
                     scope, grant, _ = authority._catalog_scope_from_participants(
                         selection, requirement.generation, participants, oauth=oauth, recipient=None

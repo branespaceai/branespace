@@ -14,6 +14,7 @@ from branespace.app.services.agents.runs.sequential.inspection.options import (
     _agent_witness,
     _computer_options,
 )
+from branespace.app.services.agents.tools.preparation.options import FunctionToolOptionsUnavailable
 from branespace.app.services.agents.tools.preparation.tools import (
     _current_contributions,
     resolve_model_tool_contract_compatibility,
@@ -21,6 +22,9 @@ from branespace.app.services.agents.tools.preparation.tools import (
 from branespace.app.services.extensions.runtime import (
     MountedPluginRuntime,
     load_plugin_runtime_providers,
+)
+from branespace.app.services.extensions.runtime.mounted.mounted_currentness import (
+    _require_mounted_runtime_current,
 )
 from branespace.app.services.models.provider_options import resolve_model_provider_option
 
@@ -67,20 +71,42 @@ def query_function_tool_composition_choices(
     execution_profile: str,
     model_contract_id: str,
 ) -> FunctionToolCompositionChoices:
-    with mounted.open_operation_scope() as scope:
-        return scope._run_while_active(
-            lambda: _capture(home, roots, mounted, execution_profile, model_contract_id)
-        )
+    try:
+        with mounted.open_operation_scope() as scope:
+            return scope._run_while_active(
+                lambda: _capture(home, roots, mounted, execution_profile, model_contract_id)
+            )
+    except ValueError:
+        raise FunctionToolOptionsUnavailable("function_tool_choices_unavailable") from None
 
 
 def _capture(home, roots, mounted, profile, contract):
     runtime = mounted.loading_result_for_host(app_home=home, source_roots=roots)
     if runtime is None:
         raise ValueError("function_tool_choices_unavailable")
-    fresh = load_plugin_runtime_providers(home=home, plugin_source_roots=roots)
-    # Validate both complete admissions even when neither has any tool facets.
-    _current_contributions(runtime)
-    _current_contributions(fresh)
+    contributions = _current_contributions(runtime)
+    selected = tuple(
+        sorted(
+            {
+                *(item.provider_plugin_id for item in runtime.active_capabilities.descriptors()),
+                *(item.plugin_id for item in contributions),
+            }
+        )
+    )
+    published = runtime._publication_metadata is not None and bool(selected)
+    if published:
+        _require_mounted_runtime_current(
+            home=home,
+            plugin_source_roots=roots,
+            mounted_runtime=mounted,
+            selected_plugin_ids=selected,
+            require_unchanged_activation_namespace=True,
+        )
+        observations = (runtime,)
+    else:
+        fresh = load_plugin_runtime_providers(home=home, plugin_source_roots=roots)
+        _current_contributions(fresh)
+        observations = (runtime, fresh)
     providers = runtime.active_capabilities.descriptors_for("agent.run")
     if len(providers) > 256:
         raise ValueError("function_tool_choices_unavailable")
@@ -92,18 +118,21 @@ def _capture(home, roots, mounted, profile, contract):
                     app_home=home,
                     source_roots=roots,
                     runtime=observed,
+                    mounted_runtime=mounted if observed is runtime else None,
                     agent_provider_id=provider.provider_id,
                     execution_profile=profile,
                 )
-                for observed in (runtime, fresh)
+                for observed in observations
             ]
-            if _agent_identity(witnesses[0]) != _agent_identity(witnesses[1]):
+            if any(
+                _agent_identity(item) != _agent_identity(witnesses[0]) for item in witnesses[1:]
+            ):
                 continue
         except Exception:
             continue
         agents.append(FunctionToolAgentChoice(provider.provider_id, provider.provider_plugin_id))
     candidates = set()
-    for owner in _current_contributions(runtime):
+    for owner in contributions:
         for compatibility in owner.model_compatibilities:
             value = compatibility.payload
             if value["contract_id"] == contract:
@@ -117,14 +146,15 @@ def _capture(home, roots, mounted, profile, contract):
                 resolve_model_tool_contract_compatibility(
                     observed, provider_id=provider_id, model_id=model_id, contract_id=contract
                 )
-                for observed in (runtime, fresh)
+                for observed in observations
             ]
-            if _model_identity(pairs[0]) != _model_identity(pairs[1]):
+            if any(_model_identity(item) != _model_identity(pairs[0]) for item in pairs[1:]):
                 continue
             option = resolve_model_provider_option(
                 home=home,
                 plugin_source_roots=roots,
-                runtime_snapshot=fresh,
+                runtime_snapshot=observations[-1],
+                _mounted_runtime=mounted if published else None,
                 provider_id=provider_id,
                 model_id=model_id,
             )
@@ -142,6 +172,14 @@ def _capture(home, roots, mounted, profile, contract):
             )
         )
     generation, computers = _computer_options(app_home=home, mounted_runtime=mounted)
+    if published:
+        _require_mounted_runtime_current(
+            home=home,
+            plugin_source_roots=roots,
+            mounted_runtime=mounted,
+            selected_plugin_ids=selected,
+            require_unchanged_activation_namespace=True,
+        )
     if mounted.loading_result_for_host(app_home=home, source_roots=roots) is not runtime:
         raise ValueError("function_tool_choices_unavailable")
     return FunctionToolCompositionChoices(

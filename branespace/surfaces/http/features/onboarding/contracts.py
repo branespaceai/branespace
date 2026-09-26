@@ -14,10 +14,12 @@ class OnboardingCommandRejected(RuntimeError):
         *,
         failure_code: str = "onboarding_rejected",
         completed_steps: tuple[str, ...] = (),
+        repair_plugin_ids: tuple[str, ...] = (),
     ) -> None:
         super().__init__(failure_code)
         self.failure_code = failure_code
         self.completed_steps = completed_steps
+        self.repair_plugin_ids = repair_plugin_ids
 
 
 class OnboardingCommandOutcomeUnknown(OnboardingCommandRejected):
@@ -89,8 +91,18 @@ class OnboardingProjection:
     providers: tuple[OnboardingProviderProjection, ...]
 
 
+@dataclass(frozen=True, slots=True)
+class NativeToolOptionProjection:
+    capability_name: str
+    provider_id: str
+    provider_plugin_id: str
+    model_id: str
+
+
 class OnboardingReader(Protocol):
     def inspect(self) -> OnboardingProjection: ...
+
+    def list_native_tool_options(self) -> tuple[NativeToolOptionProjection, ...]: ...
 
 
 @dataclass(frozen=True, slots=True)

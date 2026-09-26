@@ -165,7 +165,10 @@ python -m branespace serve \
   --shell-url http://127.0.0.1:5173/
 ```
 
-Keep the complete one-time `Trusted Web Shell launch URL` printed by Core.
+Use the complete one-time `Trusted Web Shell launch URL` printed by Core to
+pair the browser. This fixed-origin launcher supervises Core replacement after
+plugin changes while keeping the Core port and browser binding stable. Vite
+remains separately owned.
 
 Terminal 3, from the Core repository:
 
@@ -183,11 +186,12 @@ the resulting bearer or key in browser storage or contribution contexts.
 
 For a clean home, **System → Settings → Onboarding Wizard** owns the complete
 setup. On **Finish setup**, Core installs, enables, activates, and mounts the Agentic
-engine, the selected Ollama or OpenAI provider, and the local lexical spatial
+engine, the selected Ollama or OpenAI provider, and the local vector relevance
 runtime, then compiles the independent inference and embedding defaults. Do
 not manually run lifecycle commands first. Core can expand the live runtime
-generation without a restart; restart only if the wizard explicitly reports
-that recovery is required, then use Core's newly printed trusted URL.
+generation for initial setup. If an existing release needs repair, use the
+wizard's plugin review action; a successful supported lifecycle change applies
+through controlled Core replacement and automatic browser reconnection.
 
 The product includes user-facing System management for registries, plugins,
 settings, and profiles. Core diagnostics are confined to the separate developer

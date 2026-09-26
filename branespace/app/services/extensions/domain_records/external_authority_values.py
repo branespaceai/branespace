@@ -58,6 +58,7 @@ _SUCCEEDED_REASON = "External domain-record operation succeeded."
 ExternalDomainRecordInvocationState = Literal[
     "succeeded",
     "authority_denied",
+    "authority_conflict",
     "unavailable",
     "request_invalid",
     "outcome_unknown",

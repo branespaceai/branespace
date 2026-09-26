@@ -40,6 +40,20 @@ computer output, or other sensitive user data.
 
 Branespace is currently a local-first, same-user, trusted-host system:
 
+- ADR-170's R&D implementation connects explicitly paired remote channels to
+  original function-tool Agent sessions and one-use tool/computer approvals.
+  Disposable installed-plugin tests use a fake native helper; real Apple
+  interoperability and release qualification remain unverified. The boundary
+  binds one exact account/chat/participant to one fresh conversation and saved Agent Profile.
+  Chat access, model/context authority, approval-detail disclosure and answer
+  disclosure are distinct local authorizations. Remote decisions are expiring,
+  single-use, exact-operation consent within existing grants; they cannot create
+  grants or administrative authority. Restart, revocation and uncertain delivery
+  invalidate outstanding decisions. A channel acknowledgement is not delivery,
+  and uncertain effects are never automatically retried. iMessage self-chat
+  trusts devices sharing the Apple Account, not an attested iPhone. The native
+  helper remains trusted same-user code with macOS-granted access; no OS sandbox
+  or reduced Full Disk Access scope is claimed.
 - Core, the Web Shell, and installed plugins are trusted by the same local
   operator. Plugin workers run as the current operating-system user with
   `containment=none`; capability and approval checks are not an OS sandbox.
@@ -138,11 +152,14 @@ Branespace is currently a local-first, same-user, trusted-host system:
   same-user native process able to impersonate the exact origin.
 - The explicit fixed-origin Vite development launch uses the same durable
   browser binding and exact Origin/proxy-validated Host checks. Home metadata
-  pins its selected origin; a different origin fails closed. Development has
-  no supervised process or retained-listener guarantee. Saved onboarding
+  pins its selected origin; a different origin fails closed. The fixed-origin
+  development launcher retains the Core listener and supervises only controlled
+  Core replacement; Vite remains externally owned. Unexpected child exit or
+  failed replacement stops that launch without replay. Saved onboarding
   readiness and an expired v1 reattachment credential grant no browser access.
-- An installed supervised Core may request one controlled runtime-generation
-  rollover subject to ADR-040's agent-activity admission gate: authenticated
+- An installed or explicit fixed-origin development supervised Core may request
+  one controlled runtime-generation rollover subject to ADR-040's agent-activity
+  admission gate: authenticated
   HTTP plugin lifecycle commands refuse before effects while this Core has
   admitted or durable pending agent work. The check and complete mutation share
   a process-local gate with new submissions/Run starts. Refusals neither retry
@@ -156,14 +173,16 @@ Branespace is currently a local-first, same-user, trusted-host system:
   supervisor handle; installed in-process plugin code remains trusted and
   unsandboxed as stated above. The supervised Uvicorn adapter consumes the
   internal graceful-exit latch, sets its drain signal and `should_exit`, and
-  uses the existing shutdown path to fence new Agentic and computer work and
-  settle live custody before the supervisor replaces the whole Core/Shell child pair on
-  retained listeners. A planned rollover never retries or rolls back the
+  uses the existing shutdown path to fence new Agentic and computer work.
+  Installed launches settle live custody before the supervisor replaces the
+  whole Core/Shell child pair on retained listeners. Development uses the same
+  settlement path but replaces only Core, retaining its listener and leaving
+  Vite externally owned. A planned rollover never retries or rolls back the
   lifecycle command or a possibly performed effect, and uncertainty remains
   `outcome_unknown`. If request cancellation arrives after synchronous
   lifecycle dispatch, the HTTP route lets the command settle, arms rollover
   for an eligible durable success, and then restores cancellation; rejection
-  or failure does not arm rollover. Before an installed lifecycle request, the
+  or failure does not arm rollover. Before a supervised lifecycle request, the
   Shell arms a local hold against the current non-secret Core-generation
   identity. The hold is atomically persisted before dispatch with one random
   owner and the exact binding, installation, Origin, supervisor lifetime,
@@ -206,9 +225,10 @@ Branespace is currently a local-first, same-user, trusted-host system:
   survives reload or navigation until explicit exact UI dismissal; it is never
   consumed automatically and does not claim that the earlier command or
   requested state was verified.
-  Direct development Core reports a manual restart rather than pretending that
-  managed reconnection exists. This is not generic runtime reload or
-  plugin-controlled restart authority.
+  Plain unsupervised Core reports a manual restart rather than pretending that
+  managed reconnection exists. Supervised development uses the same exact
+  generation verification and durable reconciliation hold as installed Core.
+  This is not generic runtime reload or plugin-controlled restart authority.
 - Computer-resource providers can perform approved actions with the current
   user's authority. Cancellation cannot guarantee that an already dispatched
   external effect has stopped, and uncertain effects must not be retried
@@ -418,6 +438,14 @@ Branespace is currently a local-first, same-user, trusted-host system:
   that same-realm trust class or grant Shell authority. Activated declarations
   also drive generic host-owned module settings and credential forms. Custom
   plugin managers use the separate verified sandboxed-view lane.
+- The local Notification Center is shared by the installation's authorized
+  browser profiles. Read and dismiss affect attention only; neither grants
+  authority, resolves a failure, nor repeats an effect. Notification text is
+  inert plain text. Initial plugin publication is limited to a bounded,
+  host-attributed lifecycle callback with an exact runtime release; its publisher
+  is revoked when the callback ends or times out. No publisher is exposed on
+  model or Memory invocation contexts, and notifications are not an alternate
+  channel for filtered model responses, secrets, or private provider content.
 - An activated plugin may separately declare an ADR-153 sandboxed application
   view backed by exact verified local JavaScript and optional CSS. Before any
   such byte executes, host-owned UI requires memory-only consent bound to the
@@ -431,8 +459,25 @@ Branespace is currently a local-first, same-user, trusted-host system:
   effects require separate host confirmation. Private Memory contracts retain
   typed custody and provider-private idempotency outside the generic ledger.
   Frames cannot supply action identities or credential inputs. Post-dispatch
-  uncertainty never triggers automatic replay. Close, refresh, currentness
-  drift, or revocation ends the grant.
+  uncertainty never triggers automatic replay. In v1/v2, close, refresh,
+  currentness drift, or revocation ends the exact-instance grant.
+- ADR-153's additive v3 contextual profile binds verified installed view code
+  to one host-selected record. Its memory-only consent covers an exact renderer
+  and conversation; each subject still requires independent current source
+  authority. The frame receives no conversation text, vectors, authority handles
+  or connection references. `context.read` reads only its bound subject;
+  type-wide record query/read and `present_*` methods are unavailable on v3.
+  A separately declared `propose_update` accepts a bounded full-document draft
+  and expected revision, never a target, action identity or approval. Trusted
+  review and existing schema, authority and compare-and-set checks precede any
+  write. Declared `plugin.operation` calls retain their exact contracts and
+  policy; renderer consent approves no effect. Host-private expected-authority
+  guards prevent a changed dataset from substituting a matching record identity.
+  Revocation, conversation disposal, refresh, release drift or authority loss
+  invalidate access. Rank refresh alone does not retarget an open editor, and
+  closing its frame does not cancel an already dispatched effect. This profile
+  admits neither newly generated executable assets nor remote view URLs and
+  does not strengthen the iframe containment claims below.
 - An ADR-153 frame is an authority reduction, not malicious-code containment.
   It uses an opaque origin, exactly `sandbox="allow-scripts"`, a closed
   `MessagePort`, and a child CSP with no connection, frame, worker, form, or

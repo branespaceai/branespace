@@ -42,6 +42,7 @@ from branespace.surfaces.http.features.agents.agent_runs.model_profiles.contract
 )
 
 AGENT_SESSION_WORKER_POLL_SECONDS = 1.0
+AGENT_SESSION_WORKER_CONCURRENCY = 4
 
 
 _LOGGER = logging.getLogger("branespace.app.server.features.agents.agent_sessions.composition")
@@ -119,7 +120,7 @@ _SAFE_SEQUENTIAL_AGENT_RUN_FAILURE_REASONS: Mapping[str, str] = {
 
 
 class AgentSessionWorker:
-    """One Core-owned consumer for durable model-only conversation turns."""
+    """Bounded Core-owned consumers for independent durable conversation turns."""
 
     def __init__(
         self,
@@ -163,7 +164,7 @@ class AgentSessionWorker:
         if post_recovery_reconciliation is not None and recovery.outcome_unknown_turn_ids:
             await asyncio.to_thread(post_recovery_reconciliation)
         self._task = asyncio.create_task(
-            self._run(),
+            self._run_consumers(),
             name="branespace-agent-session-worker",
         )
         self._wake.set()
@@ -181,6 +182,25 @@ class AgentSessionWorker:
         loop = self._event_loop
         if not self._stopping and loop is not None and loop.is_running():
             loop.call_soon_threadsafe(self._wake.set)
+
+    async def _run_consumers(self) -> None:
+        # Do not cancel sibling consumers when one fails: their provider effects
+        # may already be in flight and their settlement custody must be drained.
+        results = await asyncio.gather(
+            *(self._consume() for _ in range(AGENT_SESSION_WORKER_CONCURRENCY)),
+            return_exceptions=True,
+        )
+        for result in results:
+            if isinstance(result, BaseException):
+                raise result
+
+    async def _consume(self) -> None:
+        try:
+            await self._run()
+        except BaseException:
+            self._stopping = True
+            self._wake.set()
+            raise
 
     async def _run(self) -> None:
         while not self._stopping:

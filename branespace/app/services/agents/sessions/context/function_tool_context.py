@@ -10,6 +10,9 @@ from contextlib import closing
 from branespace.app.services.agents.runs.function_tools.inspection.turn_facts import (
     require_function_tool_turn,
 )
+from branespace.app.services.agents.runs.sequential.execution.currentness.transactions import (
+    runtime_currentness_transaction,
+)
 from branespace.app.services.agents.sessions.context.history import (
     _materialize_bounded_conversation_history,
 )
@@ -106,6 +109,8 @@ def prepare_function_tool_web_turn(
 
     if type(roles) is not PreparedFunctionToolRunRoles:
         raise FunctionToolTurnContextUnavailable()
+    if roles._surface.remote is not None:
+        raise FunctionToolTurnContextUnavailable()
     return _prepare_function_tool_turn(
         roles.profile,
         roles.computer,
@@ -115,6 +120,27 @@ def prepare_function_tool_web_turn(
         memory=roles.memory,
         read_requests=read_requests,
         response_construction=response_construction,
+    )
+
+
+def prepare_function_tool_remote_turn(*, roles, claimed, computer_predicates):
+    from branespace.app.services.agents.sessions.runtime.function_tool_preparation import (
+        PreparedFunctionToolRunRoles,
+    )
+    from branespace.app.services.governance.remote_channels.run import _RemoteTurnAuthority
+
+    if (
+        type(roles) is not PreparedFunctionToolRunRoles
+        or type(roles._surface.remote) is not _RemoteTurnAuthority
+    ):
+        raise FunctionToolTurnContextUnavailable()
+    return _prepare_function_tool_turn(
+        roles.profile,
+        roles.computer,
+        claimed,
+        computer_predicates,
+        web_roles=roles,
+        memory=roles.memory,
     )
 
 
@@ -167,6 +193,7 @@ def _prepare(
     )
     from branespace.app.services.agents.runs.function_tools.preparation.initial import (
         prepare_function_tool_initial_consent,
+        prepare_function_tool_remote_initial_consent,
         prepare_function_tool_web_initial_consent,
     )
     from branespace.app.services.agents.sessions.runtime.function_tool_run_binding import (
@@ -187,10 +214,18 @@ def _prepare(
             raise ValueError
         binding = web_roles.binding
     presenter = computer._web_presenter_context_for_operation_approval()
-    origin = "local.cli" if web_roles is None else "local.http"
+    remote = computer._remote_presenter_context_for_operation_approval()
+    origin = (
+        "remote.channel"
+        if remote is not None
+        else "local.cli"
+        if web_roles is None
+        else "local.http"
+    )
+    actor = "local.node.operator" if remote is None else remote.route.actor_id
     presenter_id = None if presenter is None else presenter.session.presenter_session_id
     if (
-        (presenter is not None) != (web_roles is not None)
+        (presenter is not None or remote is not None) != (web_roles is not None)
         or claimed.command_origin != origin
         or claimed.web_presenter_session_id != presenter_id
     ):
@@ -198,7 +233,9 @@ def _prepare(
     sessions = AgentSessionService(app_home=profile.home, plugin_source_roots=profile.source_roots)
     with closing(connect_existing_database(database_path(profile.home))) as connection:
         transactions = SQLiteUnitOfWork(connection)
-        with transactions.transaction():
+        with runtime_currentness_transaction(transactions):
+            if remote is not None and remote.require_in_connection(connection) != claimed:
+                raise ValueError
             _require_selection(connection, profile, binding, claimed, origin, presenter_id)
             if function_tool_turn_context_events(connection, turn_id=claimed.turn_id):
                 raise ValueError
@@ -218,13 +255,17 @@ def _prepare(
                 )
             )
             _require_submitted_input(
-                connection, home=profile.home, turn=claimed, text_blocks=blocks
+                connection,
+                home=profile.home,
+                turn=claimed,
+                text_blocks=blocks,
+                actor=actor,
             )
             source, pairs = _history(connection, profile.home, claimed)
             SQLiteEventStore(connection).append(
                 event_type=AGENT_SESSION_TURN_CONTEXT_SELECTED_EVENT_TYPE,
                 source=AGENT_SESSION_TURN_EVENT_SOURCE,
-                actor_id="local.node.operator",
+                actor_id=actor,
                 payload=_selection_payload(claimed, source, pairs),
             )
             if web_roles is not None:
@@ -245,7 +286,9 @@ def _prepare(
         },
     }
     prepare_consent = (
-        prepare_function_tool_initial_consent
+        prepare_function_tool_remote_initial_consent
+        if remote is not None
+        else prepare_function_tool_initial_consent
         if web_roles is None
         else prepare_function_tool_web_initial_consent
     )
@@ -312,7 +355,7 @@ def require_function_tool_turn_context(connection, *, consent, rows):
     source, pairs = _history(connection, profile.home, turn)
     if (
         event.source != AGENT_SESSION_TURN_EVENT_SOURCE
-        or event.actor_id != "local.node.operator"
+        or event.actor_id != consent.prepare_result.plan.payload["actor_id"]
         or event.event_type != AGENT_SESSION_TURN_CONTEXT_SELECTED_EVENT_TYPE
         or context_selection_event_payload(to_json_compatible(event.payload))
         != _selection_payload(turn, source, pairs)

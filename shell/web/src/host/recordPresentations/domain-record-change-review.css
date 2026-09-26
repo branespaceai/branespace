@@ -1,0 +1,28 @@
+@layer br.layout {
+  .domain-record-change-review__changes {
+    width: 100%;
+    border-collapse: collapse;
+    table-layout: fixed;
+    font-size: 0.78rem;
+  }
+
+  .domain-record-change-review__changes caption {
+    padding-block: 0 10px;
+    text-align: left;
+    font-weight: 600;
+  }
+
+  .domain-record-change-review__changes :is(th, td) {
+    padding: 10px 8px;
+    border-bottom: 1px solid var(--br-border);
+    text-align: left;
+    vertical-align: top;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+
+  .domain-record-change-review__changes th {
+    color: var(--br-text-muted);
+    font-weight: 550;
+  }
+}

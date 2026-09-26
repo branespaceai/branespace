@@ -136,7 +136,15 @@ export interface DomainRecordQueryOptions extends DomainRecordTypeReference {
   readonly signal?: AbortSignal;
 }
 
+/** Equality fence for the dataset observed by the trusted host; never selects authority. */
+export interface DomainRecordAuthorityExpectation {
+  readonly modeId: string;
+  readonly settingsRevision: string | null;
+  readonly scopeDigest: string;
+}
+
 export interface DomainRecordReadOptions extends DomainRecordTypeReference {
+  readonly expectedAuthority?: DomainRecordAuthorityExpectation;
   readonly recordId: string;
   readonly signal?: AbortSignal;
 }
@@ -148,6 +156,7 @@ export interface DomainRecordCreateOptions extends DomainRecordTypeReference {
 }
 
 export interface DomainRecordReplaceOptions extends DomainRecordTypeReference {
+  readonly expectedAuthority?: DomainRecordAuthorityExpectation;
   readonly actionId: string;
   readonly recordId: string;
   readonly expectedRevision: number;
@@ -183,6 +192,15 @@ export interface DomainRecordMutationResult extends DomainRecordTypeReference {
   readonly lifecycleState?: DomainRecordLifecycleState;
   readonly corpusRevision?: number;
   readonly replayed: boolean;
+}
+
+export class DomainRecordAuthorityConflictError extends Error {
+  readonly outcome = "conflict" as const;
+
+  constructor() {
+    super("Domain-record authority changed. Reopen the record.");
+    this.name = "DomainRecordAuthorityConflictError";
+  }
 }
 
 /**

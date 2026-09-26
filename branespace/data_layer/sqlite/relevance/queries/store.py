@@ -13,7 +13,7 @@ _COLUMNS = """
 operation_id, operation_nonce, operation_kind, runtime_generation, route_key_digest,
 operation_route_digest, source_plugin_id, authority_id, caller_plugin_id,
 purpose_id, focus_digest, authority_scope_digest, state, failure_code,
-created_at, updated_at, nonce_consumed_at, terminal_at
+created_at, updated_at, nonce_consumed_at, terminal_at, focus_session_id, availability_proven
 """
 
 
@@ -44,6 +44,7 @@ class SQLiteRelevanceQueryOperationStore:
         purpose_id: str,
         focus_digest: str,
         now: str,
+        focus_session_id: str | None = None,
     ) -> RelevanceQueryOperationRecord:
         candidate = RelevanceQueryOperationRecord(
             operation_id=operation_id,
@@ -64,12 +65,14 @@ class SQLiteRelevanceQueryOperationStore:
             updated_at=now,
             nonce_consumed_at=None,
             terminal_at=None,
+            focus_session_id=focus_session_id,
         )
         try:
             row = self._connection.execute(
                 f"""
                 INSERT INTO relevance_query_operations ({_COLUMNS})
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, 'prepared', NULL, ?, ?, NULL, NULL)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, 'prepared', NULL,
+                        ?, ?, NULL, NULL, ?, 0)
                 ON CONFLICT (route_key_digest) WHERE state IN ('prepared', 'in_flight')
                 DO NOTHING
                 RETURNING {_COLUMNS}
@@ -88,6 +91,7 @@ class SQLiteRelevanceQueryOperationStore:
                     candidate.focus_digest,
                     candidate.created_at,
                     candidate.updated_at,
+                    candidate.focus_session_id,
                 ),
             ).fetchone()
         except sqlite3.IntegrityError as exc:
@@ -179,9 +183,16 @@ class SQLiteRelevanceQueryOperationStore:
         terminal_state: RelevanceQueryOperationState,
         failure_code: str | None,
         now: str,
+        availability_proven: bool = False,
     ) -> RelevanceQueryOperationRecord:
         expected = RelevanceQueryOperationState(expected_state)
         terminal = RelevanceQueryOperationState(terminal_state)
+        if type(availability_proven) is not bool or (
+            availability_proven and terminal is not RelevanceQueryOperationState.SUCCEEDED
+        ):
+            raise RelevanceQueryOperationValidationError(
+                "availability proof requires a successful query operation."
+            )
         if terminal is RelevanceQueryOperationState.SUCCEEDED:
             if expected is not RelevanceQueryOperationState.IN_FLIGHT or failure_code is not None:
                 raise RelevanceQueryOperationValidationError(
@@ -192,26 +203,43 @@ class SQLiteRelevanceQueryOperationStore:
                 raise RelevanceQueryOperationValidationError(
                     "failed relevance terminalization is invalid."
                 )
-        elif terminal is RelevanceQueryOperationState.OUTCOME_UNKNOWN:
+        elif terminal in {
+            RelevanceQueryOperationState.OUTCOME_UNKNOWN,
+            RelevanceQueryOperationState.RESPONSE_REJECTED,
+        }:
             if expected is not RelevanceQueryOperationState.IN_FLIGHT or failure_code is None:
                 raise RelevanceQueryOperationValidationError(
-                    "unknown relevance terminalization is invalid."
+                    "dispatched unsuccessful relevance terminalization is invalid."
                 )
         else:
             raise RelevanceQueryOperationValidationError("terminal_state must be terminal.")
         row = self._connection.execute(
             f"""
             UPDATE relevance_query_operations
-            SET state = ?, failure_code = ?, terminal_at = ?, updated_at = ?
+            SET state = ?, failure_code = ?, terminal_at = ?, updated_at = ?,
+                availability_proven = ?
             WHERE operation_id = ? AND state = ?
+              AND ((? != 'response_rejected' AND ? = 0) OR operation_kind = 'query')
             RETURNING {_COLUMNS}
             """,
-            (terminal.value, failure_code, now, now, operation_id, expected.value),
+            (
+                terminal.value,
+                failure_code,
+                now,
+                now,
+                int(availability_proven),
+                operation_id,
+                expected.value,
+                terminal.value,
+                int(availability_proven),
+            ),
         ).fetchone()
         if row is None:
             replay = self.get(operation_id)
             if replay is not None and (
-                replay.state is terminal and replay.failure_code == failure_code
+                replay.state is terminal
+                and replay.failure_code == failure_code
+                and replay.availability_proven is availability_proven
             ):
                 return replay
             raise RelevanceQueryOperationConflict(
@@ -274,7 +302,15 @@ def _record(row: sqlite3.Row) -> RelevanceQueryOperationRecord:
         updated_at=row["updated_at"],
         nonce_consumed_at=row["nonce_consumed_at"],
         terminal_at=row["terminal_at"],
+        focus_session_id=row["focus_session_id"],
+        availability_proven=_availability_proven(row["availability_proven"]),
     )
+
+
+def _availability_proven(value: object) -> bool:
+    if type(value) is not int or value not in (0, 1):
+        raise RelevanceQueryOperationValidationError("availability proof projection is invalid.")
+    return bool(value)
 
 
 __all__ = (

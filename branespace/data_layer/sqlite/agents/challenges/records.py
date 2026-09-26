@@ -17,6 +17,9 @@ from branespace.kernel.domain.agents.construction.sequential_response_constructi
     SequentialRunResponseConstructionSupervisedChallenge,
     revalidate_sequential_run_response_construction_supervised_challenge,
 )
+from branespace.kernel.domain.agents.sequential.admission.remote_channels import (
+    REMOTE_RUN_CHALLENGE_SCHEMA_ID,
+)
 from branespace.kernel.domain.agents.sequential.admission.sequential_run_challenges import (
     SEQUENTIAL_RUN_SUPERVISED_CHALLENGE_SCHEMA_ID,
     SequentialRunChallengeValidationError,
@@ -89,6 +92,7 @@ CHALLENGE_COLUMNS = (
     *CHALLENGE_PAYLOAD_COLUMNS,
     "response_construction_json",
     "response_construction_display_digest",
+    "remote_channel_json",
 )
 CHALLENGE_COLUMNS_SQL = ",\n                ".join(CHALLENGE_COLUMNS)
 
@@ -126,7 +130,15 @@ def _challenge_from_row_or_none(
         payload = {column: row[column] for column in CHALLENGE_PAYLOAD_COLUMNS}
         response_construction_json = row["response_construction_json"]
         response_construction_display_digest = row["response_construction_display_digest"]
-        if payload["schema_id"] == SEQUENTIAL_RUN_SUPERVISED_CHALLENGE_SCHEMA_ID:
+        remote = payload["schema_id"] == REMOTE_RUN_CHALLENGE_SCHEMA_ID
+        if remote:
+            context = json.loads(row["remote_channel_json"])
+            if canonical_json_bytes(context).decode("utf-8") != row["remote_channel_json"]:
+                raise ValueError
+            payload["remote_channel"] = context
+        elif row["remote_channel_json"] is not None:
+            raise ValueError
+        if payload["schema_id"] == SEQUENTIAL_RUN_SUPERVISED_CHALLENGE_SCHEMA_ID or remote:
             if (
                 response_construction_json is not None
                 or response_construction_display_digest is not None
@@ -193,7 +205,12 @@ def payload_values(
         return tuple(payload[column] for column in columns)
     values = {column: payload[column] for column in CHALLENGE_PAYLOAD_COLUMNS}
     schema_id = values["schema_id"]
-    if schema_id == SEQUENTIAL_RUN_SUPERVISED_CHALLENGE_SCHEMA_ID:
+    values["remote_channel_json"] = (
+        canonical_json_bytes(payload["remote_channel"]).decode("utf-8")
+        if schema_id == REMOTE_RUN_CHALLENGE_SCHEMA_ID
+        else None
+    )
+    if schema_id in (SEQUENTIAL_RUN_SUPERVISED_CHALLENGE_SCHEMA_ID, REMOTE_RUN_CHALLENGE_SCHEMA_ID):
         values["response_construction_json"] = None
         values["response_construction_display_digest"] = None
     elif schema_id == SEQUENTIAL_RUN_RESPONSE_CONSTRUCTION_SUPERVISED_CHALLENGE_SCHEMA_ID:

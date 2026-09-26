@@ -59,6 +59,11 @@ from branespace.kernel.domain.agents.runs.agent_run_primitives import (
     _validate_model_provider_binding,
     _validate_text_blocks,
 )
+from branespace.kernel.domain.governance.remote_channels import (
+    RemoteRouteBinding,
+    require_remote_approval_context,
+    text_commitment,
+)
 from branespace.kernel.domain.models.model_inference import MODEL_INFER_CAPABILITY_NAME
 from branespace.kernel.domain.models.model_inference_authority import (
     DATA_EGRESS_CLASS_DELEGATED,
@@ -75,6 +80,8 @@ from branespace.kernel.domain.substrate.events import (
     validate_payload,
 )
 from branespace.kernel.domain.substrate.json_values import freeze_json_like
+
+REMOTE_AGENT_RUN_INITIATOR_SCHEMA_ID = "agent.run.remote_channel_initiator.v1"
 
 
 @dataclass(frozen=True)
@@ -113,6 +120,24 @@ class AgentRunInitiator:
                 "command_origin": command_origin,
                 "authority_mode": AGENT_RUN_DIRECT_COMMAND_AUTHORITY_MODE,
                 "caller_plugin_id": None,
+            }
+        )
+
+    @classmethod
+    def for_remote_channel(cls, route: RemoteRouteBinding, *, turn_id: str) -> AgentRunInitiator:
+        """Attribution only. The dedicated session owner must still prove live custody."""
+        if type(route) is not RemoteRouteBinding:
+            raise AgentRunContractValidationError("remote initiator route is invalid.")
+        return cls(
+            {
+                "schema_id": REMOTE_AGENT_RUN_INITIATOR_SCHEMA_ID,
+                "schema_version": 1,
+                "kind": "remote_channel",
+                "actor_id": route.actor_id,
+                "command_origin": "remote.channel",
+                "authority_mode": "paired_channel",
+                "caller_plugin_id": None,
+                "remote_channel": route.approval_context(turn_id),
             }
         )
 
@@ -433,15 +458,16 @@ class AgentRunAuthorityScope:
 
 def validate_agent_run_initiator_payload(payload: Any) -> Mapping[str, Any]:
     contract_payload = _json_object(payload, "agent run initiator")
+    remote = contract_payload.get("schema_id") == REMOTE_AGENT_RUN_INITIATOR_SCHEMA_ID
     _require_exact_fields(
         contract_payload,
-        AGENT_RUN_INITIATOR_FIELDS,
+        AGENT_RUN_INITIATOR_FIELDS | {"remote_channel"} if remote else AGENT_RUN_INITIATOR_FIELDS,
         "agent run initiator",
     )
     _require_fixed_text(
         "schema_id",
         contract_payload["schema_id"],
-        AGENT_RUN_INITIATOR_SCHEMA_ID,
+        REMOTE_AGENT_RUN_INITIATOR_SCHEMA_ID if remote else AGENT_RUN_INITIATOR_SCHEMA_ID,
     )
     _require_schema_version(
         contract_payload["schema_version"],
@@ -454,7 +480,24 @@ def validate_agent_run_initiator_payload(payload: Any) -> Mapping[str, Any]:
     authority_mode = _required_text("authority_mode", contract_payload["authority_mode"])
     caller_plugin_id = contract_payload["caller_plugin_id"]
 
-    if kind == AGENT_RUN_PLUGIN_INITIATOR_KIND:
+    if remote:
+        try:
+            require_remote_approval_context(contract_payload["remote_channel"])
+        except ValueError:
+            raise AgentRunContractValidationError("remote initiator context is invalid.") from None
+        if (
+            kind != "remote_channel"
+            or caller_plugin_id is not None
+            or command_origin != "remote.channel"
+            or authority_mode != "paired_channel"
+            or actor_id
+            != "remote.channel:"
+            + text_commitment(
+                contract_payload["remote_channel"]["route_id"],
+            )[7:]
+        ):
+            raise AgentRunContractValidationError("remote initiator fields are invalid.")
+    elif kind == AGENT_RUN_PLUGIN_INITIATOR_KIND:
         if (
             not isinstance(caller_plugin_id, str)
             or caller_plugin_id != actor_id

@@ -14,6 +14,7 @@ from branespace.surfaces.http.application.dependencies import get_http_services
 from branespace.surfaces.http.application.services import HttpServices
 from branespace.surfaces.http.features.extensions.domain_records.contracts import (
     DomainRecordEndpoint,
+    DomainRecordEndpointConflict,
     DomainRecordEndpointInvalid,
     DomainRecordEndpointNotFound,
     DomainRecordEndpointOutcomeUnknown,
@@ -117,7 +118,10 @@ async def post_domain_record_read(
             record_type_id=body.record_type_id,
             declaration_digest=body.declaration_digest,
             record_id=body.record_id,
+            **_expected_authority(body),
         )
+    except DomainRecordEndpointConflict:
+        raise_http_error(409, "Domain-record authority changed. Reopen the record.")
     except DomainRecordEndpointInvalid:
         raise_http_error(422, "Domain-record read is invalid.")
     except DomainRecordEndpointNotFound:
@@ -215,6 +219,7 @@ async def post_domain_record_replace(
         record_id=body.record_id,
         expected_revision=body.expected_revision,
         document=body.document,
+        **_expected_authority(body),
     )
 
 
@@ -244,6 +249,12 @@ async def post_domain_record_tombstone(
         record_id=body.record_id,
         expected_revision=body.expected_revision,
     )
+
+
+def _expected_authority(body: DomainRecordReadRequest | DomainRecordReplaceRequest) -> dict:
+    if body.expected_authority is None:
+        return {}
+    return {"expected_authority": body.expected_authority.model_dump(mode="json")}
 
 
 async def parse_request[RequestType: BaseModel](
@@ -318,6 +329,8 @@ def require_endpoint(services: HttpServices) -> DomainRecordEndpoint:
 async def execute_mutation(command, **values) -> JSONResponse:
     try:
         projection = await run_in_threadpool(command, **values)
+    except DomainRecordEndpointConflict:
+        raise_http_error(409, "Domain-record authority changed. Reopen the record.")
     except DomainRecordEndpointInvalid:
         raise_http_error(422, "Domain-record mutation is invalid.")
     except DomainRecordEndpointOutcomeUnknown as exc:

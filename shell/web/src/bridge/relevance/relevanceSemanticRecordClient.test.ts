@@ -9,6 +9,7 @@ import { parseFederation } from "./relevanceSemanticRecordProtocol";
 import type { TrustedRouteClient } from "../transport/trustedRouteClient";
 import type { DomainRecordOperations } from "../../contracts/records/domainRecords";
 import type {
+  DomainRecordAuthority,
   DomainRecordAuthorityKind,
   DomainRecordAuthorityOperations,
 } from "../../contracts/records/domainRecordAuthorities";
@@ -43,7 +44,8 @@ describe("trusted relevance semantic-record bridge", () => {
       );
       await expect(result).rejects.toBeInstanceOf(expected);
       expect(post).toHaveBeenCalledOnce();
-      expect(records.listDomainRecordTypes).not.toHaveBeenCalled();
+      expect(records.listDomainRecordTypes).toHaveBeenCalledOnce();
+      expect(records.readDomainRecord).not.toHaveBeenCalled();
     }
   });
 
@@ -87,6 +89,7 @@ describe("trusted relevance semantic-record bridge", () => {
       recordTypeId: "example.record.v1",
       declarationDigest: DIGEST_A,
       recordId: RECORD_ID,
+      expectedAuthority: { modeId: "local", settingsRevision: null, scopeDigest: DIGEST_C },
       signal: undefined,
     });
     expect(result).toMatchObject({
@@ -103,6 +106,7 @@ describe("trusted relevance semantic-record bridge", () => {
         relevance: {
           sourcePluginId: "ai.example.records",
           authorityId: "ai.example.records/local",
+          authorityScopeDigest: DIGEST_C,
           federatedRank: 1,
           providers: [{
             providerId: "ai.branespace.relevance.local_vector",
@@ -118,6 +122,79 @@ describe("trusted relevance semantic-record bridge", () => {
         score: 1,
       }],
     });
+    expect(vi.mocked(authorities.listDomainRecordAuthorities).mock.invocationCallOrder[0])
+      .toBeLessThan(post.mock.invocationCallOrder[0]!);
+  });
+
+  test.each(["federation", "canonical read"] as const)(
+    "rejects a connection scope change during %s even when mode, settings revision and record IDs are unchanged",
+    async (during) => {
+      const initial = authorityProjection("external_provider");
+      const current = { ...initial, authorityScopeDigest: DIGEST_D };
+      const authorities = authorityOperations("external_provider");
+      const records = recordOperations();
+      const value = federation();
+      value.routes.participating[0]!.route_kind = "authority_local_provider";
+      value.results[0]!.contributions[0]!.route.route_kind = "authority_local_provider";
+      const swapConnection = () => vi.mocked(authorities.listDomainRecordAuthorities)
+        .mockResolvedValue({ authorities: [current] });
+      const post = vi.fn<TrustedRouteClient["post"]>().mockImplementation(async () => {
+        expect(authorities.listDomainRecordAuthorities).toHaveBeenCalledOnce();
+        if (during === "federation") swapConnection();
+        return value;
+      });
+      if (during === "canonical read") vi.mocked(records.readDomainRecord).mockImplementation(async () => {
+        swapConnection();
+        return canonicalRecord();
+      });
+      const result = await queryRelevanceSemanticRecordNeighborhood(
+        { post } as unknown as TrustedRouteClient, records, authorities,
+        { focusSessionId: SESSION_ID, presentationAnchorBraneId: "message-brane-1" },
+      );
+      expect(records.readDomainRecord).toHaveBeenCalledWith(expect.objectContaining({
+        expectedAuthority: { modeId: "local", settingsRevision: "revision-1", scopeDigest: DIGEST_C },
+      }));
+      expect(result).toMatchObject({ federationState: "unavailable", state: "empty", records: [], edges: [] });
+    },
+  );
+
+  test("includes the canonical authority scope in projection identity", async () => {
+    const first = await query(federation());
+    const authorities = authorityOperations();
+    vi.mocked(authorities.listDomainRecordAuthorities).mockResolvedValue({
+      authorities: [{ ...authorityProjection(), authorityScopeDigest: DIGEST_D }],
+    });
+    const second = await query(federation(), recordOperations(), authorities);
+    expect(first.records[0]?.relevance.authorityScopeDigest).toBe(DIGEST_C);
+    expect(second.records[0]?.relevance.authorityScopeDigest).toBe(DIGEST_D);
+    expect(first.projectionIdentity).not.toBe(second.projectionIdentity);
+  });
+
+  test("retains legacy reads without fabricating an exact authority scope", async () => {
+    const { authorityScopeDigest: _scope, ...legacy } = authorityProjection();
+    const authorities = authorityOperations();
+    vi.mocked(authorities.listDomainRecordAuthorities).mockResolvedValue({ authorities: [legacy] });
+    const records = recordOperations();
+    const result = await query(federation(), records, authorities);
+    expect(result.federationState).toBe("complete");
+    expect(result.records[0]?.relevance).not.toHaveProperty("authorityScopeDigest");
+    expect(vi.mocked(records.readDomainRecord).mock.calls[0]![0]).not.toHaveProperty("expectedAuthority");
+  });
+
+  test.each(["missing scope", "not ready"] as const)("rejects a current authority with %s", async (failure) => {
+    const authority = authorityProjection();
+    const authorities = authorityOperations();
+    vi.mocked(authorities.listDomainRecordAuthorities).mockResolvedValue({ authorities: [{
+      ...authority,
+      ...(failure === "missing scope" ? { authorityScopeDigest: null } : {
+        modes: authority.modes.map((mode) => ({ ...mode, ready: false, blockerCodes: ["authorization_required"] })),
+      }),
+    }] });
+    const records = recordOperations();
+    await expect(query(federation(), records, authorities)).resolves.toMatchObject({
+      federationState: "unavailable", records: [],
+    });
+    expect(records.readDomainRecord).not.toHaveBeenCalled();
   });
 
   test("rejects raw scores and route collections beyond the closed bounds", async () => {
@@ -599,32 +676,37 @@ function authorityOperations(
 ): DomainRecordAuthorityOperations {
   return {
     listDomainRecordAuthorities: vi.fn().mockResolvedValue({
-      authorities: [{
-        pluginId: "ai.example.records",
-        pluginVersion: "1.0.0",
-        manifestDigest: DIGEST_B,
-        settingsRevision: kind === "external_provider" ? "revision-1" : null,
-        selectedModeId: "local",
-        recordTypeIds: ["example.record.v1"],
-        disclosureCodes: [
-          "remote_canonical_ownership",
-          "user_owned_remote_egress",
-          "remote_record_mutation",
-          "no_synchronization",
-          "dataset_switch",
-        ],
-        modes: [{
-          modeId: "local",
-          kind,
-          selected: true,
-          ready: true,
-          blockerCodes: [],
-        }],
-      }],
+      authorities: [authorityProjection(kind)],
     }),
     inspectDomainRecordAuthority: vi.fn(),
     selectExternalDomainRecordAuthority: vi.fn(),
     selectLocalDomainRecordAuthority: vi.fn(),
+  };
+}
+
+function authorityProjection(kind: DomainRecordAuthorityKind = "core_local"): DomainRecordAuthority {
+  return {
+    pluginId: "ai.example.records",
+    pluginVersion: "1.0.0",
+    manifestDigest: DIGEST_B,
+    settingsRevision: kind === "external_provider" ? "revision-1" : null,
+    authorityScopeDigest: DIGEST_C,
+    selectedModeId: "local",
+    recordTypeIds: ["example.record.v1"],
+    disclosureCodes: [
+      "remote_canonical_ownership",
+      "user_owned_remote_egress",
+      "remote_record_mutation",
+      "no_synchronization",
+      "dataset_switch",
+    ],
+    modes: [{
+      modeId: "local",
+      kind,
+      selected: true,
+      ready: true,
+      blockerCodes: [],
+    }],
   };
 }
 

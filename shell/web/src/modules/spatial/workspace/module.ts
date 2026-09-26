@@ -124,6 +124,8 @@ class SpatialFallbackController implements Disposable {
       previewSatellite: (id) => this.previewSatellite(id),
       selectSatellite: (id) => this.selectSatellite(id),
       selectDomainRecord: (id, trigger) => this.selectDomainRecord(id, trigger),
+      supportsInteractiveRecord: (id) => this.#records.supportsInteractive(id),
+      openInteractiveRecord: (id, trigger) => this.openInteractiveRecord(id, trigger),
       preview: (id) => this.preview(id),
       clearPreview: (id) => this.clearPreview(id),
       toggleSelection: (id) => this.toggleSelection(id),
@@ -275,9 +277,9 @@ class SpatialFallbackController implements Disposable {
       this.refresh();
     } else if (change === "catalog") {
       this.rebuildCards();
-    } else if (change === "status") {
-      this.updateStatus();
     } else {
+      // Currentness changes must also fence the retained cards and media-facing
+      // renderer, even when the record result itself has not changed yet.
       this.rebuildCards();
       this.renderInspector();
       this.syncRendererProjection();
@@ -477,16 +479,14 @@ class SpatialFallbackController implements Disposable {
       return;
     const count = this.#satelliteById.size;
     const suffix = `${count} related result${count === 1 ? "" : "s"}`;
-    // Loading is announced by the skeleton's status region. Invalidation
-    // alone is not a warning, including for screen-reader users.
+    // Routine background refresh stays quiet. Invalidation alone is not a
+    // warning, including for screen-reader users; announce validated results.
     this.chrome.announce(this.#neighborhoodFreshness === "current"
       ? `${suffix} loaded.`
       : "");
   }
 
   private previewSatellite(satelliteId: string | undefined): void {
-    if (satelliteId === undefined && this.#perspective.fullSpatial && this.#hoveredSatelliteId)
-      return;
     if (satelliteId !== undefined && !this.satelliteIsCurrent(satelliteId)) {
       satelliteId = undefined;
     }
@@ -600,6 +600,15 @@ class SpatialFallbackController implements Disposable {
     }
   }
 
+  private async openInteractiveRecord(identity: string, trigger?: HTMLElement): Promise<void> {
+    const target = this.#records.targets.get(identity);
+    if (target === undefined) return;
+    const opened = await this.#records.openInteractive(identity, trigger);
+    if (!this.#disposed) this.chrome.announce(opened
+      ? `Opened interactive view: ${target.node.label}.`
+      : `Could not open the current interactive view: ${target.node.label}.`);
+  }
+
   private preview(itemId: string): void {
     this.#hoveredId = itemId;
     this.#hoveredSatelliteId = undefined;
@@ -681,7 +690,6 @@ class SpatialFallbackController implements Disposable {
       operations: () => this.options.feedback?.(),
       subject: () => this.feedbackSubject(identity),
       signal: this.#abort.signal,
-      changed: () => this.options.onFeedbackChanged?.()
     });
   }
 

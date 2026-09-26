@@ -79,6 +79,7 @@ __all__ = (
 )
 
 SEQUENTIAL_RUN_COMPUTER_INTENT_SCHEMA_ID = "computer.execute.intent.run_delegated.v1"
+REMOTE_RUN_COMPUTER_INTENT_SCHEMA_ID = "computer.execute.intent.remote_channel.v1"
 SEQUENTIAL_RUN_COMPUTER_TERMINAL_SCHEMA_ID = "computer.execute.terminal.run_delegated.v1"
 
 SEQUENTIAL_RUN_COMPUTER_EVENT_SOURCE = "kernel.computer.execution"
@@ -244,7 +245,9 @@ def build_sequential_run_computer_execution_intent(
         )
     intent = SequentialRunComputerExecutionIntent(
         {
-            "schema_id": SEQUENTIAL_RUN_COMPUTER_INTENT_SCHEMA_ID,
+            "schema_id": REMOTE_RUN_COMPUTER_INTENT_SCHEMA_ID
+            if exact_delegation.scope.payload["command_origin"] == "remote.channel"
+            else SEQUENTIAL_RUN_COMPUTER_INTENT_SCHEMA_ID,
             "schema_version": 1,
             "operation_id": operation_id,
             "invocation_id": invocation_id,
@@ -287,7 +290,8 @@ def validate_sequential_run_computer_execution_intent_payload(value: Any) -> Map
         _INTENT_FIELDS,
         "run-delegated computer intent",
     )
-    schema(payload, SEQUENTIAL_RUN_COMPUTER_INTENT_SCHEMA_ID)
+    remote = payload["schema_id"] == REMOTE_RUN_COMPUTER_INTENT_SCHEMA_ID
+    schema(payload, REMOTE_RUN_COMPUTER_INTENT_SCHEMA_ID if remote else SEQUENTIAL_RUN_COMPUTER_INTENT_SCHEMA_ID)
     for field_name in (
         "operation_id",
         "invocation_id",
@@ -299,10 +303,12 @@ def validate_sequential_run_computer_execution_intent_payload(value: Any) -> Map
         uuid(field_name, payload[field_name])
     integer("move_sequence", payload["move_sequence"], minimum=1)
     integer("allowance_ordinal", payload["allowance_ordinal"], minimum=1, maximum=MAX_EXACT_INTEGER)
-    literal("actor_id", payload["actor_id"], SEQUENTIAL_RUN_ACTOR_ID)
+    policy = validate_sequential_run_computer_policy_payload(payload["policy"])
+    literal("actor_id", payload["actor_id"], policy["actor_id"] if remote else SEQUENTIAL_RUN_ACTOR_ID)
     if (
-        payload["command_origin"] not in {"local.cli", "local.http"}
+        payload["command_origin"] not in ({"remote.channel"} if remote else {"local.cli", "local.http"})
         or type(payload["command_origin"]) is not str
+        or remote != (policy["allowed_origins"] == ("remote.channel",))
     ):
         raise SequentialRunComputerExecutionValidationError("command_origin is unsupported.")
     text("authority_scope", payload["authority_scope"], maximum=8_192)

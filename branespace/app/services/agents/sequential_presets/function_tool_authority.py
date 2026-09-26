@@ -668,6 +668,32 @@ class FunctionToolProfileAuthority:
                     value["data_egress_class"],
                     None,
                 )
+        if (
+            self._memory is not None
+            and self._computer.policy.payload["schema_id"]
+            == "computer.execute.remote_channel.policy.v1"
+        ):
+            # A phone turn must never create the exact Memory grants that the
+            # local initial ceremony normally supplies. Review them locally.
+            for role, plan in (
+                ("memory_recall", self._memory._recall_admitted.plan),
+                ("memory_observe", self._memory._observe_admitted.plan),
+            ):
+                if len(plan.participants) != 1:
+                    raise FunctionToolAuthorityUnavailable("channel_memory_pair_unavailable")
+                participant = plan.participants[0]
+                append(
+                    role,
+                    participant.binding.capability_name,
+                    participant.provider.risk_class,
+                    participant.authority_scope,
+                    None,
+                    participant.provider.provider_id,
+                    role,
+                    "selected_memory_provider_and_locally_authorized_model_dependencies",
+                    None,
+                    grant_caller=participant.binding.caller_plugin_id,
+                )
         if self._memory_children is not None:
             for child in self._memory_children.requirements:
                 scope_type = (

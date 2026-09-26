@@ -28,7 +28,7 @@ from branespace.app.services.agents.sessions import (
     AgentSessionTurnView,
     AgentSessionUnavailable,
     AgentSessionView,
-    read_agent_session_corpus_revision,
+    read_agent_session_corpus_revision_details,
 )
 from branespace.app.services.agents.sessions.construction.review import (
     ConversationConstructionReviewError,
@@ -106,12 +106,15 @@ class AppAgentSessionEndpoint:
 
     def corpus_revision(self) -> AgentSessionCorpusRevisionProjection:
         try:
-            revision = read_agent_session_corpus_revision(
+            revision, non_feedback_revision = read_agent_session_corpus_revision_details(
                 app_home=self._service.app_home,
             )
         except AgentSessionUnavailable as exc:
             raise AgentSessionEndpointUnavailable(str(exc)) from None
-        return AgentSessionCorpusRevisionProjection(revision=revision)
+        return AgentSessionCorpusRevisionProjection(
+            revision=revision,
+            non_feedback_revision=non_feedback_revision,
+        )
 
     def activity_snapshot(
         self,

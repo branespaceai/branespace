@@ -2,6 +2,7 @@ import type { Disposable } from "../../../composition/contracts";
 
 export type SpatialCandidateCorpusObservation =
   | "changed"
+  | "feedback_changed"
   | "unavailable"
   | "recovered";
 
@@ -20,7 +21,7 @@ export class SpatialCandidateCorpusMonitor {
   #revision: number | undefined;
   #available: boolean | undefined;
 
-  observeRevision(revision: number): void {
+  observeRevision(revision: number, feedbackOnly = false): void {
     requireCorpusRevision(revision);
     const previousRevision = this.#revision;
     const previousAvailability = this.#available;
@@ -34,7 +35,7 @@ export class SpatialCandidateCorpusMonitor {
       return;
     }
     if (previousRevision !== undefined && revision > previousRevision) {
-      this.#notify("changed");
+      this.#notify(feedbackOnly ? "feedback_changed" : "changed");
     }
   }
 

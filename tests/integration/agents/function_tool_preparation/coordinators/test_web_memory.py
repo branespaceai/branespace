@@ -4,10 +4,11 @@ from __future__ import annotations
 
 import sys
 import unittest
-from contextlib import ExitStack
-from threading import Lock, local
+from contextlib import ExitStack, closing
+from threading import Event, Lock, Thread, get_ident, local
 from unittest.mock import Mock, patch
 
+from branespace.app.runtime.plugins import snapshot_imports
 from branespace.app.runtime.plugins import sources as plugin_sources
 from branespace.app.services.agents.runs.function_tools.inspection.runs import (
     inspect_function_tool_run,
@@ -24,10 +25,16 @@ from branespace.app.services.agents.runs.sequential.memory.preparation.currentne
 from branespace.app.services.agents.sequential_presets.function_tool_grant_reviews import (
     FunctionToolGrantReviews,
 )
+from branespace.app.services.agents.tools.authority.operation_approval import (
+    FunctionToolOperationApprovals,
+)
 from branespace.app.services.memory.operation_authority.caller_execution_identity import (
     _MemoryProfileCallerExecutionIdentity,
 )
+from branespace.data_layer.sqlite.database import manager
 from branespace.data_layer.sqlite.extensions.plugins import active_generation_fences as fences
+from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
+from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from tests.integration.agents.function_tool_preparation.profiles import (
     test_preparation as profile_fixture,
 )
@@ -193,6 +200,75 @@ class FunctionToolWebMemoryHttpTests(unittest.TestCase):
         # This complete fixed profile previously required 2,359 discoveries.
         # Keep room for new boundaries without restoring repeated join scans.
         self.assertLessEqual(self.source_discovery_count, 1150)
+
+    def test_pending_tool_review_keeps_writer_free_while_waiting_for_callback_gate(self):
+        refresh = FunctionToolOperationApprovals._refresh
+        observed = []
+        outcomes = []
+
+        def refresh_with_competing_callback(owner):
+            if observed:
+                return refresh(owner)
+            observed.append(True)
+            held, waiting_for_callback = Event(), Event()
+            callback_gate = snapshot_imports._PLUGIN_RUNTIME_IMPORT_LOCK
+            run_thread = get_ident()
+
+            class ObservedLock:
+                def __enter__(self):
+                    if get_ident() == run_thread:
+                        waiting_for_callback.set()
+                    return callback_gate.__enter__()
+
+                def __exit__(self, *values):
+                    return callback_gate.__exit__(*values)
+
+            def competing_callback():
+                try:
+                    # Force the same gate-before-writer order as another Run's
+                    # initialization. The pending review must not hold SQLite's
+                    # writer while it waits for this callback to finish.
+                    with callback_gate:
+                        held.set()
+                        if not waiting_for_callback.wait(5):
+                            raise AssertionError("tool review did not approach the callback gate")
+                        with (
+                            closing(
+                                manager.connect_existing_database(
+                                    manager.database_path(self.http.h.home), busy_timeout_ms=750
+                                )
+                            ) as connection,
+                            SQLiteUnitOfWork(connection).transaction(),
+                        ):
+                            SQLiteEventStore(connection).append(
+                                event_type="fixture.concurrent_run.progress",
+                                source="fixture.concurrent_run",
+                                actor_id=None,
+                                payload={},
+                            )
+                    outcomes.append("committed")
+                except BaseException as error:
+                    outcomes.append(error)
+
+            with patch.object(snapshot_imports, "_PLUGIN_RUNTIME_IMPORT_LOCK", ObservedLock()):
+                callback = Thread(target=competing_callback, daemon=True)
+                callback.start()
+                try:
+                    if not held.wait(5):
+                        raise AssertionError("competing callback did not acquire its gate")
+                    return refresh(owner)
+                finally:
+                    waiting_for_callback.set()
+                    callback.join(5)
+                    if callback.is_alive():
+                        outcomes.append("callback_did_not_finish")
+
+        with patch.object(
+            FunctionToolOperationApprovals, "_refresh", refresh_with_competing_callback
+        ):
+            self.http.exercise_hosted_tool_worker(retire=False)
+        self.assertEqual(observed, [True])
+        self.assertEqual(outcomes, ["committed"])
 
 
 class FunctionToolHttpReadPollingTests(unittest.TestCase):

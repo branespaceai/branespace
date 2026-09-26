@@ -1,0 +1,275 @@
+import type { JsonValue } from "../../contracts/plugins/pluginSettings";
+import type { DomainRecordDocument } from "../../contracts/records/domainRecords";
+import { canonicalJsonV1Bytes, type CanonicalJsonValue } from "../../presenter/canonicalJson";
+
+export const SANDBOX_VIEW_PROTOCOL = "branespace.sandbox_view.bridge.v1";
+export const SANDBOX_VIEW_PROTOCOL_V2 = "branespace.sandbox_view.bridge.v2";
+export const SANDBOX_VIEW_PROTOCOL_V3 = "branespace.sandbox_view.bridge.v3";
+export const SANDBOX_VIEW_HOST_PROTOCOL = "branespace.sandbox_view.host.v1";
+const MAX_MESSAGE_BYTES = 1_048_576;
+const MAX_REQUEST_ID_LENGTH = 128;
+const MAX_CURSOR_LENGTH = 512;
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const ROUTE_ID = /^[a-z0-9](?:[a-z0-9._-]{0,254})$/;
+
+const METHODS = new Set<SandboxViewMethod>([
+  "context.read",
+  "domain_records.propose_update",
+  "plugin.operation",
+  "domain_records.query",
+  "domain_records.read",
+  "domain_records.present_create",
+  "domain_records.present_update",
+  "domain_records.present_delete",
+]);
+
+export type SandboxViewMethod =
+  | "context.read"
+  | "domain_records.propose_update"
+  | "plugin.operation"
+  | "domain_records.query"
+  | "domain_records.read"
+  | "domain_records.present_create"
+  | "domain_records.present_update"
+  | "domain_records.present_delete";
+
+export type ParsedRequest = RecordRequest | OperationRequest | ContextReadRequest | RecordProposalRequest;
+interface ContextReadRequest {
+  readonly requestId: string;
+  readonly method: "context.read";
+}
+interface RecordProposalRequest {
+  readonly requestId: string;
+  readonly method: "domain_records.propose_update";
+  readonly expectedRevision: number;
+  readonly document: DomainRecordDocument;
+}
+interface OperationRequest {
+  readonly requestId: string;
+  readonly method: "plugin.operation";
+  readonly operationId: string;
+  readonly payload: Readonly<Record<string, JsonValue>>;
+}
+interface RecordRequest {
+  readonly requestId: string;
+  readonly method: Exclude<SandboxViewMethod, "plugin.operation" | "context.read" | "domain_records.propose_update">;
+  readonly recordTypeId: string;
+  readonly limit?: number;
+  readonly cursor?: string;
+  readonly recordId?: string;
+}
+
+export function parseRequest(value: unknown, mountNonce: string, protocol = SANDBOX_VIEW_PROTOCOL): ParsedRequest {
+  const record = requireObject(value);
+  const method = requireEnum(record.method, METHODS);
+  if (method === "context.read" || method === "domain_records.propose_update") {
+    requireExactKeys(record, ["protocol", "kind", "mount_nonce", "request_id", "method",
+      ...(method === "context.read" ? [] : ["expected_revision", "document"])]);
+    if (protocol !== SANDBOX_VIEW_PROTOCOL_V3 || record.protocol !== protocol ||
+        record.kind !== "request" || record.mount_nonce !== mountNonce) throw new TypeError();
+    const requestId = requireText(record.request_id, 1, MAX_REQUEST_ID_LENGTH);
+    if (method === "context.read") return { method, requestId };
+    const document = requireObject(record.document);
+    requireStrictJson(document);
+    if (canonicalJsonV1Bytes(document as CanonicalJsonValue).byteLength > 65_536) throw new TypeError();
+    return { method, requestId, document: document as DomainRecordDocument,
+      expectedRevision: requireInteger(record.expected_revision, 1, Number.MAX_SAFE_INTEGER) };
+  }
+  if (method === "plugin.operation") {
+    requireExactKeys(record, ["protocol", "kind", "mount_nonce", "request_id", "method", "operation_id", "payload"]);
+    if ((protocol !== SANDBOX_VIEW_PROTOCOL_V2 && protocol !== SANDBOX_VIEW_PROTOCOL_V3) || record.protocol !== protocol || record.kind !== "request" || record.mount_nonce !== mountNonce) throw new TypeError();
+    const payload = requireObject(record.payload);
+    if (canonicalJsonV1Bytes(payload as CanonicalJsonValue).byteLength > 65_536) throw new TypeError();
+    return { method, requestId: requireText(record.request_id, 1, MAX_REQUEST_ID_LENGTH),
+      operationId: requireMatchingText(record.operation_id, ROUTE_ID), payload: payload as Record<string, JsonValue> };
+  }
+  // Contextual grants disclose one host-bound subject. Broader reads and
+  // workflows require a separately declared typed plugin operation.
+  if (protocol === SANDBOX_VIEW_PROTOCOL_V3) throw new TypeError();
+  const common = ["protocol", "kind", "mount_nonce", "request_id", "method", "record_type_id"];
+  const optional: string[] = [];
+  if (method === "domain_records.query") {
+    common.push("limit");
+    optional.push("cursor");
+  } else if (method !== "domain_records.present_create") {
+    common.push("record_id");
+  }
+  requireExactKeys(record, common, optional);
+  if (
+    record.protocol !== protocol ||
+    record.kind !== "request" ||
+    record.mount_nonce !== mountNonce
+  ) throw new TypeError();
+  const requestId = requireText(record.request_id, 1, MAX_REQUEST_ID_LENGTH);
+  const recordTypeId = requireMatchingText(record.record_type_id, ROUTE_ID);
+  if (method === "domain_records.query") {
+    return {
+      requestId,
+      method,
+      recordTypeId,
+      limit: requireInteger(record.limit, 1, 50),
+      ...(record.cursor === undefined
+        ? {}
+        : { cursor: requireUnpaddedText(record.cursor, 1, MAX_CURSOR_LENGTH) }),
+    };
+  }
+  return {
+    requestId,
+    method,
+    recordTypeId,
+    ...(method === "domain_records.present_create"
+      ? {}
+      : { recordId: requireMatchingText(record.record_id, UUID) }),
+  };
+}
+
+export function safeRequestAddress(value: unknown, mountNonce: string, protocol = SANDBOX_VIEW_PROTOCOL): string | undefined {
+  try {
+    const record = requireObject(value);
+    if (
+      record.protocol !== protocol ||
+      record.kind !== "request" ||
+      record.mount_nonce !== mountNonce
+    ) return undefined;
+    return requireText(record.request_id, 1, MAX_REQUEST_ID_LENGTH);
+  } catch {
+    return undefined;
+  }
+}
+
+export function isReadyMessage(value: unknown, mountNonce: string, protocol = SANDBOX_VIEW_PROTOCOL): boolean {
+  try {
+    const record = requireObject(value);
+    requireExactKeys(record, ["protocol", "kind", "mount_nonce"]);
+    return record.protocol === protocol &&
+      record.kind === "ready" &&
+      record.mount_nonce === mountNonce;
+  } catch {
+    return false;
+  }
+}
+
+export function messageWithinBound(value: unknown, maximumBytes = MAX_MESSAGE_BYTES): boolean {
+  try {
+    requireStrictJson(value);
+    return canonicalJsonV1Bytes(value as CanonicalJsonValue).byteLength <=
+      maximumBytes;
+  } catch {
+    return false;
+  }
+}
+
+export function hostMessage(
+  value: unknown,
+  challenge: string,
+): { readonly kind: "ready" | "installed" | "failed" } | undefined {
+  try {
+    const record = requireObject(value);
+    const kind = requireEnum(
+      record.kind,
+      new Set(["ready", "installed", "failed"] as const),
+    );
+    requireExactKeys(
+      record,
+      kind === "failed"
+        ? ["protocol", "kind", "challenge", "message"]
+        : ["protocol", "kind", "challenge"],
+    );
+    if (
+      record.protocol !== SANDBOX_VIEW_HOST_PROTOCOL ||
+      record.challenge !== challenge
+    ) return undefined;
+    if (kind === "failed") requireText(record.message, 1, 256);
+    return { kind };
+  } catch {
+    return undefined;
+  }
+}
+
+function requireObject(value: unknown): Record<string, unknown> {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    throw new TypeError();
+  }
+  return value as Record<string, unknown>;
+}
+
+function requireExactKeys(
+  record: Record<string, unknown>,
+  required: readonly string[],
+  optional: readonly string[] = [],
+): void {
+  const allowed = new Set([...required, ...optional]);
+  if (
+    !required.every((key) => Object.hasOwn(record, key)) ||
+    Object.keys(record).some((key) => !allowed.has(key))
+  ) throw new TypeError();
+}
+
+function requireEnum<T extends string>(value: unknown, allowed: ReadonlySet<T>): T {
+  if (typeof value !== "string" || !allowed.has(value as T)) throw new TypeError();
+  return value as T;
+}
+
+function requireMatchingText(value: unknown, pattern: RegExp): string {
+  if (typeof value !== "string" || !pattern.test(value)) throw new TypeError();
+  return value;
+}
+
+function requireInteger(value: unknown, minimum: number, maximum: number): number {
+  if (!Number.isSafeInteger(value) || (value as number) < minimum || (value as number) > maximum) {
+    throw new TypeError();
+  }
+  return value as number;
+}
+
+function requireText(value: unknown, minimum: number, maximum: number): string {
+  if (typeof value !== "string" || [...value].length < minimum || [...value].length > maximum) {
+    throw new TypeError();
+  }
+  return value;
+}
+
+function requireUnpaddedText(
+  value: unknown,
+  minimum: number,
+  maximum: number,
+): string {
+  const text = requireText(value, minimum, maximum);
+  if (text.trim() !== text) throw new TypeError();
+  return text;
+}
+
+function requireStrictJson(value: unknown, depth = 0): void {
+  if (depth > 32) throw new TypeError();
+  if (
+    value === null ||
+    typeof value === "boolean" ||
+    typeof value === "string"
+  ) return;
+  if (typeof value === "number") {
+    if (!Number.isSafeInteger(value) || Object.is(value, -0)) throw new TypeError();
+    return;
+  }
+  if (Array.isArray(value)) {
+    const keys = Reflect.ownKeys(value);
+    if (keys.some((key) => typeof key !== "string")) throw new TypeError();
+    for (let index = 0; index < value.length; index += 1) {
+      if (!Object.hasOwn(value, index)) throw new TypeError();
+      requireStrictJson(value[index], depth + 1);
+    }
+    return;
+  }
+  if (typeof value !== "object" || value === null) throw new TypeError();
+  const prototype = Object.getPrototypeOf(value);
+  if (prototype !== Object.prototype && prototype !== null) throw new TypeError();
+  for (const key of Reflect.ownKeys(value)) {
+    if (typeof key !== "string") throw new TypeError();
+    const descriptor = Object.getOwnPropertyDescriptor(value, key);
+    if (
+      descriptor === undefined ||
+      !descriptor.enumerable ||
+      !("value" in descriptor)
+    ) throw new TypeError();
+    requireStrictJson(descriptor.value, depth + 1);
+  }
+}

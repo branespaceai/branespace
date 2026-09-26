@@ -67,6 +67,9 @@ can:
 - explicitly probe, trust, enable, and browse official or custom plugin-registry
   sources without granting them package-install authority;
 - inspect capabilities, bindings, permissions, connections, and runtime state;
+- open System → Notification Center for a persistent local inbox and paginated
+  ongoing work, including owner-reported indexing progress; explicitly mark
+  notices read or dismiss them without approving or retrying their operations;
 - create and inspect local conversation graphs and bounded context windows;
 - submit, reopen, rename, archive, cancel, and inspect durable Agentic sessions
   from the CLI or the disposable Web Shell projection;
@@ -126,6 +129,16 @@ branespace plugins list \
 
 This combines inert source discovery with durable lifecycle inspection. It
 does not import plugin runtime modules or activate anything.
+
+### Pair an iMessage channel (R&D)
+
+The independent `channel.imessage` plugin connects an explicitly paired chat to
+a saved function-tool Agent Profile, with one-use phone approvals and canonical
+conversation replies. Local setup and foreground hosting use `branespace channels`.
+Follow the [setup guide](docs/design/channels/imessage-integration.md) for the
+separate transport, Profile and disclosure permissions. The installed-plugin
+rehearsal uses a simulated native helper; real Mac/iPhone interoperability has
+not yet been verified.
 
 ### Configure a plugin registry source
 
@@ -210,8 +223,9 @@ commands and the optional local docs process are documented in
 [Plugin workspace and local Registry development](docs/development/plugin-workspace-and-local-registry.md).
 That fixed-origin Vite topology uses durable v2 browser pairing. After the
 initial trusted launch, the paired browser can reopen the root bookmark and
-recover across Core restarts. Development still retains manual process
-ownership; browser recovery does not add an installed runtime supervisor.
+recover across Core restarts. The `serve --shell-url` launcher owns controlled
+Core replacement after plugin changes while retaining its listener and browser
+binding. Vite and the Registry remain separately started processes.
 The Registry uses a strict port: if a second launch reports that `5179` is
 already in use, verify and reuse the expected healthy Registry instead of
 moving it to an arbitrary port.
@@ -263,7 +277,11 @@ branespace serve \
 
 The status endpoint is then available at
 `http://127.0.0.1:8765/api/v1/status`. Non-loopback exposure is outside the
-current support and security envelope.
+current support and security envelope. With the separate Vite Shell, add
+`--shell-url http://127.0.0.1:5173/`. This launch supervises Core so successful
+plugin lifecycle changes can apply through a controlled replacement and browser
+reconnection on the same ports. Vite remains separately owned; plain `serve`
+without a Shell URL does not supervise runtime replacement.
 
 ### Create and verify a stopped-node snapshot
 
@@ -349,6 +367,33 @@ Before changing an architectural boundary, start at the
 [ADR register](docs/adr/README.md), follow its current decision spine, and read
 only the governing decisions for the change. An implementation step does not
 automatically justify a new ADR.
+
+### Local notifications
+
+The Notification Center stores immutable plain-text notices in `notifications`,
+local-operator read/dismiss state in `notification_attention`, and a checked
+projection marker in `notification_projection`. These are projections of
+canonical notification events and branes, not a competing event or task store.
+The inbox is shared by this installation's authorized browser profiles.
+
+An activated plugin with an exact runtime artifact revision can publish from
+its admitted app-lifecycle hook using
+`context.publish_notification(source_key="ready.v1", title="Ready", body="Local setup completed.")`.
+The host supplies plugin and release provenance. Titles are limited to 160
+characters, bodies to 2,000, and source keys to 128; each callback permits at
+most 16 publication attempts. Use a stable key for the same immutable fact;
+changed content requires a new key. Handle unavailable publication separately
+from the operation's outcome. The publisher expires with the hook, including
+timeout or cancellation, and cannot be retained for later background work.
+
+Core currently publishes Agent-turn completion and confirmed local-index
+promotion notices. Delivery is best effort after the owner commits: a crash in
+between can lose a notice without changing the operation. Arbitrary scheduled
+jobs and messaging receivers do not yet have an admitted background publisher.
+Model and Memory invocation contexts deliberately expose none. Never copy
+secrets, prompts, private provider content, or raw errors into a notice.
+Ongoing work reads existing owners independently of notification delivery;
+provider-private progress remains indeterminate where no public count exists.
 
 ## Security and privacy
 

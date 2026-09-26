@@ -9,15 +9,17 @@ import json
 import shutil
 import time
 import unittest
-from contextlib import nullcontext
+from contextlib import ExitStack, nullcontext
 from dataclasses import replace
 from datetime import UTC, datetime
 from unittest.mock import patch
 from uuid import uuid4
 
 from branespace.app.runtime.plugins.artifacts import stage_plugin_runtime_artifacts
+from branespace.app.services.agents.runs.sequential.preparation.session import diagnostics
 from branespace.app.services.agents.tools.execution.local import (
     ToolInvocationOutcomeUnknown,
+    ToolOAuthPreparationUnavailable,
 )
 from branespace.app.services.agents.tools.preparation.options import FunctionToolOptionsCatalog
 from branespace.app.services.extensions.runtime import (
@@ -27,6 +29,7 @@ from branespace.app.services.extensions.runtime import (
 from branespace.app.services.governance.authorizations.custody.credentials import (
     OAuthCredentialVault,
 )
+from branespace.app.services.governance.authorizations.lifecycle import readiness
 from branespace.app.services.governance.authorizations.lifecycle import refresh as refresh_attempt
 from branespace.app.services.governance.connections.catalog.sources import (
     CustomRemoteSourceCommands,
@@ -52,6 +55,7 @@ from tests.integration.agents.function_tool_preparation.profiles import test_pre
 from tests.integration.agents.function_tools.execution import test_remote as execution
 from tests.integration.agents.function_tools.profiles.test_tool_options import QUERY
 from tests.integration.extensions.authorization.catalog import test_oauth_mcp as oauth
+from tests.support.connections.sqlite_contention import pending_commit
 from tests.support.extensions.contract_sidecars import install_and_activate
 from tests.support.extensions.mcp_gateway import fault_server, reply, stage_gateway, tool
 from tests.support.plugins.catalog import conformance_plugin_directory
@@ -167,6 +171,84 @@ class OAuthRemoteToolExecutionTests(unittest.TestCase):
             self.f = execution.RemoteFunctionToolExecutionTests()
             self.addCleanup(self.f.doCleanups)
             self.f.setUp(base=base, remote_only=True)
+
+    def test_pre_reservation_failure_reports_only_host_sites_without_credential_access(self):
+        self.prepare()
+        command = self.f.proposal(index=0)
+
+        def unavailable(*_args):
+            try:
+                exec(compile("raise RuntimeError('private argument')", "/private/token.py", "exec"))
+            except RuntimeError:
+                raise ValueError(TOKEN) from None
+
+        with (
+            patch.object(self.f.executor, "_refresh_before_reservation", side_effect=unavailable),
+            patch.object(self.base.vault, "read_secret") as read_secret,
+            patch.object(self.f.journal, "reserve") as reserve,
+            self.assertLogs(diagnostics._LOGGER, level="WARNING") as captured,
+            self.assertRaises(ToolOAuthPreparationUnavailable) as failure,
+        ):
+            self.f.executor.invoke(**command)
+        self.assertEqual(failure.exception.diagnostic_code, "authorization_required")
+        read_secret.assert_not_called()
+        reserve.assert_not_called()
+        self.assertEqual(self.f.journal._store.list_for_run(self.h.run.id), ())
+        self.assertEqual(len(self.h.store.list_moves_for_run(self.h.run.id)), 1)
+        message = " ".join(captured.output)
+        self.assertIn("stage=credential_preparation", message)
+        self.assertIn("challenge=" + command["approval"].payload["challenge_id"], message)
+        self.assertIn("governance.connections.execution.tools:", message)
+        for private in (
+            TOKEN,
+            "private argument",
+            "/private/token.py",
+            "ValueError",
+            "RuntimeError",
+        ):
+            self.assertNotIn(private, message)
+
+    def test_oauth_preparation_releases_its_reader_before_rechecking_runtime_frontier(self):
+        self.prepare()
+        command = self.f.proposal(index=0)
+        # Only the competing frontier read has a shortened timeout. The writer
+        # keeps its normal bound, so the old second-reader cycle fails first.
+        reader = self.h.mounted._published_currentness.reader._connection
+        reader.execute("PRAGMA busy_timeout = 250")
+        source_join = readiness.inspect_oauth_discovery_source
+        resolve = self.base.catalog._authority._oauth
+        contended = []
+
+        with ExitStack() as writers:
+
+            def join(**fields):
+                if not contended:
+                    self.assertTrue(fields["database"].in_transaction)
+                    writers.enter_context(
+                        pending_commit(self.h.home, held_database=fields["database"])
+                    )
+                    contended.append(True)
+                return source_join(**fields)
+
+            def resolve_with_pending_commit(*args, **fields):
+                with patch.object(readiness, "inspect_oauth_discovery_source", side_effect=join):
+                    return resolve(*args, **fields)
+
+            with (
+                patch.object(
+                    self.base.catalog._authority, "_oauth", side_effect=resolve_with_pending_commit
+                ),
+                fault_server(
+                    self.base.http,
+                    lambda body, _: reply(body, {"content": [{"type": "text", "text": "done"}]}),
+                ) as seen,
+            ):
+                result = self.f.executor.invoke(**command)
+        self.assertEqual(contended, [True])
+        self.assertEqual(len(seen), 1)
+        self.assertEqual(result.observation.payload["settlement"], "succeeded")
+        self.assertIsNotNone(self.f.invocation().dispatch)
+        self.assertIsNotNone(self.f.invocation().settlement)
 
     def test_actual_worker_callbacks_admit_oauth_and_return_only_guarded_tool_output(self):
         from tests.integration.agents.function_tool_approval.worker import (

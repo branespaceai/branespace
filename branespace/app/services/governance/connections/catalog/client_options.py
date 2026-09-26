@@ -126,6 +126,10 @@ class RemoteToolClientOptionsConflict(RemoteToolClientOptionsUnavailable):
     """Refresh and explicitly select again from a current source/client snapshot."""
 
 
+class RemoteToolClientSelectionRequired(RemoteToolClientOptionsConflict):
+    """The saved source/client/connection choice needs explicit review and selection."""
+
+
 @dataclass(frozen=True, slots=True)
 class RemoteToolClientOption:
     option_id: str
@@ -487,7 +491,7 @@ class RemoteToolClientOptionsCatalog:
             "state": "selected",
         }
         if record is None or any(record.payload[name] != value for name, value in expected.items()):
-            raise RemoteToolClientOptionsConflict("remote_client_selection_required")
+            raise RemoteToolClientSelectionRequired("remote_client_selection_required")
         return record
 
     def _revalidate_selection(self, selection, generation):

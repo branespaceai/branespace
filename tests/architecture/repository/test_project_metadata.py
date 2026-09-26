@@ -230,7 +230,7 @@ class ProjectMetadataTests(unittest.TestCase):
         current_numbers = {number for number, _, _ in adr_records()}
         legacy = legacy_records()
         legacy_numbers = [number for number, _, _, _ in legacy]
-        expected_reserved_numbers = {f"{number:03}" for number in range(1, 169)}
+        expected_reserved_numbers = {f"{number:03}" for number in range(1, 171)}
         legacy_map = ADR_LEGACY_MAP.read_text(encoding="utf-8")
 
         self.assertEqual(current_numbers, CURRENT_ADR_NUMBERS)
@@ -240,7 +240,7 @@ class ProjectMetadataTests(unittest.TestCase):
         self.assertEqual(current_numbers | set(legacy_numbers), expected_reserved_numbers)
         self.assertIn(ADR_BASELINE_TAG, legacy_map)
         self.assertIn(ADR_BASELINE_COMMIT, legacy_map)
-        self.assertIn("The next eligible\nnumber is `169`", legacy_map)
+        self.assertIn("The next eligible\nnumber is `171`", legacy_map)
 
         for number, title, disposition, anchors in legacy:
             self.assertTrue(title.strip(), number)
@@ -792,8 +792,8 @@ class AcceptedBrowserShellBindingAdrTests(unittest.TestCase):
         security = self.normalized(PROJECT_ROOT / ".github" / "SECURITY.md")
 
         self.assertIn("ADR-153 -> ADR-154 -> ADR-162", register)
-        self.assertIn("The next eligible number is `169`", register)
-        self.assertIn("The next eligible number is `169`", legacy)
+        self.assertIn("The next eligible number is `171`", register)
+        self.assertIn("The next eligible number is `171`", legacy)
         self.assertIn("Later renewal needs no old bearer", security)
         self.assertIn("Ordinary open never mints authority", security)
         self.assertIn("does not authenticate an absent Core", security)
@@ -809,7 +809,10 @@ class AcceptedBrowserShellBindingAdrTests(unittest.TestCase):
         self.assertIn("There is no active-presenter count admission quota", companion)
         self.assertIn("ordinary opening and renewal create no new binding", companion)
         self.assertIn("never evicts another live page's presenter", companion)
-        self.assertIn("Initial recovery never replays a launch, registration, or application effect", companion)
+        self.assertIn(
+            "Initial recovery never replays a launch, registration, or application effect",
+            companion,
+        )
         self.assertIn("ADR-162's owner-directed 2026-09-21 in-place amendment", register)
 
 
@@ -832,9 +835,11 @@ class AcceptedControlledRuntimeRolloverAdrTests(unittest.TestCase):
 
         for clause in (
             "durably proven successful projection",
-            "Only a Core child launched by the installed Web Shell supervisor",
+            "Only a Core child launched by the installed Web Shell supervisor or explicit",
             "manual development-runtime restart required",
-            "development retains manual runtime ownership even with ADR-162 v2 browser recovery",
+            "Development retains the requested Core listener",
+            "unexpected exit or failed replacement stops development without replay",
+            "canonical activated release identity differs from the mounted generation",
             "distinguishes development from installed runtime independently of credential version",
             "Ambiguous results or failed hold cleanup remain locked in both modes",
             "`release_replaced`",
@@ -867,6 +872,7 @@ class AcceptedControlledRuntimeRolloverAdrTests(unittest.TestCase):
             "stable across renewals served by one Core generation",
             "different from the held pre-command generation",
             "equals the accepted authority-generation UUID",
+            "Null or omitted correspondence remains unknown and locked for activated readiness",
             "`skipped_no_runtime_entrypoint`",
             "runtime-artifact revision, whether null or non-null, match inspection",
             "Enable reconciliation follows the fresh lifecycle/runtime projection",
@@ -959,8 +965,8 @@ class AcceptedControlledRuntimeRolloverAdrTests(unittest.TestCase):
 
         self.assertIn("ADR-162 -> ADR-164", register)
         self.assertIn("ADR-008 -> ADR-016 -> ADR-164", register)
-        self.assertIn("The next eligible number is `169`", register)
-        self.assertIn("The next eligible number is `169`", legacy)
+        self.assertIn("The next eligible number is `171`", register)
+        self.assertIn("The next eligible number is `171`", legacy)
         for clause in (
             "only after an authenticated plugin lifecycle command has durably succeeded",
             "request is one-shot and occurs only after durable lifecycle success",
@@ -980,7 +986,7 @@ class AcceptedControlledRuntimeRolloverAdrTests(unittest.TestCase):
             "ambiguous response never retries the mutation",
             "runtime inspection carrying that exact same generation identity",
             "truncated absence evidence is insufficient",
-            "Direct development Core reports a manual restart",
+            "Plain unsupervised Core reports a manual restart",
             "atomically replace the exact stale hold with a durable pending recovery notice",
             "notice survives reload or navigation until explicit exact UI dismissal",
             "does not claim that the earlier command or requested state was verified",

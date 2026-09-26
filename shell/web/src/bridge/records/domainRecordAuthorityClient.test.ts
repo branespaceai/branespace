@@ -163,6 +163,16 @@ describe("Domain-record authority trusted route bridge", () => {
     ).toThrow("readiness is inconsistent");
   });
 
+  test("retains the content-free selected authority digest and rejects malformed values", () => {
+    const expected = `sha256:${"a".repeat(64)}`;
+    const value = { ...projection(), authority_scope_digest: expected };
+    expect(parseDomainRecordAuthorityList({ authorities: [value] }).authorities[0])
+      .toMatchObject({ authorityScopeDigest: expected });
+    expect(() => parseDomainRecordAuthorityList({ authorities: [
+      { ...value, authority_scope_digest: "invalid" },
+    ] })).toThrow("Authority scope digest is invalid");
+  });
+
   test("does not retry conflicts or unproven post-dispatch results", async () => {
     const post = vi
       .fn<TrustedRouteClient["post"]>()

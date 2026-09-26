@@ -61,6 +61,9 @@ from branespace.app.services.agents.runs.sequential.execution.coordinator.result
 from branespace.app.services.agents.runs.sequential.execution.currentness.computer import (
     _mint_sequential_computer_currentness_from_prepared_resource,
 )
+from branespace.app.services.agents.runs.sequential.execution.currentness.transactions import (
+    runtime_currentness_transaction,
+)
 from branespace.app.services.agents.runs.sequential.execution.foreground.activity import (
     _require_sequential_agent_activity_sink,
 )
@@ -188,6 +191,40 @@ def execute_function_tool_web_launch(
         presenter_ready=presenter_ready,
         computer_process_gates=computer_process_gates,
         computer_presenter_factory=computer_presenter_factory or (lambda *_: None),
+        live_control_ready=live_control_ready,
+        provisional_response_ready=provisional_response_ready,
+    )
+
+
+def execute_function_tool_remote_launch(
+    custody,
+    *,
+    activity_sink=None,
+    computer_process_gates=None,
+    live_control_ready=None,
+    provisional_response_ready=None,
+):
+    from branespace.app.services.governance.remote_channels.computer_presenter import (
+        _RemoteComputerPresenter,
+    )
+    from branespace.app.services.governance.remote_channels.run import _RemoteTurnAuthority
+
+    if (
+        type(custody) is not FunctionToolInitialLaunchCustody
+        or type(custody._prepared.remote) is not _RemoteTurnAuthority
+    ):
+        raise RuntimeError(_UNAVAILABLE)
+    custody._prepared.remote.bind_run(custody)
+    return _execute_function_tool_launch(
+        custody,
+        activity_sink=activity_sink,
+        command_origin="remote.channel",
+        presenter_ready=None,
+        computer_process_gates=computer_process_gates,
+        computer_presenter_factory=lambda _, identity: _RemoteComputerPresenter(
+            custody._prepared.computer,
+            identity,
+        ),
         live_control_ready=live_control_ready,
         provisional_response_ready=provisional_response_ready,
     )
@@ -393,7 +430,7 @@ def _callbacks(
         execution_facts=live._execution_facts,
     )
     resources.callback(admission.close)
-    with transactions.transaction() as scope:
+    with runtime_currentness_transaction(transactions) as scope:
         requirements = admission.derive_requirements(scope=scope)
     deadline = claim.delegation.scope.expires_at
     values = RunToolCustody(
@@ -482,6 +519,33 @@ def _operation_presenter(
         partial(typed_tool_review, prepared.profile) if prepared.profile.projections else None
     )
     web = prepared.computer._web_presenter_context_for_operation_approval()
+    if prepared.remote is not None:
+        from branespace.app.services.governance.remote_channels.tool_presenter import (
+            FunctionToolRemoteOperationPresenter,
+        )
+
+        if (
+            web is not None
+            or presenter_ready is not None
+            or "function_tool_delegations" in prepared.prepare_result.plan.payload
+        ):
+            raise RuntimeError(_UNAVAILABLE)
+        remote = prepared.remote.presenter
+        if remote is None or remote.run_id != claim.run.id:
+            raise RuntimeError(_UNAVAILABLE)
+        approval = FunctionToolOperationApprovals(
+            admission=admission,
+            journal=journal,
+            custody=values,
+            presenters=None,
+            presenter_session_id=None,
+            _remote_presenter=remote,
+            read_typed_review=typed_review,
+        )
+        resources.callback(approval.close)
+        presenter = FunctionToolRemoteOperationPresenter(approvals=approval)
+        resources.callback(presenter.close)
+        return presenter
     turn = prepared.prepare_result.plan.payload["request"]["metadata"][
         "branespace.conversation_turn.v1"
     ]

@@ -40,7 +40,7 @@ from branespace.kernel.ports.computer.computer_executions import (
 from branespace.kernel.ports.substrate.transactions import TransactionScope
 
 _TABLE = "agent_run_sequential_computer_operation_approvals"
-_COLUMNS = (
+_PAYLOAD_COLUMNS = (
     "schema_id",
     "schema_version",
     "approval_id",
@@ -69,6 +69,7 @@ _COLUMNS = (
     "consumed_at",
     "invalidation_code",
 )
+_COLUMNS = (*_PAYLOAD_COLUMNS, "remote_channel_json", "presenter_decision_proof_digest")
 _COLUMNS_SQL = ",\n                ".join(_COLUMNS)
 _EXPECTED_WHERE_SQL = "\n                  AND ".join(f"{column} IS ?" for column in _COLUMNS)
 
@@ -316,7 +317,8 @@ class SQLiteSequentialComputerOperationApprovalStore:
                     state_changed_at = ?,
                     approved_at = ?,
                     consumed_at = ?,
-                    invalidation_code = ?
+                    invalidation_code = ?,
+                    presenter_decision_proof_digest = ?
                 WHERE {_EXPECTED_WHERE_SQL}
                 RETURNING {_COLUMNS_SQL}
                 """,
@@ -326,6 +328,7 @@ class SQLiteSequentialComputerOperationApprovalStore:
                     replacement.payload["approved_at"],
                     replacement.payload["consumed_at"],
                     replacement.payload["invalidation_code"],
+                    replacement.payload.get("presenter_decision_proof_digest"),
                     *_record_values(expected),
                 ),
             ).fetchone()
@@ -396,7 +399,14 @@ class SQLiteSequentialComputerOperationApprovalStore:
 def _record_values(
     record: SequentialComputerOperationApproval,
 ) -> tuple[object, ...]:
-    return tuple(record.payload[column] for column in _COLUMNS)
+    from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
+
+    context = record.payload.get("remote_channel")
+    return (
+        *(record.payload[column] for column in _PAYLOAD_COLUMNS),
+        None if context is None else canonical_json_bytes(context).decode("utf-8"),
+        record.payload.get("presenter_decision_proof_digest"),
+    )
 
 
 def _record_from_required_row(
@@ -411,9 +421,22 @@ def _record_from_required_row(
 
 def _record_from_row(row: sqlite3.Row) -> SequentialComputerOperationApproval:
     try:
-        return SequentialComputerOperationApproval.from_payload(
-            {column: row[column] for column in _COLUMNS}
-        )
+        import json
+
+        from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
+
+        payload = {column: row[column] for column in _PAYLOAD_COLUMNS}
+        if row["remote_channel_json"] is not None:
+            context = json.loads(row["remote_channel_json"])
+            if canonical_json_bytes(context).decode("utf-8") != row["remote_channel_json"]:
+                raise ValueError
+            payload.update(
+                remote_channel=context,
+                presenter_decision_proof_digest=row["presenter_decision_proof_digest"],
+            )
+        elif row["presenter_decision_proof_digest"] is not None:
+            raise ValueError
+        return SequentialComputerOperationApproval.from_payload(payload)
     except (IndexError, KeyError, TypeError, ValueError) as exc:
         raise SequentialComputerOperationApprovalPersistenceError(
             "durable computer operation approval is invalid."
@@ -452,6 +475,7 @@ def _require_exact_transition(
                 approval_plan_commitment=expected.payload["approval_plan_commitment"],
                 presenter_nonce=expected.payload["presenter_nonce"],
                 transitioned_at=replacement.payload["state_changed_at"],
+                _remote_proof=replacement.payload.get("presenter_decision_proof_digest"),
             )
         elif replacement.state is SequentialComputerOperationApprovalState.EXPIRED:
             derived = expire_sequential_computer_operation_approval(
@@ -467,6 +491,7 @@ def _require_exact_transition(
                     approval_plan_commitment=expected.payload["approval_plan_commitment"],
                     presenter_nonce=expected.payload["presenter_nonce"],
                     transitioned_at=replacement.payload["state_changed_at"],
+                    _remote_proof=replacement.payload.get("presenter_decision_proof_digest"),
                 )
             elif code is not None:
                 derived = invalidate_sequential_computer_operation_approval(
@@ -513,6 +538,7 @@ def _approval_matches_t0_delegation(
         and payload["job_id"] == scope["job_id"]
         and payload["run_id"] == scope["run_id"]
         and payload["delegation_id"] == scope["delegation_id"]
+        and payload.get("remote_channel") == scope.get("remote_channel")
         and payload["expected_delegation_revision"] == delegation.revision
         and payload["prospective_allowance_ordinal"] == delegation.next_allowance_ordinal
         and payload["predicate_ordinal"] <= scope["predicate_count"]

@@ -30,6 +30,10 @@ class HttpDomainRecordAuthorityTests(unittest.TestCase):
         payload = response.json()
         self.assertEqual(payload["authorities"][0]["plugin_id"], "example.records")
         self.assertEqual(
+            payload["authorities"][0]["authority_scope_digest"],
+            "sha256:" + "2" * 64,
+        )
+        self.assertEqual(
             payload["authorities"][0]["disclosure_codes"],
             [
                 "remote_canonical_ownership",
@@ -132,6 +136,7 @@ class _Endpoint:
             plugin_version="1.0.0",
             manifest_digest="sha256:" + "1" * 64,
             settings_revision="revision-1",
+            authority_scope_digest="sha256:" + "2" * 64,
             selected_mode_id=selected,
             record_type_ids=("example.record.v1",),
             disclosure_codes=(

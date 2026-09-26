@@ -24,6 +24,33 @@ STANDARD_MEMORY_SETTINGS = "branespace.app.services.onboarding.standard_memory_s
 
 
 class OnboardingCommandTests(unittest.TestCase):
+    def test_activation_failure_identifies_exact_plugin_for_review(self) -> None:
+        plugin_id = "example.semantic_source"
+        entry = plugin_entry(enabled=True, lifecycle_version="0.1.7")
+        entry.activated = False
+        with (
+            patch(f"{COMMANDS}._current_plugin", return_value=entry),
+            patch(f"{COMMANDS}._require_plugin_sources"),
+            patch(
+                f"{COMMANDS}.activate_plugin",
+                return_value=SimpleNamespace(
+                    activated=False,
+                    failure_code="activation_manifest_invalid",
+                    failure_detail="entrypoints must not be empty.",
+                ),
+            ),
+            self.assertRaises(OnboardingCommandError) as caught,
+        ):
+            onboarding_commands._ensure_plugin_activated(
+                home=None,
+                roots=(),
+                plugin_id=plugin_id,
+                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                actor_id="local.node.operator",
+            )
+        self.assertEqual(caught.exception.failure_code, "activation_manifest_invalid")
+        self.assertEqual(caught.exception.repair_plugin_ids, (plugin_id,))
+
     def test_plan_keeps_inference_and_embedding_providers_independent(self) -> None:
         plan = compile_onboarding_plan(
             inference_provider_key="openai",
@@ -87,6 +114,7 @@ class OnboardingCommandTests(unittest.TestCase):
         before = plugin_entry(enabled=True, lifecycle_version="0.1.6")
         after_install = plugin_entry(enabled=False, lifecycle_version="0.1.7")
         with (
+            patch(f"{COMMANDS}._require_plugin_sources"),
             patch(
                 f"{COMMANDS}._current_plugin",
                 side_effect=(before, after_install),
@@ -115,6 +143,7 @@ class OnboardingCommandTests(unittest.TestCase):
     def test_enable_rechecks_an_exact_installed_release_without_mutation(self) -> None:
         current = plugin_entry(enabled=True, lifecycle_version="0.1.7")
         with (
+            patch(f"{COMMANDS}._require_plugin_sources"),
             patch(
                 f"{COMMANDS}._current_plugin",
                 side_effect=(current, current),
@@ -322,6 +351,7 @@ class OnboardingCommandTests(unittest.TestCase):
     def test_prepare_runtime_failure_does_not_store_a_connection(self) -> None:
         with (
             patch(f"{COMMANDS}._preflight_provider_preparation"),
+            patch(f"{COMMANDS}.require_current_onboarding_runtime"),
             patch(f"{COMMANDS}._ensure_plugin_enabled", return_value=False),
             patch(f"{COMMANDS}._ensure_plugin_activated", return_value=False),
             patch(
@@ -349,6 +379,7 @@ class OnboardingCommandTests(unittest.TestCase):
     def test_apply_runtime_failure_does_not_store_connections_or_presets(self) -> None:
         with (
             patch(f"{COMMANDS}._preflight_apply"),
+            patch(f"{COMMANDS}.require_current_onboarding_runtime"),
             patch(f"{COMMANDS}._reconcile_source_only_plugin", return_value=False),
             patch(f"{COMMANDS}._ensure_plugin_enabled", return_value=False),
             patch(f"{COMMANDS}._ensure_plugin_activated", return_value=False),

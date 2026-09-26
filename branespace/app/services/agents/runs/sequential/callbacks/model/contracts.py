@@ -154,7 +154,20 @@ class SequentialAgentModelCallbackIdentity:
         if self.model_provider_plugin_id == self.agent_provider_plugin_id:
             raise ValueError("the bound leaf model must be owned by another plugin.")
         initiator = validate_agent_run_initiator_payload(self.initiator)
-        if (
+        from branespace.kernel.domain.tools.agent.authority.scopes import (
+            CONTEXTUAL_FUNCTION_TOOLS_PROFILE,
+            FUNCTION_TOOLS_PROFILE,
+            OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE,
+        )
+
+        remote = initiator["kind"] == "remote_channel"
+        if remote and self.execution_profile not in {
+            FUNCTION_TOOLS_PROFILE,
+            CONTEXTUAL_FUNCTION_TOOLS_PROFILE,
+            OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE,
+        }:
+            raise ValueError("remote initiator requires the function-tool Run owner.")
+        if not remote and (
             initiator["kind"] != "local_operator"
             or initiator["actor_id"] != "local.node.operator"
             or initiator["authority_mode"] != "direct_command"

@@ -783,6 +783,7 @@ def _scope_seed_matches_approved_challenge(
             (seed.challenge_id, payload["challenge_id"]),
             (seed.invocation_id, payload["invocation_id"]),
             (seed.command_origin, payload["command_origin"]),
+            (seed.remote_channel, payload.get("remote_channel")),
             (seed.authority_scope, payload["authority_scope"]),
             (seed.agent_binding_digest, payload["agent_binding_digest"]),
             (seed.computer_binding_digest, payload["computer_binding_digest"]),

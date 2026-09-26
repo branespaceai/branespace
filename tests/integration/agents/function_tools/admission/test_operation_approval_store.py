@@ -21,8 +21,10 @@ from branespace.data_layer.sqlite.extensions.runtime.store import SQLiteRuntimeS
 from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.extensions.runtime import JobState, MoveState, RunState
+from branespace.kernel.domain.governance.remote_channels import RemoteRouteBinding
 from branespace.kernel.domain.tools.agent.authority.approvals import (
     TOOL_APPROVAL_EVENT_TYPE,
+    TOOL_REMOTE_OPERATION_APPROVAL_SCHEMA_ID,
     ToolOperationApproval,
 )
 from branespace.kernel.ports.substrate.transactions import TransactionScopeError
@@ -155,6 +157,42 @@ class ToolOperationApprovalStoreTests(unittest.TestCase):
                 )
             self.assertEqual(second.get_by_id(approved.payload["approval_id"]), approved)
             self.assertEqual(len(self.events.list_events()), events)
+
+    def test_remote_decision_preserves_actor_route_and_projection_replay(self):
+        route = RemoteRouteBinding(
+            OTHER_IDENTITY,
+            2,
+            OTHER_IDENTITY,
+            "channel.example",
+            DIGEST,
+            "private-account",
+            "private-chat",
+            "private-participant",
+            OTHER_IDENTITY,
+            "profile.example",
+            DIGEST,
+        )
+        self.prepared = ToolOperationApproval(
+            {
+                **self.prepared.payload,
+                "schema_id": TOOL_REMOTE_OPERATION_APPROVAL_SCHEMA_ID,
+                "presenter_origin": "remote.channel",
+                "remote_channel": route.approval_context(OTHER_IDENTITY),
+            }
+        )
+        self.create()
+        approved = self.approve()
+        facts = [e for e in self.events.list_events() if e.event_type == TOOL_APPROVAL_EVENT_TYPE]
+        self.assertEqual([e.actor_id for e in facts], [route.actor_id, route.actor_id])
+        with self.transactions.transaction() as scope:
+            self.connection.execute("DELETE FROM agent_tool_operation_approvals")
+            self.assertEqual(
+                self.store.rebuild_projection(
+                    scope=scope,
+                    approval_id=approved.payload["approval_id"],
+                ),
+                approved,
+            )
 
     def test_projection_failure_rolls_back_brane_and_event_even_if_caller_catches_it(self):
         before = tuple(event.id for event in self.events.list_events())

@@ -175,6 +175,7 @@ class AgentSessionActivityProjection:
 @dataclass(frozen=True, slots=True)
 class AgentSessionCorpusRevisionProjection:
     revision: int
+    non_feedback_revision: int | None = None
 
 
 @dataclass(frozen=True, slots=True)

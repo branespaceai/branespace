@@ -6,6 +6,11 @@ Date: 2026-09-04
 
 Accepted
 
+Amended by ADR-167 on 2026-09-25 for owner-proved query completion, withheld
+response diagnosis and exact-scope recovery. A completed host-local response
+rejection is distinct from uncertain execution; later validated same-scope
+availability does not settle older unknown effects or grant replay authority.
+
 Amended by ADR-166 on 2026-09-10 for shared contextual feedback facts and
 provider-owned interpretation through the feedback contract leaf.
 
@@ -28,6 +33,11 @@ ADR-079, ADR-097, ADR-117, ADR-118, ADR-128, and ADR-150.
 In-place amended on 2026-09-10 for immutable messages, paged whole-conversation
 focus, and replacement of the lexical Shell lane. ADR-140/155 record precedence.
 
+Clarified on 2026-09-25: ADR-153's independently authorized contextual views
+may consume validated targets. This changes no relevance response, facet,
+disclosure or effect authority. A provider cannot inject view assets or cause
+query text/vectors to be released to frontend code by returning a relevant hit.
+
 ## Context
 
 ADR-140/151/155's bounded lexical windows and 256-target snapshots cannot discover
@@ -46,7 +56,11 @@ query-scoped scans, and deferral have materially different costs.
 Immutable branes use identical stable/version references without a version relation.
 Core canonical adapters materialize messages and records through one host projection
 contract; plugin-owned sources retain their declared authority. Inert semantic sources
-may declare event/projection types without an entrypoint. Activation executes no code,
+may declare event/projection types and inert capability contract packages without an
+entrypoint. Clarified on 2026-09-25: ADR-117 contract definitions do not make such a
+source executable or grant provision, invocation or requirement authority. All other
+semantic-only admission restrictions remain; a contract steward without semantic
+source declarations remains source-only. Activation executes no code,
 migrations, streams or effects. Focus includes every retained eligible message, including
 pending submitted input; bounded pages transport the complete sealed membership.
 Providers interpret ADR-166 feedback and aggregate relevance. This replaces the lexical

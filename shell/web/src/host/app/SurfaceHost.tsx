@@ -66,6 +66,9 @@ import type { DefaultConnectionCredentialOperations } from "../../contracts/conn
 import { hasLocalPluginReleaseDifference } from "../system/plugins/pluginReleasePresentation";
 import { OperationalStatus } from "../operational/OperationalStatus";
 import type { OperationalFailureOperations } from "../../bridge/operational/types";
+import type { NotificationOperations } from "../../contracts/operational/notifications";
+import { NotificationCenter } from "../notifications/NotificationCenter";
+import type { NotificationUnreadState } from "../notifications/controller";
 
 interface SurfaceHostProps {
   relevanceIndexes?: RelevanceIndexOperations;
@@ -80,6 +83,7 @@ interface SurfaceHostProps {
   spatialSemanticRecords?: SpatialSemanticRecordOperations | undefined;
   feedback?: FeedbackOperations | undefined;
   operationalFailures?: OperationalFailureOperations;
+  notifications?: NotificationOperations;
   onboarding: (OnboardingOperations & PluginLifecycleOperations) | undefined;
   pluginRegistries: PluginRegistryOperations | undefined;
   pluginViews?: PluginViewOperations | undefined;
@@ -113,9 +117,12 @@ export function ProductSurfaceHost(props: SurfaceHostProps) {
     } : undefined;
   });
   const [systemOpen, setSystemOpen] = createSignal(false);
+  const [systemDialogReady, setSystemDialogReady] = createSignal(false);
   const [systemHeaderActionsMount, setSystemHeaderActionsMount] = createSignal<HTMLElement>();
   const [systemMenuOpen, setSystemMenuOpen] = createSignal(false);
   const [aboutOpen, setAboutOpen] = createSignal(false);
+  const [notificationsOpen, setNotificationsOpen] = createSignal(false);
+  const [notificationUnread, setNotificationUnread] = createSignal<NotificationUnreadState>({ count: undefined, unavailable: true });
   const [runControlsOpen, setRunControlsOpen] = createSignal(false);
   const [workspaceTabsMount, setWorkspaceTabsMount] =
     createSignal<HTMLElement>();
@@ -173,7 +180,7 @@ export function ProductSurfaceHost(props: SurfaceHostProps) {
   let onboardingRequestId = 0;
   let shellRoot: HTMLDivElement | undefined;
   let systemSummary: HTMLElement | undefined;
-  let menuDialogRequested: "about" | "operational" | undefined;
+  let menuDialogRequested: "about" | "operational" | "notifications" | undefined;
   let profileDetailsOrigin: HTMLElement | undefined;
   let completeProfileDetails: ((outcome: "closed" | "cancelled") => void) | undefined;
   let disposed = false;
@@ -209,6 +216,10 @@ export function ProductSurfaceHost(props: SurfaceHostProps) {
   });
 
   createEffect(() => applyShellAppearance(appearance(), systemPrefersDark()));
+
+  createEffect(() => {
+    if (!systemOpen()) setSystemDialogReady(false);
+  });
 
   function requestWorkspaceCommand(command: WorkspaceCommand): void {
     workspaceRequestId += 1;
@@ -404,6 +415,7 @@ export function ProductSurfaceHost(props: SurfaceHostProps) {
                 settingsOpen={systemOpen()} workspace={workspaceState()}
                 releaseDifferenceCount={localReleaseDifferenceCount()}
                 operationalStatus={operationalStatus}
+                notificationUnread={notificationUnread()}
                 appearance={appearance()} onAppearanceChange={selectAppearance}
                 onWorkspaceCommand={requestWorkspaceCommand} onOpenSection={openSystemSection}
                 onOpenOnboarding={openOnboardingWizard}
@@ -415,6 +427,10 @@ export function ProductSurfaceHost(props: SurfaceHostProps) {
                   menuDialogRequested = "operational";
                   closeSystemMenu();
                 }}
+                onOpenNotifications={() => {
+                  menuDialogRequested = "notifications";
+                  closeSystemMenu();
+                }}
                 onCloseAutoFocus={() => {
                   const requested = menuDialogRequested;
                   if (requested === undefined) return;
@@ -423,6 +439,7 @@ export function ProductSurfaceHost(props: SurfaceHostProps) {
                   queueMicrotask(() => {
                     if (disposed) return;
                     if (requested === "about") setAboutOpen(true);
+                    else if (requested === "notifications") setNotificationsOpen(true);
                     else operationalStatus.open();
                   });
                 }}
@@ -439,6 +456,11 @@ export function ProductSurfaceHost(props: SurfaceHostProps) {
       <IndexingDialog controller={indexing} name={indexingName}
         onPermissions={() => { indexing.close(); openSystemSection("permissions", "maintenance"); }}
         onOperationalStatus={() => { indexing.close(); operationalStatus.open(); }} />
+      <NotificationCenter open={notificationsOpen()} operations={props.notifications}
+        onUnreadStateChange={setNotificationUnread}
+        onClose={() => setNotificationsOpen(false)}
+        onOpenIndexes={() => { setNotificationsOpen(false); queueMicrotask(() => { if (!disposed) indexing.open(); }); }}
+        onOpenOperationalStatus={() => { setNotificationsOpen(false); queueMicrotask(() => { if (!disposed) operationalStatus.open(); }); }} />
 
       <Show when={aboutOpen()}>
         <AboutDialog onClose={() => setAboutOpen(false)} />
@@ -454,6 +476,7 @@ export function ProductSurfaceHost(props: SurfaceHostProps) {
             agenticHost={props.workspaceCommands ?? props.agenticHost}
             authorityState={props.workspaceAuthorityState}
             domainRecords={props.workspaceCommands ?? props.domainRecords}
+            domainRecordAuthorities={props.domainRecordAuthorities}
             pluginViews={props.workspaceCommands ?? props.pluginViews}
             spatialSemanticRecords={
               props.workspaceCommands ?? props.spatialSemanticRecords
@@ -496,6 +519,12 @@ export function ProductSurfaceHost(props: SurfaceHostProps) {
             setRelevanceAuthorizationRevision(revision => revision + 1);
           }}
           openRequest={onboardingRequest()}
+          onOpenPluginRepair={(pluginId) => {
+            finishProfileDetails("cancelled");
+            profileDetailsOrigin = document.activeElement instanceof HTMLElement ? document.activeElement : undefined;
+            setSystemSectionRequest({ id: ++systemSectionRequestId, section: "plugins", pluginId });
+            setSystemOpen(true);
+          }}
           onConfigured={(result: OnboardingApplyResult) => {
             publishCoreConfigurationChange(result.inferencePresetId);
           }}
@@ -514,12 +543,13 @@ export function ProductSurfaceHost(props: SurfaceHostProps) {
       <DialogWindow class="system-modal" open={systemOpen()} title="Branespace Settings"
         closeLabel="Close system settings" size="wide" fill keepContentMounted
         onClose={closeSystemSettings} restoreFocus={false}
+        onOpenAutoFocus={() => setSystemDialogReady(true)}
         headerActions={<div ref={(element) => {
           setSystemHeaderActionsMount(element);
           onCleanup(() => setSystemHeaderActionsMount(undefined));
         }} />}>
         <SystemSurface embedded
-          visible={systemOpen()}
+          visible={systemOpen() && systemDialogReady()}
           headerActionsMount={systemHeaderActionsMount()}
           agenticHost={props.agenticHost}
           runControls={props.runControls}

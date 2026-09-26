@@ -129,11 +129,14 @@ export function buildWorkspace(viewId: string, onProfileSelect: (value: string) 
   );
   sessionStatus.setAttribute("role", "status");
   sessionStatus.hidden = true;
-  const cancelTurn = button("Stop", "agentic-secondary-action");
-  setUiTooltip(cancelTurn, "Stop the running turn");
+  const cancelTurn = button("", "agentic-stop-action br-send");
+  cancelTurn.dataset.variant = "primary";
+  cancelTurn.append(createIconElement("stop"),
+    element("span", "agentic-visually-hidden agentic-stop-action__label", "Stop"));
+  setCancelActionLabel(cancelTurn, "Stop");
   cancelTurn.hidden = true;
   sessionBarCopy.append(sessionLoading, sessionStatus);
-  sessionBar.append(sessionBarCopy, cancelTurn);
+  sessionBar.append(sessionBarCopy);
   const operationApproval = element(
     "section",
     "agentic-operation-approval",
@@ -663,7 +666,7 @@ export function buildWorkspace(viewId: string, onProfileSelect: (value: string) 
   );
   profileControlGroup.append(profile.element, manageAuthority);
   composerStart.append(attachmentField, profileControlGroup);
-  composerEnd.append(run);
+  composerEnd.append(run, cancelTurn);
   composerFooter.append(composerStart, composerEnd);
   form.append(
     attachmentLoading,
@@ -770,6 +773,12 @@ export function buildWorkspace(viewId: string, onProfileSelect: (value: string) 
     refreshHistory,
     form,
   };
+}
+
+export function setCancelActionLabel(button: HTMLButtonElement, label: string): void {
+  button.querySelector<HTMLElement>(".agentic-stop-action__label")!.textContent = label;
+  button.setAttribute("aria-label", label);
+  setUiTooltip(button, label === "Stop" ? "Stop the running turn" : label);
 }
 
 function loadingIndicator(label: string, className: string): HTMLElement {

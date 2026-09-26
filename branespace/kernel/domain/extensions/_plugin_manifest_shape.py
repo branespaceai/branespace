@@ -226,7 +226,6 @@ def is_semantic_contract_only_manifest(value: Mapping[str, Any]) -> bool:
     return (
         bool(value.get("semantic_facets", ()))
         and bool(value.get("relevance_routes", ()))
-        and not capabilities.get("contracts", ())
         and not capabilities.get("provides", ())
         and not capabilities.get("requires", ())
         and not capabilities.get("contract_requirements", ())

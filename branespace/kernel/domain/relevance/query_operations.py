@@ -17,6 +17,7 @@ class RelevanceQueryOperationState(StrEnum):
     PREPARED = "prepared"
     IN_FLIGHT = "in_flight"
     SUCCEEDED = "succeeded"
+    RESPONSE_REJECTED = "response_rejected"
     FAILED = "failed"
     OUTCOME_UNKNOWN = "outcome_unknown"
 
@@ -50,10 +51,14 @@ class RelevanceQueryOperationRecord:
     updated_at: str
     nonce_consumed_at: str | None
     terminal_at: str | None
+    focus_session_id: str | None = None
+    availability_proven: bool = False
 
     def __post_init__(self) -> None:
         for field_name in ("operation_id", "operation_nonce", "runtime_generation"):
             _uuid(field_name, getattr(self, field_name))
+        if self.focus_session_id is not None:
+            _uuid("focus_session_id", self.focus_session_id)
         for field_name in (
             "route_key_digest",
             "operation_route_digest",
@@ -92,6 +97,16 @@ class RelevanceQueryOperationRecord:
                 "relevance query operation state is invalid."
             ) from exc
         object.__setattr__(self, "state", state)
+        if type(self.availability_proven) is not bool or (
+            self.availability_proven
+            and (
+                state is not RelevanceQueryOperationState.SUCCEEDED
+                or kind is not RelevanceQueryOperationKind.QUERY
+            )
+        ):
+            raise RelevanceQueryOperationValidationError(
+                "availability proof requires a successful query operation."
+            )
         _timestamp("created_at", self.created_at)
         _timestamp("updated_at", self.updated_at)
         _optional_timestamp("nonce_consumed_at", self.nonce_consumed_at)
@@ -104,6 +119,7 @@ class RelevanceQueryOperationRecord:
     def is_terminal(self) -> bool:
         return self.state in {
             RelevanceQueryOperationState.SUCCEEDED,
+            RelevanceQueryOperationState.RESPONSE_REJECTED,
             RelevanceQueryOperationState.FAILED,
             RelevanceQueryOperationState.OUTCOME_UNKNOWN,
         }
@@ -151,6 +167,16 @@ class RelevanceQueryOperationRecord:
             if self.nonce_consumed_at is not None:
                 raise RelevanceQueryOperationValidationError(
                     "a pre-dispatch failure cannot consume its operation nonce."
+                )
+            return
+        if self.state is RelevanceQueryOperationState.RESPONSE_REJECTED:
+            if (
+                self.operation_kind is not RelevanceQueryOperationKind.QUERY
+                or self.authority_scope_digest is None
+                or self.nonce_consumed_at is None
+            ):
+                raise RelevanceQueryOperationValidationError(
+                    "a rejected response requires dispatched query operation evidence."
                 )
             return
         if self.state is RelevanceQueryOperationState.OUTCOME_UNKNOWN and (

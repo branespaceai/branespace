@@ -1,9 +1,12 @@
 """Observe relevance queries after their durable owner settles the invocation."""
 
+import hashlib
+from contextlib import suppress
 from dataclasses import replace
 from pathlib import Path
 
 from branespace.data_layer.sqlite.relevance.queries.store import SQLiteRelevanceQueryOperationStore
+from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
 from branespace.kernel.domain.relevance.query_operations import (
     RelevanceQueryOperationKind,
     RelevanceQueryOperationRecord,
@@ -12,36 +15,72 @@ from branespace.kernel.domain.relevance.query_operations import (
 from branespace.kernel.domain.substrate.operational_failures import (
     FailureEvidence,
     FailureObservation,
+    OperationalFailureConflict,
 )
 
-from .fallback import _observe
+from .commands import read_active_failure
 
 
-def report_query_settlement(
-    home: Path, record: RelevanceQueryOperationRecord, provider_plugin_id: str
-) -> None:
-    """A late worker exception cannot replace the owner's uncertain outcome.
+def query_availability_key(record: RelevanceQueryOperationRecord) -> str | None:
+    """Exact continuing availability; individual attempts retain their focus digest."""
+    if record.focus_session_id is None or record.authority_scope_digest is None:
+        return None
+    value = {
+        "route": record.route_key_digest,
+        "conversation": record.focus_session_id,
+        "authority_scope": record.authority_scope_digest,
+    }
+    return "query-availability:" + hashlib.sha256(canonical_json_bytes(value)).hexdigest()
 
-    Each dispatched uncertain query remains independent. A new successful query
-    does not settle its predecessor, and this observer never retries execution.
-    Pre-dispatch unavailability stays in the query's existing response projection.
-    """
-    if (
-        record.operation_kind is not RelevanceQueryOperationKind.QUERY
-        or record.state is not RelevanceQueryOperationState.OUTCOME_UNKNOWN
-    ):
+
+def capture_query_failure(home: Path, record: RelevanceQueryOperationRecord):
+    key = query_availability_key(record)
+    return None if key is None else read_active_failure(home, key)
+
+
+def publish_query_settlement(service, record, provider_plugin_id, *, captured=None, scope):
+    """Publish owner-proved completion in the same transaction as its receipt."""
+    if record.operation_kind is not RelevanceQueryOperationKind.QUERY:
         return
-    _observe(
-        home,
+    key = query_availability_key(record)
+    evidence = (FailureEvidence("object", f"capability-invocation:{record.operation_id}"),)
+    if record.state is RelevanceQueryOperationState.SUCCEEDED:
+        if (
+            record.availability_proven
+            and key is not None
+            and captured is not None
+            and captured.problem_key == key
+            and captured.plugin_id == provider_plugin_id
+            and captured.operation == "relevance.query"
+            and captured.outcome == "failed"
+        ):
+            with suppress(OperationalFailureConflict):
+                service.resolve_failure(
+                    failure_id=captured.failure_id,
+                    expected_revision=captured.revision,
+                    evidence=evidence,
+                    scope=scope,
+                )
+        return
+    if record.state not in {
+        RelevanceQueryOperationState.OUTCOME_UNKNOWN,
+        RelevanceQueryOperationState.RESPONSE_REJECTED,
+    }:
+        return
+    unknown = record.state is RelevanceQueryOperationState.OUTCOME_UNKNOWN
+    service.observe_failure(
         FailureObservation(
-            problem_key=f"relevance-query:{record.operation_id}",
+            problem_key=(
+                f"relevance-query:{record.operation_id}" if unknown or key is None else key
+            ),
             plugin_id=provider_plugin_id,
             operation="relevance.query",
-            scope_id=record.route_key_digest,
-            diagnostic_code="outcome_unconfirmed",
-            evidence=(FailureEvidence("object", f"capability-invocation:{record.operation_id}"),),
-            outcome="outcome_unknown",
+            scope_id=key or record.route_key_digest,
+            diagnostic_code="outcome_unconfirmed" if unknown else "response_invalid",
+            evidence=evidence,
+            outcome="outcome_unknown" if unknown else "failed",
         ),
+        scope=scope,
     )
 
 

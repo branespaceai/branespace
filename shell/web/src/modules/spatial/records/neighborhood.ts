@@ -9,9 +9,12 @@ import {
   type SpatialSemanticItem,
   type SpatialSemanticNeighborhood,
   type SpatialSemanticNeighborhoodFreshness,
-  type SpatialSemanticRecordNeighborhood
+  type SpatialSemanticRecordNeighborhood,
+  type SpatialSemanticRecordNode,
+  type SpatialSemanticRecordOperations
 } from "../../../contracts/relevance/spatial";
 import { DomainRecordPresentationHost } from "../../../host/recordPresentations/domainRecordPresentationHost";
+import { ContextualPluginViewHost } from "../../../host/contextualViews/ContextualPluginViewHost";
 import { semanticProviderLabel } from "../presentation/dom";
 import type {
   DomainRecordRelevanceUiState,
@@ -43,9 +46,13 @@ export class SpatialRecordNeighborhood {
   #domainRecordFreshness: SpatialSemanticNeighborhoodFreshness = "unavailable";
   #domainRecordRelevanceState: DomainRecordRelevanceUiState = "idle";
   #domainRecordQueryKey: string | undefined;
+  #domainRecordQueryOperations: SpatialSemanticRecordOperations | undefined;
   #domainRecordQuerySequence = 0;
   #domainRecordRequest: AbortController | undefined;
+  #domainRecordRetryTimer: number | undefined;
+  #feedbackRefreshPending = false;
   #domainRecordHost: DomainRecordPresentationHost | undefined;
+  #contextualViewHost: ContextualPluginViewHost | undefined;
   #domainRecordCatalogRevision: number | undefined;
   #domainRecordCatalogRefresh: Promise<void> | undefined;
   #disposed = false;
@@ -57,6 +64,7 @@ export class SpatialRecordNeighborhood {
   };
   readonly #domainRecordTargetById = new Map<string, DomainRecordSpatialTarget>();
   #authorizationSubscription: Disposable | undefined;
+  #feedbackSubscription: Disposable | undefined;
 
   constructor(
     private readonly options: SpatialModuleOptions,
@@ -72,13 +80,29 @@ export class SpatialRecordNeighborhood {
       operations: () => this.options.domainRecords?.(),
       onRecordsChanged: () => this.invalidateDomainRecordProjection(),
     });
+    this.#contextualViewHost = new ContextualPluginViewHost({
+      overlayOwner,
+      pluginViews: () => this.options.pluginViews?.(),
+      domainRecords: () => this.options.domainRecords?.(),
+      authorities: () => this.options.domainRecordAuthorities?.(),
+      onRecordsChanged: () => this.invalidateDomainRecordProjection(),
+    });
     this.#authorizationSubscription = this.options.subscribeRelevanceAuthorizationInvalidation?.(
-      () => this.invalidateDomainRecordProjection()
+      () => {
+        this.#contextualViewHost?.invalidate();
+        this.invalidateDomainRecordProjection();
+      }
     );
+    this.#feedbackSubscription = this.options.subscribeFeedbackInvalidation?.(() => {
+      this.#feedbackRefreshPending = true;
+      this.refreshAfterFeedback();
+    });
   }
 
   sync(context: RecordQueryContext): void {
     this.#context = context;
+    this.#contextualViewHost?.setConversation(context.focus?.sessionId);
+    if (this.options.pluginViews?.() === undefined) this.#contextualViewHost?.invalidate();
     this.ensureDomainRecordCatalog();
   }
 
@@ -94,6 +118,9 @@ export class SpatialRecordNeighborhood {
     const target = this.#domainRecordTargetById.get(identity);
     if (this.#domainRecordFreshness !== "current" || target === undefined || this.#disposed)
       return false;
+    const reference = this.#domainRecordHost?.recordType(target.node.recordTypeId);
+    if (reference !== undefined && !reference.presentations.some((item) => item.operation === "read"))
+      return this.openInteractive(identity, trigger);
     return await this.#domainRecordHost?.openRecord(
       target.node.recordTypeId,
       target.node.recordId,
@@ -101,14 +128,63 @@ export class SpatialRecordNeighborhood {
     ) ?? false;
   }
 
+  supportsInteractive(identity: string): boolean {
+    const target = this.#domainRecordTargetById.get(identity);
+    const reference = target === undefined ? undefined :
+      this.#domainRecordHost?.recordType(target.node.recordTypeId);
+    return !this.#disposed && this.#domainRecordFreshness === "current" &&
+      reference !== undefined && this.#contextualViewHost?.hasView(reference) === true &&
+      this.interactiveSourceAvailable(target!.node, reference.declaringPluginId);
+  }
+
+  async openInteractive(identity: string, trigger?: HTMLElement): Promise<boolean> {
+    if (!this.supportsInteractive(identity)) return false;
+    const target = this.#domainRecordTargetById.get(identity)!;
+    const reference = this.#domainRecordHost!.recordType(target.node.recordTypeId)!;
+    const provenance = this.domainRecordProvenance(target.node);
+    return await this.#contextualViewHost?.open({
+      reference,
+      recordId: target.node.recordId,
+      observedRevision: target.node.revision,
+      versionBraneId: target.node.versionBraneId,
+      ...(provenance === undefined ? {} : { authorityId: provenance.authorityId }),
+      ...(provenance?.authorityScopeDigest === undefined ? {} : {
+        authorityScopeDigest: provenance.authorityScopeDigest,
+      }),
+      title: target.node.label,
+      ...(trigger === undefined ? {} : { trigger }),
+    }) ?? false;
+  }
+
+  private domainRecordProvenance(target: SpatialSemanticRecordNode) {
+    return this.#domainRecordNeighborhood?.schemaId === SPATIAL_RELEVANCE_RECORD_NEIGHBORHOOD_SCHEMA_ID
+      ? this.#domainRecordNeighborhood.records.find((node) =>
+        node.recordTypeId === target.recordTypeId && node.recordId === target.recordId &&
+        node.revision === target.revision && node.versionBraneId === target.versionBraneId)?.relevance
+      : undefined;
+  }
+
+  private interactiveSourceAvailable(node: SpatialSemanticRecordNode, declaringPluginId: string): boolean {
+    if (this.#domainRecordNeighborhood?.schemaId !== SPATIAL_RELEVANCE_RECORD_NEIGHBORHOOD_SCHEMA_ID)
+      return true;
+    const provenance = this.domainRecordProvenance(node);
+    return provenance?.sourcePluginId === declaringPluginId && provenance.authorityScopeDigest !== undefined;
+  }
+
   dispose(): void {
     this.#disposed = true;
     this.#domainRecordRequest?.abort();
     this.#domainRecordRequest = undefined;
+    window.clearTimeout(this.#domainRecordRetryTimer);
+    this.#domainRecordRetryTimer = undefined;
     this.#domainRecordHost?.dispose();
     this.#domainRecordHost = undefined;
+    this.#contextualViewHost?.dispose();
+    this.#contextualViewHost = undefined;
     this.#authorizationSubscription?.dispose();
     this.#authorizationSubscription = undefined;
+    this.#feedbackSubscription?.dispose();
+    this.#feedbackSubscription = undefined;
     this.#domainRecordTargetById.clear();
   }
 
@@ -121,23 +197,40 @@ export class SpatialRecordNeighborhood {
       this.#domainRecordCatalogRevision = undefined;
       this.#domainRecordCatalogRefresh = undefined;
       this.#domainRecordHost?.releaseCatalog();
+      this.#contextualViewHost?.invalidate();
       this.clearDomainRecordProjection();
       return;
     }
-    if (this.#domainRecordCatalogRevision === revision ||
-      this.#domainRecordCatalogRefresh !== undefined) {
+    if (this.#domainRecordCatalogRefresh !== undefined)
+      return;
+    if (this.#domainRecordCatalogRevision === revision) {
       if (this.#domainRecordHost?.catalog() !== undefined) {
         this.refreshDomainRecordProjection();
       }
       return;
     }
+    // Catalog changes are authority changes, not ranking-only feedback. Retire
+    // the previous request before awaiting the replacement declarations.
+    this.retireDomainRecordQuery();
+    this.#contextualViewHost?.invalidate();
+    if (this.#domainRecordNeighborhood !== null) {
+      this.#domainRecordFreshness = "refreshing";
+      this.changed("status");
+    }
     this.#domainRecordCatalogRevision = revision;
-    const refresh = this.#domainRecordHost?.refreshCatalog() ?? Promise.resolve();
+    const refresh = Promise.all([
+      this.#domainRecordHost?.refreshCatalog(),
+      this.#contextualViewHost?.refreshCatalog(),
+    ]).then(() => undefined);
     this.#domainRecordCatalogRefresh = refresh;
     void refresh.finally(() => {
       if (this.#domainRecordCatalogRefresh !== refresh || this.#disposed)
         return;
       this.#domainRecordCatalogRefresh = undefined;
+      if ((this.options.catalogRevision?.() ?? 0) !== revision) {
+        this.ensureDomainRecordCatalog();
+        return;
+      }
       this.#domainRecordQueryKey = undefined;
       this.rebuildDomainRecordIndex();
       this.changed("catalog");
@@ -146,14 +239,33 @@ export class SpatialRecordNeighborhood {
   }
 
   invalidateDomainRecordProjection(): void {
-    this.#domainRecordQueryKey = undefined;
+    this.retireDomainRecordQuery();
     this.refreshDomainRecordProjection();
   }
 
-  private clearDomainRecordProjection(): void {
+  private retireDomainRecordQuery(): void {
     this.#domainRecordQuerySequence += 1;
     this.#domainRecordRequest?.abort();
     this.#domainRecordRequest = undefined;
+    window.clearTimeout(this.#domainRecordRetryTimer);
+    this.#domainRecordRetryTimer = undefined;
+    this.#domainRecordQueryKey = undefined;
+    this.#domainRecordQueryOperations = undefined;
+    this.#feedbackRefreshPending = false;
+  }
+
+  private refreshAfterFeedback(): void {
+    if (!this.#feedbackRefreshPending || this.#disposed ||
+      this.#domainRecordRequest !== undefined ||
+      this.#domainRecordRetryTimer !== undefined ||
+      this.#domainRecordCatalogRefresh !== undefined)
+      return;
+    this.#feedbackRefreshPending = false;
+    this.refreshDomainRecordProjection(0, true);
+  }
+
+  private clearDomainRecordProjection(): void {
+    this.retireDomainRecordQuery();
     if (this.#domainRecordNeighborhood === null &&
       this.#domainRecordFreshness === "unavailable" &&
       this.#domainRecordRelevanceState === "idle" &&
@@ -167,7 +279,12 @@ export class SpatialRecordNeighborhood {
     this.changed("cleared");
   }
 
-  private refreshDomainRecordProjection(admissionDeferrals = 0): void {
+  private refreshDomainRecordProjection(admissionDeferrals = 0, feedbackOnly = false): void {
+    if (this.#domainRecordCatalogRefresh !== undefined) {
+      this.#domainRecordFreshness = "refreshing";
+      this.changed("status");
+      return;
+    }
     const operations = this.options.semanticRecords?.();
     const query = operations?.queryPagedSpatialSemanticRecordNeighborhood;
     const focus = this.#context.focus;
@@ -190,10 +307,7 @@ export class SpatialRecordNeighborhood {
     // failure for the rest of the conversation revision.
     if (this.#context.neighborhoodFreshness === "refreshing") {
       if (this.#domainRecordQueryKey !== undefined) {
-        this.#domainRecordQuerySequence += 1;
-        this.#domainRecordRequest?.abort();
-        this.#domainRecordRequest = undefined;
-        this.#domainRecordQueryKey = undefined;
+        this.retireDomainRecordQuery();
       }
       this.#domainRecordFreshness = "refreshing";
       this.changed("status");
@@ -206,15 +320,22 @@ export class SpatialRecordNeighborhood {
     const queryKey = [
       focus.sessionId,
       focus.conversationRevision ?? focus.turnId ?? "",
+      presentationAnchorBraneId,
       catalogFence,
     ].join(":");
-    if (queryKey === this.#domainRecordQueryKey)
+    const sameContext = queryKey === this.#domainRecordQueryKey &&
+      operations === this.#domainRecordQueryOperations;
+    if (sameContext && !feedbackOnly)
       return;
+    const keepCurrent = feedbackOnly && sameContext && this.#domainRecordFreshness === "current";
+    this.retireDomainRecordQuery();
     this.#domainRecordQueryKey = queryKey;
-    this.#domainRecordFreshness = "refreshing";
-    this.changed("status");
-    const sequence = ++this.#domainRecordQuerySequence;
-    this.#domainRecordRequest?.abort();
+    this.#domainRecordQueryOperations = operations;
+    if (!keepCurrent) {
+      this.#domainRecordFreshness = "refreshing";
+      this.changed("status");
+    }
+    const sequence = this.#domainRecordQuerySequence;
     const request = new AbortController();
     this.#domainRecordRequest = request;
     const timeout = window.setTimeout(() => request.abort(), DOMAIN_RECORD_QUERY_DEADLINE_MS);
@@ -231,6 +352,12 @@ export class SpatialRecordNeighborhood {
         request.signal.aborted ||
         sequence !== this.#domainRecordQuerySequence ||
         operations !== this.options.semanticRecords?.())
+        return;
+      // Newer feedback supersedes this ranking. Keep the existing cards until
+      // its coalesced read completes, while still publishing known failures.
+      if (this.#feedbackRefreshPending &&
+        (projection.schemaId !== SPATIAL_RELEVANCE_RECORD_NEIGHBORHOOD_SCHEMA_ID ||
+          projection.federationState === "complete"))
         return;
       this.#domainRecordNeighborhood = projection;
       if (projection.schemaId ===
@@ -251,11 +378,14 @@ export class SpatialRecordNeighborhood {
       const indexingPending = error instanceof SpatialRelevanceIndexingPending;
       if ((indexingPending || error instanceof SpatialRelevanceQueryBusy && admissionDeferrals < 3) &&
         !request.signal.aborted && operations === this.options.semanticRecords?.()) {
-        window.setTimeout(() => {
+        this.#domainRecordRetryTimer = window.setTimeout(() => {
+          this.#domainRecordRetryTimer = undefined;
           if (this.#disposed || sequence !== this.#domainRecordQuerySequence ||
             request.signal.aborted || operations !== this.options.semanticRecords?.()) return;
-          this.#domainRecordQueryKey = undefined;
-          this.refreshDomainRecordProjection(indexingPending ? admissionDeferrals : admissionDeferrals + 1);
+          // These errors prove the read was not dispatched. Its next admission
+          // includes all feedback observed while waiting.
+          if (!keepCurrent) this.#domainRecordQueryKey = undefined;
+          this.refreshDomainRecordProjection(indexingPending ? admissionDeferrals : admissionDeferrals + 1, keepCurrent);
         }, 2_000);
         return;
       }
@@ -272,11 +402,13 @@ export class SpatialRecordNeighborhood {
       this.#domainRecordFreshness = this.#domainRecordNeighborhood === null
         ? "unavailable"
         : "degraded";
+      this.#feedbackRefreshPending = false;
       this.changed("result");
     }).finally(() => {
       window.clearTimeout(timeout);
       if (this.#domainRecordRequest === request) {
         this.#domainRecordRequest = undefined;
+        this.refreshAfterFeedback();
       }
     });
   }
@@ -299,13 +431,15 @@ export class SpatialRecordNeighborhood {
       const identity = domainRecordTargetIdentity(node.recordTypeId, node.recordId, node.revision);
       const recordType = host.recordType(node.recordTypeId);
       const read = recordType?.presentations.find((candidate) => candidate.operation === "read");
-      if (!related.has(identity) || recordType === undefined || read === undefined) {
+      if (!related.has(identity) || recordType === undefined ||
+        (read === undefined && (this.#contextualViewHost?.hasView(recordType) !== true ||
+          !this.interactiveSourceAvailable(node, recordType.declaringPluginId)))) {
         continue;
       }
       this.#domainRecordTargetById.set(identity, {
         id: identity,
         node,
-        typeLabel: read.title,
+        typeLabel: read?.title ?? recordType.recordTypeId,
         declaringPluginId: recordType.declaringPluginId,
         sourceTitle: semanticProviderLabel(recordType.declaringPluginId),
       });
@@ -317,6 +451,8 @@ export class SpatialRecordNeighborhood {
       SPATIAL_SEMANTIC_RECORD_NEIGHBORHOOD_V2_SCHEMA_ID &&
       this.#domainRecordNeighborhood.nextCursor !== null &&
       this.#domainRecordFreshness === "current" &&
+      this.#domainRecordRequest === undefined &&
+      this.#domainRecordRetryTimer === undefined &&
       typeof this.options.semanticRecords?.()
         ?.queryPagedSpatialSemanticRecordNeighborhood === "function");
   }
@@ -331,6 +467,7 @@ export class SpatialRecordNeighborhood {
       current.nextCursor === null ||
       this.#domainRecordFreshness !== "current" ||
       this.#domainRecordRequest !== undefined ||
+      this.#domainRecordRetryTimer !== undefined ||
       this.#disposed) {
       return false;
     }
@@ -341,6 +478,7 @@ export class SpatialRecordNeighborhood {
     const timeout = window.setTimeout(() => request.abort(), DOMAIN_RECORD_QUERY_DEADLINE_MS);
     const isCurrent = () => sequence === this.#domainRecordQuerySequence &&
       this.#domainRecordNeighborhood === current &&
+      !this.#feedbackRefreshPending &&
       this.#domainRecordFreshness === "current" &&
       operations === this.options.semanticRecords?.() &&
       !this.#disposed;
@@ -375,6 +513,7 @@ export class SpatialRecordNeighborhood {
       window.clearTimeout(timeout);
       if (this.#domainRecordRequest === request) {
         this.#domainRecordRequest = undefined;
+        this.refreshAfterFeedback();
       }
     }
   }

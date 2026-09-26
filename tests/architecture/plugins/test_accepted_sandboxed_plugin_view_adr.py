@@ -16,7 +16,7 @@ ADR_FILE = (
     ADR_DIRECTORY
     / "decisions/surfaces/ADR-153-installed-plugin-sandboxed-view-application-boundary.md"
 )
-AMENDMENT_TARGETS = {"006", "064", "117", "118", "126", "149", "152"}
+AMENDMENT_TARGETS = {"006", "064", "117", "118", "126", "149", "151", "152", "154"}
 
 
 def _decision() -> str:
@@ -30,11 +30,16 @@ class AcceptedSandboxedPluginViewAdrTests(unittest.TestCase):
 
         self.assertEqual(adr_status(adr), "Accepted")
         self.assertEqual(adr_declared_amendment_targets(adr), AMENDMENT_TARGETS)
+        amendment_dates = {
+            "117": "2026-09-19",
+            "118": "2026-09-19",
+            "151": "2026-09-25",
+            "154": "2026-09-25",
+        }
         for target in AMENDMENT_TARGETS:
             with self.subTest(target=target):
                 self.assertIn(
-                    "Amended by ADR-153 on "
-                    + ("2026-09-19" if target in {"117", "118"} else "2026-08-29"),
+                    "Amended by ADR-153 on " + amendment_dates.get(target, "2026-08-29"),
                     markdown_section(records[target], "Status"),
                 )
 
@@ -44,8 +49,10 @@ class AcceptedSandboxedPluginViewAdrTests(unittest.TestCase):
         spine = markdown_section(register, "Current Decision Spine")
 
         self.assertRegex(spine, r"ADR-152\s*->\s*ADR-153")
-        self.assertIn("The next eligible number is `169`", " ".join(register.split()))
-        self.assertIn("The next eligible number is `169`", " ".join(legacy_map.split()))
+        next_number = max(int(number) for number, _, _ in adr_records()) + 1
+        expected = f"The next eligible number is `{next_number}`"
+        self.assertIn(expected, " ".join(register.split()))
+        self.assertIn(expected, " ".join(legacy_map.split()))
 
     def test_manifest_bridge_and_disposable_instance_are_exact(self) -> None:
         decision = _decision()
@@ -81,6 +88,52 @@ class AcceptedSandboxedPluginViewAdrTests(unittest.TestCase):
             self.assertIn(clause, decision)
         self.assertIn("Each opened iframe, tab id, view instance, consent, port", decision)
         self.assertIn("adds no Core view brane, event stream", decision)
+
+    def test_contextual_v3_preserves_subject_disclosure_and_mutation_authority(self) -> None:
+        decision = _decision()
+
+        for clause in (
+            "`bridge_version: 3`",
+            "`placement: contextual`",
+            "`subject_access[]`",
+            "at most eight distinct same-manifest bindings",
+            "`branespace.sandbox_view.bridge.v3`",
+            "`context.read`",
+            "generic record query, read and `present_*` methods are denied on v3",
+            "authorizes only this bound read, never type-wide browsing",
+            "accepts no caller-selected context, subject or field selector",
+            "Full authority, connection, settings, secret and permission handles remain host-private",
+            "`expected_authority`",
+            "No conversation text, vector, feedback, model/Agent context",
+            "`subject_access[]` alone grants no write",
+            "`domain_records.propose_update`",
+            "document is at most 64 KiB",
+            "No ADR-152 presentation declaration is required",
+            "Only trusted host approval constructs the action identity",
+            "A stale revision performs no mutation",
+            "uncertain effects are never retried automatically",
+        ):
+            with self.subTest(clause=clause):
+                self.assertIn(clause, decision)
+
+    def test_contextual_v3_separates_renderer_rank_and_operation_lifetimes(self) -> None:
+        decision = _decision()
+
+        for clause in (
+            "one exact renderer coordinate for one exact conversation",
+            "This memory-only consent covers eligible subject instances",
+            "Consent is not read authority or effect approval",
+            "an initial revision mismatch refuses the binding",
+            "renderer-coordinate drift invalidates the scope and its frames",
+            "Relevance rank churn is separate from an already opened subject's lifecycle",
+            "it never swaps a port's subject to another hit",
+            "does not prove a dispatched effect was cancelled",
+            "no view brane, new transaction system or background worker",
+            "does not admit fresh generated executable assets, remote view URLs",
+            "the per-instance rule below remains exact for v1/v2",
+        ):
+            with self.subTest(clause=clause):
+                self.assertIn(clause.lower(), decision.lower())
 
     def test_frame_and_mutation_authority_remain_host_bounded(self) -> None:
         decision = _decision()

@@ -3,7 +3,10 @@ from __future__ import annotations
 import asyncio
 import tempfile
 import unittest
+import uuid
+from dataclasses import replace
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from fastapi.testclient import TestClient
@@ -17,7 +20,14 @@ from branespace.app.services.agents.sessions import (
     AgentSessionActivityHub,
     read_agent_session_corpus_revision,
 )
+from branespace.data_layer.sqlite.database.manager import connect_database, initialize_database
+from branespace.data_layer.sqlite.extensions.runtime.store import SQLiteRuntimeStore
+from branespace.data_layer.sqlite.feedback.store import SQLiteFeedbackStore
+from branespace.data_layer.sqlite.substrate.branes.store import SQLiteBraneStore
+from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
+from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.agents.sessions.session_turns import (
+    AGENT_SESSION_DELETED_EVENT_TYPE,
     AGENT_SESSION_TURN_COMPLETED_EVENT_TYPE,
     new_worker_generation_id,
 )
@@ -29,6 +39,12 @@ from branespace.kernel.domain.extensions.plugins import (
     PLUGIN_INSTALLED_EVENT_TYPE,
     PLUGIN_RELEASE_REPLACED_EVENT_TYPE,
 )
+from branespace.kernel.domain.substrate.feedback import (
+    CONTEXT_USEFULNESS,
+    FeedbackCommand,
+    FeedbackReference,
+)
+from branespace.kernel.services.feedback import FeedbackService
 from branespace.surfaces.http.features.agents.agent_sessions.routes import (
     _projection_with_latest_turn,
     _session_stream,
@@ -482,7 +498,7 @@ class HttpDurableAgentSessionTests(unittest.TestCase):
         self.assertIn(b"event: session\n", terminal_snapshot)
         self.assertIn(b'"state":"cancelled"', terminal_snapshot)
 
-    def test_corpus_revision_tracks_session_and_exact_semantic_provider_facts_only(
+    def test_corpus_revision_tracks_session_and_runtime_lifecycle_facts_only(
         self,
     ) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -553,8 +569,8 @@ class HttpDurableAgentSessionTests(unittest.TestCase):
         self.assertEqual(after_create, initial)
         self.assertGreater(after_rename, after_create)
         self.assertGreater(after_archive, after_rename)
-        self.assertEqual(after_steward, after_archive)
-        self.assertEqual(after_irrelevant, after_archive)
+        self.assertGreater(after_steward, after_archive)
+        self.assertEqual(after_irrelevant, after_steward)
         self.assertGreater(after_completion, after_irrelevant)
         self.assertEqual(provider_revisions, sorted(provider_revisions))
         self.assertEqual(len(set(provider_revisions)), len(provider_revisions))
@@ -589,9 +605,11 @@ class HttpDurableAgentSessionTests(unittest.TestCase):
         )
 
         self.assertEqual(changed.status_code, 200, changed.text)
-        self.assertEqual(changed.json(), {"revision": 8, "changed": True})
+        self.assertEqual(changed.json(), {"revision": 8, "changed": True, "feedback_only": False})
         self.assertEqual(timed_out.status_code, 200, timed_out.text)
-        self.assertEqual(timed_out.json(), {"revision": 8, "changed": False})
+        self.assertEqual(
+            timed_out.json(), {"revision": 8, "changed": False, "feedback_only": False}
+        )
         self.assertEqual(unauthorized.status_code, 401, unauthorized.text)
         self.assertEqual(denied_endpoint.calls, 0)
         self.assertEqual(invalid.status_code, 422, invalid.text)
@@ -635,7 +653,7 @@ class HttpDurableAgentSessionTests(unittest.TestCase):
         response, calls = asyncio.run(exercise())
 
         self.assertEqual(response.status_code, 200, response.text)
-        self.assertEqual(response.json(), {"revision": 0, "changed": False})
+        self.assertEqual(response.json(), {"revision": 0, "changed": False, "feedback_only": False})
         self.assertEqual(response.headers["cache-control"], "no-store")
         self.assertEqual(calls, 1)
 
@@ -675,7 +693,128 @@ class HttpDurableAgentSessionTests(unittest.TestCase):
         response = asyncio.run(exercise())
 
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.body, b'{"revision":0,"changed":false}')
+        self.assertEqual(response.body, b'{"revision":0,"changed":false,"feedback_only":false}')
+
+
+class CorpusRevisionFeedbackTests(unittest.TestCase):
+    def setUp(self) -> None:
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.home = Path(directory.name)
+        self.connection = connect_database(initialize_database(self.home))
+        self.addCleanup(self.connection.close)
+        self.events = SQLiteEventStore(self.connection)
+        self.transactions = SQLiteUnitOfWork(self.connection)
+        self.feedback = FeedbackService(
+            SQLiteFeedbackStore(self.connection),
+            self.events,
+            SQLiteBraneStore(self.connection),
+            self.transactions,
+        )
+        self.command = FeedbackCommand(
+            command_id=str(uuid.uuid4()),
+            actor_id="local-user",
+            context=FeedbackReference("conversations/local", "conversation-a", "watermark-1"),
+            target=FeedbackReference("records/local", "target-a", "version-1"),
+            kind=CONTEXT_USEFULNESS,
+            direction=1,
+            strength=1,
+            expected_revision=0,
+        )
+        # This read endpoint requires only the service's installation coordinate.
+        self.app = route_app(
+            AppAgentSessionEndpoint(service=SimpleNamespace(app_home=self.home), worker=None)
+        )
+
+    def record_feedback(self) -> int:
+        with self.transactions.transaction() as scope:
+            assessment = self.feedback.record(self.command, scope=scope)
+        self.command = replace(
+            self.command,
+            command_id=str(uuid.uuid4()),
+            expected_revision=assessment.revision,
+            direction=-self.command.direction,
+        )
+        return read_agent_session_corpus_revision(app_home=self.home)
+
+    def observation(self, after: int) -> dict:
+        response = TestClient(self.app).get(
+            f"{PATH}/corpus-revision?after_revision={after}&wait_ms=0",
+            headers=AUTHORIZATION,
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        return response.json()
+
+    def test_feedback_only_is_relative_to_the_requested_interval(self) -> None:
+        first = self.record_feedback()
+        self.assertEqual(
+            self.observation(0),
+            {"revision": first, "changed": True, "feedback_only": True},
+        )
+        append_test_event(self.home, event_type="test.unrelated", plugin_id="irrelevant")
+        self.assertEqual(
+            self.observation(first),
+            {"revision": first, "changed": False, "feedback_only": False},
+        )
+        second = self.record_feedback()
+        self.assertEqual(
+            self.observation(first),
+            {"revision": second, "changed": True, "feedback_only": True},
+        )
+
+    def test_deletion_and_runtime_changes_cannot_be_hidden_by_later_feedback(self) -> None:
+        previous = self.record_feedback()
+        for event_type in (AGENT_SESSION_DELETED_EVENT_TYPE, PLUGIN_DISABLED_EVENT_TYPE):
+            with self.subTest(event_type=event_type):
+                changed = append_test_event(self.home, event_type=event_type, plugin_id="plugin")
+                latest = self.record_feedback()
+                self.assertEqual(
+                    self.observation(previous),
+                    {"revision": latest, "changed": True, "feedback_only": False},
+                )
+                self.assertTrue(self.observation(changed)["feedback_only"])
+                previous = latest
+
+    def test_projection_job_changes_cannot_be_hidden_by_later_feedback(self) -> None:
+        previous = self.record_feedback()
+        with self.transactions.transaction():
+            job = SQLiteRuntimeStore(self.connection).create_job(
+                job_type="relevance.projection.host_local.v1", payload={}
+            )
+            self.events.append(
+                event_type="kernel.job.created",
+                actor_id=None,
+                source="kernel.runtime",
+                payload={"job_id": job.id},
+            )
+        latest = self.record_feedback()
+        self.assertEqual(
+            self.observation(previous),
+            {"revision": latest, "changed": True, "feedback_only": False},
+        )
+
+    def test_a_waiting_client_wakes_on_durable_feedback(self) -> None:
+        async def exercise():
+            async with AsyncClient(
+                transport=ASGITransport(app=self.app), base_url="http://test"
+            ) as client:
+                pending = asyncio.create_task(
+                    client.get(
+                        f"{PATH}/corpus-revision?after_revision=0&wait_ms=1000",
+                        headers=AUTHORIZATION,
+                    )
+                )
+                await asyncio.sleep(0.03)
+                self.assertFalse(pending.done())
+                revision = self.record_feedback()
+                response = await asyncio.wait_for(pending, timeout=1.5)
+                return revision, response
+
+        revision, response = asyncio.run(exercise())
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(
+            response.json(), {"revision": revision, "changed": True, "feedback_only": True}
+        )
 
 
 if __name__ == "__main__":

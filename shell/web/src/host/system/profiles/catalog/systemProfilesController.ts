@@ -6,6 +6,8 @@ import {
   untrack,
 } from "solid-js";
 import { createModelPresetMutations } from "./modelPresetMutations";
+import { discoverProfileModels } from "./modelDiscovery";
+import type { NativeToolBindings } from "../configuration/NativeToolFields";
 
 import { agenticRuntimeOperations } from "../../../../bridge/agents/agenticClient";
 import { ApiClientError } from "../../../../bridge/transport/apiClient";
@@ -73,6 +75,7 @@ export function createSystemProfilesController(
   const [computerSelectionId, setComputerSelectionId] =
     createSignal("");
   const [modelOptions, setModelOptions] = createSignal<readonly ModelOption[]>([]);
+  const [modelDiscoveryWarning, setModelDiscoveryWarning] = createSignal<string>();
   const [embeddingProviderId, setEmbeddingProviderId] = createSignal("");
   const [embeddingModelId, setEmbeddingModelId] = createSignal("");
   const [embeddingDisplayName, setEmbeddingDisplayName] = createSignal("");
@@ -358,32 +361,34 @@ export function createSystemProfilesController(
     if (host === undefined || !providerId || busyPresetId() !== undefined) return;
     setBusyPresetId("composition-options");
     setCompositionPresetError(undefined);
+    setModelDiscoveryWarning(undefined);
+    optionController?.abort();
+    const controller = new AbortController();
+    optionController = controller;
+    const timeout = window.setTimeout(() => controller.abort(), QUERY_DEADLINE_MS);
     try {
-      const catalog = await host
-        .bindAgenticView({
-          moduleId: "ai.branespace.shell.system",
-          viewId: "composition-preset-editor",
-        })
-        .listModelOptions(providerId);
-      if (catalog.state !== "ready") {
-        throw new Error(
-          catalog.reason ?? "Inference model discovery is unavailable.",
-        );
-      }
+      const catalog = await discoverProfileModels(host, providerId, controller.signal);
+      if (disposed || controller.signal.aborted || optionController !== controller || modelProviderId() !== providerId) return;
       setModelOptions(catalog.options);
+      setModelDiscoveryWarning(catalog.warning);
       if (!modelId() && catalog.options[0] !== undefined) {
         setModelId(catalog.options[0].modelId);
       }
     } catch (error) {
-      setCompositionPresetError(profileErrorMessage(error));
+      if (!disposed && optionController === controller) setCompositionPresetError(profileErrorMessage(error));
     } finally {
-      setBusyPresetId(undefined);
+      window.clearTimeout(timeout);
+      if (optionController === controller) {
+        optionController = undefined;
+        if (!disposed) setBusyPresetId(undefined);
+      }
     }
   }
 
   async function discoverSequentialOptions(
     includeMemory: boolean,
     allowDefaultComputerSelection = true,
+    fetchModels = false,
   ) {
     const operations = props.operations;
     const providerId = agentProviderId();
@@ -415,6 +420,7 @@ export function createSystemProfilesController(
 
     setBusyPresetId("sequential-options");
     setSequentialPresetError(undefined);
+    setModelDiscoveryWarning(undefined);
     optionController?.abort();
     const controller = new AbortController();
     optionController = controller;
@@ -423,12 +429,24 @@ export function createSystemProfilesController(
       QUERY_DEADLINE_MS,
     );
     try {
+      const selectedProvider = modelProviderId();
+      const selectedModel = modelId().trim();
+      const exactModel = selectedProvider && selectedModel
+        ? { modelProviderId: selectedProvider, modelId: selectedModel } : undefined;
+      if (fetchModels && props.agenticHost && modelProviderId()) {
+        const catalog = await discoverProfileModels(props.agenticHost, selectedProvider, controller.signal);
+        if (disposed || controller.signal.aborted || optionController !== controller || modelProviderId() !== selectedProvider) return;
+        setModelOptions(catalog.options);
+        setModelDiscoveryWarning(catalog.warning);
+      }
       const options = await operations.listSequentialCompositionOptions({
         agentProviderId: providerId,
         memoryCandidate,
+        exactModel,
         signal: controller.signal,
       });
-      if (optionController !== controller) return;
+      if (disposed || controller.signal.aborted || optionController !== controller || agentProviderId() !== providerId ||
+        modelProviderId() !== selectedProvider || modelId().trim() !== selectedModel) return;
       if (includeMemory && options.memoryBoundOptions.length === 0) {
         throw new Error(
           "That Memory provider and collection are not compatible with this Agent profile.",
@@ -438,9 +456,13 @@ export function createSystemProfilesController(
       // Discovery describes availability; it cannot choose another egress
       // destination for an existing draft, even when a provider omits its model.
       if (!modelId() && allowDefaultComputerSelection) {
-        const first = options.modelOptions[0];
-        setModelProviderId(first?.modelProviderId ?? "");
-        setModelId(first?.modelId ?? "");
+        const first = selectedProvider
+          ? options.modelOptions.find(option => option.modelProviderId === selectedProvider)
+          : options.modelOptions[0];
+        if (first) {
+          setModelProviderId(first.modelProviderId);
+          setModelId(first.modelId);
+        }
       }
       if (
         !options.computerOptions.some(
@@ -461,13 +483,16 @@ export function createSystemProfilesController(
       }
     } finally {
       window.clearTimeout(timeout);
-      if (optionController === controller) optionController = undefined;
-      if (!disposed) setBusyPresetId(undefined);
+      if (optionController === controller) {
+        optionController = undefined;
+        if (!disposed) setBusyPresetId(undefined);
+      }
     }
   }
 
   async function createSequentialPreset(
     makeDefault = true, tools?: AgentToolSelection, toolOperations?: FunctionToolProfileOperations,
+    nativeTools?: NativeToolBindings,
   ): Promise<boolean> {
     const operations = props.operations;
     const providers = agenticProviders();
@@ -535,6 +560,7 @@ export function createSystemProfilesController(
           webSearchProviderId: null,
           webSearchProviderPluginId: null,
           webSearchModelId: null,
+          ...nativeTools,
           signal,
         };
         const preset = tools
@@ -557,6 +583,7 @@ export function createSystemProfilesController(
   async function replaceSequentialPreset(
     preset: SequentialCompositionPreset,
     tools?: AgentToolSelection, toolOperations?: FunctionToolProfileOperations,
+    nativeTools?: NativeToolBindings,
   ): Promise<boolean> {
     const operations = props.operations;
     const providers = agenticProviders();
@@ -627,6 +654,7 @@ export function createSystemProfilesController(
           webSearchProviderId: preset.webSearchProviderId,
           webSearchProviderPluginId: preset.webSearchProviderPluginId,
           webSearchModelId: preset.webSearchModelId,
+          ...nativeTools,
           signal,
         };
         return tools
@@ -847,6 +875,7 @@ export function createSystemProfilesController(
     memoryScopeId,
     modelId,
     modelOptions,
+    modelDiscoveryWarning,
     modelProviderId,
     providerError,
     providersLoading,
@@ -884,6 +913,11 @@ export function createSystemProfilesController(
     setSequentialOptions,
     setSequentialPresetError,
     invalidateSequentialOptions() {
+      if (busyPresetId() === "sequential-options") {
+        optionController?.abort();
+        optionController = undefined;
+        setBusyPresetId(undefined);
+      }
       setSequentialOptions(undefined);
     },
   };

@@ -221,6 +221,7 @@ def invoke_bound_image_generation(
     command_origin: str,
     vault: SecretVault | None,
     pre_provider_revalidation: Callable[[], str | None],
+    remote=None,
 ) -> BoundImageGenerationInvocationResult:
     """Invoke only the exact prebound image provider and host-selected model."""
 
@@ -238,6 +239,7 @@ def invoke_bound_image_generation(
         command_origin=command_origin,
         vault=vault,
         pre_provider_revalidation=pre_provider_revalidation,
+        remote=remote,
     )
     response = internal.response
     if response is not None and type(response) is not ImageGenerationResponse:
@@ -268,6 +270,7 @@ def invoke_bound_web_search(
     command_origin: str,
     vault: SecretVault | None,
     pre_provider_revalidation: Callable[[], str | None],
+    remote=None,
 ) -> BoundWebSearchInvocationResult:
     """Invoke only the exact prebound Web-search provider with eight-source bound."""
 
@@ -285,6 +288,7 @@ def invoke_bound_web_search(
         command_origin=command_origin,
         vault=vault,
         pre_provider_revalidation=pre_provider_revalidation,
+        remote=remote,
     )
     response = internal.response
     if response is not None and type(response) is not WebSearchResponse:
@@ -317,6 +321,7 @@ def _invoke_bound_native_tool(
     command_origin: str,
     vault: SecretVault | None,
     pre_provider_revalidation: Callable[[], str | None],
+    remote=None,
 ) -> _NativeToolInvocationResult:
     try:
         resolved_home = resolve_home(app_home)
@@ -330,9 +335,21 @@ def _invoke_bound_native_tool(
             or not caller_plugin_id
             or caller_plugin_id != caller_plugin_id.strip()
             or type(command_origin) is not str
-            or command_origin not in _BOUND_COMMAND_ORIGINS
+            or command_origin not in (*_BOUND_COMMAND_ORIGINS, "remote.channel")
             or not callable(pre_provider_revalidation)
         ):
+            raise ValueError
+        if command_origin == "remote.channel":
+            from branespace.app.services.governance.remote_channels.run import _RemoteTurnAuthority
+
+            if (
+                type(remote) is not _RemoteTurnAuthority
+                or remote.home != resolved_home
+                or remote.presenter is None
+            ):
+                raise ValueError
+            remote.require_current()
+        elif remote is not None:
             raise ValueError
         _validate_prepared(prepared, capability_name=capability_name)
     except Exception:
@@ -384,6 +401,11 @@ def _invoke_bound_native_tool(
         return _native_result("unavailable")
 
     def revalidate_immediately_before_handler() -> str | None:
+        if remote is not None:
+            try:
+                remote.require_current()
+            except Exception:
+                return "authority_denied"
         outer_state = _inspect_outer_revalidation(pre_provider_revalidation)
         if outer_state is not _CurrentNativeToolState.READY:
             return (

@@ -108,6 +108,7 @@ from branespace.surfaces.http.features.models.contracts import (
     ModelProviderOptionsReader,
     ModelTokenUsageReader,
 )
+from branespace.surfaces.http.features.notifications.contracts import NotificationCenterEndpoint
 from branespace.surfaces.http.features.onboarding.contracts import (
     OnboardingCommand,
     OnboardingReader,
@@ -190,6 +191,7 @@ class HttpServices:
     onboarding_reader: OnboardingReader | None = None
     onboarding_command: OnboardingCommand | None = None
     operational_endpoint: OperationalEndpoint | None = None
+    notification_center_endpoint: NotificationCenterEndpoint | None = None
     permission_decision_reader: PermissionDecisionReader | None = None
     permission_promptability_reader: PermissionPromptabilityReader | None = None
     permission_recovery_command: PermissionRecoveryCommand | None = None

@@ -8,6 +8,7 @@ from contextlib import closing
 from pathlib import Path
 from unittest.mock import patch
 
+from branespace.app.runtime.web_shell.processes import WebShellLaunchError
 from branespace.app.services.agents.sessions import AgentSessionService
 from branespace.bootstrap.home.paths import BRANESPACE_HOME_DIRS, ensure_home, resolve_home
 from branespace.data_layer.sqlite.database.manager import (
@@ -223,9 +224,9 @@ class BranespaceCliTests(LocalCliTestCase):
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = ensure_home(Path(tmpdir) / ".branespace")
             migrations = load_migrations()
-            self.assertEqual(migrations[-1].version, "0024")
+            latest_version = migrations[-1].version
             with closing(connect_database(database_path(app_home))) as connection:
-                self.assertEqual(run_migrations(connection, migrations[:-1]), 23)
+                self.assertEqual(run_migrations(connection, migrations[:-1]), len(migrations) - 1)
 
             with patch("branespace.app.cli.main.run_server", return_value=0) as run_server:
                 code, stdout, stderr = self.run_cli(["serve", "--home", str(app_home)])
@@ -234,7 +235,7 @@ class BranespaceCliTests(LocalCliTestCase):
             self.assertEqual(stdout, "")
             self.assertIn(
                 "Branespace database readiness check failed; server was not started: "
-                "missing migration 0024",
+                f"missing migration {latest_version}",
                 stderr,
             )
             self.assertIn(
@@ -760,15 +761,17 @@ class BranespaceCliTests(LocalCliTestCase):
                     uvicorn_run.assert_not_called()
                     self.assertFalse(app_home.exists())
 
-    def test_serve_command_reports_invalid_generated_handoff_code_without_traceback(
+    def test_serve_command_reports_supervised_startup_failure_without_traceback(
         self,
     ) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = Path(tmpdir) / ".branespace"
 
             with patch(
-                "branespace.app.server.application.main.generate_shell_authority_handoff_code",
-                return_value="bad code",
+                "branespace.app.runtime.web_shell.development_supervisor.run_development_server",
+                side_effect=WebShellLaunchError(
+                    "development Core could not become ready; launch stopped."
+                ),
             ):
                 code, stdout, stderr = self.run_cli(
                     [
@@ -782,7 +785,7 @@ class BranespaceCliTests(LocalCliTestCase):
 
             self.assertEqual(code, 1)
             self.assertIn("Starting Branespace HTTP server", stdout)
-            self.assertIn("handoff_code", stderr)
+            self.assertIn("development Core could not become ready", stderr)
             self.assertNotIn("Traceback", stderr)
             self.assertNotIn("bad code", stdout + stderr)
             self.assertNotIn("branespace_handoff", stdout + stderr)

@@ -365,6 +365,33 @@ describe("System relevance permissions panel", () => {
     expect(vi.mocked(api.grantRelevanceAuthorization).mock.calls[0]?.[0].authorityScopeDigest).toBe(changedScope);
   });
 
+  test.each(["query", "maintenance"] as const)("a failed %s details refresh keeps the dialog open and disables stale permission actions until recovery", async (kind) => {
+    const projection = kind === "query" ? inspection("permission_needed", "query_content") : maintenanceInspection("permission_needed");
+    const inspect = vi.fn().mockResolvedValueOnce(projection)
+      .mockRejectedValueOnce(new Error("Temporary unavailable read"))
+      .mockResolvedValue(projection);
+    const api = operations(kind === "query" ? { inspectRelevanceAuthorizations: inspect } : { inspectRelevanceMaintenanceAuthorizations: inspect });
+    const host = mount(api, undefined, kind === "query");
+    const authorize = kind === "query" ? "Authorize exact route" : "Authorize host-managed indexing";
+    await waitFor(() => host.textContent?.includes("Permission needed"));
+    buttonByLabel(host, "Review permission").click();
+    button(host, authorize).click();
+    buttonByLabel(host, "Refresh permission details").click();
+    await waitFor(() => inspect.mock.calls.length === 2);
+    await waitFor(() => host.textContent?.includes("could not load"));
+    const dialog = host.querySelector('[role="dialog"]');
+    expect(dialog).not.toBeNull();
+    expect(dialog?.textContent).toContain("Previously loaded details");
+    expect(button(host, authorize).disabled).toBe(true);
+    expect(host.textContent).not.toContain("Confirm authorization");
+    expect(api.grantRelevanceAuthorization).not.toHaveBeenCalled();
+    expect(api.grantRelevanceMaintenanceAuthorization).not.toHaveBeenCalled();
+    buttonByLabel(host, "Refresh permission details").click();
+    await waitFor(() => !button(host, authorize).disabled);
+    expect(dialog?.textContent).not.toContain("Previously loaded details");
+    expect(api.grantRelevanceAuthorization).not.toHaveBeenCalled();
+  });
+
   test("invalidates a pending review when browser authority is lost", async () => {
     const [available, setAvailable] = createSignal(true);
     const api = operations({ inspectRelevanceAuthorizations: vi.fn().mockResolvedValue(inspection("permission_needed", "query_content")) });

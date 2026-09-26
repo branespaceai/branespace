@@ -85,7 +85,23 @@ def create_session(
     idempotency_key: str,
     actor_id: str | None,
     origin: str,
+    _remote_control=None,
 ) -> AgentSessionCreateResult:
+    if _remote_control is not None or origin == "remote.channel":
+        from branespace.app.services.governance.remote_channels.control import (
+            _ChannelControlAdmission,
+        )
+
+        if (
+            type(_remote_control) is not _ChannelControlAdmission
+            or _remote_control.control.kind != "new"
+            or app_home != _remote_control.transport.calls.home
+            or origin != "remote.channel"
+            or actor_id != _remote_control.binding.actor_id
+            or authority_scope != _remote_control.authority_scope
+            or idempotency_key != _remote_control.idempotency_key
+        ):
+            raise AgentSessionUnavailable("remote session authority is unavailable.")
     now_value = clock()
     timestamp = _timestamp_milliseconds(now_value)
     idempotency_now, expires_at = _idempotency_timestamps(now_value)
@@ -108,6 +124,13 @@ def create_session(
             idempotency = SQLiteCommandIdempotencyRegistry(connection)
             sessions = SQLiteAgentSessionTurnStore(connection)
             with transactions.transaction() as transaction_scope:
+                if _remote_control is not None:
+                    _remote_control.record(connection, transactions, transaction_scope)
+                    if (
+                        sessions.active_for_conversation(_remote_control.binding.session_id)
+                        is not None
+                    ):
+                        raise AgentSessionBusy("Finish or cancel the current turn first.")
                 reservation = idempotency.reserve(
                     scope=scope,
                     idempotency_key=idempotency_key,
@@ -148,6 +171,17 @@ def create_session(
                     source_event_sequence=source_event.sequence,
                     timestamp=timestamp,
                 )
+                if _remote_control is not None:
+                    from branespace.app.services.governance.remote_channels.queries import (
+                        _channel_authority,
+                    )
+
+                    _channel_authority(connection, transactions).replace_session(
+                        _remote_control.binding,
+                        session_id=conversation.id,
+                        message_id=_remote_control.message.external_id,
+                        scope=transaction_scope,
+                    )
                 idempotency.complete(
                     expected_reservation=reservation.record,
                     scope=scope,

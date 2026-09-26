@@ -84,6 +84,7 @@ class WebShellSupervisorTests(unittest.TestCase):
             supervisor_lifetime_id=SUPERVISOR_LIFETIME_ID,
             control_fd=13,
             issue_initial_pairing=False,
+            development_foundation=False,
             listener_already_active=False,
             plugin_source_root=[],
         )
@@ -158,6 +159,7 @@ class WebShellSupervisorTests(unittest.TestCase):
             supervisor_lifetime_id=SUPERVISOR_LIFETIME_ID,
             control_fd=13,
             issue_initial_pairing=False,
+            development_foundation=False,
             listener_already_active=False,
             plugin_source_root=[],
         )

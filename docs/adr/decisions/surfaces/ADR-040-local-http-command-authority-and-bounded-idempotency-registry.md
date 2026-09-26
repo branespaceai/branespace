@@ -103,7 +103,8 @@ shared bearer.
 
 Amended by ADR-164 on 2026-09-05. After one exact plugin lifecycle command has
 durably succeeded and reports that process reconciliation is required, only a
-supervised installed Core may arm one host-owned post-response generation
+supervised installed Core, or fixed-origin development Core under ADR-164's
+2026-09-25 amendment, may arm one host-owned post-response generation
 rollover. This is not a caller-selectable restart command, generic runtime
 control, lifecycle retry, or activation rollback; an unsupervised development
 Core continues to require an honestly reported manual restart.
@@ -112,6 +113,10 @@ Amended by ADR-159 on 2026-09-06: dedicated tools/source/catalog/Profile command
 Its 2026-09-08 presenter-key clarification returns only public Job-session metadata; deriving the tool-signing key requires the existing private parent presenter key.
 
 Amended by ADR-160 on 2026-09-06: typed OAuth commands use separate metadata-discovery and browser-ceremony approvals, option snapshots, authenticated phase-specific presenter proofs and bounded idempotency; neither phase nor HTTP bearer substitutes for the other.
+
+Clarified 2026-09-25: onboarding prepare/apply lifecycle mutations share the
+agent-activity admission fence. A refusal precedes lifecycle effects and grants
+no retry, runtime replacement, or provider authority.
 
 ## Context
 

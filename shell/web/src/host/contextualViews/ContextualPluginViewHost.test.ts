@@ -1,0 +1,203 @@
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import type { PluginViewTypeDescriptor } from "../../contracts/plugins/pluginViews";
+import type { DomainRecord } from "../../contracts/records/domainRecords";
+import type { DomainRecordAuthority } from "../../contracts/records/domainRecordAuthorities";
+import type { SandboxedPluginViewOptions } from "../pluginViews/sandboxedPluginView";
+import { ContextualPluginViewHost } from "./ContextualPluginViewHost";
+
+const captured = vi.hoisted(() => ({ controllers: [] as { options: SandboxedPluginViewOptions; dispose: ReturnType<typeof vi.fn> }[] }));
+vi.mock("../pluginViews/sandboxedPluginView", () => ({
+  SandboxedPluginViewController: class {
+    dispose = vi.fn();
+    constructor(readonly options: SandboxedPluginViewOptions) { captured.controllers.push(this); }
+    async mount(container: HTMLElement) { container.append(document.createElement("iframe")); }
+  },
+}));
+vi.mock("../recordPresentations/domainRecordChangeReview", () => ({ reviewDomainRecordChange: vi.fn() }));
+import { reviewDomainRecordChange } from "../recordPresentations/domainRecordChangeReview";
+
+const digest = (letter: string) => `sha256:${letter.repeat(64)}`;
+const reference = { declaringPluginId: "example.app", recordTypeId: "example.record.v1", declarationDigest: digest("a") };
+const view: PluginViewTypeDescriptor = {
+  declaringPluginId: reference.declaringPluginId, pluginName: "Example", pluginVersion: "1.0.0",
+  viewTypeId: "example.context.v1", title: "Record workspace", description: "Example contextual view",
+  declarationDigest: digest("b"), manifestDigest: digest("c"), runtimeArtifactRevision: digest("d"), activationLifecycleRevision: 1,
+  assets: [], recordAccess: [{ recordTypeId: reference.recordTypeId, declarationDigest: reference.declarationDigest, operations: ["read", "propose_update"] }],
+  bridgeVersion: 3, placement: "contextual", subjectAccess: [{ kind: "domain_record", recordTypeId: reference.recordTypeId, declarationDigest: reference.declarationDigest }],
+};
+const authority: DomainRecordAuthority = {
+  pluginId: reference.declaringPluginId, pluginVersion: view.pluginVersion, manifestDigest: view.manifestDigest,
+  settingsRevision: null, selectedModeId: "local", authorityScopeDigest: digest("e"), recordTypeIds: [reference.recordTypeId], disclosureCodes: [],
+  modes: [{ modeId: "local", kind: "core_local", selected: true, ready: true, blockerCodes: [] }],
+};
+function record(recordId = "record-1"): DomainRecord {
+  return { ...reference, recordId, versionBraneId: `version-${recordId}`, revision: 1, lifecycleState: "active", label: recordId,
+    summary: "Example", createdEventSequence: 1, createdAt: "2026-09-25T10:00:00Z", changedEventSequence: 1, changedAt: "2026-09-25T10:00:00Z", corpusRevision: 1, document: { title: "Before" } };
+}
+function setup() {
+  let selectedAuthority = authority;
+  let currentViews: readonly PluginViewTypeDescriptor[] = [view];
+  let currentRecord = record();
+  const pluginViews = { listPluginViewTypes: vi.fn(async () => ({ schemaVersion: 1 as const, viewTypes: currentViews })), readPluginViewAsset: vi.fn() };
+  const domainRecords = { listDomainRecordTypes: vi.fn(), queryDomainRecords: vi.fn(), createDomainRecord: vi.fn(), replaceDomainRecord: vi.fn(), tombstoneDomainRecord: vi.fn(),
+    readDomainRecord: vi.fn(async ({ recordId }: { recordId: string }) => ({ ...currentRecord, recordId, versionBraneId: `version-${recordId}` })) };
+  const authorities = { listDomainRecordAuthorities: vi.fn(), selectExternalDomainRecordAuthority: vi.fn(), selectLocalDomainRecordAuthority: vi.fn(),
+    inspectDomainRecordAuthority: vi.fn(async () => selectedAuthority) };
+  const owner = document.createElement("div");
+  document.body.append(owner);
+  const host = new ContextualPluginViewHost({ overlayOwner: owner, pluginViews: () => pluginViews, domainRecords: () => domainRecords, authorities: () => authorities, onRecordsChanged: vi.fn() });
+  host.setConversation("conversation-1");
+  return { host, owner, domainRecords, pluginViews, authorities,
+    setAuthority: (next: DomainRecordAuthority) => { selectedAuthority = next; },
+    setViews: (next: readonly PluginViewTypeDescriptor[]) => { currentViews = next; },
+    setRecord: (next: DomainRecord) => { currentRecord = next; },
+    open: (recordId = "record-1") => host.open({ reference, recordId, versionBraneId: `version-${recordId}`, observedRevision: 1, authorityId: "example.app/local", authorityScopeDigest: digest("e"), title: recordId }),
+  };
+}
+function click(label: string) {
+  const element = [...document.querySelectorAll("button")].find((button) => button.textContent === label);
+  if (!element) throw new Error(`Missing button ${label}`);
+  element.click();
+}
+async function settle() { for (let count = 0; count < 30; count++) await Promise.resolve(); }
+
+describe("contextual plugin view ownership", () => {
+  let instance: ReturnType<typeof setup>;
+  beforeEach(() => { document.body.replaceChildren(); captured.controllers.length = 0; instance = setup(); });
+  afterEach(() => { instance.host.dispose(); vi.restoreAllMocks(); vi.clearAllMocks(); });
+
+  test("discloses only after conversation consent and reads through the exact authority fence", async () => {
+    await instance.open();
+    expect(instance.domainRecords.readDomainRecord).not.toHaveBeenCalled();
+    expect(captured.controllers).toHaveLength(0);
+    click("Allow in this conversation");
+    await settle();
+    expect(captured.controllers).toHaveLength(1);
+    expect(instance.domainRecords.readDomainRecord).toHaveBeenCalledWith(expect.objectContaining({
+      ...reference, recordId: "record-1", expectedAuthority: { modeId: "local", settingsRevision: null, scopeDigest: digest("e") },
+    }));
+    const context = await captured.controllers[0]!.options.contextual!.read(new AbortController().signal);
+    expect(Object.keys(context).sort()).toEqual(["host", "record", "subject"]);
+    expect(context.subject.observedRevision).toBe(1);
+  });
+
+  test("reuses the exact renderer grant for another subject, and leaves mounted drafts intact during ranking refresh", async () => {
+    await instance.open(); click("Allow in this conversation"); await settle();
+    const frame = document.querySelector("iframe");
+    instance.host.setConversation("conversation-1");
+    await instance.host.refreshCatalog();
+    expect(document.querySelector("iframe")).toBe(frame);
+    expect(captured.controllers[0]!.dispose).not.toHaveBeenCalled();
+    await instance.open("record-2");
+    expect(captured.controllers).toHaveLength(2);
+    expect(document.body.textContent).not.toContain("Allow in this conversation");
+    click("Expand");
+    expect(document.querySelector("iframe")).toBe(frame);
+    expect(document.querySelector(".contextual-view--expanded")).not.toBeNull();
+  });
+
+  test("revoking a renderer closes all its instances and requires new consent", async () => {
+    await instance.open(); click("Allow in this conversation"); await settle();
+    await instance.open("record-2");
+    click("Revoke access");
+    expect(document.querySelectorAll("iframe")).toHaveLength(0);
+    for (const controller of captured.controllers) expect(controller.dispose).toHaveBeenCalled();
+    await instance.open();
+    expect(document.body.textContent).toContain("Allow in this conversation");
+  });
+
+  test("a stale particle never mounts a different record version", async () => {
+    instance.setRecord({ ...record(), revision: 2 });
+    await instance.open(); click("Allow in this conversation"); await settle();
+    expect(captured.controllers).toHaveLength(0);
+    expect(document.body.textContent).toContain("record changed since it was suggested");
+  });
+
+  test("authority or release replacement invalidates active frames", async () => {
+    await instance.open(); click("Allow in this conversation"); await settle();
+    instance.setAuthority({ ...authority, authorityScopeDigest: digest("f") });
+    await instance.host.refreshCatalog();
+    expect(captured.controllers[0]!.dispose).toHaveBeenCalled();
+    expect(document.querySelector("iframe")).toBeNull();
+    expect(document.body.textContent).toContain("record source or its permission changed");
+    instance.host.invalidate(); instance.setAuthority(authority);
+    await instance.open(); click("Allow in this conversation"); await settle();
+    instance.setViews([{ ...view, activationLifecycleRevision: 2 }]);
+    await instance.host.refreshCatalog();
+    expect(document.querySelector("iframe")).toBeNull();
+  });
+
+  test("a connection replacement before opening cannot bind a cloned subject from another dataset", async () => {
+    instance.setAuthority({ ...authority, authorityScopeDigest: digest("f") });
+    await instance.open();
+    expect(document.body.textContent).not.toContain("Allow in this conversation");
+    expect(instance.domainRecords.readDomainRecord).not.toHaveBeenCalled();
+    expect(captured.controllers).toHaveLength(0);
+  });
+
+  test("leaving the conversation destroys frames and disclosure grants", async () => {
+    await instance.open(); click("Allow in this conversation"); await settle();
+    instance.host.setConversation("conversation-2");
+    expect(document.querySelector("iframe")).toBeNull();
+    await instance.open();
+    expect(document.body.textContent).toContain("Allow in this conversation");
+  });
+
+  test("scope changes during catalog loading force a fresh catalog before opening", async () => {
+    let resolve!: (catalog: {schemaVersion: 1; viewTypes: readonly PluginViewTypeDescriptor[]}) => void;
+    instance.pluginViews.listPluginViewTypes.mockImplementationOnce(() => new Promise((done) => { resolve = done; }));
+    const stale = instance.host.refreshCatalog();
+    instance.host.setConversation("conversation-2");
+    const current = instance.host.refreshCatalog();
+    resolve({ schemaVersion: 1, viewTypes: [] });
+    await Promise.all([stale, current]);
+    expect(instance.pluginViews.listPluginViewTypes).toHaveBeenCalledTimes(2);
+    expect(instance.host.hasView(reference)).toBe(true);
+  });
+
+  test("revoked source permission tears down an unchanged coordinate", async () => {
+    await instance.open(); click("Allow in this conversation"); await settle();
+    instance.setAuthority({ ...authority, modes: [{ ...authority.modes[0]!, ready: false, blockerCodes: ["authorization_required"] }] });
+    await instance.host.refreshCatalog();
+    expect(captured.controllers[0]!.dispose).toHaveBeenCalled();
+    expect(document.querySelector("iframe")).toBeNull();
+  });
+
+  test("a source change while a read is in flight prevents disclosure of its result", async () => {
+    await instance.open(); click("Allow in this conversation"); await settle();
+    instance.domainRecords.readDomainRecord.mockImplementationOnce(async () => {
+      instance.setAuthority({ ...authority, authorityScopeDigest: digest("f") });
+      return record();
+    });
+    await expect(captured.controllers[0]!.options.contextual!.read(new AbortController().signal)).rejects.toThrow();
+  });
+
+  test("concurrent proposals reserve one review before checking asynchronous currentness", async () => {
+    vi.mocked(reviewDomainRecordChange).mockResolvedValue({ outcome: "cancelled" });
+    await instance.open(); click("Allow in this conversation"); await settle();
+    const gateway = captured.controllers[0]!.options.contextual!;
+    const proposal = { expectedRevision: 1, document: { title: "After" } };
+    const result = await Promise.all([gateway.proposeUpdate(proposal, new AbortController().signal), gateway.proposeUpdate(proposal, new AbortController().signal)]);
+    expect(result).toEqual(["cancelled", "unavailable"]);
+    expect(reviewDomainRecordChange).toHaveBeenCalledTimes(1);
+  });
+
+  test("a later explicit read refreshes canonical data without retargeting the observed subject", async () => {
+    await instance.open(); click("Allow in this conversation"); await settle();
+    instance.setRecord({ ...record(), revision: 2 });
+    const context = await captured.controllers[0]!.options.contextual!.read(new AbortController().signal);
+    expect(context.subject.observedRevision).toBe(1);
+    expect(context.record.revision).toBe(2);
+  });
+
+  test("full draft proposals use host-held identity and uncertainty prevents another dispatch", async () => {
+    vi.mocked(reviewDomainRecordChange).mockResolvedValue({ outcome: "outcome_unknown" });
+    await instance.open(); click("Allow in this conversation"); await settle();
+    const gateway = captured.controllers[0]!.options.contextual!;
+    const proposal = { expectedRevision: 1, document: { title: "After" } };
+    expect(await gateway.proposeUpdate(proposal, new AbortController().signal)).toBe("outcome_unknown");
+    expect(reviewDomainRecordChange).toHaveBeenCalledWith(expect.objectContaining({ reference, record: expect.objectContaining({ recordId: "record-1" }), ...proposal }));
+    expect(await gateway.proposeUpdate(proposal, new AbortController().signal)).toBe("unavailable");
+    expect(reviewDomainRecordChange).toHaveBeenCalledTimes(1);
+  });
+});

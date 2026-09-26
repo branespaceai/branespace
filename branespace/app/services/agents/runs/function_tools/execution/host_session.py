@@ -15,6 +15,7 @@ from threading import RLock, get_ident
 from branespace.app.runtime.agent_worker.session import (
     _require_agent_run_sequential_worker_termination_evidence,
 )
+from branespace.app.runtime.plugins.snapshot_imports import plugin_runtime_callback_gate
 from branespace.app.services.agents.runs.function_tools.execution.callbacks import (
     FunctionToolWorkerCallbacks,
 )
@@ -26,6 +27,9 @@ from branespace.app.services.agents.runs.function_tools.execution.lifecycle impo
 )
 from branespace.app.services.agents.runs.function_tools.execution.native_roles import (
     FunctionToolNativeRoles,
+)
+from branespace.app.services.agents.runs.sequential.execution.currentness.transactions import (
+    runtime_currentness_transaction,
 )
 from branespace.app.services.agents.runs.sequential.execution.foreground.activity import (
     _require_sequential_agent_activity_sink,
@@ -439,7 +443,7 @@ class FunctionToolWorkerHostSession(_SequentialHostExecutionCoordination):
     @contextmanager
     def callback_delivery_window(self, *, operation, operation_ordinal):
         """Hold the same local cancellation lock through bounded IPC enqueue."""
-        with self._lock:
+        with plugin_runtime_callback_gate(), self._lock:
             pending = self._pending_frame
             if (
                 get_ident() != self._owner_thread_id
@@ -453,7 +457,7 @@ class FunctionToolWorkerHostSession(_SequentialHostExecutionCoordination):
             if current:
                 try:
                     self._callbacks._model._clock()
-                    with self._currentness._transactions.transaction() as scope:
+                    with runtime_currentness_transaction(self._currentness._transactions) as scope:
                         self._currentness.read_current_boundary(scope, ())
                         current = self._callbacks._model._completed_prefix() == pending[2]
                 except Exception:

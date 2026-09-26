@@ -34,6 +34,7 @@ interface SystemConnectionsPanelProps {
   catalogError: string | undefined;
   catalogLoading: boolean;
   refreshRevision: number;
+  onOpenProfiles?: () => void;
 }
 
 export function SystemConnectionsPanel(props: SystemConnectionsPanelProps) {
@@ -500,6 +501,10 @@ export function SystemConnectionsPanel(props: SystemConnectionsPanelProps) {
                         refreshRevision={detailsRefreshRevision()}
                         onBusyChange={setSetupBusy}
                         onDone={() => setDetailsId(undefined)}
+                        onOpenProfiles={props.onOpenProfiles === undefined ? undefined : () => {
+                          setDetailsId(undefined);
+                          props.onOpenProfiles?.();
+                        }}
                       />
                     )}
                   </Show>

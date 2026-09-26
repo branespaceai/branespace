@@ -20,6 +20,7 @@ import {
   requireBoundedText,
   requireExactRecord,
   requireIdentity,
+  requireRecord,
   requireSequence,
   requireString,
 } from "./agenticProjectionValidation";
@@ -86,7 +87,10 @@ export async function waitForAgentSessionCorpusRevision(
       maxResponseBytes: 1_024,
     },
   );
-  const record = requireExactRecord(value, ["revision", "changed"]);
+  const candidate = requireRecord(value, "Agent session corpus revision");
+  const record = requireExactRecord(value, [
+    "revision", "changed", ...(Object.hasOwn(candidate, "feedback_only") ? ["feedback_only"] : []),
+  ]);
   const revision = requireSequence(
     record.revision,
     "Agent session corpus revision",
@@ -95,10 +99,13 @@ export async function waitForAgentSessionCorpusRevision(
     record.changed,
     "Agent session corpus changed state",
   );
-  if (changed !== (revision > afterRevision)) {
+  const feedbackOnly = Object.hasOwn(record, "feedback_only")
+    ? requireBoolean(record.feedback_only, "Agent session corpus feedback-only state")
+    : false;
+  if (changed !== (revision > afterRevision) || (feedbackOnly && !changed)) {
     throw new TypeError("Agent session corpus revision result is inconsistent.");
   }
-  return { revision, changed };
+  return { revision, changed, feedbackOnly };
 }
 
 export async function createAgentSession(

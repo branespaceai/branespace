@@ -1,13 +1,18 @@
 from __future__ import annotations
 
 import tempfile
+import threading
 import unittest
+from dataclasses import FrozenInstanceError, replace
 from pathlib import Path
+from unittest.mock import patch
 
 from branespace.app.services.governance.connection_context import RuntimeConnectionResolutionError
+from branespace.app.services.relevance.query.invocations import RelevanceQueryInvocationState
 from branespace.app.services.relevance.runtime.context import (
     RELEVANCE_HOST_PROJECTION_WORKER_OPERATION_BINDING_SCHEMA_ID,
     RelevanceHostProjectionWorkerOperationBindingContext,
+    RelevanceQueryProviderContext,
     _seal_relevance_host_projection_worker_context,
     _valid_query_inputs,
 )
@@ -27,6 +32,16 @@ from branespace.data_layer.sqlite.relevance.projections.provider_database import
 from branespace.kernel.domain.relevance.query_v1 import (
     MAX_RELEVANCE_QUERY_TEXT_CHARACTERS,
     MAX_RELEVANCE_QUERY_TEXT_ITEMS,
+)
+from tests.unit.app.services.relevance._invocation_execution_fixture import local_execution_binding
+from tests.unit.app.services.relevance.invocation_fixtures import (
+    _SOURCE_MANIFEST_DIGEST,
+    _SOURCE_PLUGIN_ID,
+    _SOURCE_RUNTIME_REVISION,
+    _invoke_ready,
+    _request,
+    _response_for,
+    _sealed_route,
 )
 
 
@@ -112,6 +127,175 @@ class RelevanceProviderContextTests(unittest.TestCase):
             )
         finally:
             context._revoke()
+
+
+class RelevanceQueryCompletionCustodyTests(unittest.TestCase):
+    def setUp(self) -> None:
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.embed_calls: list[tuple[str, ...]] = []
+        self.binding = local_execution_binding(
+            Path(temporary.name).resolve(),
+            provider_plugin_id=_SOURCE_PLUGIN_ID,
+            plugin_version="1.2.3",
+            manifest_digest=_SOURCE_MANIFEST_DIGEST,
+            runtime_artifact_revision=_SOURCE_RUNTIME_REVISION,
+            embed_calls=self.embed_calls,
+        )
+        self.request = _request("core_query")
+        self.response = _response_for(self.request)
+
+    def invoke(self, handler, **kwargs):
+        mounted, sealed = _sealed_route(handler=handler, authority_kind="core_query")
+        return _invoke_ready(
+            mounted=mounted,
+            sealed=sealed,
+            request=self.request,
+            local_execution_binding=self.binding,
+            **kwargs,
+        )
+
+    def test_completed_local_query_is_proven_only_after_its_context_is_revoked(self) -> None:
+        retained: list[RelevanceQueryProviderContext] = []
+        revoked_at_validation: list[bool] = []
+
+        def handler(_envelope, context):
+            retained.append(context)
+            self.assertFalse(hasattr(context, "completion_proven"))
+            self.assertFalse(hasattr(context, "prove_completion"))
+            context.embed_query()
+            return self.response
+
+        def revalidate_response(*_args):
+            with self.assertRaises(RuntimeConnectionResolutionError):
+                retained[0].embed_query()
+            revoked_at_validation.append(True)
+            return True
+
+        result = self.invoke(handler, revalidate_response=revalidate_response)
+        self.assertIs(result.state, RelevanceQueryInvocationState.RESPONSE_ACCEPTED)
+        self.assertIs(result.completion_proven, True)
+        self.assertEqual(revoked_at_validation, [True])
+        self.assertEqual(len(self.embed_calls), 1)
+        with self.assertRaises(RuntimeConnectionResolutionError):
+            retained[0].embed_query()
+        with self.assertRaises(FrozenInstanceError):
+            result.completion_proven = False
+        self.assertIs(result.completion_proven, True)
+        self.assertEqual(len(self.embed_calls), 1)
+
+    def test_typed_local_unavailability_without_model_calls_still_proves_completion(self) -> None:
+        self.response = _response_for(
+            self.request, state="unavailable", coverage="partial", freshness="indeterminate"
+        )
+        result = self.invoke(lambda _envelope, _context: self.response)
+        self.assertIs(result.state, RelevanceQueryInvocationState.RESPONSE_ACCEPTED)
+        self.assertEqual(result.response.payload["state"], "unavailable")
+        self.assertIs(result.completion_proven, True)
+        self.assertEqual(self.embed_calls, [])
+
+    def test_caught_embedding_failure_cannot_be_hidden_by_a_typed_response_or_later_success(self):
+        original_embed = self.binding.embed_query
+        for later_success in (False, True):
+            for response_state in ("ready", "unavailable"):
+                with self.subTest(later_success=later_success, response_state=response_state):
+                    attempts: list[bool] = []
+                    self.embed_calls.clear()
+                    self.response = _response_for(
+                        self.request,
+                        state=response_state,
+                        coverage="complete" if response_state == "ready" else "partial",
+                        freshness="current" if response_state == "ready" else "indeterminate",
+                    )
+
+                    def embed(*args, attempts=attempts):
+                        attempts.append(True)
+                        if len(attempts) == 1:
+                            raise RuntimeError("deterministic embedding callback failure")
+                        return original_embed(*args)
+
+                    def handler(_envelope, context, later_success=later_success):
+                        with self.assertRaises(RuntimeConnectionResolutionError):
+                            context.embed_query()
+                        if later_success:
+                            context.embed_query()
+                        return self.response
+
+                    self.binding = replace(self.binding, embed_query=embed)
+                    result = self.invoke(handler)
+                    self.assertIs(result.state, RelevanceQueryInvocationState.RESPONSE_ACCEPTED)
+                    self.assertIs(result.completion_proven, False)
+                    self.assertEqual(len(attempts), 2 if later_success else 1)
+                    self.assertEqual(len(self.embed_calls), int(later_success))
+
+    def test_caught_embedding_base_exception_cannot_create_completion_proof(self):
+        attempts: list[bool] = []
+
+        def embed(*_args):
+            attempts.append(True)
+            raise SystemExit("deterministic callback interruption")
+
+        def handler(_envelope, context):
+            with self.assertRaises(SystemExit):
+                context.embed_query()
+            return self.response
+
+        self.binding = replace(self.binding, embed_query=embed)
+        result = self.invoke(handler)
+        self.assertIs(result.state, RelevanceQueryInvocationState.RESPONSE_ACCEPTED)
+        self.assertIs(result.completion_proven, False)
+        self.assertEqual(attempts, [True])
+
+    def test_revocation_failure_cannot_create_completion_proof(self):
+        databases: list[SQLiteRelevanceProviderDatabaseController] = []
+
+        def handler(_envelope, context):
+            databases.append(context.provider_database)
+            return self.response
+
+        try:
+            with patch.object(
+                SQLiteRelevanceProviderDatabaseController,
+                "interrupt_and_revoke",
+                side_effect=RuntimeError("deterministic revocation failure"),
+            ):
+                result = self.invoke(handler)
+            self.assertIs(result.state, RelevanceQueryInvocationState.PROVIDER_FAILED)
+            self.assertIs(result.completion_proven, False)
+        finally:
+            for database in databases:
+                database.interrupt_and_revoke()
+
+    def test_child_thread_cannot_dispatch_a_model_or_create_its_own_completion_proof(self):
+        failures: list[BaseException] = []
+        retained: list[RelevanceQueryProviderContext] = []
+
+        def handler(_envelope, context):
+            retained.append(context)
+
+            def child():
+                try:
+                    context.embed_query()
+                except BaseException as error:
+                    failures.append(error)
+
+            worker = threading.Thread(target=child)
+            worker.start()
+            worker.join(timeout=1)
+            self.assertFalse(worker.is_alive())
+            self.assertEqual(self.embed_calls, [])
+            context.embed_query()
+            return self.response
+
+        result = self.invoke(handler)
+        self.assertEqual(len(failures), 1)
+        self.assertIs(type(failures[0]), RuntimeConnectionResolutionError)
+        self.assertIs(result.completion_proven, True)
+        self.assertEqual(len(self.embed_calls), 1)
+        with self.assertRaises(RuntimeConnectionResolutionError):
+            retained[0].embed_query()
+        self.assertIs(result.completion_proven, True)
+        self.assertEqual(len(self.embed_calls), 1)
 
 
 def _digest(character: str) -> str:

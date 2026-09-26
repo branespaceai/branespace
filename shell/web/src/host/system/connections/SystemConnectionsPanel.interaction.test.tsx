@@ -31,6 +31,7 @@ function mount(
   remote?: RemoteToolOperations,
   mcp = false,
   revision = () => 0,
+  onOpenProfiles?: () => void,
 ) {
   const host = document.createElement("div");
   document.body.append(host);
@@ -56,6 +57,7 @@ function mount(
           catalogError={undefined}
           catalogLoading={false}
           refreshRevision={revision()}
+          onOpenProfiles={onOpenProfiles}
         />
       ),
       host,
@@ -132,6 +134,30 @@ function remoteOperations() {
 }
 
 describe("Unified Connections", () => {
+  test("discovered tools open Profiles and close connection details without adding or authorizing a tool", async () => {
+    const remote = remoteOperations();
+    remote.listRemoteSources.mockResolvedValue({ sources: [{ ...source(), authenticationClass: "none" }], nextAfterSourceId: null });
+    remote.inspectRemoteClientSelection.mockResolvedValue({ state: "selected", clientId: "fixture.gateway", revision: 1 });
+    remote.listRemoteClientOptions.mockResolvedValue({ options: [{ optionId: "option", clientId: "fixture.gateway", publicName: "Fixture gateway" }], expiresInSeconds: 60 });
+    remote.inspectLatestRemoteCatalog.mockResolvedValue({ operation: { status: "observed", catalogAvailable: true,
+      expiresAtEpochMs: Date.now() + 300_000, acceptedCount: 3, rejectedCount: 0 } });
+    remote.reviewRemoteCatalogAccess.mockResolvedValue({ selectionRevision: 1, expiresInSeconds: 60 });
+    const onOpenProfiles = vi.fn();
+    const host = mount(connectionOperations({ listConnections: vi.fn().mockResolvedValue(connectionList([connectionRecord()])) }), remote, true, () => 0, onOpenProfiles);
+    await waitFor(() => host.querySelectorAll("tbody tr").length === 1);
+    ariaButton(host, "Set up Configured account").click();
+    await waitFor(() => !button(host, "Next").disabled);
+    button(host, "Next").click();
+    await waitFor(() => !button(host, "Open profiles").disabled);
+    expect(onOpenProfiles).not.toHaveBeenCalled();
+    button(host, "Open profiles").click();
+    expect(onOpenProfiles).toHaveBeenCalledTimes(1);
+    expect(host.querySelector('[role="dialog"]')).toBeNull();
+    expect(remote.saveRemoteClientSelection).not.toHaveBeenCalled();
+    expect(remote.authorizeRemoteCatalog).not.toHaveBeenCalled();
+    expect(remote.discoverRemoteCatalog).not.toHaveBeenCalled();
+  });
+
   test("background refresh preserves a draft and an in-flight save", async () => {
     const [revision, setRevision] = createSignal(0);
     const mutation = deferred<ConnectionRecord>();

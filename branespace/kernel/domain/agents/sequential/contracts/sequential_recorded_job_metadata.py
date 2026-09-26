@@ -52,6 +52,8 @@ from branespace.kernel.domain.agents.sequential.contracts.sequential_requirement
     MODEL_INFER_CONTRACT_ID,
 )
 from branespace.kernel.domain.agents.sequential.contracts.sequential_session_metadata import (
+    REMOTE_AGENT_RUN_AUTHORITY_SCOPE_SCHEMA_ID,
+    REMOTE_AGENT_RUN_JOB_METADATA_SCHEMA_ID,
     SEQUENTIAL_AGENT_RUN_AUTHORITY_SCOPE_SCHEMA_ID,
     SEQUENTIAL_AGENT_RUN_BINDING_DIGEST_PROTOCOL,
     SEQUENTIAL_AGENT_RUN_BINDING_SCHEMA_ID,
@@ -423,6 +425,7 @@ def validate_recorded_sequential_agent_run_job_metadata(payload: Any) -> Mapping
     """Parse retained recorded metadata without granting current eligibility."""
 
     exact = _json_object(payload, "recorded sequential agent Job metadata")
+    remote = exact.get("schema_id") == REMOTE_AGENT_RUN_JOB_METADATA_SCHEMA_ID
     fields = _JOB_METADATA_FIELDS | ({"agent_run_policy"} if "agent_run_policy" in exact else set())
     _require_exact_fields(exact, fields, "recorded sequential agent Job metadata")
     if "agent_run_policy" in exact:
@@ -436,7 +439,13 @@ def validate_recorded_sequential_agent_run_job_metadata(payload: Any) -> Mapping
             raise SequentialAgentSessionMetadataValidationError(
                 "recorded agent_run_policy profile is invalid."
             )
-    _require_literal("schema_id", exact["schema_id"], SEQUENTIAL_AGENT_RUN_JOB_METADATA_SCHEMA_ID)
+    _require_literal(
+        "schema_id",
+        exact["schema_id"],
+        REMOTE_AGENT_RUN_JOB_METADATA_SCHEMA_ID
+        if remote
+        else SEQUENTIAL_AGENT_RUN_JOB_METADATA_SCHEMA_ID,
+    )
     _require_version(exact["schema_version"])
     _require_uuid("invocation_id", exact["invocation_id"])
     _require_uuid("delegation_id", exact["delegation_id"])
@@ -446,7 +455,9 @@ def validate_recorded_sequential_agent_run_job_metadata(payload: Any) -> Mapping
     _require_literal(
         "authority_scope_schema_id",
         exact["authority_scope_schema_id"],
-        SEQUENTIAL_AGENT_RUN_AUTHORITY_SCOPE_SCHEMA_ID,
+        REMOTE_AGENT_RUN_AUTHORITY_SCOPE_SCHEMA_ID
+        if remote
+        else SEQUENTIAL_AGENT_RUN_AUTHORITY_SCOPE_SCHEMA_ID,
     )
     try:
         initiator = validate_agent_run_initiator_payload(exact["initiator"])
@@ -454,11 +465,13 @@ def validate_recorded_sequential_agent_run_job_metadata(payload: Any) -> Mapping
         raise SequentialAgentSessionMetadataValidationError(
             "recorded sequential agent Job initiator is invalid."
         ) from exc
-    if initiator["kind"] != "local_operator":
+    if initiator["kind"] != ("remote_channel" if remote else "local_operator"):
         raise SequentialAgentSessionMetadataValidationError(
             "recorded sequential agent Job initiator must be local operator."
         )
     binding = _validate_recorded_binding(exact["binding"], profile=profile)
+    if remote and initiator["remote_channel"]["host_generation"] != binding["host_generation_id"]:
+        raise SequentialAgentSessionMetadataValidationError("recorded remote generation differs.")
     expected_binding_digest = _recorded_binding_digest(binding)
     if exact["binding_digest"] != expected_binding_digest:
         raise SequentialAgentSessionMetadataValidationError(

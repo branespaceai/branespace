@@ -6,6 +6,10 @@ import type {
 } from "../../../contracts/relevance/spatial";
 import { SpatialPresentationMedia } from "./presentationMedia";
 import type { SpatialMediaTarget } from "./types";
+import * as decoding from "./decoding";
+import { SpatialNeighborhoodController } from "../../agentic/semantic/neighborhood";
+import { SpatialCandidateGeneration, SpatialNeighborhoodQueryLane } from "../../agentic/semantic/candidates";
+import { sessionFixture, neighborhoodFixture, requestFixture, flushPromises } from "../../agentic/semantic/testFixtures";
 
 type Request = Parameters<AgenticSpatialSurfaceV3["resolveMessagePresentation"]>[0];
 
@@ -30,6 +34,51 @@ function deferred() {
 }
 
 describe("Spatial presentation-media lifetime", () => {
+  test.each(["changed", "unavailable"] as const)("%s corpus retires inactive view media before reactivation", async observation => {
+    const content = new Blob(["png"], { type: "image/png" });
+    const file = { versionId: "version-image", displayName: "diagram.png", mediaType: "image/png" };
+    const preview = { ...file, contentSizeBytes: content.size, url: "blob:retained-preview", image: new Image() };
+    const decode = vi.spyOn(decoding, "createSpatialMediaPreviews")
+      .mockResolvedValue({ previews: [preview], decodePoisoned: false });
+    const revoke = vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
+    const media = new SpatialPresentationMedia(async () => ({
+      files: [file], media: [{ ...file, contentSizeBytes: content.size, content }],
+    }), vi.fn());
+    const session = sessionFixture();
+    const projection = neighborhoodFixture();
+    const node = projection.nodes.find(value => !value.isFocus)!;
+    const mediaTarget = { target: { sessionId: node.sessionId, turnId: node.turnId, messageBraneId: node.braneId },
+      sourceWatermark: projection.sourceWatermark };
+    const query = vi.fn().mockResolvedValue(projection);
+    const candidates = new SpatialCandidateGeneration();
+    let active = true;
+    const messages = new SpatialNeighborhoodController({
+      sessionId: session.summary.sessionId, query,
+      candidateGeneration: candidates, queryLane: new SpatialNeighborhoodQueryLane(),
+      abortSignal: new AbortController().signal, isActive: () => active,
+      isDisposed: () => false, isProfileLoading: () => false,
+      getSession: () => session, request: requestFixture,
+      onChange: () => media.sync(messages.freshness === "current" ? [mediaTarget] : []),
+    });
+    try {
+      messages.refresh(session);
+      await flushPromises();
+      expect(media.previewsFor(mediaTarget)).toEqual([preview]);
+      expect(media.filesFor(mediaTarget)).toEqual([file]);
+      active = false;
+      messages.release();
+      expect(revoke).not.toHaveBeenCalled();
+      candidates.observeCorpus(observation);
+      expect(revoke).toHaveBeenCalledWith("blob:retained-preview");
+      expect(media.previewsFor(mediaTarget)).toEqual([]);
+      expect(media.filesFor(mediaTarget)).toEqual([]);
+      expect(query).toHaveBeenCalledOnce();
+    } finally {
+      messages.dispose(); candidates.dispose(); media.dispose();
+      decode.mockRestore(); revoke.mockRestore();
+    }
+  });
+
   test("retains exact ordered targets across equivalent updates without repeating reads", async () => {
     const pending = deferred();
     const requests: Request[] = [];

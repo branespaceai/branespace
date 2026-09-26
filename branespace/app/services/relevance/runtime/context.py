@@ -41,6 +41,42 @@ _MAX_DOCUMENT_CHARACTERS = 32_768
 _MAX_DOCUMENT_BATCH_UTF8_BYTES = 1_048_576
 
 
+class _RelevanceQueryCompletionEvidence:
+    """Invocation-local host evidence; never exposed on the provider context."""
+
+    def __init__(self) -> None:
+        self._owner_thread_id = get_ident()
+        self._opened = False
+        self._closed = False
+        self._returned = False
+        self._pending = 0
+        self._failed = False
+
+    def _invoke_model(self, callback: Callable[..., Any], **kwargs: Any) -> Any:
+        if get_ident() != self._owner_thread_id or self._closed:
+            raise RuntimeConnectionResolutionError(_CONTEXT_UNAVAILABLE)
+        self._pending += 1
+        try:
+            return callback(**kwargs)
+        except BaseException:
+            # A caught provider/model error still cannot prove the child effect.
+            self._failed = True
+            raise
+        finally:
+            self._pending -= 1
+
+    @property
+    def _proven(self) -> bool:
+        return (
+            get_ident() == self._owner_thread_id
+            and self._opened
+            and self._closed
+            and self._returned
+            and self._pending == 0
+            and not self._failed
+        )
+
+
 @dataclass(frozen=True, slots=True, repr=False)
 class RelevanceQueryOperationBindingContext:
     """Immutable authority and route coordinates for one provider operation."""
@@ -258,6 +294,7 @@ class _RelevanceProviderExecutionContext:
         "__lock",
         "__operation_binding",
         "__owner_thread_id",
+        "__query_completion",
         "__vector_space",
     )
 
@@ -270,6 +307,7 @@ class _RelevanceProviderExecutionContext:
         embed_documents: Callable[..., Any] | None,
         embed_query: Callable[[], Any] | None,
         operation_authority_guard: Callable[[], bool] | None,
+        query_completion: _RelevanceQueryCompletionEvidence | None,
         _guard: object,
     ) -> None:
         if (
@@ -284,6 +322,10 @@ class _RelevanceProviderExecutionContext:
             or (embed_documents is not None and not callable(embed_documents))
             or (embed_query is not None and not callable(embed_query))
             or (operation_authority_guard is not None and not callable(operation_authority_guard))
+            or (
+                query_completion is not None
+                and type(query_completion) is not _RelevanceQueryCompletionEvidence
+            )
         ):
             raise RuntimeConnectionResolutionError(_PROJECTION_CONTEXT_UNAVAILABLE) from None
         self.__active = True
@@ -294,6 +336,7 @@ class _RelevanceProviderExecutionContext:
         self.__lock = Lock()
         self.__operation_binding = operation_binding_context
         self.__owner_thread_id = get_ident()
+        self.__query_completion = query_completion
         self.__vector_space = (
             None if vector_space is None else type(vector_space).from_payload(vector_space.payload)
         )
@@ -369,6 +412,12 @@ class _RelevanceProviderExecutionContext:
                 raise RuntimeConnectionResolutionError(_CONTEXT_UNAVAILABLE) from None
         try:
             self.__require_authority()
+            if self.__query_completion is not None:
+                if text_inputs is not None and not _valid_query_inputs(text_inputs):
+                    raise ValueError(_CONTEXT_UNAVAILABLE)
+                return self.__query_completion._invoke_model(
+                    callback, **({} if text_inputs is None else {"text_inputs": text_inputs})
+                )
             if text_inputs is None:
                 return callback()
             if not _valid_query_inputs(text_inputs):
@@ -387,6 +436,8 @@ class _RelevanceProviderExecutionContext:
             self.__embed_query = None
             database = self.__database
         database.interrupt_and_revoke()
+        if self.__query_completion is not None:
+            self.__query_completion._closed = True
 
     def __require_active(self) -> None:
         if not self.__active or get_ident() != self.__owner_thread_id:
@@ -459,6 +510,7 @@ class RelevanceQueryLocalExecutionBinding:
         Any,
     ]
     revalidate_currentness: Callable[[], None]
+    revalidate_recovery_currentness: Callable[[], None] | None = None
 
     def __post_init__(self) -> None:
         if (
@@ -467,6 +519,10 @@ class RelevanceQueryLocalExecutionBinding:
             or not callable(self.open_provider_database)
             or not callable(self.embed_query)
             or not callable(self.revalidate_currentness)
+            or (
+                self.revalidate_recovery_currentness is not None
+                and not callable(self.revalidate_recovery_currentness)
+            )
         ):
             raise ValueError(_CONTEXT_UNAVAILABLE)
         object.__setattr__(
@@ -480,12 +536,20 @@ class RelevanceQueryLocalExecutionBinding:
 
         self.revalidate_currentness()
 
+    def _require_recovery_current(self) -> bool:
+        """Check local owner fences only; absent evidence cannot resolve an incident."""
+        if self.revalidate_recovery_currentness is None:
+            return False
+        self.revalidate_recovery_currentness()
+        return True
+
     def _open(
         self,
         operation_binding: RelevanceQueryOperationBindingContext,
         *,
         query_text_inputs: tuple[str, ...],
         operation_authority_guard: Callable[[], bool],
+        _completion: _RelevanceQueryCompletionEvidence | None = None,
     ) -> _RelevanceProviderExecutionContext:
         if (
             type(operation_binding) is not RelevanceQueryOperationBindingContext
@@ -518,7 +582,7 @@ class RelevanceQueryLocalExecutionBinding:
         if not _authority_guard_succeeds(operation_authority_guard):
             database.interrupt_and_revoke()
             raise RuntimeConnectionResolutionError(_CONTEXT_UNAVAILABLE) from None
-        return _seal_relevance_provider_execution_context(
+        execution = _seal_relevance_provider_execution_context(
             operation_binding_context=operation_binding,
             provider_database=database,
             vector_space=self.vector_space,
@@ -528,7 +592,11 @@ class RelevanceQueryLocalExecutionBinding:
                 operation_authority_guard,
             ),
             operation_authority_guard=operation_authority_guard,
+            query_completion=_completion,
         )
+        if _completion is not None:
+            _completion._opened = True
+        return execution
 
 
 class RelevanceQueryProviderContext:
@@ -696,6 +764,7 @@ def _seal_relevance_provider_execution_context(
     embed_documents: Callable[..., Any] | None = None,
     embed_query: Callable[[], Any] | None = None,
     operation_authority_guard: Callable[[], bool] | None = None,
+    query_completion: _RelevanceQueryCompletionEvidence | None = None,
 ) -> _RelevanceProviderExecutionContext:
     return _RelevanceProviderExecutionContext(
         operation_binding_context=operation_binding_context,
@@ -704,6 +773,7 @@ def _seal_relevance_provider_execution_context(
         embed_documents=embed_documents,
         embed_query=embed_query,
         operation_authority_guard=operation_authority_guard,
+        query_completion=query_completion,
         _guard=_PROVIDER_CONTEXT_GUARD,
     )
 

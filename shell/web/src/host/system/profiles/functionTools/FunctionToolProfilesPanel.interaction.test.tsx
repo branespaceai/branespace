@@ -1,4 +1,4 @@
-import { profileButton, profileControl, changeProfileControl, profileValue } from "../configuration/profileTestControls";
+import { profileButton, profileStep, profileControl, changeProfileControl, profileValue } from "../configuration/profileTestControls";
 import { createRoot, createSignal } from "solid-js";
 import { render } from "solid-js/web";
 import { afterEach, describe, expect, test, vi } from "vitest";
@@ -579,14 +579,14 @@ describe("function-tool profiles in Settings", () => {
     document.body.querySelector<HTMLInputElement>('input[value="sequential"]')!.click();
     change(host, "Profile name", DRAFT.displayName);
     change(host, "Agent provider", DRAFT.agentProviderId);
-    await vi.waitFor(() => expect(button(document.body, "Tools & connections").disabled).toBe(false));
-    button(document.body, "Tools & connections").dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    await vi.waitFor(() => expect(button(document.body, "Go to profile step").disabled).toBe(false));
+    profileStep(document.body, "Tools & connections").dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
     if (withTools) {
       button(document.body, "Browse installed tools").click();
       await vi.waitFor(() => expect(document.body.querySelector('[aria-label="Select tool Read notes"]')).not.toBeNull());
       document.body.querySelector<HTMLInputElement>('[aria-label="Select tool Read notes"]')!.click();
     }
-    button(document.body, "Review").dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    profileStep(document.body, "Review").dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
     expect(button(document.body, "Finish").disabled).toBe(false);
     button(document.body, "Finish").click();
     await vi.waitFor(() => expect(document.body.querySelector('[role="dialog"]')).toBeNull());
@@ -606,12 +606,12 @@ describe("function-tool profiles in Settings", () => {
     profiles.listFunctionToolOptions.mockResolvedValue({ ...OPTIONS, presetId: PRESET_ID, presetRevision: REVISION, options: [TOOL_OPTIONS[0]!] });
     await vi.waitFor(() => expect(button(document.body, `Edit ${DRAFT.displayName}`).disabled).toBe(false));
     button(document.body, `Edit ${DRAFT.displayName}`).click();
-    await vi.waitFor(() => expect(button(document.body, "Tools & connections").disabled).toBe(false));
-    button(document.body, "Tools & connections").dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    await vi.waitFor(() => expect(button(document.body, "Go to profile step").disabled).toBe(false));
+    profileStep(document.body, "Tools & connections").dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
     button(document.body, "Browse installed tools").click();
     await vi.waitFor(() => expect(document.body.querySelector('[aria-label="Select tool Read notes"]')).not.toBeNull());
     document.body.querySelector<HTMLInputElement>('[aria-label="Select tool Read notes"]')!.click();
-    button(document.body, "Review").dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    profileStep(document.body, "Review").dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
     expect(button(document.body, "Finish").disabled).toBe(false);
     button(document.body, "Finish").click();
     await vi.waitFor(() => expect(document.body.querySelector('[role="dialog"]')).toBeNull());
@@ -643,12 +643,12 @@ describe("function-tool profiles in Settings", () => {
     profiles.listFunctionToolOptions.mockResolvedValue({ ...OPTIONS, presetId: PRESET_ID, presetRevision: REVISION, options: [TOOL_OPTIONS[0]!] });
     await vi.waitFor(() => expect(button(document.body, `Edit ${DRAFT.displayName}`).disabled).toBe(false));
     button(document.body, `Edit ${DRAFT.displayName}`).click();
-    await vi.waitFor(() => expect(button(document.body, "Tools & connections").disabled).toBe(false));
-    button(document.body, "Tools & connections").dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    await vi.waitFor(() => expect(button(document.body, "Go to profile step").disabled).toBe(false));
+    profileStep(document.body, "Tools & connections").dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
     button(document.body, "Browse installed tools").click();
     await vi.waitFor(() => expect(document.body.querySelector('[aria-label="Select tool Read notes"]')).not.toBeNull());
     document.body.querySelector<HTMLInputElement>('[aria-label="Select tool Read notes"]')!.click();
-    button(document.body, "Review").dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    profileStep(document.body, "Review").dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
     old.listSequentialCompositionPresets.mockRejectedValueOnce(new Error("Fixture read unavailable"));
     button(document.body, "Finish").click();
     await vi.waitFor(() => expect(document.body.querySelector('[role="dialog"]')).toBeNull());
@@ -671,18 +671,18 @@ describe("function-tool profiles in Settings", () => {
     profiles.listFunctionToolOptions.mockResolvedValue({ ...OPTIONS, options: [TOOL_OPTIONS[0]!] });
     await vi.waitFor(() => expect(button(document.body, `Edit ${DRAFT.displayName}`).disabled).toBe(false));
     button(document.body, `Edit ${DRAFT.displayName}`).click();
-    await vi.waitFor(() => expect(button(document.body, "Tools & connections").disabled).toBe(false));
-    button(document.body, "Tools & connections").dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    await vi.waitFor(() => expect(button(document.body, "Go to profile step").disabled).toBe(false));
+    profileStep(document.body, "Tools & connections").dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
     button(document.body, "Browse installed tools").click();
     await vi.waitFor(() => expect(document.body.querySelector('[aria-label="Select tool Read notes"]')).not.toBeNull());
     document.body.querySelector<HTMLInputElement>('[aria-label="Select tool Read notes"]')!.click();
     change(host, "Conversation inputs for tools", OPTIONAL_CONTEXT_FUNCTION_TOOLS);
-    button(document.body, "Review").dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    profileStep(document.body, "Review").dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
     expect(button(document.body, "Finish").disabled).toBe(true);
     expect(profiles.replaceFunctionToolProfile).not.toHaveBeenCalled();
-    button(document.body, "Tools & connections").dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    profileStep(document.body, "Tools & connections").dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
     button(document.body, "Remove tool Read notes").click();
-    button(document.body, "Review").dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    profileStep(document.body, "Review").dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
     expect(button(document.body, "Finish").disabled).toBe(false);
   });
 

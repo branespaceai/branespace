@@ -24,6 +24,10 @@ whole-generation replacement, allowing managed reconciliation to reject an early
 without retaining credentials. The 2026-09-06 amendment adds the required non-secret
 `authority_generation.supervisor_lifetime_id`: stable across child replacement by one installed supervisor and changed only by a new outer supervisor launch, distinguishing full restart from same-supervisor re-pairing or reload.
 
+Amended by ADR-164 on 2026-09-25: fixed-origin development reuses the private Core
+child replacement boundary, preserving pinned Origin and browser custody while
+Vite stays externally owned.
+
 ## Context
 
 ADR-040 makes the local command bearer process-local. ADR-042 gives one trusted browser launch a short- lived handoff and later added a generation-bound HMAC
@@ -149,7 +153,7 @@ The enclosing v2 authority generation's `generation_id` is the issuing Core's ca
 identity: non-secret, stable across same-Core renewals, and changed on installed whole-generation
 replacement. It is currentness evidence, not a credential, durable binding identity, or caller-selected
 nonce; ADR-164 uses it only until renewal and runtime inspection prove the same replacement generation.
-Its `supervisor_lifetime_id` is a second non-secret currentness value minted by the outer installed supervisor: stable across its complete Core/Shell child-pair replacements, changed on a new outer supervisor launch, and never a credential, durable installation or binding identity, or proof that an earlier lifecycle command succeeded. Development has no supervisor: this lifetime identifies one complete `serve` invocation, with no managed replacement or automatic reconciliation claim.
+Its `supervisor_lifetime_id` is a second non-secret currentness value minted by the outer installed supervisor: stable across its complete Core/Shell child-pair replacements, changed on a new outer supervisor launch, and never a credential, durable installation or binding identity, or proof that an earlier lifecycle command succeeded. Under ADR-164's 2026-09-25 amendment, fixed-origin `serve --shell-url` retains its Core listener and this lifetime across controlled Core replacement; Vite remains externally owned. A new complete `serve` invocation creates a new lifetime. Plain unsupervised `serve` has no managed replacement claim.
 
 The current canonical app-home authority scope is signed during each renewal
 but is not durable binding identity. Moving a same-installation whole-home

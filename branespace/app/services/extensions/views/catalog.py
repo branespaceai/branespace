@@ -75,6 +75,13 @@ class PluginViewRecordAccessCoordinate:
 
 
 @dataclass(frozen=True, slots=True)
+class PluginViewSubjectAccessCoordinate:
+    kind: str
+    record_type_id: str
+    declaration_digest: str
+
+
+@dataclass(frozen=True, slots=True)
 class ActivatedPluginViewType:
     declaring_plugin_id: str
     plugin_name: str
@@ -91,6 +98,7 @@ class ActivatedPluginViewType:
     bridge_version: int = 1
     placement: str = "workspace"
     operation_access: tuple[PluginViewOperationDeclaration, ...] = ()
+    subject_access: tuple[PluginViewSubjectAccessCoordinate, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -326,6 +334,17 @@ def _activated_view(
         bridge_version=declaration.bridge_version,
         placement=declaration.placement,
         operation_access=declaration.operation_access,
+        subject_access=tuple(
+            PluginViewSubjectAccessCoordinate(
+                kind=access.kind,
+                record_type_id=access.record_type_id,
+                declaration_digest=domain_record_declaration_digest(
+                    plugin.plugin_id,
+                    declarations_by_id[access.record_type_id],
+                ),
+            )
+            for access in declaration.subject_access
+        ),
         record_access=tuple(
             PluginViewRecordAccessCoordinate(
                 record_type_id=access.record_type_id,
@@ -350,7 +369,21 @@ def activated_plugin_view_type_value(view: ActivatedPluginViewType) -> dict[str,
                     view_operation_manifest_value(item) for item in view.operation_access
                 ],
             }
-            if view.bridge_version == 2
+            if view.bridge_version >= 2
+            else {}
+        ),
+        **(
+            {
+                "subject_access": [
+                    {
+                        "kind": access.kind,
+                        "record_type_id": access.record_type_id,
+                        "declaration_digest": access.declaration_digest,
+                    }
+                    for access in view.subject_access
+                ],
+            }
+            if view.bridge_version == 3
             else {}
         ),
         "declaring_plugin_id": view.declaring_plugin_id,

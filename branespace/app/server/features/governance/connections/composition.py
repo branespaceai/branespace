@@ -4,15 +4,22 @@ from collections.abc import Iterable, Mapping
 from pathlib import Path
 from typing import Any
 
+from branespace.app.services.extensions.runtime.mounted.mounted_currentness import (
+    _borrow_published_runtime_sources,
+)
 from branespace.app.services.governance.connections import (
     CONNECTION_DEFAULT_SET_COMMAND,
     ConnectionCommandError,
     ConnectionCommandResult,
+    ConnectionDefaultResolutionResult,
     ConnectionDefaultResult,
     ConnectionQueryError,
     ConnectionRecordResult,
     list_connections,
     resolve_global_default_connection,
+)
+from branespace.app.services.governance.connections.lifecycle.contract_resolution import (
+    resolve_activated_connection_type,
 )
 from branespace.app.services.governance.local_access.http_connections import (
     LocalHttpConnectionCommandResult,
@@ -22,6 +29,7 @@ from branespace.app.services.governance.local_access.http_connections import (
     set_global_default_connection_from_local_http,
     update_connection_from_local_http,
 )
+from branespace.bootstrap.home.paths import resolve_home
 from branespace.surfaces.http.features.governance.connections.contracts import (
     ConnectionCommandProjection,
     ConnectionCommandRejected,
@@ -35,15 +43,59 @@ from branespace.surfaces.http.features.governance.connections.contracts import (
 MAX_CONNECTION_PROJECTION_RECORDS = 500
 
 
+def _resolve_mounted_global_default_connection(
+    *,
+    home: Path | None,
+    plugin_source_roots: Iterable[Path],
+    connection_type_id: str,
+    mounted_runtime,
+) -> ConnectionDefaultResolutionResult:
+    """Compose runtime currentness with the inert default-connection query."""
+    app_home = resolve_home(home)
+    roots = tuple(Path(root) for root in plugin_source_roots)
+
+    def inspect():
+        runtime = mounted_runtime.loading_result_for_host(app_home=app_home, source_roots=roots)
+        with _borrow_published_runtime_sources(
+            home=app_home,
+            plugin_source_roots=roots,
+            mounted_runtime=mounted_runtime,
+            runtime=runtime,
+        ) as published:
+            resolved = None
+            if published is not None:
+                resolved = resolve_activated_connection_type(
+                    app_home,
+                    roots,
+                    connection_type_id,
+                    _source_discovery=published[0],
+                    _activation_candidates=published[1],
+                )
+            return resolve_global_default_connection(
+                home=app_home,
+                plugin_source_roots=roots,
+                connection_type_id=connection_type_id,
+                _resolved_connection_type=resolved,
+            )
+
+    try:
+        with mounted_runtime.open_operation_scope() as scope:
+            return scope._run_while_active(inspect)
+    except Exception:
+        raise ConnectionQueryError("activated connection contracts are unavailable.") from None
+
+
 class AppConnectionReader:
     def __init__(
         self,
         *,
         app_home: Path | None,
         plugin_source_roots: Iterable[Path],
+        mounted_runtime=None,
     ) -> None:
         self._app_home = app_home
         self._plugin_source_roots = tuple(Path(root) for root in plugin_source_roots)
+        self._mounted_runtime = mounted_runtime
 
     def list_connections(self) -> ConnectionListProjection:
         try:
@@ -74,10 +126,20 @@ class AppConnectionReader:
 
     def _default_projection(self, connection_type_id: str) -> ConnectionDefaultProjection:
         try:
-            result = resolve_global_default_connection(
+            resolver = (
+                resolve_global_default_connection
+                if self._mounted_runtime is None
+                else _resolve_mounted_global_default_connection
+            )
+            result = resolver(
                 home=self._app_home,
                 plugin_source_roots=self._plugin_source_roots,
                 connection_type_id=connection_type_id,
+                **(
+                    {"mounted_runtime": self._mounted_runtime}
+                    if self._mounted_runtime is not None
+                    else {}
+                ),
             )
         except ConnectionQueryError:
             return ConnectionDefaultProjection(

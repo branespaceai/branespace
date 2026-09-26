@@ -218,7 +218,7 @@ export class ProfileSelectionController {
             companion: undefined,
             availability: preset.availability,
             availabilityReason: preset.availability === "indeterminate"
-              ? "Uses this profile’s saved model and tools."
+              ? null
               : preset.availabilityReason,
           }))),
       ];

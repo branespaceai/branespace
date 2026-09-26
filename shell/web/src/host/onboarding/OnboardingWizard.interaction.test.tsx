@@ -493,7 +493,7 @@ describe("OnboardingWizard mixed-provider composition", () => {
 
   test.each([
     ["runtime_composition_unavailable", "Core could not assemble the default Agent profile"],
-    ["runtime_restart_required", "Restart Core to load the activated releases"],
+    ["runtime_restart_required", "load its activated release"],
   ])("keeps %s visible after authoritative state becomes configured", async (failureCode, explanation) => {
     const configured: OnboardingSnapshot = {
       ...onboardingSnapshot(),
@@ -749,15 +749,20 @@ describe("OnboardingWizard mixed-provider composition", () => {
     };
     const host = document.createElement("div");
     document.body.append(host);
+    const repair = vi.fn();
+    const inspect = vi.fn().mockResolvedValueOnce(configured).mockResolvedValue({
+      ...configured, readinessState: "ready", readinessBlockers: [],
+    });
     const disposeSolid = render(
       () => (
         <OnboardingWizard
           operations={onboardingOperations({
-            inspectOnboarding: vi.fn().mockResolvedValue(configured),
+            inspectOnboarding: inspect,
           })}
           agenticHost={undefined}
           registryOperations={registryOperations()}
           openRequest={1}
+          onOpenPluginRepair={repair}
         />
       ),
       host,
@@ -770,5 +775,38 @@ describe("OnboardingWizard mixed-provider composition", () => {
     await waitFor(() => document.body.textContent?.includes("new plugin release"));
     expect(document.body.querySelector(".onboarding")).not.toBeNull();
     expect(document.body.textContent).toContain("restarting or reauthorizing cannot repair");
+    buttonByLabel(document.body, "Review Agentic engine").click();
+    expect(repair).toHaveBeenCalledWith("ai.branespace.core.agentic_engine");
+    expect(document.body.querySelector(".onboarding")).not.toBeNull();
+    buttonByLabel(document.body, "Check setup again").click();
+    await waitFor(() => !document.body.textContent?.includes("Setup needs attention"));
+    expect(inspect).toHaveBeenCalledTimes(2);
+    expect(document.body.querySelector(".onboarding")).not.toBeNull();
+  });
+
+  test("reopening reads current defaults and ignores an older inspection response", async () => {
+    const pending = deferred<OnboardingSnapshot>();
+    const current: OnboardingSnapshot = {
+      ...onboardingSnapshot(), state: "configured", readinessState: "ready",
+      defaultInference: { presetId: "preset", providerKey: "openai",
+        providerId: "ai.branespace.provider.openai.default",
+        providerPluginId: "ai.branespace.provider.openai", modelId: "account-selected-model" },
+    };
+    const inspect = vi.fn().mockReturnValueOnce(pending.promise).mockResolvedValue(current);
+    const [open, setOpen] = createSignal<number>();
+    const host = document.createElement("div"); document.body.append(host);
+    activeDisposers.push(render(() => <OnboardingWizard
+      operations={onboardingOperations({ inspectOnboarding: inspect })}
+      agenticHost={undefined} registryOperations={registryOperations()} openRequest={open()} />, host));
+    await waitFor(() => inspect.mock.calls.length === 1);
+    setOpen(1);
+    await waitFor(() => inspect.mock.calls.length === 2 && document.body.textContent?.includes("Inference model ID"));
+    expect(labeledValue(document.body, "Inference model ID")).toBe("account-selected-model");
+    expect(document.body.querySelector(".onboarding__activity")).toBeNull();
+    pending.resolve(onboardingSnapshot());
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(labeledValue(document.body, "Inference model ID")).toBe("account-selected-model");
+    expect(document.body.querySelector(".onboarding__activity")).toBeNull();
+    expect(document.body.querySelector(".onboarding")).not.toBeNull();
   });
 });

@@ -18,6 +18,27 @@ from branespace.kernel.domain.extensions.plugin_views import (
 
 
 class PluginViewTypeTests(unittest.TestCase):
+    def test_legacy_declaration_digests_are_unchanged(self) -> None:
+        one = view_declaration()
+        two = PluginViewTypeDeclaration(
+            view_type_id="fixture.workspace.view.v2",
+            title=one.title,
+            description=one.description,
+            script_path=one.script_path,
+            record_access=one.record_access,
+            style_path=one.style_path,
+            bridge_version=2,
+            placement="system.module",
+        )
+        for declaration, digest in (
+            (one, "sha256:c31c7323c98cc3444296fccb6335acbb5308262262bf168b4a854880648f03f9"),
+            (two, "sha256:38fd4e2f75fa0db5a99e02777c59cd3bc3581f07102da6a324544609039ea147"),
+        ):
+            with self.subTest(bridge_version=declaration.bridge_version):
+                self.assertEqual(
+                    view_type_declaration_digest("ai.branespace.fixture.views", declaration), digest
+                )
+
     def test_declarations_normalize_set_like_access_and_operations(self) -> None:
         declaration = PluginViewTypeDeclaration(
             view_type_id="fixture.workspace.view.v1",

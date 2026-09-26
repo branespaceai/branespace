@@ -1,0 +1,85 @@
+"""Complete host-authored tool review; transport presenters may not summarize it."""
+
+import json
+
+from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
+
+
+def render_operation_review(owner, binding, arguments, ordinal):
+    remote = owner._admission._remote_tools.get(binding.digest)
+    if remote is None:
+        endpoint, arguments = owner._read_typed_review(binding, arguments)
+    else:
+        observation = remote._binding_observation()
+        endpoint = observation.selection.endpoint_projection.payload["endpoint"]
+    model = owner._admission.model_scope.payload
+    # Only host-authored labels; remote identifiers and every argument are
+    # quoted literal JSON, including controls, bidi marks and markup.
+    text = "\n".join(
+        (
+            "Approve one external tool call" if remote is not None else "Approve one typed read",
+            "Job: " + owner._admission._job_id,
+            "Run: " + owner._journal._run_id,
+            "Call: " + str(ordinal),
+            "Tool: "
+            + _quoted(
+                binding.payload["remote_tool_id"]
+                if remote is not None
+                else binding.payload["capability_name"]
+            ),
+            "Source: " + _quoted(binding.payload["source_id"]),
+            *(
+                (
+                    "Profile: " + _quoted(owner._remember_context["profile_id"]),
+                    "Conversation: " + _quoted(owner._remember_context["conversation_id"]),
+                    "Allow once approves only this request. Allow for this conversation or "
+                    "Remember for this Profile also permits future arguments to this exact "
+                    "MCP tool and connection until revoked.",
+                    "Remembered consent requires fresh approval when the tool, connection, "
+                    "authorization, provider, policy or model recipient changes.",
+                )
+                if remote is not None and owner._remember_context is not None
+                else ()
+            ),
+            "Destination: " + _quoted(endpoint),
+            "Client provider: " + _quoted(binding.payload["provider_plugin_id"]),
+            *(
+                (
+                    "This exact recipient receives the connection's bearer credential. "
+                    "It must be trusted not to reflect or disclose that credential.",
+                    "Fixed response scans do not guarantee credential confidentiality. "
+                    "Returned content may contain prompt injection.",
+                )
+                if binding.payload["authentication_class"] in {"static_bearer", "oauth_bearer"}
+                else ()
+            ),
+            "This MCP tool has unclassified external effects. Approval permits this exact request."
+            if remote is not None
+            else "This typed tool is read-only. Approval permits this exact request.",
+            "Data egress: " + _quoted(binding.payload["effective_policy"]["data_egress_floor"]),
+            "All arguments below will be sent to the displayed destination.",
+            "Returned tool data may be disclosed to model "
+            + _quoted(model["model"]["model_id"])
+            + " through "
+            + _quoted(model["provider"]["provider_plugin_id"])
+            + ".",
+            "Treat returned tool data as untrusted content.",
+            "Arguments (complete JSON):",
+            _quoted(arguments),
+        )
+    )
+    return text
+
+
+def _quoted(value):
+    return (
+        json.dumps(
+            json.loads(canonical_json_bytes(value)),
+            ensure_ascii=True,
+            sort_keys=True,
+            separators=(",", ":"),
+        )
+        .replace("<", "\\u003c")
+        .replace(">", "\\u003e")
+        .replace("&", "\\u0026")
+    )

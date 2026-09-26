@@ -6,6 +6,14 @@ Date: 2026-08-29
 
 Accepted
 
+Amended in place on 2026-09-25 with owner approval: additive v3 contextual
+views reuse verified installed assets and declared operations for host-bound
+subjects. Conversation-scoped ephemeral renderer consent replaces per-instance
+consent only for v3 contextual views; bound-record draft proposals add trusted
+review without changing v1/v2 or existing CRUD semantics. ADR-151's generic
+particle-only rule and ADR-152's no-iframe-values rule are amended only for this
+separate path. Relevance claims still grant no presentation or effect authority.
+
 Amended in place on 2026-09-21 with owner approval, coordinated with ADR-149/159:
 remove the remaining compiled Agentic Engine settings exception. Every plugin's
 configuration uses its declarations or verified custom view; generic contract
@@ -32,7 +40,7 @@ may use an additive v2 bridge for finitely declared same-plugin capability
 operations. The v1 record bridge and its declaration digests remain unchanged.
 Declarative settings and credential forms remain host-rendered.
 
-Amends: ADR-006, ADR-064, ADR-117, ADR-118, ADR-126, ADR-149, ADR-152
+Amends: ADR-006, ADR-064, ADR-117, ADR-118, ADR-126, ADR-149, ADR-151, ADR-152, ADR-154
 
 Builds on ADR-004, ADR-005, ADR-007, ADR-008, ADR-012, ADR-013, ADR-016,
 ADR-040, ADR-042, ADR-118, ADR-130, ADR-134, ADR-150, and ADR-151.
@@ -332,6 +340,9 @@ owned and released plugin managers.
 
 ### View-Scoped Consent And Trust Limit
 
+The per-instance rule below remains exact for v1/v2. V3 contextual views use
+the explicit renderer-and-conversation scope described in the next section.
+
 Before any plugin byte executes, host-owned UI identifies the exact plugin
 release and view, its manifest/declaration/runtime and individual asset digests,
 and every record type, query/read release scope and declared plugin operation. The user must authorize that
@@ -354,6 +365,86 @@ thread. Product copy and security documentation must present installation and
 view-scoped data release as trust decisions and must not claim network-proof
 containment.
 
+### Contextual Plugin Views (2026-09-25)
+
+An additive `bridge_version: 3` declaration uses `placement: contextual` and
+`subject_access[]`, a non-empty list of at most eight distinct same-manifest
+bindings with exactly `kind: domain_record` and `record_type_id`. Each requires
+the corresponding `record_access[]` entry with `read`; the two type sets match
+exactly, and v3 record entries admit only `read` and optional `propose_update`.
+This subject kind is the initial closed versioned profile, not a claim that every
+future presentation is a record editor. Future kinds require explicit versioned contracts; unknown
+kinds fail validation. The current catalog binds each subject type's declaration
+digest. V3 retains v2's declared `plugin.operation` path. Its only other methods
+are `context.read` and `domain_records.propose_update`; generic record query,
+read and `present_*` methods are denied on v3. V1/v2 methods remain unchanged.
+Changing scope requires a new view identity; old digests remain exact.
+
+The plugin owns its controls, composition, domain logic and local drafts. Core
+does not register component kinds or infer domain fields. The Shell owns the
+container, expansion, accessible activation and source identity. It chooses only
+current eligible view declarations for a validated source target; relevance
+output supplies neither executable bytes nor renderer authority. Verified
+installed JavaScript may compose arbitrary interfaces from authorized live data.
+This does not admit fresh generated executable assets, remote view URLs, new
+browser powers, or MCP Apps protocol compliance.
+
+Before execution or disclosure, trusted UI may authorize one exact renderer
+coordinate for one exact conversation. This memory-only consent covers eligible
+subject instances within that scope, never other conversations, changed assets,
+record types, contexts or operations. Every mount independently revalidates its
+exact source authority, current active subject, observed revision and declaration;
+an initial revision mismatch refuses the binding. Consent is not read authority
+or effect approval. Revocation, conversation disposal, Shell refresh, authority
+session loss or renderer-coordinate drift invalidates the scope and its frames.
+Closing one frame discards that instance, but need not discard this explicit
+conversation scope. No persistent grant or wildcard renderer acceptance is added.
+
+The host privately binds the exact authority-qualified subject and revision to
+the mounted port. The `branespace.sandbox_view.bridge.v3` adds `context.read`,
+which accepts no caller-selected context, subject or field selector. It rereads
+only the bound current record through existing authorized source operations and
+returns its bounded record/document projection plus host-derived subject and
+display metadata. Full authority, connection, settings, secret and permission
+handles remain host-private. No conversation text, vector, feedback, model/Agent
+context or unrelated record is automatically disclosed. The v3 `read` declaration
+authorizes only this bound read, never type-wide browsing. Additional domain
+reads or actions use separately declared typed operations and host approval.
+Bound reads and replacements supply the host-private `expected_authority` guard
+from ADR-150/154; a matching UUID and revision in a newly selected dataset cannot
+substitute for the authority originally bound to the view.
+
+Only a v3 contextual view may additionally declare `propose_update` on a matching
+subject's `record_access[]` entry with `read`. `subject_access[]` alone grants no
+write. The `domain_records.propose_update` request supplies only a bounded full
+replacement document and expected revision beyond its transport envelope; it
+cannot choose a target, authority, action id, confirmation or patch. The document
+is at most 64 KiB in the bridge's canonical JSON encoding. The trusted host
+independently validates the current source, declared schema and expected revision,
+then presents the exact target and before/after document in trusted review UI.
+No ADR-152 presentation declaration is required: this is a separate generic
+proposal review, not an inferred form or an extension of `present_update`.
+
+Only trusted host approval constructs the action identity and invokes the existing
+full-replace operation, with current authority, schema and compare-and-set checks
+again at mutation. Plugin messages never supply user consent. A stale revision
+performs no mutation and returns conflict without silently rebasing the draft.
+Completion requests a fresh `context.read`; it does not retarget the frame or
+turn stale relevance into current evidence. Replies retain completed, cancelled,
+conflict, unavailable and `outcome_unknown`; uncertain effects are never retried
+automatically. Proposal review uses the existing bounded human-interaction
+deadline, not the short read deadline. Closing a frame, cancellation or timeout
+does not prove a dispatched effect was cancelled.
+
+Relevance rank churn is separate from an already opened subject's lifecycle.
+The host keeps the selected subject and its draft stable while ranking refreshes;
+it never swaps a port's subject to another hit. Live source and permission checks
+remain authoritative: lost access invalidates the frame, while changed record
+revisions require explicit refresh/conflict handling. Expansion and drafts remain
+disposable Shell/plugin state. The canonical record and existing operation owners
+retain durable truth; no view brane, new transaction system or background worker
+is introduced. Long-running actions retain their existing capability lifecycle.
+
 ## Alternatives Considered
 
 - **Load installed code in the Shell realm.** Rejected because it inherits the
@@ -363,8 +454,11 @@ containment.
 - **Expose a generic bridge.** Rejected because a visual sandbox does not make
   ambient capability, command, route, or brane access safe.
 - **Allow direct record writes over the bridge.** Rejected because iframe
-  execution is not user intent; trusted ADR-152 forms keep values, revisions,
-  action ids, and destructive confirmation in host authority.
+  execution is not user intent; trusted ADR-152 forms or the v3 proposal review
+  keep final values, revisions, action ids, and confirmation in host authority.
+- **Restrict contextual views to a shared widget vocabulary.** Rejected because
+  dense independent plugin applications require arbitrary local composition;
+  typed data/action contracts constrain authority without prescribing controls.
 - **Make opened views durable now.** Rejected because tabs are disposable and
   no consumer needs a canonical workspace-layout state machine.
 - **Claim the iframe contains malicious code.** Rejected because browser
@@ -385,3 +479,11 @@ currentness fencing, and honest trust UX. Remote apps, cross-plugin data,
 plugin-defined transport, undeclared capability invocation, direct iframe mutation, persistent
 view grants, durable workspace layouts, and hostile-code confidentiality or
 availability containment remain outside this decision.
+
+The bounded v3 amendment adds contextual placement, explicitly scoped disclosure
+and trusted draft review to this same application boundary. Its architecture
+review deliberately retains the earlier closed v1/v2 mechanics in place despite
+crossing the register's 400-line guideline: moving immutable handshake and CRUD
+rules into a new companion would enlarge the change and obscure compatibility.
+The new section excludes implementation sequencing and exhaustive wire schemas;
+it creates no second registry, ADR identity or normative companion.

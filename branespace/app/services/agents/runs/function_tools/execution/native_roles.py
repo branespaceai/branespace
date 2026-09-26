@@ -128,6 +128,7 @@ class FunctionToolNativeRoles:
                     image_drafts=self.image_drafts
                     if role is SequentialMoveRole.IMAGE_GENERATION
                     else None,
+                    remote=currentness._computer._run_resource._remote_presenter_context_for_operation_approval(),
                 ),
             )
 

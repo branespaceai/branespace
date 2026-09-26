@@ -84,6 +84,7 @@ class SequentialRunDelegationScopeSeed:
     consumed_at: str
     expires_at: str
     execution_profile: str = AGENT_RUN_SEQUENTIAL_TRUSTED_HOST_EXECUTION_PROFILE
+    remote_channel: object | None = None
 
     def materialize(
         self,
@@ -92,12 +93,20 @@ class SequentialRunDelegationScopeSeed:
         job_id: str,
         run_id: str,
     ) -> SequentialRunDelegationScope:
+        from branespace.kernel.domain.agents.sequential.admission.remote_channels import (
+            REMOTE_DELEGATION_SCOPE_SCHEMA_ID,
+            remote_actor,
+        )
+
         return SequentialRunDelegationScope(
             {
-                "schema_id": "computer.execute.run_delegation_scope.v1",
+                "schema_id": "computer.execute.run_delegation_scope.v1"
+                if self.remote_channel is None else REMOTE_DELEGATION_SCOPE_SCHEMA_ID,
                 "schema_version": 1,
                 "delegation_id": delegation_id,
-                "actor_id": SEQUENTIAL_RUN_ACTOR_ID,
+                "actor_id": SEQUENTIAL_RUN_ACTOR_ID
+                if self.remote_channel is None else remote_actor(self.remote_channel),
+                **({} if self.remote_channel is None else {"remote_channel": self.remote_channel}),
                 "command_origin": self.command_origin,
                 "authority_scope": self.authority_scope,
                 "challenge_id": self.challenge_id,
@@ -160,6 +169,7 @@ def _delegation_scope_seed_for_consumed_challenge(
             "%Y-%m-%dT%H:%M:%SZ"
         ),
         execution_profile=binding.payload["execution_profile"],
+        remote_channel=payload.get("remote_channel"),
     )
 
 

@@ -22,10 +22,6 @@ from branespace.app.services.memory.operation_authority.caller_owners import (
     _MemoryObserveParticipantCallerSeal,
     _MemoryRecallParticipantCallerSeal,
 )
-from branespace.app.services.memory.operation_authority.prepared_pair_snapshot import (
-    _PreparedMemoryParticipantSnapshot,
-    _PreparedMemoryPlanSnapshot,
-)
 from branespace.app.services.memory.operation_coordination.active_generation.admission import (
     _MEMORY_PROFILE_LANE_EXECUTION_CUSTODY_GUARD,
     _MEMORY_PROFILE_PREPARED_COORDINATION_OWNER_GUARD,
@@ -49,6 +45,9 @@ from branespace.app.services.memory.operation_coordination.profiles.failures imp
     _revoke_failed_profile_coordination_no_raise,
     _revoke_on_profile_coordination_failure,
     _unavailable,
+)
+from branespace.app.services.memory.operation_coordination.profiles.metadata import (
+    _ProfileCoordinationMetadata,
 )
 from branespace.app.services.memory.operation_coordination.profiles.routes import (
     _bind_prepared_coordination_route,
@@ -80,7 +79,7 @@ class _MemoryProfileCoordinationPairIdentity:
             raise _unavailable()
 
 
-class _PreparedMemoryProfileCoordination:
+class _PreparedMemoryProfileCoordination(_ProfileCoordinationMetadata):
     __slots__ = (
         "__app_home",
         "__caller_seal",
@@ -502,23 +501,11 @@ class _PreparedMemoryProfileCoordination:
             self.__revalidate_snapshot(expected_state="ready")
             return state
 
-    def _plan_snapshot(self) -> _PreparedMemoryPlanSnapshot | None:
+    def _metadata_snapshot(self):
         with self.__lock:
             if self.__state not in ("ready", "claimed"):
                 raise _unavailable()
-            plan, identity = self.__plan, self.__execution_identity
-        snapshot = identity._snapshot_for_plan(plan)
-        if snapshot is not None and (
-            type(snapshot) is not _PreparedMemoryPlanSnapshot or snapshot.plan_token is not plan
-        ):
-            raise _unavailable()
-        return snapshot
-
-    def _participant_snapshot(
-        self, participant: object
-    ) -> _PreparedMemoryParticipantSnapshot | None:
-        snapshot = self._plan_snapshot()
-        return None if snapshot is None else snapshot._participant(participant)
+            return self.__plan, self.__execution_identity
 
     def _revalidate_for_fanout(self) -> None:
         with _revoke_on_profile_coordination_failure(self):

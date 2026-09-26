@@ -1,6 +1,9 @@
 from __future__ import annotations
 
+import json
 import unittest
+from copy import deepcopy
+from pathlib import Path
 
 from branespace.kernel.domain.domain_records.plugin_local_authority import (
     DOMAIN_RECORD_PLUGIN_LOCAL_AUTHORITY_CONTRACT_DIGEST,
@@ -34,6 +37,10 @@ from branespace.kernel.services.extensions.plugins.declaration_identity_history 
     DeclarationIdentityHistoryError,
     activation_declaration_identity_drifted,
     activation_declaration_identity_payload,
+)
+from tests.support.capabilities.capability_contract_fixture import (
+    valid_package_value,
+    valid_reference,
 )
 
 from .test_plugin_domain_record_authority_manifest import _manifest_data
@@ -418,10 +425,104 @@ class PluginRelevanceManifestTests(unittest.TestCase):
             RelevanceRouteKind.HOST_LOCAL_PROJECTION,
         )
 
+        declarations = _generic_relevance_manifest_data()
+        declarations["projections"] = ["fixture.relevance"]
+        declarations["event_types"] = ["fixture.relevance.updated"]
+        self.assertEqual(PluginManifest.from_mapping(declarations).entrypoints, {})
+
         not_inert = _generic_relevance_manifest_data()
-        not_inert["projections"] = ["fixture.relevance"]
+        not_inert["streams"] = ["fixture.relevance"]
         with self.assertRaisesRegex(PluginManifestValidationError, "entrypoints must not be empty"):
             PluginManifest.from_mapping(not_inert)
+
+    def test_semantic_source_can_steward_inert_capability_contract_packages(self) -> None:
+        data = _generic_relevance_manifest_data()
+        without_package = PluginManifest.from_mapping(data)
+        data["capabilities"]["contracts"] = [valid_package_value()]
+
+        manifest = PluginManifest.from_mapping(data)
+
+        self.assertEqual(manifest.entrypoints, {})
+        self.assertEqual(manifest.capabilities.provides, ())
+        self.assertEqual(manifest.capabilities.requires, ())
+        self.assertEqual(manifest.capabilities.contracts[0].contract_id, "fixture.run.v1")
+        self.assertEqual(
+            manifest_contract_payload(manifest)["capabilities"]["contracts"],
+            [valid_package_value()],
+        )
+        self.assertNotEqual(
+            manifest_contract_digest(without_package), manifest_contract_digest(manifest)
+        )
+        invalid = deepcopy(data)
+        invalid["capabilities"]["contracts"][0]["unexpected"] = True
+        with self.assertRaises(PluginManifestValidationError):
+            PluginManifest.from_mapping(invalid)
+
+    def test_semantic_contract_packages_do_not_admit_runtime_or_effect_contributions(self) -> None:
+        data = _generic_relevance_manifest_data()
+        data["capabilities"]["contracts"] = [valid_package_value()]
+        for field, value in (
+            ("provides", [{"name": "fixture.run", "risk_class": "high"}]),
+            ("requires", ["fixture.run"]),
+            ("contract_requirements", [{"name": "fixture.run", "accepts": [valid_reference()]}]),
+        ):
+            with self.subTest(capability_field=field):
+                invalid = deepcopy(data)
+                invalid["capabilities"][field] = value
+                if field == "contract_requirements":
+                    invalid["capabilities"]["requires"] = ["fixture.run"]
+                with self.assertRaisesRegex(PluginManifestValidationError, "entrypoints"):
+                    PluginManifest.from_mapping(invalid)
+        for field, value in (
+            ("streams", ["fixture.events"]),
+            ("migrations", ["migrations/001_projection.sql"]),
+            ("runtime_artifacts", ["fixture_runtime.py"]),
+            (
+                "provider_runtime_artifacts",
+                [
+                    {
+                        "provider_id": "fixture.provider",
+                        "capability_name": "relevance.query",
+                        "artifact_paths": ["fixture_runtime.py"],
+                    }
+                ],
+            ),
+            ("settings_schema", {"type": "object"}),
+            ("settings_actions", [{"action_id": "fixture.action"}]),
+            ("metadata_facet_schemas", [{"facet_id": "fixture.metadata"}]),
+            ("connection_types", [{"connection_type_id": "fixture.connection"}]),
+            ("domain_record_types", [{"record_type_id": "fixture.record"}]),
+            ("domain_record_presentations", [{"presentation_id": "fixture.presentation"}]),
+            ("domain_record_authority", {"default_mode_id": "local"}),
+            ("view_types", [{"view_type_id": "fixture.view"}]),
+        ):
+            with self.subTest(manifest_field=field):
+                invalid = deepcopy(data)
+                invalid[field] = value
+                if field == "provider_runtime_artifacts":
+                    invalid["runtime_artifacts"] = ["fixture_runtime.py"]
+                    invalid["capabilities"]["provides"] = [
+                        {"name": "relevance.query", "risk_class": "high"}
+                    ]
+                with self.assertRaisesRegex(PluginManifestValidationError, "entrypoints"):
+                    PluginManifest.from_mapping(invalid)
+
+    def test_core_conversations_contract_steward_remains_activatable_without_runtime(self) -> None:
+        root = Path(__file__).resolve().parents[5]
+        data = json.loads((root / "plugins/core.conversations/plugin.json").read_text())
+
+        manifest = PluginManifest.from_mapping(data)
+
+        self.assertEqual(manifest.id, "ai.branespace.core.conversations")
+        self.assertEqual(manifest.entrypoints, {})
+        self.assertEqual(manifest.capabilities.provides, ())
+        self.assertEqual(manifest.capabilities.requires, ())
+        self.assertTrue(manifest.semantic_facets)
+        self.assertTrue(manifest.relevance_routes)
+        self.assertEqual(
+            {package.contract_id for package in manifest.capabilities.contracts},
+            {"channel.inspect.v1", "channel.receive_text.v1", "channel.send_text.v1"},
+        )
 
     def test_activation_identity_tracks_exact_relevance_sets_per_plugin_release(self) -> None:
         manifest = PluginManifest.from_mapping(_generic_relevance_manifest_data())

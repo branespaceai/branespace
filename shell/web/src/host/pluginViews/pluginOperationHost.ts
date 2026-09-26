@@ -2,6 +2,7 @@ import type { JsonValue } from "../../contracts/plugins/pluginSettings";
 import type { PluginViewOperation, PluginViewOperationResult, PluginViewOperations, PluginViewTypeDescriptor } from "../../contracts/plugins/pluginViews";
 import { samePluginViewCoordinate } from "../../bridge/plugins/pluginViewClient";
 import { confirmPluginOperation } from "./operationConfirmation";
+import { canonicalJsonV1Bytes, type CanonicalJsonValue } from "../../presenter/canonicalJson";
 
 interface MemoryTarget {
   readonly memory_id: string;
@@ -14,10 +15,21 @@ export interface PendingMemoryForget {
   readonly text: string;
   readonly operationId: string;
 }
+export interface ContextualPluginOperation {
+  readonly actionId: string;
+  readonly operationId: string;
+  readonly outcome: "in_progress" | PluginViewOperationResult["outcome"];
+}
+export interface OutstandingContextualPluginOperation extends ContextualPluginOperation {
+  readonly declaringPluginId: string;
+  readonly viewTypeId: string;
+  readonly title: string;
+}
 interface ViewState {
   readonly view: PluginViewTypeDescriptor;
   readonly items: Map<string, MemoryTarget>;
   readonly pending: Map<string, { actionId: string; target: MemoryTarget; operationId: string; uncertain: boolean }>;
+  readonly contextualActions: Map<string, ContextualPluginOperation>;
 }
 
 /** Host custody survives closing a frame, until its exact release or session ends. */
@@ -31,14 +43,28 @@ export class PluginOperationHost {
     confirm?: typeof confirmPluginOperation;
   }) {}
 
-  forView(view: PluginViewTypeDescriptor) {
+  forView(view: PluginViewTypeDescriptor, isCurrent?: () => Promise<boolean>) {
     return { invoke: (operationId: string, payload: Readonly<Record<string, JsonValue>>, signal: AbortSignal) =>
-      this.invoke(view, operationId, payload, signal) };
+      this.invoke(view, operationId, payload, signal, isCurrent) };
   }
 
   pending(view: PluginViewTypeDescriptor): readonly PendingMemoryForget[] {
     return [...this.state(view).pending].filter(([, item]) => item.uncertain)
       .map(([key, item]) => ({ key, text: item.target.text, operationId: item.operationId }));
+  }
+
+  /** Frame lifetime cannot erase a dispatched contextual operation's status. */
+  contextualActions(view: PluginViewTypeDescriptor): readonly ContextualPluginOperation[] {
+    return [...this.state(view).contextualActions.values()];
+  }
+
+  /** Current renderer eligibility cannot retire an already dispatched effect. */
+  outstandingContextualActions(): readonly OutstandingContextualPluginOperation[] {
+    return [...this.#states.values()].flatMap((state) =>
+      [...state.contextualActions.values()].filter(outstanding).map((action) => ({
+        ...action, declaringPluginId: state.view.declaringPluginId,
+        viewTypeId: state.view.viewTypeId, title: state.view.title,
+      })));
   }
 
   retry(view: PluginViewTypeDescriptor, key: string, signal: AbortSignal): Promise<PluginViewOperationResult> {
@@ -50,33 +76,58 @@ export class PluginOperationHost {
 
   reconcile(views: readonly PluginViewTypeDescriptor[]) {
     for (const [key, state] of this.#states) {
-      if (!views.some((view) => samePluginViewCoordinate(view, state.view))) this.#states.delete(key);
+      if (!views.some((view) => samePluginViewCoordinate(view, state.view)) &&
+          ![...state.contextualActions.values()].some(outstanding)) this.#states.delete(key);
     }
     this.options.onPendingChanged();
   }
 
-  clear() { this.#states.clear(); this.options.onPendingChanged(); }
+  clear() {
+    for (const [key, state] of this.#states) {
+      if (![...state.contextualActions.values()].some(outstanding)) this.#states.delete(key);
+    }
+    this.options.onPendingChanged();
+  }
 
   private state(view: PluginViewTypeDescriptor): ViewState {
     const key = JSON.stringify([view.declaringPluginId, view.viewTypeId, view.declarationDigest,
       view.manifestDigest, view.activationLifecycleRevision, view.runtimeArtifactRevision]);
     let state = this.#states.get(key);
     if (!state) {
-      state = { view, items: new Map(), pending: new Map() };
+      state = { view, items: new Map(), pending: new Map(), contextualActions: new Map() };
       this.#states.set(key, state);
     }
     return state;
   }
 
-  private async invoke(view: PluginViewTypeDescriptor, operationId: string, payload: Readonly<Record<string, JsonValue>>, signal: AbortSignal): Promise<PluginViewOperationResult> {
+  private async invoke(view: PluginViewTypeDescriptor, operationId: string, payload: Readonly<Record<string, JsonValue>>, signal: AbortSignal, isCurrent?: () => Promise<boolean>): Promise<PluginViewOperationResult> {
     const authority = this.options.authority();
     const operation = view.operationAccess?.find((item) => item.operationId === operationId);
-    if (view.bridgeVersion !== 2 || !authority?.invokePluginViewOperation || !operation || signal.aborted) return { outcome: "refused" };
+    if ((view.bridgeVersion !== 2 && view.bridgeVersion !== 3) || !authority?.invokePluginViewOperation || !operation || signal.aborted) return { outcome: "refused" };
+    if (view.bridgeVersion === 3 && !await currentContext(isCurrent)) return { outcome: "refused" };
     const memoryQuery = memoryContract(operation, "memory.items.query.v1");
     const memoryForget = memoryContract(operation, "memory.item.forget.v1");
     if (!memoryQuery && this.#busy) return { outcome: "refused" };
-    if (!memoryQuery) this.#busy = true;
     const state = this.state(view);
+    let contextualKey: string | undefined;
+    try {
+      if (view.bridgeVersion === 3) contextualKey = new TextDecoder().decode(
+        canonicalJsonV1Bytes([operationId, payload] as CanonicalJsonValue));
+    } catch { return { outcome: "refused" }; }
+    // An unresolved effect is inspected in the trusted host; remounting must
+    // never turn the same proposal into an implicit second dispatch.
+    if (contextualKey && state.contextualActions.get(contextualKey)?.outcome === "outcome_unknown") {
+      return { outcome: "outcome_unknown" };
+    }
+    if (contextualKey && !state.contextualActions.has(contextualKey) && state.contextualActions.size >= 16) {
+      const retired = [...state.contextualActions].find(([, action]) =>
+        action.outcome !== "in_progress" && action.outcome !== "outcome_unknown");
+      if (retired) state.contextualActions.delete(retired[0]);
+      else {
+        return { outcome: "refused" };
+      }
+    }
+    if (!memoryQuery) this.#busy = true;
     let actionId: string = crypto.randomUUID();
     let request = payload;
     let pendingKey: string | undefined;
@@ -104,22 +155,33 @@ export class PluginOperationHost {
       const current = await authority.listPluginViewTypes({ signal });
       if (signal.aborted || this.options.authority() !== authority ||
           !current.viewTypes.some((item) => samePluginViewCoordinate(item, view))) return { outcome: "refused" };
+      if (view.bridgeVersion === 3 && !await currentContext(isCurrent)) return { outcome: "refused" };
+      if (signal.aborted || this.options.authority() !== authority) return { outcome: "refused" };
       if (pendingKey && pendingTarget && !state.pending.has(pendingKey)) {
         state.pending.set(pendingKey, { actionId, operationId, target: pendingTarget, uncertain: false });
       }
       const execution = new AbortController();
       const abort = () => execution.abort();
-      signal.addEventListener("abort", abort, { once: true });
+      if (view.bridgeVersion !== 3) signal.addEventListener("abort", abort, { once: true });
       const timer = window.setTimeout(abort, 15_000);
       let result: PluginViewOperationResult;
       try {
         dispatched = true;
+        if (contextualKey) {
+          state.contextualActions.set(contextualKey, { actionId, operationId, outcome: "in_progress" });
+          this.options.onPendingChanged();
+        }
         result = await authority.invokePluginViewOperation({ view, operationId, actionId, payload: request, signal: execution.signal });
       } finally {
         window.clearTimeout(timer);
         signal.removeEventListener("abort", abort);
       }
-      if (this.options.authority() !== authority || signal.aborted) throw new Error();
+      if (this.options.authority() !== authority || (view.bridgeVersion !== 3 && signal.aborted)) throw new Error();
+      if (view.bridgeVersion === 3 && !await currentContext(isCurrent)) throw new Error();
+      if (contextualKey) {
+        state.contextualActions.set(contextualKey, { actionId, operationId, outcome: result.outcome });
+        this.options.onPendingChanged();
+      }
       if (memoryQuery && result.outcome === "completed") {
         const response = object(result.result);
         if (!Array.isArray(response?.items)) throw new TypeError();
@@ -142,6 +204,10 @@ export class PluginOperationHost {
       }
       return result;
     } catch {
+      if (contextualKey && dispatched) {
+        state.contextualActions.set(contextualKey, { actionId, operationId, outcome: "outcome_unknown" });
+        this.options.onPendingChanged();
+      }
       if (pendingKey && dispatched) {
         const pending = state.pending.get(pendingKey);
         if (pending) pending.uncertain = true;
@@ -156,6 +222,13 @@ export class PluginOperationHost {
 
 function memoryContract(operation: PluginViewOperation, contractId: string): boolean {
   return operation.contractReference.stewardPluginId === "ai.branespace.core.memory" && operation.contractReference.contractId === contractId;
+}
+function outstanding(action: ContextualPluginOperation): boolean {
+  return action.outcome === "in_progress" || action.outcome === "outcome_unknown";
+}
+async function currentContext(isCurrent: (() => Promise<boolean>) | undefined): Promise<boolean> {
+  try { return isCurrent !== undefined && await isCurrent(); }
+  catch { return false; }
 }
 function object(value: JsonValue | undefined): Record<string, JsonValue> | undefined {
   return value !== null && typeof value === "object" && !Array.isArray(value) ? value as Record<string, JsonValue> : undefined;

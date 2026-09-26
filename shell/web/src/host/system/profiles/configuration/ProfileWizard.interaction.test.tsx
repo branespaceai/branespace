@@ -1,4 +1,4 @@
-import { profileButton } from "./profileTestControls";
+import { profileButton, profileStep } from "./profileTestControls";
 import { createSignal } from "solid-js";
 import { render } from "solid-js/web";
 import { afterEach, expect, test, vi } from "vitest";
@@ -107,7 +107,7 @@ test("Next validates this step, Previous preserves the draft, and only Finish sa
 
 test("review explains missing choices and cannot save an incomplete draft", () => {
   const { host: _host, button, save } = fixture();
-  const review = button("Review");
+  const review = profileStep(document.body, "Review");
   expect(review.closest('[role="menu"]')?.classList.contains("br-popup")).toBe(true);
   expect(review.closest('[role="menu"]')?.classList.contains("br-menu")).toBe(true);
   expect(review.closest('[role="dialog"]')).toBe(button("Go to profile step").closest('[role="dialog"]'));
@@ -125,8 +125,8 @@ test("review explains missing choices and cannot save an incomplete draft", () =
 
 test("editing can jump between steps; cancellation saves nothing", () => {
   const { button, input, save, cancel } = fixture(true);
-  button("Review").dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
-  button("Name").dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+  profileStep(document.body, "Review").dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+  profileStep(document.body, "Name").dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
   expect(input.value).toBe("Existing profile");
   button("Cancel").click();
   expect(cancel).not.toHaveBeenCalled();
@@ -137,7 +137,7 @@ test("editing can jump between steps; cancellation saves nothing", () => {
 
 test("a save locks navigation and cancellation, while keyboard focus stays in the dialog", async () => {
   const { host: _host, button, cancel, setBusy } = fixture(true);
-  button("Review").dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+  profileStep(document.body, "Review").dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
   await vi.waitFor(() => expect(button("Go to profile step").getAttribute("aria-expanded")).toBe("false"));
   button("Finish").focus();
   const outside = document.createElement("button");
@@ -165,4 +165,27 @@ test("field info is available on keyboard focus", async () => {
         ?.textContent,
     ).toContain("recognizable name"),
   );
+});
+
+test("step navigation uses standard menu items, preserves the draft, and never submits", async () => {
+  const { button, input, step, save, cancel } = fixture(true);
+  await Promise.resolve();
+  const trigger = button("Go to profile step");
+  trigger.focus();
+  trigger.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }));
+  const items = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')];
+  expect(items.map(item => item.textContent)).toEqual(["Name", "Model", "Review"]);
+  for (const item of items) {
+    expect(item.classList.contains("br-menu-item")).toBe(true);
+    expect(item.classList.contains("br-button")).toBe(false);
+    expect(item.tagName).not.toBe("BUTTON");
+  }
+  expect(items[0]!.getAttribute("aria-current")).toBe("step");
+  items[1]!.focus();
+  items[1]!.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+  await vi.waitFor(() => expect(trigger.getAttribute("aria-expanded")).toBe("false"));
+  expect(step()).toBe("model");
+  expect(input.value).toBe("Existing profile");
+  expect(save).not.toHaveBeenCalled();
+  expect(cancel).not.toHaveBeenCalled();
 });

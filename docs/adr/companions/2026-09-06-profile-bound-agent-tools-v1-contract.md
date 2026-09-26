@@ -783,6 +783,88 @@ approval. This is a narrow extension of ADR-040's trusted local presenter
 transport and ADR-123's content-free pending/atomic-consumption discipline,
 not a generic approval API.
 
+### ADR-170 Remote Operation Presenter Amendment
+
+The additive `agent.run.remote_tool_operation_approval.v1` retains the ordinary
+per-operation fields and transitions above, with exact `presenter_origin =
+remote.channel` and one additional `remote_channel` object. That closed object
+contains `route_id`, positive `route_revision`, `host_generation`,
+`conversation_id`, `turn_id`, and `route_commitment` (SHA-256 of the canonical
+complete host route binding). Raw account and participant handles are absent.
+Existing local, delegated and remembered formats remain unchanged. This remote
+format cannot carry delegated or remembered consent or mint future authority.
+
+An approved or denied remote record requires the digest of an acknowledged
+canonical `kernel.remote_channel.control_received` fact, admitted atomically
+with its external message identity. The fact commits the exact route, host
+lifetime, turn, Run, approval id, complete host review, decision and control-text
+hash. Core's private live presenter additionally proves the unpredictable code,
+complete acknowledged review delivery, single-use response and deadline. A fact
+or digest alone is not authority. The original Run owner rechecks the live
+presenter, current route and original grants on its own transaction before
+approval CAS, reservation and dispatch. Settlement after possible dispatch
+preserves the original effect outcome even if route authority has disappeared.
+
+The same closed `remote_channel` context extends original Run ownership through
+the following additive mechanical variants. Their corresponding local formats
+remain valid and unchanged:
+
+- Initiator schema `agent.run.remote_channel_initiator.v1`, kind `remote_channel`,
+  has `actor_id = remote.channel:` followed by
+  the lowercase SHA-256 hex digest of its route id, `command_origin =
+  remote.channel`, and the closed context above. It never parses as a local
+  operator. Nested request/response metadata must preserve this exact initiator.
+- `agent.run.remote_channel.authority_scope.v1` and
+  `agent.run.remote_channel.job_metadata.v1` retain original authority/Job fields
+  and require that initiator and the bound host generation. Direct invocation
+  traces use schema version 3 for this initiator; version 2 remains local-only.
+- The prepare/plan/challenge packet/prepare result/approval decision family is
+  `agent.run.{name}.remote_function_tools_trusted_host.v1`, with the same five
+  `{name}` values as the ordinary family. The matching durable challenge is
+  `agent.run.remote_channel.supervised_challenge.v1`. The presenter is
+  `agent.run.presenter.remote_channel.v1`, method `exact_remote_channel_control`.
+  Its session id is host-created live custody, never a CLI or Web credential.
+- `computer.execute.remote_channel.policy.v1` fixes the exact remote actor and
+  only the `remote.channel` origin. Its stable policy commitment excludes the
+  ephemeral turn/presenter context so a local Profile grant review can precede
+  phone intake. That review owns no operation, accepted message or Run custody.
+  Actual consumption additionally requires the exact live route and turn.
+- `computer.execute.remote_channel.run_scope.v1` retains the original delegation
+  fields and adds the closed context. `computer.execute.intent.remote_channel.v1`
+  retains the original intent fields and binds that scope's actor, origin and
+  remote policy. Local Job/scope/intent formats cannot substitute for these.
+- `agent.run.remote_channel.computer_approval.v1`,
+  `agent.run.remote_channel.computer_approval_plan.v1` and
+  `agent.run.remote_channel.computer_approval_packet.v1` add the closed context
+  and remote presenter identity. Approved/denied records require the exact
+  control proof; original approval CAS, operation reservation and T1 currentness
+  recheck it before any computer effect.
+
+The remote host may consume the original initial owner without another outer
+review only for an already admitted exact turn whose tools and computer
+predicates all require per-operation approval. It admits neither run-wide
+delegation nor response construction through this path. Parsing a constructed
+value variant does not authorize that path. It creates no grants or remembered
+consent and cannot use the local presenter compatibility helpers. Canonical
+input receipt and original turn acceptance share a transaction; remote cancel
+and new-conversation commands likewise use their original owner transactions.
+
+For a bound-Memory remote Profile, local grant review also includes the exact
+recall and observation scopes alongside their model dependencies. Remote initial
+preparation never grants or reactivates either scope. The original initial
+transaction rechecks them; a missing or revoked grant prevents the Run. Private
+Memory profile invocation admits remote provenance only when its retained sealed
+sequential identity has the same remote initiator. Generic Memory commands do
+not admit the remote origin; the existing pair, lane, grant and Run currentness
+checks remain mandatory.
+
+Prebound native search/image calls retain their existing exact scope grants and
+provider dispatch checks. A remote origin additionally requires the live,
+Run-bound remote owner at the native invocation boundary and before the handler;
+an origin string alone cannot invoke that path. Native output keeps the existing
+canonical artifact publication rules; the channel discloses only final text and
+local artifact availability, not file bytes.
+
 ### Additive Tool-Aware Model And Agent Contracts
 
 Existing model and Agent contracts remain immutable. The new profile family

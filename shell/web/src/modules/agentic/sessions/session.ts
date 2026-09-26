@@ -14,6 +14,7 @@ interface SessionOptions {
   readonly isDisposed: () => boolean;
   readonly isActive: () => boolean;
   readonly isUncertain: () => boolean;
+  readonly recoveryPollDelay?: () => number;
   readonly request: (deadlineMs: number) => BoundedRequest;
   readonly onSelected: (view: AgentSessionView) => void;
   readonly onActivity: (activity: AgentSessionActivity) => void;
@@ -32,7 +33,14 @@ export class SessionController {
   #semanticNavigationSequence = 0;
   #semanticNavigationRequest: BoundedRequest | undefined;
   readonly #pendingSemanticTurns = new Map<string, AgentSessionTurn>();
-  constructor(private readonly options: SessionOptions) { }
+  readonly #visibilityChanged = () => {
+    if (this.options.isDisposed()) return;
+    if (document.visibilityState === "hidden") this.deactivate();
+    else if (this.options.isActive()) void this.refreshSelectedSession();
+  };
+  constructor(private readonly options: SessionOptions) {
+    document.addEventListener("visibilitychange", this.#visibilityChanged);
+  }
   get selected(): AgentSessionView | undefined { return this.#selectedSession; }
   acceptTurn(session: AgentSessionView, turn: AgentSessionTurn): AgentSessionView {
     return this.#selectedSession = sessionViewWithAcceptedTurn(session, turn);
@@ -51,11 +59,17 @@ export class SessionController {
   }
   deactivate(): void {
     this.clearSessionPoll();
+    // A background transcript must not occupy a long-lived HTTP connection.
+    // Core still owns its Run; bounded snapshots retain approval/terminal truth
+    // and activation resumes transient activity from the existing cursor.
+    this.stopSessionStream();
     const activeTurnId = this.#selectedSession?.summary.activeTurnId;
-    if (activeTurnId === null || activeTurnId === undefined) this.stopSessionStream();
-    else if (this.#sessionStream === undefined) this.scheduleSessionPoll(SESSION_INACTIVE_APPROVAL_FENCE_MS, true);
+    if (activeTurnId !== null && activeTurnId !== undefined) {
+      this.scheduleSessionPoll(SESSION_INACTIVE_APPROVAL_FENCE_MS, true);
+    }
   }
   dispose(): void {
+    document.removeEventListener("visibilitychange", this.#visibilityChanged);
     this.stopSessionStream();
     this.clearSessionPoll();
     this.#semanticNavigationRequest?.abort();
@@ -77,11 +91,10 @@ export class SessionController {
     const elements = this.options.getElements();
     if (elements === undefined || sequence !== this.#sessionReadSequence) return;
     setLoadingIndicator(elements.sessionLoading, "Loading conversation…", false);
-    elements.sessionStatus.hidden = false;
     elements.reader.removeAttribute("aria-busy");
   }
 
-  async refreshSelectedSession(): Promise<void> {
+  async refreshSelectedSession(background = false): Promise<void> {
     const elements = this.options.getElements();
     const operations = durableSessionOperations(this.options.operations);
     const sessionId = this.options.sessionId;
@@ -91,13 +104,14 @@ export class SessionController {
     this.stopSessionStream();
     this.clearSessionPoll();
     const sequence = ++this.#sessionReadSequence;
-    this.showSessionLoading(
-      this.#selectedSession === undefined
-        ? "Loading conversation…"
-        : "Refreshing conversation…",
-    );
+    if (!background || this.#selectedSession === undefined) {
+      this.showSessionLoading(
+        this.#selectedSession === undefined ? "Loading conversation…" : "Refreshing conversation…",
+      );
+    }
     if (operations === undefined) {
       elements.sessionStatus.textContent = "Conversation unavailable.";
+      elements.sessionStatus.hidden = false;
       elements.sessionStatus.title =
         "This page could not reattach its trusted Shell session.";
       this.hideSessionLoading(sequence);
@@ -126,6 +140,7 @@ export class SessionController {
         !this.options.isDisposed()
       ) {
         elements.sessionStatus.textContent = "Reconnecting…";
+        elements.sessionStatus.hidden = false;
         elements.sessionStatus.title = queryError(error);
         const activeTurnState =
           this.#selectedSession?.summary.activeTurnState;
@@ -134,10 +149,10 @@ export class SessionController {
           (this.options.isUncertain() && this.options.isActive())
         ) {
           this.scheduleSessionPoll(
-            this.options.isActive()
-              ? SESSION_ACTIVE_POLL_MS
+            this.isVisible()
+              ? this.activePollDelay()
               : SESSION_INACTIVE_APPROVAL_FENCE_MS,
-            !this.options.isActive(),
+            !this.isVisible(),
           );
         }
         this.options.onReadFailed();
@@ -166,7 +181,7 @@ export class SessionController {
     }
     this.#sessionPollTimer = window.setTimeout(() => {
       this.#sessionPollTimer = undefined;
-      void this.refreshSelectedSession();
+      void this.refreshSelectedSession(true);
     }, delayMs);
   }
 
@@ -181,7 +196,7 @@ export class SessionController {
     summary: AgentSessionSummary | undefined,
   ): void {
     const selected = this.#selectedSession?.summary;
-    if (!this.options.isActive() || this.options.isDisposed() || selected === undefined) return;
+    if (!this.isVisible() || this.options.isDisposed() || selected === undefined) return;
     if (
       summary === undefined ||
       (summary.sessionId === selected.sessionId &&
@@ -247,7 +262,7 @@ export class SessionController {
     const sequence = ++this.#sessionReadSequence;
     const snapshotSequence = this.#sessionSnapshotSequence;
     const request = this.options.request(QUERY_DEADLINE_MS);
-    this.showSessionLoading("Refreshing conversation…");
+    if (this.#selectedSession === undefined) this.showSessionLoading("Refreshing conversation…");
     elements.sessionStatus.setAttribute("aria-busy", "true");
     try {
       void this.options.recoverSubmission();
@@ -268,11 +283,12 @@ export class SessionController {
         !this.options.isDisposed()
       ) {
         elements.sessionStatus.textContent = "Reconnecting…";
+        elements.sessionStatus.hidden = false;
         elements.sessionStatus.title = queryError(error);
         // The current stream may be half-open or otherwise unable to deliver a
         // newer snapshot. A bounded read-only poll is safe and will replace it;
         // any intervening stream snapshot cancels this timer in applySessionView.
-        this.scheduleSessionPoll(SESSION_ACTIVE_POLL_MS);
+        this.scheduleSessionPoll(this.activePollDelay());
       }
     } finally {
       request.finish();
@@ -294,7 +310,7 @@ export class SessionController {
       return;
     }
     const stream = operations.streamAgentSession;
-    if (!this.options.isActive()) {
+    if (!this.isVisible()) {
       const activeTurnState = this.#selectedSession?.summary.activeTurnState;
       if (activeTurnState !== null && activeTurnState !== undefined) {
         this.scheduleSessionPoll(SESSION_INACTIVE_APPROVAL_FENCE_MS, true);
@@ -306,7 +322,7 @@ export class SessionController {
         this.#selectedSession?.summary.activeTurnState !== null ||
         this.options.isUncertain()
       ) {
-        this.scheduleSessionPoll(SESSION_ACTIVE_POLL_MS);
+        this.scheduleSessionPoll(this.activePollDelay());
       }
       return;
     }
@@ -337,10 +353,10 @@ export class SessionController {
             (this.options.isUncertain() && this.options.isActive()))
         ) {
           this.scheduleSessionPoll(
-            this.options.isActive()
-              ? SESSION_ACTIVE_POLL_MS
+            this.isVisible()
+              ? this.activePollDelay()
               : SESSION_INACTIVE_APPROVAL_FENCE_MS,
-            !this.options.isActive(),
+            !this.isVisible(),
           );
         }
       });
@@ -349,5 +365,13 @@ export class SessionController {
   private stopSessionStream(): void {
     this.#sessionStream?.abort();
     this.#sessionStream = undefined;
+  }
+
+  private isVisible(): boolean {
+    return this.options.isActive() && document.visibilityState !== "hidden";
+  }
+
+  private activePollDelay(): number {
+    return this.options.isUncertain() ? this.options.recoveryPollDelay?.() ?? SESSION_ACTIVE_POLL_MS : SESSION_ACTIVE_POLL_MS;
   }
 }

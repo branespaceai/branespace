@@ -260,7 +260,7 @@ class PluginViewOperationService:
             plugin_source_roots=self._roots,
             **coordinate,
         )
-        if view.bridge_version != 2:
+        if view.bridge_version not in (2, 3):
             raise ValueError
         return view
 

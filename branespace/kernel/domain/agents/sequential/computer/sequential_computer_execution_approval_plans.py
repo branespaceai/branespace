@@ -11,6 +11,12 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
+from branespace.kernel.domain.agents.sequential.admission.remote_channels import (
+    REMOTE_COMPUTER_PACKET_SCHEMA_ID,
+    REMOTE_COMPUTER_PLAN_SCHEMA_ID,
+    REMOTE_RUN_APPROVAL_METHOD,
+    REMOTE_RUN_PRESENTER_ID,
+)
 from branespace.kernel.domain.agents.sequential.admission.sequential_run_delegations import (
     SEQUENTIAL_RUN_COMPUTER_OUTPUT_FLOW_ID,
     SequentialRunDelegation,
@@ -42,6 +48,7 @@ from branespace.kernel.domain.computer.resources.computer_resources import (
     ComputerExecutionRequest,
 )
 from branespace.kernel.domain.governance.computer_delegation_policy import MAX_EXACT_INTEGER
+from branespace.kernel.domain.governance.remote_channels import require_remote_approval_context
 
 __all__ = (
     "SEQUENTIAL_COMPUTER_OPERATION_APPROVAL_COMMITMENT_PROTOCOL",
@@ -182,7 +189,11 @@ class SequentialComputerOperationApprovalPacket:
             )
         _revalidate_plan(self.plan)
         literal(
-            "schema_id", self.schema_id, SEQUENTIAL_COMPUTER_OPERATION_APPROVAL_PACKET_SCHEMA_ID
+            "schema_id",
+            self.schema_id,
+            REMOTE_COMPUTER_PACKET_SCHEMA_ID
+            if "remote_channel" in self.plan.payload
+            else SEQUENTIAL_COMPUTER_OPERATION_APPROVAL_PACKET_SCHEMA_ID,
         )
         literal("schema_version", self.schema_version, 1)
         commitment = _require_hmac_sha256(
@@ -267,7 +278,10 @@ def build_sequential_computer_operation_approval_plan(
     scope = exact_delegation.scope.payload
     plan = SequentialComputerOperationApprovalPlan(
         {
-            "schema_id": SEQUENTIAL_COMPUTER_OPERATION_APPROVAL_PLAN_SCHEMA_ID,
+            "schema_id": REMOTE_COMPUTER_PLAN_SCHEMA_ID
+            if "remote_channel" in scope
+            else SEQUENTIAL_COMPUTER_OPERATION_APPROVAL_PLAN_SCHEMA_ID,
+            **({"remote_channel": scope["remote_channel"]} if "remote_channel" in scope else {}),
             "schema_version": 1,
             "approval_id": approval_id,
             "invocation_id": scope["invocation_id"],
@@ -306,12 +320,22 @@ def validate_sequential_computer_operation_approval_plan_payload(
     *,
     contract_id: str,
 ) -> Mapping[str, Any]:
+    value = strict_json_snapshot(value, "computer operation approval plan")
+    remote = isinstance(value, Mapping) and value.get("schema_id") == REMOTE_COMPUTER_PLAN_SCHEMA_ID
     payload = exact_object(
-        strict_json_snapshot(value, "computer operation approval plan"),
-        _PLAN_FIELDS,
+        value,
+        _PLAN_FIELDS | ({"remote_channel"} if remote else set()),
         "computer operation approval plan",
     )
-    schema(payload, SEQUENTIAL_COMPUTER_OPERATION_APPROVAL_PLAN_SCHEMA_ID)
+    schema(
+        payload,
+        REMOTE_COMPUTER_PLAN_SCHEMA_ID
+        if remote
+        else SEQUENTIAL_COMPUTER_OPERATION_APPROVAL_PLAN_SCHEMA_ID,
+    )
+    if remote:
+        require_remote_approval_context(payload["remote_channel"])
+        uuid("presenter_session_id", payload["presenter_session_id"])
     for field_name in (
         "approval_id",
         "invocation_id",
@@ -390,6 +414,7 @@ def validate_sequential_computer_operation_approval_plan_delegation(
     )
     scope = exact_delegation.scope.payload
     comparisons = (
+        (payload.get("remote_channel"), scope.get("remote_channel")),
         (payload["invocation_id"], scope["invocation_id"]),
         (payload["job_id"], scope["job_id"]),
         (payload["run_id"], scope["run_id"]),
@@ -496,6 +521,9 @@ def build_sequential_computer_operation_approval_packet(
         challenge_token=challenge_token,
     )
     return SequentialComputerOperationApprovalPacket(
+        schema_id=REMOTE_COMPUTER_PACKET_SCHEMA_ID
+        if "remote_channel" in exact_plan.payload
+        else SEQUENTIAL_COMPUTER_OPERATION_APPROVAL_PACKET_SCHEMA_ID,
         plan=exact_plan,
         approval_plan_commitment=commitment,
         fingerprint=sequential_computer_operation_approval_fingerprint(commitment),
@@ -573,7 +601,10 @@ def _require_presenter_session_expiry_pair(
         timestamp("presenter_session_expires_at", presenter_session_expires_at)
 
 
-def _presenter_pair(presenter_session_id: str | None) -> tuple[str, str]:
+def _presenter_pair(presenter_session_id: str | None, *, remote=False) -> tuple[str, str]:
+    if remote:
+        uuid("presenter_session_id", presenter_session_id)
+        return REMOTE_RUN_PRESENTER_ID, REMOTE_RUN_APPROVAL_METHOD
     if presenter_session_id is None:
         return (
             SEQUENTIAL_RUN_COMPUTER_CLI_PRESENTER_ID,

@@ -37,6 +37,7 @@ from branespace.kernel.services.extensions.plugins.source_catalog import (
     SourceManifestConflict,
     SourceManifestError,
     SourcePluginRecord,
+    is_source_only_contract_manifest,
 )
 
 from .dtos import (
@@ -228,8 +229,10 @@ def plugin_list_entry(
         activation_statuses=activation_statuses,
     )
 
-    metadata = {} if source_record is None else read_plugin_catalog_metadata(
-        source_record.manifest_path, plugin_id
+    metadata = (
+        {}
+        if source_record is None
+        else read_plugin_catalog_metadata(source_record.manifest_path, plugin_id)
     )
     return PluginListEntry(
         summary=metadata.get("summary"),
@@ -250,6 +253,12 @@ def plugin_list_entry(
         activated=activated,
         activation_failure_code=activation_failure_code,
         runtime_loaded=plugin_id in runtime_loaded_plugin_ids,
+        source_only=(
+            source_record is not None
+            and not activated
+            and plugin_id not in runtime_loaded_plugin_ids
+            and is_source_only_contract_manifest(source_record.manifest)
+        ),
     )
 
 

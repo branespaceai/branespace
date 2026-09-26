@@ -43,6 +43,7 @@ class DomainRecordAuthorityProjection:
     record_type_ids: tuple[str, ...]
     disclosure_codes: tuple[str, ...]
     modes: tuple[DomainRecordAuthorityModeProjection, ...]
+    authority_scope_digest: str | None = None
 
 
 @dataclass(frozen=True, slots=True)

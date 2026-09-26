@@ -51,6 +51,7 @@ from .invocations import (
     RelevanceQueryInvocationReason,
     RelevanceQueryInvocationResult,
     RelevanceQueryInvocationState,
+    RelevanceQueryResponseValidation,
     invoke_relevance_query,
 )
 
@@ -103,7 +104,7 @@ RelevanceScopedGrantResolver = Callable[
 RelevanceRouteCurrentness = Callable[[RelevanceQueryRequest, SealedRelevanceRoute], bool]
 RelevanceResponseCurrentness = Callable[
     [RelevanceQueryRequest, RelevanceQueryResponse, SealedRelevanceRoute],
-    bool,
+    bool | RelevanceQueryResponseValidation,
 ]
 RelevanceOperationNonceConsumer = Callable[[str], bool]
 RelevanceInvocationLaneResolver = Callable[
@@ -248,11 +249,14 @@ class RelevanceCoordinatedLane:
     reason_code: str | None = None
     request: RelevanceQueryRequest | None = field(default=None, repr=False)
     response: RelevanceQueryResponse | None = field(default=None, repr=False)
+    completion_proven: bool = False
 
     def __post_init__(self) -> None:
         _identifier("source_plugin_id", self.source_plugin_id)
         if type(self.state) is not RelevanceCoordinationLaneState:
             raise ValueError("state must be a relevance coordination lane state.")
+        if type(self.completion_proven) is not bool:
+            raise ValueError("completion evidence must be an exact boolean.")
         if self.state is RelevanceCoordinationLaneState.NOT_DECLARED:
             if any(
                 value is not None
@@ -525,6 +529,7 @@ def coordinate_relevance_query(
                 state=RelevanceCoordinationLaneState.RESPONSE_ACCEPTED,
                 request=request,
                 response=invocation.response,
+                completion_proven=invocation.completion_proven,
             )
             continue
 
@@ -544,6 +549,7 @@ def coordinate_relevance_query(
             state=RelevanceCoordinationLaneState.INVOCATION_FAILED,
             reason_code=reason_code,
             request=request,
+            completion_proven=invocation.completion_proven if invocation is not None else False,
         )
 
     return RelevanceCoordinationResult(
@@ -843,13 +849,11 @@ def _response_remains_current(
     facts: PreparedRelevanceLaneFacts,
     expected_request: RelevanceQueryRequest,
     expected_route: SealedRelevanceRoute,
-) -> bool:
+) -> bool | RelevanceQueryResponseValidation:
     try:
-        return (
-            request is expected_request
-            and sealed_route is expected_route
-            and facts.response_is_current(request, response, sealed_route) is True
-        )
+        if request is not expected_request or sealed_route is not expected_route:
+            return RelevanceQueryResponseValidation.UNAVAILABLE
+        return facts.response_is_current(request, response, sealed_route)
     except BaseException:
         return False
 
@@ -860,6 +864,7 @@ def _failed_coordinated_lane(
     state: RelevanceCoordinationLaneState,
     reason_code: str,
     request: RelevanceQueryRequest | None = None,
+    completion_proven: bool = False,
 ) -> RelevanceCoordinatedLane:
     dataset = sealed_route.dataset
     return RelevanceCoordinatedLane(
@@ -870,6 +875,7 @@ def _failed_coordinated_lane(
         state=state,
         reason_code=reason_code,
         request=request,
+        completion_proven=completion_proven,
     )
 
 

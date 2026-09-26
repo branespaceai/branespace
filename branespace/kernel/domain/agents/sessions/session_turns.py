@@ -139,6 +139,7 @@ TIMESTAMP_PATTERN = re.compile(
     r"^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{3}Z$"
 )
 ALLOWED_COMMAND_ORIGINS = frozenset({LOCAL_CLI_COMMAND_ORIGIN, LOCAL_HTTP_COMMAND_ORIGIN})
+RECORDED_COMMAND_ORIGINS = ALLOWED_COMMAND_ORIGINS | {"remote.channel"}
 
 
 AGENT_SESSION_ARTIFACT_CONTEXT_SELECTION_SCHEMA_ID = (
@@ -572,7 +573,7 @@ class AgentSessionTurnRecord:
         object.__setattr__(self, "state", state)
         if type(self.revision) is not int or self.revision < 1:
             raise AgentSessionTurnValidationError("turn revision must be a positive integer.")
-        if self.command_origin not in ALLOWED_COMMAND_ORIGINS:
+        if self.command_origin not in RECORDED_COMMAND_ORIGINS:
             raise AgentSessionTurnValidationError("turn command origin is invalid.")
         for field_name in ("accepted_event_sequence", "latest_event_sequence"):
             value = getattr(self, field_name)

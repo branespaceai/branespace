@@ -55,6 +55,11 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 "__init__.py",
                 "service.py",
             },
+            Path("app/services/governance/notifications"): {
+                "__init__.py",
+                "publication.py",
+                "completions.py",
+            },
             Path("app/services/extensions/registry"): {
                 "__init__.py",
                 "client.py",
@@ -71,6 +76,16 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             },
         }
         allowed_modules_by_package = {
+            # Phone presentation owns control receipts and route-affine live custody.
+            Path("app/services/governance/remote_channels"): {
+                "presenter.py",
+                "run.py",
+                "tool_presenter.py",
+                "computer_presenter.py",
+                "setup.py",
+                "control.py",
+                "worker.py",
+            },
             Path("app/services/extensions/management/lifecycle"): {"admission.py"},
             Path("app/services/operational_failures"): {
                 "fallback.py",
@@ -308,6 +323,8 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 "execution_facts.py",
                 "leaf.py",
                 "operation_approval.py",
+                "operation_decisions.py",
+                "operation_review.py",
                 "remembered_consent.py",
             },
             "agents/tools/execution": {
@@ -641,6 +658,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             Path("operation_coordination/profiles"): {
                 "__init__.py",
                 "coordination.py",
+                "metadata.py",
                 "failures.py",
                 "routes.py",
                 "pair_currentness.py",

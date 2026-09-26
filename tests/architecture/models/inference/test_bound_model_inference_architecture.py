@@ -209,6 +209,8 @@ class BoundModelInferenceArchitectureTests(unittest.TestCase):
                 ("provider_contract", "ProviderContractSidecarResult"),
                 ("authority_scope", "ModelInferenceAuthorityScope"),
                 ("binding_context", "ModelInferenceProviderBindingContext"),
+                ("_runtime_snapshot", "PluginRuntimeLoadingResult | None"),
+                ("_publication", "_PublishedRuntimeParticipant | None"),
             ),
             "_BoundModelInferenceInvocationResult": (
                 ("invocation_state", "str"),
@@ -225,6 +227,24 @@ class BoundModelInferenceArchitectureTests(unittest.TestCase):
                     and isinstance(statement.target, ast.Name)
                 )
                 self.assertEqual(fields, expected)
+
+        # Publication evidence is private process custody, never a new effect
+        # input or a serialized part of the child's exact authority identity.
+        child = classes["_PresealedModelInferenceChild"]
+        for statement in child.body:
+            if isinstance(statement, ast.AnnAssign) and statement.target.id in {
+                "_runtime_snapshot",
+                "_publication",
+            }:
+                self.assertIsInstance(statement.value, ast.Call)
+                self.assertEqual(ast.unparse(statement.value.func), "field")
+                self.assertEqual(
+                    {
+                        value.arg: ast.literal_eval(value.value)
+                        for value in statement.value.keywords
+                    },
+                    {"default": None, "repr": False, "compare": False},
+                )
 
         result_fields = {
             field_name for field_name, _ in expected_fields["_BoundModelInferenceInvocationResult"]

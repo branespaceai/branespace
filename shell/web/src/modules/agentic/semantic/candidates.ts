@@ -38,7 +38,7 @@ function inactiveSpatialQueryError(): DOMException {
  */
 export class SpatialCandidateGeneration {
   readonly #summaries = new Map<string, AgentSessionSummary>();
-  readonly #listeners = new Set<(available: boolean) => void>();
+  readonly #listeners = new Set<(available: boolean, background?: boolean) => void>();
   #available = true;
 
   observe(summary: AgentSessionSummary): void {
@@ -48,7 +48,7 @@ export class SpatialCandidateGeneration {
     if (this.#available) this.#notify(true);
   }
 
-  subscribe(listener: (available: boolean) => void): Disposable {
+  subscribe(listener: (available: boolean, background?: boolean) => void): Disposable {
     this.#listeners.add(listener);
     if (!this.#available) listener(false);
     return {
@@ -59,7 +59,7 @@ export class SpatialCandidateGeneration {
   }
 
   observeCorpus(
-    observation: "changed" | "unavailable" | "recovered",
+    observation: "changed" | "feedback_changed" | "unavailable" | "recovered",
   ): void {
     if (observation === "unavailable") {
       if (!this.#available) return;
@@ -67,9 +67,9 @@ export class SpatialCandidateGeneration {
       this.#notify(false);
       return;
     }
-    if (observation === "changed" && !this.#available) return;
+    if ((observation === "changed" || observation === "feedback_changed") && !this.#available) return;
     this.#available = true;
-    this.#notify(true);
+    this.#notify(true, observation === "feedback_changed");
   }
 
   isAvailable(): boolean {
@@ -82,8 +82,11 @@ export class SpatialCandidateGeneration {
     this.#available = false;
   }
 
-  #notify(available: boolean): void {
-    for (const listener of [...this.#listeners]) listener(available);
+  #notify(available: boolean, background = false): void {
+    for (const listener of [...this.#listeners]) {
+      if (background) listener(available, true);
+      else listener(available);
+    }
   }
 }
 
@@ -109,4 +112,3 @@ function spatialCandidateSetChanged(
     previous.turnCount !== next.turnCount
   );
 }
-

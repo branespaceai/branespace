@@ -86,6 +86,8 @@ _APPROVAL_COLUMNS = {
     "approved_at",
     "consumed_at",
     "invalidation_code",
+    "remote_channel_json",
+    "presenter_decision_proof_digest",
 }
 
 

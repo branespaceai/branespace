@@ -34,8 +34,15 @@ class DomainRecordQueryRequest(DomainRecordTypeReferenceRequest):
     cursor: str | None = None
 
 
+class DomainRecordAuthorityExpectationRequest(_StrictRequest):
+    mode_id: str = Field(min_length=1, max_length=255, pattern=_PLUGIN_ID_PATTERN)
+    settings_revision: str | None = Field(min_length=1, max_length=255)
+    scope_digest: str = Field(pattern=_SHA256_DIGEST_PATTERN)
+
+
 class DomainRecordReadRequest(DomainRecordTypeReferenceRequest):
     record_id: str
+    expected_authority: DomainRecordAuthorityExpectationRequest | None = None
 
 
 class DomainRecordCreateRequest(DomainRecordTypeReferenceRequest):
@@ -46,6 +53,7 @@ class DomainRecordCreateRequest(DomainRecordTypeReferenceRequest):
 class DomainRecordReplaceRequest(DomainRecordCreateRequest):
     record_id: str
     expected_revision: int = Field(ge=1)
+    expected_authority: DomainRecordAuthorityExpectationRequest | None = None
 
 
 class DomainRecordTombstoneRequest(DomainRecordTypeReferenceRequest):

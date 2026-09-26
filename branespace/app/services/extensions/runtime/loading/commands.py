@@ -153,6 +153,7 @@ def retained_handler_with_runtime_import_scope(
                 module_name,
                 manifest_path=manifest_path,
                 runtime_artifact_snapshot=runtime_artifact_snapshot,
+                retained_callable=handler,
             ):
                 return await handler(*args, **kwargs)
 
@@ -164,6 +165,7 @@ def retained_handler_with_runtime_import_scope(
             module_name,
             manifest_path=manifest_path,
             runtime_artifact_snapshot=runtime_artifact_snapshot,
+            retained_callable=handler,
         ):
             return handler(*args, **kwargs)
 
@@ -183,6 +185,7 @@ def retained_model_provider_options_resolver_with_runtime_import_scope(
             module_name,
             manifest_path=manifest_path,
             runtime_artifact_snapshot=runtime_artifact_snapshot,
+            retained_callable=resolver,
         ):
             return resolver(query, context)
 
@@ -202,6 +205,7 @@ def retained_model_provider_account_catalog_resolver_with_runtime_import_scope(
             module_name,
             manifest_path=manifest_path,
             runtime_artifact_snapshot=runtime_artifact_snapshot,
+            retained_callable=resolver,
         ):
             return resolver(query, context)
 
@@ -221,6 +225,7 @@ def retained_memory_active_generation_pin_resolver_with_runtime_import_scope(
             module_name,
             manifest_path=manifest_path,
             runtime_artifact_snapshot=runtime_artifact_snapshot,
+            retained_callable=resolver,
         ):
             return resolver(query, context)
 
@@ -240,6 +245,7 @@ def retained_computer_resource_resolver_with_runtime_import_scope(
             module_name,
             manifest_path=manifest_path,
             runtime_artifact_snapshot=runtime_artifact_snapshot,
+            retained_callable=resolver,
         ):
             return resolver()
 

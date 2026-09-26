@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import unittest
 import uuid
+from unittest.mock import Mock
 
 from fastapi.testclient import TestClient
 
@@ -12,6 +13,7 @@ from branespace.surfaces.http.features.extensions.domain_records.contracts impor
     DomainRecordActionInspectionProjection,
     DomainRecordActionInspectionRecordProjection,
     DomainRecordDisplayProjection,
+    DomainRecordEndpointConflict,
     DomainRecordEndpointOutcomeUnknown,
     DomainRecordMutationProjection,
     DomainRecordPageProjection,
@@ -24,6 +26,50 @@ AUTHORIZATION = {"Authorization": "Bearer domain-record-test"}
 
 
 class HttpDomainRecordTests(unittest.TestCase):
+    def test_expected_authority_is_exact_optional_and_conflict_is_not_unknown(self) -> None:
+        endpoint = _Endpoint()
+        endpoint.read = Mock(side_effect=DomainRecordEndpointConflict("private sentinel"))
+        endpoint.replace = Mock(side_effect=DomainRecordEndpointConflict("private sentinel"))
+        client = TestClient(_route_app(endpoint))
+        expected = {
+            "mode_id": "local",
+            "settings_revision": None,
+            "scope_digest": "sha256:" + "e" * 64,
+        }
+        common = {
+            "declaring_plugin_id": "ai.example.item",
+            "record_type_id": "example.item.v1",
+            "declaration_digest": "sha256:" + "a" * 64,
+            "record_id": endpoint.record_id,
+            "expected_authority": expected,
+        }
+        read = client.post("/api/v1/domain-records/read", headers=AUTHORIZATION, json=common)
+        action = str(uuid.uuid4())
+        mutation = client.post(
+            "/api/v1/domain-records/replace",
+            headers=AUTHORIZATION | {"Idempotency-Key": action},
+            json=common | {"action_id": action, "expected_revision": 1, "document": {}},
+        )
+        for response in (read, mutation):
+            self.assertEqual(response.status_code, 409, response.text)
+            self.assertEqual(response.headers["cache-control"], "no-store")
+            self.assertNotIn("private sentinel", response.text)
+            self.assertNotIn("outcome_unknown", response.text)
+        self.assertEqual(endpoint.read.call_args.kwargs["expected_authority"], expected)
+        self.assertEqual(endpoint.replace.call_args.kwargs["expected_authority"], expected)
+        for malformed in (
+            {"mode_id": "local", "settings_revision": None},
+            expected | {"provider_id": "other.provider"},
+            expected | {"scope_digest": "invalid"},
+        ):
+            response = client.post(
+                "/api/v1/domain-records/read",
+                headers=AUTHORIZATION,
+                json=common | {"expected_authority": malformed},
+            )
+            self.assertEqual(response.status_code, 422, response.text)
+        endpoint.read.assert_called_once()
+
     def test_catalog_is_joined_authorized_and_no_store(self) -> None:
         endpoint = _Endpoint()
         response = TestClient(_route_app(endpoint)).get(

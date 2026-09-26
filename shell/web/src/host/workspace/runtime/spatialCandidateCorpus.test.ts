@@ -3,6 +3,21 @@ import { describe, expect, test, vi } from "vitest";
 import { SpatialCandidateCorpusMonitor } from "./spatialCandidateCorpus";
 
 describe("bounded spatial candidate corpus monitor", () => {
+  test("only explicit feedback-only advances use a quiet ranking refresh", () => {
+    const monitor = new SpatialCandidateCorpusMonitor();
+    const observe = vi.fn();
+    monitor.subscribe(observe);
+    monitor.observeRevision(10);
+    monitor.observeRevision(11, true);
+    monitor.observeRevision(11, true);
+    expect(observe.mock.calls).toEqual([["feedback_changed"]]);
+    monitor.observeRevision(12);
+    expect(observe).toHaveBeenLastCalledWith("changed");
+    monitor.markUnavailable();
+    monitor.observeRevision(13, true);
+    expect(observe).toHaveBeenLastCalledWith("recovered");
+  });
+
   test("emits only advancement and canonical availability transitions", () => {
     const monitor = new SpatialCandidateCorpusMonitor();
     const observe = vi.fn();

@@ -116,6 +116,7 @@ class PreparedFunctionToolInitialConsent:
     artifact_inputs: tuple[Mapping[str, Any], ...] = field(default=(), repr=False)
     construction: PreparedFunctionToolConstruction | None = field(default=None, repr=False)
     execution_facts: FunctionToolExecutionFacts | None = field(default=None, repr=False)
+    remote: object | None = field(default=None, repr=False)
 
     @property
     def model_policy(self) -> AgentRunPolicySnapshot:
@@ -180,8 +181,19 @@ class PreparedFunctionToolInitialConsent:
             elif self.memory is not None or self.memory_owner is not None:
                 raise ValueError
             presenter = self.computer._web_presenter_context_for_operation_approval()
+            remote = self.computer._remote_presenter_context_for_operation_approval()
+            if remote is not self.remote or (remote is not None and presenter is not None):
+                raise ValueError
+            if remote is not None:
+                remote.require_current()
+                if plan.get("remote_channel") != remote.context:
+                    raise ValueError
             if plan["presenter_session_id"] != (
-                None if presenter is None else presenter.session.presenter_session_id
+                remote.session.presenter_session_id
+                if remote is not None
+                else None
+                if presenter is None
+                else presenter.session.presenter_session_id
             ):
                 raise ValueError
             _require_initial_composition(
@@ -190,7 +202,11 @@ class PreparedFunctionToolInitialConsent:
                 binding=self.binding,
                 computer_policy=self.computer.policy,
                 computer_limits=self.computer.limits,
-                expected_command_origin="local.cli" if presenter is None else "local.http",
+                expected_command_origin="remote.channel"
+                if remote is not None
+                else "local.cli"
+                if presenter is None
+                else "local.http",
             )
         except Exception:
             raise FunctionToolInitialConsentUnavailable(_UNAVAILABLE) from None
@@ -204,6 +220,12 @@ def prepare_function_tool_initial_consent(**inputs) -> PreparedFunctionToolIniti
 def prepare_function_tool_web_initial_consent(**inputs) -> PreparedFunctionToolInitialConsent:
     """Prepare Web consent from the actual host-owned computer presenter custody."""
     return _prepare_initial_consent(require_web_presenter=True, **inputs)
+
+
+def prepare_function_tool_remote_initial_consent(**inputs):
+    return _prepare_initial_consent(
+        require_web_presenter=False, require_remote_presenter=True, **inputs
+    )
 
 
 def _prepare_initial_consent(
@@ -220,6 +242,7 @@ def _prepare_initial_consent(
     artifact_inputs: tuple[Mapping[str, Any], ...] = (),
     function_tool_delegations=(),
     response_construction=None,
+    require_remote_presenter=False,
 ) -> PreparedFunctionToolInitialConsent:
     """The entrypoint selects a surface; actual computer custody must agree."""
     memory_owner = None
@@ -230,8 +253,25 @@ def _prepare_initial_consent(
         ):
             raise ValueError
         presenter = computer._web_presenter_context_for_operation_approval()
-        if (presenter is not None) != require_web_presenter:
+        remote = computer._remote_presenter_context_for_operation_approval()
+        if (
+            (presenter is not None) != require_web_presenter
+            or (remote is not None) != require_remote_presenter
+            or require_remote_presenter
+            and require_web_presenter
+        ):
             raise ValueError
+        if remote is not None:
+            remote.require_current()
+            if function_tool_delegations or response_construction is not None:
+                raise ValueError
+        origin = (
+            "remote.channel"
+            if remote is not None
+            else "local.http"
+            if require_web_presenter
+            else "local.cli"
+        )
         issued = _instant(now)
         with closing(connect_readonly_database(database_path(profile.home))) as connection:
             model_policy = read_agent_run_policy(connection)
@@ -247,16 +287,19 @@ def _prepare_initial_consent(
         construction = prepare_function_tool_construction(
             profile=profile,
             selection=response_construction,
-            command_origin="local.http" if require_web_presenter else "local.cli",
+            command_origin=origin,
         )
         schemas = function_tool_initial_schemas(
-            delegated=bool(delegations), constructed=construction is not None
+            delegated=bool(delegations),
+            constructed=construction is not None,
+            remote=remote is not None,
         )
         descriptor = computer._prepared_resource_for_currentness().mounted_resource.descriptor
         selected = {
             "saved_profile_id": profile.record.preset_id,
             "saved_profile_revision": profile.record.revision,
             "function_tool_binding_set_digest": value["function_tool_binding_set_digest"],
+            **({} if remote is None else {"remote_channel": remote.context}),
         }
         prepare = SequentialRunPrepareRequest(
             {
@@ -281,7 +324,11 @@ def _prepare_initial_consent(
                     for key in ("provider_id", "provider_plugin_id", "model_id")
                 },
                 "presenter_session_id": (
-                    None if presenter is None else presenter.session.presenter_session_id
+                    remote.session.presenter_session_id
+                    if remote is not None
+                    else None
+                    if presenter is None
+                    else presenter.session.presenter_session_id
                 ),
                 "resource_reference": value["computer_binding"]["resource_reference"],
                 "computer_cwd": computer_cwd,
@@ -350,8 +397,8 @@ def _prepare_initial_consent(
                 "challenge_id": packet.challenge_id,
                 "invocation_id": str(uuid4()),
                 "command_name": SEQUENTIAL_RUN_COMMAND_NAME,
-                "command_origin": "local.http" if require_web_presenter else "local.cli",
-                "actor_id": SEQUENTIAL_RUN_ACTOR_ID,
+                "command_origin": origin,
+                "actor_id": SEQUENTIAL_RUN_ACTOR_ID if remote is None else remote.route.actor_id,
                 "authority_scope": f"app_home:{profile.home}",
                 "presenter_nonce": generate_sequential_run_presenter_nonce(),
                 "agent_worker_trust_class": SEQUENTIAL_RUN_AGENT_WORKER_TRUST_CLASS,
@@ -392,7 +439,9 @@ def _prepare_initial_consent(
         prepare_result = build_sequential_run_prepare_result(packet, plan)
         origin = plan.payload["command_origin"]
         authority = sequential_agent_run_authority_scope(
-            initiator=AgentRunInitiator.for_local_operator(command_origin=origin),
+            initiator=AgentRunInitiator.for_local_operator(command_origin=origin)
+            if remote is None
+            else remote.initiator,
             binding=binding,
             plan_commitment=prepare_result.plan_commitment,
         )
@@ -406,6 +455,7 @@ def _prepare_initial_consent(
                 prepare_result=prepare_result,
                 request=AgentRunRequest.from_sequential_payload(request),
                 command_origin=origin,
+                remote=remote,
             )
         result = PreparedFunctionToolInitialConsent(
             profile,
@@ -421,6 +471,7 @@ def _prepare_initial_consent(
             artifact_inputs,
             construction,
             execution_facts=admit_function_tool_execution_facts(binding),
+            remote=remote,
         )
         result.require_current(now=issued)
         return result

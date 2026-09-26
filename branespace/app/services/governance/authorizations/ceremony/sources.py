@@ -2,15 +2,11 @@
 
 from __future__ import annotations
 
-from contextlib import nullcontext
 from dataclasses import dataclass
 
 from branespace.app.services.extensions.runtime.facets.authorization_metadata import (
     AuthorizationMetadataRuntimeFacet,
     require_current_metadata_adapter,
-)
-from branespace.app.services.extensions.runtime.mounted.mounted_currentness import (
-    _borrow_published_runtime_sources,
 )
 from branespace.app.services.governance.authorizations.registration.observation import (
     _observe_oauth_sources,
@@ -96,53 +92,42 @@ def inspect_oauth_discovery_source(
     callback_uri,
     connection_id=None,
     consumer_class="remote_mcp",
-    _mounted_runtime=None,
+    _source_inputs=None,
 ):
     """Pure input join under the caller's database snapshot and mounted-generation fence."""
     try:
-        sources = (
-            _borrow_published_runtime_sources(
-                home=home,
-                plugin_source_roots=plugin_source_roots,
-                mounted_runtime=_mounted_runtime,
-                runtime=runtime,
-            )
-            if _mounted_runtime is not None
-            else nullcontext(None)
+        observation = _observe_oauth_sources(
+            home=home,
+            plugin_source_roots=plugin_source_roots,
+            database=database,
+            _source_inputs=_source_inputs,
         )
-        with sources as source_inputs:
-            observation = _observe_oauth_sources(
-                home=home,
-                plugin_source_roots=plugin_source_roots,
-                database=database,
-                _source_inputs=source_inputs,
-            )
-            origin, registration = resolve_oauth_source_registration(
-                database=database,
-                home=home,
-                plugin_source_roots=plugin_source_roots,
-                runtime=runtime,
-                source_id=source_id,
-                revision=revision,
-                callback_uri=callback_uri,
-                connection_id=connection_id,
-                consumer_class=consumer_class,
-                _source_observation=observation,
-            )
-            expected = oauth_selection_parents(origin, registration)
-            slot_digest = registration_selection_slot(expected)
-            selection = SQLiteAuthorizationRegistrationSelectionStore(
-                database,
-                transactions=transactions,
-                require_choice_current=_inspection_only,
-            ).get_current(slot_digest)
-            if selection is None:
-                raise OAuthDiscoverySourceUnavailable
-            value = selection.payload
-            if any(value[k] != v for k, v in expected.items()):
-                raise OAuthDiscoverySourceUnavailable
-            adapters = _adapter_options(origin, runtime, observation)
-            return OAuthDiscoverySourceInputs(origin, registration, selection, adapters)
+        origin, registration = resolve_oauth_source_registration(
+            database=database,
+            home=home,
+            plugin_source_roots=plugin_source_roots,
+            runtime=runtime,
+            source_id=source_id,
+            revision=revision,
+            callback_uri=callback_uri,
+            connection_id=connection_id,
+            consumer_class=consumer_class,
+            _source_observation=observation,
+        )
+        expected = oauth_selection_parents(origin, registration)
+        slot_digest = registration_selection_slot(expected)
+        selection = SQLiteAuthorizationRegistrationSelectionStore(
+            database,
+            transactions=transactions,
+            require_choice_current=_inspection_only,
+        ).get_current(slot_digest)
+        if selection is None:
+            raise OAuthDiscoverySourceUnavailable
+        value = selection.payload
+        if any(value[k] != v for k, v in expected.items()):
+            raise OAuthDiscoverySourceUnavailable
+        adapters = _adapter_options(origin, runtime, observation)
+        return OAuthDiscoverySourceInputs(origin, registration, selection, adapters)
     except Exception:
         raise OAuthDiscoverySourceUnavailable from None
 

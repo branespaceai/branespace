@@ -22,6 +22,7 @@ CAPABILITY_INVOCATION_TRACED_EVENT_TYPE = "kernel.capability.invocation.traced"
 CAPABILITY_INVOCATION_TRACE_EVENT_SOURCE = "kernel.capabilities.invocation"
 CAPABILITY_INVOCATION_TRACE_SCHEMA_VERSION = 1
 CAPABILITY_INVOCATION_TRACE_INITIATOR_SCHEMA_VERSION = 2
+CAPABILITY_INVOCATION_TRACE_REMOTE_SCHEMA_VERSION = 3
 CAPABILITY_INVOCATION_SUCCEEDED_REASON = "provider handler returned a JSON object."
 CAPABILITY_INVOCATION_PROVIDER_FAILED_REASON = "provider handler raised an exception."
 CAPABILITY_INVOCATION_PROVIDER_ERROR_TYPE = "ProviderError"
@@ -191,7 +192,7 @@ def capability_invocation_trace_payload_with_agent_run_initiator(
         raise CapabilityInvocationTraceValidationError(
             "direct agent run initiator is invalid."
         ) from exc
-    if validated_initiator.kind != AGENT_RUN_LOCAL_OPERATOR_INITIATOR_KIND:
+    if validated_initiator.kind not in (AGENT_RUN_LOCAL_OPERATOR_INITIATOR_KIND, "remote_channel"):
         raise CapabilityInvocationTraceValidationError(
             "trace schema_version 2 requires a local operator initiator."
         )
@@ -209,7 +210,9 @@ def capability_invocation_trace_payload_with_agent_run_initiator(
         raise CapabilityInvocationTraceValidationError("initiator must be a JSON object.")
 
     payload = {
-        "schema_version": CAPABILITY_INVOCATION_TRACE_INITIATOR_SCHEMA_VERSION,
+        "schema_version": CAPABILITY_INVOCATION_TRACE_REMOTE_SCHEMA_VERSION
+        if validated_initiator.kind == "remote_channel"
+        else CAPABILITY_INVOCATION_TRACE_INITIATOR_SCHEMA_VERSION,
         "invocation_id": _optional_text("invocation_id", invocation_id),
         "command_name": _required_text("command_name", command_name),
         "command_origin": _required_text("command_origin", command_origin),
@@ -258,12 +261,15 @@ def parse_capability_invocation_trace_payload_union(
     schema_version = payload.get("schema_version")
     if type(schema_version) is not int:
         raise CapabilityInvocationTraceValidationError("unsupported trace schema_version.")
-    if schema_version == CAPABILITY_INVOCATION_TRACE_INITIATOR_SCHEMA_VERSION:
+    if schema_version in (
+        CAPABILITY_INVOCATION_TRACE_INITIATOR_SCHEMA_VERSION,
+        CAPABILITY_INVOCATION_TRACE_REMOTE_SCHEMA_VERSION,
+    ):
         if frozenset(payload) != CAPABILITY_INVOCATION_TRACE_INITIATOR_PAYLOAD_FIELDS:
             raise CapabilityInvocationTraceValidationError(
                 "trace payload fields do not match schema."
             )
-        return capability_invocation_trace_payload_with_agent_run_initiator(
+        parsed = capability_invocation_trace_payload_with_agent_run_initiator(
             invocation_id=payload["invocation_id"],
             command_name=payload["command_name"],
             command_origin=payload["command_origin"],
@@ -282,6 +288,9 @@ def parse_capability_invocation_trace_payload_union(
             payload_persisted=payload["payload_persisted"],
             response_data_persisted=payload["response_data_persisted"],
         )
+        if parsed["schema_version"] != schema_version:
+            raise CapabilityInvocationTraceValidationError("trace initiator variant differs.")
+        return parsed
     return parse_capability_invocation_trace_payload(payload)
 
 

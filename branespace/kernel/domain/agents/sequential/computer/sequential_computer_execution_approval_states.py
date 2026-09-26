@@ -155,10 +155,22 @@ def new_prepared_sequential_computer_operation_approval(
         presenter_session_expires_at=presenter_session_expires_at,
     )
     plan = exact_packet.plan.payload
-    presenter_id, approval_method = _presenter_pair(plan["presenter_session_id"])
+    from branespace.kernel.domain.agents.sequential.admission.remote_channels import (
+        REMOTE_COMPUTER_APPROVAL_SCHEMA_ID,
+    )
+
+    remote = "remote_channel" in plan
+    presenter_id, approval_method = _presenter_pair(plan["presenter_session_id"], remote=remote)
     return SequentialComputerOperationApproval(
         {
-            "schema_id": SEQUENTIAL_COMPUTER_OPERATION_APPROVAL_SCHEMA_ID,
+            "schema_id": REMOTE_COMPUTER_APPROVAL_SCHEMA_ID
+            if remote
+            else SEQUENTIAL_COMPUTER_OPERATION_APPROVAL_SCHEMA_ID,
+            **(
+                {"remote_channel": plan["remote_channel"], "presenter_decision_proof_digest": None}
+                if remote
+                else {}
+            ),
             "schema_version": 1,
             "approval_id": plan["approval_id"],
             "invocation_id": plan["invocation_id"],
@@ -190,12 +202,42 @@ def new_prepared_sequential_computer_operation_approval(
 
 
 def validate_sequential_computer_operation_approval_payload(value: Any) -> Mapping[str, Any]:
+    from branespace.kernel.domain.agents.sequential.admission.remote_channels import (
+        REMOTE_COMPUTER_APPROVAL_SCHEMA_ID,
+    )
+    from branespace.kernel.domain.agents.sequential.contracts.sequential_contract_primitives import (
+        sha256,
+    )
+    from branespace.kernel.domain.governance.remote_channels import require_remote_approval_context
+
+    value = strict_json_snapshot(value, "computer operation approval")
+    remote = (
+        isinstance(value, Mapping) and value.get("schema_id") == REMOTE_COMPUTER_APPROVAL_SCHEMA_ID
+    )
     payload = exact_object(
-        strict_json_snapshot(value, "computer operation approval"),
-        _APPROVAL_FIELDS,
+        value,
+        _APPROVAL_FIELDS
+        | ({"remote_channel", "presenter_decision_proof_digest"} if remote else set()),
         "computer operation approval",
     )
-    schema(payload, SEQUENTIAL_COMPUTER_OPERATION_APPROVAL_SCHEMA_ID)
+    schema(
+        payload,
+        REMOTE_COMPUTER_APPROVAL_SCHEMA_ID
+        if remote
+        else SEQUENTIAL_COMPUTER_OPERATION_APPROVAL_SCHEMA_ID,
+    )
+    if remote:
+        require_remote_approval_context(payload["remote_channel"])
+        proof = payload["presenter_decision_proof_digest"]
+        if (
+            payload["state"] in ("approved", "consumed")
+            or payload["invalidation_code"] == "presenter_denied"
+        ):
+            sha256("presenter_decision_proof_digest", proof)
+        elif proof is not None:
+            if payload["approved_at"] is None:
+                raise SequentialComputerOperationApprovalValidationError("unexpected remote proof")
+            sha256("presenter_decision_proof_digest", proof)
     for field_name in (
         "approval_id",
         "invocation_id",
@@ -238,7 +280,8 @@ def validate_sequential_computer_operation_approval_payload(value: Any) -> Mappi
     )
     _require_nonce("presenter_nonce", payload["presenter_nonce"])
     if (payload["presenter_id"], payload["approval_method"]) != _presenter_pair(
-        presenter_session_id
+        presenter_session_id,
+        remote=remote,
     ):
         raise SequentialComputerOperationApprovalValidationError(
             "approval presenter pair does not match its session mode."
@@ -286,6 +329,7 @@ def validate_sequential_computer_operation_approval_packet_record(
     record = exact_approval.payload
     plan = exact_packet.plan.payload
     comparisons = (
+        (record.get("remote_channel"), plan.get("remote_channel")),
         (record["approval_id"], plan["approval_id"]),
         (record["invocation_id"], plan["invocation_id"]),
         (record["job_id"], plan["job_id"]),
@@ -364,6 +408,7 @@ def approve_sequential_computer_operation_approval(
     approval_plan_commitment: str,
     presenter_nonce: str,
     transitioned_at: str,
+    _remote_proof=None,
 ) -> SequentialComputerOperationApproval:
     exact = _require_approval_state(
         current,
@@ -381,6 +426,10 @@ def approve_sequential_computer_operation_approval(
             "expired operation approval cannot be approved."
         )
     payload = dict(exact.payload)
+    if "remote_channel" in payload:
+        payload["presenter_decision_proof_digest"] = _remote_proof
+    elif _remote_proof is not None:
+        raise SequentialComputerOperationApprovalValidationError("unexpected remote proof")
     payload.update(
         state=SequentialComputerOperationApprovalState.APPROVED.value,
         state_changed_at=transitioned_at,
@@ -396,6 +445,7 @@ def deny_sequential_computer_operation_approval(
     approval_plan_commitment: str,
     presenter_nonce: str,
     transitioned_at: str,
+    _remote_proof=None,
 ) -> SequentialComputerOperationApproval:
     exact = _require_approval_state(
         current,
@@ -413,6 +463,10 @@ def deny_sequential_computer_operation_approval(
             "expired operation approval cannot be denied."
         )
     payload = dict(exact.payload)
+    if "remote_channel" in payload:
+        payload["presenter_decision_proof_digest"] = _remote_proof
+    elif _remote_proof is not None:
+        raise SequentialComputerOperationApprovalValidationError("unexpected remote proof")
     payload.update(
         state=SequentialComputerOperationApprovalState.INVALIDATED.value,
         state_changed_at=transitioned_at,

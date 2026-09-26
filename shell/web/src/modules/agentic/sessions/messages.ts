@@ -34,6 +34,8 @@ const COMPUTER_OPERATION_APPROVAL_EXPIRED_MESSAGE =
   "The approval request expired before this computer operation started, so that operation did not run. Review the turn activity before deciding whether to submit a new request.";
 const FUNCTION_TOOL_INITIAL_APPROVAL_EXPIRED_MESSAGE =
   "The approval expired before the Run started. Send your message again when you’re ready to approve.";
+const FUNCTION_TOOL_INITIAL_UNAVAILABLE_MESSAGE =
+  "Core couldn’t start the Agent, and the cause has not been established. Review the profile used by this attempt. Opening it does not send your message again.";
 const MEMORY_ACTIVE_GENERATION_VECTOR_SPACE_MISMATCH_MESSAGE =
   "This turn stopped because its Memory index could not be matched to the selected embedding model. Core did not invoke the model or tools. Your conversations and learned memories are preserved. Open System → Settings → Profiles → Memory collections, select this profile's collection, and check whether a rebuild is needed. Retry your message when the collection is ready.";
 
@@ -125,7 +127,19 @@ export function renderSessionMessage(
     !isUser &&
     (turn.state === "failed" || turn.state === "outcome_unknown")
   ) {
-    content.append(feedbackNotice(fallback, "error", "historical"));
+    const notice = feedbackNotice(fallback, "error", "historical");
+    if (turn.state === "failed" && turn.reasonCode === "function_tool_initial_unavailable") {
+      const review = document.createElement("button");
+      review.type = "button";
+      review.className = "br-button agentic-secondary-action";
+      review.textContent = "Review profile";
+      review.dataset.messageAction = "review-profile";
+      review.dataset.messageRole = "assistant";
+      review.dataset.turnId = turn.turnId;
+      setUiTooltip(review, "Open the profile used by this attempt without sending the message again");
+      notice.querySelector(".agentic-notice__message")!.append(" ", review);
+    }
+    content.append(notice);
   } else {
     const status = element(
       "p",
@@ -604,6 +618,9 @@ function assistantFallback(turn: AgentSessionTurn): string {
     turn.reasonCode === "function_tool_initial_approval_expired"
   ) {
     return FUNCTION_TOOL_INITIAL_APPROVAL_EXPIRED_MESSAGE;
+  }
+  if (turn.state === "failed" && turn.reasonCode === "function_tool_initial_unavailable") {
+    return FUNCTION_TOOL_INITIAL_UNAVAILABLE_MESSAGE;
   }
   if (
     turn.state === "failed" &&

@@ -49,6 +49,7 @@ import type {
 } from "../../../contracts/relevance/spatial";
 import { SpatialRelevanceQueryError } from "../../../contracts/relevance/spatial";
 import { createSpatialModule } from "../workspace/module";
+import { ContextualPluginViewHost } from "../../../host/contextualViews/ContextualPluginViewHost";
 
 const disposables: Disposable[] = [];
 const RECORD_ID = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
@@ -65,6 +66,8 @@ describe("generic record spatial projection", () => {
   });
 
   test("projects current catalog-backed records into reader/list/3D and opens the host reader", async () => {
+    vi.spyOn(ContextualPluginViewHost.prototype, "hasView").mockReturnValue(true);
+    const openInteractive = vi.spyOn(ContextualPluginViewHost.prototype, "open").mockResolvedValue(true);
     vi.stubGlobal("matchMedia", vi.fn(() => mediaQuery(false)));
     let animationFrame = 0;
     vi.spyOn(window, "requestAnimationFrame").mockImplementation((callback) => {
@@ -259,8 +262,13 @@ describe("generic record spatial projection", () => {
       semanticRecords.queryPagedSpatialSemanticRecordNeighborhood.mock
         .calls[0]?.[0],
     ).not.toHaveProperty("focusTurnId");
+    await waitFor(() => document.body.querySelector<HTMLElement>(".spatial-reader-domain-record-card")?.inert === false);
     turnId = "turn-2";
     notifySpatialChange?.();
+    const updatingRecord = document.body.querySelector<HTMLElement>(".spatial-reader-domain-record-card")!;
+    expect(updatingRecord.inert).toBe(true);
+    expect(updatingRecord.querySelector<HTMLElement>(".spatial-reader-semantic-card__state")?.hidden).toBe(false);
+    expect(updatingRecord.querySelector(".spatial-reader-semantic-card__state")?.textContent).toBe("Updating…");
     await waitFor(() =>
       semanticRecords.queryPagedSpatialSemanticRecordNeighborhood.mock.calls
         .length === 2
@@ -366,6 +374,17 @@ describe("generic record spatial projection", () => {
         item.satelliteId.startsWith("domain-record:")
       )))
       .toBe(true);
+
+    const interactive = card?.querySelector<HTMLButtonElement>(".spatial-reader-domain-record-card__interactive");
+    expect(interactive?.hidden).toBe(false);
+    expect(interactive?.getAttribute("aria-label")).toBe("Open interactive view: Example record");
+    interactive?.click();
+    await waitFor(() => openInteractive.mock.calls.length === 1);
+    expect(openInteractive.mock.calls[0]?.[0]).toMatchObject({
+      reference: { declaringPluginId: "ai.example.records", recordTypeId: "example.record.v1" },
+      recordId: RECORD_ID, observedRevision: 2, versionBraneId: "record-version-brane-2",
+    });
+    expect(domainRecords.readDomainRecord).not.toHaveBeenCalled();
 
     card?.click();
     await waitFor(() => domainRecords.readDomainRecord.mock.calls.length === 1);

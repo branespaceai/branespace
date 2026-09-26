@@ -3,6 +3,7 @@ import { createOAuthConnectionOperations, parseOAuthAuthorization } from "./oaut
 import type { TrustedRouteClient } from "../transport/trustedRouteClient";
 import type { WebShellPresenterSessionMetadata } from "../../contracts/authority/shellAuthority";
 import { parseOAuthSetup } from "./oauthSetupResponses";
+import { postJson } from "../transport/apiClient";
 
 const CONNECTION = `conn_${"a".repeat(32)}`;
 const absent = () => ({
@@ -13,6 +14,39 @@ const absent = () => ({
 });
 
 describe("OAuth connection status bridge", () => {
+  test("preserves a serialized client metadata failure for the saved-review recovery UI", async () => {
+    const id = "11111111-1111-4111-8111-111111111111";
+    const raw = {
+      schema_version: 1, connection_id: CONNECTION, request_id: id, step: "client_setup",
+      options: null, review: null, registrations: null,
+      client_setup: {
+        operation_id: id, record_digest: "sha256:" + "a".repeat(64), rendering_digest: "sha256:" + "b".repeat(64),
+        state: "failed_no_effect", display_text: "Client metadata could not be validated.", configuration: null,
+        presenter_session_id: id, host_generation_id: id, nonce: "c".repeat(64),
+        issued_at_epoch_ms: Date.now(), expires_at_epoch_ms: Date.now() + 60_000,
+        reason: "client_metadata_unavailable",
+      },
+    };
+    const fetchImpl = vi.fn<typeof fetch>().mockImplementation(async () => new Response(JSON.stringify(raw), {
+      status: 200, headers: { "Content-Type": "application/json" },
+    }));
+    const operations = createOAuthConnectionOperations({
+      post: (path, options) => postJson(path, { ...options, apiBase: "http://127.0.0.1:8765", fetchImpl }),
+    } as TrustedRouteClient, {
+      current: () => ({ metadata: { presenterSessionId: id } as WebShellPresenterSessionMetadata, generation: id }),
+      sign: vi.fn(),
+    });
+    const result = await operations.inspectOAuthSetup({ connectionId: CONNECTION });
+    expect(result.clientSetup).toMatchObject({ state: "failed_no_effect", reason: "client_metadata_unavailable" });
+    expect(fetchImpl).toHaveBeenCalledOnce();
+    expect(fetchImpl.mock.calls[0][0]).toBe(`http://127.0.0.1:8765/api/v1/connections/${CONNECTION}/oauth/inspect`);
+    expect(JSON.parse(String(fetchImpl.mock.calls[0][1]?.body))).toEqual({
+      presenter: { presenter_session_id: id, host_generation_id: id },
+    });
+    expect(() => parseOAuthSetup({ ...raw, client_setup: { ...raw.client_setup, reason: "unknown_reason" } }, CONNECTION)).toThrow();
+    expect(() => parseOAuthSetup({ ...raw, client_setup: { ...raw.client_setup, private_detail: "fixture" } }, CONNECTION)).toThrow();
+  });
+
   test("sends explicit plugin and typed consumers with no invented source revision", async () => {
     const id = "11111111-1111-4111-8111-111111111111";
     const post = vi.fn().mockResolvedValue({

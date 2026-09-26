@@ -3,6 +3,7 @@ from __future__ import annotations
 import tempfile
 import threading
 import unittest
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -15,6 +16,7 @@ from branespace.app.services.relevance.query.invocations import (
     RelevanceProviderInvocationLane,
     RelevanceQueryInvocationReason,
     RelevanceQueryInvocationState,
+    RelevanceQueryResponseValidation,
     invoke_relevance_query,
 )
 from branespace.app.services.relevance.runtime.context import (
@@ -43,6 +45,124 @@ from tests.unit.app.services.relevance.invocation_fixtures import (
 
 
 class RelevanceQueryInvocationTests(unittest.TestCase):
+    def test_host_local_connection_custody_never_proves_completion(self) -> None:
+        request = _request("core_query")
+        response = _response_for(request)
+        calls = []
+
+        def handler(_request, context):
+            binding = context.operation_binding_context
+            self.assertEqual(binding.route_kind, "host_local_projection")
+            self.assertEqual(binding.connection_type_id, "example.database")
+            calls.append(binding.operation_id)
+            return response
+
+        mounted, sealed = _sealed_route(handler=handler, authority_kind="core_query")
+        operation_binding = invocations_module._operation_binding_context
+
+        def with_connection(**kwargs):
+            # Earlier admission currently excludes this combination. The proof
+            # fence must independently reject any exact context with opaque
+            # connection custody if that admission ever expands.
+            return replace(
+                operation_binding(**kwargs),
+                connection_type_id="example.database",
+                connection_binding_digest="sha256:" + "c" * 64,
+            )
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            local = _local_execution_binding(
+                Path(tmpdir).resolve(),
+                provider_plugin_id=_SOURCE_PLUGIN_ID,
+                plugin_version="1.2.3",
+                manifest_digest=_SOURCE_MANIFEST_DIGEST,
+                runtime_artifact_revision=_SOURCE_RUNTIME_REVISION,
+                embed_calls=[],
+            )
+            for accepted in (True, False):
+                with (
+                    self.subTest(accepted=accepted),
+                    patch.object(
+                        invocations_module,
+                        "_operation_binding_context",
+                        side_effect=with_connection,
+                    ),
+                ):
+                    result = _invoke_ready(
+                        mounted=mounted,
+                        sealed=sealed,
+                        request=request,
+                        local_execution_binding=local,
+                        revalidate_response=lambda *_args, value=accepted: value,
+                    )
+                self.assertIs(result.completion_proven, False)
+                self.assertIs(
+                    result.state,
+                    RelevanceQueryInvocationState.RESPONSE_ACCEPTED
+                    if accepted
+                    else RelevanceQueryInvocationState.UNAVAILABLE,
+                )
+        self.assertEqual(calls, [request.operation_id, request.operation_id])
+
+    def test_closed_response_diagnosis_preserves_completion_without_releasing_result(self) -> None:
+        response_box: dict[str, object] = {}
+        mounted, sealed = _sealed_route(
+            handler=lambda _request, _context: response_box["response"],
+            authority_kind="core_query",
+        )
+        validations = (
+            (RelevanceQueryResponseValidation.CURRENT, "response_accepted"),
+            (RelevanceQueryResponseValidation.LANE_UNAVAILABLE, "response_lane_unavailable"),
+            (
+                RelevanceQueryResponseValidation.EXECUTION_BINDING_UNAVAILABLE,
+                "response_execution_binding_unavailable",
+            ),
+            (RelevanceQueryResponseValidation.CLAIMS_UNAVAILABLE, "response_claims_unavailable"),
+            (
+                RelevanceQueryResponseValidation.AUTHORITY_READINESS_UNAVAILABLE,
+                "response_authority_readiness_unavailable",
+            ),
+            (RelevanceQueryResponseValidation.UNAVAILABLE, "response_revalidation_unavailable"),
+            (False, "response_revalidation_unavailable"),
+            ("current", "response_revalidation_unavailable"),
+            (1, "response_revalidation_unavailable"),
+        )
+        with tempfile.TemporaryDirectory() as tmpdir:
+            binding = _local_execution_binding(
+                Path(tmpdir).resolve(),
+                provider_plugin_id=_SOURCE_PLUGIN_ID,
+                plugin_version="1.2.3",
+                manifest_digest=_SOURCE_MANIFEST_DIGEST,
+                runtime_artifact_revision=_SOURCE_RUNTIME_REVISION,
+                embed_calls=[],
+            )
+            for index, (validation, reason) in enumerate(validations):
+                with self.subTest(validation=validation):
+                    request = _request("core_query", nonce_suffix=1400 + index)
+                    response_box["response"] = _response_for(request)
+                    result = _invoke_ready(
+                        mounted=mounted,
+                        sealed=sealed,
+                        request=request,
+                        local_execution_binding=binding,
+                        revalidate_response=lambda *_args, value=validation: value,
+                    )
+                    self.assertEqual(result.reason.value, reason)
+                    self.assertTrue(result.completion_proven)
+                    if validation is RelevanceQueryResponseValidation.CURRENT:
+                        self.assertIsNotNone(result.response)
+                    else:
+                        self.assertIsNone(result.response)
+            response_box["response"] = {"invalid": True}
+            invalid = _invoke_ready(
+                mounted=mounted,
+                sealed=sealed,
+                request=request,
+                local_execution_binding=binding,
+            )
+            self.assertIs(invalid.state, RelevanceQueryInvocationState.RESPONSE_INVALID)
+            self.assertFalse(invalid.completion_proven)
+
     def test_external_response_is_dispatched_once_and_revalidated_before_and_after(self) -> None:
         calls: list[str] = []
         context_box: dict[str, RelevanceQueryProviderContext] = {}
@@ -107,6 +227,7 @@ class RelevanceQueryInvocationTests(unittest.TestCase):
         self.assertIs(result.state, RelevanceQueryInvocationState.RESPONSE_ACCEPTED)
         self.assertIs(result.reason, RelevanceQueryInvocationReason.RESPONSE_ACCEPTED)
         self.assertIsNotNone(result.response)
+        self.assertFalse(result.completion_proven)
         self.assertEqual(
             calls,
             [
@@ -619,6 +740,7 @@ class RelevanceQueryInvocationTests(unittest.TestCase):
             invocation_lane=lane,
         )
         self.assertIs(timed_out.state, RelevanceQueryInvocationState.DEADLINE_EXCEEDED)
+        self.assertFalse(timed_out.completion_proven)
         self.assertIs(busy.reason, RelevanceQueryInvocationReason.PROVIDER_INVOCATION_IN_FLIGHT)
         self.assertEqual(handler_calls, 1)
         self.assertEqual(nonce_calls, 1)
@@ -743,6 +865,7 @@ class RelevanceQueryInvocationTests(unittest.TestCase):
 
         self.assertIs(result.state, RelevanceQueryInvocationState.DEADLINE_EXCEEDED)
         self.assertEqual(embed_calls, [])
+        self.assertFalse(result.completion_proven)
         self.assertEqual(len(failures), 2)
 
     def test_revealed_connection_secret_in_an_otherwise_valid_response_is_rejected(self) -> None:

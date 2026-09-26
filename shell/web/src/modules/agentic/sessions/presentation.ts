@@ -169,11 +169,6 @@ export function renderAgentSession(
   clearNode(elements.resultFacts);
   clearNode(elements.history);
   const latest = view.turns.at(-1);
-  const activeState = view.summary.activeTurnState;
-  elements.cancelTurn.hidden = activeState === null;
-  elements.cancelTurn.disabled = activeState === "cancellation_requested";
-  elements.cancelTurn.textContent =
-    activeState === "cancellation_requested" ? "Stopping when safe…" : "Stop";
   if (latest === undefined) {
     delete elements.result.dataset.spatialReady;
     elements.result.append(

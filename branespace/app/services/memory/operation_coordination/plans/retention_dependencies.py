@@ -19,6 +19,9 @@ from branespace.app.services.extensions.runtime import (
     ProviderContractSidecarResult,
     handler_ready_active_capabilities,
 )
+from branespace.app.services.extensions.runtime.mounted.mounted_currentness import (
+    _capture_published_runtime_participant,
+)
 from branespace.app.services.memory.operation_contracts.bindings import (
     MemoryRetentionInferenceDependency,
 )
@@ -30,6 +33,7 @@ from branespace.app.services.models.provider_options import (
     MODEL_PROVIDER_OPTION_INSPECTION_REJECTED,
     inspect_model_provider_option,
 )
+from branespace.bootstrap.home.paths import resolve_home
 from branespace.kernel.domain.extensions.plugin_settings import (
     PluginSettingsModelSelector,
     PluginSettingsSchemaArtifact,
@@ -109,6 +113,7 @@ def _resolve_memory_retention_dependency_from_settings(
             source_roots=source_roots,
             memory_activation=memory_activation,
             capability_name=MODEL_INFER_CAPABILITY_NAME,
+            runtime_snapshot=runtime_snapshot,
         )
         model_provider = _exact_provider(
             runtime_snapshot,
@@ -118,6 +123,31 @@ def _resolve_memory_retention_dependency_from_settings(
         model_activation = _exact_activation(
             runtime_snapshot,
             model_provider.provider_plugin_id,
+        )
+        publication = _capture_published_runtime_participant(
+            home=resolve_home(home),
+            plugin_source_roots=source_roots,
+            runtime_snapshot=runtime_snapshot,
+            selected_plugin_ids=tuple(
+                dict.fromkeys(
+                    (
+                        memory_activation.plugin_id,
+                        model_activation.plugin_id,
+                    )
+                )
+            ),
+        )
+
+        def require_current() -> None:
+            if publication is not None:
+                publication._require_current(
+                    runtime_snapshot=runtime_snapshot,
+                    home=resolve_home(home),
+                    plugin_source_roots=source_roots,
+                )
+
+        discovery, candidates = (
+            publication._source_inputs() if publication is not None else (None, None)
         )
         accepted = _accepted_retention_contracts(runtime_snapshot, memory_activation, source_roots)
         model_contract = _exact_sidecar(runtime_snapshot, model_provider.provider_id, accepted)
@@ -138,6 +168,9 @@ def _resolve_memory_retention_dependency_from_settings(
             provider_id=model_provider.provider_id,
             model_id=selector.model_id,
             capability_name=MODEL_INFER_CAPABILITY_NAME,
+            _source_discovery=discovery,
+            _activation_candidates=candidates,
+            _revalidate=require_current,
         )
         if option_inspection.state == MODEL_PROVIDER_OPTION_INSPECTION_REJECTED:
             raise _unavailable()
@@ -161,6 +194,7 @@ def _resolve_memory_retention_dependency_from_settings(
             data_egress_class=model_authority.data_egress_class,
             connection_type_id=model_authority.connection_type_id,
         )
+        require_current()
         return MemoryRetentionInferenceDependency(
             caller_activation=memory_activation,
             provider=model_provider,
@@ -181,12 +215,38 @@ def _memory_model_selector(
     source_roots: tuple[Path, ...],
     memory_activation: ActivatedPluginManifestDigest,
     capability_name: str,
+    runtime_snapshot: PluginRuntimeLoadingResult,
 ) -> PluginSettingsModelSelector:
-    artifact = resolve_activated_plugin_settings_schema(
-        home=home,
+    publication = _capture_published_runtime_participant(
+        home=resolve_home(home),
         plugin_source_roots=source_roots,
-        plugin_id=memory_activation.plugin_id,
+        runtime_snapshot=runtime_snapshot,
+        selected_plugin_ids=(memory_activation.plugin_id,),
     )
+    if publication is None:
+        artifact = resolve_activated_plugin_settings_schema(
+            home=home,
+            plugin_source_roots=source_roots,
+            plugin_id=memory_activation.plugin_id,
+        )
+    else:
+        records = tuple(
+            record
+            for record in publication._source_discovery().records
+            if record.manifest.id == memory_activation.plugin_id
+        )
+        if (
+            len(records) != 1
+            or manifest_contract_digest(records[0].manifest) != memory_activation.manifest_digest
+        ):
+            raise _unavailable()
+        manifest = records[0].manifest
+        artifact = PluginSettingsSchemaArtifact(
+            plugin_id=manifest.id,
+            plugin_version=manifest.version,
+            manifest_digest=memory_activation.manifest_digest,
+            schema=manifest.settings_schema,
+        )
     inspection = get_plugin_settings(
         home=home,
         plugin_id=memory_activation.plugin_id,
@@ -217,6 +277,12 @@ def _memory_model_selector(
     )
     if len(selectors) != 1 or type(selectors[0]) is not PluginSettingsModelSelector:
         raise _unavailable()
+    if publication is not None:
+        publication._require_current(
+            runtime_snapshot=runtime_snapshot,
+            home=resolve_home(home),
+            plugin_source_roots=source_roots,
+        )
     return selectors[0]
 
 

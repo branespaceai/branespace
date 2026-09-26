@@ -26,6 +26,7 @@ export interface DialogWindowProps {
   children: JSX.Element;
   initialFocus?: () => HTMLElement | undefined;
   restoreFocus?: boolean;
+  onOpenAutoFocus?: () => void;
   onCloseAutoFocus?: () => void;
   ref?: (element: HTMLDivElement) => void;
 }
@@ -67,6 +68,7 @@ export function DialogWindow(props: DialogWindowProps) {
             queueMicrotask(() => {
               if (content?.isConnected && (props.open ?? true)) {
                 (props.initialFocus?.() ?? closeButton)?.focus({ preventScroll: true });
+                props.onOpenAutoFocus?.();
               }
             });
           }}

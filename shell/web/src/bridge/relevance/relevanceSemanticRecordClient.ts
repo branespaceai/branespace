@@ -112,6 +112,13 @@ export async function queryRelevanceSemanticRecordNeighborhood(
       "Relevance presentation anchor",
     );
 
+  // Capture the dataset before ranking: taking this snapshot after federation
+  // could bind an older result to a replacement connection with cloned IDs.
+  const [initialCatalog, initialAuthorities] = await loadCanonicalCoordinates(
+    domainRecords,
+    domainRecordAuthorities,
+    options.signal,
+  );
   let response: unknown;
   try {
     response = await client.post("/api/v1/relevance-federations/query", {
@@ -139,11 +146,6 @@ export async function queryRelevanceSemanticRecordNeighborhood(
     });
   }
 
-  const [initialCatalog, initialAuthorities] = await loadCanonicalCoordinates(
-    domainRecords,
-    domainRecordAuthorities,
-    options.signal,
-  );
   const selected = selectRecordCandidates(
     federation.results,
     initialCatalog,
@@ -159,6 +161,13 @@ export async function queryRelevanceSemanticRecordNeighborhood(
           recordTypeId: candidate.recordType.recordTypeId,
           declarationDigest: candidate.recordType.declarationDigest,
           recordId: candidate.result.presentableParent.braneId,
+          ...(candidate.authority.authorityScopeDigest == null ? {} : {
+            expectedAuthority: {
+              modeId: candidate.authority.selectedModeId,
+              settingsRevision: candidate.authority.settingsRevision,
+              scopeDigest: candidate.authority.authorityScopeDigest,
+            },
+          }),
           signal: options.signal,
         });
         return canonicalRecordMatches(candidate, record)
@@ -225,7 +234,7 @@ function projection(options: {
   readonly records: readonly CanonicalRecordCandidate[];
   readonly state: SpatialRelevanceFederationState;
 }): SpatialRelevanceRecordNeighborhoodV1 {
-  const records = options.records.map(({ result, record }) => ({
+  const records = options.records.map(({ result, record, authority }) => ({
     recordTypeId: record.recordTypeId,
     recordId: record.recordId,
     revision: record.revision,
@@ -239,6 +248,9 @@ function projection(options: {
     relevance: Object.freeze({
       sourcePluginId: result.facet.sourcePluginId,
       authorityId: result.presentableParent.authorityId,
+      ...(authority.authorityScopeDigest == null ? {} : {
+        authorityScopeDigest: authority.authorityScopeDigest,
+      }),
       facetId: result.facet.facetId,
       facetDeclarationDigest: result.facet.facetDeclarationDigest,
       federatedRank: result.rank,
@@ -269,7 +281,7 @@ function projection(options: {
       options.federation.algorithmDigest,
       options.federation.routeIdentity,
       ...records.map((record) =>
-        `${record.relevance.authorityId}:${record.versionBraneId}:${record.revision}`
+        `${record.relevance.authorityId}:${record.relevance.authorityScopeDigest ?? ""}:${record.versionBraneId}:${record.revision}`
       ),
     ].join("\u0000"),
     providerId: RELEVANCE_FEDERATION_PROVIDER_ID,
@@ -366,6 +378,7 @@ function selectRecordCandidates(
       authority.selectedModeId !== authorityModeId ||
       selectedMode?.selected !== true ||
       selectedMode.ready !== true ||
+      authority.authorityScopeDigest === null ||
       !authority.recordTypeIds.includes(recordType.recordTypeId) ||
       result.contributions.some((contribution) =>
         contribution.route.sourcePluginId !== authorityPluginId ||
@@ -508,6 +521,7 @@ function domainRecordAuthorityFence(authority: DomainRecordAuthority): string {
     authority.pluginVersion,
     authority.manifestDigest,
     authority.settingsRevision ?? "",
+    authority.authorityScopeDigest ?? "",
     authority.selectedModeId,
     selected?.kind ?? "",
     String(selected?.ready ?? false),

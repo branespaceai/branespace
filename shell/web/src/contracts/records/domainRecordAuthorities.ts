@@ -23,6 +23,8 @@ export interface DomainRecordAuthority {
   readonly pluginVersion: string;
   readonly manifestDigest: string;
   readonly settingsRevision: string | null;
+  /** Absent on older hosts; contextual views require the exact current digest. */
+  readonly authorityScopeDigest?: string | null;
   readonly selectedModeId: string;
   readonly recordTypeIds: readonly string[];
   readonly disclosureCodes: readonly DomainRecordAuthorityDisclosureCode[];

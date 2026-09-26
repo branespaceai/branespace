@@ -35,6 +35,7 @@ import type {
   SpatialSemanticRecordOperations,
 } from "../../../contracts/relevance/spatial";
 import type { DomainRecordOperations } from "../../../contracts/records/domainRecords";
+import type { DomainRecordAuthorityOperations } from "../../../contracts/records/domainRecordAuthorities";
 import type {
   PluginViewOperations,
   PluginViewTypeDescriptor,
@@ -94,6 +95,7 @@ interface ShellCompositionWorkspaceProps {
   agenticHost: AgenticHostOperations | undefined;
   authorityState?: WorkspaceAuthorityState;
   domainRecords?: DomainRecordOperations | undefined;
+  domainRecordAuthorities?: DomainRecordAuthorityOperations | undefined;
   pluginViews?: PluginViewOperations | undefined;
   spatialSemanticRecords?: SpatialSemanticRecordOperations | undefined;
   feedback?: FeedbackOperations | undefined;
@@ -183,9 +185,13 @@ export function ShellCompositionWorkspace(
         );
         return createSpatialModule({
           domainRecords: () => props.domainRecords,
+          domainRecordAuthorities: () => props.domainRecordAuthorities,
+          pluginViews: () => safeMode() ? undefined : props.pluginViews,
           semanticRecords: () => props.spatialSemanticRecords,
           feedback: () => props.feedback,
-          onFeedbackChanged: () => spatialCandidateCorpus.invalidate(),
+          subscribeFeedbackInvalidation: listener => spatialCandidateCorpus.subscribe(observation => {
+            if (observation === "feedback_changed") listener();
+          }),
           catalogRevision: () => props.coreConfigurationRevision ?? 0,
           onOpenRelevancePermissions: props.onOpenRelevancePermissions,
           onOpenOperationalStatus: props.onOpenOperationalStatus,
@@ -229,7 +235,7 @@ export function ShellCompositionWorkspace(
     safeMode,
     onRecordsChanged: () => spatialCandidateCorpus.invalidate(),
   });
-  const pluginViewCatalog = () => installedViews.catalog().filter((view) => view.placement !== "system.module");
+  const pluginViewCatalog = () => installedViews.catalog().filter((view) => (view.placement ?? "workspace") === "workspace");
   const pluginViewCatalogLoading = installedViews.catalogLoading;
   const pluginViewCatalogError = installedViews.catalogError;
   const pluginViewInstances = installedViews.instances;

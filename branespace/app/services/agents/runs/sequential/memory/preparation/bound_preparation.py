@@ -210,13 +210,26 @@ class _SequentialBoundMemoryPreparation:
         prepare_result: SequentialRunPrepareResult,
         request: AgentRunRequest,
         command_origin: str,
+        remote=None,
     ) -> SequentialBoundMemoryInitialOwner:
         """Finalize and transfer the exact pair into challenge-affine custody."""
 
         if self._state != "ready" or command_origin not in {
             LOCAL_CLI_COMMAND_ORIGIN,
             LOCAL_HTTP_COMMAND_ORIGIN,
+            "remote.channel",
         }:
+            raise RuntimeError
+        if command_origin == "remote.channel":
+            from branespace.app.services.governance.remote_channels.run import _RemoteTurnAuthority
+
+            if (
+                type(remote) is not _RemoteTurnAuthority
+                or authority_scope.payload["initiator"] != remote.initiator.payload
+            ):
+                raise RuntimeError
+            remote.require_current()
+        elif remote is not None:
             raise RuntimeError
         try:
             recall_plan = self._recall_admitted.plan
@@ -239,14 +252,17 @@ class _SequentialBoundMemoryPreparation:
             )
             self._own(recall_seal)
             self._own(observe_seal)
-            _grant_sequential_memory_profile_pair_authority(
-                home=app_home,
-                execution_identity=execution_identity,
-                recall_plan=recall_plan,
-                observe_plan=observe_plan,
-                command_origin=command_origin,
-                actor_id=None,
-            )
+            if remote is None:
+                _grant_sequential_memory_profile_pair_authority(
+                    home=app_home,
+                    execution_identity=execution_identity,
+                    recall_plan=recall_plan,
+                    observe_plan=observe_plan,
+                    command_origin=command_origin,
+                    actor_id=None,
+                )
+            # Remote consumption uses already granted exact Memory scopes.
+            # The original initial transaction rechecks them before Run creation.
             recall_prepared, observe_prepared = (
                 _prepare_sequential_memory_profile_plan_coordinations(
                     home=app_home,

@@ -15,6 +15,7 @@ from branespace.app.services.relevance.query.coordinator import (
     _build_relevance_request,
 )
 from branespace.app.services.relevance.query.federation import RelevanceFederationState
+from branespace.app.services.relevance.query.invocations import RelevanceQueryResponseValidation
 from branespace.app.services.relevance.query.preparation import (
     ProductionRelevanceQueryService,
     RelevanceAuthorizationRouteState,
@@ -537,36 +538,41 @@ class ProductionRelevanceQueryServiceTests(unittest.TestCase):
         request = SimpleNamespace(payload={"deadline_unix_ms": 1_800_000_001_000})
         initial = _readiness_response(operation_id=_id(100))
         cases = (
-            ("unchanged", _readiness_response(operation_id=_id(101)), 9, True),
+            (
+                "unchanged",
+                _readiness_response(operation_id=_id(101)),
+                9,
+                RelevanceQueryResponseValidation.CURRENT,
+            ),
             (
                 "response corpus mismatched",
                 _readiness_response(operation_id=_id(102)),
                 8,
-                False,
+                RelevanceQueryResponseValidation.AUTHORITY_READINESS_UNAVAILABLE,
             ),
             (
                 "corpus advanced",
                 _readiness_response(operation_id=_id(103), corpus_revision=10),
                 9,
-                False,
+                RelevanceQueryResponseValidation.AUTHORITY_READINESS_UNAVAILABLE,
             ),
             (
                 "generation drifted",
                 _readiness_response(operation_id=_id(104), generation_digest=_sha("d")),
                 9,
-                False,
+                RelevanceQueryResponseValidation.AUTHORITY_READINESS_UNAVAILABLE,
             ),
             (
                 "ranking drifted",
                 _readiness_response(operation_id=_id(105), ranking_space_digest=_sha("e")),
                 9,
-                False,
+                RelevanceQueryResponseValidation.AUTHORITY_READINESS_UNAVAILABLE,
             ),
             (
                 "observed but not query ready",
                 _readiness_response(operation_id=_id(106), query_ready=False),
                 9,
-                False,
+                RelevanceQueryResponseValidation.AUTHORITY_READINESS_UNAVAILABLE,
             ),
         )
         for label, observed, response_revision, expected in cases:
@@ -605,7 +611,7 @@ class ProductionRelevanceQueryServiceTests(unittest.TestCase):
                 side_effect=RuntimeError("unavailable"),
             ),
         ):
-            self.assertFalse(
+            self.assertIs(
                 self._service._response_is_current(
                     discovered,
                     request=request,
@@ -614,7 +620,8 @@ class ProductionRelevanceQueryServiceTests(unittest.TestCase):
                     focus=focus,
                     host_projection=None,
                     authority_readiness=initial,
-                )
+                ),
+                RelevanceQueryResponseValidation.AUTHORITY_READINESS_UNAVAILABLE,
             )
 
     def test_host_projection_currentness_is_core_local_and_reader_backed(self) -> None:
@@ -647,7 +654,7 @@ class ProductionRelevanceQueryServiceTests(unittest.TestCase):
             ) as reread,
             patch.object(self._service, "_observe_authority_local_readiness") as observe,
         ):
-            self.assertTrue(
+            self.assertIs(
                 self._service._response_is_current(
                     discovered,
                     request=request,
@@ -656,14 +663,15 @@ class ProductionRelevanceQueryServiceTests(unittest.TestCase):
                     focus=focus,
                     host_projection=host_projection,
                     authority_readiness=None,
-                )
+                ),
+                RelevanceQueryResponseValidation.CURRENT,
             )
             release_revalidation.assert_called_once_with()
             reread.assert_called_once()
             observe.assert_not_called()
 
             route.dataset.authority_mode.kind = DomainRecordAuthorityKind.PLUGIN_LOCAL_PROVIDER
-            self.assertFalse(
+            self.assertIs(
                 self._service._response_is_current(
                     discovered,
                     request=request,
@@ -672,7 +680,8 @@ class ProductionRelevanceQueryServiceTests(unittest.TestCase):
                     focus=focus,
                     host_projection=host_projection,
                     authority_readiness=None,
-                )
+                ),
+                RelevanceQueryResponseValidation.UNAVAILABLE,
             )
 
     def test_host_projection_response_fails_closed_when_maintenance_grant_drifts(
@@ -698,7 +707,7 @@ class ProductionRelevanceQueryServiceTests(unittest.TestCase):
             patch.object(self._service, "_lane_is_current", return_value=True),
             patch.object(self._service, "_core_local_claims_are_current") as reread,
         ):
-            self.assertFalse(
+            self.assertIs(
                 self._service._response_is_current(
                     discovered,
                     request=SimpleNamespace(),
@@ -707,7 +716,8 @@ class ProductionRelevanceQueryServiceTests(unittest.TestCase):
                     focus=SimpleNamespace(),
                     host_projection=host_projection,
                     authority_readiness=None,
-                )
+                ),
+                RelevanceQueryResponseValidation.EXECUTION_BINDING_UNAVAILABLE,
             )
         reread.assert_not_called()
 

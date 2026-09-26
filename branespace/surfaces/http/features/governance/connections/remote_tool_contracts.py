@@ -18,6 +18,14 @@ class RemoteToolEndpointConflict(RuntimeError):
     pass
 
 
+class RemoteToolEndpointClientSelectionRequired(RemoteToolEndpointConflict):
+    """A current explicit client choice is required before catalog access review."""
+
+
+class RemoteToolEndpointOAuthReauthorizationRequired(RemoteToolEndpointConflict):
+    """Consumed sign-in approval does not cover the current connection/source revision."""
+
+
 class RemoteToolEndpointOutcomeUnknown(RuntimeError):
     pass
 
@@ -104,6 +112,8 @@ class RemoteCatalogOperationProjection:
     expires_at_epoch_ms: int | None
     duplicate: bool
     catalog_available: bool
+    accepted_count: int | None = None
+    rejected_count: int | None = None
 
 
 @dataclass(frozen=True, slots=True)

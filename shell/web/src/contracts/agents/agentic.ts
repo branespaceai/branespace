@@ -401,13 +401,15 @@ export interface AgentSessionCatalog {
 
 /**
  * Metadata-only observation of Core's semantic-projection invalidation
- * boundary. The opaque revision covers canonical Agent-session/turn facts and
- * the exact semantic provider lifecycle, without session identifiers,
- * provider details, event metadata, or transcript content.
+ * boundary. The opaque revision covers canonical Agent-session/turn facts,
+ * plugin lifecycle, feedback, and host-local relevance projection jobs,
+ * without source identifiers, event payloads, or transcript content.
  */
 export interface AgentSessionCorpusRevisionObservation {
   readonly revision: number;
   readonly changed: boolean;
+  /** True only when every relevant change since the requested cursor is feedback. */
+  readonly feedbackOnly?: boolean;
 }
 
 export interface AgentSessionView {

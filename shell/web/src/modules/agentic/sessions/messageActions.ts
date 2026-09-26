@@ -1,10 +1,14 @@
-import type { AgentSessionView } from "../../../contracts/agents/agentic";
+import type { AgentSessionTurn, AgentSessionView } from "../../../contracts/agents/agentic";
+import type { RunRequestControls } from "../../../contracts/agents/runRequestControls";
+import type { OpenFunctionToolProfileDetails } from "../../../contracts/functionTools/profileNavigation";
 import { setMessageActionState, writeClipboardText } from "../artifacts/browserActions";
 interface MessageActionsOptions {
   readonly viewId: string;
   readonly sessionId: string;
   readonly getSession: () => AgentSessionView | undefined;
   readonly isDisposed: () => boolean;
+  readonly getRunControls?: () => RunRequestControls | undefined;
+  readonly onOpenProfileDetails?: OpenFunctionToolProfileDetails;
   readonly onForkResponse?: (request: { sourceViewId: string; sourceSessionId: string; sourceTurnId: string; responseText: string }) => Promise<void>;
 }
 export class MessageActions {
@@ -17,6 +21,10 @@ export class MessageActions {
     const turnId = button.dataset.turnId;
     const role = button.dataset.messageRole;
     const turn = this.options.getSession()?.turns.find((item) => item.turnId === turnId);
+    if (turn !== undefined && role === "assistant" && action === "review-profile") {
+      await this.reviewFailedProfile(button, turn);
+      return;
+    }
     if (
       turn === undefined ||
       (role !== "user" && role !== "assistant") ||
@@ -49,6 +57,33 @@ export class MessageActions {
         });
       }
       setMessageActionState(button, "done");
+    } catch {
+      setMessageActionState(button, "error");
+    } finally {
+      button.disabled = false;
+    }
+  }
+
+  private async reviewFailedProfile(button: HTMLButtonElement, turn: AgentSessionTurn): Promise<void> {
+    const open = this.options.onOpenProfileDetails;
+    const controls = this.options.getRunControls?.();
+    if (turn.sessionId !== this.options.sessionId || turn.state !== "failed" ||
+        turn.reasonCode !== "function_tool_initial_unavailable" || !open || !controls ||
+        !Number.isSafeInteger(controls.computerAllowance) || controls.computerAllowance < 1 ||
+        !Number.isSafeInteger(controls.delegationLifetimeSeconds) || controls.delegationLifetimeSeconds < 1) {
+      setMessageActionState(button, "error");
+      return;
+    }
+    button.disabled = true;
+    button.dataset.state = "working";
+    try {
+      await open({
+        presetId: turn.selection.presetId,
+        expectedRevision: turn.selection.presetRevision,
+        computerAllowance: controls.computerAllowance,
+        delegationLifetimeSeconds: controls.delegationLifetimeSeconds,
+      });
+      delete button.dataset.state;
     } catch {
       setMessageActionState(button, "error");
     } finally {

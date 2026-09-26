@@ -776,14 +776,17 @@ Under ADR-162's 2026-09-13 development amendment, explicit `serve --shell-url`
 uses this same metadata schema and custody at the exact selected fixed
 `127.0.0.1` port. It accepts only that same origin on later starts. Its v2
 `supervisor_lifetime_id` is a fresh UUID4 per complete `serve` invocation;
-development provides no supervisor or retained-listener guarantee. The Vite
+ADR-164's 2026-09-25 amendment retains that lifetime and the Core listener across
+controlled Core-child replacement. Vite remains externally owned and its
+availability is not supervised. Plain `serve` has no such replacement guarantee. The Vite
 proxy must enforce section 4 before forwarding. No v1 record or onboarding
 state substitutes for initial v2 dual proof.
 
 Vite composition remains explicitly development even with v2 recovery; an
-installed Shell remains installed. Under ADR-164, only a definite development
-manual-restart result may release its exact hold without claiming runtime
-readiness. Ambiguous results and failed hold cleanup remain locked in both modes.
+installed Shell remains installed. Supervised development uses the same hold,
+renewal and exact replacement verification. Under ADR-164, only a definite
+unsupervised development manual-restart result may release its exact hold
+without claiming runtime readiness. Ambiguous results and failed hold cleanup remain locked in both modes.
 
 The per-home control endpoint is derived by trusted host code, permissioned for
 the current OS user, and never taken from bootstrap input. Its framed protocol
@@ -940,7 +943,11 @@ fence, not a time-of-check/time-of-use IndexedDB read before every command.
 
 Activated readiness requires exactly one target entry in `activated_plugins`
 whose manifest digest and nullable runtime-artifact revision match the exact
-activation result or bounded response-loss readback. `loaded` additionally
+activation result or bounded response-loss readback. The inventory owner must
+explicitly report `runtime_reconciliation_required = false`, proving canonical
+activation matches the mounted release. Null or omitted correspondence remains
+unknown; a mounted artifact cannot serve as its own canonical activation proof.
+`loaded` additionally
 requires a non-null exact artifact revision and `runtime_loaded = true`.
 `skipped_no_runtime_entrypoint` requires `runtime_loaded = false` and permits
 the exact activated runtime-artifact revision to be null or non-null; a non-null

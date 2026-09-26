@@ -74,6 +74,8 @@ SEQUENTIAL_AGENT_RUN_BINDING_SCHEMA_ID = "agent.run.sequential.binding.v1"
 SEQUENTIAL_AGENT_RUN_BINDING_DIGEST_PROTOCOL = "agent.run.sequential.binding_digest.v1"
 SEQUENTIAL_AGENT_RUN_JOB_METADATA_SCHEMA_ID = "agent.run.sequential.job_metadata.v1"
 SEQUENTIAL_AGENT_RUN_AUTHORITY_SCOPE_SCHEMA_ID = "agent.run.sequential.authority_scope.v1"
+REMOTE_AGENT_RUN_AUTHORITY_SCOPE_SCHEMA_ID = "agent.run.remote_channel.authority_scope.v1"
+REMOTE_AGENT_RUN_JOB_METADATA_SCHEMA_ID = "agent.run.remote_channel.job_metadata.v1"
 SEQUENTIAL_AGENT_RUN_AUTHORITY_SCOPE_DIGEST_PROTOCOL = (
     "agent.run.sequential.authority_scope_digest.v1"
 )
@@ -668,7 +670,10 @@ def sequential_agent_run_authority_scope(
     binding: SequentialAgentRunBinding,
     plan_commitment: str,
 ) -> SequentialAgentRunAuthorityScope:
-    if not isinstance(initiator, AgentRunInitiator) or initiator.kind != "local_operator":
+    if not isinstance(initiator, AgentRunInitiator) or initiator.kind not in (
+        "local_operator",
+        "remote_channel",
+    ):
         raise SequentialAgentSessionMetadataValidationError(
             "sequential authority requires a local operator initiator."
         )
@@ -676,22 +681,32 @@ def sequential_agent_run_authority_scope(
         raise SequentialAgentSessionMetadataValidationError(
             "sequential authority binding is not exact."
         )
+    remote = initiator.kind == "remote_channel"
+    if (
+        remote
+        and initiator.payload["remote_channel"]["host_generation"]
+        != binding.payload["host_generation_id"]
+    ):
+        raise SequentialAgentSessionMetadataValidationError("remote host generation differs.")
     return SequentialAgentRunAuthorityScope(
         {
-            "schema_id": SEQUENTIAL_AGENT_RUN_AUTHORITY_SCOPE_SCHEMA_ID,
+            "schema_id": REMOTE_AGENT_RUN_AUTHORITY_SCOPE_SCHEMA_ID
+            if remote
+            else SEQUENTIAL_AGENT_RUN_AUTHORITY_SCOPE_SCHEMA_ID,
             "schema_version": 1,
             "initiator": initiator.payload,
             "execution_profile": binding.payload["execution_profile"],
             "binding_digest": binding.digest,
             "plan_commitment": plan_commitment,
             "computer_output_flow_id": SEQUENTIAL_COMPUTER_OUTPUT_FLOW_ID,
-            "authority_mode": "direct_command",
+            "authority_mode": "paired_channel" if remote else "direct_command",
         }
     )
 
 
 def validate_sequential_agent_run_authority_scope(payload: Any) -> Mapping[str, Any]:
     exact = _json_object(payload, "sequential agent authority scope")
+    remote = exact.get("schema_id") == REMOTE_AGENT_RUN_AUTHORITY_SCOPE_SCHEMA_ID
     _require_exact_fields(
         exact,
         _AUTHORITY_SCOPE_FIELDS,
@@ -700,11 +715,13 @@ def validate_sequential_agent_run_authority_scope(payload: Any) -> Mapping[str, 
     _require_literal(
         "schema_id",
         exact["schema_id"],
-        SEQUENTIAL_AGENT_RUN_AUTHORITY_SCOPE_SCHEMA_ID,
+        REMOTE_AGENT_RUN_AUTHORITY_SCOPE_SCHEMA_ID
+        if remote
+        else SEQUENTIAL_AGENT_RUN_AUTHORITY_SCOPE_SCHEMA_ID,
     )
     _require_version(exact["schema_version"])
     initiator = validate_agent_run_initiator_payload(exact["initiator"])
-    if initiator["kind"] != "local_operator":
+    if initiator["kind"] != ("remote_channel" if remote else "local_operator"):
         raise SequentialAgentSessionMetadataValidationError(
             "sequential agent authority initiator must be local operator."
         )
@@ -719,7 +736,11 @@ def validate_sequential_agent_run_authority_scope(payload: Any) -> Mapping[str, 
         exact["computer_output_flow_id"],
         SEQUENTIAL_COMPUTER_OUTPUT_FLOW_ID,
     )
-    _require_literal("authority_mode", exact["authority_mode"], "direct_command")
+    _require_literal(
+        "authority_mode",
+        exact["authority_mode"],
+        "paired_channel" if remote else "direct_command",
+    )
     return freeze_json_like(exact)
 
 
@@ -748,7 +769,7 @@ def sequential_agent_run_job_metadata(
 ) -> Mapping[str, Any]:
     if not isinstance(initiator, AgentRunInitiator):
         raise SequentialAgentSessionMetadataValidationError("initiator is not exact.")
-    if initiator.kind != "local_operator":
+    if initiator.kind not in ("local_operator", "remote_channel"):
         raise SequentialAgentSessionMetadataValidationError(
             "sequential agent session requires a local operator initiator."
         )
@@ -766,7 +787,9 @@ def sequential_agent_run_job_metadata(
             "sequential agent authority scope lineage is inconsistent."
         )
     payload = {
-        "schema_id": SEQUENTIAL_AGENT_RUN_JOB_METADATA_SCHEMA_ID,
+        "schema_id": REMOTE_AGENT_RUN_JOB_METADATA_SCHEMA_ID
+        if initiator.kind == "remote_channel"
+        else SEQUENTIAL_AGENT_RUN_JOB_METADATA_SCHEMA_ID,
         "schema_version": 1,
         "invocation_id": invocation_id,
         "initiator": initiator.payload,
@@ -775,7 +798,7 @@ def sequential_agent_run_job_metadata(
         "execution_profile": binding.payload["execution_profile"],
         "binding": binding.payload,
         "binding_digest": binding.digest,
-        "authority_scope_schema_id": SEQUENTIAL_AGENT_RUN_AUTHORITY_SCOPE_SCHEMA_ID,
+        "authority_scope_schema_id": authority_scope.payload["schema_id"],
         "authority_scope_digest": authority_scope.digest,
         "delegation_id": delegation_id,
         "delegation_scope_digest": delegation_scope_digest,
@@ -792,6 +815,7 @@ def sequential_agent_run_job_metadata(
 
 def validate_sequential_agent_run_job_metadata(payload: Any) -> Mapping[str, Any]:
     exact = _json_object(payload, "sequential agent Job metadata")
+    remote = exact.get("schema_id") == REMOTE_AGENT_RUN_JOB_METADATA_SCHEMA_ID
     fields = _JOB_METADATA_FIELDS | ({"agent_run_policy"} if "agent_run_policy" in exact else set())
     _require_exact_fields(exact, fields, "sequential agent Job metadata")
     if "agent_run_policy" in exact:
@@ -805,7 +829,13 @@ def validate_sequential_agent_run_job_metadata(payload: Any) -> Mapping[str, Any
             raise SequentialAgentSessionMetadataValidationError(
                 "agent_run_policy profile is invalid."
             )
-    _require_literal("schema_id", exact["schema_id"], SEQUENTIAL_AGENT_RUN_JOB_METADATA_SCHEMA_ID)
+    _require_literal(
+        "schema_id",
+        exact["schema_id"],
+        REMOTE_AGENT_RUN_JOB_METADATA_SCHEMA_ID
+        if remote
+        else SEQUENTIAL_AGENT_RUN_JOB_METADATA_SCHEMA_ID,
+    )
     _require_version(exact["schema_version"])
     for field_name in ("agent_provider_id", "agent_provider_plugin_id"):
         _require_text(field_name, exact[field_name])
@@ -818,16 +848,24 @@ def validate_sequential_agent_run_job_metadata(payload: Any) -> Mapping[str, Any
     _require_literal(
         "authority_scope_schema_id",
         exact["authority_scope_schema_id"],
-        SEQUENTIAL_AGENT_RUN_AUTHORITY_SCOPE_SCHEMA_ID,
+        REMOTE_AGENT_RUN_AUTHORITY_SCOPE_SCHEMA_ID
+        if remote
+        else SEQUENTIAL_AGENT_RUN_AUTHORITY_SCOPE_SCHEMA_ID,
     )
     initiator = validate_agent_run_initiator_payload(exact["initiator"])
-    if initiator["kind"] != "local_operator":
+    if initiator["kind"] != ("remote_channel" if remote else "local_operator"):
         raise SequentialAgentSessionMetadataValidationError(
             "sequential agent Job initiator must be local operator."
         )
     # The digest validates this private JSON snapshot; constructing a binding
     # first would validate the same captured value twice.
     binding = exact["binding"]
+    if not isinstance(binding, Mapping):
+        raise SequentialAgentSessionMetadataValidationError("binding must be an object.")
+    if remote and initiator["remote_channel"]["host_generation"] != binding.get(
+        "host_generation_id"
+    ):
+        raise SequentialAgentSessionMetadataValidationError("remote host generation differs.")
     if exact["binding_digest"] != sequential_agent_run_binding_digest(binding):
         raise SequentialAgentSessionMetadataValidationError(
             "binding_digest does not match the Job binding."

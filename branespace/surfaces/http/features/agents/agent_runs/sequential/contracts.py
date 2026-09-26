@@ -270,6 +270,8 @@ class SequentialAgentRunsHttpEndpoint(Protocol):
         authority_scope: str,
         agent_provider_id: str,
         memory_scope_candidates: tuple[tuple[str, str, str], ...],
+        exact_model_provider_id: str | None = None,
+        exact_model_id: str | None = None,
     ) -> SequentialRunCompositionOptionsProjection | None: ...
 
     async def prepare_challenge(

@@ -123,7 +123,7 @@ function parsePluginList(value: unknown) {
         "enabled",
         "activated",
         "runtime_loaded",
-        ...["summary", "description"].filter(key => Object.hasOwn(item, key)),
+        ...["summary", "description", "runtime_reconciliation_required", "source_only"].filter(key => Object.hasOwn(item, key)),
       ]);
       const parsed = {
         pluginId: requirePluginId(item.plugin_id),
@@ -135,6 +135,8 @@ function parsePluginList(value: unknown) {
           item.source_discovered,
           "Source discovery state",
         ),
+        sourceOnly: Object.hasOwn(item, "source_only")
+          ? requireBoolean(item.source_only, "Source-only state") : false,
         sourceVersion: requireNullablePluginVersion(
           item.source_version,
           "Source version",
@@ -152,6 +154,8 @@ function parsePluginList(value: unknown) {
         enabled: requireNullableBoolean(item.enabled, "Enabled state"),
         activated: requireBoolean(item.activated, "Activated state"),
         runtimeLoaded: requireBoolean(item.runtime_loaded, "Runtime state"),
+        runtimeReconciliationRequired: Object.hasOwn(item, "runtime_reconciliation_required")
+          ? requireNullableBoolean(item.runtime_reconciliation_required, "Runtime reconciliation state") : null,
       };
       requirePluginListEntryCoherence(
         parsed,
@@ -689,6 +693,7 @@ function requirePluginListEntryCoherence(
   entry: {
     readonly version: string;
     readonly sourceDiscovered: boolean;
+    readonly sourceOnly: boolean;
     readonly sourceVersion: string | null;
     readonly sourceManifestDigest: string | null;
     readonly installed: boolean | null;
@@ -696,10 +701,15 @@ function requirePluginListEntryCoherence(
     readonly lifecycleState: string | null;
     readonly enabled: boolean | null;
     readonly activated: boolean;
+    readonly runtimeLoaded: boolean;
+    readonly runtimeReconciliationRequired: boolean | null;
   },
   manifestPath: string | null,
   lifecycleError: string | null,
 ): void {
+  if (entry.sourceOnly && (!entry.sourceDiscovered || entry.activated || entry.runtimeLoaded)) {
+    throw new TypeError("Plugin list source-only state is inconsistent.");
+  }
   const hasCompleteSourceIdentity =
     manifestPath !== null &&
     entry.sourceVersion !== null &&
@@ -748,6 +758,9 @@ function requirePluginListEntryCoherence(
 
   if (!entry.sourceDiscovered && entry.installed !== true) {
     throw new TypeError("Plugin list entry identity is inconsistent.");
+  }
+  if (entry.runtimeReconciliationRequired === true && !entry.activated) {
+    throw new TypeError("Plugin runtime reconciliation state is inconsistent.");
   }
   if (
     entry.activated &&

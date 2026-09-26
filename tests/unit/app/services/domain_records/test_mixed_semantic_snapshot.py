@@ -9,6 +9,7 @@ from unittest.mock import MagicMock
 
 from branespace.app.services.extensions.domain_records.authority import (
     ResolvedDomainRecordAuthority,
+    local_domain_record_authority_coordinate_digest,
 )
 from branespace.app.services.extensions.domain_records.catalog import ActivatedDomainRecordType
 from branespace.app.services.extensions.domain_records.dtos import DomainRecordSemanticRow
@@ -22,7 +23,6 @@ from branespace.app.services.extensions.domain_records.semantic_authorities impo
     compose_domain_record_semantic_authorities,
 )
 from branespace.app.services.extensions.domain_records.semantic_snapshots import (
-    _local_authority_coordinate_digest,
     read_domain_record_semantic_authority_snapshot,
 )
 from branespace.app.services.extensions.runtime import (
@@ -70,11 +70,11 @@ class MixedDomainRecordSemanticSnapshotTests(unittest.TestCase):
             activated,
             manifest_digest="sha256:" + "8" * 64,
         )
-        first_coordinate = _local_authority_coordinate_digest(
+        first_coordinate = local_domain_record_authority_coordinate_digest(
             (activated,),
             selected=selected,
         )
-        second_coordinate = _local_authority_coordinate_digest(
+        second_coordinate = local_domain_record_authority_coordinate_digest(
             (changed,),
             selected=selected,
         )

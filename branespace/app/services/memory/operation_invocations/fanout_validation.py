@@ -86,7 +86,7 @@ def _validate_profile_structural_inputs(
         or len({root.resolve() for root in plugin_source_roots}) != len(plugin_source_roots)
         or type(mounted_runtime) is not MountedPluginRuntime
         or type(command_origin) is not str
-        or command_origin not in _COMMAND_ORIGINS
+        or command_origin not in (*_COMMAND_ORIGINS, "remote.channel")
         or not callable(revalidate_outer_flow)
     ):
         raise ValueError
@@ -101,6 +101,8 @@ def _validate_profile_structural_inputs(
         lane_type = _MemoryObserveProfileLaneExecutionCustody
     else:
         raise ValueError
+    if command_origin == "remote.channel":
+        prepared_owner._require_remote_channel_origin()
     final_plan, lane_custodies, identities = prepared_owner._fanout_inputs()
     snapshot = prepared_owner._plan_snapshot()
     participants = final_plan.participants if snapshot is None else snapshot.participant_tokens

@@ -103,13 +103,24 @@ async def get_sequential_run_composition_options(
     authorization: Annotated[list[str] | None, Header(alias="Authorization")] = None,
 ) -> JSONResponse:
     authority_scope = require_authority(services, authorization)
-    agent_provider_id, memory_scope_candidates = require_composition_options_query(request)
+    agent_provider_id, memory_scope_candidates, exact_model = require_composition_options_query(
+        request
+    )
     endpoint = require_endpoint(services)
     try:
+        model_query = (
+            {
+                "exact_model_provider_id": exact_model[0],
+                "exact_model_id": exact_model[1],
+            }
+            if exact_model is not None
+            else {}
+        )
         projection = await endpoint.composition_options(
             authority_scope=authority_scope,
             agent_provider_id=agent_provider_id,
             memory_scope_candidates=memory_scope_candidates,
+            **model_query,
         )
         if (
             type(projection) is not SequentialRunCompositionOptionsProjection
@@ -821,7 +832,7 @@ def require_authority(services: HttpServices, authorization: list[str] | None) -
 
 def require_composition_options_query(
     request: Request,
-) -> tuple[str, tuple[tuple[str, str, str], ...]]:
+) -> tuple[str, tuple[tuple[str, str, str], ...], tuple[str, str] | None]:
     items = request.query_params.multi_items()
     without_memory = ("agent_provider_id",)
     with_memory = (
@@ -830,17 +841,27 @@ def require_composition_options_query(
         "memory_observe_provider_id",
         "memory_scope_id",
     )
+    model_fields = ("exact_model_provider_id", "exact_model_id")
     if type(items) is not list or tuple(name for name, _value in items) not in {
         without_memory,
         with_memory,
+        (*without_memory, *model_fields),
+        (*with_memory, *model_fields),
     }:
         raise_http_error(422, "Sequential composition-options query is invalid.")
     if any(type(value) is not str for _name, value in items):
         raise_http_error(422, "Sequential composition-options query is invalid.")
 
+    exact_model = None
+    if tuple(name for name, _value in items[-2:]) == model_fields:
+        exact_model = (
+            _composition_query_identifier("exact_model_provider_id", items[-2][1]),
+            _composition_query_identifier("exact_model_id", items[-1][1]),
+        )
+        items = items[:-2]
     agent_provider_id = _composition_query_identifier("agent_provider_id", items[0][1])
     if len(items) == 1:
-        return agent_provider_id, ()
+        return agent_provider_id, (), exact_model
 
     memory_recall_provider_id = _composition_query_identifier(
         "memory_recall_provider_id",
@@ -862,12 +883,10 @@ def require_composition_options_query(
         raise
     except Exception:
         raise_http_error(422, "memory_scope_id is invalid.")
-    return agent_provider_id, (
-        (
-            memory_recall_provider_id,
-            memory_observe_provider_id,
-            memory_scope_id,
-        ),
+    return (
+        agent_provider_id,
+        ((memory_recall_provider_id, memory_observe_provider_id, memory_scope_id),),
+        exact_model,
     )
 
 

@@ -300,6 +300,7 @@ class AgentSessionListResponse(BaseModel):
 class AgentSessionCorpusRevisionResponse(BaseModel):
     revision: int = Field(ge=0)
     changed: bool
+    feedback_only: bool
 
     @classmethod
     def from_projection(
@@ -311,6 +312,11 @@ class AgentSessionCorpusRevisionResponse(BaseModel):
         return cls(
             revision=value.revision,
             changed=value.revision > after_revision,
+            feedback_only=(
+                value.revision > after_revision
+                and value.non_feedback_revision is not None
+                and value.non_feedback_revision <= after_revision
+            ),
         )
 
 

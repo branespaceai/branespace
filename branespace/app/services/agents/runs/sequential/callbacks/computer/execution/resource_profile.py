@@ -133,6 +133,8 @@ class SequentialRunComputerResourcePreparation:
         "_policy",
         "_prepared_resource",
         "_web_presenter",
+        "_remote_presenter",
+        "_channel_grant_review",
         "_used",
     )
 
@@ -151,6 +153,8 @@ class SequentialRunComputerResourcePreparation:
         operation_id: str | None,
         lock: RLock,
         web_presenter: _SequentialRunWebPresenterContext | None,
+        remote_presenter=None,
+        channel_grant_review=None,
     ) -> None:
         if _guard is not _PROFILE_PREPARATION_GUARD:
             raise TypeError("sequential computer resource preparations must be host-minted.")
@@ -168,6 +172,8 @@ class SequentialRunComputerResourcePreparation:
         self._operation_id = operation_id
         self._lock = lock
         self._web_presenter = web_presenter
+        self._remote_presenter = remote_presenter
+        self._channel_grant_review = channel_grant_review
         self._used = False
 
     @property
@@ -215,6 +221,8 @@ class SequentialRunComputerResourcePreparation:
         """Return the exact T0 presenter selection without returning key custody."""
 
         self._require_thread()
+        if self._remote_presenter is not None:
+            return self._remote_presenter.session.presenter_session_id
         context = self._web_presenter
         return None if context is None else context.session.presenter_session_id
 
@@ -240,6 +248,10 @@ class SequentialRunComputerResourcePreparation:
         self._require_thread()
         return self._web_presenter
 
+    def _remote_presenter_context_for_operation_approval(self):
+        self._require_thread()
+        return self._remote_presenter
+
     def _revoke_initial_challenge_preparation(self) -> None:
         """Revoke this exact pre-consumption mounted owner idempotently."""
 
@@ -261,6 +273,8 @@ class SequentialRunComputerResourcePreparation:
         """Rebind the same sealed Run profile to one fresh catalog preparation."""
 
         self._require_thread()
+        if self._channel_grant_review is not None:
+            raise RuntimeError("channel_grant_review_is_not_execution_authority")
         policy = self._policy.payload
         fresh = prepare_sequential_run_computer_resource(
             app_home=self._app_home,
@@ -276,6 +290,7 @@ class SequentialRunComputerResourcePreparation:
             operation_id=operation_id,
             lock=lock,
             web_presenter=self._web_presenter,
+            remote_presenter=self._remote_presenter,
         )
         if not sequential_run_computer_resource_matches_profile(
             fresh,
@@ -368,6 +383,16 @@ class SequentialRunComputerResourcePreparation:
             raise RuntimeError("Web computer operation presenter session is unavailable.")
         presenter_session_id = None if context is None else context.session.presenter_session_id
         presenter_session_expires_at = None if context is None else context.session.expires_at
+        if self._remote_presenter is not None:
+            remote = self._remote_presenter
+            remote.require_current()
+            if (
+                remote.presenter is None
+                or remote.presenter.run_id != delegation.scope.payload["run_id"]
+            ):
+                raise RuntimeError("remote computer presenter is unavailable.")
+            presenter_session_id = remote.session.presenter_session_id
+            presenter_session_expires_at = remote.session.expires_at
         plan = build_sequential_computer_operation_approval_plan(
             delegation=delegation,
             approval_id=approval_id,
@@ -404,7 +429,11 @@ class SequentialRunComputerResourcePreparation:
     ]:
         """Compatibility alias retained for existing CLI-only callers."""
 
-        if self._web_presenter is not None:
+        if (
+            self._web_presenter is not None
+            or self._remote_presenter is not None
+            or self._channel_grant_review is not None
+        ):
             raise RuntimeError("CLI computer operation approval is unavailable.")
         return self.create_operation_approval(**kwargs)
 
@@ -439,13 +468,17 @@ class SequentialRunComputerResourcePreparation:
         ):
             raise RuntimeError("computer operation approval changed before T1.")
         context = self._web_presenter
+        expiry = None if context is None else context.session.expires_at
+        if self._remote_presenter is not None:
+            self._remote_presenter.require_current()
+            expiry = self._remote_presenter.session.expires_at
         validate_sequential_computer_operation_approval_for_t1(
             approval,
             packet=packet,
             delegation=delegation,
             challenge_token=self._challenge_token,
             observed_at=observed_at,
-            presenter_session_expires_at=(None if context is None else context.session.expires_at),
+            presenter_session_expires_at=expiry,
         )
 
     def validate_cli_operation_approval_for_t1(
@@ -454,7 +487,11 @@ class SequentialRunComputerResourcePreparation:
     ) -> None:
         """Compatibility alias retained for existing CLI-only callers."""
 
-        if self._web_presenter is not None:
+        if (
+            self._web_presenter is not None
+            or self._remote_presenter is not None
+            or self._channel_grant_review is not None
+        ):
             raise RuntimeError("CLI computer operation approval is unavailable.")
         self.validate_operation_approval_for_t1(**kwargs)
 
@@ -505,6 +542,8 @@ def prepare_sequential_run_computer_resource(
     operation_id: str | None = None,
     lock: RLock | None = None,
     web_presenter: _SequentialRunWebPresenterContext | None = None,
+    remote_presenter=None,
+    channel_grant_review=None,
 ) -> SequentialRunComputerResourcePreparation:
     """Derive exact ADR-123 values from one freshly mounted ADR-122 resource."""
 
@@ -534,6 +573,8 @@ def prepare_sequential_run_computer_resource(
         predicate_count=predicate_count,
         computer_allowance=computer_allowance,
         delegation_lifetime_seconds=delegation_lifetime_seconds,
+        remote_channel=None if remote_presenter is None else remote_presenter.context,
+        remote_actor_id=None if channel_grant_review is None else channel_grant_review.actor_id,
     )
     exact_challenge_token = _canonical_challenge_token(challenge_token)
     binding = validate_sequential_computer_binding(
@@ -557,6 +598,37 @@ def prepare_sequential_run_computer_resource(
     )
     if (web_presenter is not None) != (presenter_pair == web_pair):
         raise ValueError("sequential presenter custody does not match its policy.")
+    from branespace.app.services.governance.remote_channels.run import _RemoteTurnAuthority
+    from branespace.kernel.domain.agents.sequential.admission.remote_channels import (
+        REMOTE_RUN_APPROVAL_METHOD,
+        REMOTE_RUN_PRESENTER_ID,
+    )
+
+    if (remote_presenter is not None or channel_grant_review is not None) != (
+        presenter_pair == (REMOTE_RUN_PRESENTER_ID, REMOTE_RUN_APPROVAL_METHOD)
+    ):
+        raise ValueError("remote computer presenter does not match its policy.")
+    if channel_grant_review is not None:
+        from branespace.app.services.governance.remote_channels.setup import _ChannelGrantReview
+
+        if (
+            type(channel_grant_review) is not _ChannelGrantReview
+            or remote_presenter is not None
+            or web_presenter is not None
+            or channel_grant_review.home != home
+            or channel_grant_review.host_generation != binding["host_generation_id"]
+        ):
+            raise ValueError("channel grant review is unavailable.")
+        channel_grant_review.require_current()
+    if remote_presenter is not None:
+        if (
+            type(remote_presenter) is not _RemoteTurnAuthority
+            or web_presenter is not None
+            or remote_presenter.home != home
+            or remote_presenter.route.host_generation != binding["host_generation_id"]
+        ):
+            raise ValueError("remote computer presenter is unavailable.")
+        remote_presenter.require_current()
     if web_presenter is not None and (
         type(web_presenter) is not _SequentialRunWebPresenterContext
         or web_presenter.session.host_generation_id != binding["host_generation_id"]
@@ -575,6 +647,8 @@ def prepare_sequential_run_computer_resource(
         operation_id=operation_id,
         lock=RLock() if lock is None else lock,
         web_presenter=web_presenter,
+        remote_presenter=remote_presenter,
+        channel_grant_review=channel_grant_review,
     )
 
 

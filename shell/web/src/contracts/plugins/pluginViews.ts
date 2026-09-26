@@ -25,7 +25,8 @@ export type PluginViewRecordOperation =
   | "read"
   | "present_create"
   | "present_update"
-  | "present_delete";
+  | "present_delete"
+  | "propose_update";
 
 export interface PluginViewAssetDescriptor {
   readonly role: PluginViewAssetRole;
@@ -40,14 +41,22 @@ export interface PluginViewRecordAccess {
   readonly operations: readonly PluginViewRecordOperation[];
 }
 
+/** A contextual renderer accepts only subjects owned by its declaring plugin. */
+export interface PluginViewSubjectAccess {
+  readonly kind: "domain_record";
+  readonly recordTypeId: string;
+  readonly declarationDigest: string;
+}
+
 /**
  * One exact activated installed-plugin view coordinate. This descriptor is
  * catalog data only; it carries neither executable bytes nor browser authority.
  */
 export interface PluginViewTypeDescriptor {
-  readonly bridgeVersion?: 2;
-  readonly placement?: "workspace" | "system.module";
+  readonly bridgeVersion?: 2 | 3;
+  readonly placement?: "workspace" | "system.module" | "contextual";
   readonly operationAccess?: readonly PluginViewOperation[];
+  readonly subjectAccess?: readonly PluginViewSubjectAccess[];
   readonly declaringPluginId: string;
   readonly pluginName: string;
   readonly pluginVersion: string;

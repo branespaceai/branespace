@@ -834,6 +834,7 @@ def _invoke_provider_handler_membrane(
     pre_handler_check: Callable[[], str | None] | None = None,
     operation_authority_guard: Callable[[], bool] | None = None,
     response_validator: Callable[[Mapping[str, Any]], None] | None = None,
+    channel_receive_context=None,
 ) -> CapabilityProviderInvocationResult:
     if any(
         isinstance(candidate, str)
@@ -870,6 +871,7 @@ def _invoke_provider_handler_membrane(
                 activity_sink=activity_guard.activity_sink,
                 operation_authority_guard=operation_authority_guard,
                 native_stats_sink=statistics.record,
+                channel_receive_context=channel_receive_context,
             )
             try:
                 pre_handler_result = _pre_handler_revalidation_result(

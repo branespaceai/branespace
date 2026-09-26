@@ -188,6 +188,37 @@ def submit_function_tool_web_turn(
         ) from None
 
 
+def submit_function_tool_remote_turn(*, service, profile, admission, generation_id):
+    """One exact paired intake, atomically joined to its original canonical turn."""
+    from branespace.app.services.agents.tools.preparation.profile import PreparedFunctionToolProfile
+    from branespace.app.services.governance.remote_channels.dtos import _ChannelTurnAdmission
+
+    if (
+        type(service) is not commands.AgentSessionService
+        or type(profile) is not PreparedFunctionToolProfile
+        or type(admission) is not _ChannelTurnAdmission
+    ):
+        raise AgentSessionConflict("remote turn preparation is invalid.")
+    with profile.mounted_runtime.open_operation_scope() as operation:
+        return operation._run_while_active(
+            lambda: _submit_turn(
+                service,
+                session_id=admission.binding.session_id,
+                preset_id=admission.binding.profile_id,
+                preset_revision=admission.binding.profile_revision,
+                model_id=None,
+                text_blocks=(admission.message.text,),
+                command_origin="remote.channel",
+                actor_id=admission.binding.actor_id,
+                authority_scope=admission.authority_scope,
+                idempotency_key=admission.idempotency_key,
+                _function_tool_profile=profile,
+                _function_tool_generation_id=generation_id,
+                _remote_admission=admission,
+            )
+        )
+
+
 def _submit_function_tool_turn(
     *,
     service,
@@ -263,8 +294,34 @@ def _submit_turn(
     _function_tool_profile=None,
     _function_tool_web_roles=None,
     _function_tool_generation_id=None,
+    _remote_admission=None,
 ) -> tuple[AgentSessionTurnSubmissionResult, AgentSessionTurnRecord | None]:
-    origin = _command_origin(command_origin)
+    from branespace.app.services.governance.remote_channels.dtos import _ChannelTurnAdmission
+
+    remote = type(_remote_admission) is _ChannelTurnAdmission
+    if _remote_admission is not None and not remote:
+        raise AgentSessionConflict("remote turn intake is invalid.")
+    origin = "remote.channel" if remote else _command_origin(command_origin)
+    if remote:
+        _remote_admission.require_selection(
+            home=service.app_home,
+            session_id=session_id,
+            preset_id=preset_id,
+            preset_revision=preset_revision,
+            text_blocks=text_blocks,
+        )
+        if (
+            command_origin != origin
+            or actor_id != _remote_admission.binding.actor_id
+            or _function_tool_profile is None
+            or _function_tool_web_roles is not None
+            or attachments
+            or attachment_egress_confirmed
+            or run_defaults is not None
+            or authority_scope != _remote_admission.authority_scope
+            or idempotency_key != _remote_admission.idempotency_key
+        ):
+            raise AgentSessionConflict("remote turn selection is invalid.")
     session_id = validate_uuid("session_id", session_id)
     try:
         run_limits = None if run_defaults is None else captured_run_limits(run_defaults)
@@ -308,7 +365,7 @@ def _submit_turn(
         raise AgentSessionConflict("function-tool Web turn preparation is required.")
     if function_tools:
         if (
-            origin not in (LOCAL_CLI_COMMAND_ORIGIN, LOCAL_HTTP_COMMAND_ORIGIN)
+            origin not in (LOCAL_CLI_COMMAND_ORIGIN, LOCAL_HTTP_COMMAND_ORIGIN, "remote.channel")
             or _function_tool_profile.home != service.app_home
             or model_id is not None
             or sequential_preset_id is not None
@@ -319,7 +376,8 @@ def _submit_turn(
                     web_presenter_session_id is not None or web_presenter_preacceptance is not None
                 )
             )
-            or actor_id != AGENT_SESSION_ACTOR_ID
+            or actor_id
+            != (_remote_admission.binding.actor_id if remote else AGENT_SESSION_ACTOR_ID)
         ):
             raise AgentSessionConflict("function-tool turn selection is invalid.")
         _function_tool_generation_id = validate_uuid("generation_id", _function_tool_generation_id)
@@ -448,6 +506,39 @@ def _submit_turn(
             idempotency = SQLiteCommandIdempotencyRegistry(connection)
             turns = SQLiteAgentSessionTurnStore(connection)
             with transactions.transaction() as transaction_scope:
+                remote_authority = None
+                if remote:
+                    remote_authority = _remote_admission.require_in_transaction(
+                        connection,
+                        transactions,
+                        transaction_scope,
+                    )
+                    admitted = remote_authority.admission(
+                        _remote_admission.binding.route_id,
+                        _remote_admission.message.external_id,
+                    )
+                    if admitted is not None:
+                        original = events.get_event(admitted["result_event_id"])
+                        duplicate = turns.get(original.payload.get("turn_id"))
+                        if (
+                            original.event_type != AGENT_SESSION_TURN_ACCEPTED_EVENT_TYPE
+                            or duplicate is None
+                            or duplicate.accepted_event_id != original.id
+                            or duplicate.conversation_id != session_id
+                        ):
+                            raise AgentSessionConflict("remote input identity is already in use.")
+                        remote_authority.record_admission(
+                            _remote_admission.binding,
+                            _remote_admission.message,
+                            not_before=_remote_admission.transport.receiver._enabled_at,
+                            now=now_value,
+                            result_event_id=original.id,
+                            scope=transaction_scope,
+                        )
+                        return AgentSessionTurnSubmissionResult(
+                            turn=service._turn_view(duplicate),
+                            duplicate=True,
+                        ), None
                 reservation = idempotency.reserve(
                     scope=scope,
                     idempotency_key=idempotency_key,
@@ -459,6 +550,8 @@ def _submit_turn(
                 )
                 duplicate_id = _duplicate_invocation_id(reservation)
                 if duplicate_id is not None:
+                    if remote:
+                        raise AgentSessionUnavailable("remote admission receipt is missing.")
                     duplicate = turns.get(duplicate_id)
                     if duplicate is None:
                         raise AgentSessionUnavailable(
@@ -708,6 +801,15 @@ def _submit_turn(
                     ),
                     attachment_relation_ids=attachment_relation_ids,
                 )
+                if remote:
+                    remote_authority.record_admission(
+                        _remote_admission.binding,
+                        _remote_admission.message,
+                        not_before=_remote_admission.transport.receiver._enabled_at,
+                        now=now_value,
+                        result_event_id=accepted_event.id,
+                        scope=transaction_scope,
+                    )
                 idempotency.complete(
                     expected_reservation=reservation.record,
                     scope=scope,
@@ -725,6 +827,7 @@ def _submit_turn(
                         record=record,
                         generation_id=_function_tool_generation_id,
                         timestamp=timestamp,
+                        actor_id=actor_id,
                     )
                     function_tool_preparation.require_current()
     except AgentSessionError:
@@ -741,10 +844,18 @@ def _submit_turn(
     )
 
 
-def claim_turn_in_current_transaction(*, turns, events, record, generation_id, timestamp):
+def claim_turn_in_current_transaction(
+    *,
+    turns,
+    events,
+    record,
+    generation_id,
+    timestamp,
+    actor_id=AGENT_SESSION_ACTOR_ID,
+):
     event = events.append(
         event_type=AGENT_SESSION_TURN_DISPATCH_STARTED_EVENT_TYPE,
-        actor_id=AGENT_SESSION_ACTOR_ID,
+        actor_id=actor_id,
         source=AGENT_SESSION_TURN_EVENT_SOURCE,
         payload=turn_event_payload(
             {

@@ -1,0 +1,9 @@
+.notification-center__content { display: grid; gap: 1rem; padding-block: 1rem; }
+.notification-center__content[data-hidden] { display: none; }
+.notification-center__item { border-block-end: 1px solid var(--br-border); padding-block: .75rem; min-inline-size: 0; }
+.notification-center__item > header, .notification-center__tools { display: flex; flex-wrap: wrap; align-items: center; gap: .75rem; }
+.notification-center__item > header { justify-content: space-between; }
+.notification-center__item h3 { margin: 0; font-size: 1rem; }
+.notification-center__body { white-space: pre-wrap; overflow-wrap: anywhere; }
+.notification-center__observation { color: var(--br-text-muted); font-size: .85rem; overflow-wrap: anywhere; }
+.notification-center__item td { overflow-wrap: anywhere; }

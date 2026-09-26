@@ -10,13 +10,15 @@ accept an approval Boolean from the caller. Credential-bearing lanes are separat
 from __future__ import annotations
 
 import hashlib
-import json
 import time
 from dataclasses import dataclass, field, replace
 from datetime import timedelta
-from threading import Event, RLock, Timer, current_thread
+from threading import Event, RLock, current_thread
 from uuid import uuid4
 
+from branespace.app.services.agents.runs.sequential.execution.currentness.transactions import (
+    runtime_currentness_transaction,
+)
 from branespace.app.services.agents.runs.sequential.http.owner.authority_scope import (
     authority_scope_resolves_to_home,
 )
@@ -24,6 +26,7 @@ from branespace.app.services.agents.tools.authority.admission import (
     FunctionToolAdmissionError,
     FunctionToolRunAdmission,
 )
+from branespace.app.services.agents.tools.authority.operation_review import render_operation_review
 from branespace.app.services.agents.tools.authority.remembered_consent import (
     find_remembered_consent,
     publish_remembered_consent,
@@ -44,6 +47,7 @@ from branespace.app.services.governance.local_access.web_shell_presenter import 
 from branespace.app.services.governance.local_access.web_shell_presenter.tool_operation_proof import (
     ToolOperationPresenterProof,
 )
+from branespace.app.services.governance.remote_channels.presenter import _RemoteRunPresenter
 from branespace.data_layer.sqlite.agents.delegations.tool_operation_approvals import (
     SQLiteToolOperationApprovalStore,
 )
@@ -52,6 +56,7 @@ from branespace.kernel.domain.tools.agent.authority.approvals import (
     TOOL_DELEGATED_OPERATION_APPROVAL_SCHEMA_ID,
     TOOL_OPERATION_APPROVAL_SCHEMA_ID,
     TOOL_REMEMBERED_OPERATION_APPROVAL_SCHEMA_ID,
+    TOOL_REMOTE_OPERATION_APPROVAL_SCHEMA_ID,
     ToolOperationApproval,
 )
 from branespace.kernel.domain.tools.agent.authority.delegation_records import (
@@ -123,14 +128,32 @@ class FunctionToolOperationApprovals:
         delegations=None,
         remember_context=None,
         _cli_guard: object | None = None,
+        _remote_presenter=None,
     ):
-        cli = _cli_guard is _CLI_GUARD and presenters is None and presenter_session_id is None
+        cli = (
+            _cli_guard is _CLI_GUARD
+            and presenters is None
+            and presenter_session_id is None
+            and _remote_presenter is None
+        )
+        remote = (
+            type(_remote_presenter) is _RemoteRunPresenter
+            and _cli_guard is None
+            and presenters is None
+            and presenter_session_id is None
+            and remember_context is None
+            and not delegations
+        )
         if (
             type(admission) is not FunctionToolRunAdmission
             or type(journal) is not FunctionToolInvocationJournal
             or type(custody) is not RunToolCustody
             or not (
-                cli or _cli_guard is None and type(presenters) is InMemoryWebShellPresenterRegistry
+                cli
+                or remote
+                or _cli_guard is None
+                and _remote_presenter is None
+                and type(presenters) is InMemoryWebShellPresenterRegistry
             )
             or (read_typed_review is None)
             != (
@@ -158,6 +181,15 @@ class FunctionToolOperationApprovals:
             model_scope=admission.model_scope,
         )
         self._admission, self._journal, self._custody = admission, journal, custody
+        self._remote = _remote_presenter
+        if remote and (
+            self._remote.run_id != admission._run_id
+            or self._remote.route.host_generation
+            != admission._binding.payload["host_generation_id"]
+            or admission._remote_presenter not in (None, self._remote)
+            or journal._require_settlement_current != admission.require_settlement_current
+        ):
+            raise FunctionToolOperationApprovalUnavailable("tool_remote_run_binding_invalid")
         self._read_typed_review = read_typed_review
         self._remember_context = None if remember_context is None else dict(remember_context)
         if self._remember_context is not None:
@@ -178,9 +210,13 @@ class FunctionToolOperationApprovals:
         )
         self._cli_lock = RLock()
         self._cli_interruption: Event | None = None
-        self._presenter_origin = "local.cli" if cli else "local.http"
+        self._presenter_origin = (
+            "remote.channel" if remote else "local.cli" if cli else "local.http"
+        )
         if cli:
             self._presenter_id = self._cli_session.presenter_session_id
+        if remote:
+            self._presenter_id = self._remote.session.presenter_session_id
         self._store = SQLiteToolOperationApprovalStore(
             admission._connection,
             transactions=admission._transactions,
@@ -208,6 +244,8 @@ class FunctionToolOperationApprovals:
         self._last_acknowledged = None
         self._presenter_attached = False
         self._presenter = self._resolve_presenter()
+        if remote:
+            admission._remote_presenter = self._remote
         journal._operation_approvals = self
 
     @classmethod
@@ -272,7 +310,9 @@ class FunctionToolOperationApprovals:
             started = journal._monotonic_time()
             now = tool_timestamp(journal._now())
             delegated = self._delegations.get(binding.digest)
-            remembered = find_remembered_consent(self, binding)
+            remembered = (
+                None if self._remote is not None else find_remembered_consent(self, binding)
+            )
             derived = delegated is not None or remembered is not None
             if delegated is not None:
                 try:
@@ -320,7 +360,12 @@ class FunctionToolOperationApprovals:
                     if remembered is not None
                     else TOOL_DELEGATED_OPERATION_APPROVAL_SCHEMA_ID
                     if delegated is not None
+                    else TOOL_REMOTE_OPERATION_APPROVAL_SCHEMA_ID
+                    if self._remote is not None
                     else TOOL_OPERATION_APPROVAL_SCHEMA_ID,
+                    **(
+                        {"remote_channel": self._remote.context} if self._remote is not None else {}
+                    ),
                     "schema_version": 1,
                     "approval_id": str(uuid4()),
                     "challenge_id": str(uuid4()),
@@ -418,7 +463,7 @@ class FunctionToolOperationApprovals:
             )
             attempted = False
             try:
-                with self._admission._transactions.transaction() as scope:
+                with runtime_currentness_transaction(self._admission._transactions) as scope:
                     self._require_pending(pending, scope=scope)
                     attempted = True
                     create = (
@@ -500,7 +545,7 @@ class FunctionToolOperationApprovals:
         if self._journal._monotonic_time() >= pending.deadline_monotonic:
             return self._terminate("invalidated", "approval_expired")
         try:
-            with self._admission._transactions.transaction() as scope:
+            with runtime_currentness_transaction(self._admission._transactions) as scope:
                 self._require_pending(pending, scope=scope)
         except FunctionToolAdmissionError:
             return self._terminate("invalidated", "binding_drifted")
@@ -542,79 +587,14 @@ class FunctionToolOperationApprovals:
             self._busy = False
 
     def decide_from_controlling_terminal(self):
-        """Read exact human consent locally, then recheck and CAS this proposal."""
-        from branespace.app.runtime.computer.execution_terminal import (
-            ComputerExecutionControllingTerminalInputError,
-            ComputerExecutionControllingTerminalInterruptedError,
-            ComputerExecutionControllingTerminalUnavailableError,
-        )
-        from branespace.app.services.agents.runs.function_tools.execution.cli_presenter import (
-            _confirm_exact_cli_review,
-        )
+        from .operation_decisions import decide_from_controlling_terminal
 
-        self._check()
-        if self._pending is None or self._presenter_origin != "local.cli":
-            raise FunctionToolOperationApprovalUnavailable("tool_operation_review_unavailable")
-        self._busy = True
-        try:
-            current = self._refresh()
-            if type(current) is ToolInvocationResult:
-                return current
-            with self._cli_lock:
-                if self._closed.is_set():
-                    raise FunctionToolOperationApprovalUnavailable(
-                        "tool_operation_review_unavailable"
-                    )
-                interrupted = self._cli_interruption = Event()
-            expiry = Timer(
-                max(0.0, self._pending.deadline_monotonic - self._journal._monotonic_time()),
-                interrupted.set,
-            )
-            expiry.daemon = True
-            expiry.start()
-            try:
-                approved = _confirm_exact_cli_review(current, interruption_event=interrupted)
-            except (
-                ComputerExecutionControllingTerminalInputError,
-                ComputerExecutionControllingTerminalInterruptedError,
-                ComputerExecutionControllingTerminalUnavailableError,
-            ):
-                current = self._refresh()
-                if type(current) is ToolInvocationResult:
-                    return current
-                return self._terminate("invalidated", "presenter_unavailable")
-            finally:
-                expiry.cancel()
-                with self._cli_lock:
-                    self._cli_interruption = None
-            if type(approved) is not bool and approved not in (
-                "once",
-                "conversation",
-                "profile",
-                "deny",
-            ):
-                return self._terminate("invalidated", "presenter_unavailable")
-            current = self._refresh()
-            if type(current) is ToolInvocationResult:
-                return current
-            now = self._journal._now()
-            replacement = current.approval.transition(
-                "denied" if approved is False or approved == "deny" else "approved",
-                expected_revision=current.approval.payload["revision"],
-                now=now,
-            )
-            try:
-                decided = self._decide_cas(
-                    current.approval,
-                    replacement,
-                    now,
-                    remember_scope=approved if approved in ("conversation", "profile") else "once",
-                )
-            except FunctionToolAdmissionError:
-                return self._terminate("invalidated", "binding_drifted")
-            return self._acknowledge_decision(decided)
-        finally:
-            self._busy = False
+        return decide_from_controlling_terminal(self)
+
+    def decide_from_remote_channel(self):
+        from .operation_decisions import decide_from_remote_channel
+
+        return decide_from_remote_channel(self)
 
     def _acknowledge_decision(self, decided):
         pending = self._pending
@@ -627,7 +607,15 @@ class FunctionToolOperationApprovals:
         self._pending = None
         return decided
 
-    def _decide_cas(self, expected, replacement, timestamp, *, remember_scope="once"):
+    def _decide_cas(
+        self,
+        expected,
+        replacement,
+        timestamp,
+        *,
+        remember_scope="once",
+        remote_decision=None,
+    ):
         # The presenter verified this exact request. No presenter call or
         # dispatch is allowed inside the following transaction.
         pending = self._pending
@@ -635,8 +623,31 @@ class FunctionToolOperationApprovals:
             raise FunctionToolOperationApprovalUnavailable("tool_operation_review_changed")
         attempted = False
         try:
-            with self._admission._transactions.transaction() as scope:
+            with runtime_currentness_transaction(self._admission._transactions) as scope:
                 self._require_pending(pending, scope=scope)
+                if expected.remote:
+                    if (
+                        self._remote is None
+                        or remote_decision is not self._remote._decision
+                        or remote_decision is None
+                        or replacement is not None
+                        or remember_scope != "once"
+                    ):
+                        raise FunctionToolAdmissionError("tool_remote_decision_unavailable")
+                    proof = self._remote.decision_proof(
+                        self._admission._connection,
+                        self._admission._transactions,
+                        scope,
+                        approval=expected,
+                    )
+                    replacement = expected.transition(
+                        "approved" if remote_decision.decision == "approve" else "denied",
+                        expected_revision=expected.payload["revision"],
+                        now=timestamp,
+                        presenter_decision_proof_digest=proof,
+                    )
+                elif remote_decision is not None:
+                    raise FunctionToolAdmissionError("tool_remote_decision_unavailable")
                 attempted = True
                 result = self._store.compare_and_set(
                     scope=scope,
@@ -777,6 +788,11 @@ class FunctionToolOperationApprovals:
         )
 
     def _resolve_presenter(self):
+        if self._remote is not None:
+            try:
+                return self._remote.require_current()
+            except Exception:
+                return None
         if self._presenter_origin == "local.cli":
             return (
                 self._cli_session
@@ -804,70 +820,7 @@ class FunctionToolOperationApprovals:
         return session
 
     def _render(self, binding, arguments, ordinal):
-        remote = self._admission._remote_tools.get(binding.digest)
-        if remote is None:
-            endpoint, arguments = self._read_typed_review(binding, arguments)
-        else:
-            observation = remote._binding_observation()
-            endpoint = observation.selection.endpoint_projection.payload["endpoint"]
-        model = self._admission.model_scope.payload
-        # Only host-authored labels; remote identifiers and every argument are
-        # quoted literal JSON, including controls, bidi marks and markup.
-        text = "\n".join(
-            (
-                "Approve one external tool call"
-                if remote is not None
-                else "Approve one typed read",
-                "Job: " + self._admission._job_id,
-                "Run: " + self._journal._run_id,
-                "Call: " + str(ordinal),
-                "Tool: "
-                + _quoted(
-                    binding.payload["remote_tool_id"]
-                    if remote is not None
-                    else binding.payload["capability_name"]
-                ),
-                "Source: " + _quoted(binding.payload["source_id"]),
-                *(
-                    (
-                        "Profile: " + _quoted(self._remember_context["profile_id"]),
-                        "Conversation: " + _quoted(self._remember_context["conversation_id"]),
-                        "Allow once approves only this request. Allow for this conversation or "
-                        "Remember for this Profile also permits future arguments to this exact "
-                        "MCP tool and connection until revoked.",
-                        "Remembered consent requires fresh approval when the tool, connection, "
-                        "authorization, provider, policy or model recipient changes.",
-                    )
-                    if remote is not None and self._remember_context is not None
-                    else ()
-                ),
-                "Destination: " + _quoted(endpoint),
-                "Client provider: " + _quoted(binding.payload["provider_plugin_id"]),
-                *(
-                    (
-                        "This exact recipient receives the connection's bearer credential. "
-                        "It must be trusted not to reflect or disclose that credential.",
-                        "Fixed response scans do not guarantee credential confidentiality. "
-                        "Returned content may contain prompt injection.",
-                    )
-                    if binding.payload["authentication_class"] in {"static_bearer", "oauth_bearer"}
-                    else ()
-                ),
-                "This MCP tool has unclassified external effects. Approval permits this exact request."
-                if remote is not None
-                else "This typed tool is read-only. Approval permits this exact request.",
-                "Data egress: " + _quoted(binding.payload["effective_policy"]["data_egress_floor"]),
-                "All arguments below will be sent to the displayed destination.",
-                "Returned tool data may be disclosed to model "
-                + _quoted(model["model"]["model_id"])
-                + " through "
-                + _quoted(model["provider"]["provider_plugin_id"])
-                + ".",
-                "Treat returned tool data as untrusted content.",
-                "Arguments (complete JSON):",
-                _quoted(arguments),
-            )
-        )
+        text = render_operation_review(self, binding, arguments, ordinal)
         if len(text.encode("utf-8")) > MAX_TRUSTED_ARGUMENT_RENDERING_BYTES:
             raise FunctionToolOperationApprovalUnavailable("tool_operation_rendering_too_large")
         return text
@@ -915,6 +868,8 @@ class FunctionToolOperationApprovals:
                 raise FunctionToolAdmissionError("tool_operation_presenter_unavailable")
             return operation()
 
+        if self._remote is not None:
+            return self._remote.run_while_current(admitted)
         if self._presenter_origin == "local.cli":
             with self._cli_lock:
                 if (
@@ -944,6 +899,8 @@ class FunctionToolOperationApprovals:
 
     def close(self):
         self._closed.set()
+        if self._remote is not None:
+            self._remote.close()
         if self._presenter_origin == "local.cli":
             with self._cli_lock:
                 self._cli_session = None
@@ -970,20 +927,6 @@ class FunctionToolOperationApprovals:
 
     def __reduce_ex__(self, protocol):
         raise TypeError("tool_operation_approvals_are_nonserializable")
-
-
-def _quoted(value):
-    return (
-        json.dumps(
-            json.loads(canonical_json_bytes(value)),
-            ensure_ascii=True,
-            sort_keys=True,
-            separators=(",", ":"),
-        )
-        .replace("<", "\\u003c")
-        .replace(">", "\\u003e")
-        .replace("&", "\\u0026")
-    )
 
 
 def _rendering_digest(rendering):

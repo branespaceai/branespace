@@ -7,6 +7,7 @@ export interface PluginLifecycleProjection {
   readonly name: string;
   readonly version: string;
   readonly sourceDiscovered: boolean;
+  readonly sourceOnly?: boolean;
   readonly sourceVersion: string | null;
   readonly sourceManifestDigest: string | null;
   readonly installed: boolean | null;
@@ -15,6 +16,7 @@ export interface PluginLifecycleProjection {
   readonly enabled: boolean | null;
   readonly activated: boolean;
   readonly runtimeLoaded: boolean;
+  readonly runtimeReconciliationRequired?: boolean | null;
   readonly preflightState: string | null;
   readonly preflightBlockers: readonly {
     readonly code: string;

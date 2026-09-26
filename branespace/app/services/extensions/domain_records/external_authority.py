@@ -141,7 +141,10 @@ def invoke_external_domain_record(
             raise ValueError
     except Exception:
         return _invocation_result("request_invalid")
-    if operation != "inspect_action" and expected_authority_scope_digest is not None:
+    if (
+        operation not in {"inspect_action", "read", "replace"}
+        and expected_authority_scope_digest is not None
+    ):
         return _invocation_result("unavailable")
 
     try:
@@ -278,6 +281,12 @@ def _invoke_external_domain_record(
         )
     except Exception:
         return _invocation_result("unavailable")
+    if (
+        request.operation != "inspect_action"
+        and expected_authority_scope_digest is not None
+        and not _matches_expected_inspection_scope(expected_authority_scope_digest, scope=scope)
+    ):
+        return _invocation_result("authority_conflict")
     try:
         _validate_request_against_preseal(request=request, preseal=preseal)
         provider_request, inbound_cursor = _request_for_provider(
@@ -411,7 +420,10 @@ def _invoke_external_domain_record(
                         pre_dispatch_state = "unavailable"
             if (
                 pre_dispatch_state == "ready"
-                and request.operation == "inspect_action"
+                and (
+                    request.operation == "inspect_action"
+                    or expected_authority_scope_digest is not None
+                )
                 and not _matches_expected_inspection_scope(
                     expected_authority_scope_digest,
                     scope=scope,
@@ -553,6 +565,7 @@ def _invocation_result(
     reasons = {
         "succeeded": _SUCCEEDED_REASON,
         "authority_denied": _DENIED_REASON,
+        "authority_conflict": "Domain-record authority changed. Reopen the record.",
         "unavailable": _UNAVAILABLE_REASON,
         "request_invalid": _REQUEST_INVALID_REASON,
         "outcome_unknown": _OUTCOME_UNKNOWN_REASON,

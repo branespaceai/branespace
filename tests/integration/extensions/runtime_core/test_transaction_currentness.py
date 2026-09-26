@@ -81,7 +81,7 @@ class TransactionCurrentnessTests(unittest.TestCase):
                     with (
                         closing(
                             manager.connect_existing_database(
-                                manager.database_path(fixture.app_home)
+                                manager.database_path(fixture.app_home), busy_timeout_ms=750
                             )
                         ) as connection,
                         SQLiteUnitOfWork(connection).transaction(),
@@ -96,10 +96,7 @@ class TransactionCurrentnessTests(unittest.TestCase):
             except BaseException as error:
                 outcomes.append(error)
 
-        with (
-            patch.object(manager, "DATABASE_BUSY_TIMEOUT_MS", 750),
-            patch.object(snapshot_imports, "_PLUGIN_RUNTIME_IMPORT_LOCK", ObservedLock()),
-        ):
+        with patch.object(snapshot_imports, "_PLUGIN_RUNTIME_IMPORT_LOCK", ObservedLock()):
             worker = threading.Thread(target=indexing_callback, daemon=True)
             worker.start()
             try:

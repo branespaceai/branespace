@@ -1,10 +1,11 @@
-import { Button, DropdownMenu, Icon } from "@brane-uikit";
+import { Badge, Button, DropdownMenu, Icon } from "@brane-uikit";
 import { Show, createUniqueId, type JSX } from "solid-js";
 import { AppearanceChoices } from "../appearance/AppearanceChoices";
 import { SHELL_THEMES, type ShellAppearance } from "../appearance/appearance";
 import type { WorkspaceCommand, WorkspaceUtilityState } from "../workspace/composition/ShellCompositionWorkspace";
 import type { SystemSection } from "../system/composition/SystemSurface";
 import type { OperationalStatusControl } from "../operational/OperationalStatus";
+import type { NotificationUnreadState } from "../notifications/controller";
 
 const SETTINGS_SECTIONS: readonly { section: SystemSection; label: string }[] = [
   { section: "registries", label: "Registries" },
@@ -24,6 +25,7 @@ export function SystemMenu(props: {
   workspace: WorkspaceUtilityState;
   releaseDifferenceCount: number;
   operationalStatus: OperationalStatusControl;
+  notificationUnread: NotificationUnreadState;
   appearance: ShellAppearance;
   onAppearanceChange(value: ShellAppearance): void;
   onWorkspaceCommand(command: WorkspaceCommand): void;
@@ -31,10 +33,17 @@ export function SystemMenu(props: {
   onOpenOnboarding(): void;
   onOpenAbout(): void;
   onOpenOperationalStatus(): void;
+  onOpenNotifications(): void;
   onCloseAutoFocus(): void;
   modules: () => JSX.Element;
 }) {
   const issueCountId = `system-operational-issues-${createUniqueId()}`;
+  const notificationCountId = `system-unread-notifications-${createUniqueId()}`;
+  const unreadDescription = () => `${props.notificationUnread.unavailable ? "Last known: " : ""}${props.notificationUnread.count} unread ${props.notificationUnread.count === 1 ? "notification" : "notifications"}${props.notificationUnread.unavailable ? "; current count unavailable" : ""}`;
+  const unreadBadge = (id?: string) => <Show when={(props.notificationUnread.count ?? 0) > 0}>
+    <Badge id={id} class="br-badge system-menu__notification-count" title={unreadDescription()}
+      aria-label={unreadDescription()}>{props.notificationUnread.count}</Badge>
+  </Show>;
   const statusTone = () => props.operationalStatus.unavailable ? "warning" :
     props.operationalStatus.issueCount > 0 ? "danger" : "success";
   const issueDescription = () => `${props.operationalStatus.unavailable ? "Last known: " : ""}${props.operationalStatus.issueCount} unresolved operational ${props.operationalStatus.issueCount === 1 ? "issue" : "issues"}${props.operationalStatus.unavailable ? "; current status unavailable" : ""}`;
@@ -43,7 +52,7 @@ export function SystemMenu(props: {
     <DropdownMenu.Trigger as={Button} ref={props.triggerRef}
       class="product-toolbar__action system-menu__trigger"
       classList={{ "product-toolbar__action--active": props.settingsOpen }} aria-label="Open System menu"
-      aria-describedby={props.operationalStatus.issueCount > 0 ? issueCountId : undefined}>
+      aria-describedby={[props.operationalStatus.issueCount > 0 ? issueCountId : "", (props.notificationUnread.count ?? 0) > 0 ? notificationCountId : ""].filter(Boolean).join(" ") || undefined}>
       <span>System</span>
       <Show when={props.operationalStatus.issueCount > 0}>
         <span id={issueCountId} class="system-menu__issue-count" role="status"
@@ -51,11 +60,15 @@ export function SystemMenu(props: {
           {props.operationalStatus.issueCount}
         </span>
       </Show>
+      {unreadBadge(notificationCountId)}
       <Icon name="chevron" />
     </DropdownMenu.Trigger>
     <DropdownMenu.Portal>
       <DropdownMenu.Content class="br-popup br-menu system-menu__content" aria-label="System options"
         onCloseAutoFocus={props.onCloseAutoFocus}>
+        <DropdownMenu.Item class="br-menu-item" textValue="Notification Center" aria-haspopup="dialog" onSelect={props.onOpenNotifications}>
+          <span>Notification Center</span>{unreadBadge()}
+        </DropdownMenu.Item>
         <SystemSubmenu label="Modules">{props.modules()}</SystemSubmenu>
         <Show when={props.releaseDifferenceCount > 0}>
           <DropdownMenu.Item class="br-menu-item" onSelect={() => props.onOpenSection("plugins")}>

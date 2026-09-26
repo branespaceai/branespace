@@ -1,0 +1,222 @@
+"""Canonical notice publication and monotonic local-operator attention."""
+
+from __future__ import annotations
+
+import uuid
+from dataclasses import dataclass, replace
+
+from branespace.kernel.domain.substrate.branes import RelationParticipant, RelationTargetType
+from branespace.kernel.domain.substrate.events import Event
+from branespace.kernel.domain.substrate.notifications import (
+    DISMISSED,
+    NOTIFICATION_BRANE_TYPE,
+    NOTIFICATION_EVENT_TYPES,
+    NOTIFICATION_SCOPE,
+    NOTIFICATION_SOURCE,
+    PUBLISHED,
+    READ,
+    Notification,
+    NotificationConflict,
+    NotificationDraft,
+    NotificationEvidence,
+    NotificationNotFound,
+    NotificationPage,
+    identity,
+)
+from branespace.kernel.ports.substrate.branes import BraneStore
+from branespace.kernel.ports.substrate.events import EventAppender
+from branespace.kernel.ports.substrate.notifications import NotificationRepository
+from branespace.kernel.ports.substrate.relations import RelationStore
+from branespace.kernel.ports.substrate.transactions import (
+    ScopedTransactionManager,
+    TransactionScope,
+)
+
+
+@dataclass
+class NotificationService:
+    store: NotificationRepository
+    events: EventAppender
+    branes: BraneStore
+    relations: RelationStore
+    transactions: ScopedTransactionManager
+
+    def publish(self, draft: NotificationDraft, *, scope: TransactionScope) -> Notification:
+        self.transactions.require_active(scope)
+        if type(draft) is not NotificationDraft:
+            raise TypeError("publication requires an exact notification draft")
+        self.store.require_ready()
+        current = self.store.get(draft.notification_id)
+        if current is not None:
+            if current.draft != draft:
+                raise NotificationConflict("notification identity has different immutable facts")
+            return current
+        return self._record(PUBLISHED, draft, None, actor_id=draft.source_id)
+
+    def mark_read(
+        self, notification_id: str, *, scope: TransactionScope, actor_id: str = NOTIFICATION_SCOPE
+    ) -> Notification:
+        return self._attention(notification_id, READ, scope=scope, actor_id=actor_id)
+
+    def dismiss(
+        self, notification_id: str, *, scope: TransactionScope, actor_id: str = NOTIFICATION_SCOPE
+    ) -> Notification:
+        return self._attention(notification_id, DISMISSED, scope=scope, actor_id=actor_id)
+
+    def _attention(self, notification_id, event_type, *, scope, actor_id):
+        self.transactions.require_active(scope)
+        if actor_id != NOTIFICATION_SCOPE:
+            raise ValueError("notification attention belongs to the local operator")
+        identity(notification_id)
+        self.store.require_ready()
+        current = self.store.get(notification_id)
+        if current is None:
+            raise NotificationNotFound("notification was not found")
+        if current.is_dismissed or (event_type == READ and current.is_read):
+            return current
+        return self._record(event_type, current.draft, current, actor_id=actor_id)
+
+    def _record(self, event_type, draft, current, *, actor_id):
+        event = self.events.append(
+            event_type=event_type,
+            actor_id=actor_id,
+            source=NOTIFICATION_SOURCE,
+            payload={
+                "schema_version": 1,
+                "notification_id": draft.notification_id,
+                "scope": NOTIFICATION_SCOPE,
+                "revision": 1 if current is None else current.revision + 1,
+                **({"notice": draft.payload()} if event_type == PUBLISHED else {}),
+            },
+        )
+        result = notification_from_event(event, current)
+        project_notification_links(result, self.branes, self.relations)
+        self.store.put(result, event=event)
+        return result
+
+    def unread_count(self) -> int:
+        return self.store.unread_count()
+
+    def list_page(
+        self, *, limit: int = 50, before: str | None = None, include_dismissed: bool = False
+    ) -> NotificationPage:
+        return self.store.list_page(limit=limit, before=before, include_dismissed=include_dismissed)
+
+
+def notification_from_event(event: Event, current: Notification | None) -> Notification:
+    """Validate a closed canonical history; replay never invokes its producer."""
+    payload = event.payload
+    fields = {"schema_version", "notification_id", "scope", "revision"}
+    if event.event_type == PUBLISHED:
+        fields.add("notice")
+    if (
+        event.source != NOTIFICATION_SOURCE
+        or event.event_type not in NOTIFICATION_EVENT_TYPES
+        or set(payload) != fields
+        or type(payload["schema_version"]) is not int
+        or payload["schema_version"] != 1
+        or payload["scope"] != NOTIFICATION_SCOPE
+        or type(payload["revision"]) is not int
+        or payload["revision"] != (1 if current is None else current.revision + 1)
+    ):
+        raise ValueError("notification canonical history is invalid")
+    if event.event_type == PUBLISHED:
+        draft = NotificationDraft.from_payload(payload["notice"])
+        if current is not None or payload["notification_id"] != draft.notification_id:
+            raise ValueError("notification publication identity is invalid")
+        if event.actor_id != draft.source_id:
+            raise ValueError("notification publication attribution is invalid")
+        return Notification(
+            **{**draft.payload(), "evidence": draft.evidence},
+            published_sequence=event.sequence,
+            published_event_id=event.id,
+            created_at=event.created_at,
+            last_event_sequence=event.sequence,
+        )
+    if (
+        current is None
+        or payload["notification_id"] != current.notification_id
+        or current.is_dismissed
+        or (event.event_type == READ and current.is_read)
+        or event.actor_id != NOTIFICATION_SCOPE
+        or event.sequence <= current.last_event_sequence
+    ):
+        raise ValueError("notification attention history is inconsistent")
+    return replace(
+        current,
+        read_at=current.read_at or event.created_at,
+        dismissed_at=event.created_at if event.event_type == DISMISSED else None,
+        revision=payload["revision"],
+        last_event_sequence=event.sequence,
+    )
+
+
+def project_notification_links(notice, branes: BraneStore, relations: RelationStore) -> None:
+    current = branes.get_brane(notice.notification_id)
+    if current is None:
+        branes.create_brane(
+            brane_id=notice.notification_id,
+            brane_type=NOTIFICATION_BRANE_TYPE,
+            source_event_id=notice.published_event_id,
+        )
+    elif (
+        current.brane_type != NOTIFICATION_BRANE_TYPE
+        or current.source_event_id != notice.published_event_id
+    ):
+        raise NotificationConflict("notification identity belongs to another durable fact")
+    for relation_id, participants in notification_evidence_links(notice):
+        current_relation = relations.get_relation(relation_id)
+        if current_relation is None:
+            relations.create_relation(
+                relation_id=relation_id,
+                relation_type="core.notification.evidence",
+                participants=participants,
+                source_event_id=notice.published_event_id,
+            )
+        else:
+            _require_evidence_relation(notice, current_relation, relation_id, participants)
+
+
+def require_notification_evidence(notice: Notification, relations: RelationStore) -> None:
+    """Inspect only this notice's bounded links; a read never repairs missing evidence."""
+    for relation_id, participants in notification_evidence_links(notice):
+        _require_evidence_relation(
+            notice, relations.get_relation(relation_id), relation_id, participants
+        )
+
+
+def _require_evidence_relation(notice, relation, relation_id, participants):
+    if (
+        relation is None
+        or relation.id != relation_id
+        or relation.relation_type != "core.notification.evidence"
+        or relation.participants != participants
+        or relation.source_event_id != notice.published_event_id
+        or relation.schema_version != 1
+        or relation.weight != 1.0
+    ):
+        raise NotificationConflict("notification evidence identity is inconsistent")
+
+
+def notification_evidence_links(notice: Notification):
+    """Derive the same exact projection identities for publication, reads, and replay."""
+    evidence = list(notice.evidence)
+    if notice.source_kind == "plugin":
+        origin = NotificationEvidence(RelationTargetType.PLUGIN, notice.source_id)
+        if origin not in evidence:
+            evidence.append(origin)
+    for item in evidence:
+        if (item.target_type, item.target_id) == (RelationTargetType.BRANE, notice.notification_id):
+            raise ValueError("notification evidence cannot refer to itself")
+        relation_id = str(
+            uuid.uuid5(
+                uuid.NAMESPACE_URL, f"{notice.notification_id}:{item.target_type}:{item.target_id}"
+            )
+        )
+        participants = (
+            RelationParticipant(
+                "notification", RelationTargetType.BRANE, notice.notification_id, 1
+            ),
+            RelationParticipant("evidence", item.target_type, item.target_id, 2),
+        )
+        yield relation_id, participants

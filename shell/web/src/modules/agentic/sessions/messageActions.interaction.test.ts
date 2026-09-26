@@ -1,12 +1,54 @@
 import { createWorkspaceFixture } from "../interactionFixtures/workspace.test.fixture";
 import { describe, test, vi, expect } from "vitest";
-import { completedSessionTurn, completedSubmission, sessionWithTurn, emptySession, SESSION_ID } from "../interactionFixtures/sessions.test.fixture";
+import { completedSessionTurn, completedSubmission, functionToolSessionTurn, sessionWithTurn, emptySession, SESSION_ID } from "../interactionFixtures/sessions.test.fixture";
 import type { AgenticModuleBindings } from "../workspace/module";
-import { waitForElement, waitFor } from "../interactionFixtures/browser.test.fixture";
+import { deferred, queryButton, selectComposerProfile, waitForElement, waitFor } from "../interactionFixtures/browser.test.fixture";
 import { renderSessionMessage } from "./messages";
 import type { AgentSessionTurn } from "../../../contracts/agents/agentic";
+import { functionToolOperations, CONVERSATION_TOOL_PROFILE } from "../../../../test-support/functionToolConversation";
+import { defaultSequentialCatalog, SEQUENTIAL_PRESET_ID } from "../interactionFixtures/profiles.test.fixture";
 describe("Agentic workspace interaction boundary", () => {
   const { renderAgentic, disposeRenderedAgenticViews } = createWorkspaceFixture();
+
+  test("reviews the failed turn's exact profile after switching the composer without sending again", async () => {
+    const failed = functionToolSessionTurn("failed");
+    const tools = functionToolOperations();
+    const review = deferred<"closed" | "cancelled">();
+    const open = vi.fn<NonNullable<AgenticModuleBindings["onOpenFunctionToolProfileDetails"]>>(() => review.promise);
+    const { host, operations } = await renderAgentic({
+      functionTools: tools,
+      durableSession: sessionWithTurn(emptySession(), failed),
+      sequentialCatalog: { ...defaultSequentialCatalog(), defaultPresetId: CONVERSATION_TOOL_PROFILE.presetId },
+      onOpenFunctionToolProfileDetails: open,
+    });
+    expect(host.textContent).toContain("Core couldn’t start the Agent, and the cause has not been established.");
+    expect(host.querySelector(".agentic-history")?.textContent).not.toContain("Review its Profile and permissions");
+    expect(open).not.toHaveBeenCalled();
+    selectComposerProfile(host, SEQUENTIAL_PRESET_ID);
+    await waitFor(() => !host.querySelector(".agentic-form")?.hasAttribute("aria-busy"));
+    const goal = host.querySelector<HTMLTextAreaElement>("textarea")!;
+    goal.value = "Keep this new draft.";
+    goal.dispatchEvent(new Event("input", { bubbles: true }));
+    const action = queryButton(host, "Review profile")!;
+    action.click();
+    action.click();
+    expect(open).toHaveBeenCalledExactlyOnceWith({
+      presetId: failed.selection.presetId,
+      expectedRevision: failed.selection.presetRevision,
+      computerAllowance: 16,
+      delegationLifetimeSeconds: 1800,
+    });
+    expect(action.disabled).toBe(true);
+    review.resolve("closed");
+    await waitFor(() => !action.disabled);
+    expect(host.querySelector<HTMLButtonElement>(".agentic-profile-trigger")?.value).toBe(SEQUENTIAL_PRESET_ID);
+    expect(goal.value).toBe("Keep this new draft.");
+    expect(tools.submit).not.toHaveBeenCalled();
+    expect(tools.decideInitial).not.toHaveBeenCalled();
+    expect(tools.refreshFunctionToolCatalogs).not.toHaveBeenCalled();
+    expect(operations.submitAgentSessionTurn).not.toHaveBeenCalled();
+    expect(operations.grantModelOnlyRunAuthority).not.toHaveBeenCalled();
+  });
 
 
   test("renders minimal messages and exposes exact copy and response-fork actions", async () => {

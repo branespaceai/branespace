@@ -1,24 +1,17 @@
 from __future__ import annotations
 
-import asyncio
 import inspect
-import io
 import tempfile
 import unittest
-from contextlib import redirect_stdout
 from pathlib import Path
-from types import SimpleNamespace
 from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 
 from branespace.app.server.application.main import (
-    SERVER_GRACEFUL_REQUEST_DRAIN_TIMEOUT_SECONDS,
     create_server_app,
     run_server,
 )
-from branespace.bootstrap.home.installed_runtime import load_installed_runtime_metadata
-from branespace.bootstrap.home.paths import ensure_home
 from branespace.data_layer.sqlite.database.manager import database_path
 from branespace.kernel.domain.substrate.status import (
     KernelStatus,
@@ -416,6 +409,7 @@ class HttpShellAuthorityHandoffTests(unittest.TestCase):
                     "branespace.app.server.application.main.MemoryRevectorizationWakeWorker",
                     return_value=StubMemoryRevectorizationWakeWorker(),
                 ),
+                patch("branespace.app.server.application.main.AppMemoryManagerEndpoint"),
                 patch(
                     "branespace.app.server.application.main.ProductionSequentialHttpChallengeOwnerFactory"
                 ),
@@ -450,127 +444,32 @@ class HttpShellAuthorityHandoffTests(unittest.TestCase):
         self.assertNotIn("local-secret", runtime_load_stack_strings)
         self.assertNotIn("handoff-secret", runtime_load_stack_strings)
 
-    def test_run_server_prints_trusted_shell_launch_url_and_wires_same_code(
-        self,
-    ) -> None:
-        class FlushTrackingStream(io.StringIO):
-            def __init__(self) -> None:
-                super().__init__()
-                self.flush_count = 0
-
-            def flush(self) -> None:
-                self.flush_count += 1
-                super().flush()
-
+    def test_run_server_delegates_shell_launch_to_controlled_core_supervisor(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            root = Path(tmpdir)
-            app_home = root / ".branespace"
-            ensure_home(app_home)
-            plugin_source_root = root / "plugin-sources"
-            sentinel_app = SimpleNamespace(
-                state=SimpleNamespace(
-                    shell_authority_handoff_launch_url=(
-                        "http://127.0.0.1:5173/#branespace_handoff=generated-code"
-                    )
-                )
-            )
-            stdout = FlushTrackingStream()
-            events: list[str] = []
-
-            def fake_create_server_app(**kwargs: object) -> object:
-                events.append("create_server_app")
-                return sentinel_app
-
-            def fake_uvicorn_run(
-                *,
-                uvicorn: object,
-                app: object,
-                host: str,
-                port: int,
-                request_drain_signal: asyncio.Event,
-                timeout_graceful_shutdown: int,
-            ) -> None:
-                events.append("uvicorn_run")
-                self.assertEqual(stdout.flush_count, 1)
-                self.assertIs(app, sentinel_app)
-                self.assertEqual(uvicorn.__name__, "uvicorn")
-                self.assertIs(
-                    request_drain_signal,
-                    create_app.call_args.kwargs["request_drain_signal"],
-                )
-                self.assertEqual(host, "127.0.0.1")
-                self.assertEqual(port, 8765)
-                self.assertEqual(
-                    timeout_graceful_shutdown,
-                    SERVER_GRACEFUL_REQUEST_DRAIN_TIMEOUT_SECONDS,
-                )
-                self.assertFalse(hasattr(sentinel_app.state, "shell_authority_handoff_launch_url"))
-
+            app_home = Path(tmpdir) / "home"
+            plugin_source_root = Path(tmpdir) / "plugins"
             with (
                 patch(
-                    "branespace.app.server.application.main.create_server_app",
-                    side_effect=fake_create_server_app,
-                ) as create_app,
-                patch(
-                    "branespace.app.server.application.main._run_uvicorn",
-                    side_effect=fake_uvicorn_run,
-                ) as uvicorn_run,
-                redirect_stdout(stdout),
+                    "branespace.app.runtime.web_shell.development_supervisor.run_development_server",
+                    return_value=0,
+                ) as supervise,
+                patch("branespace.app.server.application.main.create_server_app") as create,
             ):
-                code = run_server(
-                    app_home=app_home,
-                    plugin_source_roots=(plugin_source_root,),
-                    shell_launch_url="http://127.0.0.1:5173/#old",
+                self.assertEqual(
+                    run_server(
+                        app_home=app_home,
+                        plugin_source_roots=(plugin_source_root,),
+                        shell_launch_url="http://127.0.0.1:5173/#old",
+                    ),
+                    0,
                 )
-
-            output = stdout.getvalue()
-            self.assertEqual(code, 0)
-            self.assertIn(
-                "Trusted Web Shell launch URL: "
-                "http://127.0.0.1:5173/#branespace_handoff=generated-code",
-                output,
-            )
-            self.assertNotIn("authority_token", output)
-            self.assertNotIn("local-secret", output)
-            self.assertEqual(
-                events,
-                [
-                    "create_server_app",
-                    "uvicorn_run",
-                ],
-            )
-            create_app.assert_called_once()
-            metadata = load_installed_runtime_metadata(app_home)
-            self.assertIsNotNone(metadata)
-            self.assertEqual(
-                create_app.call_args.kwargs["installed_runtime_installation_id"],
-                metadata.installation_id,
-            )
-            self.assertIsNotNone(create_app.call_args.kwargs["supervisor_lifetime_id"])
-            self.assertEqual(create_app.call_args.kwargs["app_home"], app_home)
-            self.assertEqual(
-                create_app.call_args.kwargs["plugin_source_roots"],
-                (plugin_source_root,),
-            )
-            self.assertEqual(
-                create_app.call_args.kwargs["local_shell_authority_handoff_shell_url"],
-                "http://127.0.0.1:5173/#old",
-            )
-            self.assertNotIn(
-                "local_shell_authority_handoff_code_factory",
-                create_app.call_args.kwargs,
-            )
-            self.assertNotIn(
-                "local_shell_authority_handoff_code",
-                create_app.call_args.kwargs,
-            )
-            uvicorn_run.assert_called_once_with(
-                uvicorn=unittest.mock.ANY,
-                app=sentinel_app,
+            create.assert_not_called()
+            supervise.assert_called_once_with(
+                app_home=app_home,
                 host="127.0.0.1",
                 port=8765,
-                request_drain_signal=create_app.call_args.kwargs["request_drain_signal"],
-                timeout_graceful_shutdown=(SERVER_GRACEFUL_REQUEST_DRAIN_TIMEOUT_SECONDS),
+                plugin_source_roots=(plugin_source_root,),
+                shell_launch_url="http://127.0.0.1:5173/#old",
             )
 
     def test_shell_launch_url_preserves_path_and_query_while_replacing_fragment(

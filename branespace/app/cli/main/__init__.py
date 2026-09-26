@@ -24,6 +24,7 @@ from branespace.app.cli.commands.agentic.computer_executions import (
 )
 from branespace.app.cli.commands.common import (
     administration,
+    channels,
     onboarding,
     plugin_registries,
     spatial,
@@ -71,6 +72,11 @@ def build_parser() -> argparse.ArgumentParser:
     )
 
     register_backup_parsers(subcommands)
+
+    channels.register_channel_parsers(
+        subcommands, add_home_argument=add_home_argument,
+        add_plugin_source_roots_argument=add_plugin_source_roots_argument,
+    )
 
     agent_tools.register_agent_tool_parsers(
         subcommands,

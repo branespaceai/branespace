@@ -432,14 +432,23 @@ def _reconcile_settled_indexing_failures(owner):
         with operational_connection(owner.app_home, readonly=True) as connection:
             failures = list_active_failures(connection, limit=100, after=after)
         for failure in failures:
-            if failure.operation != OPERATION or failure.outcome != "outcome_unknown":
+            if failure.operation != OPERATION:
                 continue
             for item in failure.evidence:
                 if item.target_type is not RelationTargetType.JOB:
                     continue
                 with operational_connection(owner.app_home, readonly=True) as connection:
                     prior = read_recovery_record(connection, item.target_id)
-                    if prior is None or prior.terminal_provider_outcome != "not_committed":
+                    if prior is None:
+                        continue
+                    # Known failures need current availability proof, including
+                    # a promotion whose resolution observation was missed.
+                    # Unknown effects retain their independent abort/history
+                    # proof requirements even when a successor is available.
+                    if (
+                        failure.outcome == "outcome_unknown"
+                        and prior.terminal_provider_outcome != "not_committed"
+                    ):
                         continue
                     promoted = read_promoted_recovery_record(
                         connection, prior.maintenance_route_digest

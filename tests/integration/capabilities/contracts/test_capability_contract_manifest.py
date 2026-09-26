@@ -32,6 +32,9 @@ from branespace.kernel.services.extensions.plugins.activation import (
     manifest_contract_payload,
     plugin_is_currently_activated,
 )
+from branespace.kernel.services.extensions.plugins.source_catalog import (
+    is_source_only_contract_manifest,
+)
 from tests.support.capabilities.capability_contract_fixture import (
     valid_manifest_data,
     valid_package_value,
@@ -133,8 +136,37 @@ class CapabilityContractManifestTests(unittest.TestCase):
         source_manifest = PluginManifest.from_source_mapping(data)
 
         self.assertEqual(source_manifest.entrypoints, {})
+        self.assertTrue(is_source_only_contract_manifest(source_manifest))
         with self.assertRaisesRegex(PluginManifestValidationError, "entrypoints must not be empty"):
             PluginManifest.from_mapping(data)
+
+    def test_source_only_presentation_never_hides_executable_or_effect_declarations(self) -> None:
+        data = valid_manifest_data()
+        data["entrypoints"] = {}
+        data["capabilities"] = {"contracts": [valid_package_value()]}
+        for field, value in (
+            ("entrypoints", {"python": "fixture_run:register"}),
+            ("runtime_artifacts", ["fixture_run.py"]),
+            ("streams", ["fixture.events"]),
+            ("migrations", ["migrations/001.sql"]),
+        ):
+            with self.subTest(field=field):
+                changed = deepcopy(data)
+                changed[field] = value
+                self.assertFalse(
+                    is_source_only_contract_manifest(PluginManifest.from_source_mapping(changed))
+                )
+        for field, value in (
+            ("contracts", []),
+            ("provides", [{"name": "fixture.run", "risk_class": "high"}]),
+            ("requires", ["fixture.run"]),
+        ):
+            with self.subTest(capability_field=field):
+                changed = deepcopy(data)
+                changed["capabilities"][field] = value
+                self.assertFalse(
+                    is_source_only_contract_manifest(PluginManifest.from_source_mapping(changed))
+                )
 
     def test_contract_declaration_changes_activation_digest(self) -> None:
         before = PluginManifest.from_source_mapping(valid_manifest_data())

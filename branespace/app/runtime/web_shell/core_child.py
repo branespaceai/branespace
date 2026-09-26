@@ -75,6 +75,7 @@ def _core_child_main(argv: list[str] | None = None) -> int:
             issue_initial_trusted_shell_launch=args.issue_initial_pairing,
             request_drain_signal=request_drain_signal,
             request_runtime_rollover=runtime_rollover_latch.request,
+            reconcile_standard_agentic_foundation_on_start=args.development_foundation,
         )
         launch_url = getattr(app.state, "shell_authority_handoff_launch_url", None)
         if args.issue_initial_pairing:
@@ -276,6 +277,7 @@ def _parse_core_child_args(argv: list[str] | None) -> argparse.Namespace:
     parser.add_argument("--control-fd", type=int, required=True)
     parser.add_argument("--issue-initial-pairing", action="store_true")
     parser.add_argument("--listener-already-active", action="store_true")
+    parser.add_argument("--development-foundation", action="store_true")
     args = parser.parse_args(argv)
     if (
         not args.home.is_absolute()

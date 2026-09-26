@@ -122,6 +122,7 @@ from ..sources.coordinates import RelevanceHostLocalSourceCoordinate
 from ..sources.routes import ActivatedRelevanceSource, SealedRelevanceRoute
 from .context import RelevanceQueryLocalExecutionBinding
 from .embedding_authority import require_embedding_grant
+from .query_recovery import prepare_query_recovery_revalidation
 
 
 @dataclass(frozen=True, slots=True, repr=False)
@@ -371,6 +372,12 @@ class _ProductionRelevanceResolver:
                 embedding_child=query_child,
                 revalidate_operation_authority=revalidate_operation_authority,
                 revalidate_release_currentness=revalidate_release_currentness,
+                revalidate_recovery_currentness=prepare_query_recovery_revalidation(
+                    resolver=self,
+                    sealed_route=sealed_route,
+                    selected=selected,
+                    maintenance_scope=maintenance_scope,
+                ),
                 vault=self._vault,
             )
         except RelevanceHostLocalExecutionUnavailable:
@@ -701,11 +708,13 @@ class _ProductionRelevanceResolver:
             snapshot.plugin_version != artifact.plugin_version
             or snapshot.manifest_digest != artifact.manifest_digest
         ):
-            raise RelevanceSettingsReviewNeeded(RelevanceSettingsReview(
-                plugin_id=artifact.plugin_id,
-                saved_version=snapshot.plugin_version,
-                current_version=artifact.plugin_version,
-            ))
+            raise RelevanceSettingsReviewNeeded(
+                RelevanceSettingsReview(
+                    plugin_id=artifact.plugin_id,
+                    saved_version=snapshot.plugin_version,
+                    current_version=artifact.plugin_version,
+                )
+            )
         document = validate_plugin_settings_document(snapshot.settings, artifact.schema)
         targets = self._eligible_embedding_targets(
             document,
@@ -916,12 +925,24 @@ def create_production_relevance_composition(
         database_sessions=database_sessions,
         vault=vault,
     )
+    maintenance = create_relevance_host_projection_maintenance_runtime(
+        app_home=home,
+        plugin_source_roots=roots,
+        mounted_runtime=mounted_runtime,
+        database_sessions=database_sessions,
+        resolve_embedding_preplan=resolver.resolve_embedding_preplan,
+        complete_provider_plan=resolver.complete_provider_plan,
+        vault=vault,
+        poll_interval_seconds=poll_interval_seconds,
+        max_attempts_per_cycle=max_attempts_per_cycle,
+    )
     query_service = ProductionRelevanceQueryService(
         app_home=home,
         plugin_source_roots=roots,
         mounted_runtime=mounted_runtime,
         database_sessions=database_sessions,
         resolve_host_local_execution_binding=resolver.resolve_query_binding,
+        host_local_maintenance_pending=maintenance.incremental_maintenance_pending,
         vault=vault,
     )
     ceremony = RelevanceAuthorizationCeremony(
@@ -940,17 +961,6 @@ def create_production_relevance_composition(
             resolve_embedding_preplan=resolver.resolve_embedding_preplan,
             complete_provider_plan=resolver.complete_provider_plan,
         ),
-    )
-    maintenance = create_relevance_host_projection_maintenance_runtime(
-        app_home=home,
-        plugin_source_roots=roots,
-        mounted_runtime=mounted_runtime,
-        database_sessions=database_sessions,
-        resolve_embedding_preplan=resolver.resolve_embedding_preplan,
-        complete_provider_plan=resolver.complete_provider_plan,
-        vault=vault,
-        poll_interval_seconds=poll_interval_seconds,
-        max_attempts_per_cycle=max_attempts_per_cycle,
     )
     return ProductionRelevanceComposition(
         query_service=query_service,

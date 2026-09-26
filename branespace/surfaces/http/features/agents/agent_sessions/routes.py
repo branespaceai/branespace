@@ -99,9 +99,11 @@ async def wait_for_agent_session_corpus_revision(
 ) -> JSONResponse:
     """Wait for metadata-only semantic-projection invalidation advancement.
 
-    The opaque cursor covers relevant canonical Agent-session/turn facts and
-    the exact semantic provider lifecycle without disclosing either class of
-    event or any user content.
+    The opaque cursor covers relevant canonical Agent-session/turn facts,
+    plugin lifecycle, feedback, and host-local relevance projection jobs.
+    Feedback-only intervals are marked
+    so presentation may refresh ranking without removing eligible content.
+    No event payload, identity, or user content is disclosed.
     """
 
     require_authority(services, authorization)

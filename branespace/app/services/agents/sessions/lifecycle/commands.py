@@ -61,6 +61,9 @@ from branespace.app.services.agents.sessions.lifecycle.command_support import (
 )
 from branespace.app.services.agents.sessions.projections import queries
 from branespace.app.services.agents.sessions.projections.queries import _limit
+from branespace.app.services.governance.notifications.completions import (
+    publish_agent_turn_completion,
+)
 from branespace.bootstrap.adapters.object_store.local.store import LocalObjectStore
 from branespace.bootstrap.home.paths import resolve_home
 from branespace.data_layer.sqlite.agents.conversation_turns.history import (
@@ -358,7 +361,7 @@ class AgentSessionService:
         turn_id = validate_uuid("turn_id", turn_id)
         self._require_ready()
         self._require_source_contract()
-        return turn_state.cancel_turn(
+        result = turn_state.cancel_turn(
             app_home=self._app_home,
             clock=self._clock,
             session_id=session_id,
@@ -368,6 +371,8 @@ class AgentSessionService:
             actor_id=actor_id,
             origin=origin,
         )
+        publish_agent_turn_completion(self._app_home, turn_id)
+        return result
 
     def list_sessions(
         self,
@@ -589,7 +594,7 @@ class AgentSessionService:
         cancellation state. This operation never interrupts or rolls back a
         dispatched provider effect.
         """
-        return turn_state.settle_requested_cancellation(
+        result = turn_state.settle_requested_cancellation(
             app_home=self._app_home,
             clock=self._clock,
             claimed=claimed,
@@ -600,6 +605,9 @@ class AgentSessionService:
             move_id=move_id,
             actor_id=actor_id,
         )
+        if result is not None:
+            publish_agent_turn_completion(self._app_home, result.turn_id)
+        return result
 
     def claim_next_turn(self, *, generation_id: str) -> AgentSessionTurnRecord | None:
         from branespace.app.services.agents.sessions.lifecycle.submission import (
@@ -647,7 +655,7 @@ class AgentSessionService:
         agent_run_authority_scope: str,
         actor_id: str | None = AGENT_SESSION_ACTOR_ID,
     ) -> AgentSessionTurnRecord:
-        return completion.complete_turn(
+        result = completion.complete_turn(
             app_home=self._app_home,
             clock=self._clock,
             claimed=claimed,
@@ -659,6 +667,8 @@ class AgentSessionService:
             agent_run_authority_scope=agent_run_authority_scope,
             actor_id=actor_id,
         )
+        publish_agent_turn_completion(self._app_home, result.turn_id)
+        return result
 
     def complete_sequential_turn(
         self,
@@ -672,7 +682,7 @@ class AgentSessionService:
         _constructed_output=None,
     ) -> AgentSessionTurnRecord:
         """Publish one freshly proven ADR-123 terminal result into its conversation."""
-        return completion.complete_sequential_turn(
+        result = completion.complete_sequential_turn(
             app_home=self._app_home,
             clock=self._clock,
             claimed=claimed,
@@ -683,6 +693,8 @@ class AgentSessionService:
             actor_id=actor_id,
             _constructed_output=_constructed_output,
         )
+        publish_agent_turn_completion(self._app_home, result.turn_id)
+        return result
 
     def fail_turn(
         self,
@@ -702,7 +714,7 @@ class AgentSessionService:
         agent_run_authority_scope: str | None = None,
         actor_id: str | None = AGENT_SESSION_ACTOR_ID,
     ) -> AgentSessionTurnRecord:
-        return turn_state.fail_turn(
+        result = turn_state.fail_turn(
             app_home=self._app_home,
             clock=self._clock,
             claimed=claimed,
@@ -720,6 +732,8 @@ class AgentSessionService:
             agent_run_authority_scope=agent_run_authority_scope,
             actor_id=actor_id,
         )
+        publish_agent_turn_completion(self._app_home, result.turn_id)
+        return result
 
     def submission_turn_id(
         self,
@@ -740,7 +754,10 @@ class AgentSessionService:
 
     def reconcile_interrupted_turns(self) -> AgentSessionRecoveryResult:
         self._require_ready()
-        return turn_state.reconcile_interrupted_turns(app_home=self._app_home, clock=self._clock)
+        result = turn_state.reconcile_interrupted_turns(app_home=self._app_home, clock=self._clock)
+        for turn_id in result.outcome_unknown_turn_ids:
+            publish_agent_turn_completion(self._app_home, turn_id)
+        return result
 
     def _selection_from_current_preset(
         self,

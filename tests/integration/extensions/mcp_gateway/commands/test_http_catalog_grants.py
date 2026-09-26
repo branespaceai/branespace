@@ -9,11 +9,20 @@ from uuid import uuid4
 from branespace.app.server.features.agents.sequential_agent_run_composition_presets.function_tools import (
     AppFunctionToolPresetEndpoint,
 )
+from branespace.app.services.governance.connections import update_connection
 from branespace.app.services.governance.connections.catalog.authority import (
     RemoteCatalogAuthorityOutcomeUnknown,
+    RemoteCatalogAuthorityUnavailable,
+    RemoteCatalogOAuthReauthorizationRequired,
 )
+from branespace.app.services.governance.connections.catalog.sources import (
+    create_custom_remote_source,
+    update_custom_remote_source,
+)
+from branespace.kernel.domain.tools.remote.sources import CUSTOM_REMOTE_SOURCE_SCHEMA_ID
 from tests.integration.extensions.mcp_gateway.catalog import test_catalog_authority as fixture
 from tests.support.connections.fixtures import last_event_sequence
+from tests.support.extensions.mcp_gateway import save_client_selection
 
 from . import test_http_client_selection as http_fixture
 
@@ -163,3 +172,96 @@ class RemoteCatalogGrantHttpTests(unittest.TestCase):
         self.assertIn("inspect", response.text)
         self.assertNotIn("fixture-private", response.text)
         self.assertEqual(response.headers["cache-control"], "no-store")
+
+    def test_only_proven_oauth_parent_drift_produces_reauthorization_recovery_code(self):
+        for failure, expected_status, expected_detail in (
+            (
+                RemoteCatalogOAuthReauthorizationRequired("fixture-private"),
+                409,
+                "remote_oauth_reauthorization_required",
+            ),
+            (
+                RemoteCatalogAuthorityUnavailable("fixture-private"),
+                503,
+                "Remote tool setup is unavailable.",
+            ),
+        ):
+            with (
+                self.subTest(failure=type(failure).__name__),
+                patch.object(self.endpoint._authority, "inspect_saved", side_effect=failure),
+            ):
+                response = self.client.get(self.base + "/catalog-authority", params=self.query)
+            self.assertEqual(response.status_code, expected_status, response.text)
+            self.assertEqual(response.json(), {"detail": expected_detail})
+            self.assertNotIn("fixture-private", response.text)
+            self.assertEqual(response.headers["cache-control"], "no-store")
+
+    def test_renaming_connection_requires_explicit_client_review_without_rebinding(self):
+        self.review()
+        update_connection(
+            home=self.f.home,
+            plugin_source_roots=self.f.roots,
+            connection_id=self.f.connection.connection_id,
+            display_name="Renamed connection",
+            settings={"endpoint": fixture.ENDPOINT},
+            secret_refs={},
+            command_origin="local.cli",
+        )
+        self._assert_explicit_client_review_recovers()
+
+    def test_changed_custom_source_requires_explicit_client_review_without_rebinding(self):
+        declared = next(
+            facet
+            for owner in self.f.runtime.function_tool_contributions
+            for facet in owner.remote_sources
+            if facet.payload["authentication_class"] == "none"
+        )
+        content = {key: value for key, value in declared.payload.items() if key != "source_id"} | {
+            "schema_id": CUSTOM_REMOTE_SOURCE_SCHEMA_ID
+        }
+        command = {
+            "home": self.f.home,
+            "plugin_source_roots": self.f.roots,
+            "connection_id": self.f.connection.connection_id,
+            "command_origin": "local.cli",
+        }
+        source = create_custom_remote_source(**command, content=content)
+        query = dict(self.f.query, source_id=source.source_brane_id)
+        authority = self.endpoint._authority
+        save_client_selection(authority, query=query, options=authority.client_options(**query))
+        self.base = "/api/v1/agent-tool-remote-sources/" + source.source_brane_id
+        self.review()
+        update_custom_remote_source(
+            **command,
+            source_brane_id=source.source_brane_id,
+            expected_revision=source.revision,
+            content=content | {"public_name": "Reviewed source name changed"},
+        )
+        self._assert_explicit_client_review_recovers()
+
+    def _assert_explicit_client_review_recovers(self):
+        before = last_event_sequence(self.f.home)
+        with patch("socket.getaddrinfo", side_effect=AssertionError("review did DNS")):
+            for _ in range(2):
+                blocked = self.client.get(self.base + "/catalog-authority", params=self.query)
+                self.assertEqual(blocked.status_code, 409, blocked.text)
+                self.assertEqual(blocked.json(), {"detail": "remote_client_selection_required"})
+                self.assertEqual(blocked.headers["cache-control"], "no-store")
+            options = self.client.get(self.base + "/remote-client-options", params=self.query)
+            self.assertEqual(options.status_code, 200, options.text)
+            self.assertEqual(last_event_sequence(self.f.home), before)
+            values = options.json()
+            selected = self.client.put(
+                self.base + "/remote-client-binding",
+                json=dict(
+                    self.query,
+                    remote_client_options_snapshot_id=values["remote_client_options_snapshot_id"],
+                    option_id=values["options"][0]["option_id"],
+                    expected_revision=values["selection_revision"],
+                    idempotency_key=str(uuid4()),
+                ),
+            )
+            self.assertEqual(selected.status_code, 200, selected.text)
+            self.assertEqual(last_event_sequence(self.f.home), before + 1)
+            self.assertEqual(self.review()["grant_status"], "missing")
+            self.assertEqual(last_event_sequence(self.f.home), before + 1)

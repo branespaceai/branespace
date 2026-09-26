@@ -14,6 +14,11 @@ from branespace.kernel.domain.agents.runs.agent_run_primitives import (
     AGENT_RUN_SEQUENTIAL_CONVERSATION_OPTIONAL_CONTEXTUAL_REQUEST_SCHEMA_ID,
     AGENT_RUN_SEQUENTIAL_CONVERSATION_REQUEST_SCHEMA_ID,
 )
+from branespace.kernel.domain.agents.sequential.admission.remote_channels import (
+    REMOTE_RUN_CHALLENGE_SCHEMA_ID,
+    require_per_operation_run_plan,
+    validate_remote_presenter_fields,
+)
 from branespace.kernel.domain.agents.sequential.admission.sequential_run_challenge_plans import (
     _MEMORY_PLAN_FIELDS,
     SequentialRunApprovalDecision,
@@ -77,10 +82,6 @@ from branespace.kernel.domain.agents.sequential.contracts.sequential_contract_pr
 from branespace.kernel.domain.agents.sequential.contracts.sequential_worker_contracts import (
     AGENT_RUN_SEQUENTIAL_MAX_COMPUTER_ALLOWANCE,
     AGENT_RUN_SEQUENTIAL_MAX_PREDICATES,
-)
-from branespace.kernel.domain.tools.agent.authority.initial_consent import (
-    FUNCTION_TOOL_PLAN_SCHEMA_ID,
-    is_function_tool_variant,
 )
 
 __all__ = (
@@ -269,12 +270,20 @@ def validate_sequential_run_approval_decision_result_payload(
 def validate_sequential_run_supervised_challenge_payload(
     value: Any,
 ) -> Mapping[str, Any]:
+    snapshot = strict_json_snapshot(value, "sequential Run supervised challenge")
+    remote = (
+        isinstance(snapshot, Mapping)
+        and snapshot.get("schema_id") == REMOTE_RUN_CHALLENGE_SCHEMA_ID
+    )
     payload = exact_object(
-        strict_json_snapshot(value, "sequential Run supervised challenge"),
-        _CHALLENGE_FIELDS,
+        snapshot,
+        _CHALLENGE_FIELDS | {"remote_channel"} if remote else _CHALLENGE_FIELDS,
         "sequential Run supervised challenge",
     )
-    schema(payload, SEQUENTIAL_RUN_SUPERVISED_CHALLENGE_SCHEMA_ID)
+    schema(
+        payload,
+        REMOTE_RUN_CHALLENGE_SCHEMA_ID if remote else SEQUENTIAL_RUN_SUPERVISED_CHALLENGE_SCHEMA_ID,
+    )
     for field_name in ("challenge_id", "invocation_id", "host_generation_id"):
         uuid(field_name, payload[field_name])
     profile(payload)
@@ -283,11 +292,17 @@ def validate_sequential_run_supervised_challenge_payload(
         payload["state"],
         SequentialRunSupervisedChallengeState,
     )
-    literal("actor_id", payload["actor_id"], SEQUENTIAL_RUN_ACTOR_ID)
+    if remote:
+        try:
+            validate_remote_presenter_fields(payload)
+        except ValueError, KeyError, TypeError:
+            raise SequentialRunChallengeValidationError("remote presenter is invalid.") from None
+    else:
+        literal("actor_id", payload["actor_id"], SEQUENTIAL_RUN_ACTOR_ID)
+        _command_origin(payload["command_origin"])
+        _validate_presenter_shape(payload)
     literal("command_name", payload["command_name"], SEQUENTIAL_RUN_COMMAND_NAME)
-    _command_origin(payload["command_origin"])
     _authority_scope(payload["authority_scope"])
-    _validate_presenter_shape(payload)
     literal("warning_id", payload["warning_id"], SEQUENTIAL_RUN_COMPUTER_WARNING_ID)
     _canonical_base64url_32("presenter_nonce", payload["presenter_nonce"])
     for field_name in (
@@ -399,9 +414,13 @@ def new_prepared_sequential_run_challenge(
     _require_exact_type("prepare_result", prepare_result, SequentialRunPrepareResult)
     sha256("physical_resource_lock_id", physical_resource_lock_id)
     plan = prepare_result.plan.payload
+    remote = plan["command_origin"] == "remote.channel"
     payload = {
-        "schema_id": SEQUENTIAL_RUN_SUPERVISED_CHALLENGE_SCHEMA_ID,
+        "schema_id": REMOTE_RUN_CHALLENGE_SCHEMA_ID
+        if remote
+        else SEQUENTIAL_RUN_SUPERVISED_CHALLENGE_SCHEMA_ID,
         "schema_version": 1,
+        **({"remote_channel": plan["remote_channel"]} if remote else {}),
         **{field_name: plan[field_name] for field_name in _PLAN_TO_CHALLENGE_FIELDS},
         "state": SequentialRunSupervisedChallengeState.PREPARED.value,
         "physical_resource_lock_id": physical_resource_lock_id,
@@ -448,6 +467,8 @@ def validate_sequential_run_challenge_prepare_result(
         (exact_challenge.payload[field_name], plan[field_name])
         for field_name in _PLAN_TO_CHALLENGE_FIELDS
     ]
+    if plan["command_origin"] == "remote.channel":
+        pairs.append((exact_challenge.payload["remote_channel"], plan["remote_channel"]))
     pairs.extend(
         (
             (exact_challenge.payload["predicate_count"], len(plan["computer_predicates"])),
@@ -592,39 +613,37 @@ def approve_sequential_run_challenge_without_effect_delegation(
     transitioned_at: str,
 ) -> SequentialRunSupervisedChallenge:
     """Approve only a Web Run whose every effect still requires one-use approval."""
+    return _approve_without_effect_delegation(
+        challenge,
+        prepare_result=prepare_result,
+        transitioned_at=transitioned_at,
+        remote=False,
+    )
 
+
+def approve_remote_run_challenge_without_effect_delegation(
+    challenge,
+    *,
+    prepare_result,
+    transitioned_at,
+):
+    """Pure candidate; the original host CAS must prove the paired route's live consent."""
+    return _approve_without_effect_delegation(
+        challenge,
+        prepare_result=prepare_result,
+        transitioned_at=transitioned_at,
+        remote=True,
+    )
+
+
+def _approve_without_effect_delegation(challenge, *, prepare_result, transitioned_at, remote):
     current = _require_state(challenge, SequentialRunSupervisedChallengeState.PREPARED)
     validate_sequential_run_challenge_prepare_result(
         current,
         prepare_result=prepare_result,
     )
     plan = prepare_result.plan.payload
-    if (
-        plan["command_origin"] != "local.http"
-        or plan["presenter_id"] != SEQUENTIAL_RUN_COMPUTER_WEB_PRESENTER_ID
-        or plan["approval_method"] != SEQUENTIAL_RUN_COMPUTER_WEB_APPROVAL_METHOD
-        or plan["presenter_session_id"] is None
-        or not plan["computer_predicates"]
-        or any(
-            predicate["approval_requirement"] != "per_operation"
-            for predicate in plan["computer_predicates"]
-        )
-        or "function_tool_delegations" in plan
-        or "response_construction" in plan
-        or (
-            is_function_tool_variant(plan, "plan")
-            and (
-                plan["schema_id"] != FUNCTION_TOOL_PLAN_SCHEMA_ID
-                or any(
-                    binding["effective_policy"]["operation_approval_class"] != "per_operation"
-                    for binding in plan["function_tool_bindings"]
-                )
-            )
-        )
-    ):
-        raise SequentialRunChallengeValidationError(
-            "implicit outer approval requires exact one-use approval for every effect."
-        )
+    require_per_operation_run_plan(plan, remote=remote)
     transitioned = _active_transition_time(current, transitioned_at)
     return _replace_challenge(
         current,

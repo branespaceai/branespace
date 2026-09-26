@@ -74,7 +74,7 @@ function parseClientSetup(value: unknown): OAuthClientSetupView {
     display_text: typeof v.display_text === "string" && v.display_text.length <= 16384 ? v.display_text : invalidRemoteResponse(),
     presenter_session_id: remoteIdentity(v.presenter_session_id), host_generation_id: remoteIdentity(v.host_generation_id),
     nonce: hex(v.nonce, 64), issued_at_epoch_ms: remoteInteger(v.issued_at_epoch_ms, 1), expires_at_epoch_ms: remoteInteger(v.expires_at_epoch_ms, 1),
-    reason: v.reason === null ? null : remoteOneOf(v.reason, ["declined", "expired", "source_changed", "unsupported_metadata", "network_unavailable", "registration_unconfirmed"]),
+    reason: v.reason === null ? null : remoteOneOf(v.reason, ["declined", "expired", "source_changed", "unsupported_metadata", "client_metadata_unavailable", "network_unavailable", "registration_unconfirmed"]),
   };
   if (result.expires_at_epoch_ms <= result.issued_at_epoch_ms || result.expires_at_epoch_ms - result.issued_at_epoch_ms > 120000) return invalidRemoteResponse();
   return Object.freeze(result);

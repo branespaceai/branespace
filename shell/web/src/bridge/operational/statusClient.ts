@@ -6,11 +6,12 @@ const MAX_STATUS_NAME_BYTES = 128;
 
 export async function fetchKernelStatus(
   apiBase?: string,
-  options: { readonly signal?: AbortSignal } = {},
+  options: { readonly signal?: AbortSignal; readonly fetchImpl?: typeof fetch } = {},
 ): Promise<KernelStatus> {
   const payload = await fetchJson<unknown>("/api/v1/status", {
     apiBase,
     signal: options.signal,
+    fetchImpl: options.fetchImpl,
   });
   return parseKernelStatus(payload);
 }

@@ -32,6 +32,9 @@ from branespace.app.services.agents.runs.sequential.callbacks.model.facts import
 from branespace.app.services.agents.runs.sequential.callbacks.model.ledger import (
     SequentialAgentModelFactLedgerAdapter,
 )
+from branespace.app.services.agents.runs.sequential.execution.currentness.transactions import (
+    runtime_currentness_transaction,
+)
 from branespace.app.services.agents.runs.sequential.execution.lifecycle.lifecycle_types import (
     SequentialMoveIntentEvidence,
     SequentialMoveOutcomeUnknown,
@@ -297,7 +300,7 @@ class FunctionToolModelMoves:
     def _start(self, layout, context):
         scope = None
         try:
-            with self._transactions.transaction() as scope:
+            with runtime_currentness_transaction(self._transactions) as scope:
                 self._bound.require_current(scope)
                 identity = self._bound.identity
                 revision = self._bound.session.require_callback_delegation_revision(

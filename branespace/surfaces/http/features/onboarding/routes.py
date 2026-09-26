@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from dataclasses import asdict
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request
@@ -17,6 +18,7 @@ from branespace.surfaces.http.features.onboarding.contracts import (
     OnboardingReaderUnavailable,
 )
 from branespace.surfaces.http.features.onboarding.schemas import (
+    NativeToolOptionsResponse,
     OnboardingApplyRequest,
     OnboardingApplyResponse,
     OnboardingProviderPreparationRequest,
@@ -28,6 +30,35 @@ from branespace.surfaces.http.transport.request_validation import parse_bounded_
 
 router = APIRouter(prefix="/api/v1/onboarding", tags=["onboarding"])
 MAX_ONBOARDING_REQUEST_BYTES = 65_536
+
+
+@router.get("/native-tool-options", response_model=NativeToolOptionsResponse)
+async def get_native_tool_options(
+    request: Request,
+    services: Annotated[HttpServices, Depends(get_http_services)],
+    authorization: Annotated[list[str] | None, Header(alias="Authorization")] = None,
+) -> JSONResponse:
+    _require_authority(services, authorization)
+    if request.query_params:
+        raise HTTPException(status_code=422, detail="Native tool options query is invalid.")
+    reader = _require_reader(services)
+    try:
+        result = await run_in_threadpool(reader.list_native_tool_options)
+        response = NativeToolOptionsResponse(options=[asdict(item) for item in result])
+        identities = {
+            (item.capability_name, item.provider_id, item.provider_plugin_id, item.model_id)
+            for item in response.options
+        }
+        if len(identities) != len(response.options):
+            raise ValueError("Native tool options contain duplicate identities.")
+    except Exception:
+        raise HTTPException(
+            status_code=503, detail="Native tool options are unavailable."
+        ) from None
+    return JSONResponse(
+        content=response.model_dump(mode="json"),
+        headers={"Cache-Control": "no-store"},
+    )
 
 
 @router.get("", response_model=OnboardingResponse)
@@ -157,6 +188,7 @@ def _rejected_response(exc: OnboardingCommandRejected) -> JSONResponse:
     response = OnboardingRejectedResponse(
         failure_code=exc.failure_code,
         completed_steps=list(exc.completed_steps),
+        repair_plugin_ids=list(exc.repair_plugin_ids),
     )
     return JSONResponse(
         status_code=422,

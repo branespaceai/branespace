@@ -20,6 +20,7 @@ from uuid import uuid4
 from branespace.app.services.agents.runs.function_tools.preparation.owner import (
     FunctionToolInitialOwnerOutcomeUnknown,
     FunctionToolInitialWebDecisionRejected,
+    function_tool_initial_preparation_transition,
     prepare_function_tool_web_initial_run,
 )
 from branespace.app.services.agents.runs.sequential.callbacks.computer.approval.web_presenter import (
@@ -30,6 +31,9 @@ from branespace.app.services.agents.runs.sequential.execution.foreground.activit
 )
 from branespace.app.services.agents.runs.sequential.execution.lifecycle.live_cancellation import (
     _SequentialAgentRunLiveCancellationControl,
+)
+from branespace.app.services.agents.runs.sequential.preparation.session.diagnostics import (
+    report_run_failure,
 )
 from branespace.app.services.agents.sessions.context.function_tool_context import (
     FunctionToolTurnContextOutcomeUnknown,
@@ -443,6 +447,7 @@ class FunctionToolWebTurn:
         generation = str(uuid4())
         acceptance_started = False
         started_execution = False
+        stage = "roles"
         try:
             with prepare_function_tool_web_roles(
                 home=self._home,
@@ -458,6 +463,7 @@ class FunctionToolWebTurn:
                 if self._stop.is_set():
                     raise FunctionToolWebTurnUnavailable()
                 acceptance_started = True
+                stage = "submission"
                 submitted, claimed = submit_function_tool_web_turn(
                     service=service,
                     roles=roles,
@@ -476,6 +482,7 @@ class FunctionToolWebTurn:
                 if claimed is None:
                     self._publish("finished", turn_id=submitted.turn.turn_id)
                     return
+                stage = "context"
                 prepared = prepare_function_tool_web_turn(
                     roles=roles,
                     claimed=claimed,
@@ -483,27 +490,33 @@ class FunctionToolWebTurn:
                     read_requests=self._read_requests,
                     response_construction=self._response_construction,
                 )
-                owner = prepare_function_tool_web_initial_run(prepared)
-                with self._condition:
-                    self._initial_owner = owner
+                stage = "initial"
+                owner = None
                 try:
-                    if owner.can_consume_web_without_effect_delegation():
-                        self._require_surface(**self._surface)
-                        settled = service.settle_requested_cancellation(
-                            claimed=claimed, generation_id=claimed.claimed_generation_id
-                        )
-                        if settled is not None:
-                            self._publish("finished")
-                            return
-                        if self._stop.is_set():
-                            raise FunctionToolWebTurnUnavailable()
-                        initialized = owner.consume_web_without_effect_delegation()
-                    else:
+                    with function_tool_initial_preparation_transition(prepared):
+                        owner = prepare_function_tool_web_initial_run(prepared)
+                        with self._condition:
+                            self._initial_owner = owner
+                        stage = "consumption"
+                        implicit = owner.can_consume_web_without_effect_delegation()
+                        if implicit:
+                            self._require_surface(**self._surface)
+                            settled = service.settle_requested_cancellation(
+                                claimed=claimed, generation_id=claimed.claimed_generation_id
+                            )
+                            if settled is not None:
+                                self._publish("finished")
+                                return
+                            if self._stop.is_set():
+                                raise FunctionToolWebTurnUnavailable()
+                            initialized = owner.consume_web_without_effect_delegation()
+                    if not implicit:
                         self._publish("prepared", prepare_result=owner.prepare_result)
                         initialized = self._await_initial(owner, service, claimed)
                     if initialized is None:
                         return
                     if initialized.state.value != "initialized":
+                        report_run_failure(turn_id=claimed.turn_id, stage=stage)
                         self._fail_unpublished_turn(
                             service, claimed, unknown=initialized.state.value == "outcome_unknown"
                         )
@@ -523,6 +536,7 @@ class FunctionToolWebTurn:
                         return
                     self._publish("running")
                     started_execution = True
+                    stage = "execution"
                     activity = _bind_sequential_agent_activity_sink(
                         None
                         if self._activity is None
@@ -553,8 +567,14 @@ class FunctionToolWebTurn:
                         else "finished"
                     )
                 finally:
-                    owner.close()
+                    if owner is not None:
+                        owner.close()
         except BaseException as error:
+            report_run_failure(
+                turn_id=None if self._turn is None else self._turn.turn_id,
+                stage=stage,
+                error=error,
+            )
             unknown = (
                 started_execution
                 or not isinstance(error, Exception)

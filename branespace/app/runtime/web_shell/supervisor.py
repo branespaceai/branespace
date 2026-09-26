@@ -62,6 +62,7 @@ from .core_child import (
 )
 from .processes import (
     WEB_SHELL_PROCESS_POLL_SECONDS,
+    CoreLaunchSpec,
     _Child,
     _child,
     _close_quietly,
@@ -84,8 +85,6 @@ WEB_SHELL_STARTUP_TIMEOUT_SECONDS = 30.0
 
 
 WEB_SHELL_PROBE_TIMEOUT_SECONDS = 5.0
-
-
 
 
 WEB_SHELL_SHUTDOWN_SECONDS = 3.0
@@ -690,13 +689,14 @@ def start_web_shell(
 
 def _spawn_core(
     *,
-    spec: WebShellLaunchSpec,
+    spec: CoreLaunchSpec,
     listener: socket.socket,
     shell_port: int,
     installation_id: str,
     supervisor_lifetime_id: str,
     issue_initial_pairing: bool,
     listener_already_active: bool = False,
+    development_mode: bool = False,
 ) -> tuple[_Child, int]:
     ready_read, ready_write = _private_pipe()
     parent_death_read, parent_death_write = _private_pipe()
@@ -731,6 +731,8 @@ def _spawn_core(
         command.append("--issue-initial-pairing")
     if listener_already_active:
         command.append("--listener-already-active")
+    if development_mode:
+        command.append("--development-foundation")
     for root in spec.plugin_source_roots:
         command.extend(("--plugin-source-root", str(root)))
     try:
@@ -758,6 +760,7 @@ def _spawn_core(
         process,
         parent_death_write,
         control=control_parent,
+        forward_output=development_mode,
     ), ready_read
 
 
@@ -808,12 +811,12 @@ def _spawn_shell(
     return _child("Shell", process, parent_death_write), ready_read
 
 
-def _reserve_loopback_listener(port: int = 0) -> socket.socket:
+def _reserve_loopback_listener(port: int = 0, *, reuse_address: bool = False) -> socket.socket:
     if type(port) is not int or not 0 <= port <= 65535:
         raise WebShellLaunchError("reserved loopback port is invalid.")
     listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     try:
-        listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 0)
+        listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, int(reuse_address))
         listener.bind(("127.0.0.1", port))
         listener.set_inheritable(False)
         address = listener.getsockname()

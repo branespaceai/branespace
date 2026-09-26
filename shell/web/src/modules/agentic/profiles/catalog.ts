@@ -123,6 +123,11 @@ function companionWithOneAgentProviderIdentity(
   })[0];
 }
 
+function profileHasAvailabilityWarning(profile: SelectableSequentialProfile): boolean {
+  return profile.availability !== "available" &&
+    !(profile.preset.family === FUNCTION_TOOL_FAMILY && profile.availability === "indeterminate");
+}
+
 export function renderPresetCatalog(
   elements: WorkspaceElements,
   profiles: readonly SelectableSequentialProfile[],
@@ -133,11 +138,7 @@ export function renderPresetCatalog(
     const preset = profile.preset;
     const suffix = [
       preset.presetId === defaultPresetId ? "Default" : null,
-      profile.availability === "available"
-        ? null
-        : preset.family === FUNCTION_TOOL_FAMILY && profile.availability === "indeterminate"
-          ? null
-          : "Unavailable",
+      profileHasAvailabilityWarning(profile) ? "Unavailable" : null,
     ]
       .filter((value): value is string => value !== null)
       .join(" · ");
@@ -174,10 +175,10 @@ export function renderSelectedProfile(
   const preset = profile.preset;
   const exactModelId = modelId ?? preset.modelId;
   elements.profileMessage.textContent =
-    profile.availability === "available"
-      ? ""
-      : profile.availabilityReason ??
-      "This saved autonomous profile is currently unavailable.";
+    profileHasAvailabilityWarning(profile)
+      ? profile.availabilityReason ??
+        "This saved autonomous profile is currently unavailable."
+      : "";
   elements.profileName.textContent = preset.displayName;
   elements.modelSummary.textContent = `Model ${exactModelId} · saved in profile`;
   elements.egress.textContent =
@@ -198,10 +199,7 @@ export function renderSelectedProfile(
       profile.companion.agentProviderId,
     );
   }
-  if (
-    profile.availability !== "available" &&
-    !(preset.family === FUNCTION_TOOL_FAMILY && profile.availability === "indeterminate")
-  ) {
+  if (profileHasAvailabilityWarning(profile)) {
     renderProfileUnavailable(
       elements,
       profile.availabilityReason ??

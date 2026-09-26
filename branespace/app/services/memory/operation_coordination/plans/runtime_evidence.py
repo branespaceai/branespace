@@ -50,7 +50,12 @@ from branespace.kernel.services.extensions.plugins.capability_contract_catalog i
     DeclaredCapabilityContractPackage,
     DeclaredCapabilityContractReference,
 )
-from branespace.kernel.services.extensions.plugins.source_catalog import SourcePluginRecord
+from branespace.kernel.services.extensions.plugins.source_catalog import (
+    SourceManifestConflict,
+    SourceManifestError,
+    SourcePluginDiscovery,
+    SourcePluginRecord,
+)
 
 
 @dataclass(frozen=True, slots=True, repr=False)
@@ -616,8 +621,21 @@ def _source_evidence(
     *,
     home: Path | None,
     source_roots: tuple[Path, ...],
+    _source_discovery: SourcePluginDiscovery | None = None,
 ) -> _MemorySourceEvidence:
-    discovery = discover_source_plugins(source_roots)
+    if _source_discovery is None:
+        discovery = discover_source_plugins(source_roots)
+    else:
+        if type(_source_discovery) is not SourcePluginDiscovery or any(
+            type(values) is not tuple or any(type(value) is not expected for value in values)
+            for values, expected in (
+                (_source_discovery.records, SourcePluginRecord),
+                (_source_discovery.errors, SourceManifestError),
+                (_source_discovery.conflicts, SourceManifestConflict),
+            )
+        ):
+            raise _plan_unavailable()
+        discovery = _source_discovery
     if discovery.errors or discovery.conflicts:
         raise _plan_unavailable()
     catalog = DeclaredCapabilityContractCatalog.from_source_records(discovery.records)

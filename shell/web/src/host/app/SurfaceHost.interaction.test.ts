@@ -186,7 +186,7 @@ describe("Shell application surface composition", () => {
     expect(document.querySelector('[role="menu"]')).not.toBeNull();
     expect(menuItem("Operational status").querySelector("svg")?.getAttribute("data-tone")).toBe("warning");
     expect([...document.querySelectorAll('[role="menuitem"]')].map(item => item.textContent?.trim())).toEqual([
-      "Modules", "Settings", "ThemesLunar", "Operational status", "About",
+      "Notification Center", "Modules", "Settings", "ThemesLunar", "Operational status", "About",
     ]);
     const settings = openSubmenu("Settings");
     expect([...settings.querySelectorAll('[role="menuitem"], hr, [role="separator"]')]
@@ -252,6 +252,25 @@ describe("Shell application surface composition", () => {
     openSubmenu("Settings");
     selectMenuItem("Enable spatial");
     expect((captured.workspaceProps?.utilityRequest as {command:string}).command).toBe("toggle-spatial");
+  });
+
+  test("opens Notification Center first in System and restores keyboard focus without effects", async () => {
+    vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
+    const host = document.createElement("div"); document.body.append(host);
+    activeDisposers.push(render(() => ProductSurfaceHost(emptyOperations), host));
+    const trigger = openSystemMenu(host);
+    expect(document.querySelector('[role="menuitem"]')?.textContent).toBe("Notification Center");
+    expect(menuItem("Notification Center").getAttribute("aria-haspopup")).toBe("dialog");
+    selectMenuItem("Notification Center");
+    await waitFor(() => document.querySelector('[role="tablist"][aria-label="Notification Center sections"]') !== null);
+    const center = document.querySelector<HTMLDivElement>('[role="dialog"]')!;
+    expect(document.getElementById(center.getAttribute("aria-labelledby")!)?.textContent).toBe("Notification Center");
+    expect(center.textContent).toContain("Notifications are unavailable");
+    const close = button(center, "Close Notification Center");
+    await waitFor(() => document.activeElement === close);
+    key(close, "Escape");
+    await waitFor(() => !center.isConnected && document.activeElement === trigger);
+    vi.unstubAllGlobals();
   });
 
   test("opens About as a modal with release details and project links, then returns focus to System", async () => {
@@ -826,6 +845,25 @@ describe("Shell application surface composition", () => {
         | { section?: string }
         | undefined)?.section,
     ).toBe("plugins");
+  });
+
+  test("opens the exact onboarding repair plugin without disposing setup or the conversation", async () => {
+    const host = document.createElement("div"); document.body.append(host);
+    activeDisposers.push(render(() => ProductSurfaceHost(emptyOperations), host));
+    const setup = host.querySelector("[data-onboarding-surface]");
+    const workspace = host.querySelector("[data-workspace-surface]");
+    const repairButton = document.createElement("button");
+    repairButton.textContent = "Review plugin";
+    setup!.append(repairButton);
+    repairButton.focus();
+    (captured.onboardingProps?.onOpenPluginRepair as (id: string) => void)("ai.example.provider");
+    expect(captured.systemProps?.sectionRequest).toMatchObject({
+      section: "plugins", pluginId: "ai.example.provider",
+    });
+    button(document.body, "Close settings").click();
+    expect(host.querySelector("[data-onboarding-surface]")).toBe(setup);
+    expect(host.querySelector("[data-workspace-surface]")).toBe(workspace);
+    await waitFor(() => document.activeElement === repairButton);
   });
 
   test("routes an installed bundled module through System and restores visible System focus", async () => {

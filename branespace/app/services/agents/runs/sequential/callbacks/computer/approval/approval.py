@@ -332,6 +332,8 @@ class SequentialComputerOperationApprovalCustody:
                 delegation=exact_delegation,
                 request=exact_request,
                 observed_at=exact_time,
+                transactions=self._transactions,
+                scope=scope,
             )
             consumed = self._approvals.consume_in_current_transaction(
                 scope=scope,

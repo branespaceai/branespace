@@ -1,0 +1,365 @@
+"""Host dispatcher to real session/worker/reply; only channel transport is synthetic."""
+
+import json
+import re
+import shutil
+import unittest
+from dataclasses import replace
+from datetime import UTC, datetime
+from types import SimpleNamespace
+from unittest.mock import patch
+from uuid import uuid4
+
+from branespace.app.services.agents.sequential_presets.function_tool_authority import (
+    FunctionToolProfileAuthority,
+)
+from branespace.app.services.agents.sessions.runtime.function_tool_preparation import (
+    prepare_function_tool_channel_grants,
+)
+from branespace.app.services.computer_executions.custody import live_challenge_owners
+from branespace.app.services.governance.remote_channels import worker
+from branespace.app.services.governance.remote_channels.commands import _ChannelProviderCalls
+from branespace.app.services.governance.remote_channels.control import (
+    cancel_channel_turn,
+    new_channel_session,
+)
+from branespace.app.services.governance.remote_channels.queries import _channel_records
+from branespace.app.services.governance.remote_channels.setup import _ChannelGrantReview
+from branespace.app.services.governance.remote_channels.worker import ChannelConversationHost
+from branespace.kernel.domain.governance.remote_channels import RemoteChannelUnavailable
+from branespace.kernel.domain.governance.scoped_permissions import (
+    SCOPED_PERMISSION_GRANTED_EVENT_TYPE,
+)
+from tests.integration.governance.channels import test_run_start as startup
+from tests.integration.governance.channels import test_submission as submission
+
+
+class ChannelConversationHostTests(unittest.TestCase):
+    def fixture(self):
+        f = submission.RemoteSubmissionTests()
+        self.addCleanup(f.doCleanups)
+        with patch.object(
+            startup.model_fixture, "WORKER_SOURCE", startup.worker_fixture.WORKER_SOURCE
+        ):
+            f.setUp()
+        selectors = f.f.arguments(f.h)
+        for name in ("core.conversations", "core.artifacts"):
+            shutil.copytree(submission.REPOSITORY_ROOT / "plugins" / name, f.h.root / name)
+        calls = object.__new__(_ChannelProviderCalls)
+        calls.home, calls.roots, calls.mounted = (
+            f.h.home,
+            selectors["plugin_source_roots"],
+            f.h.mounted,
+        )
+        calls.plugin_id = f.transport.route.configuration.plugin_id
+        self.enterContext(
+            patch.object(
+                calls,
+                "require_current",
+                return_value=SimpleNamespace(provider_id=f.transport.binding.provider_id),
+            )
+        )
+        f.transport.calls = calls
+        review = _ChannelGrantReview(calls, f.transport.binding.route_id)
+        with prepare_function_tool_channel_grants(
+            **selectors,
+            review=review,
+            predicate_count=1,
+            computer_allowance=1,
+            delegation_lifetime_seconds=600,
+        ) as roles:
+            authority = FunctionToolProfileAuthority.from_prepared_roles(roles)
+            try:
+                snapshot = authority.inspect()
+                from branespace.app.cli.commands.common.channels import _display_value
+
+                json.dumps(_display_value(snapshot))
+                authority.authorize_all(
+                    grant_requirements_snapshot_id=snapshot.grant_requirements_snapshot_id,
+                    expected_preset_revision=snapshot.preset_revision,
+                    idempotency_key=str(uuid4()),
+                    command_origin="local.cli",
+                )
+                # A local review can inspect/grant the route policy, never prepare an operation.
+                with self.assertRaises(RuntimeError):
+                    roles.computer._fresh_operation_from(
+                        prepared_resource=None, delegation_id=None, operation_id=None, lock=None
+                    )
+            finally:
+                authority.close()
+        _, request, _ = startup.values.payloads()
+        for predicate in request["computer_predicates"]:
+            predicate["approval_requirement"] = "per_operation"
+        host = ChannelConversationHost(
+            f.transport,
+            computer_predicates=request["computer_predicates"],
+            computer_allowance=1,
+            lifetime_seconds=600,
+        )
+        self.addCleanup(host.close)
+        texts = []
+
+        def send(*, source_event_id, purpose, text, chunk=0):
+            with _channel_records(f.h.home) as (authority, tx), tx.transaction() as scope:
+                intent = authority.begin_delivery(
+                    f.transport.binding.route_id,
+                    expected_revision=f.transport.binding.revision,
+                    source_event_id=source_event_id,
+                    purpose=purpose,
+                    chunk=chunk,
+                    content=text,
+                    scope=scope,
+                )
+            if not intent.fresh:
+                return intent.delivery
+            texts.append((purpose, text))
+            with _channel_records(f.h.home) as (authority, tx), tx.transaction() as scope:
+                return authority.finish_delivery(
+                    intent.delivery.delivery_id, state="accepted", scope=scope
+                )
+
+        self.enterContext(patch.object(f.transport, "send", side_effect=send))
+        return f, host, texts
+
+    def test_phone_message_uses_locally_reviewed_grants_and_returns_canonical_reply_once(self):
+        f, host, texts = self.fixture()
+        f.h.set_response(startup.worker_fixture.FINAL)
+        prepare = worker.prepare_function_tool_remote_initial_run
+        execute = worker.execute_function_tool_remote_turn
+        gates = []
+
+        def prepare_in_window(prepared):
+            owner = prepare(prepared)
+            gate = live_challenge_owners._transition_gate(live_challenge_owners._key(**owner._key))
+            gates.append(gate)
+            try:
+                self.assertTrue(gate.is_owned_by_current_thread())
+            except BaseException:
+                owner.close()
+                raise
+            return owner
+
+        def execute_outside_window(*args, **kwargs):
+            self.assertEqual(len(gates), 1)
+            self.assertFalse(gates[0].is_owned_by_current_thread())
+            return execute(*args, **kwargs)
+
+        with (
+            patch.object(worker, "prepare_function_tool_remote_initial_run", prepare_in_window),
+            patch.object(worker, "execute_function_tool_remote_turn", execute_outside_window),
+        ):
+            host.handle(f.message)
+            host._worker.join(timeout=40)
+        self.assertFalse(host._worker.is_alive())
+        self.assertIsNotNone(host.last_terminal, texts)
+        self.assertEqual(host.last_terminal.state.value, "completed", texts)
+        self.assertEqual(
+            texts, [("answer", "[Branespace] " + startup.worker_fixture.FINAL["assistant_text"])]
+        )
+        host.handle(f.message)
+        host._worker.join(timeout=10)
+        self.assertEqual(len(texts), 1)
+        self.assertEqual(len(f.h.requests()), 1)
+
+    def test_new_is_atomic_and_fences_old_session_admission(self):
+        f, _, _ = self.fixture()
+        message = replace(f.message, external_id=str(uuid4()), text="/new")
+        result = new_channel_session(f.transport, message)
+        self.assertNotEqual(result.session.session_id, f.transport.binding.session_id)
+        with _channel_records(f.h.home) as (authority, _):
+            route = authority.route(f.transport.binding.route_id)
+            self.assertEqual(route.configuration.session_id, result.session.session_id)
+            self.assertEqual(route.revision, f.transport.binding.revision + 1)
+            self.assertIsNotNone(
+                authority.admission(route.configuration.route_id, message.external_id)
+            )
+        with self.assertRaises((RemoteChannelUnavailable, submission.AgentSessionUnavailable)):
+            f.submit()
+
+    def memory_fixture(self):
+        from tests.integration.agents.function_tool_preparation.coordinators import (
+            test_memory as memory_fixture,
+        )
+
+        profile = submission.fixture.FunctionToolProfilePreparationTests
+        create = profile.harness
+        logs = []
+
+        def with_memory(test, **kwargs):
+            harness = create(test, **kwargs)
+            logs.append(memory_fixture.install_memory(harness))
+            test.replace_profile(
+                harness,
+                memory_mode=memory_fixture.SequentialAgentRunMemoryMode.BOUND,
+                memory_plugin_id=memory_fixture.memory.PROVIDER_ONE_PLUGIN_ID,
+                memory_recall_provider_id=memory_fixture.memory._provider_id(1, "recall"),
+                memory_observe_provider_id=memory_fixture.memory._provider_id(1, "observe"),
+                memory_scope_id="fixture.memory.scope.v1",
+            )
+            return harness
+
+        with (
+            patch.object(profile, "harness", with_memory),
+            patch.object(startup.worker_fixture, "WORKER_SOURCE", memory_fixture.WORKER),
+        ):
+            f, host, texts = self.fixture()
+        return f, host, texts, logs[0]
+
+    @staticmethod
+    def memory_grants(f):
+        return tuple(
+            e
+            for e in f.h.events.list_events()
+            if e.event_type == SCOPED_PERMISSION_GRANTED_EVENT_TYPE
+            and e.payload["capability_name"] in ("memory.recall", "memory.observe")
+        )
+
+    def test_remote_worker_retains_bound_memory_recall_and_observation(self):
+        f, host, texts, log = self.memory_fixture()
+        grants = self.memory_grants(f)
+        self.assertEqual(len(grants), 2)
+        f.h.set_response(startup.worker_fixture.FINAL)
+        host.handle(f.message)
+        host._worker.join(timeout=40)
+        self.assertFalse(host._worker.is_alive())
+        self.assertIsNotNone(host.last_terminal, texts)
+        self.assertEqual(host.last_terminal.state.value, "completed", texts)
+        self.assertIn("Synthetic remembered preference.", json.dumps(f.h.requests()[0]))
+        self.assertEqual(
+            log.read_text().splitlines(),
+            [
+                "recall provider call sentinel",
+                "observe provider call sentinel",
+            ],
+        )
+        self.assertEqual(self.memory_grants(f), grants)
+        self.assertEqual(texts[-1][0], "answer")
+
+    def test_phone_turn_cannot_regrant_revoked_memory_authority(self):
+        from branespace.data_layer.sqlite.governance.permissions.scoped_store import (
+            SQLiteScopedPermissionGrantStore,
+        )
+        from branespace.kernel.services.permissions.scoped_grants import (
+            ScopedPermissionGrantService,
+        )
+
+        f, host, _, log = self.memory_fixture()
+        grants = self.memory_grants(f)
+        recall = next(e.payload for e in grants if e.payload["capability_name"] == "memory.recall")
+        ScopedPermissionGrantService(
+            grants=SQLiteScopedPermissionGrantStore(f.h.connection),
+            events=f.h.events,
+            transactions=f.h.transactions,
+        ).revoke(
+            **{
+                key: recall[key]
+                for key in (
+                    "caller_plugin_id",
+                    "capability_name",
+                    "risk_class",
+                    "authority_scope_schema_id",
+                    "authority_scope_digest",
+                )
+            },
+            actor_id="local.node.operator",
+        )
+        host.handle(f.message)
+        host._worker.join(timeout=40)
+        self.assertFalse(host._worker.is_alive())
+        self.assertEqual(f.h.requests(), [])
+        self.assertFalse(log.exists())
+        self.assertEqual(self.memory_grants(f), grants)
+
+    def test_phone_approval_reaches_original_tool_owner_and_worker_continues(self):
+        f, host, texts = self.fixture()
+        f.h.set_response(
+            {
+                "schema_version": 1,
+                "response_kind": "tool_proposal",
+                "proposal": {
+                    "tool_alias": "tool_0001",
+                    "arguments_json": '{"document_id":"fixture"}',
+                },
+            }
+        )
+        delivered = host.controls.approvals.delivered
+
+        def approve(action):
+            delivered(action)
+            self.assertEqual(len(f.h.requests()), 1)
+            code = re.search(r"/approve ([A-Z2-9]{8})", texts[-1][1]).group(1)
+            f.h.set_response(startup.worker_fixture.FINAL)
+            host.handle(
+                replace(
+                    f.message,
+                    external_id=str(uuid4()),
+                    created_at=datetime.now(UTC).isoformat(),
+                    text=f"/approve {code}",
+                )
+            )
+
+        with patch.object(host.controls.approvals, "delivered", side_effect=approve):
+            host.handle(f.message)
+            host._worker.join(timeout=40)
+        self.assertFalse(host._worker.is_alive())
+        self.assertIsNotNone(host.last_terminal, texts)
+        self.assertEqual(host.last_terminal.state.value, "completed", texts)
+        self.assertEqual([purpose for purpose, _ in texts], ["approval", "answer"])
+        self.assertEqual(len(f.h.requests()), 2)
+        self.assertIn(startup.model_fixture.PRIVATE_TOOL_RESULT, json.dumps(f.h.requests()[-1]))
+
+    def test_remote_native_tools_keep_existing_grants_and_local_artifact_publication(self):
+        from tests.integration.agents.function_tool_preparation.coordinators import (
+            test_native as native_fixture,
+        )
+
+        profile = submission.fixture.FunctionToolProfilePreparationTests
+        create, install = profile.harness, profile.install_native
+        source = startup.worker_fixture.WORKER_SOURCE.replace(
+            "    transcript = None",
+            """    native = context.search_bound_web(query="synthetic native query")
+    image = context.generate_bound_image(prompt="synthetic image", display_name="native.png")
+    if image["artifact"]["display_name"] != "native.png":
+        raise RuntimeError("native image unavailable")
+    base += context.seal_transient_blocks(({"type": "text", "text": native["answer"]},))
+    transcript = None""",
+        )
+        with (
+            patch.object(
+                profile, "harness", lambda test, **kw: create(test, **(kw | {"native": True}))
+            ),
+            patch.object(
+                profile,
+                "install_native",
+                lambda test, h: install(test, h, handler_source=native_fixture.HANDLER),
+            ),
+            patch.object(startup.worker_fixture, "WORKER_SOURCE", source),
+        ):
+            f, host, texts = self.fixture()
+        f.h.set_response(startup.worker_fixture.FINAL)
+        host.handle(f.message)
+        host._worker.join(timeout=40)
+        self.assertFalse(host._worker.is_alive())
+        self.assertIsNotNone(host.last_terminal, texts)
+        self.assertEqual(host.last_terminal.state.value, "completed", texts)
+        self.assertIn("Synthetic native answer", json.dumps(f.h.requests()[0]))
+        view = host.sessions._turn_view(host.last_terminal)
+        self.assertEqual([a.display_name for a in view.output_artifacts], ["native.png"])
+        self.assertIn("Files are available", texts[-1][1])
+
+    def test_exact_cancel_commits_control_with_original_turn_transition(self):
+        f, host, texts = self.fixture()
+        _, claimed = f.submit()
+        host.handle(replace(f.message, external_id=str(uuid4()), text="/status"))
+        self.assertIn("unfinished task", texts[-1][1])
+        message = replace(f.message, external_id=str(uuid4()), text="/cancel")
+        result = cancel_channel_turn(f.transport, message, turn_id=claimed.turn_id)
+        self.assertEqual(result.turn.state, "cancellation_requested")
+        with _channel_records(f.h.home) as (authority, _):
+            self.assertIsNotNone(
+                authority.admission(f.transport.binding.route_id, message.external_id)
+            )
+        with self.assertRaises(RemoteChannelUnavailable):
+            cancel_channel_turn(
+                f.transport, replace(message, participant_id="wrong"), turn_id=claimed.turn_id
+            )

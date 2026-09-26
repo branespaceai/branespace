@@ -246,6 +246,8 @@ export interface SpatialRelevanceProviderProvenance {
 export interface SpatialRelevanceRecordProvenance {
   readonly sourcePluginId: string;
   readonly authorityId: string;
+  /** Exact inspected dataset scope spanning ranking and canonical rereads; absent on legacy hosts. */
+  readonly authorityScopeDigest?: string;
   readonly facetId: string;
   readonly facetDeclarationDigest: string;
   readonly federatedRank: number;

@@ -6,8 +6,10 @@ from pathlib import Path
 from typing import Any
 
 from branespace.app.services.extensions.domain_records.authority import (
+    DomainRecordAuthorityConflict,
     DomainRecordAuthorityUnavailable,
     ResolvedDomainRecordAuthority,
+    require_expected_domain_record_authority,
     resolve_domain_record_authority,
 )
 from branespace.app.services.extensions.domain_records.catalog import (
@@ -58,6 +60,7 @@ from branespace.surfaces.http.features.extensions.domain_records.contracts impor
     DomainRecordActionInspectionProjection,
     DomainRecordActionInspectionRecordProjection,
     DomainRecordDisplayProjection,
+    DomainRecordEndpointConflict,
     DomainRecordEndpointInvalid,
     DomainRecordEndpointNotFound,
     DomainRecordEndpointOutcomeUnknown,
@@ -149,7 +152,11 @@ class AppDomainRecordEndpoint:
             )
         except (DomainRecordQueryRejected, DomainRecordValidationError) as exc:
             raise DomainRecordEndpointInvalid(str(exc)) from None
-        except (DomainRecordCatalogUnavailable, DomainRecordQueryUnavailable) as exc:
+        except (
+            DomainRecordCatalogUnavailable,
+            DomainRecordQueryUnavailable,
+            DomainRecordAuthorityUnavailable,
+        ) as exc:
             raise DomainRecordEndpointUnavailable(str(exc)) from None
         return DomainRecordPageProjection(
             declaring_plugin_id=result.declaring_plugin_id,
@@ -167,16 +174,21 @@ class AppDomainRecordEndpoint:
         record_type_id: str,
         declaration_digest: str,
         record_id: str,
+        expected_authority: Mapping[str, Any] | None = None,
     ) -> DomainRecordReadProjection:
         activated, authority = self._authority_route(
             declaring_plugin_id=declaring_plugin_id,
             record_type_id=record_type_id,
             declaration_digest=declaration_digest,
+            expected_authority=expected_authority,
         )
         if authority.is_external:
             result = self._external(
                 activated=activated,
                 authority=authority,
+                expected_authority_scope_digest=(
+                    None if expected_authority is None else expected_authority["scope_digest"]
+                ),
                 request=DomainRecordExternalAuthorityRequest.from_payload(
                     {
                         "schema_version": 1,
@@ -216,10 +228,17 @@ class AppDomainRecordEndpoint:
                 record_type_id=record_type_id,
                 declaration_digest=declaration_digest,
                 record_id=record_id,
+                expected_authority=expected_authority,
             )
+        except DomainRecordAuthorityConflict as exc:
+            raise DomainRecordEndpointConflict(str(exc)) from None
         except DomainRecordValidationError as exc:
             raise DomainRecordEndpointInvalid(str(exc)) from None
-        except (DomainRecordCatalogUnavailable, DomainRecordQueryUnavailable) as exc:
+        except (
+            DomainRecordCatalogUnavailable,
+            DomainRecordQueryUnavailable,
+            DomainRecordAuthorityUnavailable,
+        ) as exc:
             raise DomainRecordEndpointUnavailable(str(exc)) from None
         if result is None:
             raise DomainRecordEndpointNotFound("Domain record was not found.")
@@ -285,6 +304,7 @@ class AppDomainRecordEndpoint:
         record_id: str,
         expected_revision: int,
         document: Mapping[str, Any],
+        expected_authority: Mapping[str, Any] | None = None,
     ) -> DomainRecordMutationProjection:
         routed = self._external_command(
             operation="replace",
@@ -297,6 +317,7 @@ class AppDomainRecordEndpoint:
             record_id=record_id,
             expected_revision=expected_revision,
             document=document,
+            expected_authority=expected_authority,
         )
         if routed is not None:
             return routed
@@ -311,6 +332,7 @@ class AppDomainRecordEndpoint:
             record_id=record_id,
             expected_revision=expected_revision,
             document=document,
+            expected_authority=expected_authority,
         )
 
     def tombstone(
@@ -423,6 +445,7 @@ class AppDomainRecordEndpoint:
         declaring_plugin_id: str,
         record_type_id: str,
         declaration_digest: str,
+        expected_authority: Mapping[str, Any] | None = None,
     ) -> tuple[ActivatedDomainRecordType, ResolvedDomainRecordAuthority]:
         try:
             activated = resolve_activated_domain_record_type(
@@ -436,6 +459,9 @@ class AppDomainRecordEndpoint:
                 app_home=self._app_home,
                 activated=activated,
             )
+            require_expected_domain_record_authority(authority, expected_authority)
+        except DomainRecordAuthorityConflict as exc:
+            raise DomainRecordEndpointConflict(str(exc)) from None
         except DomainRecordValidationError as exc:
             raise DomainRecordEndpointInvalid(str(exc)) from None
         except (DomainRecordCatalogUnavailable, DomainRecordAuthorityUnavailable) as exc:
@@ -484,11 +510,13 @@ class AppDomainRecordEndpoint:
         record_id: str | None = None,
         expected_revision: int | None = None,
         document: Mapping[str, Any] | None = None,
+        expected_authority: Mapping[str, Any] | None = None,
     ) -> DomainRecordMutationProjection | None:
         activated, authority = self._authority_route(
             declaring_plugin_id=declaring_plugin_id,
             record_type_id=record_type_id,
             declaration_digest=declaration_digest,
+            expected_authority=expected_authority,
         )
         if authority.is_core_local:
             return None
@@ -530,6 +558,9 @@ class AppDomainRecordEndpoint:
                 activated=activated,
                 authority=authority,
                 request=request,
+                expected_authority_scope_digest=(
+                    None if expected_authority is None else expected_authority["scope_digest"]
+                ),
             )
         except DomainRecordEndpointOutcomeUnknown as exc:
             raise DomainRecordEndpointOutcomeUnknown(
@@ -589,6 +620,10 @@ class AppDomainRecordEndpoint:
                 vault=self._vault,
                 expected_authority_scope_digest=expected_authority_scope_digest,
             )
+        if result.invocation_state == "authority_conflict":
+            raise DomainRecordEndpointConflict(
+                "Domain-record authority changed. Reopen the record."
+            )
         if result.invocation_state == "request_invalid":
             raise DomainRecordEndpointInvalid(result.invocation_reason)
         if result.invocation_state == "outcome_unknown":
@@ -607,11 +642,17 @@ class AppDomainRecordEndpoint:
                 plugin_source_roots=self._plugin_source_roots,
                 **values,
             )
+        except DomainRecordAuthorityConflict as exc:
+            raise DomainRecordEndpointConflict(str(exc)) from None
         except (DomainRecordCommandRejected, DomainRecordValidationError) as exc:
             raise DomainRecordEndpointInvalid(str(exc)) from None
         except DomainRecordCommandOutcomeUnknown as exc:
             raise DomainRecordEndpointOutcomeUnknown(str(exc)) from None
-        except DomainRecordCommandUnavailable as exc:
+        except (
+            DomainRecordCommandUnavailable,
+            DomainRecordCatalogUnavailable,
+            DomainRecordAuthorityUnavailable,
+        ) as exc:
             raise DomainRecordEndpointUnavailable(str(exc)) from None
         return _mutation_projection(result)
 

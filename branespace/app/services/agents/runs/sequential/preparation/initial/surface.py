@@ -57,6 +57,7 @@ class _SequentialPreparationSurface:
     presenter_session_id: str | None
     shell_origin: str | None
     presenter_registry: InMemoryWebShellPresenterRegistry | None
+    remote: object | None = None
 
 
 _LOCAL_CLI_SURFACE = _SequentialPreparationSurface(
@@ -125,6 +126,27 @@ def _surface_authority_scope(
     app_home: Path,
 ) -> str:
     expected = f"app_home:{app_home}"
+    if surface.command_origin == "remote.channel":
+        from branespace.app.services.governance.remote_channels.run import _RemoteTurnAuthority
+        from branespace.kernel.domain.agents.sequential.admission.remote_channels import (
+            REMOTE_RUN_APPROVAL_METHOD,
+            REMOTE_RUN_PRESENTER_ID,
+        )
+
+        if (
+            type(surface.remote) is not _RemoteTurnAuthority
+            or surface.remote.home != app_home
+            or surface.authority_scope != expected
+            or surface.presenter_id != REMOTE_RUN_PRESENTER_ID
+            or surface.approval_method != REMOTE_RUN_APPROVAL_METHOD
+            or surface.presenter_session_id != surface.remote.session.presenter_session_id
+            or surface.presenter_registry is not None or surface.shell_origin is not None
+        ):
+            raise ValueError("remote preparation surface is unavailable.")
+        surface.remote.require_current()
+        return expected
+    if surface.remote is not None:
+        raise ValueError("local preparation cannot carry remote authority.")
     if surface.command_origin == LOCAL_CLI_COMMAND_ORIGIN:
         if surface != _LOCAL_CLI_SURFACE:
             raise ValueError("local CLI preparation surface is invalid.")
@@ -141,6 +163,11 @@ def _resolve_presenter_session(
     challenge_expires: datetime,
     delegation_lifetime_seconds: int,
 ) -> WebShellPresenterSessionBinding | None:
+    if surface.remote is not None:
+        _surface_authority_scope(surface, app_home=surface.remote.home)
+        if surface.remote.route.host_generation != mounted_runtime.computer_resources.host_generation_id:
+            raise ValueError("remote presenter generation changed.")
+        return surface.remote.require_current()
     if surface.presenter_session_id is None:
         return None
     registry = surface.presenter_registry
@@ -185,7 +212,7 @@ def _web_presenter_context(
     *,
     presenter_session: WebShellPresenterSessionBinding | None,
 ) -> _SequentialRunWebPresenterContext | None:
-    if presenter_session is None:
+    if presenter_session is None or surface.remote is not None:
         return None
     return _SequentialRunWebPresenterContext(
         registry=surface.presenter_registry,

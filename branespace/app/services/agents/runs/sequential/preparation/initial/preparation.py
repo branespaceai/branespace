@@ -408,7 +408,9 @@ def _prepare_sequential_run(
         )
         issued = _current_utc_second()
         challenge_expires = issued + timedelta(seconds=SEQUENTIAL_RUN_CHALLENGE_LIFETIME_SECONDS)
-        provisional_delegation_expires = computer_delegation_deadline(issued, delegation_lifetime_seconds)
+        provisional_delegation_expires = computer_delegation_deadline(
+            issued, delegation_lifetime_seconds
+        )
         presenter_session = _resolve_presenter_session(
             surface,
             mounted_runtime=mounted_runtime,
@@ -714,6 +716,9 @@ def _model_child(evidence: _SequentialOuterEvidence) -> _PresealedModelInference
         provider_contract=model.contract_sidecar,
         authority_scope=authority_scope,
         loading_result=evidence.loading_result,
+        app_home=evidence.app_home,
+        plugin_source_roots=evidence.source_roots,
+        mounted_runtime=evidence.mounted_runtime,
     )
 
 

@@ -6,6 +6,7 @@ import {
   vi,
 } from "vitest";
 import { bindUiTooltips } from "../../../host/ui/tooltipOverlay";
+import { feedbackControls } from "../records/feedbackControls";
 import {
   containsRect,
   disposables,
@@ -28,6 +29,120 @@ import {
 
 describe("Spatial semantic surface interaction", () => {
   setupSpatialSurfaceFixtures();
+
+  test("keeps retained particle controls visible and focused across refreshes and real reordering", async () => {
+    vi.stubGlobal("WebGLRenderingContext", undefined);
+    vi.stubGlobal("navigator", {});
+    installResizeObserver();
+    let frame = 0;
+    vi.spyOn(window, "requestAnimationFrame").mockImplementation(callback => {
+      const id = ++frame;
+      queueMicrotask(() => callback(performance.now()));
+      return id;
+    });
+    vi.spyOn(window, "cancelAnimationFrame").mockImplementation(() => {});
+    const initial = neighborhoodWithTwoTargets();
+    const { container, readerRoot, composerRoot, message, setNeighborhood, setFreshness } =
+      await mountNeighborhoodSurface(initial);
+    mockRect(container.querySelector<HTMLElement>(".spatial-field")!, domRect(0, 0, 560, 720));
+    mockRect(readerRoot, domRect(560, 0, 560, 720));
+    mockRect(message, domRect(650, 180, 380, 120));
+    mockRect(composerRoot, domRect(610, 540, 460, 140));
+    window.dispatchEvent(new Event("resize"));
+    await flushMicrotasks();
+    const layer = container.querySelector<HTMLElement>(".spatial-reader-semantic-layer")!;
+    const cards = [...layer.querySelectorAll<HTMLElement>(".spatial-reader-semantic-card")];
+    const feedbackLifetime = new AbortController();
+    disposables.push({ dispose: () => feedbackLifetime.abort() });
+    const feedback = feedbackControls({
+      signal: feedbackLifetime.signal,
+      subject: () => ({ kind: "context_usefulness",
+        context: { authorityId: "fixture", braneId: "focus", versionId: "1" },
+        target: { authorityId: "fixture", braneId: "target", versionId: "1" } }),
+      operations: () => ({ inspectFeedback: async () => ({ direction: 1, strength: 2, revision: 1 }), setFeedback: vi.fn() }),
+    });
+    cards[0]!.querySelector(".spatial-feedback")!.replaceWith(feedback);
+    await flushMicrotasks();
+    const control = feedback.querySelector<HTMLButtonElement>("button")!;
+    expect(cards.every(card => !card.hidden && !card.inert)).toBe(true);
+    control.focus();
+    const records: MutationRecord[] = [];
+    const observer = new MutationObserver(changes => records.push(...changes));
+    observer.observe(layer, { subtree: true, childList: true, attributes: true, attributeFilter: ["hidden"] });
+    setNeighborhood({ ...initial });
+    expect(cards[0]!.hidden).toBe(false);
+    expect(layer.hidden).toBe(false);
+    expect(document.activeElement).toBe(control);
+    await flushMicrotasks();
+    expect(layer.querySelector(".spatial-feedback > button")).toBe(control);
+    expect(document.activeElement).toBe(control);
+    expect(records.filter(record => record.type === "attributes" &&
+      (record.target === layer || cards.includes(record.target as HTMLElement)))).toHaveLength(0);
+    expect(records.flatMap(record => [...record.removedNodes]).filter(node =>
+      cards.includes(node as HTMLElement))).toHaveLength(0);
+    observer.disconnect();
+
+    // A changed rank really moves cards. Restore only the same retained control
+    // after final visibility is known, without synthesizing another click.
+    const reranked = { ...initial, edges: [...initial.edges].reverse().map((edge, index) =>
+      ({ ...edge, rank: index + 1, score: 1 - index / 10 })) };
+    setNeighborhood(reranked);
+    await flushMicrotasks();
+    expect([...layer.querySelectorAll(".spatial-reader-semantic-card")]).toEqual([...cards].reverse());
+    expect(document.activeElement).toBe(control);
+    expect(control.closest<HTMLElement>(".spatial-reader-semantic-card")!.hidden).toBe(false);
+
+    const removedId = cards[0]!.dataset.spatialBraneId;
+    setNeighborhood({ ...reranked,
+      nodes: reranked.nodes.filter(node => node.braneId !== removedId),
+      edges: reranked.edges.filter(edge => edge.targetBraneId !== removedId),
+    });
+    await flushMicrotasks();
+    expect(control.isConnected).toBe(false);
+    expect(document.activeElement).not.toBe(control);
+    const remaining = cards[1]!.querySelector<HTMLButtonElement>(".spatial-reader-semantic-card__open")!;
+    remaining.focus();
+    const refocus = vi.spyOn(remaining, "focus");
+    setFreshness("refreshing");
+    await flushMicrotasks();
+    expect(cards[1]!.hidden).toBe(false);
+    expect(cards[1]!.inert).toBe(true);
+    const state = cards[1]!.querySelector<HTMLElement>(".spatial-reader-semantic-card__state")!;
+    expect(state.hidden).toBe(false);
+    expect(state.textContent).toBe("Updating…");
+    expect(refocus).not.toHaveBeenCalled();
+    setFreshness("degraded");
+    await flushMicrotasks();
+    expect(cards[1]!.hidden).toBe(false);
+    expect(state.hidden).toBe(false);
+    expect(state.textContent).toBe("Stale · actions paused");
+    setFreshness("current");
+    await flushMicrotasks();
+    expect(state.hidden).toBe(true);
+    expect(cards[1]!.inert).toBe(false);
+  });
+
+  test("discloses particle type on keyboard focus without navigating and avoids duplicate snippets", async () => {
+    const base = validNeighborhood();
+    const projection = { ...base, nodes: base.nodes.map(node => node.isFocus ? node :
+      { ...node, title: "Hello", summary: "Hello" }) };
+    const { container, navigateToTarget } = await mountNeighborhoodSurface(projection);
+    const binding = bindUiTooltips(container, { enterDelayMs: 0 });
+    disposables.push(binding);
+    const card = container.querySelector<HTMLElement>(".spatial-reader-semantic-card")!;
+    const open = card.querySelector<HTMLButtonElement>(".spatial-reader-semantic-card__open")!;
+    expect(card.querySelector<HTMLElement>(".spatial-reader-semantic-card__summary")!.hidden).toBe(true);
+    // This focused disclosure check does not exercise viewport geometry.
+    card.hidden = false;
+    open.focus();
+    await vi.waitFor(() => expect(document.getElementById(binding.descriptionId)?.getAttribute("aria-hidden")).toBe("false"));
+    expect(document.getElementById(binding.descriptionId)?.textContent).toContain("Assistant message");
+    expect(open.getAttribute("aria-describedby")).toContain(binding.descriptionId);
+    expect(navigateToTarget).not.toHaveBeenCalled();
+    open.click();
+    await flushMicrotasks();
+    expect(navigateToTarget).toHaveBeenCalledOnce();
+  });
 
   test("leaves ordinary reader actions pointer-transparent in normal motion", async () => {
     vi.stubGlobal(
@@ -106,7 +221,7 @@ describe("Spatial semantic surface interaction", () => {
     const mode = container.querySelector<HTMLButtonElement>(
       ".spatial-control--primary",
     );
-    const status = container.querySelector<HTMLElement>(".spatial-status");
+    const status = document.querySelector<HTMLElement>(".spatial-status");
     expect(mode?.disabled).toBe(true);
     expect(mode?.textContent).toBe("Spatial unavailable");
     expect(mode?.getAttribute("aria-pressed")).toBe("false");
@@ -152,17 +267,17 @@ describe("Spatial semantic surface interaction", () => {
     ];
     expect(cards).toHaveLength(2);
     expect(cards.map((card) => [
-      card.querySelector(".spatial-reader-semantic-card__type")?.textContent,
+      card.querySelector(".spatial-reader-semantic-card__open")?.getAttribute("data-ui-tooltip")?.split(" · ")[0],
       card.querySelector(".spatial-reader-semantic-card__title")?.textContent,
       card.querySelector(".spatial-reader-semantic-card__summary")?.textContent,
     ])).toEqual([
       [
-        "Related response",
+        "Assistant message",
         "Related answer",
         "A prior conversation about John von Neumann.",
       ],
       [
-        "Related question",
+        "User message",
         "Related question",
         "A second prior conversation about John von Neumann.",
       ],
@@ -170,6 +285,10 @@ describe("Spatial semantic surface interaction", () => {
     const cardBounds = cards.map((card) => inlineCardRect(card, viewport));
     for (const [index, card] of cards.entries()) {
       expect(card.tagName).toBe("ARTICLE");
+      expect(card.querySelector(".spatial-reader-semantic-card__type")?.textContent).toBe("");
+      expect(card.querySelector(".spatial-reader-semantic-card__type .br-icon")).not.toBeNull();
+      expect(card.querySelector(".spatial-reader-semantic-card__open")?.getAttribute("aria-label"))
+        .toBe(card.getAttribute("aria-label"));
       expect(card.querySelector<HTMLButtonElement>(".spatial-reader-semantic-card__open")?.tabIndex).toBe(0);
       expect(card.getAttribute("aria-hidden")).toBeNull();
       expect(getComputedStyle(card).pointerEvents).toBe("auto");
@@ -477,9 +596,9 @@ describe("Spatial semantic surface interaction", () => {
     expect(initiallyVisible.length).toBeLessThan(20);
     expect(new Set(initiallyVisible.map((card) => card.style.gridRow)).size)
       .toBeGreaterThan(2);
-    expect(initiallyVisible.some((card) => card.style.gridRow.endsWith("span 9")))
+    expect(initiallyVisible.some((card) => card.style.gridRow.endsWith("span 11")))
       .toBe(true);
-    expect(initiallyVisible.some((card) => card.style.gridRow.endsWith("span 12")))
+    expect(initiallyVisible.some((card) => card.style.gridRow.endsWith("span 19")))
       .toBe(true);
 
     const focusedCard = initiallyVisible[0];
@@ -578,7 +697,7 @@ describe("Spatial semantic surface interaction", () => {
       );
     const field = container.querySelector<HTMLElement>(".spatial-field");
     if (field === null) throw new Error("Spatial field was not mounted.");
-    mockRect(field, domRect(0, 0, 560, 360));
+    mockRect(field, domRect(0, 0, 560, 240));
     mockRect(readerRoot, domRect(560, 0, 560, 360));
     mockRect(message, domRect(650, 180, 380, 120));
     mockRect(composerRoot, domRect(610, 300, 460, 60));
@@ -657,10 +776,10 @@ describe("Spatial semantic surface interaction", () => {
     expect(container.querySelector(".spatial-reader-semantic-empty")).toBeNull();
     expect(container.textContent).not.toContain("No related conversations yet.");
     expect(
-      container.querySelector<HTMLElement>(".spatial-status")?.hidden,
+      document.querySelector<HTMLElement>(".spatial-status")?.hidden,
     ).toBe(true);
     expect(
-      container.querySelector<HTMLElement>(".spatial-status")?.textContent,
+      document.querySelector<HTMLElement>(".spatial-status")?.textContent,
     ).toBe("");
     expect(
       container.querySelectorAll(

@@ -6,10 +6,12 @@ import uuid
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import patch
 
 from branespace.app.server.features.operational_status import AppOperationalEndpoint
 from branespace.app.services.operational_failures.commands import record_observation
 from branespace.app.services.operational_failures.fallback import observe_provider_invocation
+from branespace.app.services.operational_failures.query import capture_query_failure
 from branespace.app.services.relevance.query.preparation import ProductionRelevanceQueryService
 from branespace.data_layer.sqlite.database.manager import (
     SQLiteDatabaseSessionFactory,
@@ -21,6 +23,7 @@ from branespace.kernel.domain.relevance.query_operations import (
     RelevanceQueryOperationKind,
     RelevanceQueryOperationState,
 )
+from branespace.kernel.domain.substrate.operational_failures import OperationalStatusUnavailable
 
 
 class QuerySettlementTests(unittest.TestCase):
@@ -34,7 +37,7 @@ class QuerySettlementTests(unittest.TestCase):
         self.owner._database_sessions = self.sessions
         self.owner._clock = lambda: 1_790_337_610_000
 
-    def operation(self, *, dispatched=True):
+    def operation(self, *, dispatched=True, conversation=None, focus="c", authority="d", route="a"):
         with self.sessions.existing() as connection:
             store = SQLiteRelevanceQueryOperationStore(connection)
             record = store.create(
@@ -42,27 +45,28 @@ class QuerySettlementTests(unittest.TestCase):
                 operation_nonce=str(uuid.uuid4()),
                 operation_kind=RelevanceQueryOperationKind.QUERY,
                 runtime_generation=str(uuid.uuid4()),
-                route_key_digest="sha256:" + "a" * 64,
+                route_key_digest="sha256:" + route * 64,
                 operation_route_digest="sha256:" + "b" * 64,
                 source_plugin_id="example.records",
                 authority_id="example.records/local",
                 caller_plugin_id="ai.branespace.shell.spatial",
                 purpose_id="spatial.conversation.relevance.v1",
-                focus_digest="sha256:" + "c" * 64,
+                focus_digest="sha256:" + focus * 64,
+                focus_session_id=conversation,
                 now="2026-09-25T10:00:00.000Z",
             )
             if dispatched:
                 store.bind_authority_scope(
                     operation_id=record.operation_id,
                     operation_nonce=record.operation_nonce,
-                    authority_scope_digest="sha256:" + "d" * 64,
+                    authority_scope_digest="sha256:" + authority * 64,
                     now=record.created_at,
                 )
                 record = store.consume_nonce(
                     operation_id=record.operation_id,
                     operation_nonce=record.operation_nonce,
                     operation_kind=record.operation_kind,
-                    authority_scope_digest="sha256:" + "d" * 64,
+                    authority_scope_digest="sha256:" + authority * 64,
                     now=record.created_at,
                 )
             return record
@@ -158,3 +162,134 @@ class QuerySettlementTests(unittest.TestCase):
     def test_predispatch_rejection_creates_no_uncertain_effect_episode(self):
         self.settle(self.operation(dispatched=False))
         self.assertEqual(self.active(), ())
+
+    def reject(self, record):
+        self.owner._settle_query_operation(
+            record,
+            succeeded=False,
+            completion_proven=True,
+            completion_required=True,
+            failure_code="relevance.invocation.response_claims_unavailable",
+            provider_plugin_id="example.relevance",
+        )
+
+    def available(self, record, *, captured, current=True, completion=True, **payload):
+        self.owner._settle_query_operation(
+            record,
+            succeeded=True,
+            failure_code="relevance.query_failed",
+            completion_proven=completion,
+            completion_required=True,
+            response=SimpleNamespace(
+                payload={
+                    "state": "ready",
+                    "coverage": "complete",
+                    "freshness": "current",
+                    **payload,
+                }
+            ),
+            availability_is_current=lambda: current,
+            captured=captured,
+            provider_plugin_id="example.relevance",
+        )
+
+    def test_completed_rejection_recovers_on_current_same_conversation_query(self):
+        conversation = str(uuid.uuid4())
+        first = self.operation(conversation=conversation)
+        self.reject(first)
+        (failure,) = self.active()
+        self.assertEqual(failure.outcome, "failed")
+        with self.sessions.readonly() as connection:
+            self.assertEqual(
+                SQLiteRelevanceQueryOperationStore(connection).get(first.operation_id).state,
+                RelevanceQueryOperationState.RESPONSE_REJECTED,
+            )
+        # The next message changes the focus snapshot, not its conversation.
+        second = self.operation(conversation=conversation, focus="e")
+        captured = capture_query_failure(self.home, second)
+        self.assertEqual(captured, failure)
+        self.available(second, captured=captured)
+        self.assertEqual(self.active(), ())
+        self.assertEqual(AppOperationalEndpoint(app_home=self.home).status()["mode"], "normal")
+        with self.sessions.readonly() as connection:
+            store = SQLiteOperationalFailureStore(connection)
+            history = store.history(failure.failure_id)
+            self.assertEqual(len(history), 2)
+            self.assertTrue(history[-1].event_type.endswith("resolved"))
+            self.assertTrue(
+                SQLiteRelevanceQueryOperationStore(connection)
+                .get(second.operation_id)
+                .availability_proven
+            )
+        self.reject(self.operation(conversation=conversation))
+        (recurrence,) = self.active()
+        self.assertNotEqual(recurrence.failure_id, failure.failure_id)
+
+    def test_other_conversation_route_or_authority_cannot_clear_rejection(self):
+        conversation = str(uuid.uuid4())
+        self.reject(self.operation(conversation=conversation))
+        (failure,) = self.active()
+        for changes in (
+            {"conversation": str(uuid.uuid4())},
+            {"authority": "e"},
+            {"route": "e"},
+        ):
+            with self.subTest(changes=changes):
+                record = self.operation(**{"conversation": conversation, **changes})
+                self.assertIsNone(capture_query_failure(self.home, record))
+                self.available(record, captured=failure)
+                self.assertEqual(self.active(), (failure,))
+
+    def test_stale_partial_or_unconfirmed_success_cannot_clear_rejection(self):
+        conversation = str(uuid.uuid4())
+        self.reject(self.operation(conversation=conversation))
+        (failure,) = self.active()
+        for changes in ({"current": False}, {"coverage": "partial"}, {"state": "unavailable"}):
+            with self.subTest(changes=changes):
+                self.available(
+                    self.operation(conversation=conversation), captured=failure, **changes
+                )
+                self.assertEqual(self.active(), (failure,))
+        record = self.operation(conversation=conversation)
+        self.available(record, captured=failure, completion=False)
+        active = self.active()
+        self.assertEqual(len(active), 2)
+        self.assertIn(failure, active)
+        self.assertEqual(sum(item.outcome == "outcome_unknown" for item in active), 1)
+
+    def test_late_resolution_cannot_clear_newer_observation(self):
+        conversation = str(uuid.uuid4())
+        self.reject(self.operation(conversation=conversation))
+        (captured,) = self.active()
+        self.reject(self.operation(conversation=conversation))
+        (newer,) = self.active()
+        self.assertGreater(newer.revision, captured.revision)
+        self.available(self.operation(conversation=conversation), captured=captured)
+        self.assertEqual(self.active(), (newer,))
+
+    def test_success_and_unknown_remain_separate_even_for_same_conversation(self):
+        conversation = str(uuid.uuid4())
+        self.settle(self.operation(conversation=conversation))
+        (unknown,) = self.active()
+        self.reject(self.operation(conversation=conversation))
+        record = self.operation(conversation=conversation)
+        self.available(record, captured=capture_query_failure(self.home, record))
+        self.assertEqual(self.active(), (unknown,))
+
+    def test_failed_resolution_publication_rolls_back_receipt_and_withholds_normal(self):
+        conversation = str(uuid.uuid4())
+        self.reject(self.operation(conversation=conversation))
+        (failure,) = self.active()
+        record = self.operation(conversation=conversation)
+        with patch(
+            "branespace.app.services.relevance.query.settlement.publish_query_settlement",
+            side_effect=RuntimeError("injected publication failure"),
+        ):
+            self.available(record, captured=failure)
+        self.assertEqual(self.active(), (failure,))
+        with self.sessions.readonly() as connection:
+            receipt = SQLiteRelevanceQueryOperationStore(connection).get(record.operation_id)
+            self.assertEqual(receipt.state, RelevanceQueryOperationState.IN_FLIGHT)
+            self.assertFalse(receipt.availability_proven)
+        with self.assertRaises(OperationalStatusUnavailable):
+            AppOperationalEndpoint(app_home=self.home).status()

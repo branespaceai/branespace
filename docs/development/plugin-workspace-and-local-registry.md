@@ -210,7 +210,9 @@ branespace serve \
 Core prints a one-time `Trusted Web Shell launch URL`. Use it once to pair this
 browser profile after Vite starts. Later, bookmark the plain Shell origin or a
 conversation URL: the paired browser renews access after reload, sleep, or a
-Core restart. The bookmark itself grants no authority.
+Core restart. The bookmark itself grants no authority. This launcher retains
+the Core listener and supervises controlled Core replacement after successful
+plugin lifecycle changes; Vite and the Registry remain externally owned.
 
 ### 4. Terminal 3 — start the Web Shell
 
@@ -258,17 +260,17 @@ The Core contract stewards should report **source ready**. They are inert
 contract manifests and are deliberately never installed, enabled, activated,
 or runtime-loaded. For a clean home, the wizard owns the complete lifecycle:
 it installs, enables, activates, and mounts the Agentic engine, the selected
-Ollama or OpenAI provider runtime, and the local lexical spatial runtime, then
+Ollama or OpenAI provider runtime, and the local vector relevance runtime, then
 creates the provider connection and independent inference and embedding
 defaults. Do not run manual `plugins install`, `plugins enable`, or
 `plugins activate` commands before clean first-run onboarding.
 
 Core can expand the live runtime generation after a successful apply, so the
 new profile and spatial provider should become available without restarting
-Core. Restart is a recovery action only when the wizard explicitly reports
-that a restart is required. In that case, stop only Core, start it with the same
-command, then return to the Shell; its paired browser renews access. The
-Registry and Vite processes can remain running.
+Core. Existing release changes need an explicit review through the wizard's
+plugin action. Successful supported plugin lifecycle commands trigger one
+controlled Core replacement, and the paired browser renews access on the same
+origin. The Registry and Vite processes remain running.
 
 ### 6. Verify the result
 
@@ -326,11 +328,11 @@ delete the durable artifact.
 | `Trusted command authority is required` or mutating controls are disabled | Choose **Reconnect**. A browser that has never paired, lost its storage, or was explicitly revoked needs a trusted pairing link. Pairing does not repeat onboarding. |
 | A required API-key message appears | Supply the selected cloud provider's key, or leave its connection settings unchanged when reusing an existing default. Do not put keys in argv, URLs, logs, or ordinary settings. |
 | `The local branespace node returned HTTP 422` after updating | Do not click repeatedly. Run `branespace onboarding status` and `branespace plugins preflight`, then inspect the Core terminal. A home affected by the earlier steward-activation defect may show `core.models` enabled and blocked; rerunning current onboarding safely disables that stale steward lifecycle intent and resumes from authoritative state. |
-| The wizard explicitly reports that restart is required | Core could not safely expand the current live runtime generation. Restart Core once with the same command; the paired browser renews access at its existing URL. Do not restart merely because a separate CLI process does not report the server's mounted generation. |
+| The wizard reports a plugin repair | Open the offered plugin review, inspect and apply its exact lifecycle action, then return to setup after managed reconnection. `serve --shell-url` supervises Core replacement; plain `serve` without a Shell URL has no managed replacement. A missing source root still requires changing the launch command. |
 | `serve` refuses with `missing migration …` and prints an `init` command | Keep Core stopped and run that exact `branespace init --home …` command once, then restart Core. The command is offered only for a recognized missing migration tail. Never run it concurrently with Core. |
 | `serve` reports a checksum, unknown-history, or migration-ledger integrity problem without an `init` command | Keep the node stopped, preserve the affected home privately, and restore a separately verified pre-failure snapshot or diagnose the ledger. Do not force a migration. |
-| Core warns that an installed plugin release differs from its source release | Restarting Core remounts the durable activated artifact; it does not replace that immutable release. Stop Core and run the exact state-aware commands printed by the warning, then restart Core and return to the paired Shell. Replacement returns a release to `installed`; do not enable or activate a plugin unless the warning prints that command for its prior durable state. |
-| Agentic Workspace says exact authorization is required | Choose **Authorize this profile** once for the selected saved profile. This creates the exact revocable model grant and bounded prior completed-turn text grant for that destination/profile; attachments remain excluded. Onboarding and profile selection intentionally do not create these grants. |
+| Core warns that an installed plugin release differs from its source release | Open Plugin Manager and review the replacement from the explicit local source. A restart alone does not replace an immutable release. Apply the intended lifecycle actions there; the supervised launcher handles runtime reconciliation. CLI administration remains an explicit stopped-node alternative. |
+| Agentic Workspace says exact authorization is required | Use the explicit authorization review during onboarding, or choose **Authorize this profile** for the selected saved profile. The review binds revocable grants to the exact model destination and bounded conversation context: submitted requests from completed, failed and cancelled turns, completed assistant text, and accepted artifacts when the execution profile supports them. Unfinished assistant output and outcome-unknown turns remain excluded. Saving or selecting a profile does not implicitly grant authority. |
 | The selected onboarding model is not shown | Confirm the default with `branespace onboarding status`, then use **Refresh Core**. The Workspace reads saved profiles and must not substitute the first model from a provider catalog. |
 | A provider model is visible but disabled | The configured account advertises it, but the installed provider adapter has not declared that model compatible with inference. Choose an adapter-supported model. |
 | Selecting a file disables `Run in Core` | The file was imported locally, but the current `agent.run.single_move.model_only.v1` profile is text-only. Remove it from this composition to run; an attachment-aware execution profile is required before an Agent can consume it. |
@@ -547,6 +549,89 @@ logs, or checked-in development SQL. CLI calls the application service with
 `local.cli`; HTTP calls it with `local.http`. Provider selection, connection
 merging, lifecycle reconciliation, and independent inference/embedding preset
 compilation live only in that application service.
+
+## Developing contextual plugin views
+
+The source development contract is [ADR-153 bridge v3](../adr/decisions/surfaces/ADR-153-installed-plugin-sandboxed-view-application-boundary.md).
+It lets a plugin package its own interactive presentation for a semantic record.
+The plugin owns its controls and draft state; Core does not need to know whether
+it renders a slider, table or multi-step editor. This section describes source
+development, not installed-release adoption or qualification.
+
+Add a new immutable view identity to the plugin's `view_types`. For example,
+assuming `example.item.v1` is declared by the same manifest:
+
+```json
+{
+  "view_type_id": "item.context.v1",
+  "title": "Item workspace",
+  "description": "Inspect an item and propose changes from its conversation context.",
+  "script_path": "views/item-context.js",
+  "style_path": "views/item-context.css",
+  "bridge_version": 3,
+  "placement": "contextual",
+  "record_access": [
+    { "record_type_id": "example.item.v1", "operations": ["read", "propose_update"] }
+  ],
+  "subject_access": [
+    { "kind": "domain_record", "record_type_id": "example.item.v1" }
+  ]
+}
+```
+
+Include the self-contained classic JavaScript bundle and optional CSS in that
+release's `runtime_artifacts`. The host verifies the exact assets before mounting
+its fixed iframe. Generate the interface from authorized live data inside that
+bundle; do not load remote scripts, choose an iframe URL, or send freshly generated
+executable HTML/JavaScript over the bridge. Changing a declaration's access scope
+requires a new view identity; preserve existing application-view declarations.
+
+V3 requires contextual placement. `subject_access` contains at most eight distinct
+same-manifest record types and must match the `record_access` type set exactly.
+Every entry requires `read`; `propose_update` is optional. That `read` permits only
+the host-bound subject through `context.read`, not arbitrary record IDs or browsing.
+Additional domain operations use the existing finite `operation_access` contract
+references and `plugin.operation`, with their own host policy and approval.
+
+After accepting the host initialization on
+`branespace.sandbox_view.bridge.v3`, reply `ready` with the supplied `mount_nonce`
+on the supplied application port. Requests use that port, a fresh bounded
+`request_id`, and the same nonce. Fetch the current subject with:
+
+```json
+{
+  "protocol": "branespace.sandbox_view.bridge.v3",
+  "kind": "request",
+  "mount_nonce": "host-supplied-mount-nonce",
+  "request_id": "read-1",
+  "method": "context.read"
+}
+```
+
+The response's `result.subject` identifies the bound record, while
+`result.record.document` and `result.record.record.revision` hold its current
+document and revision. `result.host` supplies bounded display information.
+There is no implicit access to conversation messages or embeddings. Keep a local
+draft and submit `domain_records.propose_update` with only `expected_revision`
+and the complete replacement `document` added to the request envelope. The draft
+is limited to 64 KiB of canonical JSON; omitted optional fields are removed by
+full replacement. Never send a target, authority, action ID or confirmation.
+
+The trusted host validates the schema, rereads its exact record/source and shows
+the proposed changes for review before using ordinary canonical CRUD. A separate
+ADR-152 update-presentation declaration is not required for this proposal path.
+Existing v1/v2 application views and host CRUD forms retain their interfaces;
+their query/read/`present_*` methods cannot be called through v3. On completion,
+request fresh context. On conflict, retain the draft for explicit reconciliation;
+never silently apply it to a newer revision. An unknown outcome must not trigger
+an automatic retry, and closing a view does not cancel a dispatched write.
+
+The user authorizes the exact renderer for the current conversation. This grant
+stays in memory; source authority is independently checked for every bound
+subject. Revocation, leaving the conversation, refresh or renderer/source changes
+invalidate access. Ranking refresh keeps an open editor's subject stable; it
+does not authorize another record or replace unsaved work. Verify this lifecycle
+in disposable development data before preparing any release change.
 
 ## Development seed and publication maturity
 

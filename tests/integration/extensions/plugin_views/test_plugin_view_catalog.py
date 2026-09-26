@@ -14,16 +14,68 @@ from branespace.app.services.extensions.management.lifecycle.commands import (
 )
 from branespace.app.services.extensions.views.catalog import (
     PluginViewAssetNotFound,
+    activated_plugin_view_type_value,
     list_activated_plugin_view_types,
     read_activated_plugin_view_asset,
 )
+from branespace.kernel.domain.extensions.domain_records import domain_record_declaration_digest
+from branespace.kernel.domain.extensions.plugins import PluginManifest
 from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
+from tests.contract.extensions.catalogs.manifests.test_plugin_view_types_manifest import (
+    contextual_view_type,
+    manifest_data,
+)
 from tests.support.plugins.lifecycle import initialized_home
 
 PLUGIN_ID = "ai.example.board"
 
 
 class PluginViewCatalogTests(unittest.TestCase):
+    def test_contextual_catalog_binds_subject_to_current_record_declaration(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            app_home = initialized_home(root)
+            source_root = root / "plugins"
+            plugin_dir = source_root / "contextual"
+            (plugin_dir / "web").mkdir(parents=True)
+            declaration = contextual_view_type()
+            declaration.pop("style_path")
+            data = manifest_data(
+                view_types=[declaration], presentations=[], runtime_artifacts=["web/entries.js"]
+            )
+            (plugin_dir / "plugin.json").write_text(json.dumps(data), encoding="utf-8")
+            (plugin_dir / "web" / "entries.js").write_text(
+                "globalThis.contextualFixture = {};\n", encoding="utf-8"
+            )
+            result = _activate(app_home, source_root, plugin_id=data["id"])
+            self.assertTrue(result.activated, result.failure_detail)
+
+            (view,) = list_activated_plugin_view_types(
+                app_home=app_home, plugin_source_roots=(source_root,)
+            )
+            (subject,) = view.subject_access
+            manifest = PluginManifest.from_source_mapping(data)
+            expected_digest = domain_record_declaration_digest(
+                data["id"], manifest.domain_record_types[0]
+            )
+            self.assertEqual(subject.kind, "domain_record")
+            self.assertEqual(subject.record_type_id, "fixture.entry.v1")
+            self.assertEqual(subject.declaration_digest, expected_digest)
+            value = activated_plugin_view_type_value(view)
+            self.assertEqual(value["bridge_version"], 3)
+            self.assertEqual(value["placement"], "contextual")
+            self.assertEqual(value["operation_access"], [])
+            self.assertEqual(
+                value["subject_access"],
+                [
+                    {
+                        "kind": "domain_record",
+                        "record_type_id": "fixture.entry.v1",
+                        "declaration_digest": expected_digest,
+                    }
+                ],
+            )
+
     def test_activated_view_catalog_and_exact_asset_read(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
             root = Path(temp_dir)

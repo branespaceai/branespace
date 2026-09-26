@@ -336,7 +336,7 @@ def durable_flags(payload: Mapping[str, Any]) -> None:
     required_false("response_data_persisted", payload["response_data_persisted"])
 
 
-def local_initiator(value: Any) -> Mapping[str, Any]:
+def local_initiator(value: Any, *, remote=False) -> Mapping[str, Any]:
     snapshot = strict_json_snapshot(value, "initiator")
     if type(snapshot) is not dict:
         raise AgentRunSequentialContractValidationError("initiator is invalid.")
@@ -344,6 +344,10 @@ def local_initiator(value: Any) -> Mapping[str, Any]:
         initiator = validate_agent_run_initiator_payload(snapshot)
     except AgentRunContractValidationError as exc:
         raise AgentRunSequentialContractValidationError("initiator is invalid.") from exc
+    if remote:
+        if initiator["kind"] != "remote_channel":
+            raise AgentRunSequentialContractValidationError("remote initiator is invalid.")
+        return initiator
     if (
         initiator["kind"] != "local_operator"
         or initiator["actor_id"] != "local.node.operator"

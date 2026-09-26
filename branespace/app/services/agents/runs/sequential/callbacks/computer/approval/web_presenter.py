@@ -345,13 +345,27 @@ class SequentialWebComputerOperationApprovalPresenter:
         except Exception:
             return _query_result(SequentialHttpOperationApprovalQueryState.OUTCOME_UNKNOWN)
         with self._condition:
-            if (
-                self._closed
-                or current_session is None
-                or exact_session_id != current_session.presenter_session_id
-            ):
+            if self._closed or current_session is None:
                 return _query_result(SequentialHttpOperationApprovalQueryState.UNAVAILABLE)
             pending = self._pending
+            if exact_session_id != current_session.presenter_session_id:
+                if pending is not None or self._inspection_uncertainty_recorded:
+                    return _query_result(SequentialHttpOperationApprovalQueryState.UNAVAILABLE)
+                try:
+                    requester_session = self._context.registry.resolve_session(
+                        presenter_session_id=exact_session_id,
+                        shell_origin=self._context.shell_origin,
+                        actor_id=current_session.actor_id,
+                        authority_scope=current_session.authority_scope,
+                        host_generation_id=current_session.host_generation_id,
+                    )
+                except Exception:
+                    return _query_result(SequentialHttpOperationApprovalQueryState.OUTCOME_UNKNOWN)
+                if requester_session is None:
+                    return _query_result(SequentialHttpOperationApprovalQueryState.UNAVAILABLE)
+                # An independently live tab may inspect absence, never another
+                # presenter's pending packet or decision authority.
+                return _query_result(SequentialHttpOperationApprovalQueryState.NONE)
             if pending is None or self._wake is not _PresenterWake.WAITING:
                 return _query_result(SequentialHttpOperationApprovalQueryState.NONE)
             packet = pending.packet

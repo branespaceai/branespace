@@ -16,6 +16,7 @@ interface Props {
   readonly onStatusChange?: (status: OAuthAuthorizationStatus | undefined) => void;
   readonly onBusyChange?: (busy: boolean) => void;
   readonly embedded?: boolean;
+  readonly reauthorizationRequired?: boolean;
 }
 
 export function OAuthConnectionSetup(props: Props) {
@@ -49,6 +50,7 @@ export function OAuthConnectionSetup(props: Props) {
 
   function clearRequest() {
     request?.abort();
+    request = undefined;
     if (timer !== undefined) clearTimeout(timer);
     timer = undefined;
   }
@@ -61,24 +63,25 @@ export function OAuthConnectionSetup(props: Props) {
     clearRequest();
     const controller = new AbortController();
     request = controller;
+    const timeout = window.setTimeout(() => controller.abort(), 8_000);
     // Background focus/poll reads must not swallow the click that focused the
     // window. Commands abort this read and Core checks their exact revisions.
     setLoading(status() === undefined);
     setError(undefined);
     try {
-      const value = await inspect({ connectionId, signal: controller.signal });
+      const value = await untilAborted(inspect({ connectionId, signal: controller.signal }), controller.signal);
       if (expected !== generation || controller.signal.aborted || value.connectionId !== props.connectionId) return;
       setStatus(value);
       props.onStatusChange?.(value);
       const inspectSetup = props.operations?.inspectOAuthSetup;
       if (!busy() && inspectSetup !== undefined && props.sourceId !== undefined) {
         try {
-          const saved = await inspectSetup({ connectionId, signal: controller.signal });
-          if (expected !== generation || controller.signal.aborted) return;
+          const saved = await untilAborted(inspectSetup({ connectionId, signal: controller.signal }), controller.signal);
+          if (expected !== generation || request !== controller) return;
           showSetup(saved);
           setUnconfirmed(false);
         } catch {
-          if (expected !== generation || controller.signal.aborted) return;
+          if (expected !== generation || request !== controller) return;
           // Missing presentation is not an uncertain command. Canonical
           // status still permits explicit recovery or a fresh review.
           setSetup(undefined);
@@ -90,12 +93,16 @@ export function OAuthConnectionSetup(props: Props) {
         timer = setTimeout(() => refresh(), 2000);
       }
     } catch {
-      if (expected !== generation || controller.signal.aborted) return;
+      if (expected !== generation || request !== controller) return;
       setStatus(undefined);
       props.onStatusChange?.(undefined);
       setError("Sign-in status is unavailable. Refresh it before continuing.");
     } finally {
-      if (expected === generation && !controller.signal.aborted) setLoading(false);
+      window.clearTimeout(timeout);
+      if (expected === generation && request === controller) {
+        request = undefined;
+        setLoading(false);
+      }
     }
   }
 
@@ -134,19 +141,26 @@ export function OAuthConnectionSetup(props: Props) {
     const expected = generation;
     const controller = new AbortController();
     command = controller;
+    // This bounds Shell waiting, not Core's effect. An unconfirmed command
+    // requires a current status inspection and is never dispatched again here.
+    const timeout = window.setTimeout(() => controller.abort(), 120_000);
     clearRequest();
     setBusy(true); setError(undefined); setUnconfirmed(false);
     try {
-      const value = await work(controller.signal);
-      if (generation !== expected || controller.signal.aborted) return;
+      const value = await untilAborted(work(controller.signal), controller.signal);
+      if (generation !== expected || command !== controller) return;
       showSetup(value);
       await refresh();
     } catch {
-      if (generation !== expected || controller.signal.aborted) return;
+      if (generation !== expected || command !== controller) return;
       setUnconfirmed(true);
       setError("This step could not be confirmed. Refresh sign-in status to recover the saved review.");
     } finally {
-      if (generation === expected && !controller.signal.aborted) setBusy(false);
+      window.clearTimeout(timeout);
+      if (generation === expected && command === controller) {
+        command = undefined;
+        setBusy(false);
+      }
     }
   }
 
@@ -190,30 +204,35 @@ export function OAuthConnectionSetup(props: Props) {
     const expected = generation, connectionId = props.connectionId;
     const controller = new AbortController();
     command = controller;
+    const timeout = window.setTimeout(() => controller.abort(), 120_000);
     clearRequest();
     setBusy(true); setError(undefined);
     try {
       let value: OAuthAuthorizationStatus;
       if (action === "disconnect") {
         if (current.authorizationId === null || operations.disconnectOAuth === undefined) return;
-        value = await operations.disconnectOAuth({ connectionId, authorizationId: current.authorizationId,
+        value = await untilAborted(operations.disconnectOAuth({ connectionId, authorizationId: current.authorizationId,
           expectedAuthorizationRevision: current.authorizationRevision, expectedLeaseGeneration: current.leaseGeneration,
-          signal: controller.signal });
+          signal: controller.signal }), controller.signal);
       } else {
         const method = action === "cancel" ? operations.cancelOAuth : operations.reconcileOAuth;
         if (method === undefined || current.operationId === null) return;
-        value = await method({ connectionId, operationId: current.operationId, signal: controller.signal });
+        value = await untilAborted(method({ connectionId, operationId: current.operationId, signal: controller.signal }), controller.signal);
       }
-      if (generation !== expected || controller.signal.aborted) return;
+      if (generation !== expected || command !== controller) return;
       setStatus(value); props.onStatusChange?.(value);
       if (action === "reconcile") setRecoveryChecked(true);
       await refresh();
     } catch {
-      if (generation !== expected || controller.signal.aborted) return;
+      if (generation !== expected || command !== controller) return;
       setUnconfirmed(true);
       setError("This action could not be confirmed. Refresh sign-in status before trying again.");
     } finally {
-      if (generation === expected && !controller.signal.aborted) setBusy(false);
+      window.clearTimeout(timeout);
+      if (generation === expected && command === controller) {
+        command = undefined;
+        setBusy(false);
+      }
     }
   }
 
@@ -237,6 +256,7 @@ export function OAuthConnectionSetup(props: Props) {
     const current = status();
     if (current === undefined) return loading() ? "Reading sign-in status…" : "Sign-in status unavailable";
     if (current.disconnectPending) return "Disconnecting · local cleanup pending";
+    if (props.reauthorizationRequired && current.lifecycleState === "ready") return "Sign-in needs review";
     if (["authorizing", "refreshing"].includes(current.lifecycleState) &&
         (current.operationDeadlineEpochMs ?? 0) <= props.nowEpochMs) return "Sign-in needs recovery";
     if (current.lifecycleState === "ready" && current.expiresAtEpochMs !== null && current.expiresAtEpochMs <= props.nowEpochMs) {
@@ -263,7 +283,7 @@ export function OAuthConnectionSetup(props: Props) {
     <Show when={status()?.operationStage === "pending_callback" && (status()?.operationDeadlineEpochMs ?? 0) > props.nowEpochMs}>
       <p>Finish signing in in the browser, then return here.</p>
     </Show>
-    <Show when={canStart() && !signedIn()}>
+    <Show when={canStart() && (!signedIn() || props.reauthorizationRequired)}>
       <UiAsyncButton variant="primary" class="system-action" type="button" disabled={locked()} onClick={() => prepare()}>
         {setup()?.clientSetup?.state === "ready" ? "Continue to sign-in" : setup()?.step === "registration_required" ? "Check registration again" : status()?.lifecycleState === "absent" ? "Connect" : "Sign in again"}
       </UiAsyncButton>
@@ -372,4 +392,13 @@ export function OAuthConnectionSetup(props: Props) {
       </div>
     </ConnectionDisclosure>
   </section>;
+}
+
+function untilAborted<T>(pending: Promise<T>, signal: AbortSignal): Promise<T> {
+  return new Promise((resolve, reject) => {
+    const abort = () => reject(new DOMException("Sign-in request cancelled.", "AbortError"));
+    pending.then(resolve, reject).finally(() => signal.removeEventListener("abort", abort));
+    if (signal.aborted) abort();
+    else signal.addEventListener("abort", abort, { once: true });
+  });
 }

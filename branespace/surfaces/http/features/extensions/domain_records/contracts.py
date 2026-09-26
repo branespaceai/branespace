@@ -9,6 +9,10 @@ class DomainRecordEndpointInvalid(ValueError):
     pass
 
 
+class DomainRecordEndpointConflict(ValueError):
+    pass
+
+
 class DomainRecordEndpointNotFound(LookupError):
     pass
 
@@ -143,6 +147,7 @@ class DomainRecordEndpoint(Protocol):
         record_type_id: str,
         declaration_digest: str,
         record_id: str,
+        expected_authority: Mapping[str, Any] | None = None,
     ) -> DomainRecordReadProjection: ...
 
     def create(
@@ -169,6 +174,7 @@ class DomainRecordEndpoint(Protocol):
         record_id: str,
         expected_revision: int,
         document: Mapping[str, Any],
+        expected_authority: Mapping[str, Any] | None = None,
     ) -> DomainRecordMutationProjection: ...
 
     def tombstone(

@@ -17,6 +17,10 @@ import {
   SystemError,
 } from "./pluginLifecyclePresentation";
 
+import { PluginUpdateFindingDetails, type PluginUpdateFinding } from "./PluginUpdateCheckPanel";
+import { pluginActivationRepair } from "./pluginLifecyclePresentation";
+import { primaryPluginReleaseLabel } from "./pluginReleasePresentation";
+
 export interface PluginCatalogDetail {
   readonly item: PluginRegistryCatalogItem;
   readonly source: PluginRegistrySource;
@@ -25,11 +29,13 @@ export interface PluginCatalogDetail {
 interface PluginDetailsDialogProps {
   readonly plugin: PluginLifecycleProjection;
   readonly inventory?: PluginInventory;
+  readonly updateFinding?: PluginUpdateFinding;
   readonly catalogDetail?: PluginCatalogDetail;
   readonly catalogLoading: boolean;
   readonly catalogError?: string;
   readonly authorityAvailable: boolean;
   readonly loading: boolean;
+  readonly inventoryError?: string;
   readonly busyPluginId?: string;
   readonly lifecycleError?: string;
   readonly lifecycleStatus?: string;
@@ -46,10 +52,10 @@ export function PluginDetailsDialog(props: PluginDetailsDialogProps) {
   const requestClose = () => props.onClose();
   return (
     <DialogWindow class="plugin-detail-dialog" size="large" title={props.plugin.name}
-      description={`v${props.plugin.version} · ${props.plugin.pluginId}`}
+      description={`${primaryPluginReleaseLabel(props.plugin)} · ${props.plugin.pluginId}`}
       closeLabel="Close plugin details" onClose={requestClose}
       footer={<div class="plugin-detail-dialog__footer">
-          <span>Lifecycle actions are validated and applied by Core.</span>
+          <span>{props.plugin.sourceOnly ? "Source definitions do not need activation." : "Lifecycle actions are validated and applied by Core."}</span>
           <div>
             <For each={actions()}>
               {(operation) => (
@@ -59,6 +65,7 @@ export function PluginDetailsDialog(props: PluginDetailsDialogProps) {
                   disabled={
                     !props.authorityAvailable ||
                     props.loading ||
+                    props.inventoryError !== undefined ||
                     props.busyPluginId !== undefined ||
                     !pluginLifecycleOperationAvailable(props.plugin, operation)
                   }
@@ -68,7 +75,7 @@ export function PluginDetailsDialog(props: PluginDetailsDialogProps) {
                     ? "Working…"
                     : operation === "activate" &&
                         props.activationConfirmation === props.plugin.pluginId
-                      ? "Confirm activation"
+                      ? (props.plugin.activated ? "Confirm reload" : "Confirm activation")
                       : lifecycleOperationLabel(operation, props.plugin)}
                 </Button>
               )}
@@ -83,6 +90,9 @@ export function PluginDetailsDialog(props: PluginDetailsDialogProps) {
           </div>
         </div>}>
         <div class="plugin-detail-dialog__feedback">
+          <Show when={props.inventoryError}>
+            {(message) => <SystemError message={message()} />}
+          </Show>
           <Show when={props.lifecycleError}>
             {(message) => <SystemError message={message()} />}
           </Show>
@@ -94,15 +104,17 @@ export function PluginDetailsDialog(props: PluginDetailsDialogProps) {
             )}
           </Show>
           <Show
-            when={props.activationConfirmation === props.plugin.pluginId}
+            when={!props.plugin.sourceOnly && props.activationConfirmation === props.plugin.pluginId}
           >
             <UiAlert severity="warning" role="status">
-              Activation may stage artifacts and run plugin migrations. Select
-              Confirm activation to proceed; disconnecting is not rollback.
+              {props.plugin.activated
+                ? "Confirm reload to request this exact activated release. Active work must finish before Core can reload."
+                : "Activation may stage artifacts and run plugin migrations. Select Confirm activation to proceed; disconnecting is not rollback."}
             </UiAlert>
           </Show>
         </div>
 
+        <Show when={props.updateFinding}>{(finding) => <PluginUpdateFindingDetails finding={finding()} />}</Show>
         <PluginDetailContent name={props.plugin.name} pluginId={props.plugin.pluginId}
           plugin={props.plugin} inventory={props.inventory} catalogDetail={props.catalogDetail}
           catalogLoading={props.catalogLoading} catalogError={props.catalogError} />
@@ -153,17 +165,17 @@ function PluginDetailContent(props: {
           <tr><th scope="row">Installed</th><td>{booleanLabel(plugin().installed)}</td></tr>
           <tr><th scope="row">Enabled</th><td>{booleanLabel(plugin().enabled)}</td></tr>
           <tr><th scope="row">Activated</th><td>{booleanLabel(plugin().activated)}</td></tr>
-          <tr><th scope="row">Runtime</th><td>{plugin().runtimeLoaded ? "Loaded" : "Not loaded"}</td></tr>
-          <tr><th scope="row">Preflight</th><td>{plugin().preflightState ?? "not applicable"}</td></tr>
+          <tr><th scope="row">Runtime</th><td>{plugin().sourceOnly ? "Not required" : plugin().runtimeLoaded ? "Loaded" : "Not loaded"}</td></tr>
+          <tr><th scope="row">Activation check</th><td>{plugin().sourceOnly ? "Not required" : plugin().preflightState === "eligible" ? "Ready" : plugin().preflightState === "blocked" ? "Needs attention" : "Not checked"}</td></tr>
         </UiKeyValueTable>
       </section>
-      <Show when={plugin().preflightBlockers.length > 0}>
-        <UiAlert severity="warning" title="Preflight blockers">
-          <UiKeyValueTable label="Preflight blockers" compact>
-            <For each={plugin().preflightBlockers}>{(blocker) =>
-              <tr><th scope="row">{blocker.code}</th><td>{blocker.detail}</td></tr>
-            }</For>
-          </UiKeyValueTable>
+      <Show when={!plugin().sourceOnly && plugin().preflightBlockers.length > 0}>
+        <UiAlert severity="warning" title="Activation needs attention">
+          <For each={plugin().preflightBlockers}>{(blocker) => <div>
+            <strong>{pluginActivationRepair(blocker.code).title}</strong>
+            <p>{blocker.detail}</p>
+            <p>{pluginActivationRepair(blocker.code).nextStep}</p>
+          </div>}</For>
         </UiAlert>
       </Show>
     </>}</Show>

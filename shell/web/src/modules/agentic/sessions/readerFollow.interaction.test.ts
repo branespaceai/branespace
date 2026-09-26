@@ -67,6 +67,7 @@ describe("Agentic workspace interaction boundary", () => {
 
       scrollHeight = 1_200;
       emitActivity?.(sessionActivity(running.turnId, 1, "First live update."));
+      await flushMicrotasks();
       flushAnimationFrames(frames);
       expect(scrollTop).toBe(1_200);
 
@@ -74,6 +75,7 @@ describe("Agentic workspace interaction boundary", () => {
       reader.dispatchEvent(new Event("scroll"));
       scrollHeight = 1_400;
       emitActivity?.(sessionActivity(running.turnId, 2, "Second live update."));
+      await flushMicrotasks();
       flushAnimationFrames(frames);
       expect(scrollTop).toBe(200);
 
@@ -81,6 +83,7 @@ describe("Agentic workspace interaction boundary", () => {
       reader.dispatchEvent(new Event("scroll"));
       scrollHeight = 1_600;
       emitActivity?.(sessionActivity(running.turnId, 3, "Third live update."));
+      await flushMicrotasks();
       flushAnimationFrames(frames);
       expect(scrollTop).toBe(1_600);
 
@@ -152,6 +155,7 @@ describe("Agentic workspace interaction boundary", () => {
 
       scrollHeight = 1_200;
       emitActivity?.(sessionActivity(running.turnId, 1, "First rapid update."));
+      await flushMicrotasks();
       flushAnimationFrames(frames);
       expect(scrollTop).toBe(800);
 
@@ -159,6 +163,7 @@ describe("Agentic workspace interaction boundary", () => {
       // programmatic scroll. More streamed content arrives first.
       scrollHeight = 1_600;
       emitActivity?.(sessionActivity(running.turnId, 2, "Second rapid update."));
+      await flushMicrotasks();
       reader.dispatchEvent(new Event("scroll"));
       flushAnimationFrames(frames);
       expect(scrollTop).toBe(1_200);
@@ -168,6 +173,7 @@ describe("Agentic workspace interaction boundary", () => {
       reader.dispatchEvent(new Event("scroll"));
       scrollHeight = 1_800;
       emitActivity?.(sessionActivity(running.turnId, 3, "Third rapid update."));
+      await flushMicrotasks();
       flushAnimationFrames(frames);
       expect(scrollTop).toBe(300);
     } finally {
@@ -218,6 +224,7 @@ describe("Agentic workspace interaction boundary", () => {
       goal.dispatchEvent(new Event("input", { bubbles: true }));
       await waitFor(() => queryButton(host, "Send")?.disabled === false);
       queryButton(host, "Send")?.click();
+      await flushMicrotasks();
       flushAnimationFrames(frames);
       expect(scrollTop).toBe(1_000);
 

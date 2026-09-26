@@ -14,6 +14,9 @@ from contextlib import suppress
 from threading import Event, current_thread
 from typing import Any
 
+from branespace.app.services.agents.runs.sequential.preparation.session.diagnostics import (
+    report_run_failure,
+)
 from branespace.app.services.agents.tools.authority.admission import (
     FunctionToolAdmissionError,
     FunctionToolRunAdmission,
@@ -328,7 +331,12 @@ class RemoteFunctionToolExecutor:
                 deadline = self._journal.preparation_deadline(approval)
                 try:
                     self._refresh_before_reservation(prepared, deadline)
-                except OAuthRefreshUnavailable, ValueError:
+                except (OAuthRefreshUnavailable, ValueError) as error:
+                    report_run_failure(
+                        challenge_id=approval.payload["challenge_id"],
+                        stage="credential_preparation",
+                        error=error,
+                    )
                     raise ToolOAuthPreparationUnavailable from None
             # Only this exact Run's concrete admission gate can consume approval.
             seal = self._journal.reserve(

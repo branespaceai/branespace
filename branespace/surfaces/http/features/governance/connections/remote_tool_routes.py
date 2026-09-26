@@ -24,7 +24,9 @@ from branespace.surfaces.http.transport.request_validation import parse_bounded_
 
 from .remote_tool_contracts import (
     RemoteSourceOAuthUnavailable,
+    RemoteToolEndpointClientSelectionRequired,
     RemoteToolEndpointConflict,
+    RemoteToolEndpointOAuthReauthorizationRequired,
     RemoteToolEndpointOutcomeUnknown,
     RemoteToolEndpointUnavailable,
 )
@@ -382,6 +384,10 @@ async def _call(operation, **values):
         return await run_in_threadpool(operation, **values)
     except RemoteSourceOAuthUnavailable:
         raise_http_error(409, "remote_source_oauth_runtime_unavailable")
+    except RemoteToolEndpointClientSelectionRequired:
+        raise_http_error(409, "remote_client_selection_required")
+    except RemoteToolEndpointOAuthReauthorizationRequired:
+        raise_http_error(409, "remote_oauth_reauthorization_required")
     except RemoteToolEndpointConflict:
         raise_http_error(409, "Remote tool settings changed; inspect the current choice and grant.")
     except RemoteToolEndpointOutcomeUnknown:

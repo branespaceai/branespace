@@ -45,6 +45,7 @@ class DomainRecordAuthorityResponse(BaseModel):
     record_type_ids: list[str]
     disclosure_codes: list[str]
     modes: list[DomainRecordAuthorityModeResponse]
+    authority_scope_digest: str | None = None
 
     @classmethod
     def from_projection(
@@ -56,6 +57,7 @@ class DomainRecordAuthorityResponse(BaseModel):
             plugin_version=projection.plugin_version,
             manifest_digest=projection.manifest_digest,
             settings_revision=projection.settings_revision,
+            authority_scope_digest=projection.authority_scope_digest,
             selected_mode_id=projection.selected_mode_id,
             record_type_ids=list(projection.record_type_ids),
             disclosure_codes=list(projection.disclosure_codes),

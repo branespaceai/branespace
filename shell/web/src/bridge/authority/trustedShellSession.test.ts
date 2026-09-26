@@ -42,6 +42,7 @@ describe("trusted Web Shell session expiry", () => {
       "bindAgenticView",
       "cancelMemoryRebuild",
       "cancelOAuth",
+      "changeNotificationAttention",
       "clearDefaultCompositionPreset",
       "clearDefaultEmbeddingTargetPreset",
       "clearDefaultSequentialCompositionPreset",
@@ -97,6 +98,7 @@ describe("trusted Web Shell session expiry", () => {
       "installPlugin",
       "invokePluginViewOperation",
       "invokeSystemProviderProbe",
+      "listBackgroundWork",
       "listBrowserBindings",
       "listCompositionPresets",
       "listConnections",
@@ -107,6 +109,8 @@ describe("trusted Web Shell session expiry", () => {
       "listFunctionToolLeafDependents",
       "listFunctionToolOptions",
       "listFunctionToolProfiles",
+      "listNativeToolOptions",
+      "listNotifications",
       "listPluginRegistries",
       "listPluginRegistryCatalog",
       "listPluginSettings",
@@ -251,6 +255,144 @@ describe("trusted Web Shell session expiry", () => {
       expect(session.isActive()).toBe(false);
       expect(invalidated).toHaveBeenCalledOnce();
     }
+  });
+
+  test.each(["network", "gateway"] as const)("keeps an isolated %s failure local when Core status is reachable", async failure => {
+    const fetchImpl = vi.fn<typeof fetch>(async input => {
+      if (String(input).endsWith("/api/v1/status")) {
+        return statusResponse(false);
+      }
+      if (failure === "network") throw new TypeError("One route is blocked");
+      return new Response("One route is unavailable", { status: 502 });
+    });
+    const session = await trustedSession(fetchImpl);
+    const invalidated = vi.fn();
+    session.subscribeInvalidation(invalidated);
+
+    await expect(session.commands.queryMemoryItems({ limit: 1 })).rejects.toMatchObject(
+      failure === "network" ? { kind: "network" } : { kind: "http", status: 502 },
+    );
+
+    expect(session.isActive()).toBe(true);
+    expect(invalidated).not.toHaveBeenCalled();
+    expect(fetchImpl.mock.calls.map(([url]) => String(url))).toEqual([
+      "/api/v1/memory/items/query", "/api/v1/status",
+    ]);
+    expect(fetchImpl.mock.calls[1]?.[1]?.headers).not.toHaveProperty("Authorization");
+    session.invalidate();
+  });
+
+  test("coalesces concurrent failures into one probe without repeating the original operations", async () => {
+    const status = deferred<Response>();
+    const fetchImpl = vi.fn<typeof fetch>(async input => {
+      if (String(input).endsWith("/api/v1/status")) return status.promise;
+      throw new TypeError("Lost response");
+    });
+    const session = await trustedSession(fetchImpl);
+    const failedReads = [1, 2, 3].map(limit =>
+      session.commands.queryMemoryItems({ limit }).catch(error => error),
+    );
+    await vi.advanceTimersByTimeAsync(0);
+    expect(fetchImpl.mock.calls.filter(([url]) => String(url).endsWith("/status"))).toHaveLength(1);
+    status.resolve(statusResponse());
+    for (const result of await Promise.all(failedReads)) expect(result).toMatchObject({ kind: "network" });
+    expect(fetchImpl).toHaveBeenCalledTimes(4);
+    expect(session.isActive()).toBe(true);
+    session.invalidate();
+  });
+
+  test("preserves an uncertain mutation response without replay after a successful probe", async () => {
+    const fetchImpl = vi.fn<typeof fetch>(async input => {
+      if (String(input).endsWith("/api/v1/status")) return statusResponse();
+      throw new TypeError("Mutation acknowledgement lost");
+    });
+    const session = await trustedSession(fetchImpl);
+    await expect(session.commands.sessionWorkspace.createAgentSession()).rejects.toMatchObject({ kind: "network" });
+    expect(fetchImpl.mock.calls.map(([url]) => String(url))).toEqual([
+      "/api/v1/agent-sessions", "/api/v1/status",
+    ]);
+    expect(fetchImpl.mock.calls[0]?.[1]?.method).toBe("POST");
+    expect(session.isActive()).toBe(true);
+    session.invalidate();
+  });
+
+  test.each(["headers", "body"] as const)("bounds a reachability probe stalled at response %s", async phase => {
+    let probeSignal: AbortSignal | null | undefined;
+    const fetchImpl = vi.fn<typeof fetch>(async (input, init) => {
+      if (!String(input).endsWith("/api/v1/status")) throw new TypeError("Route failed");
+      probeSignal = init?.signal;
+      if (phase === "headers") return new Promise<Response>((_, reject) => {
+        probeSignal?.addEventListener("abort", () => reject(new DOMException("Aborted", "AbortError")));
+      });
+      return new Response(new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(new TextEncoder().encode('{"healthy":'));
+          probeSignal?.addEventListener("abort", () => controller.error(new DOMException("Aborted", "AbortError")));
+        },
+      }), { headers: { "Content-Type": "application/json" } });
+    });
+    const session = await trustedSession(fetchImpl);
+    const invalidated = vi.fn();
+    session.subscribeInvalidation(invalidated);
+    const failure = session.commands.queryMemoryItems({ limit: 1 }).catch(error => error);
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(await failure).toMatchObject({ kind: "network" });
+    expect(probeSignal?.aborted).toBe(true);
+    expect(session.isActive()).toBe(false);
+    expect(invalidated).toHaveBeenCalledOnce();
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+  });
+
+  test("retires rejected authority immediately without a reachability probe", async () => {
+    const fetchImpl = vi.fn<typeof fetch>(async () => new Response("Unauthorized", { status: 401 }));
+    const session = await trustedSession(fetchImpl);
+    await expect(session.commands.queryMemoryItems({ limit: 1 })).rejects.toMatchObject({ status: 401 });
+    expect(session.isActive()).toBe(false);
+    expect(fetchImpl).toHaveBeenCalledOnce();
+  });
+
+  test.each(["invalidation", "expiry", "401"] as const)("a late successful probe cannot revive authority after %s", async cause => {
+    const status = deferred<Response>();
+    let probeSignal: AbortSignal | null | undefined;
+    let rejectAuthority = false;
+    const fetchImpl = vi.fn<typeof fetch>(async (input, init) => {
+      if (String(input).endsWith("/api/v1/status")) {
+        probeSignal = init?.signal;
+        return status.promise;
+      }
+      if (rejectAuthority) return new Response("Unauthorized", { status: 401 });
+      throw new TypeError("Route failed");
+    });
+    const session = await trustedSession(fetchImpl);
+    const invalidated = vi.fn();
+    session.subscribeInvalidation(invalidated);
+    const failure = session.commands.queryMemoryItems({ limit: 1 }).catch(error => error);
+    await vi.advanceTimersByTimeAsync(0);
+    if (cause === "expiry") vi.setSystemTime(new Date("2026-08-02T10:00:06Z"));
+    else if (cause === "invalidation") session.invalidate();
+    else {
+      rejectAuthority = true;
+      await expect(session.commands.queryMemoryItems({ limit: 2 })).rejects.toMatchObject({ status: 401 });
+    }
+    expect(session.isActive()).toBe(false);
+    expect(probeSignal?.aborted).toBe(true);
+    status.resolve(statusResponse());
+    expect(await failure).toMatchObject({ kind: "network" });
+    expect(session.isActive()).toBe(false);
+    expect(invalidated).toHaveBeenCalledOnce();
+  });
+
+  test("an invalid status body cannot establish Core reachability", async () => {
+    const fetchImpl = vi.fn<typeof fetch>(async input => {
+      if (String(input).endsWith("/api/v1/status")) {
+        return new Response(JSON.stringify({ healthy: true, checks: [], unexpected: true }));
+      }
+      throw new TypeError("Route failed");
+    });
+    const session = await trustedSession(fetchImpl);
+    await expect(session.commands.queryMemoryItems({ limit: 1 })).rejects.toMatchObject({ kind: "network" });
+    expect(session.isActive()).toBe(false);
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
   });
 
   test("exposes only the exact Memory manager operations over retained authority", async () => {
@@ -404,6 +546,19 @@ describe("trusted Web Shell session expiry", () => {
     expect(release).toHaveBeenCalledOnce();
   });
 });
+
+function statusResponse(healthy = true): Response {
+  return new Response(JSON.stringify({ healthy, checks: [] }), {
+    status: 200,
+    headers: { "Content-Type": "application/json" },
+  });
+}
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>(complete => { resolve = complete; });
+  return { promise, resolve };
+}
 
 async function trustedSession(
   fetchImpl: typeof fetch,

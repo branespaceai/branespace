@@ -100,10 +100,12 @@ export function createSessionCorpusObserver(
         return;
       }
       const advanced = observation.revision > afterRevision;
+      const feedbackOnly = observation.feedbackOnly === true &&
+        spatialCandidateCorpusRevision !== undefined && !spatialCandidateCorpusNeedsCatalogFence;
       if (
         spatialCandidateCorpusRevision === undefined ||
         spatialCandidateCorpusNeedsCatalogFence ||
-        advanced
+        advanced && !feedbackOnly
       ) {
         const catalog = await withDeadline(
           workspace.listAgentSessions({
@@ -121,10 +123,10 @@ export function createSessionCorpusObserver(
           return;
         }
         options.onCatalog(catalog.sessions);
-        spatialCandidateCorpusRevision = observation.revision;
         spatialCandidateCorpusNeedsCatalogFence = false;
       }
-      options.monitor.observeRevision(observation.revision);
+      spatialCandidateCorpusRevision = observation.revision;
+      options.monitor.observeRevision(observation.revision, feedbackOnly);
     } catch {
       if (!controller.signal.aborted && !destroyed) {
         // A failed authenticated observation proves neither continued currency

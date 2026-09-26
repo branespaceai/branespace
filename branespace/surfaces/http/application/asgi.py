@@ -139,6 +139,7 @@ from branespace.surfaces.http.features.models.routes import (
     router as model_provider_options_router,
 )
 from branespace.surfaces.http.features.models.usage_routes import router as model_token_usage_router
+from branespace.surfaces.http.features.notifications.routes import router as notifications_router
 from branespace.surfaces.http.features.onboarding.routes import router as onboarding_router
 from branespace.surfaces.http.features.operational.routes import router as operational_router
 from branespace.surfaces.http.features.relevance.relevance_federation.routes import (
@@ -258,6 +259,7 @@ def create_asgi_app(*, services: HttpServices) -> FastAPI:
     app.include_router(objects_router)
     app.include_router(onboarding_router)
     app.include_router(operational_router)
+    app.include_router(notifications_router)
     app.include_router(permissions_router)
     app.include_router(plugin_contracts_router)
     app.include_router(plugin_settings_router)
@@ -314,6 +316,8 @@ def _requires_no_store(path: str) -> bool:
         "/api/v1/onboarding",
         "/api/v1/operational-status",
         "/api/v1/operational-failures",
+        "/api/v1/notifications",
+        "/api/v1/background-work",
         "/api/v1/plugin-registries",
         "/api/v1/plugin-settings",
         "/api/v1/plugins",
@@ -349,6 +353,10 @@ def _sensitive_surface_unavailable_detail(
         return "Token usage is unavailable."
     if path == "/api/v1/operational-status" or path.startswith("/api/v1/operational-failures/"):
         return "Operational status is unavailable; inspect before another recovery request."
+    if path in {"/api/v1/notifications", "/api/v1/background-work"} or path.startswith(
+        "/api/v1/notifications/"
+    ):
+        return "Notification Center is unavailable."
     if any(
         path == prefix or path.startswith(f"{prefix}/")
         for prefix in (

@@ -111,15 +111,38 @@ space without overflowing the viewport.
 
 The normal System menu order is:
 
-1. Modules submenu, then a separator.
-2. Settings submenu, then Themes submenu.
-3. Separator, Operational status, separator, About.
+1. Notification Center.
+2. Modules submenu, then a separator.
+3. Settings submenu, then Themes submenu.
+4. Separator, Operational status, separator, About.
 
 The Settings submenu starts with All settings, then a separator and the settings
 destinations. After those destinations: separator, Archived conversations,
 spatial toggle, safe-mode toggle, separator, Onboarding Wizard. Preserve
 contextual recovery actions when applicable. Do not add a “Workspace” heading
 to System or a “Built in” heading to the + View menu.
+
+Notification Center opens a standard scrollable dialog with Notifications and
+Ongoing work tabs. Notifications are a durable local inbox, not transient toasts
+or an event log. Opening the dialog does not mark notices read. Read and dismiss
+are explicit actions; dismissed notices remain available in history. These
+actions never approve an operation or resolve an operational failure.
+
+Unread notices use the standard neutral Kobalte `Badge` on both the System
+button and its Notification Center item; hide the badge when the known count is
+zero. Keep it separate from the red operational-issue count. Observe the global
+unread count while the page is visible, even with the dialog closed; refresh on
+focus and after attention changes. Closed-dialog polling must not fetch ongoing
+work or replace retained history pages. Keep a last-known count labelled as such
+when a read fails, and clear it when its authority is replaced.
+
+Ongoing work presents the states reported by existing task owners. Show known
+source-revision counts for indexing and indeterminate progress when the owner
+has no count. Do not invent percentages, ETAs, or proof that a recorded job is
+still executing. Preserve uncertain outcomes. Refresh while the dialog is open
+and visible; retain rows during refresh, reject stale responses, and distinguish
+unavailable or stale information from an empty result. Notification counts do
+not contribute to the operational-failure badge or change Normal/Alternate law.
 
 Operational status belongs in System. Show a green check for a complete healthy
 status and a red error indication for reported issues. A prominent red count
@@ -238,6 +261,10 @@ preserves failure history and explains that a new attempt may repeat model work.
   particles are available; animate the composer toward the bottom right. Do not
   override an explicit disabled/safe-mode preference or repeatedly move the
   composer as background reads refresh.
+- Returning to an open view retains its loaded Profile, conversation and semantic
+  particles. Revalidate changed projections in the background without replaying
+  loading skeletons. Retained stale particles must be visibly labelled and have
+  their navigation, actions and media fenced until current results arrive.
 
 ## Themes, assets, and verification
 

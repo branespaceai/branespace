@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -38,6 +39,9 @@ from branespace.app.services.extensions.management.lifecycle.admission import (
     PluginLifecycleAdmissionUnavailable,
     PluginLifecycleAgentActivity,
 )
+from branespace.app.services.extensions.management.lifecycle.queries import (
+    activation_statuses_for_home,
+)
 from branespace.app.services.extensions.management.settings import (
     PluginSettingsCommandValidationError,
     PluginSettingsNotFoundError,
@@ -60,6 +64,7 @@ from branespace.data_layer.sqlite.extensions.plugins.agent_activity import (
     has_pending_agent_activity,
 )
 from branespace.kernel.domain.governance.commands import LOCAL_HTTP_COMMAND_ORIGIN
+from branespace.kernel.services.extensions.plugins.activation import manifest_contract_digest
 from branespace.surfaces.http.features.extensions.plugin_management.contracts import (
     ActivatedCapabilityDeclarationProjection,
     ActivatedContractSourceConflictProjection,
@@ -334,13 +339,41 @@ class AppPluginListReader:
         self._mounted_runtime = mounted_runtime
 
     def list_plugins(self) -> PluginListProjection:
-        return plugin_list_projection_from_result(
+        projection = plugin_list_projection_from_result(
             list_plugins(
                 home=self._app_home,
                 plugin_source_roots=self._plugin_source_roots,
                 runtime_loaded_plugin_ids=self._current_runtime_loaded_plugin_ids(),
             )
         )
+        if (
+            self._mounted_runtime is None
+            or projection.activation_error
+            or projection.lifecycle_error
+        ):
+            return projection
+        activations, error = activation_statuses_for_home(self._app_home)
+        if error is not None:
+            return projection
+        entries = []
+        for entry in projection.entries:
+            activation = activations.get(entry.plugin_id)
+            if (
+                entry.activated
+                and activation is not None
+                and activation.activated
+                and activation.version == entry.lifecycle_version == entry.source_version
+                and activation.manifest_digest == entry.source_manifest_digest
+                and activation.manifest_path == entry.manifest_path
+            ):
+                entry = replace(
+                    entry,
+                    runtime_reconciliation_required=(
+                        _activated_release_is_unmounted(activation, self._mounted_runtime)
+                    ),
+                )
+            entries.append(entry)
+        return replace(projection, entries=tuple(entries))
 
     def _current_runtime_loaded_plugin_ids(self) -> tuple[str, ...]:
         if self._mounted_runtime is None:
@@ -359,12 +392,14 @@ class AppPluginLifecycleCommand:
         app_home: Path,
         plugin_source_roots: Iterable[str | Path],
         lifecycle_admission: PluginLifecycleAdmission | None = None,
+        mounted_runtime: MountedPluginRuntime | None = None,
     ) -> None:
         self._lifecycle_admission = lifecycle_admission or PluginLifecycleAdmission(
             has_pending_activity=lambda: has_pending_agent_activity(database_path(app_home)),
         )
         self._app_home = app_home
         self._plugin_source_roots = tuple(Path(root) for root in plugin_source_roots)
+        self._mounted_runtime = mounted_runtime
 
     def install(
         self,
@@ -482,20 +517,21 @@ class AppPluginLifecycleCommand:
         expected_lifecycle_state: str | None,
     ) -> PluginActivationCommandProjection:
         try:
-            result = self._lifecycle_admission.change_plugin(
-                activate_plugin,
-                home=self._app_home,
-                plugin_id=plugin_id,
-                plugin_source_roots=self._plugin_source_roots,
-                command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
-                actor_id=LOCAL_HTTP_PLUGIN_LIFECYCLE_ACTOR_ID,
-                expected_identity=plugin_lifecycle_expected_identity(
-                    source_version=expected_source_version,
-                    source_manifest_digest=expected_source_manifest_digest,
-                    lifecycle_version=expected_lifecycle_version,
-                    lifecycle_state=expected_lifecycle_state,
-                ),
-            )
+            with self._lifecycle_admission.plugin_change():
+                result = activate_plugin(
+                    home=self._app_home,
+                    plugin_id=plugin_id,
+                    plugin_source_roots=self._plugin_source_roots,
+                    command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
+                    actor_id=LOCAL_HTTP_PLUGIN_LIFECYCLE_ACTOR_ID,
+                    expected_identity=plugin_lifecycle_expected_identity(
+                        source_version=expected_source_version,
+                        source_manifest_digest=expected_source_manifest_digest,
+                        lifecycle_version=expected_lifecycle_version,
+                        lifecycle_state=expected_lifecycle_state,
+                    ),
+                )
+                reconcile = _activated_release_is_unmounted(result, self._mounted_runtime)
         except PluginLifecycleAdmissionUnavailable:
             raise PluginLifecycleCommandRejected from None
         except PluginLifecycleAgentActivity:
@@ -504,7 +540,53 @@ class AppPluginLifecycleCommand:
             raise PluginLifecycleIdentityConflict from None
         except PluginActivationCommandError:
             raise PluginLifecycleCommandRejected from None
-        return plugin_activation_command_projection(result)
+        return replace(
+            plugin_activation_command_projection(result),
+            runtime_reconciliation_required=reconcile is True,
+        )
+
+
+def _activated_release_is_unmounted(
+    result, mounted_runtime: MountedPluginRuntime | None
+) -> bool | None:
+    """Only exact canonical activation readback can request stale-generation repair."""
+    if not result.activated or mounted_runtime is None:
+        return None
+    runtime = mounted_runtime.loading_result
+    matches = tuple(
+        item for item in runtime.activated_manifest_digests if item.plugin_id == result.plugin_id
+    )
+    if len(matches) > 1:
+        return None
+    if not matches and (publication := runtime._publication_metadata) is not None:
+        # First-run expansion loads only runtime-bearing participants. Its exact
+        # activation namespace also captures inert declarations, which require
+        # no registration callback and must not appear as missing runtimes.
+        declared = tuple(
+            item for item in publication.activation_namespace if item[0] == result.plugin_id
+        )
+        if len(declared) > 1:
+            return None
+        if declared == (
+            (result.plugin_id, result.manifest_digest, result.runtime_artifact_revision),
+        ):
+            candidates = tuple(
+                item
+                for item in publication.materialize_activation_candidates()
+                if item.plugin_id == result.plugin_id
+            )
+            if (
+                len(candidates) != 1
+                or candidates[0].manifest is None
+                or manifest_contract_digest(candidates[0].manifest) != result.manifest_digest
+            ):
+                return None
+            return candidates[0].manifest.entrypoints.get("python") is not None
+    return not any(
+        item.manifest_digest == result.manifest_digest
+        and item.runtime_artifact_revision == result.runtime_artifact_revision
+        for item in matches
+    )
 
 
 def plugin_lifecycle_expected_identity(
@@ -610,6 +692,7 @@ def plugin_list_projection_from_result(
                 enabled=entry.enabled,
                 activated=entry.activated,
                 runtime_loaded=entry.runtime_loaded,
+                source_only=entry.source_only,
             )
             for entry in result.entries
         ),

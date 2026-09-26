@@ -18,7 +18,7 @@ import {
 } from "../records/neighborhoodPages";
 import { SpatialCards } from "./cards";
 import { SpatialChrome } from "./chrome";
-import { combinedSemanticFreshness, type SpatialViewProjection } from "./projection";
+import { combinedSemanticFreshness, readerSemanticFallbackVisible, type SpatialViewProjection } from "./projection";
 interface ReaderContinuation {
   readonly hasMessageContinuation: () => boolean;
   readonly hasDomainRecordContinuation: () => boolean;
@@ -26,11 +26,11 @@ interface ReaderContinuation {
   readonly loadMoreDomainRecordNeighborhood: () => Promise<boolean>;
 }
 const READER_MASONRY_COLUMN_MIN_PX = 240;
-const READER_MASONRY_COLUMN_GAP_PX = 24;
+const READER_MASONRY_COLUMN_GAP_PX = 12;
 const READER_MASONRY_ROW_PX = 4;
-const READER_MASONRY_ROW_GAP_PX = 16;
-const READER_MASONRY_PADDING_PX = 24;
-const READER_MASONRY_CARD_MIN_HEIGHT_PX = 160;
+const READER_MASONRY_ROW_GAP_PX = 8;
+const READER_MASONRY_PADDING_PX = 12;
+const READER_MASONRY_CARD_MIN_HEIGHT_PX = 80;
 const READER_MASONRY_FOOTER_MIN_HEIGHT_PX = 44;
 const READER_INTERACTIVE_SELECTOR = "a[href], button, input, select, textarea, summary, [role='button'], [role='link'], [contenteditable='true'], [tabindex]:not([tabindex='-1'])";
 interface ReaderSemanticCandidate {
@@ -79,10 +79,7 @@ export class SpatialReaderLayout {
   dispose(): void { this.#disposed = true; }
 
   private readerSemanticFallbackEligible(): boolean {
-    return !this.#fullSpatial &&
-      ((this.#projection.neighborhoodFreshness === "current" && this.#projection.satelliteById.size > 0) ||
-        (this.#projection.domainRecordFreshness === "current" &&
-          this.#projection.domainRecordTargetById.size > 0));
+    return readerSemanticFallbackVisible(this.#projection, this.#fullSpatial);
   }
 
   hideReaderSemanticFallback(): void {
@@ -102,7 +99,6 @@ export class SpatialReaderLayout {
       return;
     this.#projection = projection;
     this.#fullSpatial = fullSpatial;
-    this.hideReaderSemanticFallback();
     this.chrome.readerSemanticLayer.dataset.projectionState =
       combinedSemanticFreshness(this.#projection);
     const fieldRect = this.chrome.field.getBoundingClientRect();
@@ -111,6 +107,7 @@ export class SpatialReaderLayout {
       fieldRect.height <= 0 ||
       readerRect.width <= 0 ||
       readerRect.height <= 0) {
+      this.hideReaderSemanticFallback();
       return;
     }
     const dedicatedGrid = !this.#fullSpatial &&
@@ -118,8 +115,10 @@ export class SpatialReaderLayout {
     this.chrome.root.dataset.readerLayout = dedicatedGrid ? "grid" : "ambient";
     this.chrome.semanticLoading.style.gridTemplateColumns =
       `repeat(${fieldRect.width >= 552 ? 2 : 1}, minmax(0, 1fr))`;
-    if (!this.readerSemanticFallbackEligible())
+    if (!this.readerSemanticFallbackEligible()) {
+      this.hideReaderSemanticFallback();
       return;
+    }
     const itemByBraneId = new Map<string, SpatialSemanticItem>();
     const occupied: SemanticScreenRect[] = [];
     const contentRects: SemanticScreenRect[] = [];
@@ -143,7 +142,7 @@ export class SpatialReaderLayout {
     appendVisibleScreenRect(occupied, this.chrome.alternative.getBoundingClientRect());
     const placed: SemanticScreenRect[] = [];
     const eligibleRelations: ReaderSemanticCandidate[] = [];
-    if (this.#projection.neighborhoodFreshness === "current") {
+    if (this.#projection.neighborhoodFreshness !== "unavailable") {
       for (const edge of this.#projection.neighborhood?.edges ?? []) {
         const item = itemByBraneId.get(edge.sourceBraneId);
         const node = this.#projection.satelliteById.get(edge.targetBraneId);
@@ -172,7 +171,7 @@ export class SpatialReaderLayout {
         });
       }
     }
-    if (this.#projection.domainRecordFreshness === "current") {
+    if (this.#projection.domainRecordFreshness !== "unavailable") {
       for (const edge of this.#projection.domainRecordNeighborhood?.edges ?? []) {
         const item = itemByBraneId.get(edge.sourceBraneId);
         const identity = domainRecordTargetIdentity(
@@ -272,9 +271,11 @@ export class SpatialReaderLayout {
       });
       placedCardCount += candidates.length;
     }
+    const visibleCards = new Set<HTMLElement>();
     for (const { candidates, layout, side } of successfulClusters) {
       candidates.forEach((candidate, clusterIndex) => {
         const { edge, card } = candidate;
+        visibleCards.add(card);
         const presentation = readerArtifactPresentation(
           clusterIndex,
           candidates.length,
@@ -325,6 +326,7 @@ export class SpatialReaderLayout {
         card.hidden = false;
       });
     }
+    this.hideUnplacedCards(visibleCards);
     this.chrome.readerSemanticLayer.hidden = placedCardCount === 0;
   }
 
@@ -333,8 +335,7 @@ export class SpatialReaderLayout {
     fieldRect: DOMRect
   ): void {
     if (candidates.length === 0) {
-      this.chrome.readerSemanticLayer.hidden = true;
-      this.chrome.readerSemanticFooter.hidden = true;
+      this.hideReaderSemanticFallback();
       return;
     }
     const projectionKey = [
@@ -367,19 +368,20 @@ export class SpatialReaderLayout {
     this.chrome.readerSemanticLayer.hidden = false;
     const orderedCards = candidates.map((candidate) => candidate.card);
     const mountedCards = [...this.chrome.readerSemanticLayer.children]
-      .filter((child): child is HTMLButtonElement => child instanceof HTMLButtonElement);
+      .filter((child): child is HTMLElement => child instanceof HTMLElement &&
+        orderedCards.includes(child));
     const orderChanged = mountedCards.length !== orderedCards.length ||
       mountedCards.some((card, index) => card !== orderedCards[index]);
+    let focused: HTMLElement | undefined;
     if (orderChanged) {
       const activeElement = document.activeElement;
-      const focused = activeElement instanceof HTMLElement &&
+      focused = activeElement instanceof HTMLElement &&
         orderedCards.some((card) => card === activeElement || card.contains(activeElement))
         ? activeElement
         : undefined;
       const fragment = document.createDocumentFragment();
       fragment.append(...orderedCards);
       this.chrome.readerSemanticLayer.insertBefore(fragment, this.chrome.readerSemanticFooter);
-      focused?.focus({ preventScroll: true });
     }
     candidates.forEach((candidate, index) => {
       const { edge, card } = candidate;
@@ -467,6 +469,10 @@ export class SpatialReaderLayout {
         placement.startRow + placement.rowSpan
       );
     });
+    this.hideUnplacedCards(new Set(orderedCards.slice(0, visibleCount)));
+    const focusedCard = focused?.closest<HTMLElement>(".spatial-reader-semantic-card");
+    if (focused?.isConnected && focusedCard && !focusedCard.hidden && !focusedCard.inert)
+      focused.focus({ preventScroll: true });
     const footerStartRow = Math.max(...visibleRowEnds);
     const footerRowSpan = readerMasonryRowSpan(
       READER_MASONRY_FOOTER_MIN_HEIGHT_PX,
@@ -504,6 +510,12 @@ export class SpatialReaderLayout {
       action === "none" || this.#readerLoadingMore ? "true" : "false"
     );
     this.chrome.readerSemanticMore.setAttribute("aria-busy", String(this.#readerLoadingMore));
+  }
+
+  private hideUnplacedCards(visible: ReadonlySet<HTMLElement>): void {
+    for (const card of [...this.cards.messages.values(), ...this.cards.records.values()]) {
+      if (!visible.has(card)) card.hidden = true;
+    }
   }
 
   private async loadMoreReaderSemantics(): Promise<void> {

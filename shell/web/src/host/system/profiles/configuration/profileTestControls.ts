@@ -9,17 +9,20 @@ beforeEach(() => {
 export function profileButton(root: ParentNode, label: string): HTMLButtonElement {
   const find = (scope: ParentNode) => [...scope.querySelectorAll<HTMLButtonElement>("button")].find(item =>
     (item.getAttribute("aria-label") ?? item.textContent?.trim()) === label);
-  let result = find(root);
-  if (!result) {
-    const menu = root.querySelector<HTMLButtonElement>('[aria-label="Go to profile step"]');
-    if (menu && ["Purpose", "Name", "Model", "Agent & model", "Memory", "Computer", "Tools & connections", "Review"].includes(label)) {
-      if (menu.disabled) return menu;
-      if (menu.getAttribute("aria-expanded") !== "true") menu.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }));
-      result = find(document.body);
-    }
-  }
+  const result = find(root);
   if (!result) throw new Error(`Button missing: ${label}`);
   return result;
+}
+
+export function profileStep(root: ParentNode, label: string): HTMLElement {
+  const trigger = profileButton(root, "Go to profile step");
+  if (trigger.disabled) throw new Error("Profile step navigation is disabled");
+  if (trigger.getAttribute("aria-expanded") !== "true") trigger.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }));
+  const menu = document.getElementById(trigger.getAttribute("aria-controls")!);
+  const item = [...menu?.querySelectorAll<HTMLElement>('[role="menuitem"]') ?? []]
+    .find(item => item.getAttribute("aria-label") === label);
+  if (!item) throw new Error(`Profile step missing: ${label}`);
+  return item;
 }
 
 export function profileControl(root: ParentNode, label: string): HTMLElement {

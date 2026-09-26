@@ -20,6 +20,9 @@ from branespace.app.services.extensions.runtime.facets.model_embedding_artifact_
     ModelEmbeddingProviderRuntimeArtifactFacet,
 )
 from branespace.app.services.extensions.runtime.mounted.mount import MountedPluginRuntime
+from branespace.app.services.extensions.runtime.mounted.mounted_currentness import (
+    _capture_published_runtime_participant,
+)
 from branespace.app.services.governance.connection_context import (
     ModelProviderOptionsContext,
 )
@@ -178,6 +181,13 @@ def list_model_provider_options_from_mounted_runtime(
             selected=selected,
             requested_model_id=None,
             max_options=normalized_max_options,
+            **_published_model_inputs(
+                app_home,
+                source_roots,
+                runtime_snapshot,
+                selected,
+                mounted_runtime=mounted_runtime,
+            ),
         )
     except Exception:
         return _unavailable_result(
@@ -196,6 +206,7 @@ def resolve_model_provider_option(
     model_id: str,
     _source_discovery: SourcePluginDiscovery | None = None,
     _activation_candidates: tuple[ActivationManifestCandidate, ...] | None = None,
+    _mounted_runtime: MountedPluginRuntime | None = None,
 ) -> ModelProviderOption:
     """Resolve one exact provider/model option from an already loaded runtime."""
 
@@ -214,8 +225,22 @@ def resolve_model_provider_option(
             selected=selected,
             requested_model_id=normalized_model_id,
             max_options=1,
-            _source_discovery=_source_discovery,
-            _activation_candidates=_activation_candidates,
+            **(
+                _published_model_inputs(
+                    app_home,
+                    source_roots,
+                    runtime_snapshot,
+                    selected,
+                    mounted_runtime=_mounted_runtime,
+                )
+                if _mounted_runtime is not None
+                and _source_discovery is None
+                and _activation_candidates is None
+                else {
+                    "_source_discovery": _source_discovery,
+                    "_activation_candidates": _activation_candidates,
+                }
+            ),
         )
         if (
             result.state != MODEL_PROVIDER_OPTIONS_READY
@@ -229,6 +254,26 @@ def resolve_model_provider_option(
         raise
     except Exception:
         raise ModelProviderOptionsError(MODEL_PROVIDER_OPTIONS_UNAVAILABLE_REASON) from None
+
+
+def _published_model_inputs(app_home, source_roots, runtime, selected, *, mounted_runtime=None):
+    publication = _capture_published_runtime_participant(
+        home=app_home,
+        plugin_source_roots=source_roots,
+        runtime_snapshot=runtime,
+        selected_plugin_ids=(selected.provider.provider_plugin_id,),
+        mounted_runtime=mounted_runtime,
+    )
+    if publication is None:
+        return {}
+    discovery, candidates = publication._source_inputs()
+    return {
+        "_source_discovery": discovery,
+        "_activation_candidates": candidates,
+        "revalidate": lambda: publication._require_current(
+            runtime_snapshot=runtime, home=app_home, plugin_source_roots=source_roots
+        ),
+    }
 
 
 def _resolve_model_provider_option_with_captured_resolver(
@@ -296,6 +341,9 @@ def inspect_model_provider_option(
     provider_id: str,
     model_id: str,
     capability_name: str,
+    _source_discovery: SourcePluginDiscovery | None = None,
+    _activation_candidates: tuple[ActivationManifestCandidate, ...] | None = None,
+    _revalidate: Callable[[], None] | None = None,
 ) -> ModelProviderOptionInspection:
     """Inspect exact model-option evidence without turning absence into authority.
 
@@ -331,6 +379,9 @@ def inspect_model_provider_option(
                 selected=selected,
                 requested_model_id=normalized_model_id,
                 max_options=1,
+                _source_discovery=_source_discovery,
+                _activation_candidates=_activation_candidates,
+                revalidate=_revalidate,
             )
         except _RequestedModelOptionSubstitutedError:
             return _inspection(MODEL_PROVIDER_OPTION_INSPECTION_REJECTED)

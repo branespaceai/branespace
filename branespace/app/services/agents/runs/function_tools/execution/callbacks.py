@@ -20,6 +20,9 @@ from branespace.app.services.agents.runs.function_tools.execution.rejections imp
 from branespace.app.services.agents.runs.sequential.callbacks.model.contracts import (
     validate_layout_for_identity,
 )
+from branespace.app.services.agents.runs.sequential.execution.currentness.transactions import (
+    runtime_currentness_transaction,
+)
 from branespace.app.services.agents.runs.sequential.execution.lifecycle.lifecycle_types import (
     SequentialMoveOutcomeUnknown,
 )
@@ -39,6 +42,9 @@ from branespace.app.services.governance.connections.execution.tools import (
 )
 from branespace.app.services.governance.local_access.web_shell_presenter.tool_operation_delivery import (
     FunctionToolOperationPresenter,
+)
+from branespace.app.services.governance.remote_channels.tool_presenter import (
+    FunctionToolRemoteOperationPresenter,
 )
 from branespace.data_layer.sqlite.agents.delegations.tool_invocations import (
     ToolInvocationPersistenceError,
@@ -87,7 +93,11 @@ class FunctionToolWorkerCallbacks:
             or local_executor is not None
             and type(local_executor) is not LocalFunctionToolExecutor
             or type(presenter)
-            not in (FunctionToolOperationPresenter, FunctionToolCliOperationPresenter)
+            not in (
+                FunctionToolOperationPresenter,
+                FunctionToolCliOperationPresenter,
+                FunctionToolRemoteOperationPresenter,
+            )
         ):
             raise FunctionToolWorkerCallbackUnavailable("function_tool_callback_binding_invalid")
         bound, owner = model_moves._bound, presenter._owner
@@ -298,7 +308,7 @@ class FunctionToolWorkerCallbacks:
         self._model._clock()
         journal._check()
         diagnostic = None
-        with self._model._transactions.transaction() as scope:
+        with runtime_currentness_transaction(self._model._transactions) as scope:
             admission.require_model_release(scope=scope, source_binding_digests=())
             prefix = self._proposal_prefix(source_move)
             try:

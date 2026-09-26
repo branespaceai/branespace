@@ -9,6 +9,7 @@ import {
   SUPERVISOR_LIFETIME_A,
   SUPERVISOR_LIFETIME_B,
   activeBrowserBinding,
+  jsonResponse,
   managedRuntimeSubject,
   memoryBrowserBindingStore,
   renewalOnlyFetch,
@@ -135,6 +136,34 @@ describe("trusted Web Shell bootstrap", () => {
       }
     },
   );
+
+  test.each([null, undefined])("keeps the durable hold when Core correspondence is %s", async (correspondence) => {
+    const browserBinding = memoryBrowserBindingStore();
+    const active = await activeBrowserBinding();
+    browserBinding.set(active);
+    await browserBinding.store.armManagedRuntimeHold(
+      active, SUPERVISOR_LIFETIME_A, RUNTIME_GENERATION_A, managedRuntimeSubject(),
+    );
+    const fetchInventory = renewalOnlyFetch(
+      active.bindingId, RUNTIME_GENERATION_B, SUPERVISOR_LIFETIME_A,
+    );
+    const fetchImpl: typeof fetch = async (input, init) => {
+      const response = await fetchInventory(input, init);
+      if (new URL(String(input), SHELL_ORIGIN).pathname !== "/api/v1/plugins") return response;
+      const document = await response.json() as { entries: Record<string, unknown>[] };
+      if (correspondence === undefined) delete document.entries[0]!.runtime_reconciliation_required;
+      else document.entries[0]!.runtime_reconciliation_required = correspondence;
+      return jsonResponse(document, response.status);
+    };
+
+    const result = await bootstrapShellSession({ state: "absent" }, {
+      fetchImpl, shellOrigin: SHELL_ORIGIN, browserBindingStore: browserBinding.store,
+    });
+
+    expect(result.state).toBe("runtime_restart_required");
+    expect(browserBinding.managedRuntimeHold()?.holdId).toBe(MANAGED_HOLD_ID);
+    expect(fetchInventory).toHaveBeenCalledTimes(5);
+  });
 
   test("keeps a new generation locked when readback names the wrong plugin", async () => {
     const browserBinding = memoryBrowserBindingStore();

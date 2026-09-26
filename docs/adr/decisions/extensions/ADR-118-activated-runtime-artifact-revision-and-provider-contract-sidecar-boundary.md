@@ -6,6 +6,11 @@ Date: 2026-07-11
 
 Accepted
 
+Clarified on 2026-09-25 with ADR-016: private loaded-release module namespaces
+permit independent verified callbacks without process-wide import swapping.
+Code still compiles only from the exact captured artifact; logical module
+provenance, worker import exclusions, and stage verification remain mandatory.
+
 Amended by ADR-153 on 2026-09-19: its opt-in v2 installed-view operations require
 exact activated provider-sidecar intersection and current runtime identity at
 dispatch and result release. This does not widen generic capability routing.

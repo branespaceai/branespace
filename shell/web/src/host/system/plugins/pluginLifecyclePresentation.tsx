@@ -127,6 +127,12 @@ export function pluginSummary(plugin: PluginLifecycleProjection, inventory?: Plu
 }
 
 export function pluginLifecycleSummary(plugin: PluginLifecycleProjection, inventory?: PluginInventory): string {
+  if (plugin.sourceOnly) {
+    return "Shared contract definitions are available from this source. Installation and activation are not required.";
+  }
+  if (plugin.preflightBlockers.some((blocker) => blocker.code === "manifest_path_mismatch")) {
+    return "The configured source location changed. Review and replace this local release before enabling it again.";
+  }
   if (hasLocalPluginReleaseDifference(plugin)) {
     return `Local source release ${plugin.sourceVersion} differs from installed release ${plugin.lifecycleVersion}. Review the exact replacement before applying it.`;
   }
@@ -134,6 +140,12 @@ export function pluginLifecycleSummary(plugin: PluginLifecycleProjection, invent
     return "Installed release present; its configured source is unavailable.";
   }
   if (plugin.activated) {
+    if (plugin.runtimeReconciliationRequired === true) {
+      return "Activated release is ready to load. Choose Reload activated release to apply it.";
+    }
+    if (plugin.runtimeReconciliationRequired === null) {
+      return "Activated; Core could not confirm whether this release is loaded. Refresh Settings to check again.";
+    }
     if (pluginRuntimeReconciliationVerified(inventory, plugin, "activate", undefined)) {
       return plugin.runtimeState === "skipped_no_runtime_entrypoint"
         ? "Activated; this plugin does not require an executable runtime."
@@ -150,7 +162,7 @@ export function pluginLifecycleSummary(plugin: PluginLifecycleProjection, invent
   if (plugin.enabled === true) {
     return plugin.preflightState === "eligible"
       ? "Installed and enabled; eligible for activation."
-      : "Installed and enabled; activation is blocked by Core preflight.";
+      : "Installed and enabled; activation needs attention. Open details for next steps.";
   }
   if (plugin.installed === true) {
     return "Installed but disabled.";
@@ -164,6 +176,7 @@ export function pluginLifecycleSummary(plugin: PluginLifecycleProjection, invent
 export function pluginLifecycleActions(
   plugin: PluginLifecycleProjection,
 ): readonly PluginLifecycleOperation[] {
+  if (plugin.sourceOnly) return plugin.installed === true && plugin.enabled === true ? ["disable"] : [];
   if (plugin.sourceDiscovered && plugin.installed === false) return ["install"];
   if (plugin.installed !== true) return [];
   if (hasLocalPluginReleaseDifference(plugin)) {
@@ -171,7 +184,8 @@ export function pluginLifecycleActions(
   }
   if (plugin.enabled === false) return ["enable"];
   if (plugin.enabled === true) {
-    return plugin.activated ? ["disable"] : ["activate", "disable"];
+    if (!plugin.activated) return ["activate", "disable"];
+    return plugin.runtimeReconciliationRequired === true ? ["activate", "disable"] : ["disable"];
   }
   return [];
 }
@@ -180,6 +194,7 @@ export function pluginLifecycleOperationAvailable(
   plugin: PluginLifecycleProjection,
   operation: PluginLifecycleOperation,
 ): boolean {
+  if (plugin.sourceOnly) return operation === "disable" && plugin.installed === true && plugin.enabled === true;
   return operation !== "activate" || plugin.preflightState === "eligible";
 }
 
@@ -193,6 +208,7 @@ export function lifecycleOperationLabel(
   ) {
     return "Replace release";
   }
+  if (operation === "activate" && plugin.activated) return "Reload activated release";
   return operation[0]?.toUpperCase() + operation.slice(1);
 }
 
@@ -206,4 +222,23 @@ export function SystemError(props: { message: string }) {
 
 export function InfoIcon() {
   return <Icon name="info" />;
+}
+
+export function pluginActivationRepair(code: string): { readonly title: string; readonly nextStep: string } {
+  switch (code) {
+    case "manifest_version_mismatch":
+    case "manifest_path_mismatch":
+      return { title: "Installed release and source differ", nextStep: "Review the configured local release, choose Replace release, then enable and activate it again." };
+    case "source_manifest_missing":
+      return { title: "Plugin source is missing", nextStep: "Restore this plugin in its configured source location, then refresh Settings. Activation cannot continue while its files are unavailable." };
+    case "source_manifest_conflict":
+      return { title: "More than one source defines this plugin", nextStep: "Keep the intended source in the configured plugin roots, remove the duplicate source, then refresh Settings." };
+    case "required_capability_unavailable":
+      return { title: "A required capability is unavailable", nextStep: "Install and enable a plugin that provides the capability shown above, then return here to activate this plugin." };
+    case "activation_migration_missing":
+    case "activation_manifest_invalid":
+      return { title: "Plugin release needs repair", nextStep: "Ask the plugin publisher for a complete, valid release. Replace the local release after its files are repaired, then retry activation." };
+    default:
+      return { title: "Plugin is not ready for activation", nextStep: "Review the reported reason, correct the plugin setup, then refresh Settings before trying activation again." };
+  }
 }

@@ -270,7 +270,15 @@ export interface SequentialCompositionPresetCreateInput {
   readonly signal?: AbortSignal;
 }
 
+export interface NativeToolOption {
+  readonly capabilityName: "image.generate" | "web.search";
+  readonly providerId: string;
+  readonly providerPluginId: string;
+  readonly modelId: string;
+}
+
 export interface OnboardingOperations {
+  listNativeToolOptions?(options?: { signal?: AbortSignal }): Promise<readonly NativeToolOption[]>;
   inspectOnboarding(options?: { signal?: AbortSignal }): Promise<OnboardingSnapshot>;
   prepareProvider(input: {
     readonly providerKey: string;
@@ -334,6 +342,7 @@ export interface OnboardingOperations {
   }): Promise<void>;
   listSequentialCompositionOptions(input: {
     agentProviderId: string;
+    exactModel?: { readonly modelProviderId: string; readonly modelId: string };
     memoryCandidate?: {
       readonly memoryRecallProviderId: string;
       readonly memoryObserveProviderId: string;
