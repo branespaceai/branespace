@@ -1,7 +1,9 @@
 import type { AgentSessionView } from "../../../contracts/agents/agentic";
 import type {
   AgenticSpatialSurfaceV3,
+  SpatialProviderBody,
   SpatialSemanticNavigationTarget,
+  SpatialTurnFact,
 } from "../../../contracts/relevance/spatial";
 import type { SpatialNeighborhoodController } from "./neighborhood";
 
@@ -16,6 +18,10 @@ interface SpatialSurfaceOptions {
   readonly navigateToTarget?: (
     target: SpatialSemanticNavigationTarget,
   ) => Promise<boolean>;
+  /** Canonical turn facts already held by the view; see SpatialTurnFact. */
+  readonly getTurnFacts?: () => readonly SpatialTurnFact[];
+  /** Providers bound to the current Profile with Core's egress classes. */
+  readonly getProviderBodies?: () => readonly SpatialProviderBody[];
 }
 
 interface SpatialSurfaceSource {
@@ -60,6 +66,8 @@ export class SpatialSurfacePublisher {
         };
       },
       loadMoreSemanticNeighborhood: () => this.options.neighborhood.loadMore(),
+      getTurnFacts: () => this.options.getTurnFacts?.() ?? [],
+      getProviderBodies: () => this.options.getProviderBodies?.() ?? [],
       resolveMessagePresentation: this.options.resolveMessagePresentation,
       navigateToTarget: (target) =>
         this.options.navigateToTarget?.(target) ?? Promise.resolve(false),

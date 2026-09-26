@@ -10,7 +10,9 @@ import type {
 import type {
   SpatialConversation,
 } from "../conversation/spatialConversation";
+import { plainSpatialText } from "../../text";
 import {
+  branePlaneBasis,
   buildSpatialClusterLayout,
   type SpatialClusterLayoutPlan,
   type SpatialSourcePlacement,
@@ -142,25 +144,35 @@ export function buildCurrentTopology(
       renderedSatelliteIds.has(satelliteId)
     ),
   );
-  return buildSpatialClusterLayout(
+  const footprints = new Map(projection.primary.map((item) => [
+    item.id,
+    conversation.measureSpatialFootprint({ ...item, spatialScale: PRIMARY_BRANE_SCALE }),
+  ]));
+  const pairs = pairPrimariesByTurn(projection);
+  const plan = buildSpatialClusterLayout(
     [
-      ...projection.primary.map((item, index) => {
-        const footprint = conversation.measureSpatialFootprint({
-          ...item,
-          spatialScale: PRIMARY_BRANE_SCALE,
-        });
-        return {
-          key: `primary:${item.id}`,
-          id: item.id,
+      ...projection.primary.flatMap((item, index) => {
+        const pair = pairs.get(item.id);
+        // A reply rides in its prompt's pair member; nothing else changes.
+        if (pair !== undefined && pair.replyId === item.id) return [];
+        const footprint = footprints.get(item.id)!;
+        const replyFootprint = pair === undefined ? undefined : footprints.get(pair.replyId);
+        return [{
+          key: pair === undefined ? `primary:${item.id}` : `${PAIR_KEY_PREFIX}${pair.turnId}`,
+          id: pair === undefined ? item.id : pair.turnId,
           kind: "primary" as const,
           sourceId: item.sourceId ?? "conversation:current",
           sourceTitle: item.sourceTitle ?? "Current conversation",
           sourceKind: item.sourceKind ?? "conversation",
           streamOrder: 0,
           rank: index + 1,
-          footprintWidth: footprint.width,
-          footprintHeight: footprint.height,
-        };
+          footprintWidth: replyFootprint === undefined
+            ? footprint.width
+            : Math.max(footprint.width, replyFootprint.width),
+          footprintHeight: replyFootprint === undefined
+            ? footprint.height
+            : footprint.height + PAIR_GAP + replyFootprint.height,
+        }];
       }),
       ...(projection.satellites ?? [])
         .filter((item) => connectedSatelliteIds.has(item.id))
@@ -194,6 +206,85 @@ export function buildCurrentTopology(
       sourceFootprintHeight: sourceFootprint.height,
     },
   );
+  return expandPairs(plan, pairs, footprints);
+}
+
+const PAIR_KEY_PREFIX = "pair:";
+const PAIR_GAP = 0.04;
+
+interface PrimaryPair {
+  readonly turnId: string;
+  readonly promptId: string;
+  readonly replyId: string;
+}
+
+/**
+ * A prompt and the reply Core produced for it form one tile: the prompt
+ * strip docks onto the top edge of its reply pane. Pairing follows the
+ * turn facts only; a prompt without a durable reply stays a lone member.
+ */
+function pairPrimariesByTurn(
+  projection: SpatialRendererProjection,
+): ReadonlyMap<string, PrimaryPair> {
+  const byBrane = new Map<string, string>();
+  for (const item of projection.primary) {
+    if (item.braneId !== undefined && !byBrane.has(item.braneId)) {
+      byBrane.set(item.braneId, item.id);
+    }
+  }
+  const pairs = new Map<string, PrimaryPair>();
+  for (const turn of projection.turns ?? []) {
+    if (turn.outputMessageBraneId === null) continue;
+    const promptId = byBrane.get(turn.submittedMessageBraneId);
+    const replyId = byBrane.get(turn.outputMessageBraneId);
+    if (
+      promptId === undefined ||
+      replyId === undefined ||
+      promptId === replyId ||
+      pairs.has(promptId) ||
+      pairs.has(replyId)
+    ) continue;
+    const pair = { turnId: turn.turnId, promptId, replyId };
+    pairs.set(promptId, pair);
+    pairs.set(replyId, pair);
+  }
+  return pairs;
+}
+
+/** Replaces every pair member with its two stacked message positions. */
+function expandPairs(
+  plan: SpatialClusterLayoutPlan,
+  pairs: ReadonlyMap<string, PrimaryPair>,
+  footprints: ReadonlyMap<string, { readonly width: number; readonly height: number }>,
+): SpatialClusterLayoutPlan {
+  if (pairs.size === 0) return plan;
+  const positions = new Map(plan.positions);
+  const sources = plan.sources.map((source) => {
+    const { bitangent } = branePlaneBasis(source.normal);
+    const memberKeys = source.memberKeys.flatMap((key) => {
+      if (!key.startsWith(PAIR_KEY_PREFIX)) return [key];
+      const pair = [...pairs.values()].find(
+        (candidate) => `${PAIR_KEY_PREFIX}${candidate.turnId}` === key,
+      );
+      const center = plan.positions.get(key);
+      if (pair === undefined || center === undefined) return [];
+      const prompt = footprints.get(pair.promptId)!;
+      const reply = footprints.get(pair.replyId)!;
+      const half = (prompt.height + PAIR_GAP + reply.height) * 0.5;
+      positions.set(
+        `primary:${pair.promptId}`,
+        center.clone().addScaledVector(bitangent, half - prompt.height * 0.5),
+      );
+      positions.set(
+        `primary:${pair.replyId}`,
+        center.clone().addScaledVector(bitangent, -(half - reply.height * 0.5)),
+      );
+      positions.delete(key);
+      return [`primary:${pair.promptId}`, `primary:${pair.replyId}`];
+    });
+    return { ...source, memberKeys };
+  });
+  return { ...plan, positions, sources };
 }
 
 function sourceItemIdentity(sourceId: string): string {
@@ -305,7 +396,7 @@ function sourceCardSummary(
 ): string {
   const seen = new Set<string>();
   const candidates = members.flatMap((member, index) => {
-    const summary = member.summary.replace(/\s+/g, " ").trim();
+    const summary = plainSpatialText(member.summary);
     const identity = summary.toLowerCase();
     if (summary === "" || seen.has(identity)) return [];
     seen.add(identity);

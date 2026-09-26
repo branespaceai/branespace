@@ -187,6 +187,34 @@ class ArtifactApprovalTests(unittest.TestCase):
             rendering="Exact private file review",
         )
 
+    def test_currentness_failure_is_diagnosed_without_private_review_or_error(self):
+        self.prepare()
+        with (
+            patch.object(
+                self.owner, "_require_current", side_effect=ValueError("private-cause-canary")
+            ),
+            self.assertLogs(
+                "branespace.app.services.agents.runs.sequential.preparation.session.diagnostics",
+                level="WARNING",
+            ) as captured,
+        ):
+            result = self.owner.refresh()
+        self.assertEqual(result.payload["state"], "invalidated")
+        message = captured.records[0].getMessage()
+        self.assertIn(f"challenge={self.challenge} stage=artifact_approval", message)
+        self.assertIn("tools.artifact_approvals.owner:", message)
+        for private in ("private-cause-canary", self.path, "Exact private file review"):
+            self.assertNotIn(private, message)
+        self.assertIsNone(captured.records[0].exc_info)
+
+        self.prepare()
+        self.current = False
+        with patch(
+            "branespace.app.services.agents.runs.sequential.preparation.session.diagnostics._LOGGER.warning",
+            side_effect=OSError("sink unavailable"),
+        ):
+            self.assertEqual(self.owner.refresh().payload["state"], "invalidated")
+
     def proof(self, review, decision="approve", **changes):
         target = review.approval.payload
         value = {

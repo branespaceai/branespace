@@ -106,6 +106,8 @@ export const SPATIAL_PALETTE_PROPERTIES = [
   "--spatial-card-neutral",
   "--spatial-card-emphasis",
   "--spatial-card-edge-muted",
+  "--spatial-hologram",
+  "--spatial-attention",
 ] as const;
 
 export function spatialPaletteValues(
@@ -123,6 +125,8 @@ export function spatialPaletteValues(
       "--spatial-card-neutral": "#526b78",
       "--spatial-card-emphasis": "#0e7788",
       "--spatial-card-edge-muted": "#496f7f",
+      "--spatial-hologram": "#2fb8d6",
+      "--spatial-attention": "#d9a441",
     })[name]]),
   );
 }

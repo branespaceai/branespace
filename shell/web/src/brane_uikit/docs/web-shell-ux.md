@@ -273,6 +273,87 @@ of glass” enables a visible blur on dialog backdrops as well as the intended
 translucent surfaces. Glass-off keeps the ordinary non-blurred treatment. Keep
 scrim dimming distinct from panel translucency, and maintain legibility in every
 skin. Diagnose ownership and clipping before introducing a skin-specific patch.
+
+The full spatial scene is a hologram lit by one token, `--spatial-hologram`,
+which each skin sets through `--br-spatial-hologram` and which falls back to
+the accent. Role colors still identify user and assistant branes; the hologram
+color owns the globe, rings, glows, links, brackets and ordinals. Decorative
+scene furniture (the globe shell, rings, glows and link pulses) is named
+`spatial-atmosphere:*`, is never pickable, never depends on semantic results,
+and must never be mistaken for a semantic particle. The full scene is never
+dead-still: when no other motion requests a frame, a bounded heartbeat
+(about 30 fps) keeps the globe turning and the rings precessing. It pauses
+while the document or the pane is hidden, never runs under reduced motion,
+and the reader overlay keeps the older rule that a still scene requests no
+frames. Light behaves like light: on the WebGPU backend a bloom pass makes
+the few "hot" materials (live run rings, an active provider's glow, the globe
+core) shine while ordinary lines stay crisp, and on dark skins exponential
+fog fades far elements toward the backdrop (light skins get no fog: additive
+light cannot fade toward white without vanishing); the WebGL fallback renders
+the same scene without bloom. Rings are closed `THREE.Line` strips, because the WebGPU
+renderer rejects `LineLoop`. Card dimensions, CSS3D transforms, picking and
+layout radii are owned by the scene modules and are not restyled.
+
+Three data-bearing layers sit beside the decoration and show only facts the
+Agentic view already holds, reduced through the same-realm spatial seam
+(`getTurnFacts`, `getProviderBodies`): no prompt text, tool arguments,
+results, secrets or context selection cross it.
+
+- **Provider bodies** place every provider bound to the current Profile by
+  Core's `dataEgressClass`: `none`/`local_process` ride the orrery ring,
+  `local_network`/`user_owned_remote` take the middle orbit, and external
+  providers hang overhead on a tether. The facts come from the run authority
+  inspection or, for a Tool Profile, from the grant review the composer
+  already holds joined with the saved profile's provider identity. Labels
+  state Core's egress class, authority state and (when reported) provider
+  class verbatim; nothing is inferred from a plugin name or endpoint. A
+  tether pulses only while a live turn is bound to that provider.
+- **Provenance threads** appear on hover or selection: a reply to its prompt,
+  the message to the provider that produced it, and one amber bead per tool
+  attempt the browser observed. They never claim which earlier messages the
+  model saw, because that selection is not a fact the Shell holds.
+- **Run gyroscopes** ring the live result card while Core reports a turn as
+  queued or running; this is the one layer allowed to keep the frame loop
+  alive on its own. The rings spin and their axes precess; a ticked reticle
+  advances one notch per observed tool event; a scan line crosses the card
+  being worked on; a beam with a travelling pulse joins the card to the
+  provider body serving the turn, and a bare mono readout shows the time
+  elapsed since Core started it. Waiting for an approval turns the outer
+  ring amber, and `outcome_unknown` freezes into a single dashed ring that
+  stays until Core settles the turn. Reduced motion keeps every ring still.
+  Panes carry a slow scan band and a faint brightness waver in CSS, so
+  projected light never looks perfectly steady; both stop under reduced
+  motion.
+- **HUD callouts** snap a bracket reticle onto the hovered or selected card
+  and lead a line to a small plate: the turn's state and model, the tool
+  attempts the browser observed, artifact and attachment counts, a live
+  turn's elapsed time and the message's clock time. Progressive disclosure
+  keeps the scene quiet until a message is in focus; nothing on the plate is
+  inferred.
+
+Message cards in the scene are glanceable tiles, not reading surfaces. A
+tile carries no role label: the role is a glyph and a color (and stays in
+the accessible name), a mono strip holds ordinal and clock time, and the
+first phrase of the message itself is the visual title, with the rest
+beneath it. A short message is a query strip lit from its leading edge, a
+message that is essentially an image leads with the image, and everything
+else is a pane; tile heights follow their content and feed the layout as
+measured footprints. A prompt docks onto the top edge of the reply Core
+produced for it, so one turn reads as one tile; the pairing follows the
+turn facts alone and a prompt without a durable reply stays on its own.
+Reading happens in the inspector: who and when in a
+mono eyebrow with the role's glyph, the picture first when the message is
+one, one headline that the body never repeats, Core's facts about the
+message and its turn as chips, a one-line note on why a related item is
+here (the relevance provider and a compact conversation id, never a raw
+UUID row), and one action bar. Excerpts are plain words everywhere:
+markdown syntax is stripped before any tile, pane, dock item or panel shows
+them. In the full scene a click selects and reads a
+particle in place; leaving the scene for its conversation ("Open
+conversation" for a related message, "Show in conversation" for a current
+one) is the inspector's one explicit action, never a side effect of a click.
+The Related list is a horizontal dock of compact items linked to their
+particles, so hovering on either side previews the same thing.
 Use the canonical [brand assets](../../../../../shell/web/README.md#brand-assets)
 and preserve their proportions and original colors.
 

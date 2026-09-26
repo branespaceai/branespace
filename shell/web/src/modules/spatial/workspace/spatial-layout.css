@@ -19,6 +19,27 @@
   --spatial-card-neutral: var(--br-text-muted);
   --spatial-card-emphasis: var(--br-accent);
   --spatial-card-edge-muted: var(--br-border);
+  /* The full scene's own light. Skins may set --br-spatial-hologram; the GPU
+     palette reads this token, so it must resolve to one concrete color. */
+  --spatial-hologram: var(--br-spatial-hologram, var(--br-accent));
+  --spatial-attention: var(--br-warning);
+  --spatial-scene-background: light-dark(
+    color-mix(in srgb, var(--br-canvas) 91%, var(--spatial-hologram)),
+    color-mix(in srgb, var(--br-canvas) 58%, #04060b)
+  );
+  --spatial-scene-vignette: light-dark(
+    color-mix(in srgb, var(--spatial-hologram) 34%, #ffffff),
+    #02030a
+  );
+  --spatial-star: light-dark(
+    color-mix(in srgb, var(--spatial-hologram) 26%, transparent),
+    color-mix(in srgb, var(--spatial-hologram) 48%, transparent)
+  );
+  --spatial-star-dim: light-dark(
+    color-mix(in srgb, var(--spatial-hologram) 14%, transparent),
+    color-mix(in srgb, var(--spatial-hologram) 24%, transparent)
+  );
+  --spatial-grid: color-mix(in srgb, var(--spatial-hologram) 9%, transparent);
   position: absolute;
   z-index: 1;
   inset: 0;

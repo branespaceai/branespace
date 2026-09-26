@@ -1,11 +1,14 @@
 """Exact settled attempts must resolve indexing incidents after current promotion."""
 
+import sqlite3
 from dataclasses import replace
+from types import SimpleNamespace
 from unittest import TestCase
 from unittest.mock import patch
 
 from branespace.app.services.operational_failures import commands, relevance
 from branespace.app.services.operational_failures.relevance import problem_key
+from branespace.app.services.relevance.maintenance import diagnostics
 from branespace.app.services.relevance.maintenance.contracts import (
     RelevanceHostProjectionMaintenanceAttempt,
     RelevanceHostProjectionMaintenanceUnavailable,
@@ -13,6 +16,7 @@ from branespace.app.services.relevance.maintenance.contracts import (
 from branespace.app.services.relevance.maintenance.contracts import (
     RelevanceHostProjectionMaintenanceState as State,
 )
+from branespace.data_layer.sqlite.database.manager import DatabaseSessionError
 from branespace.data_layer.sqlite.operational_failures.store import SQLiteOperationalFailureStore
 from branespace.kernel.domain.relevance.host_projection_jobs import (
     RelevanceHostProjectionCoverageState as Coverage,
@@ -32,6 +36,188 @@ class IndexingSettlementTests(TestCase):
     _fail_before_dispatch = (
         operational_fixtures.RelevanceOperationalFailureTests._fail_before_dispatch
     )
+
+    def test_database_diagnostic_prints_only_validated_backend_codes(self):
+        native = sqlite3.OperationalError("private SQL, account, path and credential")
+        native.sqlite_errorcode = sqlite3.SQLITE_BUSY
+        native.sqlite_errorname = "private forged error name"
+        wrapped = DatabaseSessionError("private wrapper", sqlite_cause=native)
+        wrapped.__cause__ = native
+        with self.assertLogs(diagnostics._LOGGER, level="WARNING") as captured:
+            diagnostics.report_maintenance_failure(None, wrapped, stage="acquire")
+        self.assertIn("database_errors=SQLITE_BUSY:5", captured.output[0])
+        self.assertNotIn("private", captured.output[0])
+        self.assertIsNone(captured.records[0].exc_info)
+        lookalike = RuntimeError("private external exception")
+        lookalike.sqlite_error_name = "private attribute"
+        lookalike.sqlite_error_code = "private attribute"
+        with self.assertLogs(diagnostics._LOGGER, level="WARNING") as captured:
+            diagnostics.report_maintenance_failure(None, lookalike, stage="acquire")
+        self.assertIn("database_errors=unavailable", captured.output[0])
+        self.assertNotIn("private", captured.output[0])
+
+    def test_unexpected_acquisition_failure_has_content_free_diagnostic_and_no_dispatch(self):
+        owner = fixtures._MaintenanceHarness(home=self.home, current_revision=1)
+        original = self._create(metadata(1), target=1)
+        with (
+            patch.object(owner, "_acquire_job", side_effect=RuntimeError("secret local path")),
+            self.assertLogs(diagnostics._LOGGER, level="WARNING") as captured,
+        ):
+            result = owner.run_once()
+        self.assertEqual(result.state, State.RETRY)
+        self.assertEqual(result.reason_code, "relevance.maintenance.retry")
+        self.assertEqual(self._record(original.job_id), original)
+        self.assertEqual(owner.requests, [])
+        message = captured.records[0].getMessage()
+        self.assertIn(f"indexing_maintenance_failure job={original.job_id} operation=None", message)
+        self.assertIn("stage=acquire exception_families=RuntimeError", message)
+        self.assertIn("host_sites=app.services.relevance.maintenance.runtime:", message)
+        self.assertNotIn("secret", message)
+        self.assertIsNone(captured.records[0].exc_info)
+
+    def test_unexpected_inflight_failure_logs_exact_identity_and_keeps_uncertainty(self):
+        owner = fixtures._MaintenanceHarness(home=self.home, current_revision=1)
+        original = self._create(metadata(1), target=1)
+        owner.fail_next_execute = True
+        self.assertEqual(owner.run_once().state, State.RETRY)
+        inflight = self._record(original.job_id).inflight_operation
+        with (
+            patch.object(owner, "_drive_acquired", side_effect=ValueError("private model text")),
+            self.assertLogs(diagnostics._LOGGER, level="WARNING") as captured,
+        ):
+            result = owner.run_once()
+        self.assertEqual(result.state, State.OUTCOME_UNKNOWN)
+        self.assertEqual(self._record(original.job_id).inflight_operation, inflight)
+        message = captured.records[0].getMessage()
+        self.assertIn(f"operation={inflight.operation_id}", message)
+        self.assertIn("stage=drive exception_families=ValueError", message)
+        self.assertNotIn("private", message)
+
+    def test_missing_selection_record_is_diagnosed_even_when_logging_fails(self):
+        owner = fixtures._MaintenanceHarness(home=self.home, current_revision=1)
+        with (
+            patch.object(
+                type(owner._database_sessions), "existing", side_effect=OSError("private home")
+            ),
+            self.assertLogs(diagnostics._LOGGER, level="WARNING") as captured,
+        ):
+            result = owner.run_once()
+        self.assertEqual(result.state, State.RETRY)
+        self.assertIsNone(result.job_id)
+        self.assertIn("job=None operation=None stage=select", captured.output[0])
+        self.assertNotIn("private", captured.output[0])
+        with (
+            patch.object(
+                type(owner._database_sessions), "existing", side_effect=OSError("private home")
+            ),
+            patch.object(diagnostics._LOGGER, "warning", side_effect=OSError("sink failed")),
+        ):
+            self.assertEqual(owner.run_once(), result)
+
+    def test_receipt_settlement_failure_reports_diagnostic_and_recovers_exact_receipt(self):
+        owner = fixtures._MaintenanceHarness(home=self.home, current_revision=1)
+        original = self._create(metadata(1), target=1)
+        owner.fail_next_settlement = True
+        with self.assertLogs(diagnostics._LOGGER, level="WARNING") as captured:
+            result = owner.run_once()
+        self.assertEqual(
+            result.reason_code, "relevance.maintenance.provider_receipt_settlement_retry"
+        )
+        operation = self._record(original.job_id).inflight_operation
+        self.assertIsNotNone(operation)
+        self.assertIn(
+            f"operation={operation.operation_id} stage=settle_receipt", captured.output[0]
+        )
+        self.assertEqual(owner.run_once().state, State.RECOVERED)
+        self.assertEqual(
+            [request["phase"] for request in owner.requests], ["execute", "recover_receipt"]
+        )
+
+    def test_post_settlement_failure_reports_original_operation_without_replaying_it(self):
+        owner = fixtures._MaintenanceHarness(home=self.home, current_revision=1)
+        original = self._create(metadata(1), target=1)
+        revalidate = owner.revalidate_prepared
+
+        def fail_after_settlement(**values):
+            if values["record"].checkpoint.provider_receipt_digest is not None:
+                raise RuntimeError("private model or provider response")
+            return revalidate(**values)
+
+        with (
+            patch.object(owner, "revalidate_prepared", side_effect=fail_after_settlement),
+            self.assertLogs(diagnostics._LOGGER, level="WARNING") as captured,
+        ):
+            result = owner.run_once()
+        self.assertEqual(
+            result.reason_code, "relevance.maintenance.provider_receipt_settlement_retry"
+        )
+        settled = self._record(original.job_id)
+        self.assertIsNone(settled.inflight_operation)
+        operation_id = settled.checkpoint.settled_operation_id
+        self.assertIn(f"operation={operation_id} stage=settle_receipt", captured.output[0])
+        self.assertNotIn("private", captured.output[0])
+        self.assertEqual(owner.run_once().state, State.FINALIZED)
+        self.assertEqual(
+            sum(request["operation_id"] == operation_id for request in owner.requests), 1
+        )
+
+    def test_receipt_lookup_failure_preserves_exact_operation_when_logger_fails(self):
+        owner = fixtures._MaintenanceHarness(home=self.home, current_revision=1)
+        original = self._create(metadata(1), target=1)
+        owner.fail_next_settlement = True
+        self.assertEqual(owner.run_once().state, State.RETRY)
+        operation = self._record(original.job_id).inflight_operation
+        owner.fail_next_recover = True
+        with self.assertLogs(diagnostics._LOGGER, level="WARNING") as captured:
+            result = owner.run_once()
+        self.assertEqual(result.reason_code, "relevance.maintenance.receipt_recovery_unavailable")
+        self.assertIn(
+            f"operation={operation.operation_id} stage=recover_receipt", captured.output[0]
+        )
+        owner.fail_next_recover = True
+        with patch.object(diagnostics._LOGGER, "warning", side_effect=OSError("sink failed")):
+            self.assertEqual(owner.run_once().reason_code, result.reason_code)
+        self.assertEqual(self._record(original.job_id).inflight_operation, operation)
+        self.assertEqual(owner.run_once().state, State.RECOVERED)
+        self.assertEqual(
+            [item["phase"] for item in owner.requests], ["execute"] + ["recover_receipt"] * 3
+        )
+
+    def test_maintenance_diagnostics_follow_cause_without_leaking_plugin_type_or_paths(self):
+        namespace = {}
+        exec(
+            compile(
+                "def fail():\n    raise ValueError('private request and credential')\n",
+                diagnostics._CORE_PREFIX + "app/services/relevance/example.py",
+                "exec",
+            ),
+            namespace,
+        )
+        private_exception = type("private_account_error", (Exception,), {})
+        try:
+            try:
+                namespace["fail"]()
+            except ValueError as cause:
+                raise private_exception("private response") from cause
+        except Exception as error:
+            with self.assertLogs(diagnostics._LOGGER, level="WARNING") as captured:
+                diagnostics.report_maintenance_failure(None, error, stage="drive")
+        message = captured.records[0].getMessage()
+        self.assertIn("exception_families=Exception,ValueError", message)
+        self.assertIn("host_sites=app.services.relevance.example:2", message)
+        self.assertNotIn("private", message)
+        self.assertNotIn(diagnostics._CORE_PREFIX, message)
+        self.assertIsNone(captured.records[0].exc_info)
+        with patch.object(diagnostics._LOGGER, "warning") as warning:
+            diagnostics.report_maintenance_failure(None, ValueError(), stage="private stage")
+            warning.assert_not_called()
+        with self.assertLogs(diagnostics._LOGGER, level="WARNING") as captured:
+            diagnostics.report_maintenance_failure(
+                SimpleNamespace(job_id="job", inflight_operation=None),
+                private_exception(),
+                stage="drive",
+            )
+        self.assertIn("host_sites=unavailable", captured.output[0])
 
     def test_worker_diagnostic_preserves_uncertainty_and_excludes_private_errors(self):
         owner = fixtures._MaintenanceHarness(home=self.home, current_revision=1)

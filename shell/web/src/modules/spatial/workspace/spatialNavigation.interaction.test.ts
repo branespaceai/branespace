@@ -345,7 +345,7 @@ describe("Spatial semantic surface interaction", () => {
       ".spatial-inspector",
     );
     expect(inspector?.hidden).toBe(false);
-    expect(inspector?.textContent).toContain("Semantic preview");
+    expect(inspector?.textContent).toContain("Related ·");
     expect(inspector?.textContent).toContain("Related answer");
     callbacks?.onSatelliteHover?.(undefined);
     await new Promise(resolve => setTimeout(resolve, 250));
@@ -357,6 +357,13 @@ describe("Spatial semantic surface interaction", () => {
     });
     await flushMicrotasks();
 
+    // A click reads the particle in place; the jump is the inspector's action.
+    expect(navigateToTarget).not.toHaveBeenCalled();
+    expect(inspector?.dataset.spatialInspectorState).toBe("selected");
+    const open = inspector?.querySelector<HTMLButtonElement>(".spatial-inspector__open");
+    expect(open?.textContent).toBe("Open conversation");
+    open?.click();
+    await flushMicrotasks();
     expect(navigateToTarget).toHaveBeenCalledOnce();
     expect(navigateToTarget).toHaveBeenCalledWith({
       sessionId: "session-related",
@@ -424,18 +431,30 @@ describe("Spatial semantic surface interaction", () => {
 
     callbacks?.onPrimarySelect?.("message-current");
     expect(inspector?.hidden).toBe(false);
-    expect(inspector?.textContent).toContain("Locked selection");
+    expect(inspector?.dataset.spatialInspectorState).toBe("selected");
     expect(inspector?.textContent).toContain("Current question");
 
     callbacks?.onPrimaryHover?.("message-earlier");
     expect(inspector?.hidden).toBe(false);
-    expect(inspector?.textContent).toContain("Preview");
+    expect(inspector?.dataset.spatialInspectorState).toBe("preview");
     expect(inspector?.textContent).toContain("Earlier answer");
 
     callbacks?.onPrimaryHover?.(undefined);
     expect(inspector?.hidden).toBe(false);
-    expect(inspector?.textContent).toContain("Locked selection");
+    expect(inspector?.dataset.spatialInspectorState).toBe("selected");
     expect(inspector?.textContent).toContain("Current question");
+
+    // Closing the panel leaves the focused state, not only the panel.
+    inspector?.querySelector<HTMLButtonElement>(".spatial-inspector__close")?.click();
+    await flushMicrotasks();
+    expect(inspector?.hidden).toBe(true);
+    expect(
+      container.querySelector(".spatial-card:not(.spatial-source-card)")?.getAttribute("aria-pressed"),
+    ).toBe("false");
+    expect(container.querySelector(".spatial-live")?.textContent).toBe("Spatial selection cleared.");
+    callbacks?.onPrimaryHover?.("message-earlier");
+    expect(inspector?.hidden).toBe(false);
+    expect(inspector?.dataset.spatialInspectorState).toBe("preview");
   });
 
   test("opens a target-bearing current-conversation brane in the exact reader location", async () => {
@@ -471,6 +490,16 @@ describe("Spatial semantic surface interaction", () => {
     if (card === null) throw new Error("Current message brane was not mounted.");
 
     card.click();
+    await flushMicrotasks();
+
+    // The click selects and reads the card; the reader jump is explicit.
+    expect(root.classList.contains("spatial-enhancement--full")).toBe(true);
+    expect(navigateToTarget).not.toHaveBeenCalled();
+    const inspector = container.querySelector<HTMLElement>(".spatial-inspector");
+    expect(inspector?.dataset.spatialInspectorState).toBe("selected");
+    const open = inspector?.querySelector<HTMLButtonElement>(".spatial-inspector__open");
+    expect(open?.textContent).toBe("Show in conversation");
+    open?.click();
     await flushMicrotasks();
 
     expect(root.classList.contains("spatial-enhancement--full")).toBe(false);
@@ -768,10 +797,10 @@ describe("Spatial semantic surface interaction", () => {
 
     mode.click();
     expect(inspector.hidden).toBe(false);
-    expect(inspector.textContent).toContain("Preview");
+    expect(inspector.dataset.spatialInspectorState).toBe("preview");
     card.click();
     expect(inspector.hidden).toBe(false);
-    expect(inspector.textContent).toContain("Locked selection");
+    expect(inspector.dataset.spatialInspectorState).toBe("selected");
     expect(inspector.textContent).toContain("Current question");
 
     mode.click();
@@ -780,7 +809,7 @@ describe("Spatial semantic surface interaction", () => {
 
     mode.click();
     expect(inspector.hidden).toBe(false);
-    expect(inspector.textContent).toContain("Locked selection");
+    expect(inspector.dataset.spatialInspectorState).toBe("selected");
   });
 
   test("forces the linear reader when reduced motion is requested and never auto-reenters", async () => {

@@ -24,9 +24,80 @@ TRANSACTION_CONTROL_KEYWORDS = frozenset(
 
 type DatabaseConnection = sqlite3.Connection
 
+_SQLITE_ERROR_NAMES = {
+    getattr(sqlite3, name): name
+    for name in (
+        "SQLITE_ERROR",
+        "SQLITE_INTERNAL",
+        "SQLITE_PERM",
+        "SQLITE_ABORT",
+        "SQLITE_BUSY",
+        "SQLITE_LOCKED",
+        "SQLITE_NOMEM",
+        "SQLITE_READONLY",
+        "SQLITE_INTERRUPT",
+        "SQLITE_IOERR",
+        "SQLITE_CORRUPT",
+        "SQLITE_NOTFOUND",
+        "SQLITE_FULL",
+        "SQLITE_CANTOPEN",
+        "SQLITE_PROTOCOL",
+        "SQLITE_EMPTY",
+        "SQLITE_SCHEMA",
+        "SQLITE_TOOBIG",
+        "SQLITE_CONSTRAINT",
+        "SQLITE_MISMATCH",
+        "SQLITE_MISUSE",
+        "SQLITE_NOLFS",
+        "SQLITE_AUTH",
+        "SQLITE_FORMAT",
+        "SQLITE_RANGE",
+        "SQLITE_NOTADB",
+        "SQLITE_NOTICE",
+        "SQLITE_WARNING",
+        "SQLITE_BUSY_RECOVERY",
+        "SQLITE_BUSY_SNAPSHOT",
+        "SQLITE_BUSY_TIMEOUT",
+        "SQLITE_LOCKED_SHAREDCACHE",
+        "SQLITE_LOCKED_VTAB",
+    )
+    if hasattr(sqlite3, name)
+}
+_SQLITE_NATIVE_ERRORS = (
+    sqlite3.Error,
+    sqlite3.InterfaceError,
+    sqlite3.DatabaseError,
+    sqlite3.DataError,
+    sqlite3.OperationalError,
+    sqlite3.IntegrityError,
+    sqlite3.InternalError,
+    sqlite3.ProgrammingError,
+    sqlite3.NotSupportedError,
+)
+
 
 class DatabaseSessionError(RuntimeError):
     """Raised when a SQLite session cannot be opened, used, or closed safely."""
+
+    def __init__(self, message: str, *, sqlite_cause: BaseException | None = None) -> None:
+        super().__init__(message)
+        code = (
+            getattr(sqlite_cause, "sqlite_errorcode", None)
+            if type(sqlite_cause) in _SQLITE_NATIVE_ERRORS
+            else None
+        )
+        self._sqlite_error_code = (
+            code if type(code) is int and code in _SQLITE_ERROR_NAMES else None
+        )
+
+    @property
+    def sqlite_error_code(self) -> int | None:
+        """Content-free backend diagnostic; not proof that an effect is retryable."""
+        return self._sqlite_error_code
+
+    @property
+    def sqlite_error_name(self) -> str | None:
+        return _SQLITE_ERROR_NAMES.get(self._sqlite_error_code)
 
 
 class DatabaseSessionFactory(Protocol):
@@ -69,7 +140,9 @@ class SQLiteDatabaseSessionFactory:
             with closing(opener(self.path)) as connection:
                 yield connection
         except DATABASE_OPERATION_ERRORS as exc:
-            raise DatabaseSessionError("database session is unavailable.") from exc
+            raise DatabaseSessionError(
+                "database session is unavailable.", sqlite_cause=exc
+            ) from exc
 
 
 class MigrationError(RuntimeError):

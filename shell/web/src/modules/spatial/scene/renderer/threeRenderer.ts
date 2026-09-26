@@ -28,9 +28,15 @@ import type {
   ThreeSpatialRenderer,
 } from "./contracts";
 import { createRenderer } from "./backend";
+import { createScenePost } from "./scenePost";
+import { sceneFogFor } from "./sceneGeometry";
 import { SpatialSourceCards, buildCurrentTopology, PRIMARY_BRANE_SCALE } from "./sourceCards";
 import { createSpatialTopologyGuides } from "./topologyGuides";
 import { trackSpatialPointerGesture } from "./pointerGesture";
+import { createSpatialProviderBodies, providerModelKey } from "./providerBodies";
+import { createSpatialProvenanceThreads } from "./provenanceThreads";
+import { createSpatialRunGyroscopes } from "./runGyroscope";
+import { createSpatialHudCallout } from "./hudCallout";
 
 const CAMERA_FOV = 48;
 // CSS3D cards are not GPU-frustum clipped, while semantic meshes and lines are.
@@ -39,6 +45,10 @@ const CAMERA_FOV = 48;
 const CAMERA_FAR = 1_600;
 const MAX_PIXEL_RATIO = 2;
 const MAX_FRAME_DELTA_SECONDS = 0.05;
+// The full scene never sits dead-still: when nothing else requests a frame,
+// a bounded heartbeat keeps ambient motion alive at a modest rate. It pauses
+// while the document or pane is hidden and never runs under reduced motion.
+const HEARTBEAT_FRAME_MS = 1000 / 30;
 
 const SOURCE_SHELL_CLICK_SLOP_PX = 5;
 const READER_INTERACTIVE_SELECTOR =
@@ -72,10 +82,13 @@ export async function mountThreeSpatialRenderer(
   }
   const { renderer, backend } = mounted;
   const scene = new THREE.Scene();
+  // Far light fades toward the skin's backdrop; the reader overlay stays clear.
+  const fog = new THREE.FogExp2(0x000000, 0);
   const camera = new THREE.PerspectiveCamera(CAMERA_FOV, 1, 0.1, CAMERA_FAR);
   camera.position.set(0, 0, 4);
   camera.lookAt(0, 0, -9);
   camera.updateMatrixWorld();
+  const post = await createScenePost(renderer, backend, scene, camera);
 
   const cssHost = document.createElement("div");
   cssHost.className = "spatial-css3d-host";
@@ -92,6 +105,7 @@ export async function mountThreeSpatialRenderer(
   let accelerationLost = false;
   let drawing = false;
   let frame: number | undefined;
+  let heartbeat: number | undefined;
   let lastFrameTime: number | undefined;
   let preserveReaderEntryFrame = false;
   let anchorsDirty = true;
@@ -126,6 +140,28 @@ export async function mountThreeSpatialRenderer(
   const abort = new AbortController();
   const rejectPointerClick = trackSpatialPointerGesture(container, () => mode !== "reader", abort.signal);
   const topologyGuides = createSpatialTopologyGuides(scene);
+  const providerBodies = createSpatialProviderBodies(scene);
+  const provenance = createSpatialProvenanceThreads(scene);
+  const gyroscopes = createSpatialRunGyroscopes(scene);
+  const hud = createSpatialHudCallout(scene);
+  // Live card positions and measured footprints for the data-bearing layers.
+  const positionSources = {
+    primaryPosition: (primaryId: string, target: THREE.Vector3): boolean =>
+      conversation.copyLivePosition(primaryId, target),
+    providerPosition: (
+      providerId: string,
+      modelId: string,
+      target: THREE.Vector3,
+    ): boolean => providerBodies.positionOf(providerId, modelId, target),
+    primaryFootprint: (
+      primaryId: string,
+    ): { readonly width: number; readonly height: number } | undefined => {
+      const item = projection.primary.find((candidate) => candidate.id === primaryId);
+      return item === undefined
+        ? undefined
+        : conversation.measureSpatialFootprint({ ...item, spatialScale: PRIMARY_BRANE_SCALE });
+    },
+  };
 
   const invalidate = (): void => {
     if (disposed) return;
@@ -144,6 +180,28 @@ export async function mountThreeSpatialRenderer(
       frame = undefined;
     }
     draw(performance.now(), true);
+  };
+
+  const heartbeatAllowed = (): boolean =>
+    !disposed &&
+    !accelerationLost &&
+    mode !== "reader" &&
+    reducedMotion?.matches !== true &&
+    document.visibilityState === "visible" &&
+    canvas.getClientRects().length > 0;
+
+  const cancelHeartbeat = (): void => {
+    if (heartbeat === undefined) return;
+    window.clearTimeout(heartbeat);
+    heartbeat = undefined;
+  };
+
+  const scheduleHeartbeat = (): void => {
+    if (heartbeat !== undefined || frame !== undefined || !heartbeatAllowed()) return;
+    heartbeat = window.setTimeout(() => {
+      heartbeat = undefined;
+      invalidate();
+    }, HEARTBEAT_FRAME_MS);
   };
 
   const conversation = new SpatialConversation(
@@ -177,6 +235,13 @@ export async function mountThreeSpatialRenderer(
     paletteKey = palette.key;
     particles.setPalette(palette);
     topologyGuides.setPalette(palette);
+    providerBodies.setPalette(palette);
+    provenance.setPalette(palette);
+    gyroscopes.setPalette(palette);
+    hud.setPalette(palette);
+    const sceneFog = sceneFogFor(palette.surface);
+    fog.color.copy(sceneFog.color);
+    fog.density = sceneFog.density;
     invalidate();
   };
   refreshSpatialPalette();
@@ -430,10 +495,22 @@ export async function mountThreeSpatialRenderer(
       conversationPositions.set(internalKey, source.position);
       outwardNormals.set(internalKey, source.normal);
     }
+    // Bound providers and the read conversation's own cluster are part of the
+    // home frame: egress distance and the console below the globe must be
+    // visible on entry, not only after dollying out.
+    providerBodies.updateLayout(plan, mode);
+    const readSource = plan.sources.find((source) =>
+      source.memberKeys.some((key) => key.startsWith("primary:"))
+    );
     conversation.setSpatialLayout(
       conversationPositions,
-      plan.fitPoints,
+      [
+        ...plan.fitPoints,
+        ...providerBodies.fitPoints(),
+        ...(readSource?.focusPoints ?? []),
+      ],
       outwardNormals,
+      plan.sourceShell.radius > 0 ? plan.sourceShell.center : undefined,
     );
     particles.setSpatialLayout(satellitePositions);
     updateSourcePresentation();
@@ -443,6 +520,16 @@ export async function mountThreeSpatialRenderer(
     const activeSourceId = hoveredSourceId ?? focusedSourceId ?? selectedSourceId;
     const activeSource = topologyPlan.sources.find(
       (source) => source.sourceId === activeSourceId,
+    );
+    provenance.setFocus(
+      activeSource === undefined
+        ? interaction.hoveredPrimaryId ?? interaction.selectedPrimaryId
+        : undefined,
+    );
+    hud.setFocus(
+      activeSource === undefined
+        ? interaction.hoveredPrimaryId ?? interaction.selectedPrimaryId
+        : undefined,
     );
     if (activeSource !== undefined) {
       const emphasizedPrimaryIds = new Set<string>();
@@ -470,11 +557,14 @@ export async function mountThreeSpatialRenderer(
       projection.relations ?? [],
       interaction,
     );
+    // A provenance focus keeps the prompt/reply pair bright beside any
+    // semantic focus so the thread never points at a dimmed card.
+    const provenanceIds = provenance.emphasizedPrimaryIds();
     conversation.setInteraction({
       hoveredPrimaryId: interaction.hoveredPrimaryId,
       selectedPrimaryId: interaction.selectedPrimaryId,
-      focusActive: relationFocus.active,
-      emphasizedPrimaryIds: relationFocus.primaryIds,
+      focusActive: relationFocus.active || provenanceIds.size > 0,
+      emphasizedPrimaryIds: new Set([...relationFocus.primaryIds, ...provenanceIds]),
     });
     particles.setInteraction(interaction);
   }
@@ -503,6 +593,16 @@ export async function mountThreeSpatialRenderer(
     particles.setAnchors(currentAnchors(), currentReaderExclusions());
     anchorsDirty = false;
     const particlesMoving = particles.update(dt, immediate);
+    // Ambient scene motion rides on frames other motion already requested and
+    // stays still under reduced motion; it never keeps the loop alive itself.
+    // A live run's gyroscope is the one exception: Core says work is
+    // happening, so its rings keep the loop alive until the turn settles.
+    const animate = mode !== "reader" && !immediate && reducedMotion?.matches !== true;
+    topologyGuides.update(dt, camera, animate);
+    providerBodies.update(dt, camera, animate);
+    const gyroscopesMoving = gyroscopes.update(dt, camera, animate, positionSources);
+    provenance.update(camera, positionSources);
+    const hudMoving = hud.update(dt, camera, positionSources);
     topologyGuides.updateConnector(
       topologyPlan,
       mode,
@@ -512,7 +612,11 @@ export async function mountThreeSpatialRenderer(
       conversation,
       particles,
     );
-    renderer.render(scene, camera);
+    if (post === undefined || mode === "reader") {
+      renderer.render(scene, camera);
+    } else {
+      post.render();
+    }
     const hoverChanged = pointerProbe === undefined
       ? false
       : reconcilePointerHover(pointerProbe.clientX, pointerProbe.clientY);
@@ -520,12 +624,15 @@ export async function mountThreeSpatialRenderer(
 
     if (
       hoverChanged ||
-      (!immediate && (conversationMoving || particlesMoving || anchorsDirty))
+      (!immediate &&
+        (conversationMoving || particlesMoving || anchorsDirty || gyroscopesMoving || hudMoving))
     ) {
       invalidate();
-    } else if (!conversationMoving && !particlesMoving) {
-      lastFrameTime = undefined;
+    } else if (!conversationMoving && !particlesMoving && !gyroscopesMoving && !hudMoving) {
+      // A continuing heartbeat keeps measuring real deltas; a true stop resets.
+      lastFrameTime = heartbeatAllowed() ? lastFrameTime : undefined;
     }
+    if (frame === undefined) scheduleHeartbeat();
   }
 
   function syncProjection(next: SpatialRendererProjection): void {
@@ -550,6 +657,21 @@ export async function mountThreeSpatialRenderer(
       [...primary, ...sourceItems],
       coordinates.createSeeds(primary, projection.readerRoot),
     );
+    const liveProviders = new Set<string>();
+    for (const turn of projection.turns ?? []) {
+      if (
+        turn.state === "queued" ||
+        turn.state === "running" ||
+        turn.state === "cancellation_requested"
+      ) {
+        liveProviders.add(providerModelKey(turn.modelProviderId, turn.modelId));
+      }
+    }
+    providerBodies.sync(projection.bodies ?? []);
+    providerBodies.setActiveProviders(liveProviders);
+    gyroscopes.sync(projection.turns ?? [], projection.primary);
+    hud.sync(projection.turns ?? [], projection.primary);
+    provenance.sync(projection.turns ?? [], projection.primary);
     callbacks.onSemanticProjectionStatus?.(semanticStatus);
     applySpatialLayout(plan);
     applyInteraction();
@@ -595,13 +717,18 @@ export async function mountThreeSpatialRenderer(
     clearPointerHover();
     clearSourceFocus();
     mode = nextMode;
+    scene.fog = mode === "reader" ? null : fog;
     conversation.setMode(nextMode);
     particles.setMode(nextMode);
+    gyroscopes.setMode(nextMode);
+    hud.setMode(nextMode);
+    provenance.setMode(nextMode);
     applySpatialLayout();
     applyInteraction();
     updateSourcePresentation();
     anchorsDirty = true;
     if (mode === "reader") {
+      cancelHeartbeat();
       drawReaderImmediately();
     } else {
       invalidate();
@@ -735,6 +862,7 @@ export async function mountThreeSpatialRenderer(
       canvas.removeEventListener("webglcontextlost", onWebGLContextLost);
     }
     paletteObserver?.disconnect();
+    cancelHeartbeat();
     if (frame !== undefined) {
       cancelAnimationFrame(frame);
       frame = undefined;
@@ -746,6 +874,11 @@ export async function mountThreeSpatialRenderer(
       () => particles.dispose(),
       () => conversation.dispose(),
       () => topologyGuides.dispose(),
+      () => providerBodies.dispose(),
+      () => provenance.dispose(),
+      () => gyroscopes.dispose(),
+      () => hud.dispose(),
+      () => post?.dispose(),
       () => renderer.dispose(),
     ]) {
       try {
@@ -913,6 +1046,14 @@ export async function mountThreeSpatialRenderer(
   reducedMotion?.addEventListener?.("change", invalidate, {
     signal: abort.signal,
   });
+  document.addEventListener(
+    "visibilitychange",
+    () => {
+      if (document.visibilityState === "visible") scheduleHeartbeat();
+      else cancelHeartbeat();
+    },
+    { signal: abort.signal },
+  );
   if (backend === "webgl") {
     canvas.addEventListener("webglcontextlost", onWebGLContextLost);
   }
@@ -975,5 +1116,7 @@ function normalizeProjection(
     primary,
     satellites,
     relations,
+    turns: (projection.turns ?? []).slice(0, 64),
+    bodies: (projection.bodies ?? []).slice(0, 8),
   };
 }

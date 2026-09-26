@@ -212,7 +212,15 @@ class FunctionToolRunCurrentness:
         """
         return self._boundary(scope, selected_binding_digests, allow_cancellation=True)
 
-    def _boundary(self, scope, selected_binding_digests, *, allow_cancellation):
+    def read_result_release_boundary(self, scope, selected_binding_digests):
+        """Check retained-result sources without admitting another invocation."""
+        return self._boundary(
+            scope, selected_binding_digests, allow_cancellation=False, result_release=True
+        )
+
+    def _boundary(
+        self, scope, selected_binding_digests, *, allow_cancellation, result_release=False
+    ):
         self._check()
         self._transactions.require_active_for_connection(scope, connection=self._connection)
         if (
@@ -227,24 +235,28 @@ class FunctionToolRunCurrentness:
             raise FunctionToolSessionUnavailable("function_tool_session_selection_invalid")
         return self._scope._run_while_active(
             lambda: self._read_boundary(
-                selected_binding_digests, allow_cancellation=allow_cancellation
+                selected_binding_digests,
+                allow_cancellation=allow_cancellation,
+                result_release=result_release,
             )
         )
 
-    def _read_boundary(self, selected, *, allow_cancellation=False):
+    def _read_boundary(self, selected, *, allow_cancellation=False, result_release=False):
         remote = self._computer._run_resource._remote_presenter_context_for_operation_approval()
         if remote is not None and not allow_cancellation:
             remote.require_in_connection(self._connection)
         self._require_live_worker()
         delegation = self._rows(allow_cancellation=allow_cancellation)
-        evidence = self._read_composition(delegation, selected)
+        evidence = self._read_composition(delegation, selected, result_release=result_release)
         self._require_live_worker()
         self._rows(allow_cancellation=allow_cancellation)
         if remote is not None and not allow_cancellation:
             remote.require_in_connection(self._connection)
         return evidence
 
-    def _read_composition(self, delegation, selected, *, connection=None, cancellation=False):
+    def _read_composition(
+        self, delegation, selected, *, connection=None, cancellation=False, result_release=False
+    ):
         profile = self._profile
         if (
             self._current_binding_digest("function_tool_session_binding_changed")
@@ -305,7 +317,10 @@ class FunctionToolRunCurrentness:
         remote_observations = {}
         for remote in profile.remote_tools:
             if remote.binding.digest in selected:
-                remote._require_current_with_observations(remote_observations)
+                if result_release:
+                    remote._require_result_release_with_observations(remote_observations)
+                else:
+                    remote._require_current_with_observations(remote_observations)
                 active_plugins.add(remote.binding.payload["provider_plugin_id"])
         # Configuration metadata is fixed, but changes during the independent
         # Computer, Memory or remote checks must stop this retained Run too.

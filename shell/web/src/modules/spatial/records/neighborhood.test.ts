@@ -490,7 +490,7 @@ describe("record neighborhood lifetime", () => {
     } finally { owner.dispose(); }
   });
 
-  test("defers only undispatched reads, recovers quietly and stops after disposal or repeated contention", async () => {
+  test("backs off through prolonged undispatched contention, recovers quietly and stops after disposal", async () => {
     vi.useFakeTimers();
     const records = domainOperations();
     const query = vi.fn().mockRejectedValueOnce(new SpatialRelevanceQueryBusy())
@@ -516,12 +516,18 @@ describe("record neighborhood lifetime", () => {
       owner.sync(context(2));
       await vi.advanceTimersByTimeAsync(20_000);
       expect(query).toHaveBeenCalledTimes(6);
-      expect(owner.freshness).toBe("degraded");
+      expect(owner.freshness).toBe("refreshing");
+      expect(owner.relevanceState).not.toBe("unavailable");
+      query.mockResolvedValue(page(1));
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(query).toHaveBeenCalledTimes(7);
+      expect(owner.freshness).toBe("current");
+      query.mockRejectedValue(new SpatialRelevanceQueryBusy());
       owner.sync(context(3));
       await vi.advanceTimersByTimeAsync(0);
       owner.dispose();
       await vi.advanceTimersByTimeAsync(20_000);
-      expect(query).toHaveBeenCalledTimes(7);
+      expect(query).toHaveBeenCalledTimes(8);
     } finally { owner.dispose(); }
   });
 

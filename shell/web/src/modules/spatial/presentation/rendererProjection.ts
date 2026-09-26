@@ -5,8 +5,9 @@ import {
 } from "../../../contracts/relevance/spatial";
 import { SpatialPresentationMedia } from "../media/presentationMedia";
 import type { SpatialMediaPreview } from "../media/types";
-import type { SpatialRendererFile, SpatialRendererMedia, SpatialRendererPrimary, SpatialRendererProjection, SpatialRendererRelation, SpatialRendererSatellite } from "../scene/renderer/contracts";
+import type { SpatialRendererFile, SpatialRendererMedia, SpatialRendererPrimary, SpatialRendererProjection, SpatialRendererProviderBody, SpatialRendererRelation, SpatialRendererSatellite, SpatialRendererTurn } from "../scene/renderer/contracts";
 import { domainRecordTargetIdentity } from "../records/neighborhoodPages";
+import { spatialHeadline } from "../text";
 import { SpatialCards } from "./cards";
 import { filesForItem, filesForSatellite, mediaForItem, mediaForSatellite } from "./media";
 import type { SpatialViewProjection } from "./projection";
@@ -38,6 +39,8 @@ export function rendererProjection(
       title: item.title,
       summary: item.summary,
       createdAt: item.createdAt,
+      braneId: item.braneId,
+      turnId: item.target?.turnId,
       sourceId: `conversation:${item.target?.sessionId ?? currentSessionId}`,
       sourceTitle: currentSourceTitle,
       sourceKind: "conversation",
@@ -59,8 +62,8 @@ export function rendererProjection(
       ...spatialSatelliteMedia(mediaForSatellite(media, view, node)),
       id: node.braneId,
       type: node.role === "user" ? "Related question" : "Related response",
-      title: node.title,
-      summary: node.summary,
+      title: spatialHeadline(node.title, node.summary).lead,
+      summary: spatialHeadline(node.title, node.summary).rest,
       role: node.role,
       accent: accentForRole(node.role),
       sessionId: node.sessionId,
@@ -126,12 +129,16 @@ export function rendererProjection(
   const satellites = satelliteCandidates.filter(
     (satellite) => connectedSatelliteIds.has(satellite.id)
   );
+  const turns: SpatialRendererTurn[] = (view.turnFacts ?? []).map((fact) => ({ ...fact }));
+  const bodies: SpatialRendererProviderBody[] = (view.providerBodies ?? []).map((body) => ({ ...body }));
   const projection: SpatialRendererProjection = {
     readerRoot: surface.readerRoot,
     composerRoot: surface.composerRoot,
     primary,
     satellites,
     relations,
+    turns,
+    bodies,
   };
   return projection;
 }

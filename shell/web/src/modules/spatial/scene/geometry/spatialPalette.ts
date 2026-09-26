@@ -8,6 +8,10 @@ export interface ResolvedSpatialPalette {
   readonly neutral: string;
   readonly emphasis: string;
   readonly edgeMuted: string;
+  /** Light of the full spatial scene: globe, rings, glows, links, brackets. */
+  readonly hologram: string;
+  /** Approval waits, cancellation and tool beads: the scene's amber. */
+  readonly attention: string;
 }
 
 type SpatialPaletteValues = Omit<ResolvedSpatialPalette, "key">;
@@ -21,6 +25,8 @@ const DARK_SPATIAL_PALETTE_VALUES: SpatialPaletteValues = {
   neutral: "#9a9ca9",
   emphasis: "#d5ccec",
   edgeMuted: "#3b3d46",
+  hologram: "#7fd6ea",
+  attention: "#ddc29c",
 };
 
 const CSS_PROPERTIES: Readonly<Record<keyof SpatialPaletteValues, string>> = {
@@ -32,6 +38,8 @@ const CSS_PROPERTIES: Readonly<Record<keyof SpatialPaletteValues, string>> = {
   neutral: "--spatial-card-neutral",
   emphasis: "--spatial-card-emphasis",
   edgeMuted: "--spatial-card-edge-muted",
+  hologram: "--spatial-hologram",
+  attention: "--spatial-attention",
 };
 
 const CSS_WIDE_OR_CONTEXTUAL_COLOR =
@@ -79,6 +87,8 @@ function makeResolvedPalette(
     values.neutral,
     values.emphasis,
     values.edgeMuted,
+    values.hologram,
+    values.attention,
   ] as const;
   return Object.freeze({
     key: JSON.stringify(orderedValues),

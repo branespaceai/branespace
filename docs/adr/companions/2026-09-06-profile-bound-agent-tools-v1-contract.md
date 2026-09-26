@@ -1805,6 +1805,18 @@ replayed, serialized into IPC, or used with another result or destination.
 Core consumes it only while constructing the dedicated untrusted result frame,
 after revalidating both persistent scopes and the exact transient handle.
 
+The 2026-09-26 clarification separates this release from a new remote call.
+For an acknowledged result retained in the same live Run, catalog readiness
+expiry alone does not invalidate result disclosure or an independent computer
+artifact review. The release check retains the original prepared observation
+revision and validates its complete canonical lineage, current recipient and
+connection, exact loaded route, all source/model grants and permanent later
+catalog-mismatch quarantine. It never selects a newer readiness witness,
+reconstructs lost result material, contacts the remote server or extends the
+prepared tool's invocation deadline. Only independently admitted results in
+Run-local custody may use this check; an unknown operation supplies no result.
+New preparation and every new invocation keep their existing readiness limits.
+
 Catalog authority is bootstrapped before tool selection. After the user has
 saved one exact remote source and explicitly selected its exact gateway client,
 the trusted Shell may ask Core for that source's Core-derived

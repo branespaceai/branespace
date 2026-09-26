@@ -287,6 +287,16 @@ def _resolve_promotion(owner, record, captured):
 def report_maintenance_attempt(owner, attempt, *, captured=None):
     from .commands import mark_reporting_unavailable, record_observation
 
+    resolving = attempt.state is AttemptState.PROMOTED
+    if resolving:
+        if captured is None:
+            return
+    elif attempt.reason_code not in _FAILURE_REASONS and not (
+        attempt.state is AttemptState.RECOVERED and captured is not None
+    ):
+        # Successful progress has no new failure observation to publish.
+        return
+    record = None
     try:
         if attempt.job_id is None:
             if attempt.reason_code in _FAILURE_REASONS:
@@ -298,10 +308,8 @@ def report_maintenance_attempt(owner, attempt, *, captured=None):
 
             if retirement_proof(owner, record) is not None:
                 return
-        if attempt.state is AttemptState.PROMOTED:
-            if captured is not None and current_promotion_proves_resolution(
-                owner, record, captured
-            ):
+        if resolving:
+            if current_promotion_proves_resolution(owner, record, captured):
                 _resolve_promotion(owner, record, captured)
         elif attempt.reason_code in _FAILURE_REASONS:
             record_observation(owner.app_home, _observation(record, attempt.reason_code))
@@ -315,8 +323,18 @@ def report_maintenance_attempt(owner, attempt, *, captured=None):
                     preserve_unknown=captured.outcome == "outcome_unknown",
                 ),
             )
-    except Exception:
-        mark_reporting_unavailable(owner.app_home)
+    except Exception as error:
+        if resolving:
+            from branespace.app.services.relevance.maintenance.diagnostics import (
+                report_maintenance_failure,
+            )
+
+            # The captured failure is already durable. An unavailable recovery
+            # proof or resolution publication leaves it active; it loses no new
+            # observation and must not poison reporting completeness forever.
+            report_maintenance_failure(record, error, stage="report_resolution")
+        else:
+            mark_reporting_unavailable(owner.app_home)
 
 
 def preflight_indexing_action(owner, action):

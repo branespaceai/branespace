@@ -240,7 +240,7 @@ describe("view-owned semantic neighborhoods", () => {
     expect(current.changes).toHaveBeenCalledOnce();
   });
 
-  test("waits quietly for query admission, bounds deferrals, and cancels stale retries", async () => {
+  test("backs off through prolonged admission contention without inventing failure and cancels stale retries", async () => {
     vi.useFakeTimers();
     const query = vi.fn<Query>().mockRejectedValueOnce(new SpatialRelevanceQueryBusy())
       .mockResolvedValueOnce(neighborhoodFixture());
@@ -257,16 +257,22 @@ describe("view-owned semantic neighborhoods", () => {
     current.owner.invalidate();
     await flushPromises();
     await vi.advanceTimersByTimeAsync(20_000);
-    expect(query).toHaveBeenCalledTimes(6); // initial attempt plus three deferrals
-    expect(current.owner.problem).toBe("unavailable");
-    expect(current.owner.freshness).toBe("degraded");
+    expect(query).toHaveBeenCalledTimes(6);
+    expect(current.owner.problem).toBeUndefined();
+    expect(current.owner.freshness).toBe("refreshing");
+    query.mockResolvedValue(neighborhoodFixture(2, null));
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(query).toHaveBeenCalledTimes(7);
+    expect(current.owner.freshness).toBe("current");
+    expect(current.owner.problem).toBeUndefined();
 
+    query.mockRejectedValue(new SpatialRelevanceQueryBusy());
     current.owner.invalidate();
     await flushPromises();
     current.setActive(false);
     current.owner.release();
     await vi.advanceTimersByTimeAsync(20_000);
-    expect(query).toHaveBeenCalledTimes(7);
+    expect(query).toHaveBeenCalledTimes(8);
   });
 
   test.each([new Error("lost response"),
@@ -315,6 +321,24 @@ describe("view-owned semantic neighborhoods", () => {
     expect(current.owner.problem).toBe(problem);
     expect(current.owner.freshness).toBe("refreshing");
     await vi.advanceTimersByTimeAsync(2_000);
+    expect(current.owner.problem).toBeUndefined();
+    expect(current.owner.freshness).toBe("current");
+  });
+
+  test.each(["unavailable", "permission_needed", "indexing_needs_attention"] as const)("prolonged contention does not clear a confirmed %s problem", async problem => {
+    vi.useFakeTimers();
+    const query = vi.fn<Query>()
+      .mockRejectedValueOnce(new SpatialRelevanceQueryError(problem, "Needs attention"))
+      .mockRejectedValue(new SpatialRelevanceQueryBusy());
+    const current = fixture(query);
+    current.owner.refresh(current.session);
+    await flushPromises();
+    current.owner.invalidate();
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(query).toHaveBeenCalledTimes(5);
+    expect(current.owner.problem).toBe(problem);
+    query.mockResolvedValue(neighborhoodFixture());
+    await vi.advanceTimersByTimeAsync(10_000);
     expect(current.owner.problem).toBeUndefined();
     expect(current.owner.freshness).toBe("current");
   });

@@ -4,7 +4,10 @@ import {
   SPATIAL_SEMANTIC_NEIGHBORHOOD_SCHEMA_ID,
   SPATIAL_SEMANTIC_NEIGHBORHOOD_V2_SCHEMA_ID,
   type AgenticSpatialSurfaceV3,
+  type SpatialProviderBody,
   type SpatialSemanticItem,
+  type SpatialToolActivityFact,
+  type SpatialTurnFact,
   type SpatialSemanticNavigationTarget,
   type SpatialSemanticNeighborhood,
   type SpatialSemanticNeighborhoodFreshness,
@@ -20,6 +23,150 @@ const MAX_SUMMARY_LENGTH = 280;
 const MAX_NEIGHBORHOOD_FOCUS_NODES = 16;
 const MAX_NEIGHBORHOOD_NODES = 512;
 const MAX_NEIGHBORHOOD_EDGES = 256;
+const MAX_TURN_FACTS = 64;
+const MAX_TOOL_ACTIVITY_FACTS = 32;
+const MAX_PROVIDER_BODIES = 8;
+const TURN_STATES = new Set<SpatialTurnFact["state"]>([
+  "queued",
+  "running",
+  "cancellation_requested",
+  "cancelled",
+  "completed",
+  "failed",
+  "outcome_unknown",
+]);
+const TOOL_ACTIVITY_KINDS = new Set<SpatialToolActivityFact["kind"]>([
+  "started",
+  "progress",
+  "completed",
+  "failed",
+]);
+const PROVIDER_ROLES = new Set<SpatialProviderBody["role"]>([
+  "leaf_model",
+  "memory_embedding",
+  "image_generation",
+  "web_search",
+]);
+const GRANT_STATES = new Set<SpatialProviderBody["grantState"]>([
+  "active",
+  "missing",
+  "revoked",
+]);
+
+/**
+ * Optional enrichment: a malformed fact is dropped rather than failing the
+ * whole projection, and every collection stays bounded.
+ */
+export function validateTurnFacts(value: unknown): readonly SpatialTurnFact[] {
+  if (!Array.isArray(value)) return [];
+  const facts: SpatialTurnFact[] = [];
+  const ids = new Set<string>();
+  for (const candidate of value.slice(-MAX_TURN_FACTS)) {
+    const fact = candidate as Partial<SpatialTurnFact> | null;
+    if (
+      fact === null ||
+      typeof fact !== "object" ||
+      !boundedString(fact.turnId, 1, MAX_IDENTITY_LENGTH) ||
+      ids.has(fact.turnId) ||
+      !TURN_STATES.has(fact.state as SpatialTurnFact["state"]) ||
+      !boundedString(fact.submittedMessageBraneId, 1, MAX_IDENTITY_LENGTH) ||
+      (fact.outputMessageBraneId !== null &&
+        !boundedString(fact.outputMessageBraneId, 1, MAX_IDENTITY_LENGTH)) ||
+      !boundedString(fact.modelProviderId, 1, MAX_IDENTITY_LENGTH) ||
+      !boundedString(fact.modelProviderPluginId, 1, MAX_IDENTITY_LENGTH) ||
+      !boundedString(fact.modelId, 1, MAX_IDENTITY_LENGTH) ||
+      !boundedString(fact.createdAt, 1, MAX_IDENTITY_LENGTH) ||
+      (fact.startedAt !== null && !boundedString(fact.startedAt, 1, MAX_IDENTITY_LENGTH)) ||
+      (fact.terminalAt !== null && !boundedString(fact.terminalAt, 1, MAX_IDENTITY_LENGTH)) ||
+      !boundedCount(fact.attachmentCount) ||
+      !boundedCount(fact.outputArtifactCount) ||
+      !boundedCount(fact.acquiredArtifactCount) ||
+      (fact.providerFailureCode !== null &&
+        !boundedString(fact.providerFailureCode, 1, MAX_IDENTITY_LENGTH)) ||
+      !Array.isArray(fact.toolActivity) ||
+      typeof fact.awaitingApproval !== "boolean"
+    ) {
+      continue;
+    }
+    ids.add(fact.turnId);
+    facts.push({
+      turnId: fact.turnId,
+      state: fact.state as SpatialTurnFact["state"],
+      submittedMessageBraneId: fact.submittedMessageBraneId,
+      outputMessageBraneId: fact.outputMessageBraneId ?? null,
+      modelProviderId: fact.modelProviderId,
+      modelProviderPluginId: fact.modelProviderPluginId,
+      modelId: fact.modelId,
+      createdAt: fact.createdAt,
+      startedAt: fact.startedAt ?? null,
+      terminalAt: fact.terminalAt ?? null,
+      attachmentCount: fact.attachmentCount as number,
+      outputArtifactCount: fact.outputArtifactCount as number,
+      acquiredArtifactCount: fact.acquiredArtifactCount as number,
+      providerFailureCode: fact.providerFailureCode ?? null,
+      toolActivity: fact.toolActivity
+        .filter(validToolActivity)
+        .slice(-MAX_TOOL_ACTIVITY_FACTS),
+      awaitingApproval: fact.awaitingApproval,
+    });
+  }
+  return facts;
+}
+
+function validToolActivity(value: unknown): value is SpatialToolActivityFact {
+  const item = value as Partial<SpatialToolActivityFact> | null;
+  return (
+    item !== null &&
+    typeof item === "object" &&
+    TOOL_ACTIVITY_KINDS.has(item.kind as SpatialToolActivityFact["kind"]) &&
+    (item.toolName === null || boundedString(item.toolName, 1, MAX_IDENTITY_LENGTH)) &&
+    boundedString(item.timestamp, 1, MAX_IDENTITY_LENGTH)
+  );
+}
+
+export function validateProviderBodies(value: unknown): readonly SpatialProviderBody[] {
+  if (!Array.isArray(value)) return [];
+  const bodies: SpatialProviderBody[] = [];
+  const keys = new Set<string>();
+  for (const candidate of value.slice(0, MAX_PROVIDER_BODIES)) {
+    const body = candidate as Partial<SpatialProviderBody> | null;
+    if (
+      body === null ||
+      typeof body !== "object" ||
+      !PROVIDER_ROLES.has(body.role as SpatialProviderBody["role"]) ||
+      !boundedString(body.providerId, 1, MAX_IDENTITY_LENGTH) ||
+      !boundedString(body.providerPluginId, 1, MAX_IDENTITY_LENGTH) ||
+      !boundedString(body.modelId, 1, MAX_IDENTITY_LENGTH) ||
+      (body.providerClass !== null &&
+        !boundedString(body.providerClass, 1, MAX_IDENTITY_LENGTH)) ||
+      !boundedString(body.dataEgressClass, 1, MAX_IDENTITY_LENGTH) ||
+      (body.connectionTypeId !== null &&
+        body.connectionTypeId !== undefined &&
+        !boundedString(body.connectionTypeId, 1, MAX_IDENTITY_LENGTH)) ||
+      !GRANT_STATES.has(body.grantState as SpatialProviderBody["grantState"])
+    ) {
+      continue;
+    }
+    const key = `${body.role}\0${body.providerId}\0${body.modelId}`;
+    if (keys.has(key)) continue;
+    keys.add(key);
+    bodies.push({
+      role: body.role as SpatialProviderBody["role"],
+      providerId: body.providerId,
+      providerPluginId: body.providerPluginId,
+      modelId: body.modelId,
+      providerClass: body.providerClass,
+      dataEgressClass: body.dataEgressClass,
+      connectionTypeId: body.connectionTypeId ?? null,
+      grantState: body.grantState as SpatialProviderBody["grantState"],
+    });
+  }
+  return bodies;
+}
+
+function boundedCount(value: unknown): value is number {
+  return Number.isSafeInteger(value) && (value as number) >= 0;
+}
 
 export function requireSpatialSurface(value: unknown): AgenticSpatialSurfaceV3 {
   if (

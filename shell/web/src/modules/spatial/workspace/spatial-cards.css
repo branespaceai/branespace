@@ -504,44 +504,65 @@
     var(--br-shadow-panel);
 }
 
-.spatial-card__header,
-.spatial-card__footer {
+/* A tile carries no role label: the role is a glyph and a color, the first
+   phrase of the message is the visual title, and the strip holds facts. */
+.spatial-card__strip {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-}
-
-.spatial-card__header {
-  padding-bottom: 6px;
-  border-bottom: 1px solid var(--br-border);
-}
-
-.spatial-card__title {
-  overflow: hidden;
-  color: var(--spatial-accent);
-  font-size: .7rem;
-  letter-spacing: 0.07em;
-  text-overflow: ellipsis;
-  text-transform: uppercase;
-  white-space: nowrap;
-}
-
-.spatial-card__ordinal,
-.spatial-card__footer {
+  gap: 6px;
+  min-width: 0;
   color: var(--spatial-card-muted);
-  font-size: .7rem;
+  font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  font-size: 0.6rem;
   font-variant-numeric: tabular-nums;
+  letter-spacing: 0.06em;
+}
+
+.spatial-card__glyph {
+  flex: 0 0 auto;
+  width: 12px;
+  height: 12px;
+  color: var(--spatial-accent);
+}
+
+.spatial-card__ordinal {
+  color: var(--spatial-accent);
+}
+
+.spatial-card__time {
+  margin-inline-start: auto;
+}
+
+.spatial-card__lead {
+  display: -webkit-box;
+  overflow: hidden;
+  color: var(--spatial-card-text);
+  font-size: 0.78rem;
+  font-weight: 600;
+  line-height: 1.28;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
 }
 
 .spatial-card__summary {
   display: -webkit-box;
   overflow: hidden;
-  color: var(--spatial-card-text);
+  color: var(--spatial-card-muted);
   font-size: 0.68rem;
   line-height: 1.42;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
+}
+
+.spatial-card__lead:empty,
+.spatial-card__summary:empty {
+  display: none;
+}
+
+/* A short message reads as one query strip rather than a pane. */
+.spatial-card[data-spatial-shape="strip"] .spatial-card__lead {
+  font-size: 0.72rem;
+  font-weight: 500;
 }
 
 }

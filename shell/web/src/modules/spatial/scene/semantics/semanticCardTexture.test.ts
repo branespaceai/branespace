@@ -13,6 +13,8 @@ import {
 import {
   SemanticParticleField,
 } from "./semanticParticleField";
+import { DARK_SPATIAL_PALETTE } from "../geometry/spatialPalette";
+import { createCardTexture } from "./semanticCardTexture";
 import {
   fakeCanvasContext,
   messageAnchor,
@@ -331,4 +333,36 @@ describe("semanticCardTexture", () => {
       field.dispose();
     },
   );
+});
+
+describe("semanticCardTexture glow", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  test("paints the pane glow and brackets, then resets canvas shadow state", () => {
+    const shadowBlurs: number[] = [];
+    const context = fakeCanvasContext();
+    Object.defineProperty(context, "shadowBlur", {
+      configurable: true,
+      get: () => shadowBlurs.at(-1) ?? 0,
+      set: (value: number) => shadowBlurs.push(value),
+    });
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockImplementation(
+      () => context as unknown as CanvasRenderingContext2D,
+    );
+
+    const texture = createCardTexture(
+      { id: "pane", type: "Related response", title: "Pane", summary: "Glowing" },
+      DARK_SPATIAL_PALETTE,
+    );
+
+    expect(texture).toBeInstanceOf(THREE.CanvasTexture);
+    expect(Math.max(...shadowBlurs)).toBeGreaterThan(0);
+    expect(shadowBlurs.at(-1)).toBe(0);
+    // Surface, glow edge, crisp edge, four brackets and the eyebrow rule.
+    expect(context.stroke).toHaveBeenCalledTimes(7);
+    expect(context.fill).toHaveBeenCalledOnce();
+    texture?.dispose();
+  });
 });

@@ -17,6 +17,32 @@ export function renderSpatialMediaStrip(
   }
 }
 
+export {
+  plainSpatialText,
+  spatialHeadline,
+  splitSpatialLead,
+  type SpatialLeadSplit,
+} from "../text";
+import { plainSpatialText as plainText } from "../text";
+
+const STRIP_MAX_CHARS = 96;
+
+export type SpatialCardShape = "strip" | "pane" | "visual";
+
+/**
+ * A message that is essentially an image leads with the image; a short
+ * message reads as one query strip; everything else is a pane.
+ */
+export function spatialCardShape(
+  summary: string,
+  mediaCount: number,
+): SpatialCardShape {
+  if (mediaCount > 0) return "visual";
+  return summary.replace(/\s+/gu, " ").trim().length <= STRIP_MAX_CHARS
+    ? "strip"
+    : "pane";
+}
+
 export function spatialCardAccessibleLabel(
   title: string,
   summary: string,
@@ -27,7 +53,7 @@ export function spatialCardAccessibleLabel(
     : ` Includes ${media.length === 1 ? "image" : `${media.length} images`}: ${
       media.map((item) => item.displayName).join(", ")
     }.`;
-  return `${title}: ${summary}.${mediaLabel}`;
+  return `${title}: ${plainText(summary)}.${mediaLabel}`;
 }
 
 export function formatSpatialTime(value: string | undefined): string {
@@ -42,6 +68,18 @@ export function formatSpatialTime(value: string | undefined): string {
     hour: "2-digit",
     minute: "2-digit",
   }).format(date);
+}
+
+/** Compact fact chips: the value reads, the label stays for assistive tech. */
+export function chips(entries: readonly (readonly [string, string])[]): HTMLUListElement {
+  const list = document.createElement("ul");
+  list.className = "spatial-inspector__chips";
+  for (const [label, value] of entries) {
+    const chip = element("li", "", value);
+    chip.setAttribute("aria-label", `${label}: ${value}`);
+    list.append(chip);
+  }
+  return list;
 }
 
 export function facts(entries: readonly (readonly [string, string])[]): HTMLDListElement {

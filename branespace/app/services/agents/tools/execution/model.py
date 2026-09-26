@@ -32,8 +32,10 @@ from branespace.app.services.agents.tools.execution.artifact_custody import (
 )
 from branespace.app.services.agents.tools.execution.custody import RunToolCustody
 from branespace.app.services.agents.tools.preparation.model import (
+    FunctionToolModelUnavailable,
     PreparedFunctionToolModel,
 )
+from branespace.app.services.agents.tools.preparation.profile import PreparedFunctionToolProfile
 from branespace.app.services.governance.capabilities.invocation_envelopes.dtos import (
     CapabilityInvocationEnvelopePreparationResult,
 )
@@ -106,6 +108,7 @@ class _BoundFunctionToolModel:
         vault: SecretVault | None = None,
         artifact_inputs: tuple[Mapping[str, Any], ...] = (),
         artifact_custody: RunArtifactCustody | None = None,
+        configured_profile: PreparedFunctionToolProfile | None = None,
     ):
         if (
             type(document) is not SequentialAgentRunFunctionToolPresetDocument
@@ -159,6 +162,9 @@ class _BoundFunctionToolModel:
         )
         self.home, self.roots, self.document = home, plugin_source_roots, document
         self.prepared, self.admission, self.custody = prepared, admission, custody
+        self._configured_profile = configured_profile
+        if configured_profile is not None:
+            self._require_configured_model()
         self.identity, self.session, self.transactions, self.vault = (
             identity,
             session,
@@ -234,12 +240,21 @@ class _BoundFunctionToolModel:
         )
 
     def require_current(self, scope: TransactionScope, move: Move | None = None) -> None:
-        self.prepared.require_current(
-            home=self.home,
-            plugin_source_roots=self.roots,
-            mounted_runtime=self.prepared.mounted_runtime,
-            document=self.document,
-        )
+        if self._configured_profile is None:
+            self.prepared.require_current(
+                home=self.home,
+                plugin_source_roots=self.roots,
+                mounted_runtime=self.prepared.mounted_runtime,
+                document=self.document,
+            )
+        else:
+            # The exact Profile owns immutable model metadata and observes its
+            # committed dependencies. Re-running provider options here would
+            # hold the writer during plugin work without adding authority.
+            try:
+                self._require_configured_model()
+            except Exception:
+                raise FunctionToolModelUnavailable("function_tool_model_stale") from None
         self.admission.require_model_release(
             scope=scope,
             source_binding_digests=self.custody.result_source_binding_digests(),
@@ -260,6 +275,20 @@ class _BoundFunctionToolModel:
                     if reason in {"cancelled", "authority_denied", "binding_changed", "unavailable"}
                     else "unavailable"
                 )
+
+    def _require_configured_model(self) -> None:
+        profile = self._configured_profile
+        if (
+            type(profile) is not PreparedFunctionToolProfile
+            or profile.agent.model is not self.prepared
+            or profile.record.document is not self.document
+            or profile.home != self.home
+            or profile.source_roots != self.roots
+            or profile.mounted_runtime is not self.prepared.mounted_runtime
+        ):
+            raise ValueError("function_tool_model_profile_mismatch")
+        profile._require_configuration_current()
+        self.prepared._require_loaded_route(self.document)
 
     def request(self, texts, artifacts, generation, exchange, *, text_composition=None):
         if text_composition == "ordered_text.v1":

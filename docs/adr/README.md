@@ -488,6 +488,12 @@ reuse selects the captured version through existing attachment admission.
 Automatic history selection does not gain acquired inputs; such a change would
 require a separately reviewed selection contract.
 
+The 2026-09-26 result-release clarification keeps catalog readiness expiry on
+new remote calls. Already acknowledged results in the original live Run retain
+their independent disclosure checks without renewing tool readiness. Exact
+pinned lineage, mismatch quarantine, current recipient/bindings and grants
+remain mandatory; unknown results and lost custody cannot be reconstructed.
+
 Its former 2026-09-13 saved-defaults amendment is corrected by the 2026-09-21
 ownership amendment: ADR-123 governs computer-policy ceilings; construction
 selection has separate generic custody; no compiled Engine manager remains.

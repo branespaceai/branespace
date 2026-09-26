@@ -450,6 +450,7 @@ def _callbacks(
         leaf_scopes=leaves,
         read_current_boundary=live.read_current_boundary,
         read_settlement_boundary=live.read_settlement_boundary,
+        read_result_release_boundary=live.read_result_release_boundary,
         remote_tools=profile.remote_tools,
         execution_facts=live._execution_facts,
     )
@@ -516,6 +517,7 @@ def _callbacks(
         transactions=transactions,
         vault=vault,
         artifact_inputs=prepared.artifact_inputs,
+        configured_profile=profile,
     )
     model = FunctionToolModelMoves(
         connection=connection,

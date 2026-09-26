@@ -935,3 +935,24 @@ test("requires explicit finite read arguments, retains edits on refresh, and bou
   await controls.select(undefined);
   expect(controls.root.contains(input)).toBe(false);
 });
+
+test("retains Core's grant review for the exact bound profile and forgets it once that evidence is stale", async () => {
+  const operations = functionToolOperations();
+  const elements = buildWorkspace("retained-review");
+  const controls = createProfileControls(operations, elements, vi.fn());
+  mounted.push(controls);
+  expect(controls.profile).toBeUndefined();
+  expect(controls.grantReview).toBeUndefined();
+  await controls.select(CONVERSATION_TOOL_PROFILE);
+  expect(controls.profile).toBe(CONVERSATION_TOOL_PROFILE);
+  expect(controls.grantReview).toBe(ACTIVE_GRANT_REVIEW);
+  controls.profileToolsChanged();
+  expect(controls.grantReview).toBeUndefined();
+  operations.inspectFunctionToolGrants.mockRejectedValueOnce(new Error("unavailable"));
+  await controls.select({ ...CONVERSATION_TOOL_PROFILE, revision: "rev_" + "c".repeat(32) });
+  expect(controls.grantReview).toBeUndefined();
+  await controls.select(CONVERSATION_TOOL_PROFILE);
+  expect(controls.grantReview).toBe(ACTIVE_GRANT_REVIEW);
+  controls.dispose();
+  expect(controls.grantReview).toBeUndefined();
+});

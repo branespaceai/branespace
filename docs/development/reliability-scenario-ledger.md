@@ -6301,3 +6301,761 @@ the separate real-plugin HTTP rehearsal; it is not a real-model recognition test
 Source identities for retest: Agentic Engine **0.3.26**, macOS computer provider
 **0.3.2**, and updated Core with its revised steward manifests. These source
 changes have not been published to a registry or activated in the live home.
+
+### 2026-09-26 — Semantic lookup contention and transient warning
+
+R&D scope: conversation and record semantic lookup presentation under prolonged
+Core admission contention. The fourth typed `relevance.query_busy` response
+previously became `unavailable`, even though Core proved the lookup had not
+started. A later successful refresh could therefore remove a false failure
+warning. Both owner regressions reproduced this before the fix: conversation
+problem became `unavailable`; record freshness became `degraded`.
+
+| Scenario | Expected and observed after fix | Regression evidence |
+| --- | --- | --- |
+| Core refuses admission for more than three attempts, then admits the lookup | Remains waiting, backs off at 2/4/8/10 seconds, and displays the recovered results without a failure panel | Both neighborhood owner tests and rendered Shell workspace interaction |
+| View becomes inactive or owner is disposed during the delay | No stale retry | Both owner tests |
+| Confirmed permission, indexing, or lookup failure precedes contention | Keeps the confirmed problem until a successful response proves recovery | Parameterized conversation owner regression and existing recovery interaction |
+| Response loss or another unclassified failure | No automatic replay of uncertain work | Existing focused owner regressions remain passing |
+
+Only typed pre-dispatch busy refusals gained continued admission attempts;
+indexing-pending behavior and uncertain-outcome handling remain unchanged.
+No kernel/plugin contract or permission decision changed.
+
+Verification:
+
+```bash
+npm --prefix shell/web run test:interaction -- src/modules/agentic/semantic/neighborhood.test.ts src/modules/spatial/records/neighborhood.test.ts -t "prolonged"
+# Before production fix: 2 failed, 50 skipped, reproducing false failure.
+npm --prefix shell/web run test:interaction -- src/modules/agentic/semantic/neighborhood.test.ts src/modules/spatial/records/neighborhood.test.ts src/host/workspace/composition/WorkspaceIndexingRecovery.interaction.test.tsx
+# After fix: 59 passed across 3 files.
+npm --prefix shell/web run test:interaction -- src/host/workspace/composition/WorkspaceIndexingRecovery.interaction.test.tsx
+# After adapting the new fixture to the existing TypeScript target: 4 passed.
+npm --prefix shell/web run typecheck
+# Passed.
+git diff --check
+# Passed.
+```
+
+Remaining gap: this demonstrates a concrete cause, not attribution of the
+user's specific live incident. The rendered workspace uses controlled operation
+responses in jsdom; no live Core, browser, real-plugin rehearsal, model call,
+exhaustive suite, or release qualification was run for this bounded Shell change.
+No live home or service was modified; no server was started.
+
+### 2026-09-26 — Recurring indexing failure: diagnostics and reporting recovery
+
+R&D scope: attribute the recurring live `indexing_failed` observation and
+reproduce maintenance/recovery interactions without changing the live home.
+The original exception remains **unattributed**; passing disposable tests are
+not proof that the live trigger is fixed.
+
+Read-only inspection through existing data-layer stores found two episodes on
+`core.conversation.messages`: observed at 16:50:10.816Z and resolved at
+16:51:16.962Z; observed at 16:54:46.272Z, updated at 16:55:45.701Z, and resolved
+at 16:55:53.765Z. Both recovered without a manual rebuild. The later Job had
+complete coverage, a settled finalization and no in-flight operation. Recent
+eligible messages were short (9–414 characters). The sampled local embedding
+HTTP responses were successful, which does not establish the cause of the
+maintenance failure. Content-free evidence is retained in
+`/private/tmp/branespace-indexing-20260926-observations.json`.
+
+| Scenario | Expected / actual result | Fix and regression evidence |
+| --- | --- | --- |
+| Unexpected exception while selecting, acquiring or driving a maintenance Job | Previously returned a generic retry without retaining its cause | Added bounded local diagnostics with stage, Job/operation identity, fixed exception families and Core code locations; excludes exception prose, locals, provider paths and arbitrary class names |
+| Exact receipt lookup or checkpoint settlement fails | Preserve the exact operation; never redispatch an uncertain effect | Diagnostics cover both paths; regressions include logger failure and failure after checkpoint commit, proving no effect replay |
+| A recovery proof read or resolution publication temporarily fails after promotion | Keep the already durable issue until proof succeeds | Previously created a permanent reporting-incomplete marker; now retains the issue and emits `stage=report_resolution`. Read/proof/publication fault fixtures subsequently resolve the episode without a marker |
+| Ordinary successful progress needs no failure observation | No failure-reporting read is necessary | Successful progress now skips that read; injected read failure cannot poison reporting completeness |
+| A required failure observation cannot be recorded | Withhold Normal status because evidence may be missing | Existing completeness marker remains mandatory; regression proves this behavior is preserved |
+| Real plugins advance sources, lose a receipt, restart, change permissions/releases/dimensions and serve overlapping queries | Recover according to exact owner contracts | Disposable reliability rehearsal passed with actual LocalVector, CRM and Conversations lifecycle and a deterministic embedding provider; 15 embedding calls |
+| Concurrent HTTP session/turn writes and actual-plugin maintenance | Promote the resulting index without unresolved failures | 16 submissions passed; zero unresolved operational failures |
+
+The reporting fix follows ADR-167: unavailable resolution proof does not lose a
+new observation. It supplies neither success proof nor permission to retry an
+uncertain effect. Plugin algorithms and settings remain unchanged.
+
+Focused verification:
+
+```bash
+.venv/bin/python -m unittest tests.integration.substrate.operational_failures.test_relevance
+# 17 passed, 30.266s.
+.venv/bin/python -m unittest tests.integration.substrate.operational_failures.test_relevance_settlement tests.unit.app.services.relevance.test_maintenance_worker tests.architecture.repository.test_accepted_operational_failure_adr
+# 32 passed, 19.059s; includes three governing ADR checks.
+.venv/bin/python -u -m tools.development.reliability_rehearsal --plugin-root /Users/ivansivak/dev/projects/branespace_plugins --work-dir /private/tmp/branespace-index-rehearsal-20260926-8be96
+# Exit 0, 66.54s.
+.venv/bin/python -u /private/tmp/branespace-index-concurrent-http-8be96.py
+# Exit 0, 6.16s.
+.venv/bin/python -u -m tools.development.reliability_rehearsal --plugin-root /Users/ivansivak/dev/projects/branespace_plugins --work-dir /private/tmp/branespace-index-rehearsal-final-20260926-34af2
+# Final tree after the reporting fix: exit 0, 67.79s.
+.venv/bin/python -u /private/tmp/branespace-index-concurrent-http-final-34af2.py
+# Final tree: exit 0, 6.32s; 16 submissions, zero unresolved failures.
+```
+
+Integrated logs are `/private/tmp/branespace-index-rehearsal-20260926-8be96.log`
+and `/private/tmp/branespace-index-concurrent-http-8be96.log`. The additional
+concurrent probe uses the existing deterministic turn fixture; it does not
+exercise real inference. Owned test processes exited and clients were closed.
+Final-tree logs are
+`/private/tmp/branespace-index-rehearsal-final-20260926-34af2.log` and
+`/private/tmp/branespace-index-concurrent-http-final-34af2.log`. Ruff check and
+format check passed for the six changed backend/test files, as did the scoped
+source-size/directory-entry review and `git diff --check`.
+No live state, releases, permissions or services were changed; no paid model
+calls, exhaustive suites or release qualification were run.
+
+Remaining gaps: the old reporting-incomplete marker is still present in the
+live home. Its original cause was not retained, so this patch deliberately
+does not erase it or claim complete historical evidence. The user restarted
+Core with the new diagnostics and has reported no new terminal error yet;
+the latest read-only sample contains zero active failure episodes. A separate
+disposable boundary probe found that a 32,769-character canonical message
+exceeds the current embedding contract, while 32,768 succeeds. That requires
+a separate bounded passage/contract correction; it does not explain these
+short-message episodes. No arbitrary limit increase was applied.
+
+### 2026-09-26 — Retained MCP results invalidated an unrelated image approval
+
+R&D scope: the repeated local-image request failed after earlier MCP results
+had entered the same Run. Read-only durable inspection found a prepared file
+read review, but no completed file acquisition or model disclosure. The read
+review was invalidated at `16:59:10.907Z`, just 113 ms after the earlier MCP
+catalog readiness expired at `16:59:10.794Z`; the review's own deadline was
+`17:02:27Z`. The Run subsequently recorded `model_inference_failed`.
+Content-free evidence: `/private/tmp/branespace-artifact-approval-expiry-20260926.json`.
+
+The disposable reproduction established the cause: model currentness rechecked
+already acknowledged MCP result sources through the **new invocation** readiness
+path. Expiry of that five-minute catalog window therefore invalidated an
+otherwise current image approval before any image bytes were read. This was
+independent of the indexing incident and did not establish a provider image
+format failure.
+
+The fix gives retained-result disclosure a distinct application currentness
+path. It keeps the original readiness revision, complete canonical lineage,
+permanent mismatch quarantine, exact route/release, current recipient,
+connection, source/model grants and live Run custody. It skips only invocation
+freshness for already acknowledged results. New calls retain their original
+deadlines; no rediscovery, authority renewal, uncertain-effect replay or lost
+result reconstruction is introduced. Kernel and provider contracts remain
+abstract. ADR-159, its existing companion and the decision register clarify
+this distinction. Approval invalidation now emits a bounded safe diagnostic
+with `stage=artifact_approval`, without private paths, rendering or exception
+prose.
+
+| Scenario | Expected / actual after fix | Evidence |
+| --- | --- | --- |
+| A completed MCP result outlives its invocation readiness while a file review is pending | Retained result remains releasable under current authority; same review remains prepared | Before/after disposable probe and new permanent regression |
+| Another invocation uses that expired preparation | Rejected; original deadline is not renewed | New regression and existing exact-deadline test |
+| Leaf or Agent-use grant is revoked, recipient acceptance is invalidated, or pinned observation is substituted | Result disclosure remains blocked | New permanent adversarial cases |
+| Catalog changes, then returns to its earlier contents | Old source remains quarantined even in result-release mode after expiry | Extended real catalog change-back regression |
+| Provider bytes arrived but settlement acknowledgement was lost | Closed custody stays unavailable; no replay or disclosure | New regression using the existing lost-acknowledgement fixture |
+| OAuth source, final snapshot closure, or connection changes during materialization | Existing resource and fresh-read fences remain enforced | OAuth checks and saved-catalog conjunctive-read tests |
+| Real Engine completes MCP and computer operations, then acquires an image after catalog expiry | Read and disclosure approvals survive delay; exact PNG reaches the model request and Run completes | Disposable combined actual-plugin HTTP rehearsal, one MCP call only |
+
+Verification from the repository root:
+
+```bash
+PYTHONPATH=. .venv/bin/python /private/tmp/artifact-retained-mcp-20260926/probe.py
+# Before fix: approval invalidated before its deadline; no repeated dispatch.
+PYTHONPATH=. .venv/bin/python /private/tmp/artifact-retained-mcp-20260926/probe.py --fixed
+# After fix: approval stays prepared; zero new durable events or dispatches.
+.venv/bin/python -m unittest tests.integration.agents.artifact_approvals.test_approvals
+# 19 passed, 14.059s.
+.venv/bin/python -m unittest tests.architecture.capabilities.test_accepted_agent_tools_adrs tests.architecture.connections.test_connection_lifecycle_boundaries
+# 60 passed, 4.549s.
+.venv/bin/python -m unittest tests.integration.agents.function_tools.execution.test_retained_result_lifetime tests.integration.extensions.authorization.catalog.test_saved_catalog_read
+# 11 passed, 1 stale existing test-instrumentation assertion failed; 130.239s.
+# All 7 new retained-result regressions passed in this run.
+.venv/bin/python -m unittest tests.integration.extensions.authorization.catalog.test_saved_catalog_read
+# 5 passed, 26.163s after correcting the existing instrumentation target.
+.venv/bin/python -m unittest tests.integration.agents.function_tool_preparation.profiles.test_remote_preparation.RemoteFunctionToolPreparationTests.test_expired_saved_lineage_uses_explicit_identical_refresh_without_extending_old_run
+# 1 passed, 15.133s.
+.venv/bin/python -m unittest tests.integration.agents.function_tool_preparation.profiles.test_remote_preparation.RemoteFunctionToolPreparationTests.test_changed_then_identical_catalog_never_revives_old_saved_lineage
+# 1 passed, 15.393s.
+.venv/bin/python -m unittest tests.integration.agents.function_tools.execution.test_oauth_remote_execution.OAuthRemoteToolExecutionTests.test_oauth_tool_releases_exact_access_token_and_only_admitted_result_reaches_model tests.integration.agents.function_tools.execution.test_oauth_remote_execution.OAuthRemoteToolExecutionTests.test_reflection_records_rejection_keeps_unknown_dispatch_and_blocks_generation
+# 2 passed, 39.425s.
+BRANESPACE_ARTIFACT_COMPUTER_PLUGIN_ROOT=/Users/ivansivak/dev/projects/branespace_plugins/agentic_computer_resource_local/plugins/provider.computer.local_macos BRANESPACE_ARTIFACT_ENGINE_PLUGIN_ROOT=/Users/ivansivak/dev/projects/branespace_plugins/agentic_engine .venv/bin/python /private/tmp/computer-artifact-mcp-png-expiry-20260926/rehearse.py
+# 1 passed, 29.091s.
+```
+
+The integrated rehearsal normally installed and activated actual Engine
+**0.3.26** and macOS computer provider **0.3.2** in a disposable home. It used a
+loopback MCP server and a deterministic recording model. Only catalog-owned
+clocks advanced; Run, grant and review clocks remained current. Each image
+approval survived three polls and a 2.4-second delay. The captured PNG remained
+immutable after overwriting its synthetic source. Evidence and exact sequence:
+`/private/tmp/computer-artifact-mcp-png-expiry-20260926/VERIFICATION.md`.
+
+Independent review found no material product authority defect. It identified
+fault-injection targets that needed moving with the saved-catalog reader; those
+tests now target the new owner and assert reader counts to avoid vacuous checks.
+The reader test also instrumented a private replay method already bypassed by
+the HEAD snapshot-reading implementation. It now measures the public canonical
+authorization read, retaining the two distinct snapshots and closed-reader
+assertions; no production read or authority check was relaxed.
+An existing preparation test also expected the wrong exception type; restoring
+the original HEAD method in a disposable process reproduced that mismatch
+before correcting the assertion. Detailed probe, baseline and focused test
+records: `/private/tmp/artifact-retained-mcp-20260926/VERIFICATION.md`.
+Initial sandboxed loopback attempts failed during fixture setup with
+`PermissionError`, before exercising the behavior; the final run uses approved
+disposable loopback access.
+
+Ruff check, formatting, diff checks and the 14-file/11-directory structural
+review pass. No live home, personal image, active release or running service was
+changed, and no paid model call was made. Test clients, fixture servers and
+computer supervisors are cleaned up. This Core-only correction requires a Core
+restart to become active; the old failed Run is not replayed. Real Cloudflare
+and OpenAI image recognition were not exercised. No exhaustive suite, release
+artifact rebuild, repinning or release qualification was performed.
+
+### 2026-09-26 — SQLite admission contention reported as indexing failure
+
+R&D scope: the user confirmed that the local image reached OpenAI and was
+correctly recognized, then supplied the newly added maintenance diagnostics for
+Job `30dfad5f-c9b9-43a6-beed-017db508fa77`. Both reported `operation=None`.
+The drive trace ended at the coordination store's operation-opening
+`UPDATE ... RETURNING`; the acquisition trace ended at `BEGIN IMMEDIATE`,
+before entering the transaction body. These identify SQLite failures before
+provider dispatch. The original logs did not retain a SQLite result code, so
+they cannot conclusively identify contention or the competing lock holder.
+
+Read-only inspection through existing data-layer stores found the Job completed,
+with no in-flight operation and complete coverage through all 42 target
+revisions. Its coordination record was invalidated after completion; that is
+not evidence of failed vectorization. Content-free live evidence:
+`/private/tmp/branespace-indexing-sqlite-20260926.json`.
+
+Two independent real SQLite connections reproduced both failing paths. A held
+writer prevented admission; Core dispatched no indexing operation but returned
+the generic retry reason, which published an `indexing_failed` incident. With
+the fix, proven unchanged admission returns
+`relevance.maintenance.database_busy`, defers indexing to a subsequent worker
+poll, and sets `more_work=False` to avoid an immediate retry loop.
+This neither creates nor clears an operational failure. Existing incidents
+still require the established exact recovery proof.
+
+The data layer recognizes only closed, native SQLite contention codes around
+two explicitly opted-in host admission bodies. It also requires no active
+transaction on entry or exit and no row changes. The application catches the
+typed result only at acquisition and operation opening. Provider invocation,
+receipt settlement, planning failures, changed rows, other database errors,
+and uncertain COMMIT/ROLLBACK outcomes retain their original failure/recovery
+behavior. Global unit-of-work semantics, permissions, plugin algorithms,
+SQLite journal mode and lock timeouts are unchanged. This implements existing
+ADR-161 and ADR-167 distinctions; it introduces no new kernel contract.
+
+Unexpected database failures now retain validated SQLite code/name metadata in
+the data-layer exception and safe maintenance logs. Names come from a closed
+constant map, never exception prose, SQL, file paths or arbitrary plugin types.
+Unknown codes and lookalike/custom exception attributes remain unavailable.
+
+| Scenario | Expected / actual after fix | Evidence |
+| --- | --- | --- |
+| Another writer blocks acquisition or operation opening | Wait without provider dispatch, an in-flight operation, or a new failure observation; promote after release | Real SQLite regressions and actual-plugin rehearsal |
+| A reader prevents autocommit admission from completing | Classify waiting only when no row changed and no transaction remains | Real SQLite held-reader regression |
+| Permission is revoked after waiting | Recheck authority and refuse dispatch | Regression |
+| An unresolved operation already exists when acquisition waits | Preserve the exact incident and operation; recover its receipt without redispatch | Regression |
+| Planner/provider raises the same marker, a nonbusy database error occurs, or rows changed | Preserve ordinary failure or uncertain-operation handling | Adversarial regressions |
+| COMMIT or ROLLBACK acknowledgement is lost | Preserve `TransactionOutcomeUnknownError`; no safe-wait classification | Adversarial regression |
+| Actual plugins undergo restart, revoke/regrant, release/settings/dimension changes and partial rebuild | Preserve generation isolation, exact recovery and historical records | Complete disposable rehearsal |
+| Sixteen HTTP turn submissions overlap actual-plugin maintenance | Finish indexing with no unresolved failure episodes | Disposable HTTP rehearsal |
+
+Focused verification, executed from the repository root:
+
+```bash
+.venv/bin/python -m unittest \
+  tests.system.substrate.persistence.test_database.DatabaseInitializationTests.test_session_failure_metadata_accepts_only_native_closed_sqlite_codes \
+  tests.system.substrate.persistence.test_database.DatabaseInitializationTests.test_non_sqlite_lookalikes_and_uncertain_transactions_are_not_classified \
+  tests.system.substrate.persistence.test_database.DatabaseInitializationTests.test_native_contention_code_survives_session_translation \
+  tests.integration.substrate.operational_failures.test_relevance_settlement.IndexingSettlementTests.test_database_diagnostic_prints_only_validated_backend_codes \
+  tests.integration.substrate.operational_failures.test_relevance_settlement.IndexingSettlementTests.test_worker_diagnostic_preserves_uncertainty_and_excludes_private_errors \
+  tests.integration.substrate.operational_failures.test_relevance_settlement.IndexingSettlementTests.test_missing_selection_record_is_diagnosed_even_when_logging_fails
+# 6 passed, 13.299s.
+.venv/bin/python -m unittest \
+  tests.system.substrate.persistence.test_database.DatabaseInitializationTests.test_session_factory_translates_open_and_use_failures \
+  tests.system.substrate.persistence.test_database.DatabaseInitializationTests.test_session_factory_closes_the_owned_connection \
+  tests.integration.substrate.persistence.test_sqlite_unit_of_work.SQLiteUnitOfWorkTests.test_begin_failure_is_not_reported_as_commit_uncertainty \
+  tests.integration.substrate.persistence.test_sqlite_unit_of_work.SQLiteUnitOfWorkTests.test_nested_transaction_is_rejected_before_begin_dispatch \
+  tests.integration.substrate.persistence.test_sqlite_unit_of_work.SQLiteUnitOfWorkTests.test_commit_acknowledgement_loss_is_typed_and_never_rolled_back
+# 5 passed, 0.006s.
+.venv/bin/python -m unittest \
+  tests.system.substrate.persistence.test_database.DatabaseInitializationTests.test_session_failure_metadata_accepts_only_native_closed_sqlite_codes \
+  tests.system.substrate.persistence.test_database.DatabaseInitializationTests.test_non_sqlite_lookalikes_and_uncertain_transactions_are_not_classified \
+  tests.system.substrate.persistence.test_database.DatabaseInitializationTests.test_native_contention_code_survives_session_translation \
+  tests.integration.substrate.persistence.test_sqlite_unit_of_work \
+  tests.architecture.repository.test_accepted_operational_failure_adr \
+  tests.architecture.repository.test_import_and_core_boundaries.ArchitectureBoundaryTests.test_sqlite_code_lives_only_in_data_layer \
+  tests.architecture.repository.test_import_and_core_boundaries.ArchitectureBoundaryTests.test_data_layer_does_not_import_app_bootstrap_or_surfaces
+# 23 passed, 5.801s; includes a metadata retest after the portability adjustment.
+.venv/bin/python -m unittest \
+  tests.integration.relevance.maintenance.test_database_contention \
+  tests.integration.relevance.maintenance.test_service \
+  tests.integration.relevance.maintenance.test_authorization
+# 28 passed, 282.392s, including 8 new contention/adversarial regressions.
+```
+
+Final integrated commands, executed from the repository root:
+
+```bash
+/usr/bin/time -p .venv/bin/python -u -c \
+  'import runpy; runpy.run_path("/private/tmp/branespace-index-held-writer-rehearsal-20260926.py", run_name="__main__")' \
+  --plugin-root /Users/ivansivak/dev/projects/branespace_plugins \
+  --work-dir /private/tmp/branespace-index-held-writer-final-20260926-c49df \
+  > /private/tmp/branespace-index-held-writer-final-20260926-c49df.log 2>&1
+# Exit 0, 76.29s; both contention cases and complete lifecycle passed;
+# 15 deterministic embedding calls.
+/usr/bin/time -p .venv/bin/python -u \
+  /private/tmp/branespace-index-concurrent-http-held-final-c49df.py \
+  > /private/tmp/branespace-index-concurrent-http-held-final-c49df.log 2>&1
+# Exit 0, 6.44s; 16 submissions, promoted index, zero unresolved failures.
+```
+
+The rehearsal uses normally installed/enabled/activated LocalVector, CRM and
+Conversations plugins with a deterministic embedding fixture. It requires a
+fresh work directory when repeated. The first wrapper launch failed before
+fixture creation because executing a `/private/tmp` script directly omitted
+the repository import path; the recorded `runpy` launcher corrected that setup
+error. No release artifact, compatibility lock or canonical evidence was built.
+All owned processes exited; writer connections, clients and thread pools were
+closed. No live home, active release, service or permissions were changed, and
+no paid model call was made.
+
+Independent review found no material safety defect. Ruff and format checks
+passed for all ten affected backend/test files. The engineering skill's default
+read-only structure checker passed for the seven affected source/test directory
+scopes: SQLite transactions, database and relevance/projections; application
+relevance/maintenance; and integration relevance/maintenance, integration
+substrate/operational_failures and system substrate/persistence. The largest
+changed production module has 982 lines; maintenance retains 15 immediate
+entries. `git diff --check` passed. These are focused R&D checks; no exhaustive
+suite or release qualification was run.
+
+Remaining uncertainty: this proves and fixes a concrete false-failure path
+matching both reported sites, not the exact SQLite code or lock holder in the
+original incident. The new diagnostics distinguish future database failures.
+It does not claim exhaustive indexing reliability or erase historical evidence.
+Contention during later checkpoint, coalescing or promotion writes is outside
+this admission-only change; those paths retain their existing evidence and
+recovery behavior. No competing lock holder was demonstrated in the live home.
+
+### 2026-09-26 — Concurrency investigation: sixteen active Agents and background work
+
+R&D target, explicitly selected by the owner: one local Core should support
+**16 active Agents plus background jobs**. Investigation uses disposable homes,
+synthetic content and deterministic providers. No live Core, settings, releases,
+permissions or database journal mode may change as part of these probes.
+
+Evidence correction: the earlier sixteen-submission HTTP probes ran **one
+sequential submitting client alongside maintenance** and disabled the ordinary
+session execution worker. They establish overlapping admission and indexing,
+not sixteen concurrent writers or sixteen active model calls. Their TestClient
+was not entered as a persistent context, so they also do not establish the
+responsiveness of one shared Core event loop. Those distinctions are required
+for the new workload measurements.
+
+Bounded coverage matrix:
+
+| Scenario | Required observations | Scope / limit |
+| --- | --- | --- |
+| 1, 4, 8 and 16 concurrent HTTP clients with indexing and status/profile reads | Request counts/statuses, acquisition wait, transaction duration, request latency distribution, loop responsiveness and index progress | One persistent ASGI loop; distinguish HTTP admission from executing Runs |
+| Sixteen actual function-tool Runs held at a deterministic model boundary | Sixteen distinct canonical Run/Move identities and simultaneous provider entries; responsive reads and cancellation | Real installed Engine, synthetic model; no paid calls |
+| Excess admission | Defined rejection or supported queuing without dispatch or ambiguous replay | Existing per-path capacity, not an invented global queue |
+| Profile authorization with Memory model metadata lookup | Another writer remains available during provider metadata resolution; exact settings/revision changes still reject grant mutation | Reproduce first, then preserve the authoritative transaction checks |
+| Existing read/publication and unknown-effect fences | No lost content, weakened authority, repeated uncertain effects or falsely cleared incident | Focused regressions and integrated disposable recovery |
+| WAL feasibility | Exact runtime, sidecar/snapshot/migration/exclusion assumptions and supported upgrade prerequisites | Read-only evaluation; no journal change or qualification |
+
+Initial WAL finding: the project Python 3.14.5 links SQLite 3.50.4, source ID
+`2025-07-30 19:33:53 4d8adfb30e03f9cf27f800a2c1ba3c48fb4ca1b08b0f5ed59a4d5ecbf45e20a3`.
+This predates the documented WAL-reset fix (3.51.3 and later, or named fixed
+backports including 3.50.7). Current DELETE mode avoids that particular WAL
+issue. A runtime upgrade is a prerequisite for a meaningful WAL rollout
+candidate. [SQLite disclosure](https://sqlite.org/wal.html#walreset).
+The existing private-provider databases, active-generation exclusion files and
+stopped-node snapshots also rely explicitly on DELETE behavior. A global
+constant flip is not a compatible migration. Detailed read-only feasibility
+review: `/private/tmp/branespace-wal-feasibility-20260926.md`.
+
+Admission/indexing baseline: normally installed LocalVector, CRM and
+Conversations plugins; deterministic embedding with an explicit overlap barrier;
+one context-entered ASGI client and shared event loop. Each fresh home had 100
+historical submitted turns plus one pending indexing input. Each level created
+64 sessions and submitted 64 new turns while four readers inspected status,
+profiles, permissions and ping. All 256 submissions were accepted, both indexes
+became ready, and each level ended with zero unresolved failures. These turns
+exercise durable admission, **not** the execution of 256 Agents.
+
+| Simultaneous submitting clients | Submit p95 / maximum | Writer acquisition p95 / maximum | Longest measured writer hold | Event-loop lag p95 / maximum |
+| --- | --- | --- | --- | --- |
+| 1 | 72 / 81 ms | 0.4 / 27 ms | 58 ms | 1.3 / 3.4 ms |
+| 4 | 287 / 1,450 ms | 150 / 1,382 ms | 64 ms | 1.5 / 5.9 ms |
+| 8 | 418 / 1,440 ms | 564 / 1,689 ms | 95 ms | 1.9 / 4.6 ms |
+| 16 | 1,248 / 2,586 ms | 1,589 / 3,663 ms | 99 ms | 1.3 / 3.7 ms |
+
+Each submit distribution has 64 samples; transaction measurements have 134–136
+samples. Instrumentation covers explicit SQLiteUnitOfWork scopes, not every
+autocommit write. At sixteen clients, session creation p95 was 1,969 ms and its
+maximum was 3,839 ms. Profile reads p95 were 183 ms (37 samples), status 94 ms
+(42 samples), and permissions 96 ms (43 samples). Long writer-admission tails
+are measurable even though individual transactions are short and the event
+loop stays responsive. This is evidence for reducing avoidable work under the
+writer, not evidence that SQLite is incapable of the requested active-Agent
+count or that a different journal would remove writer serialization.
+
+Measurement files are
+`/private/tmp/branespace-http-concurrency-history1-20260926-3147/results.json`
+and `/private/tmp/branespace-http-concurrency-history{4,8,16}-20260926-5db1/results.json`.
+The levels ran serially on this development Mac with 18 logical CPUs. They are
+bounded in-process HTTP measurements, excluding TCP, browser rendering, real
+model latency, a large production corpus and a sustained-load qualification.
+
+The actual-Run baseline then admitted sixteen real Engine Runs with distinct
+canonical running model Moves and sixteen simultaneously entered deterministic
+provider calls. A seventeenth request returned 503 before accepting a turn or
+entering a provider. One signed loopback MCP operation completed exactly once;
+fifteen Runs completed with their own exact synthetic results. Cancelling the
+remaining Run while its provider was in flight preserved `outcome_unknown`,
+rather than proving that the dispatched call never happened. The probe's
+original cancelled-only assertion was too strong at that boundary; its exit 1
+is retained in `/private/tmp/branespace-active16-20260926/baseline16/result.json`.
+Admission took 3.760–7.833 seconds; all sixteen model calls had entered by
+22.735 seconds. Reads measured after that preparation phase took 3–8 ms; these
+small samples do not establish responsiveness during startup.
+
+**Combined scenario failed before correction.** With actual Engine Runs,
+LocalVector indexing and regular permission/status/profile reads in the same
+home and runtime, fifteen of sixteen initial submissions were accepted. The
+remaining request raised native `SQLITE_BUSY` at session submission's
+`BEGIN IMMEDIATE`, after 5.182 seconds without acquiring the transaction.
+Fifteen running model calls and one embedding were simultaneously in flight.
+The failure is preserved in
+`/private/tmp/branespace-active16-20260926/combined16/result.json` and its adjacent
+log. No request was retried. The probe mistakenly tested a seventeenth request
+after this failed admission; its acceptance used the free slot and is not an
+overload failure or evidence that the capacity limit changed.
+
+In that failed combined run, 285 transactions through the shared sequential
+currentness wrapper held the writer for 18.764 seconds in aggregate (maximum
+297 ms); submission transactions held it for another 3.634 seconds (maximum
+786 ms). The wrapper hides its individual callers, so those totals alone do
+not identify which currentness check should change. Maximum measured event-loop
+lag was 27.8 ms. All eighteen observed owned child processes exited during
+cleanup. This failure prevents claiming that the requested mixed sixteen-Agent
+envelope is established by the successful admission-only tests.
+
+Concrete independent fix: bound-Memory Profile authorization previously derived
+child-model metadata once during preparation and twice more while holding the
+Core writer, before and after grant mutation. The fixture's competing writer
+could enter during the first callback, but received native lock contention in
+the other two. Metadata providers can perform slow external inspection, so this
+was an avoidable writer hold even though the original live incident's lock
+holder remains unknown.
+
+The application now retains that review's exact child metadata and validates
+its existing runtime seals plus committed dependency changes inside the grant
+transaction. It still checks before and after mutation. Recall/observe routes,
+retention handlers/options/authority, embedding routes, child connections and
+settings cannot be silently substituted; change-back invalidates the review.
+No permission verdict or semantic-operation custody is cached. This implements
+ADR-159's existing prepared-configuration decision; kernel contracts, plugin
+algorithms, SQLite journaling and grant semantics are unchanged.
+
+With an identical injected 200 ms metadata delay, the controlled writer-body
+measurement fell from **784.765 ms to 38.398 ms**, excluding acquisition and
+commit. Callback count fell from three (two holding the writer) to one (writer
+available). Authorization elapsed time was 1,419.249 ms before and 831.472 ms
+after; both created the same four exact scoped-grant events and passed the
+fixture's no-effect checks. These are single controlled observations, not a
+latency distribution or production forecast. Comparable evidence:
+`/private/tmp/branespace-permission-writer-delay-before.json` and
+`/private/tmp/branespace-permission-writer-delay-after-isolated.json`.
+An earlier after-probe overlapped another fixture's setup and is retained
+separately; it is not used for this timing comparison.
+
+A second concrete fix addresses model boundaries in actual function-tool Runs.
+The four-Agent attribution probe showed 2.490 seconds of aggregate writer hold
+in model-boundary transactions. Those boundaries reconstructed provider options
+even though the exact saved Profile already owned their validated configuration
+and committed-change invalidation. Profile-backed calls now reuse that owner;
+standalone model consumers retain their original reconstruction behavior.
+The application still checks the exact consumer, mounted generation, loaded
+route/handler, contract, binding and authority, followed by live grants and
+Run/Move currentness. It does not cache permission verdicts or skip checks before
+provider dispatch or private-response release.
+
+The challenge pass caught an intermediate weakness: replacing a loaded handler
+registration with an equal descriptor could evade the retained metadata snapshot,
+which treats its loading generation as opaque. A failing regression preserved
+that evidence. The final change retains the original callback-free loaded-route
+comparison and exact handler identity while avoiding the options callback.
+Tests also reject equal-but-foreign consumers, metadata mutation, committed
+change-back, closed runtime and late permission revocation with no provider call.
+Red/green evidence is in `/private/tmp/model-profile-currentness-{red,green}.log`
+and `/private/tmp/model-profile-route-{red,green}.log`.
+
+Focused verification commands, from the repository root:
+
+```sh
+.venv/bin/python -m unittest -v \
+  tests.integration.agents.function_tool_preparation.profiles.test_grant_writer_scope
+```
+
+Eight passed in 127.898 seconds. A test-only contender connection was then
+explicitly closed; its warning-sensitive rerun passed in the following batch:
+
+```sh
+.venv/bin/python -W error::ResourceWarning -m unittest -v \
+  tests.integration.agents.function_tool_preparation.profiles.test_grant_writer_scope.FunctionToolGrantWriterScopeTests.test_metadata_callback_releases_writer_and_duplicate_revoke_need_no_callback \
+  tests.integration.agents.function_tool_preparation.profiles.test_grant_review_resources \
+  tests.integration.agents.runs.sequential.memory.test_child_authority \
+  tests.integration.agents.function_tool_preparation.profiles.test_profile_grant_execution
+```
+
+Nineteen ran in 305.992 seconds: seventeen passed, one loopback bind was denied
+by the execution sandbox, and one pre-existing typed-profile expectation failed.
+The exact loopback case passed with narrowly approved loopback access:
+
+```sh
+.venv/bin/python -W error::ResourceWarning -m unittest -v \
+  tests.integration.agents.function_tool_preparation.profiles.test_profile_grant_execution.FunctionToolProfileGrantExecutionTests.test_exact_profile_grants_are_consumed_by_model_mcp_and_model_moves
+PYTHONPATH=. .venv/bin/python -W error::ResourceWarning \
+  /private/tmp/branespace-permission-typed-baseline.py
+```
+
+The first command passed in 15.957 seconds. The second loaded both modified
+production modules from original HEAD and reproduced the same typed-profile
+failure in 15.303 seconds: its fixture now derives `TypedToolReadAuthorityScope`,
+whereas the assertion still expects rejection. That unrelated expectation is
+left unchanged. Memory authorization coverage is **25 of 26 distinct cases
+passing**, with the remaining baseline failure explicitly retained.
+
+```sh
+.venv/bin/python -m unittest -v \
+  tests.integration.agents.function_tool_preparation.profiles.test_profile_configuration
+.venv/bin/python -m unittest -v \
+  tests.integration.agents.function_tool_preparation.profiles.test_profile_configuration.FunctionToolProfileConfigurationTests.test_bound_model_rejects_replaced_mounted_route_before_any_move \
+  tests.integration.agents.function_tool_preparation.profiles.test_profile_configuration.FunctionToolProfileConfigurationTests.test_bound_model_reuses_profile_metadata_through_two_actual_model_moves \
+  tests.integration.agents.function_tools.execution.test_model_moves.FunctionToolModelMoveTests.test_stale_available_option_never_creates_a_move \
+  tests.integration.agents.function_tools.execution.test_model_moves.FunctionToolModelMoveTests.test_real_mounted_model_completes_two_serial_moves_before_releasing_private_response
+```
+
+The module batch passed all twelve then-existing cases in 171.320 seconds. After
+adding the handler-replacement regression and correcting that intermediate
+weakness, the four-case follow-up passed in 58.781 seconds. Together these cover
+fifteen distinct model/Profile cases; the second batch includes one repeated
+successful two-Move case against the final implementation.
+
+The comparable four-Agent after-rehearsal (`owner-fixed4`) passed its functional
+checks, but this single sample did **not** demonstrate a latency improvement:
+last model entry was 10.423 seconds versus 9.387 seconds before; the two model
+transaction cohorts held the writer for 2.895 seconds versus 2.490 seconds.
+The focused tests prove elimination of redundant callbacks, not an end-to-end
+speedup. Independent review found no concrete safety defect. Cache-ineligible
+Profile metadata retains its original reconstruction fallback; this change does
+not promise callback-free validation for every possible Profile.
+
+The following combined sixteen-Agent run (`fixed16`) still failed: thirteen
+initial requests were accepted, three timed out before `BEGIN IMMEDIATE`.
+The corrected probe skipped its overload attempt and cleaned up all owned
+processes. The sixteen-Agent mixed target therefore remains unestablished by
+these two metadata fixes. The next diagnostic examines writer overtaking using
+the preserved acquisition intervals, before considering a bounded admission
+scheduler. No timeout, transaction replay or durability setting was changed.
+
+The saved failure intervals demonstrate overtaking: each failed submission
+waited about 5.19 seconds while 37 recorded transactions held the writer for
+about 4.98 seconds. Respectively 32, 27 and 25 transactions that began waiting
+later acquired it first, across fourteen threads. Eleven context-selection
+transactions ran back-to-back for 2.454 seconds; the later ten acquired within
+0.109 ms while older submissions still waited. No model-Move transaction had
+started before these failures. These are admission scheduling failures, not
+evidence that the model reuse fix makes startup fast. Analysis:
+`/private/tmp/branespace-active16-20260926/fixed16/writer-window-analysis.json`.
+All sampled startup reads returned 200 and maximum ASGI heartbeat lag was
+6.17 ms. SQLite's busy timeout sleeps and eventually returns busy; it does not
+provide the application with a FIFO admission contract.
+[SQLite busy timeout](https://www.sqlite.org/c3ref/busy_timeout.html).
+
+An isolated real-SQLite diagnostic compared native admission with a disposable
+FIFO wrapper. Sixteen threads each attempted five transactions, holding the
+writer for 100 ms per transaction. All first requests waited behind the same
+controlled initial writer. Native ordering was measured, not assumed to fail;
+FIFO order was asserted from deterministic enrollment tickets.
+
+```sh
+PYTHONPATH=. .venv/bin/python \
+  /private/tmp/branespace-sqlite-fifo-diagnostic-20260926.py \
+  --work-dir /private/tmp/branespace-sqlite-fifo-results-20260926-a83f \
+  --writers 16 --rounds 5 --hold-ms 100
+```
+
+Native admission committed 75/80 writes: five first requests returned
+`SQLITE_BUSY`, and 71 acquisitions overtook older waiters. FIFO committed 80/80,
+with zero errors or overtaking and exact ticket order. Wait p95/maximum changed
+from 5.177/5.205 seconds to 1.593/1.703 seconds. Median wait increased from
+0.053 ms to 1.584 seconds: fairness gives other queued writers a turn rather
+than allowing one thread to repeatedly reacquire. Throughput was similar,
+8.93 versus 9.21 commits/second. Durable event count equaled committed writes.
+Both used the same five-second queue-plus-BEGIN budget; body/commit timeout was
+restored immediately after BEGIN. All connections, workers and executors closed.
+These measurements establish the scheduling mechanism in isolation, not yet
+the actual-Agent target. The wrapper remains disposable evidence at this point.
+
+The disposable wrapper then passed the same actual-Engine mixed workload:
+
+```sh
+.venv/bin/python /private/tmp/branespace-active16-20260926/fifo_rehearse.py \
+  --count 16 --with-indexing --name fifo16-permitted
+```
+
+Exit 0: all sixteen accepted Runs had simultaneously entered distinct model
+Moves, alongside one same-home LocalVector embedding call, with zero exits at
+the held boundary. Fifteen completed with their exact session results; the
+deliberately stopped in-flight model retained `outcome_unknown`, one call and no
+published output or replay. One signed MCP invocation executed exactly once.
+The seventeenth request returned 503 with no accepted turn or provider entry.
+The index became ready, operational status was normal with zero issues, and
+maintenance recorded zero failures. All 768 observed FIFO admissions followed
+enrollment order; none expired or raised a SQLite error. Maximum UOW wait was
+2.398 seconds. All twenty observed owned child PIDs exited; cleanup succeeded.
+A prior launch was sandbox-blocked during fixture setup, before the workload,
+and is retained separately; the successful trial used narrowly approved
+disposable loopback access.
+
+This is a reliability improvement, **not** proof of fast burst startup: the
+last model call entered after 33.051 seconds. The prototype is not production
+implementation evidence; the adapter implementation and its focused failure
+tests must pass before the unwrapped integrated rehearsal. The ordering is
+process-local and cooperative: direct SQL, migrations, provider-private
+transactions and other processes still arbitrate through SQLite. It creates
+no durable queue, changes no canonical events or permissions, and cannot make
+SQLite execute simultaneous writers. Current Accepted persistence and effect
+contracts remain unchanged; no new architecture decision is introduced.
+
+Production correction: `data_layer/sqlite/transactions/write_queue.py` orders
+cooperating file-backed `SQLiteUnitOfWork` admissions by canonical main filename.
+It shares the connection's current busy-timeout budget between local waiting
+and native BEGIN, including zero-wait callers, then restores the original
+timeout before the transaction body and commit. SQLite remains the locking and
+durability authority. No transaction body, commit, rollback or external effect
+is retried. Independent homes have independent admission order; ambiguous
+in-memory filenames and custom transaction participants retain native behavior.
+
+Queue timeout has a distinct adapter-owned exception with no fabricated SQLite
+error code. Only the existing opted-in host admission helper may turn that exact
+type into deferred work, after proving no active transaction and no changed
+rows. Same-thread reentry through another connection is a separate immediate
+error. Idle entries and interrupted/expired waiters are removed, and forked
+children initialize fresh process-local coordination.
+
+Independent review and fault tests addressed two intermediate cleanup defects:
+interruption just after enrollment could strand a ticket, and failed timeout
+restoration could leave a reusable connection's reduced timeout installed or
+mask the original transaction error. Enrollment now has one enclosing cleanup
+boundary. A primary failure gets a bounded restoration attempt while retaining
+its original BEGIN/commit/rollback classification. If restoration still fails,
+the original error gains a fixed discard-connection diagnostic.
+This remains transient adapter scheduling, not policy admission or durable Job
+scheduling. No kernel, plugin algorithm, database schema or journal change is
+part of the correction.
+
+Final focused adapter verification on frozen production source:
+
+```sh
+.venv/bin/python -W error::ResourceWarning -m unittest -v \
+  tests.integration.substrate.persistence.test_sqlite_write_queue \
+  tests.integration.substrate.persistence.test_sqlite_unit_of_work \
+  tests.integration.relevance.maintenance.test_database_contention
+.venv/bin/python -W error::ResourceWarning -m unittest -v \
+  tests.integration.agents.function_tool_preparation.profiles.test_grant_writer_scope.FunctionToolGrantWriterScopeTests.test_metadata_callback_releases_writer_and_duplicate_revoke_need_no_callback
+.venv/bin/python -m unittest -v \
+  tests.architecture.repository.test_import_and_core_boundaries
+```
+
+The first batch passed **39 tests in 15.254 seconds**: fifteen queue cases,
+fifteen existing UOW cases and nine maintenance contention cases. Coverage
+includes deterministic FIFO/no barging, independent files, in-memory fallback,
+zero timeout, deadline exhaustion, reentry, interrupted enrollment/waiting,
+external-process SQLite contention, fork reset, restoration failures, and
+file-backed commit/rollback acknowledgement loss. The Memory interaction passed
+in **17.372 seconds**. The import/SQLite/ownership boundary batch passed all
+**35 tests in 32.626 seconds**. Logs are
+`/private/tmp/branespace-fifo-final-focused-20260926.log` and
+`/private/tmp/branespace-fifo-memory-regression-20260926.log`.
+Tests assert idle queue state and join/reap their owned threads and subprocesses.
+No exhaustive suite or release qualification was run.
+
+Final **unwrapped production** integrated rehearsal:
+
+```sh
+.venv/bin/python /private/tmp/branespace-active16-20260926/rehearse.py \
+  --count 16 --with-indexing --name production16
+```
+
+Exit 0. Sixteen actual Engine Runs held distinct running model Moves alongside
+one background embedding call, with zero exited calls at the held observation.
+Fifteen produced exactly their own expected session outputs; one deliberately
+stopped, already-dispatched model retained uncertainty with one invocation and
+no published output or replay. One exact approved MCP operation executed once.
+The seventeenth request returned 503 before accepting a turn or invoking a
+provider. Final indexing was `ready`, `needs_reindex=false`; operational status
+was normal with zero unresolved issues, and maintenance reported eight attempts
+with zero failures. Across 768 measured transaction attempts, there were no
+SQLite or queue-timeout errors; two deliberately induced cancellation/currentness
+refusals are retained separately. Maximum measured writer admission was 2.533 seconds.
+All twenty observed owned child PIDs exited and cleanup succeeded.
+
+Cleanup qualification: the denied fixture setup could have launched a computer
+readiness supervisor before its loopback bind was denied. Its exact PID was
+not captured, so historical reaping is not asserted. The worker's parent-loss
+monitor polls every 50 ms and has a 31-second exit grace period. A final
+authorized read-only PID/PPID/executable-name check found zero orphan Python
+processes; no command arguments were inspected and no processes were killed.
+Evidence: `/private/tmp/branespace-active16-20260926/orphan-python-check.json`.
+
+Approval took 2.18 ms and Stop 255 ms, each a single sample. Startup read
+requests all returned 200: maximum permission/status/Profile latency was
+280/271/491 ms. Last model entry was **33.193 seconds** after the submission
+barrier. Static source/import checks overlapped setup/startup after a test-slot
+handoff race; this is functional evidence with descriptive timings, not a
+controlled speedup comparison. The separate prototype also took about 33
+seconds to reach all sixteen model calls. Queue fairness resolved admission
+starvation in this scenario; repeated preparation/currentness work remains a measured
+startup cost.
+
+Evidence: `/private/tmp/branespace-active16-20260926/production16/result.json`
+and `summary.json`; all eleven recorded production source hashes still matched
+the current tree at closeout. The detailed command/failure history is in
+`/private/tmp/branespace-active16-20260926/VERIFICATION.md`.
+
+Static closeout: Ruff check and format check passed for the thirteen affected
+backend, test and rehearsal files. The engineering skill's default read-only
+structure checker passed eleven affected directories, including application
+Memory/model/Run preparation and execution, SQLite transactions, associated
+tests, `tools/development` and `docs/development`. Full `git diff --check`
+passed. Structure output is retained at
+`/private/tmp/branespace-concurrency-structure-checks-20260926.json`.
+
+Remaining gaps and recommendation:
+
+- The bounded sixteen-Agent-plus-indexing scenario now passes; sustained
+  production capacity is not qualified. Large histories, aggressive tool loops,
+  concurrent Memory observation and other background-job combinations, real
+  provider variability, TCP/browser timing and long soaks remain unmeasured.
+- Simultaneous cold startup remains slow. The next performance investigation
+  should reduce demonstrated preparation/currentness work without weakening
+  authority checks. No further latency claim follows from this single sample.
+- Excess admission is safe before dispatch but still reports a generic 503;
+  clearer capacity/recovery presentation is a separate unresolved UX gap.
+- FIFO applies only to cooperating UOWs in one process; raw SQL, other processes
+  and filename aliases do not gain a fairness guarantee. Long transactions and
+  genuinely saturated write capacity can still exhaust the existing budget.
+- Keep the current SQLite journal configuration for this fix. A global WAL flip
+  is not a remedy for writer ordering and remains blocked by the runtime and
+  recovery-contract prerequisites above. No datastore migration is justified
+  by this bounded evidence alone.
+- One neighboring typed-profile test has a separately reproduced baseline
+  expectation failure, documented above. It was not concealed or changed here.
+
+The live home, running services and active releases were left unchanged; no paid
+model call was made. Core application changes load on its next normal restart.

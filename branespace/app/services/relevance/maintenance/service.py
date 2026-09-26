@@ -64,8 +64,8 @@ from .contracts import (
     RelevanceHostProjectionRouteDrifted,
     _attempt,
 )
-from .custody import RelevanceHostProjectionJobCustody
-from .diagnostics import report_worker_failure
+from .custody import RelevanceHostProjectionJobCustody, execute_after_operation_admission
+from .diagnostics import report_maintenance_failure, report_worker_failure
 from .materialization import (
     materialize_relevance_host_projection_batch,
 )
@@ -488,24 +488,15 @@ class RelevanceHostProjectionMaintenanceService:
         if record.base_generation is not None and record.checkpoint.revision == 0:
             base = record.base_generation
             self._require_authorization(prepared.maintenance_authority_scope)
-            opened = store.begin_operation(
-                job_id=record.job_id,
-                authorization_digest=record.authorization_digest,
-                expected_acquisition_generation=record.acquisition_generation,
-                expected_checkpoint_revision=record.checkpoint.revision,
-                expected_target_revision=record.checkpoint.target_revision,
-                operation_id=self._operation_id(),
+            return execute_after_operation_admission(
+                self,
+                store=store,
+                record=record,
+                prepared=prepared,
+                batch=None,
                 operation_kind=RelevanceHostProjectionOperationKind.SEED,
                 from_revision=0,
                 through_revision=base.indexed_through_revision,
-                batch_digest=None,
-                now=self._now(),
-            )
-            return self._execute_operation(
-                store=store,
-                record=opened,
-                prepared=prepared,
-                batch=None,
             )
         if record.checkpoint.indexed_through_revision < record.checkpoint.target_corpus_revision:
             batch = self._build_batch(record=record, prepared=prepared)
@@ -523,24 +514,15 @@ class RelevanceHostProjectionMaintenanceService:
                     record,
                 )
             self._require_authorization(prepared.maintenance_authority_scope)
-            opened = store.begin_operation(
-                job_id=record.job_id,
-                authorization_digest=record.authorization_digest,
-                expected_acquisition_generation=record.acquisition_generation,
-                expected_checkpoint_revision=record.checkpoint.revision,
-                expected_target_revision=record.checkpoint.target_revision,
-                operation_id=self._operation_id(),
+            return execute_after_operation_admission(
+                self,
+                store=store,
+                record=record,
+                prepared=prepared,
+                batch=batch,
                 operation_kind=RelevanceHostProjectionOperationKind.APPLY,
                 from_revision=batch.from_revision,
                 through_revision=batch.through_revision,
-                batch_digest=batch.batch_digest,
-                now=self._now(),
-            )
-            return self._execute_operation(
-                store=store,
-                record=opened,
-                prepared=prepared,
-                batch=batch,
             )
         if (
             record.checkpoint.settled_operation_kind
@@ -566,24 +548,15 @@ class RelevanceHostProjectionMaintenanceService:
                 reserved,
             )
         self._require_authorization(prepared.maintenance_authority_scope)
-        opened = store.begin_operation(
-            job_id=record.job_id,
-            authorization_digest=record.authorization_digest,
-            expected_acquisition_generation=record.acquisition_generation,
-            expected_checkpoint_revision=record.checkpoint.revision,
-            expected_target_revision=record.checkpoint.target_revision,
-            operation_id=self._operation_id(),
+        return execute_after_operation_admission(
+            self,
+            store=store,
+            record=record,
+            prepared=prepared,
+            batch=None,
             operation_kind=RelevanceHostProjectionOperationKind.FINALIZE,
             from_revision=record.checkpoint.target_corpus_revision,
             through_revision=record.checkpoint.target_corpus_revision,
-            batch_digest=None,
-            now=self._now(),
-        )
-        return self._execute_operation(
-            store=store,
-            record=opened,
-            prepared=prepared,
-            batch=None,
         )
 
     def _execute_operation(
@@ -665,10 +638,11 @@ class RelevanceHostProjectionMaintenanceService:
                 record=record,
                 reason_code="relevance.maintenance.provider_recovery_authority_unavailable",
             )
-        except Exception:
+        except Exception as error:
             # Receipt lookup can be transiently unavailable. Preserve the exact
             # durable operation and retry only the content-free lookup; never
             # rebuild or redispatch its source payload under this operation id.
+            report_maintenance_failure(record, error, stage="recover_receipt")
             return _attempt(
                 RelevanceHostProjectionMaintenanceState.RETRY,
                 "relevance.maintenance.receipt_recovery_unavailable",
@@ -724,7 +698,8 @@ class RelevanceHostProjectionMaintenanceService:
     def _settle_known_receipt(self, **values: Any) -> RelevanceHostProjectionMaintenanceAttempt:
         try:
             return self._settle_receipt(**values)
-        except Exception:
+        except Exception as error:
+            report_maintenance_failure(values["record"], error, stage="settle_receipt")
             return _attempt(
                 RelevanceHostProjectionMaintenanceState.RETRY,
                 "relevance.maintenance.provider_receipt_settlement_retry",

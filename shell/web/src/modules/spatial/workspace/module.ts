@@ -11,8 +11,10 @@ import {
   type AgenticSpatialSurfaceV3,
   type SpatialSemanticItem,
   type SpatialSemanticNeighborhood,
+  type SpatialProviderBody,
   type SpatialSemanticNeighborhoodFreshness,
-  type SpatialSemanticNeighborhoodNode
+  type SpatialSemanticNeighborhoodNode,
+  type SpatialTurnFact
 } from "../../../contracts/relevance/spatial";
 import { SpatialPresentationMedia } from "../media/presentationMedia";
 import type { SpatialMediaTarget } from "../media/types";
@@ -33,7 +35,9 @@ import {
   semanticLineageSourceBraneIds,
   validateItems,
   validateNeighborhood,
-  validateNeighborhoodFreshness
+  validateNeighborhoodFreshness,
+  validateProviderBodies,
+  validateTurnFacts
 } from "./validation";
 
 export function createSpatialModule(
@@ -86,6 +90,8 @@ class SpatialFallbackController implements Disposable {
   #neighborhood: SpatialSemanticNeighborhood | null = null;
   #neighborhoodProjectionAvailable = false;
   #neighborhoodFreshness: SpatialSemanticNeighborhoodFreshness = "unavailable";
+  #turnFacts: readonly SpatialTurnFact[] = [];
+  #providerBodies: readonly SpatialProviderBody[] = [];
   #selectedId: string | undefined;
   #hoveredId: string | undefined;
   #selectedSatelliteId: string | undefined;
@@ -123,6 +129,9 @@ class SpatialFallbackController implements Disposable {
       createFeedbackControls: (id) => this.createFeedbackControls(id),
       previewSatellite: (id) => this.previewSatellite(id),
       selectSatellite: (id) => this.selectSatellite(id),
+      openSatellite: (id) => this.openSatellite(id),
+      openPrimary: (id) => this.openPrimary(id),
+      clearSelection: () => this.clearSelection(),
       selectDomainRecord: (id, trigger) => this.selectDomainRecord(id, trigger),
       supportsInteractiveRecord: (id) => this.#records.supportsInteractive(id),
       openInteractiveRecord: (id, trigger) => this.openInteractiveRecord(id, trigger),
@@ -246,7 +255,9 @@ class SpatialFallbackController implements Disposable {
       domainRecordTargetById: new Map(this.#records.targets),
       domainRecordNeighborhood: this.#records.neighborhood,
       domainRecordFreshness: this.#records.freshness,
-      domainRecordRelevanceState: this.#records.relevanceState
+      domainRecordRelevanceState: this.#records.relevanceState,
+      turnFacts: this.#turnFacts,
+      providerBodies: this.#providerBodies
     };
   }
 
@@ -368,6 +379,14 @@ class SpatialFallbackController implements Disposable {
       this.#itemProjectionAvailable = false;
     }
     this.#items = items;
+    // Optional enrichment read from the same seam; invalid facts are dropped.
+    try {
+      this.#turnFacts = validateTurnFacts(this.surface.getTurnFacts?.());
+      this.#providerBodies = validateProviderBodies(this.surface.getProviderBodies?.());
+    } catch {
+      this.#turnFacts = [];
+      this.#providerBodies = [];
+    }
     this.chrome.root.dataset.semanticProjectionState =
       this.#itemProjectionAvailable && this.#neighborhoodProjectionAvailable
         ? this.#neighborhoodFreshness
@@ -526,6 +545,22 @@ class SpatialFallbackController implements Disposable {
     this.syncRendererInteraction();
     this.#perspective.focus(satelliteId);
     this.chrome.alternative.open = false;
+    // In the full scene a click reads the particle in place; leaving the
+    // scene for its conversation is a separate, explicit action.
+    if (this.#perspective.fullSpatial) {
+      this.chrome.announce(`Related message selected: ${node.title}. Open it from the preview.`);
+      return;
+    }
+    await this.openSatellite(satelliteId);
+  }
+
+  private async openSatellite(satelliteId: string): Promise<void> {
+    if (this.#neighborhoodFreshness !== "current") {
+      this.chrome.announce("Related conversations are stale; navigation is paused.");
+      return;
+    }
+    const node = this.#satelliteById.get(satelliteId);
+    if (node === undefined) return;
     const navigationSequence = ++this.#semanticNavigationSequence;
     let navigated = false;
     try {
@@ -549,10 +584,18 @@ class SpatialFallbackController implements Disposable {
 
   private async selectPrimary(itemId: string): Promise<void> {
     const item = this.#itemById.get(itemId);
-    if (item?.target === undefined) {
+    // In the full scene a click selects the card and reads it in the
+    // inspector; returning to the reader is the inspector's explicit action.
+    if (item?.target === undefined || this.#perspective.fullSpatial) {
       this.toggleSelection(itemId);
       return;
     }
+    await this.openPrimary(itemId);
+  }
+
+  private async openPrimary(itemId: string): Promise<void> {
+    const item = this.#itemById.get(itemId);
+    if (item?.target === undefined) return;
     this.#selectedId = undefined;
     this.#selectedSatelliteId = undefined;
     this.chrome.alternative.open = false;

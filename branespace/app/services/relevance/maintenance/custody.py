@@ -15,6 +15,10 @@ from branespace.data_layer.sqlite.relevance.projections.store import (
     SQLiteRelevanceHostProjectionCoordinationStore,
 )
 from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
+from branespace.data_layer.sqlite.transactions.admission import (
+    SQLiteWriteAdmissionBusy,
+    defer_unstarted_write,
+)
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.extensions.runtime import JobState
 from branespace.kernel.domain.governance.scoped_permissions import (
@@ -25,6 +29,7 @@ from branespace.kernel.domain.relevance.host_projection_jobs import (
     RelevanceHostProjectionGeneration,
     RelevanceHostProjectionJobAuthorization,
     RelevanceHostProjectionJobMetadata,
+    RelevanceHostProjectionOperationKind,
 )
 from branespace.kernel.domain.relevance.host_projection_maintenance_authority import (
     RelevanceHostProjectionMaintenanceAuthorityScope,
@@ -43,10 +48,53 @@ from .authorization import (
 from .contracts import (
     RELEVANCE_HOST_PROJECTION_ACTOR_ID,
     PreparedRelevanceHostProjection,
+    RelevanceHostProjectionMaintenanceState,
     RelevanceHostProjectionMaintenanceUnavailable,
     RelevanceHostProjectionPermissionUnavailable,
     RelevanceReindexConflict,
+    _attempt,
 )
+
+
+def database_admission_wait(record):
+    """Leave queued work and any already observed failure in their current state."""
+    return _attempt(
+        RelevanceHostProjectionMaintenanceState.RETRY,
+        "relevance.maintenance.database_busy",
+        record,
+        more_work=False,
+    )
+
+
+def execute_after_operation_admission(
+    owner,
+    *,
+    store,
+    record,
+    prepared,
+    batch,
+    operation_kind: RelevanceHostProjectionOperationKind,
+    from_revision: int,
+    through_revision: int,
+):
+    """Wait only on proven host admission contention, before provider dispatch."""
+    try:
+        opened = store.begin_operation(
+            job_id=record.job_id,
+            authorization_digest=record.authorization_digest,
+            expected_acquisition_generation=record.acquisition_generation,
+            expected_checkpoint_revision=record.checkpoint.revision,
+            expected_target_revision=record.checkpoint.target_revision,
+            operation_id=owner._operation_id(),
+            operation_kind=operation_kind,
+            from_revision=from_revision,
+            through_revision=through_revision,
+            batch_digest=None if batch is None else batch.batch_digest,
+            now=owner._now(),
+        )
+    except SQLiteWriteAdmissionBusy:
+        return database_admission_wait(record)
+    return owner._execute_operation(store=store, record=opened, prepared=prepared, batch=batch)
 
 
 class RelevanceHostProjectionJobCustody:
@@ -234,7 +282,10 @@ class RelevanceHostProjectionJobCustody:
                 connection,
                 transactions=transactions,
             )
-            with transactions.transaction() as transaction_scope:
+            with (
+                defer_unstarted_write(connection),
+                transactions.transaction() as transaction_scope,
+            ):
                 current = store.get(record.job_id)
                 if current != record:
                     raise RelevanceHostProjectionMaintenanceUnavailable(

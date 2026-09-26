@@ -13,6 +13,7 @@ const CUSTOM_PROPERTIES = {
   "--spatial-card-neutral": "slategray",
   "--spatial-card-emphasis": "rgba(80, 220, 205, 0.92)",
   "--spatial-card-edge-muted": "rgb(70 98 108 / 60%)",
+  "--spatial-hologram": "#5ad1ff",
 } as const;
 
 afterEach(() => {
@@ -46,6 +47,7 @@ describe("resolveSpatialPalette", () => {
       neutral: CUSTOM_PROPERTIES["--spatial-card-neutral"],
       emphasis: CUSTOM_PROPERTIES["--spatial-card-emphasis"],
       edgeMuted: CUSTOM_PROPERTIES["--spatial-card-edge-muted"],
+      hologram: CUSTOM_PROPERTIES["--spatial-hologram"],
     });
   });
 
@@ -56,6 +58,7 @@ describe("resolveSpatialPalette", () => {
     element.style.setProperty("--spatial-card-muted", "currentColor");
     element.style.setProperty("--spatial-card-user", "inherit");
     element.style.setProperty("--spatial-card-assistant", "#32a8a0");
+    element.style.setProperty("--spatial-hologram", "var(--br-missing)");
     document.body.append(element);
 
     const palette = resolveSpatialPalette(element);
@@ -66,6 +69,7 @@ describe("resolveSpatialPalette", () => {
     expect(palette.user).toBe(DARK_SPATIAL_PALETTE.user);
     expect(palette.assistant).toBe("#32a8a0");
     expect(palette.neutral).toBe(DARK_SPATIAL_PALETTE.neutral);
+    expect(palette.hologram).toBe(DARK_SPATIAL_PALETTE.hologram);
   });
 
   test("keeps an identical key for identical values and changes it with the palette", () => {

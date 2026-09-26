@@ -21,7 +21,8 @@ type ProfileOperations = Pick<AgenticViewOperations,
 >;
 
 export type FunctionToolProfileReadiness = Pick<FunctionToolProfileControls,
-  "selection" | "canPrepareForRun" | "requiresAttention" | "prepareForRun" | "profileToolsChanged"
+  "selection" | "canPrepareForRun" | "requiresAttention" | "prepareForRun" | "profileToolsChanged" |
+  "profile" | "grantReview"
 >;
 
 export interface ProfileSelectionOptions {

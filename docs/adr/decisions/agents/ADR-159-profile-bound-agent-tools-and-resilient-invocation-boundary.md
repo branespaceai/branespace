@@ -6,6 +6,8 @@ Date: 2026-09-06
 
 Accepted
 
+Clarified 2026-09-26: acknowledged result disclosure does not renew or require invocation readiness; all current source/model authority and pinned-lineage checks remain.
+
 Amended in place on 2026-09-26 with owner approval for optional, exact
 computer-artifact acquisition during contextual-tools v2 Runs. The amendment
 below coordinates ADR-122/123/136: a separately registered critical acquisition

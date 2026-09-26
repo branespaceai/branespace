@@ -5,6 +5,10 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from threading import get_ident
 
+from branespace.data_layer.sqlite.transactions.write_queue import (
+    _WriterAdmission,
+    queued_writer,
+)
 from branespace.kernel.ports.substrate.transactions import (
     TransactionCommitOutcomeUnknownError,
     TransactionError,
@@ -43,9 +47,31 @@ class SQLiteUnitOfWork:
         if self._connection.in_transaction:
             raise TransactionError("Cannot start a nested SQLite transaction.")
 
+        with queued_writer(self._connection) as admission:
+            try:
+                yield from self._transaction(admission)
+            except BaseException as primary_error:
+                if admission is not None:
+                    try:
+                        admission.restore_timeout()
+                    except BaseException:
+                        # Timeout cleanup cannot replace a BEGIN failure or a
+                        # more important unknown commit/rollback outcome.
+                        primary_error.add_note(
+                            "SQLite busy timeout could not be restored; discard this connection."
+                        )
+                raise
+
+    def _transaction(self, admission: _WriterAdmission | None) -> Iterator[TransactionScope]:
+        if admission is not None:
+            admission.begin_timeout()
         self._connection.execute("BEGIN IMMEDIATE")
         scope = _SQLiteTransactionScope(manager=self, connection=self._connection)
         try:
+            if admission is not None:
+                # A failure here is a body failure: BEGIN already succeeded,
+                # so the existing rollback/outcome machinery must handle it.
+                admission.restore_timeout()
             yield scope
         except BaseException as body_exc:
             if not self._connection.in_transaction:

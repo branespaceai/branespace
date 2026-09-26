@@ -2,7 +2,7 @@ import { createSignal } from "solid-js";
 import { render } from "solid-js/web";
 import { describe, expect, test, vi } from "vitest";
 import type { IndexingNoticeSource } from "../../../contracts/relevance/recovery";
-import { SpatialRelevanceIndexingPending, SpatialRelevanceQueryError } from "../../../contracts/relevance/spatial";
+import { SpatialRelevanceIndexingPending, SpatialRelevanceQueryBusy, SpatialRelevanceQueryError } from "../../../contracts/relevance/spatial";
 import type { AgenticViewOperations, AgentSessionView } from "../../../contracts/agents/agentic";
 import { ShellCompositionWorkspace, type WorkspaceCommandRequest } from "./ShellCompositionWorkspace";
 import { activeDisposers, agenticHost, agenticViewOperationsForSessions, bindAgenticView,
@@ -20,6 +20,36 @@ describe("Conversation index recovery", () => {
     };
     return { source, listeners, update(value: number) { count = value; for (const listener of listeners) listener(); } };
   }
+
+  test("does not flash a failure during prolonged Core contention, then displays recovered results", async () => {
+    const session = spatialAgentSession();
+    const target = secondaryAgentSession();
+    const operations = agenticViewOperationsForSessions([session, target]);
+    let rejectInitial!: (error: unknown) => void;
+    const initial = new Promise<never>((_resolve, reject) => { rejectInitial = reject; });
+    const query = vi.fn<NonNullable<AgenticViewOperations["querySpatialSemanticNeighborhood"]>>()
+      .mockReturnValueOnce(initial)
+      .mockRejectedValue(new SpatialRelevanceQueryBusy());
+    operations.querySpatialSemanticNeighborhood = query;
+    bindAgenticView.mockImplementation(() => operations);
+    const host = document.createElement("div"); document.body.append(host);
+    const dispose = render(() => <ShellCompositionWorkspace agenticHost={agenticHost()} spatialEnabledByDefault />, host);
+    try {
+      await waitFor(() => query.mock.calls.length === 1);
+      vi.useFakeTimers();
+      rejectInitial(new SpatialRelevanceQueryBusy());
+      await vi.advanceTimersByTimeAsync(20_000);
+      expect(query).toHaveBeenCalledTimes(4);
+      expect(host.textContent).not.toContain("could not be checked");
+      expect(host.querySelector(".spatial-retrieval-retry")).toBeNull();
+      query.mockImplementation(async options => semanticNeighborhoodForSessions(session, target, options.focusSessionId, options.focusTurnId));
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(query).toHaveBeenCalledTimes(5);
+      expect(host.querySelector<HTMLElement>(".spatial-status")?.dataset.semanticState).toBe("current");
+      expect(host.textContent).not.toContain("could not be checked");
+      expect(host.querySelector<HTMLElement>(".spatial-status")?.hidden).toBe(true);
+    } finally { dispose(); host.remove(); vi.useRealTimers(); }
+  });
 
   test("keeps the same failure panel through snapshots and pending indexing until recovery is confirmed", async () => {
     const session = spatialAgentSession();

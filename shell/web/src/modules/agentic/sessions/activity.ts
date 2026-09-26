@@ -38,6 +38,8 @@ export class SessionActivityProjection {
   #active = false;
   constructor(private readonly options: ActivityProjectionOptions) { }
   get activityCursors(): ReadonlyMap<string, number> { return this.#activityCursorByTurn; }
+  /** The browser's disposable live projection for one turn, if any. */
+  liveActivity(turnId: string): AgentSessionLiveActivity | undefined { return this.#liveActivityByTurn.get(turnId); }
   setActive(active: boolean): void {
     this.#active = active;
     if (!active) { this.cancelConversationFollow(); this.#conversationFollowScrollTop = undefined; }

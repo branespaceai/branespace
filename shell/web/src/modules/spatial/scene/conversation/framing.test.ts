@@ -423,7 +423,9 @@ describe("spatial conversation framing", () => {
       return {
         key: `primary:${item.id}`,
         id: item.id,
-        kind: "primary" as const,
+        // A related source: the read conversation itself never sits at a
+        // high latitude, it takes the home-facing slot below the equator.
+        kind: "satellite" as const,
         sourceId: "conversation:00",
         sourceTitle: "Focused conversation",
         sourceKind: "conversation" as const,
@@ -598,6 +600,38 @@ describe("spatial conversation framing", () => {
     ) as THREE.Object3D;
     expect(first.position.toArray()).toEqual([-8, -2, -14]);
 
+    conversation.dispose();
+  });
+
+  test("orbits around the topology center while still framing an off-center console", () => {
+    const { camera, conversation, items } = mountConversation(4, 1_000, 640);
+    const spatialItems = items.map((item) => ({ ...item, spatialScale: 0.58 }));
+    conversation.sync(spatialItems, []);
+    conversation.setMode("sphere");
+    const center = new THREE.Vector3(0, 0, -9.5);
+    const shell = [
+      new THREE.Vector3(3.5, 0, -9.5),
+      new THREE.Vector3(-3.5, 0, -9.5),
+      new THREE.Vector3(0, 3.5, -9.5),
+      new THREE.Vector3(0, -3.5, -9.5),
+      new THREE.Vector3(0, 0, -6),
+      new THREE.Vector3(0, 0, -13),
+    ];
+    const consoleCorner = new THREE.Vector3(7, -6, 3);
+    const positions = new Map(
+      spatialItems.map((item, index) => [item.id, new THREE.Vector3(index * 2, -4, 0)]),
+    );
+    conversation.setSpatialLayout(positions, [...shell, consoleCorner], undefined, center);
+    expect(drainConversation(conversation)).toBeLessThan(240);
+    expect(conversation.controls.target.distanceTo(center)).toBeLessThan(0.002);
+    expectPointsInsideView([...shell, consoleCorner], camera);
+    const pivotDistance = camera.position.distanceTo(center);
+
+    // Without a topology center the pivot drifts toward the console.
+    conversation.setSpatialLayout(positions, [...shell, consoleCorner]);
+    expect(drainConversation(conversation)).toBeLessThan(240);
+    expect(conversation.controls.target.distanceTo(center)).toBeGreaterThan(1);
+    expect(camera.position.distanceTo(conversation.controls.target)).toBeLessThan(pivotDistance);
     conversation.dispose();
   });
 });

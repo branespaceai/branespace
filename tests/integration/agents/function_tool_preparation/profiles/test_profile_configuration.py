@@ -2,10 +2,17 @@
 
 from __future__ import annotations
 
+import asyncio
 import unittest
 from dataclasses import replace
 from unittest.mock import patch
 
+from branespace.app.services.agents.runs.sequential.callbacks.model.contracts import (
+    SequentialAgentModelCallbackUnavailable,
+)
+from branespace.app.services.agents.tools.execution.model import _BoundFunctionToolModel
+from branespace.app.services.agents.tools.execution.model_moves import FunctionToolModelMoves
+from branespace.app.services.agents.tools.preparation import model as model_preparation
 from branespace.app.services.agents.tools.preparation import profile as preparation
 from branespace.app.services.agents.tools.preparation.profile import (
     FunctionToolProfileUnavailable,
@@ -149,3 +156,132 @@ class FunctionToolProfileConfigurationTests(unittest.TestCase):
             replace(original, _configuration=forged).require_current()
         original.require_current()
         self.assertEqual(calls, [])
+
+    def bound_model(self):
+        case, harness = self.arranged(native=False)
+        profile = prepare_function_tool_profile(**case.arguments(harness))
+        harness.evidence = replace(harness.evidence, runtime=profile.agent.generation)
+        arguments = harness.bound_arguments() | {
+            "prepared": profile.agent.model,
+            "document": profile.record.document,
+            "configured_profile": profile,
+        }
+        harness.bound = _BoundFunctionToolModel(**arguments)
+        harness.moves = FunctionToolModelMoves(
+            connection=harness.connection,
+            bound=harness.bound,
+            deadline=harness.deadline,
+            utc_now=lambda: harness.now,
+        )
+        self.addCleanup(harness.moves.close)
+        return case, harness, profile, arguments
+
+    def test_bound_model_reuses_profile_metadata_through_two_actual_model_moves(self):
+        _, harness, _, _ = self.bound_model()
+        with patch.object(
+            model_preparation,
+            "resolve_model_provider_option",
+            side_effect=AssertionError("Provider metadata callback ran inside model currentness"),
+        ) as options:
+            with harness.transactions.transaction() as scope:
+                harness.bound.require_current(scope)
+            harness.invoke()
+            harness.invoke()
+        self.assertEqual(options.call_count, 0)
+        self.assertEqual(len(harness.requests()), 2)
+
+    def test_bound_model_rejects_a_different_profile_consumer_even_with_equal_metadata(self):
+        case, harness, _, arguments = self.bound_model()
+        other = prepare_function_tool_profile(**case.arguments(harness))
+        for changed in (
+            {"configured_profile": other},
+            {"prepared": replace(arguments["prepared"])},
+            {"document": replace(arguments["document"])},
+        ):
+            with self.subTest(fields=tuple(changed)), self.assertRaises(ValueError):
+                _BoundFunctionToolModel(**(arguments | changed))
+        self.assertEqual(harness.requests(), [])
+
+    def test_bound_model_rejects_mutated_handler_and_profile_before_any_move(self):
+        _, harness, profile, _ = self.bound_model()
+        handler = profile.agent.model.handler
+        document = profile.record.document
+        for target, field, changed, original in (
+            (profile.agent.model, "handler", replace(handler), handler),
+            (profile.record, "document", replace(document, display_name="forged"), document),
+            (
+                profile.agent.model,
+                "model_options_observation_digest",
+                "sha256:" + "f" * 64,
+                profile.agent.model.model_options_observation_digest,
+            ),
+        ):
+            with self.subTest(field=field):
+                object.__setattr__(target, field, changed)
+                try:
+                    with (
+                        self.assertRaises(model_preparation.FunctionToolModelUnavailable),
+                        harness.transactions.transaction() as scope,
+                    ):
+                        harness.bound.require_current(scope)
+                finally:
+                    object.__setattr__(target, field, original)
+                with harness.transactions.transaction() as scope:
+                    harness.bound.require_current(scope)
+        object.__setattr__(profile.agent.model, "handler", replace(handler))
+        with self.assertRaises(SequentialAgentModelCallbackUnavailable):
+            harness.invoke()
+        self.assertEqual(harness.requests(), [])
+        self.assertEqual(harness.store.list_moves_for_run(harness.run.id), ())
+
+    def test_bound_model_does_not_resurrect_after_committed_profile_change_back(self):
+        case, harness, profile, _ = self.bound_model()
+        original_name = profile.record.document.display_name
+        case.replace_profile(harness, display_name="temporary")
+        case.replace_profile(harness, display_name=original_name)
+        with self.assertRaises(SequentialAgentModelCallbackUnavailable):
+            harness.invoke()
+        self.assertEqual(harness.requests(), [])
+        self.assertEqual(harness.store.list_moves_for_run(harness.run.id), ())
+
+    def test_bound_model_rejects_replaced_mounted_route_before_any_move(self):
+        _, harness, profile, _ = self.bound_model()
+        generation = profile.agent.generation
+        handlers = generation.provider_handlers
+        object.__setattr__(
+            generation,
+            "provider_handlers",
+            tuple(
+                replace(item) if item is profile.agent.model.handler else item for item in handlers
+            ),
+        )
+        self.addCleanup(lambda: object.__setattr__(generation, "provider_handlers", handlers))
+        with self.assertRaises(SequentialAgentModelCallbackUnavailable):
+            harness.invoke()
+        self.assertEqual(harness.requests(), [])
+        self.assertEqual(harness.store.list_moves_for_run(harness.run.id), ())
+
+    def test_bound_model_rechecks_grants_after_private_transcript_release(self):
+        _, harness, _, _ = self.bound_model()
+        release = harness.custody.release_for_model
+
+        def revoke_after_release(*args, **kwargs):
+            value = release(*args, **kwargs)
+            harness.revoke_model()
+            return value
+
+        with (
+            patch.object(harness.custody, "release_for_model", side_effect=revoke_after_release),
+            self.assertRaises(SequentialAgentModelCallbackUnavailable),
+        ):
+            harness.invoke()
+        self.assertEqual(harness.requests(), [])
+        self.assertEqual(harness.store.list_moves_for_run(harness.run.id)[0].state.value, "failed")
+
+    def test_bound_model_rejects_closed_runtime_before_creating_a_move(self):
+        _, harness, _, _ = self.bound_model()
+        asyncio.run(harness.mounted.stop())
+        with self.assertRaises(SequentialAgentModelCallbackUnavailable):
+            harness.invoke()
+        self.assertEqual(harness.requests(), [])
+        self.assertEqual(harness.store.list_moves_for_run(harness.run.id), ())

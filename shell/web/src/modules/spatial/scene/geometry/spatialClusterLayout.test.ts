@@ -165,8 +165,79 @@ describe("spatial source topology", () => {
       item("primary:a", "a", "conversation:a", "A", "primary"),
     ], "sphere").sources[0]!;
 
-    expect(source.normal.x).toBeGreaterThan(0.6);
+    // The read conversation faces the home camera from the lower right.
+    expect(source.normal.x).toBeGreaterThan(0.3);
+    expect(source.normal.y).toBeLessThan(-0.2);
     expect(source.normal.z).toBeGreaterThan(0.6);
+    const related = buildSpatialClusterLayout([
+      item("satellite:a", "a", "conversation:a", "A", "satellite"),
+    ], "sphere").sources[0]!;
+    expect(related.normal.x).toBeGreaterThan(0.6);
+    expect(related.normal.z).toBeGreaterThan(0.6);
+  });
+
+  test("pins the read conversation to its home-facing slot among many sources", () => {
+    const objects = [
+      ...Array.from({ length: 4 }, (_, index) => item(
+        `primary:${index}`,
+        `message-${index}`,
+        "conversation:zz-current",
+        "Current conversation",
+        "primary",
+      )),
+      ...Array.from({ length: 6 }, (_, index) => item(
+        `satellite:${index}`,
+        `related-${index}`,
+        `conversation:${index}`,
+        `Conversation ${index}`,
+        "satellite",
+      )),
+    ];
+    const plan = buildSpatialClusterLayout(objects, "sphere");
+    const current = plan.sources.find(({ sourceId }) => sourceId === "conversation:zz-current")!;
+    // Below the equator, and facing the home camera rather than the rear.
+    expect(current.normal.y).toBeLessThan(-0.15);
+    expect(current.normal.y).toBeGreaterThan(-0.6);
+    expect(current.normal.z).toBeGreaterThan(0.25);
+    expect(plan.sources).toHaveLength(7);
+    for (const source of plan.sources) {
+      expect(source.normal.length()).toBeCloseTo(1, 8);
+      expect(source.position.distanceTo(plan.sourceShell.center)).toBeCloseTo(plan.sourceShell.radius, 8);
+    }
+    // Every other source still keeps its readable distance from the pinned one.
+    for (const source of plan.sources) {
+      if (source === current) continue;
+      expect(source.position.distanceTo(current.position)).toBeGreaterThan(1.5);
+    }
+  });
+
+  test("bows each brane row toward the viewer and steps lower rows forward", () => {
+    const objects = Array.from({ length: 9 }, (_, index) => ({
+      ...item(
+        `primary:${index}`,
+        `message-${index}`,
+        "conversation:current",
+        "Current conversation",
+        "primary" as const,
+      ),
+      footprintWidth: 3.72,
+      footprintHeight: 3,
+    }));
+    const plan = buildSpatialClusterLayout(objects, "sphere");
+    const source = plan.sources[0]!;
+    const tangent = new THREE.Vector3(0, 1, 0).cross(source.normal).normalize();
+    const slot = (index: number) => {
+      const offset = plan.positions.get(`primary:${index}`)!.clone().sub(source.clusterCenter);
+      return { x: offset.dot(tangent), depth: offset.dot(source.normal) };
+    };
+    // Three columns: the side columns of the first row sit nearer the viewer.
+    expect(Math.abs(slot(1).x)).toBeLessThan(1e-6);
+    expect(slot(0).depth - slot(1).depth).toBeGreaterThan(0.4);
+    expect(slot(2).depth - slot(1).depth).toBeGreaterThan(0.4);
+    expect(slot(0).depth).toBeCloseTo(slot(2).depth, 6);
+    // The next row steps forward by one fixed step at the same column.
+    expect(slot(4).depth - slot(1).depth).toBeCloseTo(0.35, 6);
+    expect(slot(7).depth - slot(4).depth).toBeCloseTo(0.35, 6);
   });
 
   test("keeps the maximum source helix inside a camera-fit vertical span", () => {

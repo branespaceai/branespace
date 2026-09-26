@@ -16,7 +16,10 @@ import {
   semanticCardDetails,
   semanticProviderLabel,
   setSemanticCardDetail,
-  spatialCardAccessibleLabel
+  spatialCardAccessibleLabel,
+  splitSpatialLead,
+  spatialCardShape,
+  spatialHeadline,
 } from "./dom";
 import { mediaForItem, mediaForSatellite } from "./media";
 import {
@@ -30,6 +33,12 @@ interface CardInteractions {
   readonly createFeedbackControls: (identity: string) => HTMLElement;
   readonly previewSatellite: (identity: string | undefined) => void;
   readonly selectSatellite: (identity: string) => Promise<void>;
+  /** The explicit jump to a related message's own conversation. */
+  readonly openSatellite: (identity: string) => Promise<void>;
+  /** The explicit jump from the scene to a current message in the reader. */
+  readonly openPrimary: (identity: string) => Promise<void>;
+  /** Leaves the focused state: clears the selection and returns the camera home. */
+  readonly clearSelection: () => void;
   readonly selectDomainRecord: (identity: string, trigger?: HTMLElement) => Promise<void>;
   readonly supportsInteractiveRecord: (identity: string) => boolean;
   readonly openInteractiveRecord: (identity: string, trigger?: HTMLElement) => Promise<void>;
@@ -55,7 +64,14 @@ export class SpatialCards {
     private readonly signal: AbortSignal,
     private readonly callbacks: CardInteractions
   ) {
-    this.#inspector = new SpatialInspector(chrome.inspector, chrome.mode, callbacks.createFeedbackControls, signal);
+    this.#inspector = new SpatialInspector(chrome.inspector, chrome.mode, callbacks.createFeedbackControls, signal, {
+      forItem: (item) => mediaForItem(this.media, item),
+      forSatellite: (projection, node) => mediaForSatellite(this.media, projection, node),
+    }, {
+      openPrimary: (item) => void callbacks.openPrimary(item.id),
+      openSatellite: (node) => void callbacks.openSatellite(node.braneId),
+      onDismiss: () => callbacks.clearSelection(),
+    });
   }
 
   get primary(): ReadonlyMap<string, HTMLButtonElement> { return this.#cardById; }
@@ -84,6 +100,7 @@ export class SpatialCards {
         this.#cardById.delete(itemId);
       }
     }
+    const pairRoleByBrane = pairRolesByBrane(this.#projection);
     this.#projection.items.forEach((item, index) => {
       let card = this.#cardById.get(item.id);
       if (card === undefined) {
@@ -102,7 +119,12 @@ export class SpatialCards {
       card.dataset.spatialItemId = item.id;
       const media = mediaForItem(this.media, item);
       card.setAttribute("aria-label", spatialCardAccessibleLabel(item.title, item.summary, media));
-      requireCardPart(card, ".spatial-card__title").textContent = item.title;
+      if (card.dataset.spatialRole !== item.role) {
+        card.dataset.spatialRole = item.role;
+        const strip = requireCardPart(card, ".spatial-card__strip");
+        strip.querySelector(".spatial-card__glyph")?.remove();
+        strip.prepend(createIconElement(roleGlyph(item.role), "spatial-card__glyph"));
+      }
       requireCardPart(
         card,
         ".spatial-card__ordinal"
@@ -112,7 +134,20 @@ export class SpatialCards {
         2,
         "0"
       );
-      requireCardPart(card, ".spatial-card__summary").textContent = item.summary;
+      // The tile leads with the first phrase of the message itself; the role
+      // is carried by glyph and color, and stays in the accessible name.
+      const shape = spatialCardShape(item.summary, media.length);
+      const split = splitSpatialLead(item.summary);
+      card.dataset.spatialShape = shape;
+      const pairRole = item.braneId === undefined ? undefined : pairRoleByBrane.get(item.braneId);
+      if (pairRole === undefined) delete card.dataset.spatialPair;
+      else card.dataset.spatialPair = pairRole;
+      requireCardPart(card, ".spatial-card__lead").textContent = shape === "strip"
+        ? item.summary.replace(/\s+/gu, " ").trim()
+        : split.lead;
+      requireCardPart(card, ".spatial-card__summary").textContent = shape === "strip"
+        ? ""
+        : split.rest;
       renderSpatialMediaStrip(
         requireCardPart(
           card,
@@ -146,10 +181,27 @@ export class SpatialCards {
             signal: this.signal
           }
         );
+        // The dock and the scene preview the same particle from either side.
+        for (const type of ["mouseenter", "focus"] as const) {
+          alternative.addEventListener(
+            type,
+            () => this.callbacks.previewSatellite(node.braneId),
+            { signal: this.signal },
+          );
+        }
+        for (const type of ["mouseleave", "blur"] as const) {
+          alternative.addEventListener(
+            type,
+            () => this.callbacks.previewSatellite(undefined),
+            { signal: this.signal },
+          );
+        }
         this.#relatedButtonById.set(node.braneId, alternative);
       }
-      requireElementPart(alternative, "strong").textContent = node.title;
-      requireElementPart(alternative, "span").textContent = node.summary;
+      requireElementPart(alternative, "strong").textContent =
+        spatialHeadline(node.title, node.summary, 56).lead || node.title;
+      requireElementPart(alternative, "span").textContent =
+        `${node.role === "user" ? "Question" : node.role === "assistant" ? "Response" : "Item"} · ${compactSemanticIdentity(node.sessionId)}`;
       alternative.setAttribute("aria-label", `Open related session: ${node.title}`);
       alternative.dataset.spatialBraneId = node.braneId;
       alternative.dataset.spatialSessionId = node.sessionId;
@@ -512,40 +564,16 @@ export class SpatialCards {
 
   private createCard(itemId: string): HTMLButtonElement {
     const card = button("", "spatial-card");
-    const header = element("span", "spatial-card__header");
-    header.append(
-      element(
-        "strong",
-        "spatial-card__title"
-      ),
-      element(
-        "span",
-        "spatial-card__ordinal"
-      )
-    );
-    const footer = element("span", "spatial-card__footer");
-    footer.append(
-      element(
-        "span",
-        "spatial-card__projection",
-        "Brane projection"
-      ),
-      element(
-        "span",
-        "spatial-card__time"
-      )
+    const strip = element("span", "spatial-card__strip");
+    strip.append(
+      element("span", "spatial-card__ordinal"),
+      element("span", "spatial-card__time"),
     );
     card.append(
-      header,
-      element(
-        "span",
-        "spatial-card__media"
-      ),
-      element(
-        "span",
-        "spatial-card__summary"
-      ),
-      footer
+      strip,
+      element("span", "spatial-card__media"),
+      element("span", "spatial-card__lead"),
+      element("span", "spatial-card__summary"),
     );
     card.addEventListener("mouseenter", () => this.callbacks.preview(itemId), {
       signal: this.signal,
@@ -590,9 +618,34 @@ export class SpatialCards {
     for (const [braneId, card] of this.#readerSemanticCardById) {
       card.dataset.spatialPreviewed = String(braneId === this.#interaction.hoveredSatelliteId);
     }
+    for (const [braneId, alternative] of this.#relatedButtonById) {
+      alternative.dataset.spatialPreviewed = String(braneId === this.#interaction.hoveredSatelliteId);
+    }
     for (const [identity, card] of this.#readerDomainRecordCardById) {
       card.dataset.spatialPreviewed = String(identity === this.#interaction.hoveredSatelliteId);
     }
     this.callbacks.syncRendererInteraction();
   }
+}
+
+function roleGlyph(role: "user" | "assistant" | "neutral"): "message" | "spark" | "info" {
+  return role === "user" ? "message" : role === "assistant" ? "spark" : "info";
+}
+
+/** A prompt docks onto the reply Core produced for it; both must be rendered. */
+function pairRolesByBrane(projection: SpatialViewProjection): ReadonlyMap<string, "prompt" | "reply"> {
+  const rendered = new Set(projection.items.flatMap((item) => item.braneId === undefined ? [] : [item.braneId]));
+  const roles = new Map<string, "prompt" | "reply">();
+  for (const turn of projection.turnFacts ?? []) {
+    if (
+      turn.outputMessageBraneId === null ||
+      !rendered.has(turn.submittedMessageBraneId) ||
+      !rendered.has(turn.outputMessageBraneId) ||
+      roles.has(turn.submittedMessageBraneId) ||
+      roles.has(turn.outputMessageBraneId)
+    ) continue;
+    roles.set(turn.submittedMessageBraneId, "prompt");
+    roles.set(turn.outputMessageBraneId, "reply");
+  }
+  return roles;
 }

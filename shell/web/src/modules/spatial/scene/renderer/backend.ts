@@ -1,7 +1,7 @@
 import * as THREE from "three";
 import type { SpatialRendererBackend } from "./contracts";
 
-interface RendererLike {
+export interface RendererLike {
   readonly domElement: HTMLCanvasElement;
   setPixelRatio(value: number): void;
   setSize(width: number, height: number, updateStyle?: boolean): void;

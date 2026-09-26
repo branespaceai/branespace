@@ -258,14 +258,17 @@ export class SpatialNeighborhoodController {
         this.options.onChange();
       })
       .catch((error: unknown) => {
-        if (isEligible() && error instanceof SpatialRelevanceQueryBusy && admissionDeferrals < 3) {
+        if (isEligible() && error instanceof SpatialRelevanceQueryBusy) {
           retryScheduled = true;
+          // Core proved that no provider call started. Prolonged contention
+          // remains waiting, not a failed lookup; cap the polling rate instead
+          // of turning the fourth refusal into a false warning.
           window.setTimeout(() => {
             const selected = this.options.getSession();
             if (!isEligible() || selected === undefined) return;
             this.#queryKey = undefined;
-            this.refresh(selected, admissionDeferrals + 1, background);
-          }, 2_000);
+            this.refresh(selected, Math.min(admissionDeferrals + 1, 3), background);
+          }, Math.min(10_000, 2_000 * 2 ** admissionDeferrals));
           return;
         }
         if (isEligible() && error instanceof SpatialRelevanceIndexingPending) {

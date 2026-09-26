@@ -8,6 +8,7 @@ import unittest
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from dataclasses import replace
+from types import SimpleNamespace
 from unittest.mock import patch
 from uuid import uuid4
 
@@ -533,7 +534,7 @@ class RemoteFunctionToolPreparationTests(unittest.TestCase):
                     old._require_lifetime_current()
                 with self.assertRaises(RemoteFunctionToolUnavailable):
                     old.require_current()
-                with self.assertRaises(FunctionToolProfileUnavailable):
+                with self.assertRaises(RemoteFunctionToolUnavailable):
                     prepared.require_current()
                 with self.assertRaises(RemoteCatalogDiscoveryUnavailable):
                     restarted.observation(operation_id=refreshed.operation_id)
@@ -562,6 +563,22 @@ class RemoteFunctionToolPreparationTests(unittest.TestCase):
                 prepare_function_tool_profile(**self.arguments())
             with self.assertRaises(RemoteFunctionToolUnavailable):
                 prepared.remote_tools[0].require_current()
+            retained = prepared.remote_tools[0]
+            clock = SimpleNamespace(
+                monotonic_ns=lambda: retained._cutoff_ns + 1,
+                time_ns=lambda: (retained._expires_at_epoch_ms + 1) * 1_000_000,
+            )
+            with (
+                patch(
+                    "branespace.app.services.governance.connections.catalog.bindings.time", clock
+                ),
+                patch(
+                    "branespace.app.services.governance.connections.catalog.saved_observations.time",
+                    clock,
+                ),
+                self.assertRaises(RemoteFunctionToolUnavailable),
+            ):
+                retained._require_result_release_with_observations({})
         self.assertEqual(self.harness.events.list_events(), before)
 
     def test_saved_static_recipient_is_revalidated_without_browser_custody_or_secret_reads(self):

@@ -239,8 +239,17 @@ class FunctionToolProfileAuthority:
         )
         self._profile, self._computer, self._memory = profile, computer, memory
         self._binding = binding
-        self._memory_children = self._read_memory_children()
-        self._requirements = self._derive()
+        try:
+            self._memory_child_currentness = self._prepare_memory_children()
+            self._memory_children = (
+                None
+                if self._memory_child_currentness is None
+                else self._memory_child_currentness.authority
+            )
+            self._requirements = self._derive()
+        except BaseException:
+            self.close()
+            raise
 
     def _initialize_metadata(self, home, preset_id, preset_revision, monotonic):
         self._home, self._preset_id, self._preset_revision = home, preset_id, preset_revision
@@ -251,6 +260,7 @@ class FunctionToolProfileAuthority:
         self._snapshots: dict[str, _Snapshot] = {}
         self._profile = self._computer = self._memory = self._binding = None
         self._memory_children = None
+        self._memory_child_currentness = None
         self._requirements = ()
 
     def _detach_review(self, snapshot_id):
@@ -715,15 +725,16 @@ class FunctionToolProfileAuthority:
                 )
         return tuple(requirements)
 
-    def _read_memory_children(self):
+    def _prepare_memory_children(self):
         from branespace.app.services.agents.runs.sequential.memory.preparation.child_authority import (
-            prepare_sequential_memory_child_authority,
+            _prepare_sequential_memory_child_authority_currentness,
         )
 
         if self._memory is None:
             return None
         profile = self._profile
-        return prepare_sequential_memory_child_authority(
+        return _prepare_sequential_memory_child_authority_currentness(
+            preset_id=self._preset_id,
             app_home=profile.home,
             source_roots=profile.source_roots,
             runtime_snapshot=profile.agent.generation,
@@ -744,7 +755,9 @@ class FunctionToolProfileAuthority:
         self._profile.require_binding_current(
             self._binding, computer=self._computer, memory=self._memory
         )
-        if self._read_memory_children() != self._memory_children:
+        if self._memory_child_currentness is not None:
+            self._memory_child_currentness.require_current(self._memory_children)
+        elif self._memory_children is not None or self._memory is not None:
             raise FunctionToolAuthorityUnavailable("tool_profile_authority_stale")
 
     def _payload(self, revision, **selectors):
@@ -804,6 +817,8 @@ class FunctionToolProfileAuthority:
 
     def close(self):
         self._closed.set()
+        if self._memory_child_currentness is not None:
+            self._memory_child_currentness.close()
 
     def __copy__(self):
         raise TypeError("tool Profile authority cannot be copied")

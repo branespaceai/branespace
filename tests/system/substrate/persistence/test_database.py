@@ -11,6 +11,7 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 
 from branespace.bootstrap.home.paths import ensure_home
+from branespace.data_layer.sqlite.database import manager
 from branespace.data_layer.sqlite.database.manager import (
     DATABASE_BUSY_TIMEOUT_MS,
     DEFAULT_DB_FILENAME,
@@ -27,9 +28,78 @@ from branespace.data_layer.sqlite.database.manager import (
     load_migrations,
     run_migrations,
 )
+from branespace.kernel.ports.substrate.transactions import TransactionCommitOutcomeUnknownError
 
 
 class DatabaseInitializationTests(unittest.TestCase):
+    def test_session_failure_metadata_accepts_only_native_closed_sqlite_codes(self) -> None:
+        sessions = SQLiteDatabaseSessionFactory(Path("/unused-probe.sqlite3"))
+        for code, name in (
+            (sqlite3.SQLITE_BUSY, "SQLITE_BUSY"),
+            (sqlite3.SQLITE_BUSY_SNAPSHOT, "SQLITE_BUSY_SNAPSHOT"),
+            (sqlite3.SQLITE_LOCKED, "SQLITE_LOCKED"),
+            (sqlite3.SQLITE_IOERR, "SQLITE_IOERR"),
+            (987654321, None),
+            (True, None),
+            ("private-code", None),
+        ):
+            native = sqlite3.OperationalError("private SQL, account, path and credential")
+            native.sqlite_errorcode = code
+            native.sqlite_errorname = "private-name"
+            with (
+                self.subTest(code=code),
+                patch.object(manager, "connect_existing_database", side_effect=native),
+                self.assertRaises(DatabaseSessionError) as raised,
+                sessions.existing(),
+            ):
+                self.fail("failing opener must not yield a connection")
+            self.assertEqual(raised.exception.sqlite_error_name, name)
+            self.assertEqual(raised.exception.sqlite_error_code, code if name else None)
+            self.assertEqual(str(raised.exception), "database session is unavailable.")
+            self.assertIs(raised.exception.__cause__, native)
+
+    def test_non_sqlite_lookalikes_and_uncertain_transactions_are_not_classified(self) -> None:
+        sessions = SQLiteDatabaseSessionFactory(Path("/unused-probe.sqlite3"))
+        subclass = type("private_custom_error", (sqlite3.OperationalError,), {})
+        for external in (OSError("private provider detail"), subclass("private detail")):
+            external.sqlite_errorcode = sqlite3.SQLITE_BUSY
+            external.sqlite_errorname = "SQLITE_BUSY"
+            with (
+                patch.object(manager, "connect_existing_database", side_effect=external),
+                self.assertRaises(DatabaseSessionError) as raised,
+                sessions.existing(),
+            ):
+                self.fail("failing opener must not yield a connection")
+            self.assertIsNone(raised.exception.sqlite_error_code)
+            self.assertIsNone(raised.exception.sqlite_error_name)
+        uncertain = TransactionCommitOutcomeUnknownError("private uncertain commit detail")
+        uncertain.__cause__ = sqlite3.OperationalError("private IO detail")
+        uncertain.__cause__.sqlite_errorcode = sqlite3.SQLITE_BUSY
+        with (
+            patch.object(manager, "connect_existing_database", side_effect=uncertain),
+            self.assertRaises(TransactionCommitOutcomeUnknownError) as raised,
+            sessions.existing(),
+        ):
+            self.fail("uncertain transaction must remain uncertain")
+        self.assertIs(raised.exception, uncertain)
+
+    def test_native_contention_code_survives_session_translation(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            db_path = Path(tmpdir) / "contention.sqlite3"
+            with closing(connect_database(db_path)) as holder:
+                holder.execute("CREATE TABLE probe (value INTEGER)")
+                holder.execute("BEGIN IMMEDIATE")
+                try:
+                    with (
+                        self.assertRaises(DatabaseSessionError) as raised,
+                        SQLiteDatabaseSessionFactory(db_path).nonblocking_existing() as contender,
+                    ):
+                        contender.execute("BEGIN IMMEDIATE")
+                    self.assertEqual(raised.exception.sqlite_error_code, sqlite3.SQLITE_BUSY)
+                    self.assertEqual(raised.exception.sqlite_error_name, "SQLITE_BUSY")
+                finally:
+                    holder.execute("ROLLBACK")
+
     def test_session_factory_translates_open_and_use_failures(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             db_path = Path(tmpdir) / "session.sqlite3"

@@ -1,0 +1,296 @@
+"""Real SQLite admission contention remains pending without inventing an effect."""
+
+import sqlite3
+from contextlib import closing, contextmanager
+from unittest import TestCase
+from unittest.mock import patch
+
+from branespace.app.services.operational_failures import commands
+from branespace.app.services.operational_failures.relevance import problem_key
+from branespace.app.services.relevance.maintenance.contracts import (
+    RelevanceHostProjectionMaintenanceState as State,
+)
+from branespace.app.services.relevance.maintenance.service import (
+    RelevanceHostProjectionMaintenanceService,
+)
+from branespace.data_layer.sqlite.database.manager import (
+    DatabaseSessionError,
+    SQLiteDatabaseSessionFactory,
+    connect_existing_database,
+    database_path,
+)
+from branespace.data_layer.sqlite.relevance.projections.store import (
+    SQLiteRelevanceHostProjectionCoordinationStore,
+)
+from branespace.data_layer.sqlite.transactions.admission import (
+    SQLiteWriteAdmissionBusy,
+    defer_unstarted_write,
+)
+from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
+from branespace.data_layer.sqlite.transactions.write_queue import (
+    SQLiteWriterAdmissionReentry,
+    SQLiteWriterAdmissionTimeout,
+)
+from branespace.kernel.domain.relevance.host_projection_jobs import (
+    RelevanceHostProjectionLifecycleState as Lifecycle,
+)
+from branespace.kernel.ports.substrate.transactions import TransactionOutcomeUnknownError
+from tests.integration.relevance.maintenance import test_authorization as authority
+from tests.integration.relevance.maintenance.test_service import _MaintenanceHarness
+from tests.integration.substrate.operational_failures import test_relevance as operational
+from tests.unit.relevance.test_host_projection_maintenance_authority import _scope
+
+
+class WriteQueueDeferralTests(TestCase):
+    def test_only_exact_queue_timeout_without_any_change_is_safe_deferral(self):
+        class ForeignTimeout(SQLiteWriterAdmissionTimeout):
+            pass
+
+        error = SQLiteWriterAdmissionTimeout("queue exhausted")
+        self.assertFalse(hasattr(error, "sqlite_errorcode"))
+        self.assertFalse(hasattr(error, "sqlite_errorname"))
+        wrapped = DatabaseSessionError("database failure", sqlite_cause=error)
+        self.assertIsNone(wrapped.sqlite_error_code)
+        self.assertIsNone(wrapped.sqlite_error_name)
+        with closing(sqlite3.connect(":memory:", isolation_level=None)) as connection:
+            connection.execute("CREATE TABLE sample (value INTEGER)")
+            with self.assertRaises(SQLiteWriteAdmissionBusy), defer_unstarted_write(connection):
+                raise error
+            for unsafe in (ForeignTimeout("foreign"), SQLiteWriterAdmissionReentry("nested")):
+                with (
+                    self.subTest(error=type(unsafe).__name__),
+                    self.assertRaises(type(unsafe)),
+                    defer_unstarted_write(connection),
+                ):
+                    raise unsafe
+            with (
+                SQLiteUnitOfWork(connection).transaction(),
+                self.assertRaises(SQLiteWriterAdmissionTimeout),
+                defer_unstarted_write(connection),
+            ):
+                raise error
+            with (
+                self.assertRaises(SQLiteWriterAdmissionTimeout),
+                defer_unstarted_write(connection),
+            ):
+                connection.execute("INSERT INTO sample VALUES (1)")
+                raise error
+
+
+class _ImmediateSessions(SQLiteDatabaseSessionFactory):
+    @contextmanager
+    def existing(self):
+        # Same lock semantics without spending five seconds per injected conflict.
+        yield from self._session(lambda path: connect_existing_database(path, busy_timeout_ms=0))
+
+
+class _AuthorizedOwner(_MaintenanceHarness):
+    _acquire_job = RelevanceHostProjectionMaintenanceService._acquire_job
+    _authority_scope_for_record = (
+        RelevanceHostProjectionMaintenanceService._authority_scope_for_record
+    )
+    _require_authorization = RelevanceHostProjectionMaintenanceService._require_authorization
+
+    def __init__(self, *, home):
+        super().__init__(home=home, current_revision=1)
+        self._database_sessions = _ImmediateSessions(database_path(home))
+        self._job_custody._database_sessions = self._database_sessions
+
+    def _prepared(self, record):
+        prepared = super()._prepared(record)
+        prepared.maintenance_authority_scope = _scope()
+        return prepared
+
+
+class MaintenanceDatabaseContentionTests(TestCase):
+    setUpClass = classmethod(operational.RelevanceOperationalFailureTests.setUpClass.__func__)
+    _record = authority.HostProjectionMaintenanceAuthorizationTests._record
+    _create = authority.HostProjectionMaintenanceAuthorizationTests._create
+    _grant = authority.HostProjectionMaintenanceAuthorizationTests._grant
+    _revoke = authority.HostProjectionMaintenanceAuthorizationTests._revoke
+
+    def setUp(self):
+        operational.RelevanceOperationalFailureTests.setUp(self)
+        self.scope = _scope()
+        self._grant()
+        self.record = self._create(generation=1)
+        self.owner = _AuthorizedOwner(home=self.home)
+
+    def _contended_attempt(self, stage):
+        with closing(connect_existing_database(database_path(self.home))) as blocker:
+            if stage == "acquire":
+                blocker.execute("BEGIN IMMEDIATE")
+                try:
+                    return self.owner.run_once()
+                finally:
+                    blocker.execute("ROLLBACK")
+            acquire = self.owner._acquire_job
+
+            def acquire_then_block(**values):
+                acquired = acquire(**values)
+                blocker.execute("BEGIN IMMEDIATE")
+                return acquired
+
+            with patch.object(self.owner, "_acquire_job", side_effect=acquire_then_block):
+                try:
+                    return self.owner.run_once()
+                finally:
+                    if blocker.in_transaction:
+                        blocker.execute("ROLLBACK")
+
+    def _assert_waiting(self, attempt):
+        self.assertEqual(attempt.state, State.RETRY)
+        self.assertEqual(attempt.reason_code, "relevance.maintenance.database_busy")
+        self.assertFalse(attempt.more_work)
+
+    def test_busy_acquisition_and_operation_admission_resume_to_promotion(self):
+        for stage in ("acquire", "operation"):
+            with self.subTest(stage=stage):
+                self._assert_waiting(self._contended_attempt(stage))
+                current = self._record(self.record.job_id)
+                self.assertIsNone(current.inflight_operation)
+                self.assertEqual(current.checkpoint.revision, 0)
+                self.assertEqual(self.owner.requests, [])
+                self.assertIsNone(commands.read_active_failure(self.home, problem_key(current)))
+        self.assertEqual(
+            [self.owner.run_once().state for _ in range(4)],
+            [State.APPLIED, State.FINALIZED, State.PROMOTION_RESERVED, State.PROMOTED],
+        )
+        self.assertEqual(len(self.owner.requests), 2)
+        self.assertIsNone(commands.read_active_failure(self.home, problem_key(self.record)))
+
+    def test_revoked_grant_after_wait_prevents_dispatch(self):
+        self._assert_waiting(self._contended_attempt("operation"))
+        self._revoke()
+        result = self.owner.run_once()
+        self.assertEqual(result.state, State.INVALIDATED)
+        self.assertEqual(result.reason_code, "relevance.maintenance.permission_revoked")
+        self.assertEqual(self.owner.requests, [])
+        self.assertEqual(self._record(self.record.job_id).lifecycle_state, Lifecycle.INVALIDATED)
+
+    def test_busy_recovery_admission_keeps_failure_and_never_redispatches(self):
+        self.owner.fail_next_execute = True
+        self.assertEqual(self.owner.run_once().state, State.RETRY)
+        before = self._record(self.record.job_id)
+        failure = commands.read_active_failure(self.home, problem_key(before))
+        self.assertIsNotNone(failure)
+        self._assert_waiting(self._contended_attempt("acquire"))
+        self.assertEqual(self._record(self.record.job_id), before)
+        self.assertEqual(commands.read_active_failure(self.home, problem_key(before)), failure)
+        self.assertEqual(len(self.owner.requests), 1)
+        self.assertEqual(self.owner.run_once().state, State.RECOVERED)
+        self.assertEqual(
+            [request["phase"] for request in self.owner.requests],
+            ["execute", "recover_receipt"],
+        )
+
+    def test_nonbusy_admission_error_remains_an_observed_failure(self):
+        failure = sqlite3.OperationalError("private path must not be disclosed")
+        failure.sqlite_errorcode = sqlite3.SQLITE_IOERR
+        with patch.object(
+            SQLiteRelevanceHostProjectionCoordinationStore,
+            "begin_operation",
+            side_effect=failure,
+        ):
+            attempt = self.owner.run_once()
+        self.assertEqual(attempt.reason_code, "relevance.maintenance.retry")
+        self.assertIsNotNone(commands.read_active_failure(self.home, problem_key(self.record)))
+        self.assertEqual(self.owner.requests, [])
+
+    def test_admission_marker_from_planner_or_provider_does_not_become_safe_waiting(self):
+        with patch.object(
+            self.owner, "prepare_for_record", side_effect=SQLiteWriteAdmissionBusy("synthetic")
+        ):
+            result = self.owner.run_once()
+        self.assertEqual(result.reason_code, "relevance.maintenance.retry")
+        with patch.object(
+            self.owner, "_invoke_worker", side_effect=SQLiteWriteAdmissionBusy("synthetic")
+        ):
+            result = self.owner.run_once()
+        self.assertEqual(result.reason_code, "relevance.maintenance.provider_outcome_unresolved")
+        self.assertIsNotNone(self._record(self.record.job_id).inflight_operation)
+
+    def test_guard_rejects_unknown_codes_nested_transactions_and_changed_rows(self):
+        class ForeignOperationalError(sqlite3.OperationalError):
+            pass
+
+        with closing(connect_existing_database(database_path(self.home))) as connection:
+            for code in (-251, True, 65541, sqlite3.SQLITE_IOERR):
+                with self.subTest(code=code):
+                    error = sqlite3.OperationalError("invalid contention evidence")
+                    error.sqlite_errorcode = code
+                    with (
+                        self.assertRaises(sqlite3.OperationalError),
+                        defer_unstarted_write(connection),
+                    ):
+                        raise error
+            foreign = ForeignOperationalError("untrusted error")
+            foreign.sqlite_errorcode = sqlite3.SQLITE_BUSY
+            with self.assertRaises(ForeignOperationalError), defer_unstarted_write(connection):
+                raise foreign
+            error = sqlite3.OperationalError("busy after host change")
+            error.sqlite_errorcode = sqlite3.SQLITE_BUSY
+            connection.execute("BEGIN IMMEDIATE")
+            try:
+                with self.assertRaises(sqlite3.OperationalError), defer_unstarted_write(connection):
+                    raise error
+            finally:
+                connection.execute("ROLLBACK")
+            with self.assertRaises(sqlite3.OperationalError), defer_unstarted_write(connection):
+                connection.execute(
+                    "UPDATE jobs SET updated_at = updated_at WHERE id = ?",
+                    (self.record.job_id,),
+                )
+                raise error
+
+    def test_unknown_commit_and_rollback_acknowledgements_are_not_safe_waiting(self):
+        class LostAcknowledgement:
+            def __init__(self, connection, statement):
+                self.connection = connection
+                self.statement = statement
+
+            def __getattr__(self, name):
+                return getattr(self.connection, name)
+
+            def execute(self, statement):
+                result = self.connection.execute(statement)
+                if statement == self.statement:
+                    failure = sqlite3.OperationalError("unconfirmed acknowledgement")
+                    failure.sqlite_errorcode = sqlite3.SQLITE_BUSY
+                    raise failure
+                return result
+
+        with closing(connect_existing_database(database_path(self.home))) as connection:
+            for statement in ("COMMIT", "ROLLBACK"):
+                with self.subTest(statement=statement):
+                    uncertain = LostAcknowledgement(connection, statement)
+                    with (
+                        self.assertRaises(TransactionOutcomeUnknownError),
+                        defer_unstarted_write(uncertain),
+                        SQLiteUnitOfWork(uncertain).transaction(),
+                    ):
+                        if statement == "ROLLBACK":
+                            raise ValueError("body rejected")
+
+    def test_autocommit_admission_blocked_by_reader_is_proven_unmodified(self):
+        with (
+            closing(connect_existing_database(database_path(self.home))) as connection,
+            closing(connect_existing_database(database_path(self.home))) as reader,
+        ):
+            connection.execute("PRAGMA busy_timeout=0")
+            reader.execute("BEGIN")
+            reader.execute("SELECT id FROM jobs").fetchall()
+            before = connection.total_changes
+            try:
+                with (
+                    self.assertRaises(SQLiteWriteAdmissionBusy),
+                    defer_unstarted_write(connection),
+                ):
+                    connection.execute(
+                        "UPDATE jobs SET updated_at = updated_at WHERE id = ? RETURNING id",
+                        (self.record.job_id,),
+                    ).fetchone()
+            finally:
+                reader.execute("ROLLBACK")
+            self.assertEqual(connection.total_changes, before)
+            self.assertFalse(connection.in_transaction)

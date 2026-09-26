@@ -1,11 +1,13 @@
 import {
+  type SpatialProviderBody,
   type SpatialRelevanceFederationState,
   type SpatialSemanticItem,
   type SpatialSemanticNeighborhood,
   type SpatialSemanticNeighborhoodFreshness,
   type SpatialSemanticNeighborhoodNode,
   type SpatialSemanticRecordNeighborhood,
-  type SpatialSemanticRecordNode
+  type SpatialSemanticRecordNode,
+  type SpatialTurnFact
 } from "../../../contracts/relevance/spatial";
 
 export interface DomainRecordSpatialTarget {
@@ -30,6 +32,10 @@ export interface SpatialViewProjection {
   readonly domainRecordNeighborhood: SpatialSemanticRecordNeighborhood | null;
   readonly domainRecordFreshness: SpatialSemanticNeighborhoodFreshness;
   readonly domainRecordRelevanceState: DomainRecordRelevanceUiState;
+  /** Canonical turn facts for the rendered conversation; presentation only. */
+  readonly turnFacts?: readonly SpatialTurnFact[];
+  /** Providers bound to the current Profile with Core's egress classes. */
+  readonly providerBodies?: readonly SpatialProviderBody[];
 }
 
 export function combinedSemanticFreshness(

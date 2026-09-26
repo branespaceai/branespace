@@ -3,11 +3,20 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import dataclass
+from contextlib import closing
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
-from branespace.app.services.extensions.runtime import PluginRuntimeLoadingResult
+from branespace.app.services.agents.tools.preparation.changes import (
+    ProfilePreparationChangeTracker,
+)
+from branespace.app.services.extensions.runtime import (
+    ModelInferenceProviderAuthorityDescriptor,
+    ModelProviderOptionsResolverReference,
+    PluginRuntimeLoadingResult,
+    ProviderHandlerReference,
+)
 from branespace.app.services.extensions.runtime.mounted.mounted_currentness import (
     _capture_published_runtime_participant,
 )
@@ -16,6 +25,12 @@ from branespace.app.services.memory.operation_contracts.bindings import (
     MemoryRetentionInferenceDependency,
 )
 from branespace.app.services.memory.operation_contracts.dtos import MemoryScopeProfile
+from branespace.app.services.memory.operation_coordination.plans.currentness import (
+    _capture_memory_provider_runtime_currentness,
+    _capture_memory_retention_inference_currentness,
+    _revalidate_memory_provider_runtime_currentness,
+    _revalidate_memory_retention_inference_currentness,
+)
 from branespace.app.services.memory.operation_coordination.plans.models import (
     _observe_contract_identity,
     _recall_contract_identity,
@@ -26,13 +41,20 @@ from branespace.app.services.memory.operation_coordination.plans.retention_depen
     _resolve_memory_retention_dependency_from_settings,
 )
 from branespace.app.services.memory.operation_coordination.plans.runtime_evidence import (
+    _MemorySourceEvidence,
     _resolve_memory_provider_prebinding_runtime_evidence,
     _source_evidence,
 )
 from branespace.app.services.models.embedding.bindings import (
     _resolve_profile_scoped_model_embedding_operation_binding,
+    _revalidate_profile_scoped_model_embedding_operation_binding,
     resolve_model_embedding_operation_binding,
 )
+from branespace.data_layer.sqlite.database.manager import (
+    connect_readonly_database,
+    database_path,
+)
+from branespace.data_layer.sqlite.governance.connections.store import SQLiteConnectionStore
 from branespace.kernel.domain.governance.permissions import RiskClass
 from branespace.kernel.domain.memory.memory_operations import (
     MEMORY_OBSERVE_CAPABILITY_NAME,
@@ -45,6 +67,9 @@ from branespace.kernel.domain.models.model_embedding_authority import (
 from branespace.kernel.domain.models.model_inference import MODEL_INFER_CAPABILITY_NAME
 from branespace.kernel.domain.models.model_inference_authority import (
     ModelInferenceAuthorityScope,
+)
+from branespace.kernel.services.extensions.plugins.capability_contract_catalog import (
+    DeclaredCapabilityContractCatalog,
 )
 
 
@@ -87,6 +112,42 @@ def prepare_sequential_memory_child_authority(
 ) -> PreparedSequentialMemoryChildAuthority:
     """Derive exact current child scopes without creating a semantic operation pin."""
 
+    return _prepare_child_authority(
+        app_home=app_home,
+        source_roots=source_roots,
+        runtime_snapshot=runtime_snapshot,
+        memory_plugin_id=memory_plugin_id,
+        memory_recall_provider_id=memory_recall_provider_id,
+        memory_observe_provider_id=memory_observe_provider_id,
+        memory_scope_id=memory_scope_id,
+    )
+
+
+def _prepare_sequential_memory_child_authority_currentness(*, preset_id, **inputs):
+    """Observe child metadata before a writer; retain only exact host-side checks."""
+    tracker = ProfilePreparationChangeTracker(inputs["app_home"])
+    try:
+        cursor = tracker.acquire_snapshot()
+        prepared = _prepare_child_authority(**inputs, _retained=(tracker, cursor, preset_id))
+        prepared.require_current(prepared.authority)
+        return prepared
+    except BaseException:
+        tracker.close()
+        raise
+
+
+def _prepare_child_authority(
+    *,
+    app_home,
+    source_roots,
+    runtime_snapshot,
+    memory_plugin_id,
+    memory_recall_provider_id,
+    memory_observe_provider_id,
+    memory_scope_id,
+    _retained=None,
+):
+
     try:
         if type(runtime_snapshot) is not PluginRuntimeLoadingResult:
             raise ValueError
@@ -98,6 +159,9 @@ def prepare_sequential_memory_child_authority(
             runtime_snapshot=runtime_snapshot,
             selected_plugin_ids=(memory_plugin_id,),
         )
+        if _retained is not None and publication is None:
+            # A retained observation must never fall back to plugin work in a writer.
+            raise ValueError
 
         def require_memory_current() -> None:
             if publication is not None:
@@ -138,6 +202,54 @@ def prepare_sequential_memory_child_authority(
         ):
             raise ValueError
 
+        retention_references = None
+        if _retained is not None:
+            retention_selector = _memory_model_selector(
+                home=app_home,
+                source_roots=source_roots,
+                memory_activation=memory_activation,
+                capability_name=MODEL_INFER_CAPABILITY_NAME,
+                runtime_snapshot=runtime_snapshot,
+            )
+            retention_references = _retention_references(
+                runtime_snapshot, retention_selector.provider_id
+            )
+            embedding_selector = _memory_model_selector(
+                home=app_home,
+                source_roots=source_roots,
+                memory_activation=memory_activation,
+                capability_name=MODEL_EMBED_CAPABILITY_NAME,
+                runtime_snapshot=runtime_snapshot,
+            )
+            selected_plugins = {
+                memory_plugin_id,
+                recall.provider_contract.steward_plugin_id,
+                observe.provider_contract.steward_plugin_id,
+            }
+            for sidecar in runtime_snapshot.provider_contract_sidecars:
+                if sidecar.provider_id in {
+                    retention_selector.provider_id,
+                    embedding_selector.provider_id,
+                }:
+                    selected_plugins.update((sidecar.provider_plugin_id, sidecar.steward_plugin_id))
+            records = tuple(
+                record for record in source.records if record.manifest.id in selected_plugins
+            )
+            selected_source = _MemorySourceEvidence(
+                app_home=source.app_home,
+                records=records,
+                catalog=DeclaredCapabilityContractCatalog.from_source_records(records),
+            )
+            routes = tuple(
+                _capture_memory_provider_runtime_currentness(
+                    home=app_home,
+                    plugin_source_roots=source_roots,
+                    runtime_snapshot=runtime_snapshot,
+                    source=selected_source,
+                    evidence=evidence,
+                )
+                for evidence in (recall, observe)
+            )
         retention = _resolve_memory_retention_dependency_from_settings(
             home=app_home,
             plugin_source_roots=source_roots,
@@ -146,14 +258,21 @@ def prepare_sequential_memory_child_authority(
         )
         if retention is None or retention.caller_activation != memory_activation:
             raise ValueError
+        if _retained is not None:
+            if retention.provider.provider_id != retention_selector.provider_id:
+                raise ValueError
+            _require_retention_references(
+                runtime_snapshot, retention.provider.provider_id, retention_references
+            )
 
-        embedding_selector = _memory_model_selector(
-            home=app_home,
-            source_roots=source_roots,
-            memory_activation=memory_activation,
-            capability_name=MODEL_EMBED_CAPABILITY_NAME,
-            runtime_snapshot=runtime_snapshot,
-        )
+        if _retained is None:
+            embedding_selector = _memory_model_selector(
+                home=app_home,
+                source_roots=source_roots,
+                memory_activation=memory_activation,
+                capability_name=MODEL_EMBED_CAPABILITY_NAME,
+                runtime_snapshot=runtime_snapshot,
+            )
         binding_inputs = dict(
             home=app_home,
             plugin_source_roots=source_roots,
@@ -165,9 +284,11 @@ def prepare_sequential_memory_child_authority(
         if publication is None:
             embedding_binding = resolve_model_embedding_operation_binding(**binding_inputs)
         else:
-            embedding_binding, _ = _resolve_profile_scoped_model_embedding_operation_binding(
-                **binding_inputs,
-                host_revalidate=require_memory_current,
+            embedding_binding, embedding_currentness = (
+                _resolve_profile_scoped_model_embedding_operation_binding(
+                    **binding_inputs,
+                    host_revalidate=require_memory_current,
+                )
             )
         embedding = MemoryDocumentEmbeddingDependency(embedding_binding)
         requirements = (
@@ -175,9 +296,43 @@ def prepare_sequential_memory_child_authority(
             _embedding_requirement(embedding),
         )
         require_memory_current()
-        return PreparedSequentialMemoryChildAuthority(
+        authority = PreparedSequentialMemoryChildAuthority(
             memory_plugin_id=memory_plugin_id,
             requirements=requirements,
+        )
+        if _retained is None:
+            return authority
+        tracker, cursor, preset_id = _retained
+        if selected_plugins != {
+            memory_plugin_id,
+            recall.provider_contract.steward_plugin_id,
+            observe.provider_contract.steward_plugin_id,
+            retention.provider.provider_plugin_id,
+            retention.provider_contract.steward_plugin_id,
+            embedding_binding.provider_plugin_id,
+            embedding_currentness._route._static.sidecar.steward_plugin_id,
+        }:
+            raise ValueError
+        retention_currentness = _capture_memory_retention_inference_currentness(
+            runtime_snapshot=runtime_snapshot,
+            provider_currentness=routes[1],
+            owner_activation=memory_activation,
+            dependency=retention,
+        )
+        return _PreparedMemoryChildCurrentness(
+            authority,
+            runtime_snapshot,
+            source_roots,
+            memory_activation,
+            routes,
+            retention,
+            retention_currentness,
+            retention_references,
+            embedding,
+            embedding_currentness,
+            tracker,
+            cursor,
+            _child_dependency_keys(app_home, preset_id, selected_plugins, requirements),
         )
     except SequentialMemoryChildAuthorityUnavailable:
         raise
@@ -185,6 +340,129 @@ def prepare_sequential_memory_child_authority(
         raise SequentialMemoryChildAuthorityUnavailable(
             "sequential bound-Memory child authority is unavailable."
         ) from None
+
+
+@dataclass(slots=True, repr=False)
+class _PreparedMemoryChildCurrentness:
+    """One review's metadata and seals; no permission or Memory operation custody."""
+
+    authority: PreparedSequentialMemoryChildAuthority
+    runtime: object
+    roots: tuple[Path, ...]
+    activation: object
+    routes: tuple
+    retention: MemoryRetentionInferenceDependency
+    retention_currentness: object
+    retention_references: tuple
+    embedding: MemoryDocumentEmbeddingDependency
+    embedding_currentness: object
+    tracker: ProfilePreparationChangeTracker
+    cursor: object
+    dependencies: frozenset
+    closed: bool = False
+
+    def require_current(self, authority):
+        try:
+            if self.closed or authority is not self.authority:
+                raise ValueError
+            if self.tracker.changes_since(self.cursor).affects(self.dependencies):
+                raise ValueError
+            for route in self.routes:
+                _revalidate_memory_provider_runtime_currentness(
+                    runtime_snapshot=self.runtime, currentness=route
+                )
+            _require_retention_references(
+                self.runtime, self.retention.provider.provider_id, self.retention_references
+            )
+            _revalidate_memory_retention_inference_currentness(
+                runtime_snapshot=self.runtime,
+                provider_currentness=self.routes[1],
+                owner_activation=self.activation,
+                dependency=self.retention,
+                currentness=self.retention_currentness,
+            )
+            _revalidate_profile_scoped_model_embedding_operation_binding(
+                plugin_source_roots=self.roots,
+                runtime_snapshot=self.runtime,
+                seal=self.embedding_currentness,
+            )
+            if authority != PreparedSequentialMemoryChildAuthority(
+                self.activation.plugin_id,
+                (_retention_requirement(self.retention), _embedding_requirement(self.embedding)),
+            ):
+                raise ValueError
+            if self.tracker.changes_since(self.cursor).affects(self.dependencies):
+                raise ValueError
+        except Exception:
+            raise SequentialMemoryChildAuthorityUnavailable(
+                "sequential bound-Memory child authority is unavailable."
+            ) from None
+
+    def close(self):
+        if not self.closed:
+            self.closed = True
+            self.tracker.close()
+
+
+def _retention_references(runtime, provider_id):
+    """Capture exact retention references before any metadata callback can replace them."""
+    groups = []
+    for entries, expected_type, callable_field in (
+        (runtime.provider_handlers, ProviderHandlerReference, "handler"),
+        (
+            runtime.model_provider_option_resolvers,
+            ModelProviderOptionsResolverReference,
+            "resolver",
+        ),
+        (runtime.model_inference_authorities, ModelInferenceProviderAuthorityDescriptor, None),
+    ):
+        selected = tuple(item for item in entries if item.provider_id == provider_id)
+        if len(selected) > 1 or any(type(item) is not expected_type for item in selected):
+            raise ValueError
+        groups.append(
+            tuple(
+                (
+                    item,
+                    replace(item),
+                    None
+                    if callable_field is None
+                    else object.__getattribute__(item, callable_field),
+                )
+                for item in selected
+            )
+        )
+    return tuple(groups)
+
+
+def _require_retention_references(runtime, provider_id, expected):
+    current = _retention_references(runtime, provider_id)
+    for actual_group, expected_group in zip(current, expected, strict=True):
+        if len(actual_group) != len(expected_group):
+            raise ValueError
+        for actual, previous in zip(actual_group, expected_group, strict=True):
+            if (
+                actual[0] is not previous[0]
+                or actual[1] != previous[1]
+                or actual[2] is not previous[2]
+            ):
+                raise ValueError
+
+
+def _child_dependency_keys(home, preset_id, plugin_ids, requirements):
+    dependencies = {("profile", preset_id), *(("plugin", item) for item in plugin_ids)}
+    connection_types = {item.connection_type_id for item in requirements} - {None}
+    with closing(connect_readonly_database(database_path(home))) as connection:
+        store = SQLiteConnectionStore(connection)
+        for connection_type in connection_types:
+            dependencies.add(("connection_type", connection_type))
+            selected = store.get_global_default(connection_type)
+            if selected is not None:
+                record = store.get(selected.connection_id)
+                if record is None:
+                    raise ValueError
+                dependencies.add(("connection", record.connection_id))
+                dependencies.add(("plugin", record.declaring_plugin_id))
+    return frozenset(dependencies)
 
 
 def _retention_requirement(

@@ -14,7 +14,7 @@ from branespace.app.services.governance.authorizations.lifecycle import (
     readiness as resource_authorization,
 )
 from branespace.app.services.governance.connections import update_connection
-from branespace.app.services.governance.connections.catalog import discovery
+from branespace.app.services.governance.connections.catalog import discovery, saved_observations
 from branespace.data_layer.sqlite.database.manager import connect_readonly_database, database_path
 from branespace.data_layer.sqlite.governance.authorizations.ceremonies import (
     SQLiteAuthorizationCeremonyStore,
@@ -64,13 +64,13 @@ class SavedCatalogConjunctiveReadTests(unittest.TestCase):
             self.revision, self.snapshot_id, **kwargs
         )
 
-    def test_each_saved_read_replays_once_and_retains_exact_observation(self):
-        original_read = SQLiteAuthorizationCeremonyStore._read
-        original_connect = discovery.connect_readonly_database
-        replays, readers = [], []
+    def test_each_saved_read_joins_authorization_once_and_retains_exact_observation(self):
+        original_read = SQLiteAuthorizationCeremonyStore.get_authorization
+        original_connect = saved_observations.connect_readonly_database
+        joins, readers = [], []
 
-        def replay(store, *args, **kwargs):
-            replays.append(store._db)
+        def read_authorization(store, *args, **kwargs):
+            joins.append(store._db)
             return original_read(store, *args, **kwargs)
 
         def connect(*args, **kwargs):
@@ -79,8 +79,8 @@ class SavedCatalogConjunctiveReadTests(unittest.TestCase):
             return database
 
         with (
-            patch.object(SQLiteAuthorizationCeremonyStore, "_read", replay),
-            patch.object(discovery, "connect_readonly_database", connect),
+            patch.object(SQLiteAuthorizationCeremonyStore, "get_authorization", read_authorization),
+            patch.object(saved_observations, "connect_readonly_database", connect),
             patch.object(self.f.vault, "read_secret", side_effect=AssertionError("Vault used")),
             patch("socket.getaddrinfo", side_effect=AssertionError("DNS used")),
         ):
@@ -88,8 +88,8 @@ class SavedCatalogConjunctiveReadTests(unittest.TestCase):
                 self.read(maintenance=maintenance, readiness_revision=pinned)
                 for maintenance, pinned in ((False, None), (True, self.revision))
             ]
-        self.assertEqual(len(replays), 2)
-        self.assertIsNot(replays[0], replays[1])
+        self.assertEqual(len(joins), 2)
+        self.assertIsNot(joins[0], joins[1])
         for observation in observations:
             self.assertEqual(observation.journal, self.journal)
             self.assertEqual(observation.readiness_revision, self.revision)
@@ -100,6 +100,7 @@ class SavedCatalogConjunctiveReadTests(unittest.TestCase):
                 observation.expires_at_epoch_ms, self.journal.terminal_fact["expires_at_epoch_ms"]
             )
         self.assertEqual(observations[0].selection, observations[1].selection)
+        self.assertEqual(len(readers), 4)
         for reader in readers:
             with self.assertRaises(sqlite3.ProgrammingError):
                 _ = reader.in_transaction
@@ -194,7 +195,7 @@ class SavedCatalogConjunctiveReadTests(unittest.TestCase):
             )
             with (
                 self.subTest(wall_end=wall_end, accepted=accepted),
-                patch.object(discovery, "time", clock),
+                patch.object(saved_observations, "time", clock),
             ):
                 if accepted:
                     result = self.read(maintenance=True, readiness_revision=self.revision)
@@ -204,7 +205,7 @@ class SavedCatalogConjunctiveReadTests(unittest.TestCase):
                         self.read(maintenance=True, readiness_revision=self.revision)
 
         readers = []
-        normal_connect = discovery.connect_readonly_database
+        normal_connect = saved_observations.connect_readonly_database
 
         def connect(path):
             if not readers:
@@ -222,7 +223,7 @@ class SavedCatalogConjunctiveReadTests(unittest.TestCase):
             return reader
 
         with (
-            patch.object(discovery, "connect_readonly_database", connect),
+            patch.object(saved_observations, "connect_readonly_database", connect),
             self.assertRaises(discovery.RemoteCatalogDiscoveryUnavailable),
         ):
             self.read(maintenance=True)
@@ -261,8 +262,8 @@ class SavedCatalogConjunctiveReadTests(unittest.TestCase):
             monotonic_ns=lambda: monotonic,
         )
         with (
-            patch.object(discovery, "time", clock),
-            patch.object(discovery, "connect_readonly_database", late_connect),
+            patch.object(saved_observations, "time", clock),
+            patch.object(saved_observations, "connect_readonly_database", late_connect),
             self.assertRaises(discovery.RemoteCatalogDiscoveryUnavailable),
         ):
             self.read(maintenance=True)

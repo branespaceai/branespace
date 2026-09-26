@@ -104,6 +104,8 @@ const FULL_SPATIAL_SCORE_DEPTH = 3.65;
 
 const GOLDEN_ANGLE = Math.PI * (3 - Math.sqrt(5));
 
+const EDGE_END_DIM = 0.7;
+
 /**
  * Sparse semantic neighborhood projection. Every card and every edge must be
  * justified by supplied projection data; this class never creates ambient
@@ -125,9 +127,10 @@ export class SemanticParticleField {
     // above card depth prevents the selected connection appearing severed.
     depthTest: false,
     depthWrite: false,
-    opacity: 0.58,
+    opacity: 0.72,
     transparent: true,
     vertexColors: true,
+    blending: THREE.AdditiveBlending,
   });
   readonly #edges = new THREE.LineSegments(
     this.#edgeGeometry,
@@ -826,16 +829,17 @@ export class SemanticParticleField {
         ],
         offset,
       );
-      const color = colorFromCss(this.#palette.emphasis);
-      const strength = 1;
+      // The link is lit from the anchoring message and fades toward its
+      // semantic neighbor, matching the scene's other hologram links.
+      const color = colorFromCss(this.#palette.hologram);
       this.#edgeColors.set(
         [
-          color.r * strength,
-          color.g * strength,
-          color.b * strength,
-          color.r * strength,
-          color.g * strength,
-          color.b * strength,
+          color.r,
+          color.g,
+          color.b,
+          color.r * EDGE_END_DIM,
+          color.g * EDGE_END_DIM,
+          color.b * EDGE_END_DIM,
         ],
         offset,
       );

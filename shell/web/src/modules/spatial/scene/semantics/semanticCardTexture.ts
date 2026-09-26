@@ -6,6 +6,18 @@ import {
   type SemanticSatelliteInput,
 } from "./semanticParticleField";
 
+const CARD_SURFACE_ALPHA = 0.84;
+const CARD_GLOW_BLUR = 26;
+const CARD_GLOW_ALPHA = 0.55;
+const CARD_BRACKET_INSET = 16;
+const CARD_BRACKET_LENGTH = 26;
+
+/**
+ * Paints one holographic pane: a translucent surface, a glowing edge and
+ * corner brackets in the semantic role color, then the readable text. The
+ * final paint order is deliberately surface, type, title, summary so a
+ * palette change is verifiable from the last fills alone.
+ */
 export function createCardTexture(
   data: SemanticSatelliteInput,
   palette: ResolvedSpatialPalette,
@@ -22,13 +34,27 @@ export function createCardTexture(
   if (context === null) return undefined;
 
   context.clearRect(0, 0, canvas.width, canvas.height);
-  roundedRect(context, 4, 4, 632, 242, 28);
+  const semanticColor = semanticCssColor(data, palette);
+  roundedRect(context, 6, 6, 628, 238, 22);
+  context.globalAlpha = CARD_SURFACE_ALPHA;
   context.fillStyle = palette.surface;
   context.fill();
-  const semanticColor = semanticCssColor(data, palette);
+  context.globalAlpha = 1;
+
+  // Soft outer glow first, then a crisp edge. Shadow state is reset so the
+  // remaining strokes and text stay sharp.
   context.strokeStyle = semanticColor;
-  context.lineWidth = 4;
+  context.shadowColor = semanticColor;
+  context.shadowBlur = CARD_GLOW_BLUR;
+  context.lineWidth = 5;
+  context.globalAlpha = CARD_GLOW_ALPHA;
   context.stroke();
+  context.shadowBlur = 0;
+  context.shadowColor = "rgba(0, 0, 0, 0)";
+  context.globalAlpha = 1;
+  context.lineWidth = 3;
+  context.stroke();
+  drawCornerBrackets(context, semanticColor);
 
   const hasThumbnail = drawCardThumbnail(
     context,
@@ -36,6 +62,7 @@ export function createCardTexture(
     semanticColor,
   );
   const textWidth = hasThumbnail ? 350 : 568;
+  drawEyebrowRule(context, semanticColor, textWidth);
   context.fillStyle = semanticColor;
   context.font = "700 25px system-ui, sans-serif";
   context.fillText(
@@ -68,6 +95,47 @@ export function createCardTexture(
   texture.colorSpace = THREE.SRGBColorSpace;
   texture.needsUpdate = true;
   return texture;
+}
+
+function drawCornerBrackets(
+  context: CanvasRenderingContext2D,
+  color: string,
+): void {
+  const left = 6 + CARD_BRACKET_INSET;
+  const right = 634 - CARD_BRACKET_INSET;
+  const top = 6 + CARD_BRACKET_INSET;
+  const bottom = 244 - CARD_BRACKET_INSET;
+  context.strokeStyle = color;
+  context.lineWidth = 3;
+  context.globalAlpha = 0.9;
+  for (const [x, y, dx, dy] of [
+    [left, top, 1, 1],
+    [right, top, -1, 1],
+    [left, bottom, 1, -1],
+    [right, bottom, -1, -1],
+  ] as const) {
+    context.beginPath();
+    context.moveTo(x, y + dy * CARD_BRACKET_LENGTH);
+    context.lineTo(x, y);
+    context.lineTo(x + dx * CARD_BRACKET_LENGTH, y);
+    context.stroke();
+  }
+  context.globalAlpha = 1;
+}
+
+function drawEyebrowRule(
+  context: CanvasRenderingContext2D,
+  color: string,
+  width: number,
+): void {
+  context.strokeStyle = color;
+  context.lineWidth = 1.5;
+  context.globalAlpha = 0.35;
+  context.beginPath();
+  context.moveTo(34, 64);
+  context.lineTo(34 + width, 64);
+  context.stroke();
+  context.globalAlpha = 1;
 }
 
 function drawCardThumbnail(

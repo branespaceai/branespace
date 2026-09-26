@@ -49,6 +49,9 @@ const CONTROL_MAX_POLAR_ANGLE = Math.PI - CONTROL_MIN_POLAR_ANGLE;
 const CONTROL_SETTLE_QUIET_FRAMES = 4;
 const IDLE_ORBIT_DELAY_MS = 10_000;
 const IDLE_ORBIT_SPEED = 0.5;
+// The home view looks slightly down onto the topology: rings read in
+// perspective and the read conversation's console sits below the globe.
+const HOME_VIEW_ELEVATION = 0.18;
 const OPACITY_EPSILON = 0.001;
 const RELATION_FOCUS_DIMMED_OPACITY = 0.16;
 
@@ -84,6 +87,7 @@ export class SpatialConversation {
   readonly #lifecycle = new AbortController();
   #externalSpatialLayout = new Map<string | symbol, THREE.Vector3>();
   #externalOutwardNormals = new Map<string | symbol, THREE.Vector3>();
+  #externalHomeTarget: THREE.Vector3 | undefined;
   #externalFitPoints: readonly THREE.Vector3[] = [];
   #focusedPoints: readonly THREE.Vector3[] = [];
   #focusApproachDirection: THREE.Vector3 | undefined;
@@ -359,6 +363,7 @@ export class SpatialConversation {
     fitPoints: readonly THREE.Vector3[] = [],
     outwardNormals:
       ReadonlyMap<string | symbol, THREE.Vector3> | undefined = undefined,
+    homeTarget: THREE.Vector3 | undefined = undefined,
   ): void {
     this.#externalSpatialLayout = positions === undefined
       ? new Map()
@@ -366,6 +371,7 @@ export class SpatialConversation {
         [...positions].map(([id, position]) => [id, position.clone()]),
       );
     this.#externalFitPoints = fitPoints.map((point) => point.clone());
+    this.#externalHomeTarget = homeTarget?.clone();
     this.#externalOutwardNormals = outwardNormals === undefined
       ? new Map()
       : new Map(
@@ -899,8 +905,19 @@ export class SpatialConversation {
     }
 
     const bounds = new THREE.Box3().setFromPoints(fitPoints);
-    const size = bounds.getSize(new THREE.Vector3());
-    const center = bounds.getCenter(this.#homeTarget);
+    // An external topology orbits around its own center: frame the farthest
+    // extent on each side of it, so an off-center console pulls the camera
+    // back rather than dragging the pivot away from the globe.
+    const center = this.#externalHomeTarget === undefined
+      ? bounds.getCenter(this.#homeTarget)
+      : this.#homeTarget.copy(this.#externalHomeTarget);
+    const size = this.#externalHomeTarget === undefined
+      ? bounds.getSize(new THREE.Vector3())
+      : new THREE.Vector3(
+        2 * Math.max(center.x - bounds.min.x, bounds.max.x - center.x),
+        2 * Math.max(center.y - bounds.min.y, bounds.max.y - center.y),
+        2 * Math.max(center.z - bounds.min.z, bounds.max.z - center.z),
+      );
     let cardRadius = 0;
     for (const record of records) {
       const rect = record.item.cardElement.getBoundingClientRect();
@@ -921,7 +938,12 @@ export class SpatialConversation {
     this.#homeCameraZoom = zoom;
     this.#homeCameraPosition
       .copy(center)
-      .addScaledVector(this.#defaultViewDirection, distance);
+      .addScaledVector(
+        this.#defaultViewDirection.clone()
+          .setY(this.#defaultViewDirection.y + HOME_VIEW_ELEVATION)
+          .normalize(),
+        distance,
+      );
 
     const layoutRadius = Math.max(size.length() * 0.5 + cardRadius, 1);
     this.controls.cursor?.copy(center);

@@ -77,6 +77,7 @@ REMOTE_EFFECT_COMPOSITION = {
     "catalog/client_options.py",
     "catalog/credentials.py",
     "catalog/discovery.py",
+    "catalog/saved_observations.py",
     "catalog/sources.py",
     "execution/credentials.py",
 }

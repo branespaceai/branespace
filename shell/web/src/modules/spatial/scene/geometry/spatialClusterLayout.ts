@@ -80,6 +80,25 @@ const DEFAULT_BRANE_WIDTH = BRANE_COLUMN_GAP - BRANE_FOOTPRINT_GUTTER;
 const DEFAULT_BRANE_HEIGHT = BRANE_ROW_GAP - BRANE_FOOTPRINT_GUTTER;
 const BRANE_BOUNDS_PADDING = 1.25;
 const CLUSTER_SEPARATION_GAP = 0.75;
+// Brane rows bow toward the viewer at their ends and step forward as they
+// descend: a curved console rather than a flat wall. Tangent spacing is
+// untouched, so billboarded cards never overlap when read along the normal.
+const BRANE_ARC_MIN_RADIUS = 6;
+const BRANE_ARC_RADIUS_PER_WIDTH = 1.2;
+const BRANE_ROW_DEPTH_STEP = 0.35;
+// The conversation being read sits where the home camera reads it: in front
+// and a little below the source topology, so the globe stays the hero and the
+// read cluster never becomes a wall across it. Among many sources it takes
+// the Fibonacci slot nearest that elevation and the whole set turns so that
+// slot faces the camera; alone, it takes this exact normal.
+const PRIMARY_SOURCE_AZIMUTH = THREE.MathUtils.degToRad(25);
+const PRIMARY_SOURCE_ELEVATION = THREE.MathUtils.degToRad(-15);
+const PRIMARY_SOURCE_LATITUDE = Math.sin(PRIMARY_SOURCE_ELEVATION);
+const PRIMARY_SOURCE_NORMAL = new THREE.Vector3(
+  Math.sin(PRIMARY_SOURCE_AZIMUTH) * Math.cos(PRIMARY_SOURCE_ELEVATION),
+  Math.sin(PRIMARY_SOURCE_ELEVATION),
+  Math.cos(PRIMARY_SOURCE_AZIMUTH) * Math.cos(PRIMARY_SOURCE_ELEVATION),
+).normalize();
 
 /**
  * Builds a disposable source-to-brane projection. Sources occupy the inner
@@ -118,8 +137,15 @@ export function buildSpatialClusterLayout(
       compareOpaqueSpatialIds(left.sourceId, right.sourceId)
     );
   const minimumSourceDistance = sourceMinimumDistance(options);
+  const primarySourceIndex = orderedSources.findIndex(({ members }) =>
+    members.some((member) => member.kind === "primary")
+  );
   const sourceGeometry = mode === "sphere"
-    ? sphereSourceGeometry(orderedSources.length, minimumSourceDistance)
+    ? sphereSourceGeometry(
+      orderedSources.length,
+      minimumSourceDistance,
+      primarySourceIndex === -1 ? undefined : primarySourceIndex,
+    )
     : helixSourceGeometry(orderedSources.length, minimumSourceDistance);
   const positions = new Map<string, THREE.Vector3>();
   const centralSourcePoints = sourceGeometry.map(({ position }) =>
@@ -223,13 +249,16 @@ interface SourceGeometry {
 function sphereSourceGeometry(
   count: number,
   minimumDistance: number,
+  primaryIndex: number | undefined,
 ): SourceGeometry[] {
   if (count === 1) {
-    const normal = new THREE.Vector3(
-      Math.cos(SOURCE_AZIMUTH_OFFSET),
-      0,
-      Math.sin(SOURCE_AZIMUTH_OFFSET),
-    ).normalize();
+    const normal = primaryIndex === undefined
+      ? new THREE.Vector3(
+        Math.cos(SOURCE_AZIMUTH_OFFSET),
+        0,
+        Math.sin(SOURCE_AZIMUTH_OFFSET),
+      ).normalize()
+      : PRIMARY_SOURCE_NORMAL.clone();
     return [{
       position: LAYOUT_CENTER.clone().addScaledVector(
         normal,
@@ -244,12 +273,32 @@ function sphereSourceGeometry(
     const y = SOURCE_MAX_ABSOLUTE_Y * (1 - (2 * index + 1) / count);
     return { y, radial: Math.sqrt(Math.max(0, 1 - y * y)) };
   });
-  const azimuthOffset = readableSphereAzimuth(latitudes);
-  const normals = latitudes.map(({ y, radial }, index) => {
+  // Sources keep the Fibonacci set as a whole; the read conversation swaps
+  // into the slot nearest its home elevation.
+  const slotOf = Array.from({ length: count }, (_, index) => index);
+  if (primaryIndex !== undefined) {
+    let nearest = 0;
+    latitudes.forEach(({ y }, index) => {
+      if (
+        Math.abs(y - PRIMARY_SOURCE_LATITUDE) <
+          Math.abs(latitudes[nearest]!.y - PRIMARY_SOURCE_LATITUDE)
+      ) {
+        nearest = index;
+      }
+    });
+    slotOf[primaryIndex] = nearest;
+    slotOf[nearest] = primaryIndex;
+  }
+  const azimuthOffset = readableSphereAzimuth(
+    latitudes,
+    primaryIndex === undefined ? undefined : slotOf[primaryIndex],
+  );
+  const normals = slotOf.map((slot) => {
     // Start on the lateral axis. A camera-facing first normal puts the
     // usually-largest current-conversation cluster directly over the source
     // topology and makes the sphere read as a flat wall.
-    const theta = index * GOLDEN_ANGLE + azimuthOffset;
+    const { y, radial } = latitudes[slot]!;
+    const theta = slot * GOLDEN_ANGLE + azimuthOffset;
     return new THREE.Vector3(
       Math.cos(theta) * radial,
       y,
@@ -287,15 +336,27 @@ function sphereSourceGeometry(
  */
 function readableSphereAzimuth(
   latitudes: readonly { readonly radial: number }[],
+  primarySlot: number | undefined,
 ): number {
   let bestOffset = SOURCE_AZIMUTH_OFFSET;
   let bestClearanceScore = Number.NEGATIVE_INFINITY;
+  let bestPrimaryFacing = Number.NEGATIVE_INFINITY;
   let bestPreferredDistance = Number.POSITIVE_INFINITY;
-  for (let sample = 0; sample < SOURCE_AZIMUTH_SAMPLES; sample += 1) {
-    // Front and rear source faces are intentionally equivalent, so the score
-    // repeats after PI. Searching only that interval avoids an arbitrary
-    // perspective-worse opposite tie.
-    const offset = sample / SOURCE_AZIMUTH_SAMPLES * Math.PI;
+  // Front and rear source faces are intentionally equivalent, so the score
+  // repeats after PI. Searching only that interval avoids an arbitrary
+  // perspective-worse opposite tie, unless a read conversation must end up
+  // in front: then the full turn is searched and its facing breaks ties.
+  const span = primarySlot === undefined ? Math.PI : Math.PI * 2;
+  const samples = primarySlot === undefined
+    ? SOURCE_AZIMUTH_SAMPLES
+    : SOURCE_AZIMUTH_SAMPLES * 2;
+  for (let sample = 0; sample < samples; sample += 1) {
+    const offset = sample / samples * span;
+    const primaryFacing = primarySlot === undefined
+      ? 0
+      : Math.sin(primarySlot * GOLDEN_ANGLE + offset) *
+        latitudes[primarySlot]!.radial;
+    if (primarySlot !== undefined && primaryFacing <= 0) continue;
     const clearanceScore = latitudes.reduce(
       (minimum, { radial }, index) => Math.min(
         minimum,
@@ -315,15 +376,16 @@ function readableSphereAzimuth(
       offset,
       SOURCE_AZIMUTH_OFFSET,
     );
+    const clearanceTie = Math.abs(clearanceScore - bestClearanceScore) <= 1e-12;
+    const facingTie = Math.abs(primaryFacing - bestPrimaryFacing) <= 1e-12;
     if (
       clearanceScore > bestClearanceScore + 1e-12 ||
-      (
-        Math.abs(clearanceScore - bestClearanceScore) <= 1e-12 &&
-        preferredDistance < bestPreferredDistance
-      )
+      (clearanceTie && primaryFacing > bestPrimaryFacing + 1e-12) ||
+      (clearanceTie && facingTie && preferredDistance < bestPreferredDistance)
     ) {
       bestOffset = offset;
       bestClearanceScore = clearanceScore;
+      bestPrimaryFacing = primaryFacing;
       bestPreferredDistance = preferredDistance;
     }
   }
@@ -395,18 +457,29 @@ interface BranePlaneLayout {
   readonly radius: number;
 }
 
+/**
+ * The in-plane frame of one source's brane plane. Child cards billboard with
+ * world-up when this source is focused, so the cluster grid stays in that
+ * exact camera plane and measured rectangles cannot rotate into one another
+ * at high sphere latitudes. Callers that stack members on that plane must
+ * use the same frame.
+ */
+export function branePlaneBasis(
+  normal: THREE.Vector3,
+): { readonly tangent: THREE.Vector3; readonly bitangent: THREE.Vector3 } {
+  const tangent = new THREE.Vector3(0, 1, 0).cross(normal);
+  if (tangent.lengthSq() <= Number.EPSILON) tangent.set(1, 0, 0);
+  tangent.normalize();
+  const bitangent = normal.clone().cross(tangent).normalize();
+  return { tangent, bitangent };
+}
+
 function branePlaneLayout(
   members: readonly SpatialClusterObject[],
   normal: THREE.Vector3,
 ): BranePlaneLayout {
   const count = members.length;
-  // Child cards billboard with world-up when this source is focused. Keep the
-  // cluster grid in that exact camera plane so measured rectangles cannot
-  // rotate into one another at high sphere latitudes.
-  const tangent = new THREE.Vector3(0, 1, 0).cross(normal);
-  if (tangent.lengthSq() <= Number.EPSILON) tangent.set(1, 0, 0);
-  tangent.normalize();
-  const bitangent = normal.clone().cross(tangent).normalize();
+  const { tangent, bitangent } = branePlaneBasis(normal);
   if (count <= 0) return { offsets: [], tangent, bitangent, radius: 0 };
   let best: BranePlaneLayout | undefined;
   let bestBalance = Number.POSITIVE_INFINITY;
@@ -415,6 +488,7 @@ function branePlaneLayout(
       members,
       tangent,
       bitangent,
+      normal,
       columns,
     );
     const balance = Math.abs(candidate.width - candidate.height);
@@ -440,6 +514,7 @@ function branePlaneCandidate(
   members: readonly SpatialClusterObject[],
   tangent: THREE.Vector3,
   bitangent: THREE.Vector3,
+  normal: THREE.Vector3,
   columns: number,
 ): BranePlaneCandidate {
   const count = members.length;
@@ -453,7 +528,7 @@ function branePlaneCandidate(
   );
   const totalHeight = rowHeights.reduce((sum, height) => sum + height, 0) +
     Math.max(0, rows - 1) * BRANE_FOOTPRINT_GUTTER;
-  const offsets: THREE.Vector3[] = [];
+  const slots: { readonly x: number; readonly y: number; readonly row: number }[] = [];
   let totalWidth = 0;
   let rowTop = totalHeight * 0.5;
   for (let row = 0; row < rows; row += 1) {
@@ -468,14 +543,24 @@ function branePlaneCandidate(
     const y = rowTop - rowHeights[row]! * 0.5;
     let left = -rowWidth * 0.5;
     widths.forEach((width) => {
-      const x = left + width * 0.5;
-      offsets.push(
-        tangent.clone().multiplyScalar(x).addScaledVector(bitangent, y),
-      );
+      slots.push({ x: left + width * 0.5, y, row });
       left += width + BRANE_FOOTPRINT_GUTTER;
     });
     rowTop -= rowHeights[row]! + BRANE_FOOTPRINT_GUTTER;
   }
+  const arcRadius = Math.max(
+    BRANE_ARC_MIN_RADIUS,
+    totalWidth * BRANE_ARC_RADIUS_PER_WIDTH,
+  );
+  const offsets = slots.map(({ x, y, row }) =>
+    tangent.clone().multiplyScalar(x)
+      .addScaledVector(bitangent, y)
+      .addScaledVector(
+        normal,
+        arcRadius - Math.sqrt(Math.max(0, arcRadius * arcRadius - x * x)) +
+          row * BRANE_ROW_DEPTH_STEP,
+      )
+  );
   const radius = offsets.reduce(
     (current, offset, memberIndex) => Math.max(
       current,

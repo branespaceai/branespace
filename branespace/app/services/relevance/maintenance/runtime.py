@@ -12,6 +12,7 @@ from branespace.data_layer.sqlite.extensions.runtime.store import SQLiteRuntimeS
 from branespace.data_layer.sqlite.relevance.projections.store import (
     SQLiteRelevanceHostProjectionCoordinationStore,
 )
+from branespace.data_layer.sqlite.transactions.admission import SQLiteWriteAdmissionBusy
 from branespace.kernel.domain.extensions.runtime import JobState
 from branespace.kernel.domain.relevance.host_projection_jobs import (
     MAX_RELEVANCE_HOST_PROJECTION_REVISION,
@@ -36,6 +37,8 @@ from .contracts import (
     RelevanceHostProjectionRouteDrifted,
     _attempt,
 )
+from .custody import database_admission_wait
+from .diagnostics import report_maintenance_failure
 from .service import (
     RelevanceHostProjectionMaintenanceService,
     RelevanceHostProjectionReconciliation,
@@ -336,6 +339,7 @@ def run_maintenance_attempt(
         report_maintenance_attempt,
     )
 
+    record = None
     try:
         with owner._database_sessions.existing() as connection:
             store = SQLiteRelevanceHostProjectionCoordinationStore(connection)
@@ -351,7 +355,8 @@ def run_maintenance_attempt(
                 record = target.require_record(store)
     except RelevanceExactRecoveryUnavailable:
         raise
-    except Exception:
+    except Exception as error:
+        report_maintenance_failure(record, error, stage="select")
         attempt = _attempt(
             RelevanceHostProjectionMaintenanceState.RETRY,
             "relevance.maintenance.retry",
@@ -368,6 +373,7 @@ def run_maintenance_attempt(
 
 
 def _drive_maintenance_attempt(owner, record, *, exact: bool):
+    stage = "read_job"
     try:
         if record.lifecycle_state is RelevanceHostProjectionLifecycleState.OUTCOME_UNKNOWN:
             return _attempt(
@@ -403,7 +409,9 @@ def _drive_maintenance_attempt(owner, record, *, exact: bool):
                     record,
                 )
         if exact:
+            stage = "recovery_check"
             require_current_recovery_target(owner, record)
+        stage = "authority"
         authority_scope = None
         if record.inflight_operation is None:
             try:
@@ -433,12 +441,17 @@ def _drive_maintenance_attempt(owner, record, *, exact: bool):
                     invalidated,
                     more_work=True,
                 )
-        acquired = owner._acquire_job(
-            record=record,
-            authority_scope=authority_scope,
-            now=owner._now(),
-        )
+        stage = "acquire"
+        try:
+            acquired = owner._acquire_job(
+                record=record,
+                authority_scope=authority_scope,
+                now=owner._now(),
+            )
+        except SQLiteWriteAdmissionBusy:
+            return database_admission_wait(record)
         record = acquired
+        stage = "drive"
         with owner._database_sessions.existing() as connection:
             store = SQLiteRelevanceHostProjectionCoordinationStore(connection)
             return owner._drive_acquired(store=store, record=acquired)
@@ -461,7 +474,8 @@ def _drive_maintenance_attempt(owner, record, *, exact: bool):
         return owner._invalidate_record(
             record=record, reason_code="relevance.maintenance.route_drifted"
         )
-    except Exception:
+    except Exception as error:
+        report_maintenance_failure(record, error, stage=stage)
         if record is not None and record.inflight_operation is not None:
             return owner._invalidate_record(
                 record=record,

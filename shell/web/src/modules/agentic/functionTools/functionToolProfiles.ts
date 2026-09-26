@@ -6,7 +6,7 @@ import type { FunctionToolProfile } from "../../../contracts/functionTools/funct
 import type { RunRequestControls } from "../../../contracts/agents/runRequestControls";
 import type { OpenFunctionToolProfileDetails } from "../../../contracts/functionTools/profileNavigation";
 import { functionToolGrantReviewMatchesProfile } from "../../../presenter/functionToolGrantReview";
-import { FunctionToolCatalogReadinessError, FunctionToolProfileToolsChangedError } from "../../../contracts/functionTools/functionToolGrants";
+import { FunctionToolCatalogReadinessError, FunctionToolProfileToolsChangedError, type FunctionToolGrantReview } from "../../../contracts/functionTools/functionToolGrants";
 import type { WorkspaceElements } from "../workspace/view";
 import { FunctionToolReadRequestControls } from "./functionToolReadRequests";
 
@@ -25,6 +25,7 @@ export class FunctionToolProfileControls {
   readonly #settings = document.createElement("button");
   readonly #reads: FunctionToolReadRequestControls;
   #profile: FunctionToolProfile | undefined;
+  #grantReview: FunctionToolGrantReview | undefined;
   #request: AbortController | undefined;
   #refreshTask: Promise<void> | undefined;
   #refreshAgain = false;
@@ -81,6 +82,12 @@ export class FunctionToolProfileControls {
     this.root.append(this.#status, actions, this.#reads.root);
     elements.runDetailsBody.append(this.root);
   }
+
+  /** The saved profile the composer binds, for read-only presentation. */
+  get profile(): FunctionToolProfile | undefined { return this.#profile; }
+
+  /** Core's latest grant review of exactly that profile revision; forgotten once the profile or its tools change. */
+  get grantReview(): FunctionToolGrantReview | undefined { return this.#grantReview; }
 
   get selection(): FunctionToolRunSelection | undefined {
     const selection = this.limitSelection;
@@ -166,6 +173,7 @@ export class FunctionToolProfileControls {
       this.#reads.update([]);
       this.#failure = undefined;
       this.#missingSelection = undefined;
+      this.#grantReview = undefined;
     }
     this.#profile = profile;
     this.elements.runDetails.classList.remove("agentic-run-details--tool-ready");
@@ -296,6 +304,7 @@ export class FunctionToolProfileControls {
     resolvesFailure = false,
   ): void {
     const expiry = started + Math.min(review.expiresInSeconds, 60) * 1000;
+    this.#grantReview = review;
     const delegated = new Set(review.requirements.filter((item) => item.role === "agent_use" && item.operationApprovalClass === "run_delegated").map((item) => item.toolBindingId));
     this.#reads.update(this.#profile!.functionToolBindings.filter((tool) => delegated.has(tool.bindingId)));
     const missing = review.requirements.filter(
@@ -467,6 +476,7 @@ export class FunctionToolProfileControls {
     if (this.#disposed || !this.#profile) return;
     const unknown = this.#failure?.unknown === true;
     this.#readyUntil = 0;
+    this.#grantReview = undefined;
     this.#failure = {
       message: new FunctionToolProfileToolsChangedError().message + (unknown
         ? " The earlier tool refresh result is still unknown. Check its saved state before retrying." : ""),
@@ -487,6 +497,7 @@ export class FunctionToolProfileControls {
     this.#revision += 1;
     this.#request?.abort();
     this.#readyUntil = 0;
+    this.#grantReview = undefined;
     this.root.remove();
   }
 }

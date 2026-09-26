@@ -23,6 +23,7 @@ from branespace.app.services.operational_failures.relevance import (
 )
 from branespace.app.services.relevance.maintenance.contracts import (
     RelevanceHostProjectionMaintenanceAttempt,
+    RelevanceHostProjectionMaintenanceUnavailable,
 )
 from branespace.app.services.relevance.maintenance.contracts import (
     RelevanceHostProjectionMaintenanceState as State,
@@ -224,6 +225,92 @@ class RelevanceOperationalFailureTests(TestCase):
         self.assertEqual(len(service.requests), calls)
         self.assertEqual(commands.read_active_failure(self.home, failure.problem_key), failure)
         require_reporting_complete(self.home)
+
+    def test_failed_resolution_checks_retain_failure_without_poisoning_reporting(self):
+        for index, phase in enumerate(("read", "proof", "publish")):
+            with self.subTest(phase=phase):
+                original = self._create(
+                    metadata(1, source_plugin_id=f"crm.source{index}"), target=1
+                )
+                owner = fixtures._MaintenanceHarness(home=self.home, current_revision=1)
+                failure = self._fail_before_dispatch(owner, original)
+                for _ in range(3):
+                    owner.run_once()
+                calls = len(owner.requests)
+                target = (
+                    patch.object(owner, "read_recovery_record")
+                    if phase == "read"
+                    else patch.object(owner, "current_promotion_is_complete")
+                    if phase == "proof"
+                    else patch(
+                        "branespace.app.services.operational_failures.relevance._resolve_promotion"
+                    )
+                )
+                with (
+                    target as unavailable,
+                    self.assertLogs(
+                        "branespace.app.services.relevance.maintenance.diagnostics", level="WARNING"
+                    ) as diagnostic,
+                ):
+                    unavailable.side_effect = RelevanceHostProjectionMaintenanceUnavailable(
+                        "private-resolution-canary"
+                    )
+                    attempt = owner.run_once()
+                self.assertEqual(attempt.state, State.PROMOTED)
+                self.assertEqual(len(owner.requests), calls)
+                self.assertEqual(
+                    commands.read_active_failure(self.home, failure.problem_key), failure
+                )
+                require_reporting_complete(self.home)
+                self.assertIn("stage=report_resolution", diagnostic.output[0])
+                self.assertNotIn("private-resolution-canary", diagnostic.output[0])
+
+                report_maintenance_attempt(owner, attempt, captured=failure)
+
+                self.assertIsNone(commands.read_active_failure(self.home, failure.problem_key))
+                self.assertEqual(len(owner.requests), calls)
+                require_reporting_complete(self.home)
+
+    def test_successful_progress_has_no_failure_reporting_read(self):
+        owner = fixtures._MaintenanceHarness(home=self.home, current_revision=1)
+        with patch.object(
+            owner, "read_recovery_record", side_effect=RuntimeError("unavailable")
+        ) as read:
+            for state in (
+                State.APPLIED,
+                State.SEEDED,
+                State.COALESCED,
+                State.FINALIZED,
+                State.PROMOTION_RESERVED,
+                State.PROMOTED,
+                State.RECOVERED,
+            ):
+                for job_id in (None, str(uuid4())):
+                    report_maintenance_attempt(
+                        owner,
+                        RelevanceHostProjectionMaintenanceAttempt(
+                            state, f"relevance.maintenance.{state.value}", job_id
+                        ),
+                    )
+            read.assert_not_called()
+        require_reporting_complete(self.home)
+
+    def test_lost_failure_observation_still_withholds_reporting_completeness(self):
+        owner = fixtures._MaintenanceHarness(home=self.home, current_revision=1)
+        original = self._create(metadata(1), target=1)
+        with patch.object(
+            owner, "read_recovery_record", side_effect=RuntimeError("private-read-canary")
+        ):
+            report_maintenance_attempt(
+                owner,
+                RelevanceHostProjectionMaintenanceAttempt(
+                    State.RETRY, "relevance.maintenance.retry", original.job_id
+                ),
+            )
+        with self.assertRaises(OperationalStatusUnavailable):
+            require_reporting_complete(self.home)
+        self.assertIsNone(commands.read_active_failure(self.home, problem_key(original)))
+        self.assertEqual(owner.requests, [])
 
     def test_startup_imports_only_retained_uncertainty_and_is_idempotent(self):
         first = self._create(metadata(1), target=1)

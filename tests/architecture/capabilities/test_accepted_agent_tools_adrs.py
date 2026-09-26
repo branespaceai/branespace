@@ -45,6 +45,20 @@ def json_section(number: int, heading: str):
 
 
 class AcceptedAgentToolsAdrTests(unittest.TestCase):
+    def test_result_disclosure_does_not_renew_remote_invocation_readiness(self):
+        text = " ".join(companion(159).split())
+        for phrase in (
+            "catalog readiness expiry alone does not invalidate result disclosure",
+            "permanent later catalog-mismatch quarantine",
+            "never selects a newer readiness witness",
+            "an unknown operation supplies no result",
+            "every new invocation keep their existing readiness limits",
+        ):
+            self.assertIn(phrase, text)
+        self.assertIn(
+            "2026-09-26 result-release clarification", (ADR_DIRECTORY / "README.md").read_text()
+        )
+
     def test_prepared_configuration_amendment_retains_live_authority_boundaries(self):
         for number in (16, 71, 118, 148, 159):
             text = next(ADR_DIRECTORY.rglob(f"ADR-{number:03}-*.md")).read_text()

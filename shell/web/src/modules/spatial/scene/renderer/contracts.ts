@@ -42,6 +42,10 @@ export interface SpatialRendererPrimary {
   readonly sourceKind?: SpatialSourceKind;
   readonly media?: readonly SpatialRendererMedia[];
   readonly files?: readonly SpatialRendererFile[];
+  /** Canonical message identity, when this primary projects a durable message. */
+  readonly braneId?: string;
+  /** Canonical turn identity, when this primary projects a durable message. */
+  readonly turnId?: string;
   /** The ordinary reader-mode DOM message used only as a position anchor. */
   readonly element: HTMLElement;
   /** The compact card projected into CSS3D in explicit spatial mode. */
@@ -61,6 +65,52 @@ export interface SpatialRendererSatellite extends SemanticSatelliteInput {
 
 export interface SpatialRendererRelation extends SemanticRelationInput {}
 
+export type SpatialRendererTurnState =
+  | "queued"
+  | "running"
+  | "cancellation_requested"
+  | "cancelled"
+  | "completed"
+  | "failed"
+  | "outcome_unknown";
+
+export interface SpatialRendererToolActivity {
+  readonly kind: "started" | "progress" | "completed" | "failed";
+  readonly toolName: string | null;
+  readonly timestamp: string;
+}
+
+/** Canonical turn facts; the renderer never derives more than these say. */
+export interface SpatialRendererTurn {
+  readonly turnId: string;
+  readonly state: SpatialRendererTurnState;
+  readonly submittedMessageBraneId: string;
+  readonly outputMessageBraneId: string | null;
+  readonly modelProviderId: string;
+  readonly modelProviderPluginId: string;
+  readonly modelId: string;
+  readonly startedAt: string | null;
+  readonly terminalAt: string | null;
+  readonly attachmentCount: number;
+  readonly outputArtifactCount: number;
+  readonly acquiredArtifactCount: number;
+  readonly providerFailureCode: string | null;
+  readonly toolActivity: readonly SpatialRendererToolActivity[];
+  readonly awaitingApproval: boolean;
+}
+
+/** One bound provider with Core's own provider and data-egress classes. */
+export interface SpatialRendererProviderBody {
+  readonly role: "leaf_model" | "memory_embedding" | "image_generation" | "web_search";
+  readonly providerId: string;
+  readonly providerPluginId: string;
+  readonly modelId: string;
+  readonly providerClass: string | null;
+  readonly dataEgressClass: string;
+  readonly connectionTypeId: string | null;
+  readonly grantState: "active" | "missing" | "revoked";
+}
+
 export interface SpatialRendererProjection {
   readonly readerRoot: HTMLElement;
   readonly composerRoot: HTMLElement;
@@ -68,6 +118,10 @@ export interface SpatialRendererProjection {
   /** Validated cross-session semantic neighbors rendered around primaries. */
   readonly satellites?: readonly SpatialRendererSatellite[];
   readonly relations?: readonly SpatialRendererRelation[];
+  /** Canonical turn facts for run gyroscopes and provenance threads. */
+  readonly turns?: readonly SpatialRendererTurn[];
+  /** Bound providers placed by egress class around the source globe. */
+  readonly bodies?: readonly SpatialRendererProviderBody[];
 }
 
 export interface SpatialRendererInteraction extends SemanticFieldInteraction {

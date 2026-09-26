@@ -376,7 +376,7 @@ export class SpatialRecordNeighborhood {
         sequence !== this.#domainRecordQuerySequence)
         return;
       const indexingPending = error instanceof SpatialRelevanceIndexingPending;
-      if ((indexingPending || error instanceof SpatialRelevanceQueryBusy && admissionDeferrals < 3) &&
+      if ((indexingPending || error instanceof SpatialRelevanceQueryBusy) &&
         !request.signal.aborted && operations === this.options.semanticRecords?.()) {
         this.#domainRecordRetryTimer = window.setTimeout(() => {
           this.#domainRecordRetryTimer = undefined;
@@ -385,8 +385,8 @@ export class SpatialRecordNeighborhood {
           // These errors prove the read was not dispatched. Its next admission
           // includes all feedback observed while waiting.
           if (!keepCurrent) this.#domainRecordQueryKey = undefined;
-          this.refreshDomainRecordProjection(indexingPending ? admissionDeferrals : admissionDeferrals + 1, keepCurrent);
-        }, 2_000);
+          this.refreshDomainRecordProjection(indexingPending ? admissionDeferrals : Math.min(admissionDeferrals + 1, 3), keepCurrent);
+        }, indexingPending ? 2_000 : Math.min(10_000, 2_000 * 2 ** admissionDeferrals));
         return;
       }
       this.#domainRecordRelevanceState =

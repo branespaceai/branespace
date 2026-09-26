@@ -150,6 +150,10 @@ class FunctionToolRunAdmission:
             [TransactionScope, tuple[str, ...]], FunctionToolRuntimeEvidence
         ]
         | None = None,
+        read_result_release_boundary: Callable[
+            [TransactionScope, tuple[str, ...]], FunctionToolRuntimeEvidence
+        ]
+        | None = None,
     ) -> None:
         if (
             type(binding) is not SequentialAgentRunBinding
@@ -158,6 +162,8 @@ class FunctionToolRunAdmission:
             or not callable(read_current_boundary)
             or read_settlement_boundary is not None
             and not callable(read_settlement_boundary)
+            or read_result_release_boundary is not None
+            and not callable(read_result_release_boundary)
         ):
             raise FunctionToolAdmissionError("tool_run_admission_binding_invalid")
         self._binding = binding
@@ -222,6 +228,11 @@ class FunctionToolRunAdmission:
         self._read_current_boundary = read_current_boundary
         self._read_settlement_boundary = (
             read_current_boundary if read_settlement_boundary is None else read_settlement_boundary
+        )
+        self._read_result_release_boundary = (
+            read_current_boundary
+            if read_result_release_boundary is None
+            else read_result_release_boundary
         )
         self._owner_thread = get_ident()
         self._checking = False
@@ -355,7 +366,7 @@ class FunctionToolRunAdmission:
             raise FunctionToolAdmissionError("tool_result_source_binding_invalid")
         self._check(scope=scope, selected=None, model_only=True)
         for binding_digest in source_binding_digests:
-            self._check(scope=scope, selected=binding_digest)
+            self._check(scope=scope, selected=binding_digest, result_release=True)
 
     def require_rejection_record_current(self, *, scope: TransactionScope) -> None:
         """Admit content-free refusal metadata after a known no-Move decision.
@@ -375,6 +386,7 @@ class FunctionToolRunAdmission:
         selected: str | None,
         model_only: bool = False,
         settlement: bool = False,
+        result_release: bool = False,
     ) -> tuple[ToolLeafConsumerRequirement, ...]:
         if self._closed or get_ident() != self._owner_thread or self._checking:
             raise FunctionToolAdmissionError("tool_run_admission_unavailable")
@@ -399,7 +411,13 @@ class FunctionToolRunAdmission:
                     else (selected,)
                 )
             )
-            boundary = self._read_settlement_boundary if settlement else self._read_current_boundary
+            boundary = (
+                self._read_result_release_boundary
+                if result_release
+                else self._read_settlement_boundary
+                if settlement
+                else self._read_current_boundary
+            )
             evidence = boundary(scope, selected_bindings)
             if type(evidence) is not FunctionToolRuntimeEvidence:
                 raise FunctionToolAdmissionError("tool_runtime_evidence_invalid")
@@ -425,7 +443,9 @@ class FunctionToolRunAdmission:
                 if model_only or (selected is not None and binding.digest != selected):
                     continue
                 found = True
-                risk = self._require_leaf(evidence, binding, leaf, remote_observations)
+                risk = self._require_leaf(
+                    evidence, binding, leaf, remote_observations, result_release=result_release
+                )
                 provider_manifest = _exact_manifest(
                     evidence,
                     binding.payload["provider_plugin_id"],
@@ -486,11 +506,14 @@ class FunctionToolRunAdmission:
         finally:
             self._checking = False
 
-    def _require_leaf(self, evidence, binding, leaf, remote_observations):
+    def _require_leaf(self, evidence, binding, leaf, remote_observations, *, result_release=False):
         value = binding.payload
         if value["source_class"] == "remote_mcp":
             prepared = self._remote_tools[binding.digest]
-            prepared._require_current_with_observations(remote_observations)
+            if result_release:
+                prepared._require_result_release_with_observations(remote_observations)
+            else:
+                prepared._require_current_with_observations(remote_observations)
             expected = prepared.authority_scope
             if prepared._route._runtime_snapshot is not evidence.runtime or (
                 leaf.schema_id,
@@ -698,6 +721,7 @@ class FunctionToolRunAdmission:
         self._requirements = None
         self._read_current_boundary = None
         self._read_settlement_boundary = None
+        self._read_result_release_boundary = None
 
     def __copy__(self):
         raise TypeError("tool_run_admission_is_nonserializable")

@@ -4,7 +4,14 @@ import { isSendShortcut } from "@brane-uikit";
 import type { RunRequestControlsSource } from "../../../contracts/agents/runRequestControls";
 import type { OpenFunctionToolProfileDetails } from "../../../contracts/functionTools/profileNavigation";
 import type { Disposable, FrontendContributionModule, FrontendModuleRuntime, FrontendViewContext, FrontendViewController } from "../../../composition/contracts";
-import type { AgenticHostOperations, AgenticRuntimeOperations, AgenticViewOperations, AgentSessionSummary, AgentSessionView } from "../../../contracts/agents/agentic";
+import type {
+  AgentSessionSummary,
+  AgentSessionView,
+  AgenticHostOperations,
+  AgenticRuntimeOperations,
+  AgenticViewOperations,
+  ModelOnlyRunAuthority,
+} from "../../../contracts/agents/agentic";
 import { CONTEXTUAL_FUNCTION_TOOLS, TEXT_FUNCTION_TOOLS, FUNCTION_TOOL_FAMILY } from "../../../contracts/functionTools/functionTools";
 import { AGENTIC_SPATIAL_EXTENSION_TARGET, type AgenticSpatialSurfaceV3, type SpatialSemanticNavigationTarget } from "../../../contracts/relevance/spatial";
 import { bindUiTooltips, setUiTooltip, type UiTooltipBinding } from "../../../host/ui/tooltipOverlay";
@@ -19,7 +26,7 @@ import { ArtifactCompositionController, MAX_COMPOSED_ARTIFACTS } from "../artifa
 import { OutputArtifactActions } from "../artifacts/outputActions";
 import { FunctionToolRunControls } from "../functionTools/functionToolControls";
 import { FunctionToolReceiptControls } from "../functionTools/functionToolReceipts";
-import { ProfileSelectionController } from "../profiles/selection";
+import { ProfileSelectionController, type FunctionToolProfileReadiness } from "../profiles/selection";
 import { authorityGrantKind } from "../profiles/catalog";
 import { RequestScope } from "../lifecycle/requests";
 import { SessionController, SESSION_ACTIVE_POLL_MS } from "../sessions/session";
@@ -33,6 +40,7 @@ import { SpatialCandidateGeneration, SpatialNeighborhoodQueryLane } from "../sem
 import { SpatialNeighborhoodController } from "../semantic/neighborhood";
 import { SpatialMessagePresentationReader } from "../semantic/media";
 import { SpatialSurfacePublisher } from "../semantic/surface";
+import { spatialProviderBodies, spatialTurnFacts } from "../semantic/facts";
 import "./agentic.css";
 import "../artifacts/attachments.css";
 import "../functionTools/functionTools.css";
@@ -144,6 +152,9 @@ class AgenticWorkspaceController implements FrontendViewController {
   #functionToolAttention = false;
   #computerAttention = false;
   #constructionAttention = false;
+  #publishedAuthority: ModelOnlyRunAuthority | undefined;
+  #publishedToolProfile: FunctionToolProfileReadiness["profile"];
+  #publishedGrantReview: FunctionToolProfileReadiness["grantReview"];
   #responseConstruction: ResponseConstructionController | undefined;
   #elements: WorkspaceElements | undefined;
   #recoveryNotice: ConversationRecoveryNotice | undefined;
@@ -199,7 +210,12 @@ class AgenticWorkspaceController implements FrontendViewController {
       isUncertain: () => this.#turns?.uncertain ?? false, request,
       recoveryPollDelay: () => this.#turns?.reconciliationDelayMs ?? SESSION_ACTIVE_POLL_MS,
       onSelected: (view) => this.applySessionProjection(view),
-      onActivity: (activity) => this.#projection?.applySessionActivity(activity),
+      onActivity: (activity) => {
+        this.#projection?.applySessionActivity(activity);
+        // Tool observations are rare and change the spatial run projection;
+        // text deltas stream far too often to republish the scene for each.
+        if (activity.kind.startsWith("tool_")) this.#spatialSurface.notify();
+      },
       activityCursors: () => this.#projection?.activityCursors ?? new Map(),
       recoverSubmission: () => this.#turns?.recoverSubmission() ?? Promise.resolve(),
       onReadFailed: () => this.#neighborhood.sessionReadFailed(), onChange,
@@ -235,6 +251,14 @@ class AgenticWorkspaceController implements FrontendViewController {
     this.#spatialSurface = new SpatialSurfacePublisher({
       viewId: context.view.id, getSession, neighborhood: this.#neighborhood,
       resolveMessagePresentation: (query) => media.resolve(query), navigateToTarget: bindings.onNavigateSemanticTarget,
+      getTurnFacts: () => spatialTurnFacts(
+        getSession(), (turnId) => this.#projection?.liveActivity(turnId), this.awaitingApproval(),
+      ),
+      getProviderBodies: () => spatialProviderBodies(
+        this.#profiles.authority,
+        this.#profiles.toolProfiles?.profile,
+        this.#profiles.toolProfiles?.grantReview,
+      ),
     });
     this.#runControlsSubscription = bindings.runControls?.subscribe(() => this.#profiles.runControlsChanged());
     this.#sessionSummarySubscription = bindings.subscribeAgentSessionSummary?.(this.#sessionId, (summary) => this.#session.observeCatalogSessionSummary(summary));
@@ -570,10 +594,32 @@ class AgenticWorkspaceController implements FrontendViewController {
   private notifyApprovalAttention(): void {
     try { this.bindings.onComputerOperationApprovalAttentionChange?.(this.context.view.id, this.#computerAttention || this.#functionToolAttention || this.#constructionAttention); }
     catch { /* Attention cannot affect approval custody or the exact decision path. */ }
+    this.#spatialSurface.notify();
+  }
+
+  /** Whether any local approval currently blocks this view's active work. */
+  private awaitingApproval(): boolean {
+    return this.#computerAttention || this.#functionToolAttention || this.#constructionAttention ||
+      this.#approval.pending || this.#responseConstruction?.pending === true;
   }
 
 
   private updateCommandAvailability(): void {
+    // Authority inspection and the Tool Profile grant review carry the
+    // provider egress facts the spatial scene presents; republish only when
+    // one of those Core results changed.
+    const toolProfile = this.#profiles.toolProfiles?.profile;
+    const grantReview = this.#profiles.toolProfiles?.grantReview;
+    if (
+      this.#profiles.authority !== this.#publishedAuthority ||
+      toolProfile !== this.#publishedToolProfile ||
+      grantReview !== this.#publishedGrantReview
+    ) {
+      this.#publishedAuthority = this.#profiles.authority;
+      this.#publishedToolProfile = toolProfile;
+      this.#publishedGrantReview = grantReview;
+      this.#spatialSurface.notify();
+    }
     const elements = this.#elements;
     if (elements === undefined) {
       return;

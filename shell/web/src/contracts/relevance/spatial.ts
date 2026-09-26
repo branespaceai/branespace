@@ -396,6 +396,73 @@ export type SpatialSemanticNeighborhoodFreshness =
   | "refreshing"
   | "degraded";
 
+export type SpatialTurnState =
+  | "queued"
+  | "running"
+  | "cancellation_requested"
+  | "cancelled"
+  | "completed"
+  | "failed"
+  | "outcome_unknown";
+
+/** One disposable live tool observation the browser already holds. */
+export interface SpatialToolActivityFact {
+  readonly kind: "started" | "progress" | "completed" | "failed";
+  readonly toolName: string | null;
+  readonly timestamp: string;
+}
+
+/**
+ * Canonical facts about one durable turn that the Agentic view already holds,
+ * reduced to identity, state, the exact model that answered, artifact counts
+ * and the browser's disposable live tool activity. No text, arguments,
+ * results, prompts, secrets or context selection cross this seam, and no
+ * fact here claims which earlier messages were disclosed to the model.
+ */
+export interface SpatialTurnFact {
+  readonly turnId: string;
+  readonly state: SpatialTurnState;
+  readonly submittedMessageBraneId: string;
+  readonly outputMessageBraneId: string | null;
+  readonly modelProviderId: string;
+  readonly modelProviderPluginId: string;
+  readonly modelId: string;
+  readonly createdAt: string;
+  readonly startedAt: string | null;
+  readonly terminalAt: string | null;
+  readonly attachmentCount: number;
+  readonly outputArtifactCount: number;
+  readonly acquiredArtifactCount: number;
+  readonly providerFailureCode: string | null;
+  readonly toolActivity: readonly SpatialToolActivityFact[];
+  /** True while a local approval blocks this turn's work. */
+  readonly awaitingApproval: boolean;
+}
+
+export type SpatialProviderRole =
+  | "leaf_model"
+  | "memory_embedding"
+  | "image_generation"
+  | "web_search";
+
+/**
+ * One provider bound to the current Agent Profile, carrying Core's own
+ * data-egress class and grant state from the run authority inspection or the
+ * Tool Profile grant review. The provider class is present only when that
+ * source reports it. The scene places the body by egress class; the
+ * classification is Core's, never inferred from a plugin name or endpoint.
+ */
+export interface SpatialProviderBody {
+  readonly role: SpatialProviderRole;
+  readonly providerId: string;
+  readonly providerPluginId: string;
+  readonly modelId: string;
+  readonly providerClass: string | null;
+  readonly dataEgressClass: string;
+  readonly connectionTypeId: string | null;
+  readonly grantState: "active" | "missing" | "revoked";
+}
+
 /**
  * Same-realm, presentation-only seam between two audited bundled modules.
  * It carries no Core client, durable mutation, bearer, presenter material, or
@@ -425,6 +492,10 @@ export interface AgenticSpatialSurfaceV3 {
     | "indexing_needs_attention"
     | undefined;
   getSemanticFocus?(): SpatialSemanticFocus | undefined;
+  /** Bounded canonical turn facts for the rendered conversation. */
+  getTurnFacts?(): readonly SpatialTurnFact[];
+  /** Providers bound to the current Profile with Core's egress classification. */
+  getProviderBodies?(): readonly SpatialProviderBody[];
   /** Explicitly starts a fresh related-conversation read for the current view. */
   refreshSemanticNeighborhood?(): void;
   /** Loads one exact continuation page, when the current v2 projection has one. */

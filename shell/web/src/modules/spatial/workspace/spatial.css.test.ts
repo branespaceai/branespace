@@ -294,6 +294,46 @@ describe("spatial reader CSS contract", () => {
   });
 });
 
+describe("spatial scene CSS contract", () => {
+  test("lights the full scene from one hologram token with a theme fallback", () => {
+    const palette = ruleBody(".spatial-enhancement");
+    expect(palette).toContain(
+      "--spatial-hologram: var(--br-spatial-hologram, var(--br-accent))",
+    );
+    expect(ruleBody(".spatial-enhancement--full")).toContain(
+      "var(--spatial-scene-background)",
+    );
+  });
+
+  test("keeps the atmosphere decorative, static and behind the scene", () => {
+    const atmosphere = ruleBody(".spatial-enhancement--full .spatial-atmosphere");
+    expect(atmosphere).toContain("radial-gradient(");
+    expect(atmosphere).toContain("var(--spatial-scene-background)");
+    expect(atmosphere).not.toContain("animation");
+    expect(
+      ruleBody(".spatial-enhancement--full .spatial-atmosphere::after"),
+    ).toContain("pointer-events: none");
+    expect(ruleBody(".spatial-atmosphere")).toContain("z-index: -1");
+  });
+
+  test("styles full-spatial cards without owning their CSS3D geometry", () => {
+    const card = ruleBody(".spatial-enhancement--full .spatial-card");
+    expect(card).toContain("var(--spatial-hologram)");
+    expect(card).not.toContain("transform:");
+    expect(card).not.toContain("width:");
+    expect(card).not.toContain("min-height:");
+    expect(
+      ruleBody(".spatial-enhancement--full .spatial-card::after"),
+    ).toContain("pointer-events: none");
+    expect(
+      ruleBody(".spatial-enhancement--full .spatial-source-card__face"),
+    ).toContain("var(--spatial-hologram)");
+    expect(
+      ruleBody(".spatial-enhancement--full .spatial-three-canvas"),
+    ).toContain("opacity: 1");
+  });
+});
+
 describe("CSS contract rule selection", () => {
   test("matches grouped selectors without borrowing descendant declarations", () => {
     const css = ".parent .target { display: block; } /* grouped hidden controls */\n" +

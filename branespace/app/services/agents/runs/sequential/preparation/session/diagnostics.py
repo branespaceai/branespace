@@ -20,6 +20,7 @@ def report_run_failure(*, turn_id=None, challenge_id=None, stage, error=None):
             "execution",
             "initialization",
             "credential_preparation",
+            "artifact_approval",
         }:
             return
         sites, seen = [], set()

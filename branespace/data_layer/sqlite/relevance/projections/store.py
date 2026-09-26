@@ -18,6 +18,7 @@ from branespace.data_layer.sqlite.serialization.json_codec import (
     decode_json,
     encode_canonical_json,
 )
+from branespace.data_layer.sqlite.transactions.admission import defer_unstarted_write
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.extensions.runtime import JobState
 from branespace.kernel.domain.relevance.host_projection_jobs import (
@@ -474,19 +475,20 @@ class SQLiteRelevanceHostProjectionCoordinationStore:
         now: str,
     ) -> RelevanceHostProjectionCoordinationRecord:
         try:
-            return _operations.begin_operation(
-                self._connection,
-                current=self._exact_record(job_id, authorization_digest),
-                expected_acquisition_generation=expected_acquisition_generation,
-                expected_checkpoint_revision=expected_checkpoint_revision,
-                expected_target_revision=expected_target_revision,
-                operation_id=operation_id,
-                operation_kind=operation_kind,
-                from_revision=from_revision,
-                through_revision=through_revision,
-                batch_digest=batch_digest,
-                now=now,
-            )
+            with defer_unstarted_write(self._connection):
+                return _operations.begin_operation(
+                    self._connection,
+                    current=self._exact_record(job_id, authorization_digest),
+                    expected_acquisition_generation=expected_acquisition_generation,
+                    expected_checkpoint_revision=expected_checkpoint_revision,
+                    expected_target_revision=expected_target_revision,
+                    operation_id=operation_id,
+                    operation_kind=operation_kind,
+                    from_revision=from_revision,
+                    through_revision=through_revision,
+                    batch_digest=batch_digest,
+                    now=now,
+                )
         except sqlite3.IntegrityError as exc:
             raise RelevanceHostProjectionValidationError(
                 "host relevance projection operation violated durable coordination."

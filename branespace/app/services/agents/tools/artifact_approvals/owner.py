@@ -12,6 +12,9 @@ from uuid import uuid4
 from branespace.app.services.agents.runs.sequential.execution.currentness.transactions import (
     runtime_currentness_transaction,
 )
+from branespace.app.services.agents.runs.sequential.preparation.session.diagnostics import (
+    report_run_failure,
+)
 from branespace.app.services.agents.tools.execution.artifact_custody import AcquiredRunArtifact
 from branespace.app.services.governance.local_access.web_shell_presenter import (
     InMemoryWebShellPresenterRegistry,
@@ -345,7 +348,10 @@ class ComputerArtifactApprovalOwner:
             with runtime_currentness_transaction(self._transactions) as scope:
                 self._require_current(scope)
                 self._active(lambda: None)
-        except Exception:
+        except Exception as error:
+            report_run_failure(
+                challenge_id=self._challenge_id, stage="artifact_approval", error=error
+            )
             return self.invalidate_pending()
         if expired or elapsed:
             return self.invalidate_pending("expired" if expired else "invalidated")
