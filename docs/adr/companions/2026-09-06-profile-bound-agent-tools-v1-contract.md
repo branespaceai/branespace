@@ -10,6 +10,161 @@ require separate conformance evidence. Existing published packages remain exact.
 
 ## Contract rules
 
+### Generic typed execution context (amended 2026-09-27)
+
+This additive opt-in replaces the read-only execution restriction only for
+explicitly declared typed tools. Arbitrary plugin-defined request and response
+schemas remain ordinary exact ADR-117 packages; no SQL, record, business-status
+or field-name interpretation enters generic tool admission. Existing typed-read,
+OAuth and MCP paths, frozen v1 bindings and all public package bytes retain their
+meaning. The new rules below take precedence only for execution-context tools.
+The installed provider is trusted same-user code with `containment=none`.
+
+An `AgentToolContractFamily` may additionally declare `execution_context`, an
+inert closed mapping with these exact fields:
+
+```json
+{
+  "schema_id": "agent.tool.execution_context.v1",
+  "schema_version": 1,
+  "host_services": []
+}
+```
+
+`schema_version` is the integer 1, never a boolean. `host_services` contains
+zero to eight distinct versioned `service_id` values, each in an exact object
+`{service_id, scope}` whose `scope` is a canonical JSON object. The whole
+descriptor is bounded to 32,768 canonical UTF-8 bytes. Its digest is
+H(`agent.tool.execution_context.v1`, the complete descriptor). Registration
+pins it to the provider's exact activated release and existing typed projection,
+package and independent policy sidecars. A missing declaration never opts in.
+
+The additive public leaf is
+`branespace.plugin_api.runtime.agent_tool_execution_context_v1`, exporting only
+`AgentToolExecutionContextV1`. The handler receives `(envelope, context)` and
+returns its unchanged ordinary package response. The protocol has exactly
+`invoke(service_id, payload)` and `complete(receipt)`; it exposes no registry,
+storage, resolver, credential getter or ambient invoker. Both methods require
+the exact live invocation and originating thread. Copying, serialization,
+post-close use and cross-thread use reject. The host revokes the context before
+durable settlement and on every callback exit; closing is not cancellation or
+rollback and cannot recreate the context after restart.
+
+`invoke` admits only an exact declared service with a host-prepared adapter.
+The adapter validates its own closed scope and request/result schemas. Every
+call checks current Run authority, grants and service-source fingerprint before
+entry. At most 64 calls are admitted in one context; request and result each
+have a 65,536 canonical UTF-8 byte ceiling in addition to service-specific
+limits. There is no dynamic service discovery, nested general capability call,
+implicit service selection, cross-plugin runtime import or per-business Core
+adapter requirement. An empty service list supports arbitrary declared local
+effects implemented by the provider under its exact registered contract.
+
+`complete` accepts exactly `settlement`, `effect_certainty`, `failure_kind`,
+`recovery`, and `diagnostic_code`, using the existing tool-observation closed
+enums and invariants. Successful settlement requires null failure and diagnostic
+and `recovery=engine_may_replan`; failed settlement requires an admitted failure
+and closed diagnostic. A confirmed-effect failure requires `recovery=stop`.
+No schema, invocation, actor, provider, authority or approval selector is accepted:
+the enclosing host-created context supplies that identity. `complete` returns
+no result and records one invocation-bound acknowledgement, never early durable
+settlement. Duplicate completion and subsequent `invoke` reject. A normal
+return still requires complete package/result validation and host settlement.
+
+The acknowledgement is a trusted contract acknowledgement, not independent
+side-effect proof or a containment claim. `no_effect` may describe a trusted
+no-op but never lowers registered risk, effect floor or required approval.
+Host adapter evidence is monotone: unknown dominates confirmed, which dominates
+no effect. A provider receipt cannot erase a confirmed host effect or close
+an unknown one. A well-formed `no_effect` receipt contradicting a confirmed host
+effect becomes a failed confirmed-effect observation with `recovery=stop`, no
+business result and no retry; it cannot silently become a successful receipt.
+Missing or malformed acknowledgement, callback exception (including after `complete`),
+lost dispatch/settlement acknowledgement or custody loss after possible dispatch
+takes the existing `outcome_unknown` path. It never defaults to `no_effect`.
+A bounded acknowledged known effect survives invalid/oversized business output
+as a failed `response_invalid`, confirmed-effect, `recovery=stop` observation;
+it supplies no business result or retry. Unknown evidence cannot use that path.
+
+Execution-context tools require additive `agent.tool.binding.v2` saved records.
+Their closed fields are the unchanged v1 fields plus
+`execution_context_digest` and `host_service_bindings`; `schema_id` and integer
+`schema_version` identify v2. Each service binding contains only `service_id`
+and `binding_fingerprint`, in descriptor order with the same exact service set.
+The array is bounded to 8,192 canonical UTF-8 bytes. The binding digest is
+H(`agent.tool.binding.v2`, the complete record). Old v1 records, validators,
+digest preimages and historical grants are unchanged and never auto-upgraded.
+Binding-set, Agent-use and model disclosures commit the exact selected record;
+changes require ordinary explicit selection and current exact grants.
+
+The additive leaf `agent.tool.execution.authority_scope.v1` contains exactly
+integer `schema_version=1`, `saved_tool_binding_digest`,
+`execution_context_digest`, `host_service_bindings`, and `effective_policy`.
+It uses the existing scoped-authority digest protocol. All service bindings are
+prepared before Run creation; argument approval cannot mint a new leaf scope.
+The Engine remains caller and grant holder. Registered leaf policy, the
+providerless Agent-use gate, live exact grants, current release/source authority
+and exact per-operation argument approval remain conjunctive. A descriptor,
+service name or provider acknowledgement confers none of them. Physical and
+regulated financial effects remain excluded.
+Prepared service operations must fit the registered tool's risk, effect and
+egress policy before dispatch. A read-only tool cannot acquire a mutation
+service allowance and rely on post-effect receipt rejection as its guard.
+
+Service preparation may inspect inert authority coordinates without dispatch
+or grants; it does not read source records. Every selected dependency contributes
+its exact authority fingerprint and egress classification. Mere optional
+connection declarations do not classify a secretless local tool as remote.
+Zero-service contexts admit local/no-egress execution only. A selected service's
+actual egress must fit the tool's registered floor; remote backing cannot be
+relabeled local. Changing mode, connection, release or relevant settings
+invalidates prepared service authority, including change-back. Direct typed
+static-secret access remains excluded; the execution context adds no credential
+interface and does not replace ADR-160's OAuth context.
+
+#### Optional same-plugin domain-record service
+
+`domain.records.service.v1` is one host-composed adapter. Its scope is exactly
+`{record_access: [{record_type_id, operations}]}` with at most 32 distinct types
+declared by the exact provider plugin. Each nonempty operation array is a
+distinct subset of `describe`, `query`, `read`, `create`, `replace`, `tombstone`.
+There are no wildcards or caller-selected plugin/authority coordinates. The
+service fingerprint commits the allowed operations, exact type declarations
+and complete current selected-source authority. It uses existing ADR-150/154
+commands rather than direct storage, SQL or a second record state machine.
+The optional public helper leaf
+`branespace.plugin_api.runtime.domain_records.service_v1` exports only
+`DOMAIN_RECORD_SERVICE_ID` and `DomainRecordServiceV1`. The constant is the
+service id above; the helper encodes the closed methods below over `context.invoke`
+and grants no additional authority or direct host access.
+
+The request grammar is closed per operation:
+
+| Operation | Exact fields (besides `operation`) |
+| --- | --- |
+| `describe` | none |
+| `query` | `record_type_id`, integer `limit` from 1 through 50, optional `cursor` |
+| `read` | `record_type_id`, `record_id` |
+| `create` | `record_type_id`, `document` |
+| `replace` | `record_type_id`, `record_id`, positive integer `expected_revision`, `document` |
+| `tombstone` | `record_type_id`, `record_id`, positive integer `expected_revision` |
+
+Describe discloses only admitted schemas, references and display declarations.
+Query returns the existing bounded display page and cursor; read returns a
+canonical record with its document, or null. Mutations return canonical state,
+record id, revision and corpus revision without host action identifiers. The
+host chooses the actor, Engine caller, origin and fresh action UUID; a plugin
+cannot borrow its own ambient grant or provide an idempotency selector.
+
+Every operation rechecks the prepared selected authority and current Run policy;
+the existing external-source grant is conjunctive with Engine Agent-use and leaf
+grants. Full schema validation, immutable record versions, expected revision CAS,
+transactional authority checks, remote idempotency and uncertain-outcome rules
+remain with the existing record owner. Host-private effect evidence is retained
+independently of plugin catches or replies. This admits no mirror, record writer,
+database handle, connection secret or mutation bypass. Ordinary trusted CRUD
+callers retain their existing defaults and semantics.
+
 ### Explicit Response-Construction Selection (2026-09-21)
 
 The former saved-defaults amendment's combined Setting coordinate
@@ -1860,6 +2015,49 @@ without treating the uncertain POST result as success. No incomplete prefix,
 elapsed timeout or client error can become readiness evidence, release an
 unresolved credential fence or authorize another possibly dispatched operation.
 
+The coordinated ADR-159/170 2026-09-27 remote preflight amendment extends only
+this new-preparation path to a fresh ordinary task message on one exact live
+paired channel route. The host validates its private channel-turn admission and
+performs duplicate lookup before preflight; Profile preparation and the durable
+session-turn claim follow preflight. The private context binds the route and
+revision, external message identity, original saved Profile and exact selected
+source/client/connection targets. The remote principal cannot supply another
+Profile, target, command or command origin. Public catalog-discovery commands
+retain their local-origin admission; the private path retains remote provenance.
+
+Every selected target must resolve the original valid canonical observed
+lineage and unchanged saved selection before network work. An expired witness
+or one with at most 60,000 milliseconds remaining permits at most one new
+discovery for that target and message. Missing or corrupt lineage, changed
+source/client/connection or definitions, and unavailable or revoked exact grants
+fail closed instead of being treated as a readiness-expiry condition. Refresh
+uses only the existing exact catalog grant and independently admitted credential
+authority; it creates no grant, consent, Profile revision or new tool selection.
+
+The existing canonical catalog-operation journal and stable command key,
+bound to the route revision, message and target, fence duplicate dispatch.
+There is no separate durable preflight object. Pending or unknown discovery
+blocks another dispatch, including for a new message; only independently
+admitted known-current metadata can subsequently support preparation. An
+uncertain preflight result stops its attempt and is never automatically retried.
+The private context is finite and revocable. Route/Profile currentness and
+stop/cancellation are checked before reservation, DNS, catalog credential
+release, request dispatch and response admission alongside the operation's
+existing authority checks. The context cannot extend an operation's lifetime.
+Independent OAuth maintenance checks the route before initiation and after
+settlement; its original credential owner completes any already admitted
+exchange under its own live authority and uncertainty fences. Remote revocation
+does not claim to undo or cancel an already dispatched credential exchange.
+
+Only a complete, exactly equivalent canonical observation may join the original
+selection for new preparation. The fixed 300,000-millisecond observation
+interval, permanent mismatch quarantine including change-back, and every
+already prepared tool's pinned witness and deadline remain unchanged. Fresh
+remote messages may prepare new Runs; they cannot renew a retained Run.
+Status, approval and cancellation messages, startup, timers and per-tool
+invocations never trigger catalog discovery. These rules introduce no generic
+remote catalog command, local-origin impersonation or automatic uncertain retry.
+
 For a selected profile, the trusted Shell presents one profile-level
 tool-aware-model scope, its current context-egress v4 scope, and the
 complete Agent-use and leaf-effect scope set for every selected tool. One
@@ -2051,6 +2249,8 @@ branespace.plugin_api.contracts.model_infer_tools_v1
 branespace.plugin_api.contracts.mcp_catalog_read_v1
 branespace.plugin_api.contracts.mcp_tool_invoke_v1
 branespace.plugin_api.runtime.agent_tool_contributions_v1
+branespace.plugin_api.runtime.agent_tool_execution_context_v1
+branespace.plugin_api.runtime.domain_records.service_v1
 branespace.plugin_api.runtime.agent_run_provider_context_v2
 branespace.plugin_api.runtime.remote_tool_client_v1
 branespace.plugin_api.runtime.remote_connection_context_v1
@@ -6335,3 +6535,56 @@ origins and older profiles report this optional source absent rather than
 borrowing Web or execute authority. No remote MCP binary/media lane, ambient
 workspace ingestion, model-provider filesystem read, automatic retry, automatic
 approval, or restart resumption is introduced.
+
+## Retained remote registration and dispatch clarifications
+
+Clarification on 2026-09-07: the explicit gateway choice is an event-backed selection brane for one source and
+connection, separate from both normalized source and client commitments. Save and clear use an exact
+predecessor revision; clearing or replacing the selection invalidates its captured discovery custody. Restart
+preserves inspectable intent, never an options token, grant, handler, catalog definition, or dispatch context.
+The companion closes these selection events and their typed relation to existing connection events.
+
+Clarification on 2026-09-07: remote source and client registration use closed inert records. Core derives the
+client's two policy digests only after joining its distinct ordinary providers, retained handlers, and exact
+package sidecars to the same activated release. A source joins its owner's exact connection declaration; OAuth
+selectors alone cannot establish registration eligibility. The companion fixes these record shapes.
+Publication creates no selection or operation context and performs no connection or credential access.
+Normalized source and client bindings remain separate commitments. The host's connection-revision fence uses
+the latest canonical connection lifecycle event, so coincident timestamps cannot preserve a stale selection.
+This leaves ADR-074's existing connection-binding digest unchanged.
+
+Amended in place on 2026-09-07: the custom-source creation and replacement facts now include the complete
+closed non-secret source content, rather than its digest alone, so canonical events can reconstruct the
+accepted brane. The exact connection relation targets that connection's unique earlier creation event using
+the existing event participant type. Its digest commits the connection id and creation-event id; no second
+connection identity or credential-bearing source object is introduced. Disabled sources cannot be updated or
+re-enabled; deletion remains terminal. The companion fixes replay and projection mechanics under the existing
+ownership and CAS rules.
+
+Clarification on 2026-09-07: `connection.endpoint.v1` commits the exact sealed HTTPS endpoint without
+normalization or network admission. Projection retains declaration and field provenance; strict destination
+policy admits the exact value before dispatch; canonicalization cannot silently retarget a granted source.
+
+Only `ai.branespace.core.remote_tool_catalog_caller` receives the source-only catalog-caller exception: no
+runtime, provider, stewardship, or invoke authority. `ai.branespace.core.tools` stewards the fixed MCP
+packages. MCP wire/session behavior belongs to the gateway plugin. Its one-operation remote connection context
+exposes only the sealed endpoint, exact argument schema, conditional credential access, durable one-use
+dispatch marker, and conditional raw bearer-response admission. No shared connection resolver, arbitrary
+setting, vault, network client, or cross-plugin runtime import is exposed. ADR-160 governs the exact-instance
+OAuth and bearer-response joins.
+
+Clarification on 2026-09-08: static-MCP recipient acceptance is event-backed, with accepted/invalidated
+revisions and a separate signed recipient review coupled to exact catalog grants. Replay restores metadata
+only; repair requires fresh explicit rebind/regrant.
+
+Clarification on 2026-09-07: dispatch-marker acknowledgement returns the host's exact monotonic cutoff. The
+tighter Run, approval, or policy deadline constrains credential access, connection establishment, and every
+catalog page. Invalid, expired, missing, or lost acknowledgement permits no request or bearer release;
+ADR-160's credential and response-admission fences remain mandatory.
+
+Amended in place on 2026-09-07: the frozen event table omitted the durable prefix required by the one-use
+marker. Catalog operations now include reservation and dispatch-start events, as branes with exact
+connection/grant causes. Replay retains interrupted prefixes without contexts or retry authority. Only
+complete admitted metadata is durable; definitions expire and require fresh discovery after custody loss.
+Rejection proves no catalog was admitted, not absence of a request. The companion fixes record and CAS
+mechanics.

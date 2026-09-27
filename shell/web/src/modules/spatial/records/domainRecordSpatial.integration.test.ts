@@ -90,6 +90,7 @@ describe("generic record spatial projection", () => {
     const domainRecords = domainRecordOperations();
     const semanticRecords = semanticRecordOperations("message-brane-old");
     const onOpenRelevancePermissions = vi.fn();
+    const onOpenIndexing = vi.fn();
     let notifyRelevanceAuthorizationChange: (() => void) | undefined;
     let contribution: ExtensionContribution<AgenticSpatialSurfaceV3> | undefined;
     const module = createSpatialModule({
@@ -97,6 +98,8 @@ describe("generic record spatial projection", () => {
       semanticRecords: () => semanticRecords,
       catalogRevision: () => 1,
       onOpenRelevancePermissions,
+      onOpenIndexing,
+      sourceName: id => ({ "example.customers": "Customer records", "example.inventory": "Inventory" })[id],
       subscribeRelevanceAuthorizationInvalidation(listener) {
         notifyRelevanceAuthorizationChange = listener;
         return { dispose() {} };
@@ -398,7 +401,10 @@ describe("generic record spatial projection", () => {
       .toContain("spatial-enhancement--full");
 
     semanticRecords.queryPagedSpatialSemanticRecordNeighborhood
-      .mockResolvedValue(relevanceProjection("partial"));
+      .mockResolvedValue({ ...relevanceProjection("partial"), sourceDiagnostics: [
+        { sourcePluginId: "example.customers", state: "failed", failureCode: "relevance.scoped_grant_unavailable" },
+        { sourcePluginId: "example.inventory", state: "failed", failureCode: "relevance.ranking_unavailable" },
+      ] });
     turnId = "turn-3";
     notifySpatialChange?.();
     await waitFor(() =>
@@ -414,7 +420,18 @@ describe("generic record spatial projection", () => {
         ".spatial-reader-domain-record-card",
       )?.inert,
     ).toBe(false);
-    expect(document.body.querySelector<HTMLElement>(".spatial-status")?.hidden).toBe(true);
+    expect(document.body.querySelector<HTMLElement>(".spatial-status")?.hidden).toBe(false);
+    expect(document.body.querySelector(".spatial-status")?.textContent)
+      .toContain("Permission to search Customer records could not be confirmed.");
+    expect(document.body.querySelector(".spatial-status")?.textContent)
+      .toContain("Indexing needs attention for Inventory.");
+    expect(document.body.querySelector(".spatial-status")?.textContent).not.toContain("example.");
+    document.body.querySelector<HTMLButtonElement>(".spatial-relevance-permissions")?.click();
+    expect(onOpenRelevancePermissions).toHaveBeenCalledExactlyOnceWith("query");
+    document.body.querySelector<HTMLButtonElement>(".spatial-indexing-setup")?.click();
+    expect(onOpenIndexing).toHaveBeenCalledTimes(1);
+    expect(semanticRecords.queryPagedSpatialSemanticRecordNeighborhood).toHaveBeenCalledTimes(4);
+    onOpenRelevancePermissions.mockClear();
 
     semanticRecords.queryPagedSpatialSemanticRecordNeighborhood
       .mockRejectedValue(new SpatialRelevanceQueryError(
@@ -469,12 +486,18 @@ describe("generic record spatial projection", () => {
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(semanticRecords.queryPagedSpatialSemanticRecordNeighborhood).toHaveBeenCalledTimes(7);
     expect(document.body.querySelector<HTMLElement>(".spatial-status")?.hidden).toBe(true);
-    messageFreshness = "current";
-    notifySpatialChange?.();
-    await waitFor(() => document.body.querySelector<HTMLElement>(".spatial-enhancement")?.dataset
-      .domainRecordRelevanceState === "unavailable");
-    expect(document.body.querySelector(".spatial-status")?.textContent)
-      .toContain("Related records could not be checked.");
+    vi.useFakeTimers();
+    try {
+      messageFreshness = "current";
+      notifySpatialChange?.();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(document.body.querySelector<HTMLElement>(".spatial-enhancement")?.dataset
+        .domainRecordRelevanceState).toBe("unavailable");
+      expect(document.body.querySelector<HTMLElement>(".spatial-status")?.hidden).toBe(true);
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(document.body.querySelector(".spatial-status")?.textContent)
+        .toContain("Related records could not be checked.");
+    } finally { vi.useRealTimers(); }
     semanticRecords.queryPagedSpatialSemanticRecordNeighborhood
       .mockResolvedValueOnce(relevanceProjection("complete"));
     document.body.querySelector<HTMLButtonElement>(".spatial-retrieval-retry")?.click();

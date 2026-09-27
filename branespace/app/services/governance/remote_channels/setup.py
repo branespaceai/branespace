@@ -22,7 +22,7 @@ from branespace.kernel.domain.substrate.json_values import to_json_compatible
 
 from .commands import _ChannelProviderCalls
 from .dtos import _GUARD
-from .queries import _channel_records
+from .queries import _channel_provider, _channel_records
 
 
 def channel_provider_calls(*, home, roots, mounted, plugin_id):
@@ -35,7 +35,9 @@ def channel_provider_calls(*, home, roots, mounted, plugin_id):
     )
 
 
-def inspect_channel_destinations(calls, *, settings, direction):
+def inspect_channel_destinations(
+    calls, *, settings, direction, command_origin="local.cli", require_authority=None
+):
     """Caller is the local setup surface, with an existing inspect capability grant."""
     if type(calls) is not _ChannelProviderCalls:
         raise RemoteChannelUnavailable("channel_setup_unavailable")
@@ -46,8 +48,8 @@ def inspect_channel_destinations(calls, *, settings, direction):
             "settings_json": canonical_json_bytes(settings).decode(),
             "direction": direction,
         },
-        command_origin="local.cli",
-        require_authority=lambda: True,
+        command_origin=command_origin,
+        require_authority=require_authority or (lambda: True),
     )["destinations"]
 
 
@@ -62,6 +64,9 @@ def pair_channel(
     allow_reply,
     allow_review,
     remote_catalog=None,
+    command_origin="local.cli",
+    host_policy=None,
+    require_authority=None,
 ):
     """Reinspect the exact locally reviewed destination before creating an inactive route."""
     import json
@@ -72,6 +77,8 @@ def pair_channel(
         calls,
         settings=inspection_settings,
         direction=selected["direction"],
+        command_origin=command_origin,
+        require_authority=require_authority,
     )
     if sum(to_json_compatible(item) == selected for item in candidates) != 1:
         raise RemoteChannelUnavailable("channel_pairing_destination_changed")
@@ -83,10 +90,12 @@ def pair_channel(
         expected_revision=profile_revision,
         remote_catalog=remote_catalog,
     )
-    provider = calls.require_current(CHANNEL_RECEIVE_CAPABILITY)
+    provider = _channel_provider(calls.runtime, calls.plugin_id, CHANNEL_RECEIVE_CAPABILITY)
     sessions = AgentSessionService(app_home=calls.home, plugin_source_roots=calls.roots)
+    if require_authority is not None and require_authority() is not True:
+        raise RemoteChannelUnavailable("channel_setup_authority_unavailable")
     session = sessions.create_session(
-        command_origin="local.cli",
+        command_origin=command_origin,
         authority_scope=f"app_home:{calls.home}",
         idempotency_key=str(uuid4()),
     ).session
@@ -106,7 +115,10 @@ def pair_channel(
         allow_review=allow_review,
         allow_reply=allow_reply,
         direction=selected["direction"],
+        host_policy=host_policy,
     )
+    if require_authority is not None and require_authority() is not True:
+        raise RemoteChannelUnavailable("channel_setup_authority_unavailable")
     with _channel_records(calls.home) as (authority, tx), tx.transaction() as scope:
         return authority.create_route(config, actor_id="local.node.operator", scope=scope)
 
@@ -117,10 +129,15 @@ class _ChannelGrantReview:
     presenter_id = REMOTE_RUN_PRESENTER_ID
     approval_method = REMOTE_RUN_APPROVAL_METHOD
 
-    def __init__(self, calls, route_id):
+    def __init__(self, calls, route_id, *, command_origin="local.cli", surface=None):
         if type(calls) is not _ChannelProviderCalls:
             raise RemoteChannelUnavailable("channel_grant_review_unavailable")
         self.calls, self.home = calls, calls.home
+        if command_origin not in ("local.cli", "local.http") or (
+            command_origin == "local.http" and surface is None
+        ):
+            raise RemoteChannelUnavailable("channel_grant_review_unavailable")
+        self.command_origin, self.surface = command_origin, surface
         self.host_generation = calls.mounted.computer_resources.host_generation_id
         self._thread = current_thread()
         with _channel_records(self.home) as (authority, _):
@@ -134,8 +151,36 @@ class _ChannelGrantReview:
     def require_current(self):
         if current_thread() is not self._thread:
             raise RemoteChannelUnavailable("channel_grant_review_unavailable")
+        if self.command_origin == "local.http":
+            from branespace.app.services.agents.runs.sequential.preparation.initial.surface import (
+                _surface_authority_scope,
+            )
+
+            surface = self.surface
+            _surface_authority_scope(surface, app_home=self.home)
+            if (
+                surface.command_origin != "local.http"
+                or surface.presenter_registry is None
+                or surface.presenter_session_id is None
+                or surface.presenter_registry.resolve_active_successor(
+                    presenter_session_id=surface.presenter_session_id,
+                    shell_origin=surface.shell_origin,
+                    actor_id="local.node.operator",
+                    authority_scope=f"app_home:{self.home}",
+                    host_generation_id=self.host_generation,
+                )
+                is None
+            ):
+                raise RemoteChannelUnavailable("channel_grant_review_unavailable")
         config = self.route.configuration
-        provider = self.calls.require_current(
+        self.calls.participant._require_current(
+            runtime_snapshot=self.calls.runtime,
+            home=self.home,
+            plugin_source_roots=self.calls.roots,
+        )
+        provider = _channel_provider(
+            self.calls.runtime,
+            self.calls.plugin_id,
             CHANNEL_RECEIVE_CAPABILITY,
             runtime_revision=config.runtime_revision,
         )

@@ -187,6 +187,11 @@ class BoundModelEmbeddingArchitectureTests(unittest.TestCase):
         )
         self.assertTrue(cli.allowed)
         self.assertFalse(http.allowed)
+        for origin in ("remote.channel", "internal.fixture.bound_parent", "plugin.runtime"):
+            denied = MODEL_EMBEDDING_COMMAND_POLICY.decide(
+                CommandRequest(command_name=MODEL_EMBEDDING_INVOKE_COMMAND, origin=origin)
+            )
+            self.assertFalse(denied.allowed, origin)
 
         tree = ast.parse(CAPABILITY_INVOCATIONS.read_text(encoding="utf-8"))
         function = next(

@@ -14,6 +14,8 @@
   .br-button[data-variant="primary"]:not(:disabled):hover { background: var(--br-primary-hover); border-color: transparent; }
   .br-button[data-variant="quiet"], .br-icon-button { background: transparent; box-shadow: none; border-color: transparent; color: var(--br-text-secondary); }
   .br-button[data-variant="quiet"]:hover, .br-icon-button:hover { color: var(--br-text); }
+  .br-button[data-variant="danger-quiet"] { color: var(--br-danger); background: transparent; border-color: transparent; box-shadow: none; }
+  .br-button[data-variant="danger-quiet"]:not(:disabled):hover { color: var(--br-danger); background: color-mix(in srgb, var(--br-danger) 8%, transparent); border-color: transparent; }
   .br-button[data-variant="danger"] { color: var(--br-on-danger); background: var(--br-danger); border-color: transparent; }
   .br-button[data-variant="danger"]:not(:disabled):hover { background: var(--br-danger); filter: brightness(1.07); }
   .br-button[data-size="small"] { min-height: 1.875rem; font-size: .75rem; padding: .35rem .65rem; }

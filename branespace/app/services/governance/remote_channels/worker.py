@@ -1,7 +1,7 @@
 """Foreground channel host: one bounded listener and one original Run at a time."""
 
-from contextlib import ExitStack, suppress
-from threading import Event, RLock, Thread
+from contextlib import ExitStack, nullcontext, suppress
+from threading import Event, Lock, RLock, Thread
 from uuid import uuid4
 
 from branespace.app.services.agents.runs.function_tools.preparation.owner import (
@@ -23,7 +23,11 @@ from branespace.app.services.agents.sessions.runtime.function_tool_preparation i
     prepare_function_tool_remote_roles,
 )
 from branespace.app.services.agents.tools.preparation.profile import prepare_function_tool_profile
-from branespace.app.services.computer_executions.custody.gates import ComputerExecutionProcessGates
+from branespace.app.services.computer_executions.custody.gates import (
+    ComputerExecutionProcessGates,
+    ComputerExecutionProcessGateShutdownResult,
+    ComputerExecutionProcessGateShutdownState,
+)
 from branespace.app.services.governance.connections.catalog.authority import RemoteCatalogAuthority
 from branespace.app.services.governance.connections.catalog.discovery import RemoteCatalogDiscovery
 from branespace.bootstrap.adapters.secrets.registry import default_secret_vault_registry
@@ -35,11 +39,24 @@ from branespace.kernel.domain.governance.remote_channels import (
 from .commands import _ChannelRouteTransport
 from .control import cancel_channel_turn, new_channel_session, record_channel_notice
 from .presenter import _ChannelRouteControls
+from .readiness import (
+    ChannelCatalogPreflightUnavailable,
+    preflight_failure_message,
+    refresh_channel_catalogs,
+)
 from .run import _RemoteTurnAuthority
 
 
 class ChannelConversationHost:
-    def __init__(self, transport, *, computer_predicates, computer_allowance, lifetime_seconds):
+    def __init__(
+        self,
+        transport,
+        *,
+        computer_predicates,
+        computer_allowance,
+        lifetime_seconds,
+        lifecycle_admission=None,
+    ):
         if type(transport) is not _ChannelRouteTransport:
             raise RemoteChannelUnavailable("channel_host_unavailable")
         # An exact local policy selection; no incoming text chooses these values.
@@ -60,6 +77,8 @@ class ChannelConversationHost:
             app_home=transport.calls.home, plugin_source_roots=transport.calls.roots
         )
         self._lock, self._stop = RLock(), Event()
+        self._close_lock, self._closed = Lock(), False
+        self._lifecycle_admission = lifecycle_admission
         self._worker = self._listener = self._remote = self._claimed = self._live = None
         self._pending_cancel = None
         self._gates = ComputerExecutionProcessGates()
@@ -82,6 +101,9 @@ class ChannelConversationHost:
             self.close()
 
     def _start_listener(self):
+        if self._stop.is_set():
+            return
+
         def listen():
             # Native error text is never forwarded or logged.
             with suppress(Exception):
@@ -193,15 +215,30 @@ class ChannelConversationHost:
             self._listener.join(timeout=5)
             if self._listener.is_alive():
                 raise RemoteChannelUnavailable("channel_listener_stop_unconfirmed")
+        if self._stop.is_set():
+            raise RemoteChannelUnavailable("channel_host_stopped")
         self.transport = _ChannelRouteTransport(previous.calls, previous.binding.route_id)
         self.controls = _ChannelRouteControls(self.transport)
         self._start_listener()
 
     def _run_message(self, message):
+        # Fence the pre-persistence window against plugin mutation as well as
+        # retaining the existing durable turn fence once admission succeeds.
+        activity = (
+            nullcontext()
+            if self._lifecycle_admission is None
+            else self._lifecycle_admission.agent_activity()
+        )
+        with suppress(Exception), activity:
+            if not self._stop.is_set():
+                self._execute_message(message)
+
+    def _execute_message(self, message):
         claimed = owner = None
         try:
             with ExitStack() as resources:
                 calls, config = self.transport.calls, self.transport.route.configuration
+                admission = self.transport.turn_admission(message)
                 authority = RemoteCatalogAuthority(
                     home=calls.home, plugin_source_roots=calls.roots, mounted_runtime=calls.mounted
                 )
@@ -210,6 +247,10 @@ class ChannelConversationHost:
                     authority=authority, vault=default_secret_vault_registry()
                 )
                 resources.callback(catalog.close)
+                if not refresh_channel_catalogs(
+                    catalog, admission, require_active=self._require_preflight_active
+                ):
+                    return
                 selectors = dict(
                     home=calls.home,
                     plugin_source_roots=calls.roots,
@@ -219,7 +260,7 @@ class ChannelConversationHost:
                     remote_catalog=catalog,
                 )
                 profile = prepare_function_tool_profile(**selectors)
-                admission = self.transport.turn_admission(message)
+                self._require_preflight_active()
                 _, claimed = submit_function_tool_remote_turn(
                     service=self.sessions,
                     profile=profile,
@@ -270,7 +311,7 @@ class ChannelConversationHost:
                         self.sessions, claimed, unknown=initialized.state.value == "outcome_unknown"
                     )
                 self._publish(terminal)
-        except Exception:
+        except Exception as error:
             if claimed is not None:
                 try:
                     terminal = fail_unpublished_function_tool_turn(
@@ -285,9 +326,14 @@ class ChannelConversationHost:
                 with suppress(Exception):
                     self._notice(
                         message,
-                        "This task could not start. Review the paired Profile and permissions on your Mac.",
+                        preflight_failure_message(error),
                         rejection="unavailable",
                     )
+
+    def _require_preflight_active(self):
+        with self._lock:
+            if self._stop.is_set() or self._pending_cancel is not None:
+                raise ChannelCatalogPreflightUnavailable("cancelled")
 
     def _control_ready(self, control):
         with self._lock:
@@ -335,14 +381,28 @@ class ChannelConversationHost:
             if receipt.state != "accepted":
                 break
 
-    def close(self):
+    def request_stop(self):
+        """Withdraw intake and pending decisions before waiting for effect settlement."""
         self._stop.set()
         self.transport.close()
         self.controls.close()
         self._gates.begin_shutdown()
-        for thread in (self._listener, self._worker):
-            if thread is not None:
-                thread.join(timeout=5)
-        self._gates.finish_shutdown(timeout_seconds=1)
-        if any(t is not None and t.is_alive() for t in (self._listener, self._worker)):
-            raise RemoteChannelUnavailable("channel_shutdown_unconfirmed")
+
+    def close(self):
+        self.request_stop()
+        with self._close_lock:
+            if self._closed:
+                return
+            for thread in (self._listener, self._worker):
+                if thread is not None and thread.ident is not None:
+                    thread.join(timeout=5)
+            result = self._gates.finish_shutdown(timeout_seconds=1)
+            if (
+                type(result) is not ComputerExecutionProcessGateShutdownResult
+                or result.state is not ComputerExecutionProcessGateShutdownState.COMPLETE
+                or result.active_http_leases != 0
+                or result.active_physical_leases != 0
+                or any(t is not None and t.is_alive() for t in (self._listener, self._worker))
+            ):
+                raise RemoteChannelUnavailable("channel_shutdown_unconfirmed")
+            self._closed = True

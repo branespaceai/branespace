@@ -391,3 +391,33 @@ class AgentToolPolicyAndProjectionTests(unittest.TestCase):
                         active_provider_risk=floor["risk_floor"],
                         contract=None,
                     )
+
+
+class ExecutionContextDeclarationTests(unittest.TestCase):
+    def test_additive_context_preserves_package_projection_and_policy_digests(self):
+        from branespace.kernel.domain.tools.agent.declarations.policy import POLICY_CHOICES
+
+        declaration = {
+            "package": package_payload(),
+            "model_authorable_fields": ["document_id", "include_title"],
+            "model_disclosable_fields": ["text", "title"],
+            "policy": {key: contract_policy().payload[key] for key in POLICY_CHOICES},
+        }
+        old = AgentToolContractFamily.from_declaration(declaration, steward_plugin_id=STEWARD)
+        context = {
+            "schema_id": "agent.tool.execution_context.v1",
+            "schema_version": 1,
+            "host_services": [],
+        }
+        new = AgentToolContractFamily.from_declaration(
+            declaration | {"execution_context": context}, steward_plugin_id=STEWARD
+        )
+        self.assertIsNone(old.execution_context_digest)
+        self.assertIsNotNone(new.execution_context_digest)
+        self.assertEqual(old.request_projection.digest, new.request_projection.digest)
+        self.assertEqual(old.response_projection.digest, new.response_projection.digest)
+        self.assertEqual(old.policy.digest, new.policy.digest)
+        with self.assertRaises(AgentToolContractValidationError):
+            AgentToolContractFamily.from_declaration(
+                declaration | {"execution_context": None}, steward_plugin_id=STEWARD
+            )

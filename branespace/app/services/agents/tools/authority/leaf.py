@@ -4,15 +4,21 @@ from branespace.app.services.governance.capabilities.invocation_preflights impor
     generic_capability_invocation_unsupported_reason,
 )
 from branespace.kernel.domain.governance.permissions import RiskClass
+from branespace.kernel.domain.tools.agent.authority.execution_authority import (
+    TypedToolExecutionAuthorityScope,
+)
 from branespace.kernel.domain.tools.agent.authority.read_authority import (
     TypedToolReadAuthorityScope,
 )
 
 
 def typed_read_leaf_scope(binding, resolved):
+    """Preserve ordinary read scopes and select the explicit context execution scope."""
     resolved.require_saved_binding(binding)
     if generic_capability_invocation_unsupported_reason(binding.payload["capability_name"]):
         raise ValueError("typed_tool_dedicated_authority_required")
+    if resolved.family.execution_context is not None:
+        return TypedToolExecutionAuthorityScope(binding)
     return TypedToolReadAuthorityScope(binding)
 
 

@@ -31,6 +31,7 @@ def saved_binding_observation(
     from .discovery import (
         RemoteCatalogDiscoveryUnavailable,
         RemoteCatalogObservationChanged,
+        RemoteCatalogReadinessExpired,
         _SavedBindingObservation,
     )
 
@@ -154,7 +155,7 @@ def saved_binding_observation(
                     not fact["observed_at_epoch_ms"] <= now < fact["expires_at_epoch_ms"]
                     or time.monotonic_ns() >= cutoff
                 ):
-                    raise ValueError
+                    raise RemoteCatalogReadinessExpired("remote_catalog_readiness_expired")
                 return _SavedBindingObservation(
                     selected,
                     generation,
@@ -169,5 +170,7 @@ def saved_binding_observation(
             return scope._run_while_active(read)
     except CatalogObservationChanged, RemoteCatalogObservationChanged:
         raise RemoteCatalogObservationChanged("profile_tools_changed") from None
+    except RemoteCatalogReadinessExpired:
+        raise
     except Exception:
         raise RemoteCatalogDiscoveryUnavailable("remote_catalog_observation_unavailable") from None

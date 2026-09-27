@@ -169,6 +169,21 @@ class AcceptedSandboxedPluginViewAdrTests(unittest.TestCase):
         self.assertIn("before receiving browser-verified plugin bytes", security)
         self.assertIn("Do not claim network-proof confidentiality", security)
 
+    def test_appearance_is_optional_presentation_only(self) -> None:
+        decision = _decision()
+        for phrase in (
+            "`host.appearance.subscribe`",
+            "`host_appearance_changed`",
+            "sent only after the view subscribes",
+            "Teardown ends observation and delivery",
+            "keeps old views' initialization and traffic unchanged",
+            "grants no record, model, connection, settings or effect authority",
+            "without replacing its subject or discarding drafts",
+            "no shared Shell runtime",
+        ):
+            self.assertIn(phrase, decision)
+        self.assertIn("2026-09-27 appearance amendment", (ADR_DIRECTORY / "README.md").read_text())
+
 
 if __name__ == "__main__":
     unittest.main()

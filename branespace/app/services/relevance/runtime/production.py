@@ -146,6 +146,21 @@ class ProductionRelevanceComposition:
         ):
             raise ValueError("production relevance composition is unavailable")
 
+    def start(self) -> None:
+        self.query_service._settlement_recovery.reconcile_once()
+        self.query_service._settlement_recovery.start()
+        try:
+            self.maintenance_runtime.start()
+        except BaseException:
+            self.query_service._settlement_recovery.stop()
+            raise
+
+    def stop(self) -> None:
+        try:
+            self.maintenance_runtime.stop()
+        finally:
+            self.query_service._settlement_recovery.stop()
+
 
 @dataclass(frozen=True, slots=True, repr=False)
 class _CurrentPlannerFacts:

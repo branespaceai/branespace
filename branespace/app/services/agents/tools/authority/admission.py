@@ -454,6 +454,7 @@ class FunctionToolRunAdmission:
                 )
                 if (
                     binding.payload["source_class"] == "typed_capability"
+                    and binding.payload["schema_version"] == 1
                     and binding.payload["authentication_class"] != "oauth_bearer"
                     and provider_manifest.manifest.connection_types
                 ):

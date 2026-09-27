@@ -8,6 +8,7 @@ import { DefaultConnectionCredentialMutationError, type DefaultConnectionCredent
 import type { ActivatedSettingsCatalog, PluginInventory } from "../../../contracts/plugins/pluginSystem";
 import type { PluginViewOperations, PluginViewTypeDescriptor } from "../../../contracts/plugins/pluginViews";
 import type { PluginSettingsOperations } from "../../../contracts/plugins/pluginSettings";
+import type { ChannelSetupOperations } from "../../../contracts/channels/channelSetup";
 import { DeclaredModuleHost, type DeclaredModuleOpenRequest } from "./DeclaredModuleHost";
 
 vi.mock("../../../bridge/plugins/pluginSystemClient", () => ({ fetchActivatedSettingsCatalog: vi.fn() }));
@@ -250,6 +251,39 @@ describe("declared module settings", () => {
     expect(pluginViews.readPluginViewAsset).not.toHaveBeenCalled();
   });
 
+  test("a verified channel contract exposes a generic manager without settings or a plugin-specific registration", async () => {
+    const digest = `sha256:${"b".repeat(64)}`;
+    const channels: ChannelSetupOperations = {
+      listChannelSetup: vi.fn().mockResolvedValue({ modules: [{ plugin_id: ids[1], title: "Calendar service", provider_id: `${ids[1]}.receive`,
+        runtime_revision: "runtime-one", manifest_digest: digest }], profiles: [], routes: [] }),
+      channelSetupCommand: vi.fn().mockResolvedValue({ status: "ok", message: "This Mac was checked", native: {
+        schema_version: 1, supported: false, helper_state: "unavailable", settings_json: "", checks: [], actions: [], message: "Unavailable on this host",
+      } }),
+    };
+    const currentInventory = { ...inventory(), activatedRuntimeIdentities: [{ pluginId: ids[1]!, manifestDigest: digest, runtimeArtifactRevision: "runtime-one" }] };
+    const state = mount({ channels, inventory: currentInventory, catalog: { ...catalog(), schemas: [], connectionTypes: [] } });
+    await waitFor(() => !!findMenuItem("Calendar service"));
+    expect(findMenuItem("Search service")).toBeUndefined();
+    activateMenuItem(menuItem("Calendar service"));
+    await waitFor(() => document.body.textContent!.includes("Unavailable on this host"));
+    expect(channels.channelSetupCommand).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ operation: "inspect_native", pluginId: ids[1] }));
+    state.setInventory({ ...currentInventory, activatedRuntimeIdentities: [{ pluginId: ids[1]!, manifestDigest: digest, runtimeArtifactRevision: "changed" }] });
+    await waitFor(() => document.querySelector('[aria-label="Message channel setup"]') === null);
+    expect(vi.mocked(channels.channelSetupCommand).mock.calls).toHaveLength(1);
+  });
+
+  test("a stale channel catalog cannot expose an unverified module", async () => {
+    const channels: ChannelSetupOperations = {
+      listChannelSetup: vi.fn().mockResolvedValue({ modules: [{ plugin_id: ids[1], title: "Calendar service", provider_id: `${ids[1]}.receive`,
+        runtime_revision: "not-in-inventory", manifest_digest: `sha256:${"b".repeat(64)}` }], profiles: [], routes: [] }),
+      channelSetupCommand: vi.fn(),
+    };
+    mount({ channels, catalog: { ...catalog(), schemas: [], connectionTypes: [] } });
+    await waitFor(() => vi.mocked(channels.listChannelSetup).mock.calls.length === 1);
+    expect(findMenuItem("Calendar service")).toBeUndefined();
+    expect(channels.channelSetupCommand).not.toHaveBeenCalled();
+  });
+
   test("a background inventory refresh preserves the active form and entered value", async () => {
     const state = mount({ credentials: authority() });
     await waitFor(() => !!findMenuItem("Search service"));
@@ -279,9 +313,9 @@ function authority(): DefaultConnectionCredentialOperations {
     configureDefaultConnectionCredential: vi.fn().mockResolvedValue({ configured: true, operation: "created", managedProfileReconciliation: "completed" }),
   };
 }
-function mount(options: { credentials?: DefaultConnectionCredentialOperations; settings?: PluginSettingsOperations; pluginViews?: PluginViewOperations; catalog?: ActivatedSettingsCatalog }) {
+function mount(options: { credentials?: DefaultConnectionCredentialOperations; settings?: PluginSettingsOperations; pluginViews?: PluginViewOperations; channels?: ChannelSetupOperations; inventory?: PluginInventory; catalog?: ActivatedSettingsCatalog }) {
   vi.mocked(fetchActivatedSettingsCatalog).mockResolvedValue(options.catalog ?? catalog());
-  const [currentInventory, setInventory] = createSignal(inventory());
+  const [currentInventory, setInventory] = createSignal(options.inventory ?? inventory());
   const [loading, setLoading] = createSignal(false);
   const [moduleRequest, setModuleRequest] = createSignal<DeclaredModuleOpenRequest>();
   const unavailable = vi.fn();
@@ -290,7 +324,7 @@ function mount(options: { credentials?: DefaultConnectionCredentialOperations; s
   const root = document.createElement("div"); document.body.append(root);
   disposers.push(render(() => <DeclaredModuleHost renderMenu={renderModuleMenu} inventory={currentInventory()} inventoryLoading={loading()}
     moduleRequest={moduleRequest()} onModuleRequestUnavailable={unavailable}
-    safeMode={safeMode()} pluginViews={options.pluginViews} settings={options.settings} credentials={credentials()} onOpenConnections={() => {}}
+    safeMode={safeMode()} pluginViews={options.pluginViews} channels={options.channels} settings={options.settings} credentials={credentials()} onOpenConnections={() => {}}
     onRequestCloseMenu={() => {}} onRequestRestoreFocus={() => {}} />, root));
   return { setInventory, setSafeMode, setCredentials, setLoading, setModuleRequest, unavailable };
 }

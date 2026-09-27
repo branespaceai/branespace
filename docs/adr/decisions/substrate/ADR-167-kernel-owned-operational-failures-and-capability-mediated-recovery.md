@@ -18,6 +18,10 @@ from proved response rejection and reconciliation of missed resolution reports.
 ADR-156 records the exact query completion boundary; historical unknown effects
 retain their original meaning.
 
+Clarified on 2026-09-27: incomplete reporting may recover from exact operation
+custody and atomic owner reconciliation; anonymous evidence of lost reporting
+cannot be cleared by an unrelated successful receipt.
+
 Amends: ADR-004, ADR-156, ADR-161
 
 Builds on ADR-001, ADR-002, ADR-010, ADR-016, ADR-023, ADR-034, ADR-040,
@@ -83,6 +87,16 @@ Missing observation publication or incomplete reconciliation withholds Normal.
 Narrow startup reconciliation may observe admitted existing failure facts
 idempotently; status reads never execute it or invoke a provider. This introduces
 no generic event subscriber, private-ledger importer, or health scanner.
+
+An owner retaining an observed result may retry only its local atomic receipt
+and observation write. Pending settlement withholds complete reporting; ordinary
+running work does not. The original durable operation retains its reporting
+identity before dispatch. After custody is lost, startup reconciliation must
+atomically preserve the operation's conservative outcome and publish any required
+observation before reporting can be complete. It cannot recover a lost result by
+repeating execution. A status snapshot spanning a reporting transition cannot
+claim completeness from an earlier view. Anonymous evidence of missing reports
+remains incomplete unless its original missing facts can be proved recovered.
 
 ### Recovery References And Authority
 

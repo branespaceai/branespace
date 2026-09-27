@@ -42,6 +42,9 @@ from branespace.app.server.application.shell_launch import (
 from branespace.app.server.application.shell_launch import (
     shell_origin_from_launch_url as shell_origin_from_launch_url,
 )
+from branespace.app.server.features.governance.channel_setup.composition import (
+    AppChannelSetupEndpoint,
+)
 from branespace.app.services.agents.runs.sequential.execution.foreground.artifact_handoff import (
     SequentialGeneratedArtifactHandoff,
 )
@@ -116,6 +119,7 @@ from branespace.app.services.governance.local_access.web_shell_presenter import 
     InMemoryWebShellPresenterRegistry,
     generate_web_shell_presenter_handoff_code,
 )
+from branespace.app.services.governance.remote_channels.supervisor import ChannelHostSupervisor
 from branespace.app.services.memory.revectorizations.execution.wake_worker import (
     MemoryRevectorizationWakeWorker,
 )
@@ -608,14 +612,23 @@ def create_server_app(
     oauth_endpoint = compose_oauth_endpoint(
         app_home, source_roots, mounted_runtime, core_port, web_shell_presenter_registry
     )
+    channel_host_supervisor = (
+        ChannelHostSupervisor(
+            home=app_home,
+            roots=source_roots,
+            mounted=mounted_runtime,
+            lifecycle_admission=lifecycle_admission,
+        )
+        if database_is_current
+        else None
+    )
     lifespan_service = AppServerLifespan(
         mounted_runtime=mounted_runtime,
         computer_executions=computer_execution_endpoint,
         memory_wake_worker=memory_wake_worker,
-        relevance_maintenance_worker=(
-            None if production_relevance is None else production_relevance.maintenance_runtime
-        ),
+        relevance_maintenance_worker=production_relevance,
         agent_session_worker=agent_session_worker,
+        channel_host_supervisor=channel_host_supervisor,
         trusted_shell_launch_issuer=trusted_shell_launch_issuer,
         browser_binding_coordinator=browser_binding_coordinator,
         web_shell_reattachment_registry=shell_session_reattachment_registry,
@@ -628,6 +641,14 @@ def create_server_app(
         oauth_setup_close=oauth_endpoint.close,
     )
     services = HttpServices(
+        channel_setup_endpoint=AppChannelSetupEndpoint(
+            app_home=app_home,
+            plugin_source_roots=source_roots,
+            mounted_runtime=mounted_runtime,
+            supervisor=channel_host_supervisor,
+            presenter_registry=web_shell_presenter_registry,
+            shell_origin=trusted_shell_origin,
+        ),
         agent_run_policy_endpoint=AppAgentRunPolicyEndpoint(app_home=app_home),
         computer_delegation_policy_endpoint=AppComputerDelegationPolicyEndpoint(app_home=app_home),
         response_construction_selection_endpoint=AppResponseConstructionSelectionEndpoint(
@@ -639,6 +660,11 @@ def create_server_app(
             app_home=app_home,
             mounted_runtime=mounted_runtime,
             plugin_source_roots=source_roots,
+            reporting_complete=(
+                None
+                if production_relevance is None
+                else production_relevance.query_service.require_reporting_complete
+            ),
             maintenance_service=(
                 None
                 if production_relevance is None

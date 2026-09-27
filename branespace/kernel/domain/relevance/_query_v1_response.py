@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass
+from decimal import Decimal
 from typing import Any
 
 from branespace.kernel.domain.substrate.json_values import freeze_json_like
@@ -437,8 +438,14 @@ def _score_decimal(raw_value: Any) -> None:
 
 def _validate_score(value: Any, *, trace: Mapping[str, Any]) -> Mapping[str, Any]:
     score = _json_object(value, "claim score")
-    _exact_fields(score, _SCORE_FIELDS, "claim score")
+    if frozenset(score) not in (_SCORE_FIELDS, _SCORE_FIELDS | {"metric"}):
+        raise RelevanceQueryContractValidationError("claim score fields are invalid.")
     _score_decimal(score["value"])
+    if "metric" in score:
+        if score["metric"] != "cosine_similarity":
+            raise RelevanceQueryContractValidationError("claim score metric is unsupported.")
+        if not Decimal(-1) <= Decimal(score["value"]) <= Decimal(1):
+            raise RelevanceQueryContractValidationError("cosine similarity must be in [-1, 1].")
     _identifier("claim.score.ranking_space_id", score["ranking_space_id"])
     _digest("claim.score.ranking_space_digest", score["ranking_space_digest"])
     _identifier("claim.score.score_semantics_id", score["score_semantics_id"])

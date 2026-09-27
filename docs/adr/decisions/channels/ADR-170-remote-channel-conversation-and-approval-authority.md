@@ -15,6 +15,12 @@ Amends: ADR-004, ADR-016, ADR-023, ADR-123, ADR-134, ADR-147, ADR-159
 This decision takes precedence only for the explicitly paired channel route and
 host-owned remote presenter below. Existing local paths retain their semantics.
 
+Clarified with ADR-023 on 2026-09-27 for inherited origin provenance in bound
+internal model operations; outer channel admission and exact grants are unchanged.
+
+Amended with ADR-159 on 2026-09-27 for bounded new-task catalog preflight through
+private route-affine custody, preserving its exact saved-lineage and grant joins.
+
 ## Context
 
 The standalone iMessage research app demonstrates a direct text channel through
@@ -80,6 +86,18 @@ across Core restarts, subject to exact current plugin/helper/route identity and
 live grants. A restart never recreates an old approval, retries a possibly
 dispatched operation, or silently adopts changed transport identity.
 
+Clarification (2026-09-27): the trusted local Shell may present these existing
+operator ceremonies together in a contract-derived channel module. Provider
+native setup stays behind separately registered local-only capabilities; this
+does not extend the installed-view bridge or give plugins Core administration.
+The reviewed route records its bounded Core execution policy separately from
+provider transport settings. That policy retains per-operation approval and
+does not create grants. Enabled routes with that policy belong to the Core
+process, independently of the module window. Legacy routes without a reviewed
+host policy require local setup before managed listening. Core startup accepts
+fresh intake only after interrupted-turn recovery; a failed listener requires
+an explicit local resume rather than an automatic retry.
+
 ### Core-mediated transport and command admission
 
 An activated, verified channel plugin provides closed transport operations for
@@ -101,6 +119,37 @@ status, cancellation and exact pending-approval commands admit it. Plugin data
 cannot select a command origin or an arbitrary Core command. Kernel values
 remain transport-neutral because this is a shared security boundary, not an
 iMessage implementation in Core.
+
+For model operations bound to an admitted Run, ADR-023's internal-origin
+clarification applies: the host retains remote provenance without repeating
+surface admission inside model helpers. The Run's exact route authority and
+each child model's grants remain live requirements. A remote origin label alone
+cannot authorize a call or impersonate a local command.
+
+The 2026-09-27 remote preflight amendment allows host composition to refresh
+catalog readiness only for a fresh ordinary task message admitted by the exact
+live route, using that route's unchanged saved Profile. After current admission
+validation and duplicate lookup, but before Profile preparation and durable
+session-turn claim, private route-affine custody may authorize the existing
+bounded catalog operation. Existing canonical operation journals and a stable
+command key suppress duplicate dispatch; no separate durable preflight object
+or generic remote catalog command is introduced. Valid unchanged canonical
+saved lineage and the exact active catalog grant are required; expiry or at
+most 60 seconds' remaining readiness permits one refresh per selected source,
+client and connection for that request. Missing lineage, changed definitions,
+revoked authority and pending or unknown discovery fail closed.
+
+Route, Profile, stop/cancellation and source/credential authority remain live
+through reservation, network and credential release, dispatch and response
+admission. Independent OAuth maintenance rechecks the route before initiation
+and after settlement; its original owner retains authority over an already
+admitted exchange. Complete exactly equivalent canonical observations may support only
+new preparation; mismatch quarantine, fixed readiness and retained Run deadlines
+remain unchanged. Uncertain results stop the attempt without automatic retry.
+Status, approval and cancellation messages, startup, timers and per-tool calls
+never trigger discovery. This grants no tools, permissions or credential access
+and never adopts changed catalog definitions or impersonates local command
+authority. ADR-159's existing exact companion owns the bounded mechanics.
 
 Inbound messages are untrusted data until exact account, route, participant,
 direction, freshness, transport generation and external message identity pass

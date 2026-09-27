@@ -203,4 +203,22 @@
   transition: transform 280ms ease;
 }
 
+
+/* Instrument readout: camera bearing and rendered counts. Full scene only;
+   it takes no pointer events and stays out of the accessibility tree. */
+.spatial-readout {
+  position: absolute;
+  z-index: 130;
+  top: 18px;
+  left: 18px;
+  display: none;
+  align-items: center;
+  gap: 10px;
+  max-width: calc(100% - 36px);
+  pointer-events: none;
+}
+
+.spatial-enhancement--full .spatial-readout:not([hidden]) {
+  display: flex;
+}
 }

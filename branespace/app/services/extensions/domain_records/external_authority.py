@@ -142,7 +142,7 @@ def invoke_external_domain_record(
     except Exception:
         return _invocation_result("request_invalid")
     if (
-        operation not in {"inspect_action", "read", "replace"}
+        operation not in {"inspect_action", "query", "read", "create", "replace", "tombstone"}
         and expected_authority_scope_digest is not None
     ):
         return _invocation_result("unavailable")

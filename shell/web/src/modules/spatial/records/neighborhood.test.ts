@@ -106,6 +106,35 @@ function feedbackHarness(
 describe("record neighborhood lifetime", () => {
   afterEach(() => { document.body.replaceChildren(); vi.restoreAllMocks(); vi.useRealTimers(); });
 
+  test.each([true, false])("validates optional score metadata before publishing record projections (%s)", async valid => {
+    const projection = page(1);
+    const score = {
+      value: valid ? "0.64" : "1.0000000000000001", metric: "cosine_similarity" as const,
+      rankingSpaceId: "example.space.v1", rankingSpaceDigest: `sha256:${"a".repeat(64)}`,
+      scoreSemanticsId: "example.score.v1", scoreSemanticsDigest: `sha256:${"b".repeat(64)}`,
+    };
+    const scoredProjection = { ...projection, state: "ready" as const, records: [{
+      recordTypeId: "example.record.v1", recordId: "record", revision: 1, versionBraneId: "version",
+      label: "Record", summary: "Record", updatedAt: "2026-09-27T10:00:00Z", sourceEventSequence: 1,
+    }], edges: [{
+      sourceBraneId: "brane", targetRecordTypeId: "example.record.v1", targetRecordId: "record",
+      targetRevision: 1, kind: "semantic_similarity" as const, score: 1, rank: 1,
+      relevanceScores: [score, null],
+    }] };
+    const { owner } = feedbackHarness(vi.fn().mockResolvedValue(scoredProjection));
+    try {
+      owner.sync(context(1));
+      await flushPromises();
+      if (valid) {
+        expect(owner.neighborhood?.edges[0]?.relevanceScores).toEqual([score, null]);
+        expect(owner.freshness).toBe("current");
+      } else {
+        expect(owner.neighborhood).toBeNull();
+        expect(owner.relevanceState).toBe("unavailable");
+      }
+    } finally { owner.dispose(); }
+  });
+
   test("retains both semantic lanes across warm view switches and refreshes after corpus invalidation", async () => {
     const session = sessionFixture();
     const queryRecords = vi.fn<SpatialSemanticRecordOperations["queryPagedSpatialSemanticRecordNeighborhood"]>()

@@ -7059,3 +7059,704 @@ Remaining gaps and recommendation:
 
 The live home, running services and active releases were left unchanged; no paid
 model call was made. Core application changes load on its next normal restart.
+
+### 2026-09-26 — Transient computer-approval read warning
+
+R&D scope: the reported “Computer-operation approval unavailable” panel appeared
+while an Agent was working and disappeared within seconds. The screenshot does
+not identify the failed HTTP read or its underlying cause. Source and a failing
+interaction reproduction establish the presentation defect: every active turn
+polls for computer approvals; one `unavailable` result or query exception
+immediately raised both the alert and approval attention, even without a known
+pending operation. A subsequent `none` result removed them. Existing tests
+explicitly expected this flash.
+
+The Shell now gives an initially hidden approval-status read failure five
+seconds to recover, while continuing read-only polling. This is a presentation
+grace, not success, approval, a changed deadline or an effect retry. A separate
+timer bounds the grace even if the next read stalls. Any successful `none` or
+`pending` read resets it. Genuine pending approval and `outcome_unknown` remain
+immediate. Failure to refresh an already displayed approval immediately removes
+its actionable controls. Known decision uncertainty survives later generic read
+failures and is never rewritten as “No decision was submitted”. Exact turn
+changes, terminal truth and disposal clear the timer and old request; a late
+decision response cannot alter a new turn's panel.
+
+| Sequence | Expected and observed | Regression evidence |
+| --- | --- | --- |
+| Initial failed/unavailable read → `none` | No alert or attention flash; grace cancelled | Both variants pass |
+| Continuous read failures for five seconds | Alert and attention appear, without actionable stale controls | Both failure variants pass |
+| Failed read → next read hangs | Grace still expires; recovered pending operation becomes actionable immediately | Pass |
+| Intermittent failures separated by `none` | Successful observation resets grace; unrelated failures do not accumulate | Pass |
+| Pending operation → failed read | Controls disabled immediately | Pass |
+| Unknown query/decision → generic read failures | Uncertainty stays visible; no automatic decision replay | Query and two decision-result variants pass |
+| Terminal/disposal or next active turn | No stale timer/response changes the current projection | Focused lifecycle cases pass |
+
+Before the correction, four new expectations failed specifically because the
+initial panel was already visible; nineteen existing cases passed. Preserved at
+`/private/tmp/computer-approval-transient-red.log`. Final focused commands, from
+`shell/web`:
+
+```sh
+npm run test:interaction -- \
+  src/modules/agentic/sessions/computerApproval.interaction.test.ts \
+  src/modules/agentic/sessions/reconnection.interaction.test.ts \
+  src/host/workspace/composition/ShellCompositionWorkspace.interaction.test.tsx \
+  --reporter=dot
+npm run typecheck
+```
+
+All **54 tests passed** across three files in **2.47 seconds**; TypeScript
+checking passed. jsdom reported its existing unimplemented `window.scrollTo`
+notice in workspace tests; no test failed. Logs:
+`/private/tmp/computer-approval-boundary-green.log` and
+`/private/tmp/computer-approval-typecheck.log`. The engineering structure check
+passed the affected sessions directory (15 files, largest 949 lines), and
+`git diff --check` passed. Independent source review found no remaining defect
+in the grace, exact-turn fences or uncertainty preservation.
+
+Disposable real-browser projection rehearsal: **eight scenarios passed** in
+HeadlessChrome 153 using the actual `buildWorkspace` and
+`ComputerApprovalController` modules, isolated Vite and deterministic query
+fixtures. Both transient variants recorded zero visible-panel transitions and
+zero raised-attention callbacks. Persistent failure became visible at about
+5,003 ms; pending/unknown appeared immediately. Existing approval controls were
+disabled on read failure and restored only after recovery. An uncertain fixture
+decision was submitted exactly once. Old-turn timers and late failures did not
+overwrite a new pending approval. Production source SHA-256 at verification:
+`e438c57ba0545a2a74547fc170cdc2294ad3aaadddc5c4abd8df53c9f7663508`.
+
+Evidence and exact commands are retained under
+`/private/tmp/branespace-approval-browser-20260926/`: `result.json`,
+`cleanup.json` and `VERIFICATION.md`. A failed first fixture assertion is
+preserved: its observer incorrectly treated assigning `hidden=true` to an
+already-hidden panel as a flash. The corrected observer reconstructs actual
+hidden-to-visible transitions. Local browser-control socket restrictions were
+resolved for the disposable fixture; no product change resulted. The owned
+browser/server processes were closed, with zero surviving recorded PIDs.
+This proves rendered behavior against controlled owner responses, not a new
+Core/plugin compatibility or production-load qualification.
+
+This changes only the Shell projection and its tests. Core approval contracts,
+permissions and effect handling are unchanged. No live home or service was
+modified or restarted, and no model call was made. Backend diagnosis of the
+particular transient read remains unproven; release qualification was not run.
+
+### 2026-09-27 — Conversation source release drift hidden as a retrieval error
+
+R&D scope: after concurrent development work and a Core restart, the conversation
+showed “Related conversations could not be checked” even after successful
+reindexing. Read-only live inspection and one explicit GUI related-context
+refresh established a fresh HTTP 503 before any new durable query operation.
+The conversation index was generation 40, ready and complete through corpus
+revision 45; its private provider metadata agreed. The selected conversation's
+14 eligible messages were covered by that revision. No active indexing failure
+or in-flight maintenance operation explained this warning.
+
+The exact Conversations source release was no longer activated: the saved
+`core.conversations` v0.2.5 manifest digest matched Git HEAD, while its current
+same-version manifest had gained two channel-setup contract declarations from
+other development work. All 13 other activated manifests and all 12 declared
+runtime artifact revisions matched their saved identities. The Plugin Manager
+independently showed Core Conversations as installed/enabled, Activated No,
+Activation check Ready, with an Activate action. That action was inspected,
+not executed. A successful rebuild of other eligible sources cannot restore
+this omitted source or authorize changed release bytes.
+
+A disposable reproduction installed, enabled and activated the actual inert
+Conversations plugin, changed its manifest without changing the version, and
+observed the source catalog change from one eligible source to zero. The real
+paged HTTP endpoint returned a generic 503 without query or provider dispatch.
+This is correct exact-release fencing with an incorrect recovery presentation.
+
+The bounded correction gives confirmed absence of the required source its own
+`relevance.source_unavailable` HTTP detail. The Shell presents an actionable
+source-plugin warning and opens Plugins. Unreadable catalogs, unavailable
+provider bindings and generic transport failures remain separate; no arbitrary
+503 implies a plugin repair or permission request. No lifecycle, permission,
+index, effect or kernel rule changes. Explicit activation may subsequently
+require fresh source-bound permissions and indexing, as their owners report.
+
+| Sequence | Expected behavior | Evidence / remaining limit |
+| --- | --- | --- |
+| Healthy index + same-version source manifest drift | Source is fenced before query dispatch; warning directs to Plugins | Live read-only state and disposable lifecycle reproduction agree |
+| Missing source + explicit activation | Source becomes eligible again; current grants and bindings still govern querying | Real lifecycle exercised with deterministic admitted query binding; not proof that old live grants/index remain valid |
+| Catalog read failure or unresolved provider | Generic availability failure, without falsely asserting source absence | Focused backend regression |
+| Source unavailable → permissions required → successful read | Distinct recovery action at each state; warning clears only on actual success | Focused Shell regression and disposable browser rehearsal |
+| Reindex success while source remains unavailable | Rebuild does not silently activate changed plugin bytes | Preserved exact-release invariant |
+
+Separately, the live home's content-free `operational-status-unavailable`
+marker exists, which withholds Operational status even with zero active failure
+rows. Relevance queries do not read that marker. Its original unpublished
+observation cannot be reconstructed from the marker, and there is currently no
+operator recovery contract for establishing a new reporting baseline. It was
+not deleted or cleared: a generic successful reindex cannot prove recovery of
+an unrecorded failure. This remains a distinct recovery gap.
+
+Sanitized read-only evidence is retained in
+`/private/tmp/branespace-retrieval-readonly-20260926T2300Z.json` and
+`/private/tmp/branespace-source-release-readonly-20260926T2302Z.json`.
+The initial reproduction command was
+`PYTHONPATH=. .venv/bin/python /private/tmp/branespace_conversations_manifest_drift_probe_20260927.py`.
+No live home, active release, permission or service was changed by this
+investigation. No paid model call, reset or release qualification was run.
+
+Focused verification (repository root unless noted):
+
+```sh
+.venv/bin/python -m unittest tests.integration.relevance.context.test_message_workflow
+# From shell/web:
+npm run test:interaction -- \
+  src/bridge/relevance/spatialSemanticNeighborhoodClient.test.ts \
+  src/modules/agentic/semantic/neighborhood.test.ts \
+  src/host/workspace/composition/WorkspaceIndexingRecovery.interaction.test.tsx \
+  src/host/app/SurfaceHost.interaction.test.ts \
+  src/modules/spatial/workspace/module.interaction.test.ts \
+  src/modules/spatial/presentation/sourceNotice.test.ts
+npm run typecheck
+```
+
+Backend: **4 passed in 14.403 seconds**. Shell: **111 passed across six files
+in 2.82 seconds**; TypeScript passed. Shell logs are
+`/private/tmp/branespace-source-unavailable-shell-final.log` and
+`/private/tmp/branespace-source-unavailable-shell-typecheck.log`. Focused Ruff and
+diff whitespace checks passed. Independent review found no authority, replay,
+or lifecycle bypass; it prompted the final wording to say the source plugin is
+“unavailable”, without inferring that every absent source is merely disabled.
+
+The additional `.venv/bin/python -m unittest tests.architecture.http.test_surface_hygiene`
+check ran six tests in 3.871 seconds: five passed; the mutating-route inventory
+failed on existing `POST /notifications/{notification_id}/attention`. That route
+is present in HEAD and unchanged by this slice; its missing allowlist entry was
+not silently amended. An earlier backend baseline selection also exposed an
+unrelated server-composition fixture missing `_MaintenanceLifecycle.service`.
+Neither failure was represented as a passing gate.
+
+This slice adds no files. Its affected source files stay below 1,000 lines;
+the shared tree already has 17 immediate entries in
+`shell/web/src/modules/agentic/semantic` and 16 in
+`shell/web/src/modules/spatial/workspace`. These existing structure violations
+were reported rather than excluded or repaired through an unrelated reorganization.
+
+The disposable real-browser rehearsal passed **four cases** in Chrome 153:
+the specific standard notice and Plugins navigation, no automatic reread on
+ordinary snapshots, a pending explicit reread retaining the notice until a
+valid successful response, and independent record permissions alongside source
+absence. It used actual Shell controller/presentation modules with synthetic
+owner responses; it did not connect to live Core or certify a full provider
+deployment. Results, source hashes, screenshot, exact commands and cleanup are
+under `/private/tmp/branespace-source-warning-browser-20260927/`. The first
+fixture used an invalid `ready` response with zero nodes; the real validator
+correctly rejected it. That fixture failure was preserved, then corrected to
+the valid `empty` response without changing product code. All owned browser
+and Vite processes from both attempts were stopped. The user's existing browser
+tab remains open; temporary network observation was disabled.
+
+
+## 2026-09-27 — transient related-record notices and unfinished query receipts (R&D)
+
+User report: “Related records could not be checked / Try again” appeared often,
+then disappeared without intervention. The user explicitly requested that
+background recovery be allowed to settle before a generic warning appears.
+This slice changes presentation stability and adds missing safe query diagnostics;
+it does **not** claim that every underlying retrieval failure has been repaired.
+
+Read-only live evidence at 08:32 UTC found current ready CRM, ERP and conversation
+indexes, matching active source/provider releases, and exact active query grants.
+Two query operations remained `in_flight` in the same runtime generation as later
+successful queries. One separate query had a durable deadline/unknown outcome.
+The warning was already absent when inspected, and the user confirmed recovery.
+No failed browser response from the original incident was available. Reindexing
+cannot establish the outcome of these separate retrieval operations.
+
+| Scenario | Expected and actual result | Coverage/evidence | Remaining gap |
+| --- | --- | --- | --- |
+| Brief generic failure, then current success | No alert flash; passed with five-second grace | Chrome rehearsal; focused fake-timer regression | Grace establishes presentation stability, not the failure's cause |
+| Unannounced old failure while replacement read runs | Keep quiet; preserve stale-data and action fences | Independent conversation/record tests; browser | No additional request or effect is authorized |
+| Persistent generic failure and explicit retry | Show after five seconds, keep the same visible action while retry runs, clear on current success | Browser; integration tests | No automatic replay after an uncertain dispatched query |
+| Permissions, source setup or indexing need action | Remain immediate, including beside an unrelated matured generic failure | Focused and integration tests | Exact underlying authority still required |
+| Multiple source failures and conversation switch/disposal | Independent timers; old timers cannot revive a notice elsewhere | Focused tests and browser cleanup case | No unbounded cross-product claim |
+| Healthy record lane plus failed Conversations lane | Retain records and show a source-specific partial notice; reproduced | `/private/tmp/branespace-record-lane-probe-20260927/result.log` | Does not reproduce the exact generic records error |
+| Held SQLite writer prevents a query receipt commit | Preserve unfinished receipt and reporting uncertainty; no provider replay | Real disposable SQLite regression | Same-runtime route remains reserved; original live exception unknown |
+| Query settlement diagnostic contains sensitive exception prose/types | Log only validated UUID, fixed stage, builtin families, Core-relative sites and validated database codes | Privacy, cause-chain and logger-failure regressions | Existing historical exceptions cannot be reconstructed |
+
+Concrete backend mechanism: query receipt and operational observation share one
+transaction. If that transaction fails, the current code keeps the operation
+unfinished. Its unique active-route reservation blocks another query; runtime
+recovery handles prior generations only. The disposable contention probe proves
+this mechanism, but does not prove SQLite contention caused the live incident.
+The new `relevance_query_settlement_failure` diagnostic prevents another silent
+loss of that evidence. No receipt retry owner, authority relaxation, effect replay,
+marker deletion, or resolution of an unknown outcome was introduced.
+
+Nearby embedding start/terminal metadata showed completed calls, but lacks parent
+query correlation. It cannot establish model latency as the cause. A separate
+implicit-local authority-list omission was reproduced; installed CRM/ERP sources
+use explicit authority, so that unsupported inference was rejected as an
+explanation of this incident. Both gaps remain recorded for focused follow-up.
+
+Sanitized evidence:
+- `/private/tmp/branespace-record-query-readonly-20260927T0832Z.json`
+- `/private/tmp/branespace-query-child-timing-readonly-20260927.json`
+- `/private/tmp/branespace-query-settlement-contention-probe.py`
+- `/private/tmp/branespace-record-warning-audit-20260927/result.log`
+
+Final focused verification, repository root unless noted:
+
+```sh
+.venv/bin/python -W error::ResourceWarning -m unittest -v tests.integration.substrate.operational_failures.test_query_settlement
+.venv/bin/python -W error::ResourceWarning -m unittest -v \
+  tests.integration.substrate.operational_failures.test_relevance_settlement.IndexingSettlementTests.test_database_diagnostic_prints_only_validated_backend_codes \
+  tests.integration.substrate.operational_failures.test_relevance_settlement.IndexingSettlementTests.test_maintenance_diagnostics_follow_cause_without_leaking_plugin_type_or_paths
+# From shell/web:
+npm run test:interaction -- \
+  src/modules/spatial/presentation/sourceNotice.test.ts \
+  src/modules/spatial/presentation/perspective.test.ts \
+  src/modules/spatial/workspace/module.interaction.test.ts \
+  src/modules/spatial/workspace/spatialNavigation.interaction.test.ts \
+  src/modules/spatial/records/domainRecordSpatial.integration.test.ts \
+  src/host/workspace/composition/WorkspaceIndexingRecovery.interaction.test.tsx
+npm run typecheck
+```
+
+Backend **12 + 2 passed** (161.445s and 13.582s); final Shell **57 passed across
+six files** (5.06s), TypeScript passed. Focused Ruff/format and whitespace checks
+passed. The existing jsdom `scrollTo` notice did not fail an assertion. Exact logs
+are `/private/tmp/branespace-query-settlement-tests-20260927.log`,
+`/private/tmp/branespace-query-diagnostics-shared-tests-20260927.log`,
+`/private/tmp/branespace-record-warning-final-tests-20260927.log` and
+`/private/tmp/branespace-semantic-warning-grace-typecheck-final.log`.
+
+The final disposable Chrome 153 rehearsal passed **6/6** cases with zero retry
+callbacks. It used real production presentation code and synthetic owner states,
+not a provider or release-qualification rehearsal. Commands, fixture and results
+are under `/private/tmp/branespace-record-warning-browser-20260927/`. Its new
+browser tab was closed and its exact Vite PID 85284 terminated; process session
+confirmed exit143. Live passive network observation was disabled, and the user's
+page and servers remained open. No home mutation, grant, plugin activation,
+reindex, paid model call or release artifact was performed.
+
+This slice adds no repository files. Affected source stays below 1,000 lines;
+presentation has 15 entries, query 11 and maintenance 15. The existing spatial
+workspace directory has 16 entries; it was not expanded or silently exempted.
+Current shared-tree changes from other threads were preserved.
+
+## 2026-09-27 — same-runtime query receipt recovery (R&D)
+
+Follow-up: the earlier warning-grace change deliberately left the reproduced
+unfinished-query recovery gap open. This slice repairs that mechanism. It does
+not establish which exception caused the earlier live incident, and it does not
+claim to reconstruct evidence already lost by a previous Core process.
+
+The query owner now reserves bounded receipt custody before durable creation or
+dispatch. If terminal receipt/observation persistence fails, it retains the first
+observed outcome and retries only that local atomic transaction. The continuation
+contains operation identity, provider identity and completion flags/codes, not
+query material, provider responses, captured failure revisions or currentness
+callbacks. It cannot invoke a provider. Retried receipts do not assert current
+availability or resolve a failure from stale evidence. Exact durable terminal
+truth wins after a lost commit acknowledgement.
+
+Production relevance composition starts/stops the receipt worker with its
+maintenance owner. Admission is bounded to 256 retained/active operations;
+exhaustion rejects before a new operation is created. Recovery batches are at
+most four receipts. Failed entries rotate so one damaged receipt cannot starve
+unrelated work; background failure backoff is capped at 30 seconds. Shutdown
+closes admission, preserves pending evidence and reports an unfinished join.
+No schema, kernel policy, plugin implementation or permission was changed.
+
+| Scenario | Expected and actual result | Focused evidence | Remaining limit |
+| --- | --- | --- | --- |
+| SQLite writer prevents settlement; writer later releases | Same receipt commits and route becomes reusable, without provider replay | Real disposable SQLite held-writer test | Does not prove contention caused the prior live incident |
+| First retained outcome is unknown; late success arrives | Unknown persists with its exact failure observation | Durable state and observation assertions | No automatic replay or success inference |
+| Commit succeeds but acknowledgement is lost | Read existing terminal receipt; do not publish twice | Fault at transaction return | Existing canonical result remains authoritative |
+| Availability changes before deferred receipt write | Save outcome without stale availability proof or incident resolution | Exact prior failure and marker assertions | A later independently authorized current query supplies new availability evidence |
+| Missing or foreign receipt | Retain custody and reporting uncertainty | Identity and absence tests | No arbitrary rebinding |
+| Capacity full or creation fails | No new database insert/dispatch when full; creation failure releases its slot | Production admission and queue tests | Persistent unrecoverable work eventually applies backpressure |
+| Concurrent drain, repeated failure, worker stop | One claim per receipt; failed item cannot starve others; bounded shutdown reports unfinished work | Controlled events and joined fixture threads | Process loss falls back to existing conservative prior-runtime recovery |
+| HTTP status read or Core lifecycle | Status does no recovery; composition owns worker startup/rollback/shutdown | HTTP admission and real composition tests | Reporting completeness is separate from query route availability |
+
+**Separate unresolved reporting gap:** the existing
+`operational-status-unavailable` marker contains no owner/receipt identity. It
+may also represent unrelated lost observations. This change neither deletes it
+nor claims Normal status solely because one receipt recovered. Its safe automatic
+reconciliation remains open. Old in-flight rows whose completion evidence was
+already discarded cannot be upgraded by this new in-memory continuation; existing
+restart handling remains conservative. The change is implemented in source, not
+applied to the user's running Core.
+
+Focused verification (repository root):
+
+```sh
+.venv/bin/python -m unittest tests.integration.substrate.operational_failures.test_query_settlement
+.venv/bin/python -m unittest tests.integration.relevance.runtime.test_server_composition tests.unit.app.services.relevance.test_production
+.venv/bin/python -m unittest tests.integration.relevance.runtime.test_server_composition.ProductionRelevanceServerCompositionTests.test_healthy_boot_shares_one_production_composition_and_secret_vault
+.venv/bin/python -W error::ResourceWarning -m unittest -v tests.integration.relevance.maintenance.test_indexing_attention_http.IndexingAttentionHttpTests.test_occupied_query_route_is_retryable_only_before_dispatch
+.venv/bin/python -m unittest -v tests.architecture.application.test_app_service_package_layout tests.architecture.repository.test_accepted_operational_failure_adr
+.venv/bin/python -m unittest -v tests.architecture.repository.test_repository_architecture_policy.RepositoryArchitecturePolicyTests.test_repository_satisfies_architecture_policy
+```
+
+Final settlement suite: **31 passed, 275.874s**. Composition/lifecycle: **17
+distinct tests verified** (16 passed initially; one stale expected default-root
+fixture was corrected and its single rerun passed in 14.166s). HTTP admission:
+**1 passed, 13.943s**. ADR-167 checks: **3 passed**. Ruff, formatting and scoped
+whitespace checks passed for the changed implementation/tests.
+
+The broader package-layout check is still blocked by an unrelated stale
+`governance/connections/catalog/saved_observations.py` inventory entry. The
+repository architecture-policy check reported existing/unrelated Shell directory
+and file-size violations in agentic artifacts/semantic and spatial workspace,
+scene renderer and conversation code. They were not silently exempted or repaired
+in this slice. The relevance package's exact inventory was checked separately
+against the same test declaration and passed; its new recovery module is within
+the existing query owner. No affected source exceeds 1,000 lines.
+
+Logs: `/private/tmp/branespace-query-settlement-recovery-final-20260927.log`,
+`/private/tmp/relevance-receipt-worker-lifecycle-20260927.log`,
+`/private/tmp/relevance-receipt-worker-server-20260927.log`,
+`/private/tmp/branespace-query-receipt-admission-20260927.log`,
+`/private/tmp/branespace-query-receipt-architecture-20260927.log`, and
+`/private/tmp/branespace-query-receipt-boundaries-20260927.log`.
+
+Disposable integrated verification was attempted only after these focused checks
+passed. It is **blocked, not passed**. The first full real-plugin rehearsal
+reached normal lifecycle/settings, then encountered a temporary missing scoring
+module while another thread was adding it. Imports subsequently passed. A fresh
+second home then rejected CRM 0.6.0's old query-contract reference. Inert
+discovery established unchanged plugin bytes and a changed Core contract.
+The attempted narrower Conversations/LocalVector workflow also stopped at
+maintenance readiness: HTTP 200 with `relevance.maintenance.route_unavailable`,
+before an authorization digest, query dispatch or receipt fault injection.
+
+Current Core expects query contract
+`sha256:5d33a2c6edb14239c1c714bb8f8f69e5f4d925a419b1482236c314f622364323`;
+the actual LocalVector 0.1.3 and CRM 0.6.0 snapshots reference
+`sha256:8eb345326571fa669fed6f2c7fc12a6bae2bb333453e53a21daed10397ebf078`.
+No contract was rewritten to force compatibility. This is separate concurrent
+scoring work, not evidence that receipt recovery failed. Real-plugin recovery
+verification must resume with a compatible Core/plugin pairing.
+
+Exact disposable command (three fresh setup attempts, earlier logs retained):
+
+```sh
+.venv/bin/python /private/tmp/branespace-query-receipt-recovery-20260927/rehearse.py > /private/tmp/branespace-query-receipt-recovery-20260927/run.log 2>&1
+```
+
+Fixture, hashes, initial failures, route inspection, cleanup and detailed limits
+are in `/private/tmp/branespace-query-receipt-recovery-20260927/VERIFICATION.md`.
+All driver commands exited; saved results report no remaining new threads. No
+listening server, live-home mutation, user-service restart, actual model call,
+release artifact or qualification run was performed. No 16-Agent throughput
+claim follows from this receipt-specific slice.
+
+## 2026-09-27 — Reader cosine threshold with explicit provider score evidence
+
+R&D, user-requested display filter. Default cutoff **0.64**, real UIKit/Kobalte
+Slider, `[-1, 1]` in 0.01 steps. User explicitly approved including cosine-scored
+records and retaining records without cosine scores with a visible limitation.
+
+Baseline: message edges carried the Local Vector cosine as a legacy numeric
+geometry value, without generic metric evidence. Federated record edges carried
+`1 / rank`, not cosine. Applying one numeric cutoff to both would mislabel the
+record score and hide valid records. Feedback may change priority/order while
+leaving raw cosine unchanged. The current plugin matches against the whole
+conversation, so old greetings can still have a genuinely high score.
+
+Owner boundaries: optional provider-authored `score.metric=cosine_similarity`,
+canonical decimal value, exact ranking-space/score-semantics identities. Core
+validates and preserves the descriptor; HTTP and the Shell project it separately
+from ordinal salience. The accepted ADR-156 amendment and ADR-155/register
+precedence record this bounded disclosure change. No score fusion, provider-name
+heuristic, cross-model calibration, canonical-read bypass or permission change.
+The inert steward contract and participating source references are coordinated;
+no installed release, Registry snapshot, compatibility lock or release bundle
+was changed.
+
+| Scenario | Expected / actual | Evidence and regression | Limit |
+| --- | --- | --- | --- |
+| Inclusive cutoff and decimal precision | 0.64 visible; 0.63 and exact decimal just below 0.64 hidden | Predicate/interaction tests, real browser | Cutoff controls presentation, not semantic correctness |
+| Messages and records mixed | Filter original declared cosine; ignore rank-derived geometry | Record layout regression, bridge tests, browser with 8 synthetic targets | No conversion of opaque scores |
+| Missing or partial record contribution scores | Keep visible and show unscored count | Null/opaque/mixed contribution tests and browser | No inferred cosine for old providers |
+| Several fully qualified providers | Keep if any cosine passes; preserve ordering | Predicate/record-layout tests | Scores are not averaged or calibrated across spaces |
+| Slider changes and projection refresh | Local filtering; no query, card/control replacement or focus loss | Interaction tests and browser refresh of same projection | Ephemeral per-view preference; page reload returns to 0.64 |
+| All loaded results filtered out | Keep slider and explicit Load more available | Empty-filter interaction test and browser | No automatic page drain; loaded set is not the complete corpus |
+| Narrow then wide footer | Wrap controls then shrink to intrinsic height | Browser: 175.27px narrow -> 82.63px wide after `align-self:start` fix | Reader grid only, full 3D/ambient scene unchanged |
+| Real provider feedback reranks | Raw cosine unchanged despite rank 2 -> 1 and priority >1 | Actual Local Vector maintenance/query -> Core federation -> ASGI HTTP fixture | Deterministic embedding inputs; no real model calls |
+| Normal plugin lifecycle and authorized queries | Current Core/Local Vector/CRM install, enable, activate, settings, exact grants, promoted generations, message + record HTTP responses | Fresh disposable rehearsal passed in 23.74s; 2 message edges, 1 CRM record, 3 deterministic embeddings, 0 unresolved failures, 0 leaked threads | Does not qualify production or an already activated older release |
+
+Focused commands (repository root):
+
+```sh
+npm --prefix shell/web run test:interaction -- src/contracts/relevance/scoreValidation.test.ts src/bridge/relevance/spatialSemanticNeighborhoodClient.test.ts src/bridge/relevance/relevanceSemanticRecordClient.test.ts
+npm --prefix shell/web run test:interaction -- src/modules/spatial/workspace/validation.facts.test.ts src/modules/spatial/records/neighborhood.test.ts
+npm --prefix shell/web run test:interaction -- src/modules/spatial/filtering src/modules/spatial/workspace/semanticCards.interaction.test.ts src/modules/spatial/workspace/spatial.css.test.ts
+npm --prefix shell/web run test:interaction -- src/modules/spatial/filtering src/modules/spatial/workspace/spatial.css.test.ts
+npm --prefix shell/web run typecheck
+.venv/bin/python -m unittest tests.contract.relevance.test_score_metric tests.contract.relevance.test_relevance_query_v1 tests.integration.spatial.test_http_spatial_semantic_neighborhood_pages tests.integration.relevance.context.test_message_workflow tests.architecture.repository.test_accepted_semantic_snapshot_adr.AcceptedSemanticSnapshotAdrTests.test_cosine_presentation_amendment_retains_owner_and_ranking_boundaries
+.venv/bin/python -m unittest tests.unit.app.services.relevance.test_federation tests.integration.relevance.federation.test_http tests.integration.relevance.federation.test_score_details_http
+.venv/bin/python -m unittest tests.contract.relevance.test_relevance_query_generic_exclusions
+.venv/bin/python -m unittest tests.architecture.repository.test_accepted_semantic_snapshot_adr
+.venv/bin/python -I -B /private/tmp/branespace-cosine-plugin-20260927/run-focused.py test_conversation_query test_conversation_ranking test_contract_and_registration test_projection_lifecycle.ProjectionLifecycleTests.test_exact_cosine_ranking_is_deterministic_and_contract_valid
+.venv/bin/python -I -B /private/tmp/branespace-cosine-consumers-20260927/run-focused.py crm.simple
+.venv/bin/python -I -B /private/tmp/branespace-cosine-consumers-20260927/run-focused.py erp.simple
+.venv/bin/python -I -B /private/tmp/branespace-cosine-consumers-20260927/erp.simple/scripts/build_manifest.py --check
+.venv/bin/python -I -B /private/tmp/branespace-cosine-plugin-20260927/integrated-http.py
+.venv/bin/python /private/tmp/branespace-cosine-lifecycle-20260927/rehearse.py > /private/tmp/branespace-cosine-lifecycle-20260927/run.log 2>&1
+```
+
+Results in command order: Shell 102, 21, 36, then 28 passed (overlapping batches;
+the final batch adds the record-layout regression). TypeScript passed. Backend
+30, 31, 3, and 9 passed; Local Vector 20, CRM 19, ERP 19 passed; manifest source
+check passed; both disposable integrations passed. Scoped Ruff/format and diff
+checks passed. Initial reader-test failures were incorrect fixture expectations
+(`target-*` vs actual `brane-target-*`), corrected before the successful rerun.
+The new plugin regression first failed without metric metadata. The broader ADR
+module exposed stale hardcoded next-number assertions and an already oversized
+ADR-156; next-number checks now follow the register and duplicate nonnormative
+prose was shortened without changing existing Decision text. The final ADR
+module passed all nine checks; ADR-156 remains within its 300-line test budget.
+
+Real browser verification used only the disposable port-5373 Vite fixture at
+`/private/tmp/branespace-particle-feedback-20260925/threshold.html`. Verified
+0.64/default, keyboard adjustment, partial/unknown record evidence, zero-result
+recovery, explicit single page load, retained cutoff, light/dark skins and
+narrow/wide layout. An initial fixture lacked two current SpatialCards callbacks;
+correcting that disposable harness allowed the real card/layout/slider owners to
+mount. No app defect was hidden. The tab was closed and its owned process 44163
+stopped; no user service or home was touched.
+
+Safe evidence: `/private/tmp/branespace-cosine-plugin-20260927/`,
+`/private/tmp/branespace-cosine-lifecycle-20260927/VERIFICATION.md`, and
+`/private/tmp/branespace-cosine-browser-20260927.log`. The current normal-lifecycle
+pass resolves the source-pairing mismatch observed in the earlier receipt-work
+rehearsal above; it does not rerun or establish that separate receipt fault proof.
+
+Structural scope: the new filtering, score-contract/bridge and HTTP scoring
+scopes pass the skill checker. Existing/concurrently modified presentation and
+workspace directories have 16 entries each (no files added there by this slice).
+The spatial parent still mixes its existing `text.ts` with subdirectories. The
+closed schema-bearing steward manifest was already 1,554 lines and is now 1,558;
+no exclusion or arbitrary schema split was added. These are reported limits,
+not a claim of full repository structural compliance. Exhaustive suites and
+release qualification were not run. Older installed releases remain unchanged
+and require a compatible Core/steward/provider update through normal lifecycle
+operations before their results expose qualified cosine evidence.
+
+Challenge follow-up: a valid **opaque** message score (42 or -7) still failed the
+legacy message geometry range and produced HTTP 503. An undeclared 0.64 was also
+being used as though its geometry were cosine. The actual paged HTTP scenario
+was reproduced before repair. Only explicit cosine now supplies that numeric
+geometry; opaque/missing scores use neutral geometry 0 while retaining the target,
+rank and original descriptor. This does not qualify their score for filtering.
+
+```sh
+.venv/bin/python -m unittest tests.integration.relevance.context.test_message_workflow tests.integration.spatial.test_http_spatial_semantic_neighborhood_pages
+```
+
+**11 passed in 15.597s**, plus scoped Ruff/diff checks. Red/green evidence is in
+`/private/tmp/branespace-cosine-lifecycle-20260927/opaque-red.log` and
+`opaque-green.md`.
+
+
+Remote CRM/ERP compatibility: reviewed source patches were applied to the actual
+sibling plugin repositories, including new forward migrations
+`crm.simple/supabase/migrations/20260927095400_relevance_cosine_contract.sql` and
+`erp.simple/supabase/migrations/20260927095401_relevance_cosine_contract.sql`.
+They advance the exact contract and identify existing pgvector cosine values.
+Exact before/after function-body digests fence the change; historical migrations,
+source data, vector recipes, generations, ownership, ACLs and authority checks
+remain unchanged. Manifest inventories, ERP generator, sealed SQL fixtures and
+migration instructions were updated together.
+
+```sh
+.venv/bin/python -I -B /private/tmp/branespace-cosine-supabase-20260927/run-focused.py crm.simple
+.venv/bin/python -I -B /private/tmp/branespace-cosine-supabase-20260927/run-focused.py erp.simple
+.venv/bin/python -I -B /private/tmp/branespace-cosine-supabase-20260927/erp.simple/scripts/build_manifest.py --check
+.venv/bin/python -I -B /private/tmp/branespace-cosine-supabase-20260927/run-migration-inventory.py crm.simple
+.venv/bin/python -I -B /private/tmp/branespace-cosine-supabase-20260927/run-migration-inventory.py erp.simple
+```
+
+Results: 40 CRM and 37 ERP checks passed; ERP manifest generation check passed.
+The final inventory/documentation follow-up passed 6 checks per plugin. The 77
+preceding tests were not repeated for that inventory/documentation-only change.
+Scoped Ruff/format checks and exact patch whitespace checks passed; final
+`git diff --check` also passed in each of CRM, ERP and Local Vector repositories.
+The source-copy tests inspect SQL and canonical sealed fixtures; **PostgreSQL
+execution is unverified**. No local PostgreSQL tools/runtime or running Docker
+daemon was available. No remote SQL, deployment or data mutation was attempted.
+An unrelated broader CRM UI test needed excluded node_modules; it is not claimed
+as passing by these focused source selections.
+
+Sibling structural inventory also remains qualified: CRM manifest 1,859 -> 1,861
+lines and ERP 3,057 -> 3,059 were already oversized. Historical SQL files remain
+unchanged (CRM 1,759/2,332 lines, ERP 1,803/2,315). New migrations are 56 lines
+and their directories now contain five migrations. Existing source/test root
+counts remain above the skill limit (CRM 17/17, ERP 21/17). No new oversized
+module or directory-count violation was introduced, and affected Python files
+remain at most 770 lines. This is a scoped inventory, not whole-repository
+structural conformance.
+
+Final-source normal-lifecycle rerun, including the applied CRM compatibility
+patch and opaque message-score correction:
+
+```sh
+.venv/bin/python /private/tmp/branespace-cosine-lifecycle-final-20260927/rehearse.py > /private/tmp/branespace-cosine-lifecycle-final-20260927/run.log 2>&1
+npm --prefix shell/web run typecheck
+```
+
+**Passed, exit 0, 22.358 seconds**: two message edges, one CRM record, two ready
+promoted sources, three deterministic embedding calls, zero real model calls and
+zero unresolved operational failures. All clients/workers stopped with no new
+threads remaining. TypeScript passed. ERP is covered by focused source/contract
+checks, but was not installed in this bounded lifecycle workflow. Evidence:
+`/private/tmp/branespace-cosine-lifecycle-final-20260927/VERIFICATION.md`.
+The earlier evidence is preserved. Port 5373 is no longer listening.
+
+Delivery is source-only. Live homes, active plugin releases, Registry publication,
+user servers and remote databases remain untouched. Live use of qualified scores
+requires compatible Core, steward, Local Vector and affected CRM/ERP releases
+through their normal lifecycle; remote-authority installations additionally need
+the explicitly provisioned forward migration. No exhaustive suite or release
+qualification was run.
+
+## 2026-09-27 — query reporting recovery finalization (R&D)
+
+This continues the same-runtime receipt recovery slice above after the parallel
+source changes settled. The previous Core/LocalVector/CRM contract mismatch is
+resolved: inert discovery found 30 records, zero errors and zero conflicts;
+current LocalVector 0.1.3, CRM 0.6.0, ERP 0.4.0 and Core Conversations 0.2.5
+agree with the current query contract. The check includes actual cosine-score
+implementation, not only matching manifest fingerprints. Evidence is retained in
+`/private/tmp/branespace-query-receipt-recovery-20260927/recheck-current-contracts.json`.
+
+The remaining defect was reporting custody: after a receipt transaction failed,
+the same-runtime worker could save that receipt, but an anonymous global
+reporting-failure marker still withheld Normal indefinitely. Such a marker cannot
+prove which missing observation was recovered. Deleting it after any successful
+query would conceal unrelated reporting losses.
+
+The existing durable query operation now retains its exact provider identity
+before dispatch (forward migration 0077). Its owner withholds reporting while a
+terminal write is claimed or retained, and restores completeness after that
+exact atomic receipt/observation write. Status compares owner revision tokens
+around its SQLite snapshot, so a complete/incomplete/complete transition cannot
+validate an older healthy snapshot. Reserved, still-executing queries alone do
+not withhold reporting. No query, embedding call, or external effect is repeated
+by this worker; delayed settlement never reuses stale availability proof.
+
+Startup processes bounded pages of prior-runtime operations, atomically recording
+conservative terminal outcomes and their exact operational observations. A lost
+in-memory result becomes unknown, not reconstructed success. Review identified
+and corrected an initial containment defect: failed reporting reconciliation
+must not abort all Core startup. Ordinary Core services now start while query
+dispatch and reporting remain fenced; the existing receipt worker retries only
+local reconciliation with bounded backoff. ADR-167 was clarified in place; no
+new kernel recovery engine, plugin coupling, public API or authority was added.
+
+| Scenario | Expected behavior | Observed result and coverage |
+| --- | --- | --- |
+| Failed owned receipt save, then persistence recovers | Withhold complete status, retain exact result, save without replay, release the route | Focused reporting and held-writer regressions pass; claimed-before-retained window is fenced |
+| Failed observation publication | Receipt and canonical observation commit together | Injection rolls both back; unknown observation appears exactly with its terminal receipt |
+| Restart after lost process custody | Conservative unknown and original provider identity; no effect replay | Restart tests pass; later success cannot rewrite the old unknown |
+| Reporting fails during startup | Unrelated Core work remains available; local recovery continues | Real receipt-worker test fails twice, succeeds on attempt three, invokes no provider/planner and stops cleanly |
+| Status snapshot overlaps settlement | Never combine old healthy data with a newer completeness assertion | Revision-fence regression rejects the crossed snapshot |
+| Missing/foreign identity or anonymous historical marker | No invented provider or automatic marker deletion | Identity, failed-marker persistence and legacy migration regressions pass |
+
+Focused verification (disposable homes only):
+
+```sh
+.venv/bin/python -m unittest tests.integration.substrate.operational_failures.test_query_settlement
+.venv/bin/python -m unittest tests.integration.substrate.operational_failures.test_query_reporting_recovery
+.venv/bin/python -m unittest tests.integration.substrate.operational_failures.test_query_reporting_recovery.QueryReportingRecoveryTests.test_startup_cannot_invent_missing_legacy_provider_identity
+.venv/bin/python -m unittest -q tests.integration.relevance.federation.test_query_operations_sqlite
+.venv/bin/python -m unittest tests.integration.relevance.runtime.test_server_composition tests.unit.app.services.relevance.test_production
+npm --prefix shell/web run test:interaction -- src/host/operational/OperationalStatus.interaction.test.tsx src/bridge/operational/client.test.ts
+.venv/bin/python -m unittest tests.architecture.repository.test_accepted_operational_failure_adr
+```
+
+Results: receipt regressions **31 passed in 255.058s**; reporting **eight passed**
+and one test assertion initially expected an unwrapped OSError. Its corrected
+typed-adapter exception/cause assertion **passed in 12.913s**, so all nine
+reporting scenarios are verified. Storage/migration **15 passed in 39.474s**.
+Lifecycle **18 passed in 40.374s** before the final startup containment correction;
+six affected tests, including one new real-worker case, then **passed in
+26.733s**. The exact selected commands and outputs are retained in
+the following command and `/private/tmp/relevance-receipt-worker-startup-retry-20260927.log`:
+
+```sh
+.venv/bin/python -m unittest \
+  tests.unit.app.services.relevance.test_production.ProductionRelevanceCompositionTests.test_prior_runtime_recovery_failure_keeps_workers_available_and_reporting_incomplete \
+  tests.unit.app.services.relevance.test_production.ProductionRelevanceCompositionTests.test_receipt_worker_retries_failed_startup_reconciliation_without_provider_calls \
+  tests.unit.app.services.relevance.test_production.ProductionRelevanceCompositionTests.test_maintenance_start_failure_stops_the_started_receipt_worker \
+  tests.unit.app.services.relevance.test_production.ProductionRelevanceCompositionTests.test_receipt_start_failure_does_not_start_maintenance \
+  tests.unit.app.services.relevance.test_production.ProductionRelevanceCompositionTests.test_shutdown_failure_does_not_skip_the_other_owned_worker \
+  tests.integration.relevance.runtime.test_server_composition.ProductionRelevanceServerCompositionTests.test_healthy_boot_shares_one_production_composition_and_secret_vault
+```
+
+Web Shell operational projection/client **32 passed in 2.87s**, with jsdom's
+existing unimplemented-scrollTo notices; ADR-167 **three checks passed**.
+
+Four focused import/storage boundary checks passed in 6.063s (`test_sqlite_code_lives_only_in_data_layer`,
+`test_kernel_does_not_import_concrete_layers`,
+`test_data_layer_does_not_import_app_bootstrap_or_surfaces`, and
+`test_http_surface_does_not_import_concrete_layers` in
+`tests.architecture.repository.test_import_and_core_boundaries.ArchitectureBoundaryTests`).
+Scoped Ruff check and format check pass on all 16 changed Python source/test
+files. The skill's structural checker passes the affected query, query store,
+relevance migrations, operational endpoint and operational test directories;
+changed large modules remain below 1,000 lines.
+
+The wider explicit application-package inventory check remains unqualified:
+after correcting stale entries for existing `catalog/saved_observations.py` and
+session `projections/acquired_artifacts.py`, it reports unrelated
+`governance/channel_setup` missing the generic `dtos.py` and `queries.py` or
+`commands.py` convention. No exception or architecture rule was relaxed. The
+previously recorded unrelated Shell structural violations were not repaired or
+requalified by this slice.
+
+The live dev home's anonymous reporting marker exists (read-only existence
+check). It remains untouched. This patch cannot reconstruct historical missing
+facts or authorize deleting that evidence. Applying migration 0077 to an existing
+home requires stopping all processes using that home and running the existing
+`branespace init --home ...` upgrade command before serving again; `serve` does
+not silently migrate it. No live home, plugin release, permission, Registry,
+user server, paid model or remote service was changed. Release qualification was
+not run.
+
+Final disposable integrated rehearsal **passed in 61.526s, exit 0**:
+
+```sh
+.venv/bin/python -u /private/tmp/branespace-query-reporting-final-20260927/full-baseline-rehearse.py > /private/tmp/branespace-query-reporting-final-20260927/run.log 2>&1
+```
+
+It ran the reusable real-plugin lifecycle workflow with Local Vector 0.1.3,
+CRM 0.6.0 and Core Conversations 0.2.5, then injected one receipt publication
+failure after an actual query handler completed. The actual Core TestClient
+lifespan owned the recovery worker: pending receipt/status 503/no anonymous marker
+became a durable successful receipt/status 200/Normal, with provider invocation
+count unchanged at one and no additional embedding calls. A new explicit query
+then succeeded, made the second provider invocation, and left the old receipt
+unchanged. Delayed receipt recovery did not claim current availability proof.
+The final query returned a valid empty result; nonempty ranking quality is not
+claimed from that phase. The preceding complete lifecycle baseline made 15
+offline fixture embedding calls and covered records, conversations, upgrades,
+settings, exact grants, partial work, revocation, restart, explicit retirement,
+dimension isolation, overlapping queries and plugin disablement.
+
+The first attempt exposed the helper's non-lifespan TestClient startup gap.
+Its failure evidence was preserved. A temporary reconciliation shim passed,
+then the same four-line setup was moved into the reusable repository helper;
+the final full run above verified that final placement without the shim.
+No product source changed between the passing runs. The copied upgrade fixture
+ends with synthetic Local Vector 0.1.4; no such live release was activated.
+All owned workers and driver processes stopped; remaining new threads were empty.
+Exact commands, source hashes, attempts, results and cleanup are recorded in
+`/private/tmp/branespace-query-reporting-final-20260927/VERIFICATION.md` and
+`result.json`. The updated helper passes Ruff check, compilation and diff check;
+its pre-existing formatting differences outside the four added lines remain.
+
+This closes the new-query receipt/reporting recovery path and its previously
+blocked real-plugin verification. Historical anonymous reporting loss, the wider
+package-layout failure described above, and release qualification remain outside
+the passing claim. No exhaustive Cartesian product, production load guarantee,
+fresh browser end-to-end test, or live-home recovery is claimed.

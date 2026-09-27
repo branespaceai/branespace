@@ -7,6 +7,7 @@ from branespace.kernel.domain.capabilities.contract_encoding import canonical_js
 
 def render_operation_review(owner, binding, arguments, ordinal):
     remote = owner._admission._remote_tools.get(binding.digest)
+    read_only = binding.payload["effective_policy"]["effect_floor"] == "read_only"
     if remote is None:
         endpoint, arguments = owner._read_typed_review(binding, arguments)
     else:
@@ -17,7 +18,11 @@ def render_operation_review(owner, binding, arguments, ordinal):
     # quoted literal JSON, including controls, bidi marks and markup.
     text = "\n".join(
         (
-            "Approve one external tool call" if remote is not None else "Approve one typed read",
+            "Approve one external tool call"
+            if remote is not None
+            else "Approve one typed read"
+            if read_only
+            else "Approve one typed tool call",
             "Job: " + owner._admission._job_id,
             "Run: " + owner._journal._run_id,
             "Call: " + str(ordinal),
@@ -55,7 +60,9 @@ def render_operation_review(owner, binding, arguments, ordinal):
             ),
             "This MCP tool has unclassified external effects. Approval permits this exact request."
             if remote is not None
-            else "This typed tool is read-only. Approval permits this exact request.",
+            else "This typed tool is read-only. Approval permits this exact request."
+            if read_only
+            else "This typed tool may change data or cause other effects. Approval permits this exact request.",
             "Data egress: " + _quoted(binding.payload["effective_policy"]["data_egress_floor"]),
             "All arguments below will be sent to the displayed destination.",
             "Returned tool data may be disclosed to model "

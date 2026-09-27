@@ -83,6 +83,64 @@ describe("ADR-153 sandboxed installed-plugin view", () => {
     expect(harness.pluginPort.closed).toBe(true);
   });
 
+  test.each([1, 2, 3] as const)("v%s opts into live appearance without changing frame or data authority", async (version) => {
+    const root = document.documentElement;
+    const original = new Map(["data-skin", "data-density", "data-motion", "data-glass", "style"]
+      .map((attribute) => [attribute, root.getAttribute(attribute)]));
+    const h = await mountedController({}, version === 2 ? vi.fn() : undefined,
+      version === 3 ? contextualGateway() : undefined);
+    const protocol = `branespace.sandbox_view.bridge.v${version}`;
+    const replies: any[] = [];
+    h.pluginPort.onmessage = (event) => replies.push(event.data);
+    const frame = document.querySelector(".sandbox-plugin-view-frame");
+    const message = { protocol, kind: "request", mount_nonce: h.mountNonce,
+      request_id: "appearance", method: "host.appearance.subscribe" };
+    try {
+      root.dataset.skin = "pearl";
+      root.dataset.density = "comfortable";
+      root.dataset.motion = "reduced";
+      root.dataset.glass = "true";
+      root.style.setProperty("--br-roundness", "0.8");
+      await new Promise((resolve) => window.setTimeout(resolve, 110));
+      expect(replies).toHaveLength(0);
+      h.pluginPort.postMessage({ ...message, payload: { skin: "eclipse" } });
+      await waitFor(() => replies.length === 1);
+      expect(replies[0]).toMatchObject({ kind: "error", code: "invalid_request" });
+      h.pluginPort.postMessage(message);
+      await waitFor(() => replies.length === 2);
+      expect(replies[1]).toEqual({ protocol, kind: "response", mount_nonce: h.mountNonce,
+        request_id: "appearance", method: "host.appearance.subscribe", outcome: "completed",
+        result: { schema_version: 1, skin: "pearl", density: "comfortable", motion: "reduced", glass: true, roundness: 80 },
+      });
+      const catalogReads = h.pluginViews.listPluginViewTypes.mock.calls.length;
+      vi.useFakeTimers();
+      root.dataset.skin = "eclipse";
+      root.style.setProperty("--br-roundness", "1.2");
+      await Promise.resolve();
+      await vi.advanceTimersByTimeAsync(100);
+      expect(replies[2]).toEqual({ protocol, kind: "host_appearance_changed", mount_nonce: h.mountNonce,
+        appearance: { schema_version: 1, skin: "eclipse", density: "comfortable", motion: "reduced", glass: true, roundness: 120 },
+      });
+      expect(document.querySelector(".sandbox-plugin-view-frame")).toBe(frame);
+      expect(h.pluginViews.readPluginViewAsset).toHaveBeenCalledOnce();
+      expect(h.pluginViews.listPluginViewTypes).toHaveBeenCalledTimes(catalogReads);
+      expect(h.domainRecords.readDomainRecord).not.toHaveBeenCalled();
+      expect(h.domainRecords.replaceDomainRecord).not.toHaveBeenCalled();
+      expect(h.presentations.presentUpdate).not.toHaveBeenCalled();
+      root.dataset.skin = "lunar";
+      await Promise.resolve();
+      h.controller.dispose();
+      await vi.advanceTimersByTimeAsync(100);
+      expect(replies).toHaveLength(3);
+    } finally {
+      h.controller.dispose();
+      for (const [attribute, value] of original) {
+        if (value === null) root.removeAttribute(attribute);
+        else root.setAttribute(attribute, value);
+      }
+    }
+  });
+
   test("allows human review time and returns deadline_exceeded at the bounded presentation deadline", async () => {
     const harness = await mountedController({
       presentCreate: vi.fn((_reference, signal?: AbortSignal) =>

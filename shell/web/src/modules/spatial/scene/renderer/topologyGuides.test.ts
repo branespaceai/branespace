@@ -100,6 +100,47 @@ describe("Spatial topology atmosphere", () => {
     guides.dispose();
   });
 
+  test("switches the hologram on: shell brightens, rings trace in, reduced motion snaps", () => {
+    const scene = new THREE.Scene();
+    const camera = new THREE.PerspectiveCamera(48, 1, 0.1, 100);
+    camera.position.set(0, 0, 9);
+    camera.updateMatrixWorld();
+    const guides = createSpatialTopologyGuides(scene);
+    const shell = scene.getObjectByName(`${SPATIAL_ATMOSPHERE_NAME_PREFIX}globe-shell`) as THREE.InstancedMesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>;
+    const ring = scene.getObjectByName(`${SPATIAL_ATMOSPHERE_NAME_PREFIX}globe-ring-0`) as THREE.Line<THREE.BufferGeometry, THREE.LineDashedMaterial>;
+    const orbit = scene.getObjectByName(`${SPATIAL_ATMOSPHERE_NAME_PREFIX}orbit-ring-0`) as THREE.Line<THREE.BufferGeometry, THREE.LineDashedMaterial>;
+    expect(ring.geometry.getAttribute("lineDistance")).toBeDefined();
+
+    guides.updateLayout(singleSourceLayout(), "sphere", undefined, undefined);
+    expect(shell.material.opacity).toBe(0);
+    expect(ring.material.dashSize).toBe(0);
+    guides.update(0.35, camera, true);
+    expect(shell.material.opacity).toBeGreaterThan(0);
+    expect(shell.material.opacity).toBeLessThan(0.9);
+    expect(ring.material.dashSize).toBeGreaterThan(0);
+    expect(ring.material.dashSize).toBeLessThan(Math.PI * 2);
+    // Orbit rings start a beat later than the globe rings.
+    expect(orbit.material.dashSize).toBeLessThan(ring.material.dashSize);
+    for (let frame = 0; frame < 60; frame += 1) guides.update(0.05, camera, true);
+    expect(shell.material.opacity).toBeCloseTo(0.9, 6);
+    expect(ring.material.dashSize).toBeCloseTo(Math.PI * 2, 6);
+    expect(ring.material.gapSize).toBe(0);
+    expect(orbit.material.gapSize).toBe(0);
+
+    // Re-laying out an already shown sphere does not restart the switch-on.
+    guides.updateLayout(singleSourceLayout(), "sphere", undefined, undefined);
+    expect(shell.material.opacity).toBeCloseTo(0.9, 6);
+
+    // Hidden then shown again restarts it; without animation it snaps.
+    guides.updateLayout(singleSourceLayout(), "reader", undefined, undefined);
+    guides.updateLayout(singleSourceLayout(), "sphere", undefined, undefined);
+    expect(shell.material.opacity).toBe(0);
+    guides.update(1 / 60, camera, false);
+    expect(shell.material.opacity).toBeCloseTo(0.9, 6);
+    expect(ring.material.dashSize).toBeCloseTo(Math.PI * 2, 6);
+    guides.dispose();
+  });
+
   test("animates ambient motion only when asked and never on its own", () => {
     const scene = new THREE.Scene();
     const camera = new THREE.PerspectiveCamera(48, 1, 0.1, 100);

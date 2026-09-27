@@ -1,24 +1,35 @@
 """Query owner settlement wins over a late generic provider failure."""
 
+import sqlite3
 import tempfile
 import unittest
 import uuid
+from contextlib import closing, contextmanager, suppress
 from dataclasses import replace
 from pathlib import Path
+from threading import Event, Lock, Thread
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from branespace.app.server.features.operational_status import AppOperationalEndpoint
 from branespace.app.services.operational_failures.commands import record_observation
 from branespace.app.services.operational_failures.fallback import observe_provider_invocation
 from branespace.app.services.operational_failures.query import capture_query_failure
+from branespace.app.services.relevance.query import settlement
 from branespace.app.services.relevance.query.preparation import ProductionRelevanceQueryService
+from branespace.app.services.relevance.query.settlement_recovery import QuerySettlementRecovery
 from branespace.data_layer.sqlite.database.manager import (
+    DatabaseSessionError,
     SQLiteDatabaseSessionFactory,
+    connect_existing_database,
+    database_path,
     initialize_database,
 )
 from branespace.data_layer.sqlite.operational_failures.store import SQLiteOperationalFailureStore
-from branespace.data_layer.sqlite.relevance.queries.store import SQLiteRelevanceQueryOperationStore
+from branespace.data_layer.sqlite.relevance.queries.store import (
+    RelevanceQueryRouteBusy,
+    SQLiteRelevanceQueryOperationStore,
+)
 from branespace.kernel.domain.relevance.query_operations import (
     RelevanceQueryOperationKind,
     RelevanceQueryOperationState,
@@ -281,11 +292,28 @@ class QuerySettlementTests(unittest.TestCase):
         self.reject(self.operation(conversation=conversation))
         (failure,) = self.active()
         record = self.operation(conversation=conversation)
-        with patch(
-            "branespace.app.services.relevance.query.settlement.publish_query_settlement",
-            side_effect=RuntimeError("injected publication failure"),
+        native = sqlite3.OperationalError("private SQL and account credential")
+        native.sqlite_errorcode = sqlite3.SQLITE_IOERR
+        wrapped = DatabaseSessionError("private database path", sqlite_cause=native)
+        wrapped.__cause__ = native
+        private_exception = type("private_account_error", (Exception,), {})
+        error = private_exception("private provider content")
+        error.__cause__ = wrapped
+        with (
+            patch.object(settlement, "publish_query_settlement", side_effect=error),
+            self.assertLogs(settlement._LOGGER, level="WARNING") as logs,
         ):
             self.available(record, captured=failure)
+        message = logs.records[0].getMessage()
+        self.assertIn(
+            f"relevance_query_settlement_failure operation={record.operation_id}", message
+        )
+        self.assertIn("stage=settle exception_families=Exception,RuntimeError,Exception", message)
+        self.assertIn("host_sites=app.services.relevance.query.settlement:", message)
+        self.assertIn("database_errors=SQLITE_IOERR:10", message)
+        self.assertNotIn("private", message)
+        self.assertNotIn(str(self.home), message)
+        self.assertIsNone(logs.records[0].exc_info)
         self.assertEqual(self.active(), (failure,))
         with self.sessions.readonly() as connection:
             receipt = SQLiteRelevanceQueryOperationStore(connection).get(record.operation_id)
@@ -293,3 +321,544 @@ class QuerySettlementTests(unittest.TestCase):
             self.assertFalse(receipt.availability_proven)
         with self.assertRaises(OperationalStatusUnavailable):
             AppOperationalEndpoint(app_home=self.home).status()
+
+    def test_busy_settlement_preserves_receipt_and_route_without_replaying_query(self):
+        class ImmediateSessions(SQLiteDatabaseSessionFactory):
+            @contextmanager
+            def existing(self):
+                yield from self._session(
+                    lambda path: connect_existing_database(path, busy_timeout_ms=0)
+                )
+
+        record = self.operation()
+        self.owner._database_sessions = ImmediateSessions(database_path(self.home))
+        with closing(connect_existing_database(database_path(self.home))) as blocker:
+            blocker.execute("BEGIN IMMEDIATE")
+            try:
+                with self.assertLogs(settlement._LOGGER, level="WARNING") as logs:
+                    self.settle(record, succeeded=True)
+            finally:
+                blocker.execute("ROLLBACK")
+        self.assertIn("database_errors=SQLITE_BUSY:5", logs.records[0].getMessage())
+        self.assertIn(f"operation={record.operation_id}", logs.records[0].getMessage())
+        self.owner._runtime_generation = record.runtime_generation
+        self.owner._recovery_lock = Lock()
+        self.owner._recovered = False
+        self.owner._recover_prior_runtime_once()
+        with self.sessions.readonly() as connection:
+            self.assertEqual(
+                SQLiteRelevanceQueryOperationStore(connection).get(record.operation_id), record
+            )
+        with self.assertRaises(RelevanceQueryRouteBusy):
+            self.operation()
+
+    def test_diagnostic_failure_cannot_override_receipt_preservation(self):
+        record = self.operation()
+        with (
+            patch.object(settlement, "publish_query_settlement", side_effect=ValueError("private")),
+            patch.object(settlement._LOGGER, "warning", side_effect=RuntimeError("logger failed")),
+        ):
+            self.settle(record, succeeded=True)
+        with self.sessions.readonly() as connection:
+            self.assertEqual(
+                SQLiteRelevanceQueryOperationStore(connection).get(record.operation_id), record
+            )
+        with self.assertRaises(OperationalStatusUnavailable):
+            AppOperationalEndpoint(app_home=self.home).status()
+
+    def test_diagnostic_ignores_non_uuid_operation_identity(self):
+        with self.assertLogs(settlement._LOGGER, level="WARNING") as logs:
+            settlement._report_settlement_failure(
+                SimpleNamespace(operation_id="private request content"), ValueError("private")
+            )
+        self.assertIn("operation=unavailable stage=settle", logs.records[0].getMessage())
+        self.assertNotIn("private", logs.records[0].getMessage())
+
+    def enable_recovery(self, **options):
+        recovery = QuerySettlementRecovery(**options)
+        self.owner._settlement_recovery = recovery
+        self.addCleanup(recovery.stop)
+        return recovery
+
+    def immediate_sessions(self):
+        class ImmediateSessions(SQLiteDatabaseSessionFactory):
+            @contextmanager
+            def existing(self):
+                yield from self._session(
+                    lambda path: connect_existing_database(path, busy_timeout_ms=0)
+                )
+
+        self.owner._database_sessions = ImmediateSessions(database_path(self.home))
+
+    def receipt(self, record):
+        with self.sessions.readonly() as connection:
+            return SQLiteRelevanceQueryOperationStore(connection).get(record.operation_id)
+
+    def reserve_receipt(self, recovery, record):
+        with recovery.reserve(record.operation_id):
+            pass
+
+    def create_with_admission(self):
+        self.owner._runtime_generation = str(uuid.uuid4())
+        return self.owner._create_operation(
+            kind=RelevanceQueryOperationKind.QUERY,
+            sealed_route=SimpleNamespace(
+                operation_route_digest="sha256:" + "b" * 64,
+                provider=SimpleNamespace(provider_plugin_id="example.relevance"),
+                dataset=SimpleNamespace(
+                    source_plugin_id="example.records",
+                    authority_mode=SimpleNamespace(id="local"),
+                ),
+            ),
+            focus_digest="sha256:" + "c" * 64,
+        )
+
+    def test_full_receipt_capacity_rejects_before_durable_create_or_provider_dispatch(self):
+        recovery = self.enable_recovery(capacity=1)
+        with recovery.reserve("occupied"):
+            pass
+        with (
+            patch.object(SQLiteRelevanceQueryOperationStore, "create") as create,
+            patch(
+                "branespace.app.services.relevance.query.preparation.coordinate_relevance_query"
+            ) as invoke,
+            self.assertRaises(RelevanceQueryRouteBusy),
+        ):
+            self.create_with_admission()
+        create.assert_not_called()
+        invoke.assert_not_called()
+        with self.sessions.readonly() as connection:
+            self.assertEqual(
+                connection.execute("SELECT count(*) FROM relevance_query_operations").fetchone()[0],
+                0,
+            )
+
+    def test_durable_create_failure_releases_reserved_receipt_capacity(self):
+        self.enable_recovery(capacity=1)
+        with (
+            patch.object(
+                SQLiteRelevanceQueryOperationStore,
+                "create",
+                side_effect=RuntimeError("create failed"),
+            ),
+            self.assertRaisesRegex(RuntimeError, "create failed"),
+        ):
+            self.create_with_admission()
+        record = self.create_with_admission()
+        self.assertEqual(self.receipt(record).state, RelevanceQueryOperationState.PREPARED)
+        self.settle(record)
+        self.assertEqual(self.receipt(record).state, RelevanceQueryOperationState.FAILED)
+        replacement = self.create_with_admission()
+        self.assertNotEqual(replacement.operation_id, record.operation_id)
+
+    def test_held_writer_receipt_recovers_and_releases_route_without_provider_replay(self):
+        recovery = self.enable_recovery()
+        record = self.operation()
+        self.reserve_receipt(recovery, record)
+        self.immediate_sessions()
+        with (
+            patch(
+                "branespace.app.services.relevance.query.preparation.coordinate_relevance_query"
+            ) as invoke,
+            closing(connect_existing_database(database_path(self.home))) as blocker,
+        ):
+            blocker.execute("BEGIN IMMEDIATE")
+            try:
+                with self.assertLogs(settlement._LOGGER, level="WARNING"):
+                    self.available(record, captured=None)
+                self.assertEqual(recovery.pending, 1)
+                self.assertEqual(self.receipt(record).state, RelevanceQueryOperationState.IN_FLIGHT)
+            finally:
+                blocker.execute("ROLLBACK")
+            with self.assertRaises(RelevanceQueryRouteBusy):
+                self.operation()
+            recovery.retry_pending()
+            self.assertEqual(recovery.pending, 0)
+            receipt = self.receipt(record)
+            self.assertEqual(receipt.state, RelevanceQueryOperationState.SUCCEEDED)
+            self.assertFalse(receipt.availability_proven)
+            self.assertNotEqual(self.operation().operation_id, record.operation_id)
+            invoke.assert_not_called()
+
+    def test_retained_unknown_cannot_be_replaced_by_a_late_success(self):
+        recovery = self.enable_recovery()
+        record = self.operation()
+        self.reserve_receipt(recovery, record)
+        with (
+            patch.object(
+                settlement,
+                "publish_query_settlement",
+                side_effect=RuntimeError("retry publication"),
+            ),
+            self.assertLogs(settlement._LOGGER, level="WARNING"),
+        ):
+            self.settle(record)
+        self.assertEqual(recovery.pending, 1)
+        self.available(record, captured=None)
+        self.assertEqual(self.receipt(record).state, RelevanceQueryOperationState.IN_FLIGHT)
+        recovery.retry_pending()
+        receipt = self.receipt(record)
+        self.assertEqual(receipt.state, RelevanceQueryOperationState.OUTCOME_UNKNOWN)
+        self.assertEqual(receipt.failure_code, "relevance.invocation.deadline_exceeded")
+        self.assertFalse(receipt.availability_proven)
+        self.assertEqual(len(self.active()), 1)
+        self.assertEqual(self.active()[0].outcome, "outcome_unknown")
+
+    def test_lost_commit_acknowledgement_recovers_without_republishing_or_upgrading(self):
+        recovery = self.enable_recovery()
+        record = self.operation()
+        self.reserve_receipt(recovery, record)
+        original = settlement.service_for_connection
+
+        def lost_ack(connection):
+            service, transactions, store = original(connection)
+
+            @contextmanager
+            def transaction():
+                with transactions.transaction() as scope:
+                    yield scope
+                raise RuntimeError("commit acknowledgement lost")
+
+            return service, SimpleNamespace(transaction=transaction), store
+
+        with (
+            patch.object(settlement, "service_for_connection", side_effect=lost_ack),
+            self.assertLogs(settlement._LOGGER, level="WARNING"),
+        ):
+            self.settle(record)
+        self.assertEqual(recovery.pending, 1)
+        self.assertEqual(self.receipt(record).state, RelevanceQueryOperationState.OUTCOME_UNKNOWN)
+        before = self.active()
+        with patch.object(settlement, "publish_query_settlement") as publish:
+            recovery.retry_pending()
+        publish.assert_not_called()
+        self.assertEqual(recovery.pending, 0)
+        self.assertEqual(self.active(), before)
+        self.assertEqual(self.receipt(record).state, RelevanceQueryOperationState.OUTCOME_UNKNOWN)
+
+    def test_recovered_receipt_does_not_reuse_availability_or_clear_shared_health_marker(self):
+        from branespace.data_layer.sqlite.operational_failures.reporting_health import (
+            mark_reporting_unavailable,
+        )
+
+        conversation = str(uuid.uuid4())
+        self.reject(self.operation(conversation=conversation))
+        (failure,) = self.active()
+        recovery = self.enable_recovery()
+        record = self.operation(conversation=conversation)
+        self.reserve_receipt(recovery, record)
+        self.immediate_sessions()
+        current = [True]
+        check_current = Mock(side_effect=lambda: current[0])
+        with closing(connect_existing_database(database_path(self.home))) as blocker:
+            blocker.execute("BEGIN IMMEDIATE")
+            try:
+                with self.assertLogs(settlement._LOGGER, level="WARNING"):
+                    self.owner._settle_query_operation(
+                        record,
+                        succeeded=True,
+                        failure_code="relevance.query_failed",
+                        provider_plugin_id="example.relevance",
+                        completion_proven=True,
+                        completion_required=True,
+                        response=SimpleNamespace(
+                            payload={
+                                "state": "ready",
+                                "coverage": "complete",
+                                "freshness": "current",
+                            }
+                        ),
+                        captured=failure,
+                        availability_is_current=check_current,
+                    )
+            finally:
+                blocker.execute("ROLLBACK")
+        current[0] = False
+        # This negative marker may belong to another owner; receipt recovery
+        # must not remove it or make the shared projection healthy by itself.
+        mark_reporting_unavailable(self.home)
+        recovery.retry_pending()
+        self.assertEqual(self.receipt(record).state, RelevanceQueryOperationState.SUCCEEDED)
+        self.assertFalse(self.receipt(record).availability_proven)
+        self.assertEqual(self.active(), (failure,))
+        with self.assertRaises(OperationalStatusUnavailable):
+            AppOperationalEndpoint(app_home=self.home).status()
+
+    def test_missing_or_foreign_durable_receipt_keeps_continuation_custody(self):
+        for mutation in ("missing", "foreign"):
+            with self.subTest(mutation=mutation):
+                recovery = self.enable_recovery()
+                record = self.operation(route="e" if mutation == "missing" else "f")
+                self.reserve_receipt(recovery, record)
+                with self.sessions.existing() as connection:
+                    if mutation == "missing":
+                        connection.execute(
+                            "DELETE FROM relevance_query_operations WHERE operation_id = ?",
+                            (record.operation_id,),
+                        )
+                    else:
+                        connection.execute(
+                            "UPDATE relevance_query_operations SET runtime_generation = ? WHERE operation_id = ?",
+                            (str(uuid.uuid4()), record.operation_id),
+                        )
+                with self.assertLogs(settlement._LOGGER, level="WARNING"):
+                    self.settle(record, succeeded=True)
+                self.assertEqual(recovery.pending, 1)
+                with self.assertLogs(settlement._LOGGER, level="WARNING"):
+                    recovery.retry_pending()
+                self.assertEqual(recovery.pending, 1)
+                self.assertEqual(self.active(), ())
+
+    def test_status_reads_never_drain_retained_query_work(self):
+        recovery = self.enable_recovery()
+        record = self.operation()
+        self.reserve_receipt(recovery, record)
+        with (
+            patch.object(
+                settlement,
+                "publish_query_settlement",
+                side_effect=RuntimeError("retry publication"),
+            ),
+            self.assertLogs(settlement._LOGGER, level="WARNING"),
+        ):
+            self.settle(record)
+        before = self.receipt(record)
+        with (
+            patch.object(recovery, "retry_pending", wraps=recovery.retry_pending) as retry,
+            suppress(OperationalStatusUnavailable),
+        ):
+            AppOperationalEndpoint(app_home=self.home).status()
+        retry.assert_not_called()
+        self.assertEqual(recovery.pending, 1)
+        self.assertEqual(self.receipt(record), before)
+
+
+class QuerySettlementRecoveryTests(unittest.TestCase):
+    """Only retained receipt callbacks run; admission never evicts unresolved work."""
+
+    def recovery(self, **options):
+        recovery = QuerySettlementRecovery(**options)
+        self.addCleanup(recovery.stop)
+        return recovery
+
+    def test_capacity_is_reserved_before_work_and_released_after_creation_failure(self):
+        recovery = self.recovery(capacity=1)
+        effect = Mock()
+        with recovery.reserve("first"):
+            pass
+        with self.assertRaises(RuntimeError), recovery.reserve("second"):
+            effect()
+        effect.assert_not_called()
+        recovery.settled("first")
+        with (
+            self.assertRaisesRegex(ValueError, "creation failed"),
+            recovery.reserve("failed-create"),
+        ):
+            raise ValueError("creation failed")
+        with recovery.reserve("replacement"):
+            effect()
+        effect.assert_called_once()
+
+    def test_first_retained_outcome_wins_over_late_success(self):
+        recovery = self.recovery()
+        unknown = Mock(return_value=True)
+        late_success = Mock(return_value=True)
+        with recovery.reserve("operation"):
+            pass
+        with recovery.claim("operation") as acquired:
+            self.assertTrue(acquired)
+            recovery.recover("operation", unknown)
+            recovery.recover("operation", late_success)
+        with recovery.claim("operation") as acquired:
+            self.assertFalse(acquired)
+        self.assertEqual(recovery.pending, 1)
+        recovery.retry_pending()
+        unknown.assert_called_once()
+        late_success.assert_not_called()
+        self.assertEqual(recovery.pending, 0)
+
+    def test_concurrent_drains_cannot_run_same_receipt_twice(self):
+        recovery = self.recovery()
+        entered, release = Event(), Event()
+        self.addCleanup(release.set)
+        calls = []
+
+        def receipt():
+            calls.append("receipt")
+            entered.set()
+            if not release.wait(3):
+                raise TimeoutError("fixture release missing")
+            return True
+
+        with recovery.reserve("operation"):
+            pass
+        recovery.recover("operation", receipt)
+        worker = Thread(target=recovery.retry_pending)
+        worker.start()
+        self.addCleanup(worker.join, 3)
+        try:
+            self.assertTrue(entered.wait(3))
+            recovery.retry_pending()
+            self.assertEqual(calls, ["receipt"])
+            self.assertEqual(recovery.pending, 1)
+        finally:
+            release.set()
+            worker.join(3)
+        self.assertFalse(worker.is_alive())
+        self.assertEqual(recovery.pending, 0)
+
+    def test_failed_retry_keeps_exact_callback_until_proven_success(self):
+        recovery = self.recovery(max_batch=2)
+        receipt = Mock(side_effect=[RuntimeError("temporary"), False, 1, True])
+        with recovery.reserve("operation"):
+            pass
+        recovery.recover("operation", receipt)
+        for expected_calls in range(1, 4):
+            recovery.retry_pending()
+            self.assertEqual(receipt.call_count, expected_calls)
+            self.assertEqual(recovery.pending, 1)
+        recovery.retry_pending()
+        self.assertEqual(receipt.call_count, 4)
+        self.assertEqual(recovery.pending, 0)
+
+    def test_drain_is_bounded_and_stops_after_persistence_failure(self):
+        recovery = self.recovery(max_batch=2)
+        callbacks = [Mock(return_value=True) for _ in range(4)]
+        callbacks[1].return_value = False
+        for index, callback in enumerate(callbacks):
+            with recovery.reserve(str(index)):
+                pass
+            recovery.recover(str(index), callback)
+        recovery.retry_pending()
+        self.assertEqual([callback.call_count for callback in callbacks], [1, 1, 0, 0])
+        self.assertEqual(recovery.pending, 3)
+        callbacks[1].return_value = True
+        recovery.retry_pending()
+        self.assertEqual(sum(callback.call_count for callback in callbacks), 4)
+        self.assertEqual(recovery.pending, 1)
+        recovery.retry_pending()
+        self.assertEqual(recovery.pending, 0)
+
+    def test_owner_worker_retries_receipt_and_stop_prevents_restart_or_replay(self):
+        recovery = self.recovery(poll_interval_seconds=0.01)
+        completed = Event()
+        attempts = []
+
+        def receipt():
+            attempts.append("receipt")
+            if len(attempts) == 1:
+                return False
+            completed.set()
+            return True
+
+        with recovery.reserve("operation"):
+            pass
+        recovery.recover("operation", receipt)
+        recovery.start()
+        recovery.start()
+        self.assertTrue(completed.wait(3))
+        recovery.stop()
+        self.assertEqual(attempts, ["receipt", "receipt"])
+        self.assertEqual(recovery.pending, 0)
+        recovery.retry_pending()
+        self.assertEqual(attempts, ["receipt", "receipt"])
+        with self.assertRaises(RuntimeError):
+            recovery.start()
+        with self.assertRaises(RuntimeError), recovery.reserve("after-stop"):
+            self.fail("stopped owner admitted work")
+
+    def test_stopping_an_unstarted_owner_keeps_pending_evidence_without_running_it(self):
+        recovery = self.recovery()
+        receipt = Mock(return_value=True)
+        with recovery.reserve("operation"):
+            pass
+        recovery.recover("operation", receipt)
+        recovery.stop()
+        recovery.retry_pending()
+        receipt.assert_not_called()
+        self.assertEqual(recovery.pending, 1)
+        with recovery.claim("operation") as acquired:
+            self.assertFalse(acquired)
+
+    def test_stop_timeout_is_explicit_and_later_join_cleans_up_owned_worker(self):
+        recovery = self.recovery(poll_interval_seconds=0.01)
+        entered, release = Event(), Event()
+        self.addCleanup(release.set)
+
+        def receipt():
+            entered.set()
+            if not release.wait(3):
+                raise TimeoutError("fixture release missing")
+            return True
+
+        with recovery.reserve("operation"):
+            pass
+        recovery.recover("operation", receipt)
+        recovery.start()
+        try:
+            self.assertTrue(entered.wait(3))
+            with self.assertRaisesRegex(RuntimeError, "did not stop"):
+                recovery.stop(timeout_seconds=0)
+            with self.assertRaises(RuntimeError), recovery.reserve("new"):
+                self.fail("stopping worker admitted new operation")
+        finally:
+            release.set()
+            recovery.stop()
+        self.assertEqual(recovery.pending, 0)
+
+    def test_already_reserved_completion_keeps_custody_after_owner_stop(self):
+        recovery = self.recovery()
+        with recovery.reserve("operation"):
+            pass
+        recovery.stop()
+        receipt = Mock(return_value=True)
+        with recovery.claim("operation") as acquired:
+            self.assertTrue(acquired)
+            recovery.recover("operation", receipt)
+        recovery.retry_pending()
+        self.assertEqual(recovery.pending, 1)
+        receipt.assert_not_called()
+
+    def test_failed_receipt_cannot_starve_an_unrelated_retained_receipt(self):
+        recovery = self.recovery(max_batch=1)
+        failed = Mock(return_value=False)
+        successful = Mock(return_value=True)
+        for identity, receipt in (("failed", failed), ("successful", successful)):
+            with recovery.reserve(identity):
+                pass
+            recovery.recover(identity, receipt)
+        recovery.retry_pending()
+        self.assertEqual(recovery.pending, 2)
+        successful.assert_not_called()
+        recovery.retry_pending()
+        successful.assert_called_once()
+        self.assertEqual(recovery.pending, 1)
+        failed.assert_called_once()
+
+    def test_stop_waits_for_manual_drain_without_claiming_it_has_stopped(self):
+        recovery = self.recovery()
+        entered, release = Event(), Event()
+        self.addCleanup(release.set)
+
+        def receipt():
+            entered.set()
+            if not release.wait(3):
+                raise TimeoutError("fixture release missing")
+            return True
+
+        with recovery.reserve("operation"):
+            pass
+        recovery.recover("operation", receipt)
+        thread = Thread(target=recovery.retry_pending)
+        thread.start()
+        self.addCleanup(thread.join, 3)
+        try:
+            self.assertTrue(entered.wait(3))
+            with self.assertRaisesRegex(RuntimeError, "did not stop"):
+                recovery.stop(timeout_seconds=0)
+        finally:
+            release.set()
+            thread.join(3)
+            recovery.stop()
+        self.assertFalse(thread.is_alive())
+        self.assertEqual(recovery.pending, 0)

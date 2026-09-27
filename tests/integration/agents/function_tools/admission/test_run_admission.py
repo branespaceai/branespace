@@ -89,8 +89,25 @@ from tests.integration.extensions.runtime_core import (
 from tests.support.extensions.contract_sidecars import base_manifest_data
 
 
-def registered_evidence(*, tool_handler=contributions.handle, document_package=None):
+def registered_evidence(
+    *, tool_handler=contributions.handle, document_package=None, execution=False
+):
     """Use real registration/materialization, including the explicit v2 opt-in."""
+    if execution:
+        declaration = contributions.declaration
+
+        def execution_declaration():
+            value = declaration()
+            value["execution_context"] = {
+                "schema_id": "agent.tool.execution_context.v1",
+                "schema_version": 1,
+                "host_services": [],
+            }
+            value["policy"]["effect_floor"] = "non_idempotent_write"
+            return value
+
+        with patch.object(contributions, "declaration", execution_declaration):
+            return registered_evidence(tool_handler=tool_handler, document_package=document_package)
     if document_package is not None:
         with patch.object(contributions, "package_payload", lambda: document_package):
             return registered_evidence(tool_handler=tool_handler)
@@ -324,6 +341,17 @@ def registered_evidence(*, tool_handler=contributions.handle, document_package=N
     selection.update(
         {key: value for key, value in definition.payload.items() if key != "tool_alias"}
     )
+    if family.execution_context is not None:
+        selection = dict(
+            resolved.saved_execution_binding(
+                host_service_bindings=(),
+                binding_id=selection["binding_id"],
+                snapshot_id=selection["tool_options_snapshot_id"],
+                ordinal=selection["ordinal"],
+                model_compatibility_digest=selection["model_tool_compatibility_digest"],
+                model_options_observation_digest=selection["model_options_observation_digest"],
+            ).payload
+        )
     bindings = SavedToolBindingSet((SavedToolBinding(selection),))
     model = model_scope(bindings)
     session.update(

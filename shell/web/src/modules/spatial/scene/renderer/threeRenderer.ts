@@ -22,6 +22,7 @@ import { resolveSpatialPalette } from "../geometry/spatialPalette";
 import type {
   SpatialRendererCallbacks,
   SpatialRendererProjection,
+  SpatialRendererReadout,
   SpatialRendererInteraction,
   SpatialRendererMode,
   SpatialRendererPick,
@@ -29,6 +30,7 @@ import type {
 } from "./contracts";
 import { createRenderer } from "./backend";
 import { createScenePost } from "./scenePost";
+import { createSpatialChronometer } from "./chronometer";
 import { sceneFogFor } from "./sceneGeometry";
 import { SpatialSourceCards, buildCurrentTopology, PRIMARY_BRANE_SCALE } from "./sourceCards";
 import { createSpatialTopologyGuides } from "./topologyGuides";
@@ -132,6 +134,8 @@ export async function mountThreeSpatialRenderer(
     sources: [],
   };
   let renderedSatelliteIds = new Set<string>();
+  let lastReadout: SpatialRendererReadout | undefined;
+  const readoutOffset = new THREE.Vector3();
   const sourceCards = new SpatialSourceCards();
   const sourceShellRaycaster = new THREE.Raycaster();
   const sourceShellPointer = new THREE.Vector2();
@@ -144,6 +148,7 @@ export async function mountThreeSpatialRenderer(
   const provenance = createSpatialProvenanceThreads(scene);
   const gyroscopes = createSpatialRunGyroscopes(scene);
   const hud = createSpatialHudCallout(scene);
+  const chronometer = createSpatialChronometer(scene);
   // Live card positions and measured footprints for the data-bearing layers.
   const positionSources = {
     primaryPosition: (primaryId: string, target: THREE.Vector3): boolean =>
@@ -239,6 +244,7 @@ export async function mountThreeSpatialRenderer(
     provenance.setPalette(palette);
     gyroscopes.setPalette(palette);
     hud.setPalette(palette);
+    chronometer.setPalette(palette);
     const sceneFog = sceneFogFor(palette.surface);
     fog.color.copy(sceneFog.color);
     fog.density = sceneFog.density;
@@ -499,6 +505,7 @@ export async function mountThreeSpatialRenderer(
     // home frame: egress distance and the console below the globe must be
     // visible on entry, not only after dollying out.
     providerBodies.updateLayout(plan, mode);
+    chronometer.updateLayout(plan, mode);
     const readSource = plan.sources.find((source) =>
       source.memberKeys.some((key) => key.startsWith("primary:"))
     );
@@ -569,6 +576,47 @@ export async function mountThreeSpatialRenderer(
     particles.setInteraction(interaction);
   }
 
+  /**
+   * Publishes the instrument readout when its rounded values change. Bearing
+   * is the camera's position around the orbit pivot; counts are what this
+   * frame really renders, never what the projection merely offered.
+   */
+  function publishReadout(): void {
+    const onFrameReadout = callbacks.onFrameReadout;
+    if (onFrameReadout === undefined) return;
+    if (mode === "reader") {
+      if (lastReadout === undefined) return;
+      lastReadout = undefined;
+      onFrameReadout(undefined);
+      return;
+    }
+    readoutOffset.copy(camera.position).sub(conversation.controls.target);
+    const level = Math.hypot(readoutOffset.x, readoutOffset.z);
+    const next: SpatialRendererReadout = {
+      azimuthDegrees: Math.round(THREE.MathUtils.radToDeg(Math.atan2(readoutOffset.x, readoutOffset.z))),
+      elevationDegrees: Math.round(THREE.MathUtils.radToDeg(Math.atan2(readoutOffset.y, level))),
+      distance: Math.round(readoutOffset.length() * 10) / 10,
+      messages: projection.primary.length,
+      related: renderedSatelliteIds.size,
+      sources: topologyPlan.sources.filter((source) =>
+        !source.memberKeys.some((key) => key.startsWith("primary:"))
+      ).length,
+    };
+    if (
+      lastReadout !== undefined &&
+      lastReadout.azimuthDegrees === next.azimuthDegrees &&
+      lastReadout.elevationDegrees === next.elevationDegrees &&
+      lastReadout.distance === next.distance &&
+      lastReadout.messages === next.messages &&
+      lastReadout.related === next.related &&
+      lastReadout.sources === next.sources
+    ) {
+      return;
+    }
+    lastReadout = next;
+    onFrameReadout(next);
+  }
+
   function draw(time: number, immediate: boolean): void {
     if (disposed || drawing) return;
     frame = undefined;
@@ -603,6 +651,7 @@ export async function mountThreeSpatialRenderer(
     const gyroscopesMoving = gyroscopes.update(dt, camera, animate, positionSources);
     provenance.update(camera, positionSources);
     const hudMoving = hud.update(dt, camera, positionSources);
+    chronometer.update(camera);
     topologyGuides.updateConnector(
       topologyPlan,
       mode,
@@ -620,6 +669,7 @@ export async function mountThreeSpatialRenderer(
     const hoverChanged = pointerProbe === undefined
       ? false
       : reconcilePointerHover(pointerProbe.clientX, pointerProbe.clientY);
+    publishReadout();
     drawing = false;
 
     if (
@@ -671,6 +721,7 @@ export async function mountThreeSpatialRenderer(
     providerBodies.setActiveProviders(liveProviders);
     gyroscopes.sync(projection.turns ?? [], projection.primary);
     hud.sync(projection.turns ?? [], projection.primary);
+    chronometer.sync(projection.primary, projection.turns ?? []);
     provenance.sync(projection.turns ?? [], projection.primary);
     callbacks.onSemanticProjectionStatus?.(semanticStatus);
     applySpatialLayout(plan);
@@ -722,6 +773,7 @@ export async function mountThreeSpatialRenderer(
     particles.setMode(nextMode);
     gyroscopes.setMode(nextMode);
     hud.setMode(nextMode);
+    chronometer.setMode(nextMode);
     provenance.setMode(nextMode);
     applySpatialLayout();
     applyInteraction();
@@ -878,6 +930,7 @@ export async function mountThreeSpatialRenderer(
       () => provenance.dispose(),
       () => gyroscopes.dispose(),
       () => hud.dispose(),
+      () => chronometer.dispose(),
       () => post?.dispose(),
       () => renderer.dispose(),
     ]) {

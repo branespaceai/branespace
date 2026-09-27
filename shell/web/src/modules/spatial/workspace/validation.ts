@@ -15,6 +15,7 @@ import {
   type SpatialSemanticRecordNeighborhood
 } from "../../../contracts/relevance/spatial";
 import { compareOpaqueSpatialIds } from "../scene/geometry/spatialIdentityOrder";
+import { validSpatialRelevanceScores } from "../../../contracts/relevance/scoreValidation";
 const MAX_SPATIAL_ITEMS = 64;
 const MAX_IDENTITY_LENGTH = 255;
 const MAX_TITLE_LENGTH = 160;
@@ -352,6 +353,7 @@ export function validateNeighborhood(
       !Number.isFinite(edge.score) ||
       edge.score < (v1 ? 0 : -1) ||
       edge.score > 1 ||
+      !validSpatialRelevanceScores(edge.relevanceScores) ||
       !Number.isSafeInteger(edge.rank) ||
       edge.rank < 1 ||
       edge.rank > (v1 ? 24 : MAX_NEIGHBORHOOD_EDGES) ||

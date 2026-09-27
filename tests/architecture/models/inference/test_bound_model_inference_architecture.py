@@ -303,6 +303,8 @@ class BoundModelInferenceArchitectureTests(unittest.TestCase):
 
     def test_public_generic_command_remains_cli_only(self) -> None:
         cli = decide_capability_invocation_command(command_origin=LOCAL_CLI_COMMAND_ORIGIN)
+        for origin in ("remote.channel", "internal.fixture.bound_parent", "plugin.runtime"):
+            self.assertFalse(decide_capability_invocation_command(command_origin=origin).allowed)
         http = invoke_capability_from_local_http(
             home=None,
             authority_scope="architecture-test",
@@ -315,6 +317,22 @@ class BoundModelInferenceArchitectureTests(unittest.TestCase):
         self.assertTrue(cli.allowed)
         self.assertEqual(http.command_origin, LOCAL_HTTP_COMMAND_ORIGIN)
         self.assertEqual(http.result_state, "command_denied")
+
+    def test_internal_model_origin_clarification_preserves_outer_admission(self):
+        documents = {}
+        for number in (23, 170):
+            text = next(ADR_DIRECTORY.rglob(f"ADR-{number:03d}-*.md")).read_text()
+            self.assertEqual(adr_status(text), "Accepted")
+            documents[number] = " ".join(text.split())
+            self.assertIn("2026-09-27", text)
+        self.assertIn("with ADR-170", documents[23])
+        self.assertIn("with ADR-023", documents[170])
+        self.assertIn("they do not maintain another list of admitted surfaces", documents[23])
+        self.assertIn("Origin is provenance here, never a grant", documents[23])
+        self.assertIn("remote origin label alone cannot authorize a call", documents[170])
+        register = " ".join((ADR_DIRECTORY / "README.md").read_text().split())
+        self.assertIn("coordinated ADR-023/170 origin clarification", register)
+        self.assertIn("this admits no new public command origin or invocation route", register)
 
 
 if __name__ == "__main__":

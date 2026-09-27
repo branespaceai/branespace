@@ -9,6 +9,7 @@ import {
   MAX_SPATIAL_MESSAGE_MEDIA_BYTES,
   MAX_SPATIAL_MESSAGE_MEDIA_ITEM_BYTES,
   MAX_SPATIAL_MESSAGE_MEDIA_ITEMS,
+  type SpatialSemanticArtifactPreviewQuery,
   type SpatialSemanticFilePreview,
   type SpatialSemanticMedia,
   type SpatialSemanticMediaQuery,
@@ -31,8 +32,24 @@ const SPATIAL_SAFE_RASTER_MEDIA_TYPES = new Set([
   "image/webp",
 ]);
 
+interface AdmittedArtifacts {
+  readonly target: SpatialSemanticNavigationTarget;
+  readonly artifacts: readonly ImportedLocalArtifact[];
+  readonly relatedProjection: SpatialSemanticNeighborhood | undefined;
+  readonly relatedNode: SpatialSemanticNeighborhoodNode | undefined;
+}
+
+export interface SpatialArtifactPresentationRequest {
+  readonly sessionId: string;
+  readonly turnId: string;
+  readonly artifact: ImportedLocalArtifact;
+  readonly trigger?: HTMLElement;
+}
+
 interface SpatialMessagePresentationOptions {
   readonly sessionId: string;
+  /** The conversation's own file preview, when this view has one mounted. */
+  readonly presentArtifact?: (request: SpatialArtifactPresentationRequest) => Promise<void>;
   readonly readTurn?: AgenticViewOperations["getAgentSessionTurn"];
   readonly readContent?: AgenticViewOperations["getAgentSessionArtifactContent"];
   readonly getSession: () => AgentSessionView | undefined;
@@ -50,135 +67,9 @@ export class SpatialMessagePresentationReader {
   ): Promise<SpatialSemanticMessagePresentation> {
     const byteBudget = boundedSpatialMediaByteBudget(query.maxContentBytes);
     const itemBudget = boundedSpatialMediaItemBudget(query.maxItems);
-    validateSpatialMediaTarget(query.target);
-    if (
-      query.sourceWatermark !== undefined &&
-      (!Number.isSafeInteger(query.sourceWatermark) ||
-        query.sourceWatermark < 0)
-    ) {
-      throw new TypeError("Spatial media watermark is invalid.");
-    }
-    if (
-      query.sourceRevision !== undefined &&
-      (!Number.isSafeInteger(query.sourceRevision) ||
-        query.sourceRevision <= 0)
-    ) {
-      throw new TypeError("Spatial media source revision is invalid.");
-    }
-    throwIfAborted(query.signal);
-
-    const target = query.target;
-    const currentTarget = target.sessionId === this.options.sessionId;
-    if (
-      (currentTarget && query.sourceWatermark !== undefined) ||
-      (!currentTarget && query.sourceRevision !== undefined)
-    ) {
-      throw new TypeError("Spatial media freshness fence is invalid.");
-    }
-    let turn: AgentSessionTurn | undefined;
-    let relatedProjection: SpatialSemanticNeighborhood | undefined;
-    let relatedNode: SpatialSemanticNeighborhoodNode | undefined;
-    if (currentTarget) {
-      if (query.sourceRevision === undefined) {
-        return emptySpatialMessagePresentation();
-      }
-      const projectedTurn = this.currentMediaTurn(target, query.sourceRevision);
-      if (projectedTurn === undefined) return emptySpatialMessagePresentation();
-      if (
-        projectedTurn.submittedMessageId === target.messageBraneId &&
-        !this.sessionProjectionProvesFirstAppearance(projectedTurn)
-      ) {
-        return emptySpatialMessagePresentation();
-      }
-      const projectedArtifacts = messageArtifactsForTarget(
-        projectedTurn,
-        target,
-        undefined,
-      );
-      if (projectedArtifacts === undefined) {
-        return emptySpatialMessagePresentation();
-      }
-      const firstAppearance = this.firstAppearanceArtifacts(
-        projectedTurn,
-        projectedArtifacts,
-      );
-      if (firstAppearance.length === 0) {
-        return emptySpatialMessagePresentation();
-      }
-      const readTurn = this.options.readTurn;
-      if (typeof readTurn !== "function") {
-        throw new TypeError("Exact conversation message delivery is unavailable.");
-      }
-      turn = await this.withSpatialMediaRequest(
-        QUERY_DEADLINE_MS,
-        query.signal,
-        (signal) =>
-          readTurn({
-            sessionId: target.sessionId,
-            turnId: target.turnId,
-            signal,
-          }),
-      );
-      if (
-        turn.revision !== query.sourceRevision ||
-        !this.currentMediaEvidenceIsCurrent(target, query.sourceRevision)
-      ) {
-        return emptySpatialMessagePresentation();
-      }
-    } else {
-      const evidence = this.relatedMediaEvidence(
-        target,
-        query.sourceWatermark,
-      );
-      if (evidence === undefined) return emptySpatialMessagePresentation();
-      relatedProjection = evidence.projection;
-      relatedNode = evidence.node;
-      if (relatedNode.role === "user") {
-        // Exact cross-session turn reads retain inherited context selectors
-        // but do not prove which earlier message introduced them. Never
-        // decorate a later related user message with uncertain-origin media.
-        return emptySpatialMessagePresentation();
-      }
-      const readTurn = this.options.readTurn;
-      if (typeof readTurn !== "function") {
-        throw new TypeError("Exact conversation message delivery is unavailable.");
-      }
-      turn = await this.withSpatialMediaRequest(
-        QUERY_DEADLINE_MS,
-        query.signal,
-        (signal) =>
-          readTurn({
-            sessionId: target.sessionId,
-            turnId: target.turnId,
-            signal,
-          }),
-      );
-      if (
-        !this.relatedMediaEvidenceIsCurrent(
-          target,
-          query.sourceWatermark,
-          relatedProjection,
-          relatedNode,
-        ) ||
-        turn.state !== "completed"
-      ) {
-        return emptySpatialMessagePresentation();
-      }
-    }
-
-    if (
-      turn === undefined ||
-      turn.sessionId !== target.sessionId ||
-      turn.turnId !== target.turnId
-    ) {
-      return emptySpatialMessagePresentation();
-    }
-    const role = relatedNode?.role;
-    let artifacts = messageArtifactsForTarget(turn, target, role);
-    if (artifacts === undefined) return emptySpatialMessagePresentation();
-    if (currentTarget) {
-      artifacts = this.firstAppearanceArtifacts(turn, artifacts);
-    }
+    const admitted = await this.admittedArtifacts(query);
+    if (admitted === undefined) return emptySpatialMessagePresentation();
+    const { target, artifacts, relatedProjection, relatedNode } = admitted;
     const candidates = boundedSpatialMediaCandidates(
       artifacts,
       byteBudget,
@@ -239,6 +130,166 @@ export class SpatialMessagePresentationReader {
       });
     }
     return { files, media };
+  }
+
+  /**
+   * Presents one exact artifact of a message in the conversation's own file
+   * preview dialog. Only an artifact the media lane would admit for this
+   * target, under the same freshness fence, is ever shown.
+   */
+  async preview(query: SpatialSemanticArtifactPreviewQuery): Promise<boolean> {
+    const present = this.options.presentArtifact;
+    if (typeof present !== "function") return false;
+    const admitted = await this.admittedArtifacts(query);
+    if (admitted === undefined) return false;
+    const artifact = admitted.artifacts.find(
+      (candidate) => candidate.versionId === query.versionId,
+    );
+    if (artifact === undefined) return false;
+    throwIfAborted(query.signal);
+    await present({
+      sessionId: admitted.target.sessionId,
+      turnId: admitted.target.turnId,
+      artifact,
+      trigger: query.trigger,
+    });
+    return true;
+  }
+
+  /** The exact artifacts a target message may show under the media lane's fence. */
+  private async admittedArtifacts(
+    query: Pick<SpatialSemanticMediaQuery, "target" | "sourceRevision" | "sourceWatermark" | "signal">,
+  ): Promise<AdmittedArtifacts | undefined> {
+    validateSpatialMediaTarget(query.target);
+    if (
+      query.sourceWatermark !== undefined &&
+      (!Number.isSafeInteger(query.sourceWatermark) ||
+        query.sourceWatermark < 0)
+    ) {
+      throw new TypeError("Spatial media watermark is invalid.");
+    }
+    if (
+      query.sourceRevision !== undefined &&
+      (!Number.isSafeInteger(query.sourceRevision) ||
+        query.sourceRevision <= 0)
+    ) {
+      throw new TypeError("Spatial media source revision is invalid.");
+    }
+    throwIfAborted(query.signal);
+
+    const target = query.target;
+    const currentTarget = target.sessionId === this.options.sessionId;
+    if (
+      (currentTarget && query.sourceWatermark !== undefined) ||
+      (!currentTarget && query.sourceRevision !== undefined)
+    ) {
+      throw new TypeError("Spatial media freshness fence is invalid.");
+    }
+    let turn: AgentSessionTurn | undefined;
+    let relatedProjection: SpatialSemanticNeighborhood | undefined;
+    let relatedNode: SpatialSemanticNeighborhoodNode | undefined;
+    if (currentTarget) {
+      if (query.sourceRevision === undefined) {
+        return undefined;
+      }
+      const projectedTurn = this.currentMediaTurn(target, query.sourceRevision);
+      if (projectedTurn === undefined) return undefined;
+      if (
+        projectedTurn.submittedMessageId === target.messageBraneId &&
+        !this.sessionProjectionProvesFirstAppearance(projectedTurn)
+      ) {
+        return undefined;
+      }
+      const projectedArtifacts = messageArtifactsForTarget(
+        projectedTurn,
+        target,
+        undefined,
+      );
+      if (projectedArtifacts === undefined) {
+        return undefined;
+      }
+      const firstAppearance = this.firstAppearanceArtifacts(
+        projectedTurn,
+        projectedArtifacts,
+      );
+      if (firstAppearance.length === 0) {
+        return undefined;
+      }
+      const readTurn = this.options.readTurn;
+      if (typeof readTurn !== "function") {
+        throw new TypeError("Exact conversation message delivery is unavailable.");
+      }
+      turn = await this.withSpatialMediaRequest(
+        QUERY_DEADLINE_MS,
+        query.signal,
+        (signal) =>
+          readTurn({
+            sessionId: target.sessionId,
+            turnId: target.turnId,
+            signal,
+          }),
+      );
+      if (
+        turn.revision !== query.sourceRevision ||
+        !this.currentMediaEvidenceIsCurrent(target, query.sourceRevision)
+      ) {
+        return undefined;
+      }
+    } else {
+      const evidence = this.relatedMediaEvidence(
+        target,
+        query.sourceWatermark,
+      );
+      if (evidence === undefined) return undefined;
+      relatedProjection = evidence.projection;
+      relatedNode = evidence.node;
+      if (relatedNode.role === "user") {
+        // Exact cross-session turn reads retain inherited context selectors
+        // but do not prove which earlier message introduced them. Never
+        // decorate a later related user message with uncertain-origin media.
+        return undefined;
+      }
+      const readTurn = this.options.readTurn;
+      if (typeof readTurn !== "function") {
+        throw new TypeError("Exact conversation message delivery is unavailable.");
+      }
+      turn = await this.withSpatialMediaRequest(
+        QUERY_DEADLINE_MS,
+        query.signal,
+        (signal) =>
+          readTurn({
+            sessionId: target.sessionId,
+            turnId: target.turnId,
+            signal,
+          }),
+      );
+      if (
+        !this.relatedMediaEvidenceIsCurrent(
+          target,
+          query.sourceWatermark,
+          relatedProjection,
+          relatedNode,
+        ) ||
+        turn.state !== "completed"
+      ) {
+        return undefined;
+      }
+    }
+
+    if (
+      turn === undefined ||
+      turn.sessionId !== target.sessionId ||
+      turn.turnId !== target.turnId
+    ) {
+      return undefined;
+    }
+    const role = relatedNode?.role;
+    let artifacts = messageArtifactsForTarget(turn, target, role);
+    if (artifacts === undefined) return undefined;
+    if (currentTarget) {
+      artifacts = this.firstAppearanceArtifacts(turn, artifacts);
+    }
+    return { target, artifacts, relatedProjection, relatedNode };
   }
 
   private currentMediaTurn(

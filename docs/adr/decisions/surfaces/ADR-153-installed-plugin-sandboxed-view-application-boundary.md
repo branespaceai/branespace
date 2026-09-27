@@ -6,6 +6,10 @@ Date: 2026-08-29
 
 Accepted
 
+Amended in place on 2026-09-27 with owner approval: installed views may opt in
+to bounded host appearance updates. This adds presentation metadata only;
+existing record, operation, consent and asset boundaries remain unchanged.
+
 Amended in place on 2026-09-25 with owner approval: additive v3 contextual
 views reuse verified installed assets and declared operations for host-bound
 subjects. Conversation-scoped ephemeral renderer consent replaces per-instance
@@ -207,13 +211,14 @@ bounded to 1 MiB after canonical encoding, with at most sixteen requests in
 flight. Query and read have a thirty-second host deadline. Each host-owned
 `present_*` interaction has a thirty-minute deadline so ordinary human review
 does not race a machine-call timeout; closing the form, view, authority, or
-Shell cancels it sooner. There is no subscription, binary transfer, shared
-memory, worker, or background continuation after teardown.
+Shell cancels it sooner. Apart from the appearance subscription below, there is
+no subscription, binary transfer, shared memory, worker, or background
+continuation after teardown.
 
 ### Closed Bridge And Record Data Release
 
 The only bridge identity is `branespace.sandbox_view.bridge.v1`. Its only
-application methods are `domain_records.query`, `domain_records.read`,
+record application methods are `domain_records.query`, `domain_records.read`,
 `domain_records.present_create`, `domain_records.present_update`, and
 `domain_records.present_delete`.
 
@@ -338,6 +343,25 @@ ordinary plugin settings rather than a duplicate all-settings tab. The tradeoff
 is bounded bridge validation and lifecycle fencing, in exchange for independently
 owned and released plugin managers.
 
+### Optional Host Appearance (2026-09-27)
+
+Every existing bridge version may accept `host.appearance.subscribe` with only
+the ordinary request envelope and no data selector. It returns a closed
+`schema_version: 1` appearance value: built-in `skin` (`lunar`, `pearl`,
+`eclipse`), `density` (`compact`, `comfortable`), `motion` (`system`, `reduced`),
+boolean `glass`, and finite `roundness` from 20 through 140. The trusted host
+derives these effective presentation values from its theme owner, never from
+plugin settings or arbitrary CSS. Subsequent `host_appearance_changed` events
+carry only protocol, kind, mount nonce and that same appearance value, and are
+sent only after the view subscribes. Teardown ends observation and delivery.
+
+This opt-in exception keeps old views' initialization and traffic unchanged.
+It grants no record, model, connection, settings or effect authority. Theme
+changes update the mounted frame without replacing its subject or discarding
+drafts. Plugins may bundle their own pinned UIKit and dependencies into the
+existing verified assets, or choose another interface; no shared Shell runtime,
+remote resource, new component registry or mandatory toolkit is introduced.
+
 ### View-Scoped Consent And Trust Limit
 
 The per-instance rule below remains exact for v1/v2. V3 contextual views use
@@ -375,8 +399,9 @@ exactly, and v3 record entries admit only `read` and optional `propose_update`.
 This subject kind is the initial closed versioned profile, not a claim that every
 future presentation is a record editor. Future kinds require explicit versioned contracts; unknown
 kinds fail validation. The current catalog binds each subject type's declaration
-digest. V3 retains v2's declared `plugin.operation` path. Its only other methods
-are `context.read` and `domain_records.propose_update`; generic record query,
+digest. V3 retains v2's declared `plugin.operation` path and may subscribe to
+host appearance. Its other methods are `context.read` and
+`domain_records.propose_update`; generic record query,
 read and `present_*` methods are denied on v3. V1/v2 methods remain unchanged.
 Changing scope requires a new view identity; old digests remain exact.
 

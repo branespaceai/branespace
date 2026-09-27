@@ -13,7 +13,9 @@ export interface SpatialModuleOptions {
   readonly feedback?: () => FeedbackOperations | undefined;
   readonly subscribeFeedbackInvalidation?: (listener: () => void) => Disposable;
   readonly catalogRevision?: () => number;
+  readonly sourceName?: (pluginId: string) => string | undefined;
   readonly onOpenOperationalStatus?: () => void;
+  readonly onOpenPlugins?: () => void;
   readonly onOpenIndexing?: () => void;
   readonly onOpenRelevancePermissions?: (category: "query" | "maintenance") => void;
   readonly subscribeRelevanceAuthorizationInvalidation?: (listener: () => void) => Disposable;

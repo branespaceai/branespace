@@ -6,6 +6,12 @@ Date: 2026-08-31
 
 Accepted
 
+Amended by ADR-159 on 2026-09-27 only for its opt-in typed execution context:
+a finite same-plugin record service may call existing host-owned record operations
+under the exact Engine caller, prepared authority and live grants. Plugins gain
+no direct storage writer; existing schemas, CAS, selected source, uncertainty,
+and ordinary CRUD paths remain unchanged.
+
 Amended by ADR-153 on 2026-09-25 only for its additive contextual view bridge:
 bound-record draft proposals and ephemeral renderer-and-conversation consent
 replace the no-iframe-values and per-instance-only rules only on that path.
@@ -81,6 +87,16 @@ host. It does not persist a remote record document, display or semantic text,
 record lifecycle fact, stable or version brane, content object, current row, or
 cursor as local record truth. Metadata-only authority, grant, settings,
 connection, action, and sanitized outcome evidence is not a record mirror.
+
+ADR-159's optional `domain.records.service.v1` admits a finite same-plugin
+caller of this existing authority route. Preparation seals the selected source,
+complete authority fingerprint, type declarations and allowed operations; every
+call checks currentness and all conjunctive grants. The Engine remains the
+caller and actor, never the record plugin's ambient permissions. Host-generated
+action identity, full-document schema validation, revision CAS and uncertain
+external outcomes retain their existing owners. Selected remote source access
+retains its egress classification even when the plugin also supports local mode.
+No mirror, credential disclosure, direct SQL or runtime writer is introduced.
 
 ### Closed Authority Declaration And Selection
 

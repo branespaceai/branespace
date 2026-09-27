@@ -6,50 +6,29 @@ Date: 2026-09-04
 
 Accepted
 
-Amended by ADR-167 on 2026-09-25 for owner-proved query completion, withheld
-response diagnosis and exact-scope recovery. A completed host-local response
-rejection is distinct from uncertain execution; later validated same-scope
-availability does not settle older unknown effects or grant replay authority.
-
-Amended by ADR-166 on 2026-09-10 for shared contextual feedback facts and
-provider-owned interpretation through the feedback contract leaf.
-
-Accepted on 2026-09-04 for conversation-specific relevance across local, LAN,
-and remote branes without a mandatory host index or embedding algorithm.
-
-Amended by ADR-158 on 2026-09-04. Before first publication, relevance v1 adds
-exact authority kind and conditional connection presence so plugin-local
-authority can use host-local or connectionless authority-local routing.
-
-Amended by ADR-161 on 2026-09-04. Core owns durable host-local projection Jobs;
-authority-local providers own their durable equivalent, including the bounded
-plugin-local maintenance worker and database path.
+Accepted on 2026-09-04 for local/LAN/remote conversation relevance without mandatory host indexes or embeddings.
+Amended by ADR-167 on 2026-09-25: proved completion rejection differs from uncertainty;
+later same-scope availability settles neither unknown effects nor replay authority.
+Amended by ADR-166 on 2026-09-10 for shared feedback and provider-owned interpretation.
+Amended by ADR-158 on 2026-09-04: prepublication v1 adds authority kind and conditional
+connection presence for plugin-local host-local or connectionless authority-local routes.
+Amended by ADR-161 on 2026-09-04: Core owns host-local Jobs; authority-local providers
+own their equivalent, including bounded plugin-local maintenance workers and databases.
 
 Amends: ADR-004, ADR-064, ADR-140, ADR-151, ADR-154, ADR-155
-
 Builds on ADR-010, ADR-013, ADR-023, ADR-028, ADR-034, ADR-040, ADR-065, ADR-074,
 ADR-079, ADR-097, ADR-117, ADR-118, ADR-128, and ADR-150.
 
-In-place amended on 2026-09-10 for immutable messages, paged whole-conversation
-focus, and replacement of the lexical Shell lane. ADR-140/155 record precedence.
-
-Clarified on 2026-09-25: ADR-153's independently authorized contextual views
-may consume validated targets. This changes no relevance response, facet,
-disclosure or effect authority. A provider cannot inject view assets or cause
-query text/vectors to be released to frontend code by returning a relevant hit.
+In-place amended on 2026-09-10 for immutable messages, paged whole-conversation focus
+and lexical message-lane replacement; ADR-140/155 record precedence.
+Clarified on 2026-09-25: ADR-153 authorized contextual views may consume validated
+hits without changing contracts or granting view assets, content/vector release or effects.
+In-place amended with owner approval on 2026-09-27 for optional cosine presentation metadata (scope below).
 
 ## Context
 
-ADR-140/151/155's bounded lexical windows and 256-target snapshots cannot discover
-all eligible messages and records. ADR-154 also forbids an external-record search
-index. Yet conversations, local records, shared CRM and ERP data are independent
-authorities that must contribute relevant branes. Per-client re-embedding wastes
-work; a mandatory host vector store excludes authority-native and specialist methods.
-
-The admission gate is met: semantic lanes, local/external records, embeddings, and
-Spatial are concrete consumers. Durable projections, cross-plugin contracts, authority,
-egress, and federated failures change. A global index, authority-local indexes,
-query-scoped scans, and deferral have materially different costs.
+Bounded lexical scans cannot cover all eligible branes. Spatial consumers need relevance
+across independent authorities without duplicated corpora or client re-embedding.
 
 ## Decision
 
@@ -220,6 +199,22 @@ Provider/facet quotas, target grouping, and bounded diversification prevent
 flooding. Output records participating, nonparticipating, failed, and incomplete
 routes; it never hides an absent corpus.
 
+### Optional Cosine Score Disclosure For Presentation
+
+Providers may add `metric: cosine_similarity` only for unchanged canonical-decimal raw
+cosine in `[-1, 1]`, retaining exact ranking-space and score-semantics identities.
+Absent metric is unqualified. Core validates metric/range without recomputing features or inferring cosine.
+Federated and message `score_details` preserve the original provider contribution, never the fused rank.
+A disposable Shell visibility threshold applies independently to declared cosine,
+preserving provider and federation order. Keep a target if any qualified score meets
+the threshold or any contribution is unqualified; identify unfilterable evidence.
+This is not cross-provider normalization or calibration: model spaces may have different
+distributions. Providers retain query aggregation; the control does not imply latest-prompt-only relevance.
+Filtered pages never prove no match. Rank-derived salience cannot replace absent cosine.
+Compared with discarding scores or mislabeling ranks, optional disclosure retains useful
+evidence without excluding unscored sources. Canonical reads, freshness, permissions,
+identity and ordering stay unchanged; no durable state, effect, index or egress is added.
+
 ### Projection Lifecycle, Freshness, And Deletion
 
 Embeddings and indexes are rebuildable projections bound to source versions,
@@ -293,22 +288,13 @@ tenancy, billing, and Agent disclosure remain separate boundaries.
 
 ## Alternatives Considered
 
-- **One Core-owned global vector index.** Rejected because it duplicates remote
-  corpora, centralizes algorithms, and contradicts authority and local custody.
-- **Expose plugin search results directly to the Shell.** Rejected because it loses
-  common identity, policy, freshness, provenance, federation, and failure semantics.
-- **Require embeddings and one score.** Rejected because spaces are incomparable
-  and graph, temporal, exact-match, and domain relevance are valid.
-- **Infer semantics from storage settings.** Rejected because data authority grants
-  neither background indexing nor query egress, and modes may not participate.
-- **Keep query-scoped scans.** Rejected because they cannot meet multimillion-object
-  relevance at interactive latency.
+- **Global Core vector index:** duplicates remote corpora and centralizes algorithms against authority/custody.
+- **Direct plugin-to-Shell results:** lose shared identity, policy, freshness, provenance and failure semantics.
+- **Mandatory embeddings/one score:** exclude valid graph, temporal, exact-match and domain relevance.
+- **Storage-implied semantics:** storage authority grants neither indexing nor egress; modes may decline participation.
+- **Query-scoped scans:** cannot meet multimillion-object interactive latency.
 
 ## Consequences
 
-Plugins contribute qualified branes while retaining databases, vectors, and algorithms.
-Local plugins can use host-managed projections; remote and specialist providers compute
-at their authority. Federation does not treat their scores as equivalent.
-The cost is a contract family, facet declarations, authority-qualified routes, explicit
-egress, projection lifecycle, coverage watermarks, conformance work, and partial failures.
-ANN and model performance require measurement of the actual implementation.
+Explicit contracts, routes, egress, lifecycle, coverage and partial failures add conformance work.
+Actual ANN and model implementations still require performance measurement.

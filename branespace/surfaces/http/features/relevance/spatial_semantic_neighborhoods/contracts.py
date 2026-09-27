@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Protocol
 
@@ -22,6 +23,12 @@ class SpatialSemanticNeighborhoodEndpointDenied(SpatialSemanticNeighborhoodEndpo
 
 class SpatialSemanticNeighborhoodEndpointUnavailable(SpatialSemanticNeighborhoodEndpointError):
     pass
+
+
+class SpatialSemanticNeighborhoodEndpointSourceUnavailable(
+    SpatialSemanticNeighborhoodEndpointError
+):
+    """The conversation source is absent from the current activated relevance catalog."""
 
 
 class SpatialSemanticNeighborhoodEndpointPending(SpatialSemanticNeighborhoodEndpointError):
@@ -64,6 +71,7 @@ class SpatialSemanticNeighborhoodEdgeProjection:
     kind: str
     score: float
     rank: int
+    score_details: Mapping[str, str] | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -129,6 +137,7 @@ __all__ = (
     "SpatialSemanticNeighborhoodEndpointError",
     "SpatialSemanticNeighborhoodEndpointNeedsAttention",
     "SpatialSemanticNeighborhoodEndpointNotFound",
+    "SpatialSemanticNeighborhoodEndpointSourceUnavailable",
     "SpatialSemanticNeighborhoodEndpointUnavailable",
     "SpatialSemanticNeighborhoodNodeProjection",
     "SpatialSemanticNeighborhoodPageProjection",

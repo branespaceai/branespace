@@ -29,6 +29,7 @@ from branespace.kernel.domain.governance.channel_transport import ChannelIncomin
 from branespace.kernel.domain.governance.remote_channels import (
     CHANNEL_EVENT_SOURCE,
     CHANNEL_LOCAL_ACTOR,
+    ChannelHostPolicy,
     ChannelRouteConfiguration,
     RemoteActionBinding,
     RemoteChannelUnavailable,
@@ -133,6 +134,34 @@ class ChannelRecordTests(unittest.TestCase):
                 actor_id=CHANNEL_LOCAL_ACTOR,
                 scope=scope,
             )
+
+    def test_managed_host_policy_is_durable_and_legacy_routes_remain_cli_only(self):
+        self.assertIsNone(self.service.route("route-a").configuration.host_policy)
+        self.assertNotIn("host_policy", self.configuration.payload())
+        policy = ChannelHostPolicy(
+            (
+                {
+                    "schema_id": "computer.execute.predicate.run_delegated.v1",
+                    "schema_version": 1,
+                    "predicate_ordinal": 1,
+                    "approval_requirement": "per_operation",
+                    "predicate_kind": "exact_executable",
+                    "executable": "/bin/echo",
+                },
+            ),
+            16,
+            900,
+        )
+        configuration = replace(self.configuration, route_id="route-managed", host_policy=policy)
+        with self.uow.transaction() as scope:
+            created = self.service.create_route(
+                configuration, actor_id=CHANNEL_LOCAL_ACTOR, scope=scope
+            )
+        self.assertEqual(created.configuration.host_policy, policy)
+        rebuilt, _ = compose(self.connection)
+        read = rebuilt.route("route-managed")
+        self.assertEqual(read.configuration, configuration)
+        self.assertEqual(read.configuration.transport_settings, {})
 
     def test_control_receipt_and_dedup_are_atomic_and_bound_to_original_action(self):
         self.enable()

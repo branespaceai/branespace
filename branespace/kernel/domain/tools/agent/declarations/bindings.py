@@ -1,4 +1,4 @@
-"""Scope-free saved selections. A binding records evidence; it grants no authority."""
+"""Exact saved selections. A binding records evidence; it grants no authority."""
 
 from __future__ import annotations
 
@@ -9,6 +9,9 @@ from typing import Any
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
 from branespace.kernel.domain.tools.agent.declarations.arguments import AgentToolArgumentsSchema
 from branespace.kernel.domain.tools.agent.declarations.definitions import AgentToolDefinition
+from branespace.kernel.domain.tools.agent.declarations.execution_context import (
+    validate_host_service_bindings,
+)
 from branespace.kernel.domain.tools.agent.declarations.policy import (
     POLICY_CHOICES,
     RISK_ORDER,
@@ -29,11 +32,14 @@ from branespace.kernel.domain.tools.agent.values.primitives import (
 from branespace.kernel.domain.tools.remote.invocation import MCP_TOOL_INVOKE_CONTRACT_DIGEST
 
 SAVED_TOOL_BINDING_SCHEMA_ID = "agent.tool.binding.v1"
+EXECUTION_TOOL_BINDING_SCHEMA_ID = "agent.tool.binding.v2"
+_EXECUTION_FIELDS = {"execution_context_digest", "host_service_bindings"}
 TOOL_BINDING_SET_SCHEMA_ID = "agent.tool.binding_set.v1"
 TOOL_REQUEST_COMMITMENT_SCHEMA_ID = "agent.tool.request_commitment.v1"
 
-# These are closed alternatives, including explicit nulls. No scope, grant,
+# These are closed alternatives, including explicit nulls. No grant,
 # worker, approval, operation or mutable budget coordinate belongs in this set.
+# The additive v2 fields pin service authority fingerprints, never grants.
 TOOL_COORDINATE_FIELDS = frozenset(
     {
         "source_class",
@@ -227,14 +233,26 @@ class SavedToolBinding:
 
     def __post_init__(self) -> None:
         value = bounded_json_value(self.payload)
-        if not isinstance(value, Mapping) or set(value) != _FIELDS:
+        if not isinstance(value, Mapping):
+            _invalid()
+        execution = value.get("schema_id") == EXECUTION_TOOL_BINDING_SCHEMA_ID
+        if set(value) != _FIELDS | (_EXECUTION_FIELDS if execution else set()):
             _invalid()
         if (
-            value["schema_id"] != SAVED_TOOL_BINDING_SCHEMA_ID
+            value["schema_id"]
+            != (EXECUTION_TOOL_BINDING_SCHEMA_ID if execution else SAVED_TOOL_BINDING_SCHEMA_ID)
             or type(value["schema_version"]) is not int
-            or value["schema_version"] != 1
+            or value["schema_version"] != (2 if execution else 1)
         ):
             _invalid()
+        if execution:
+            require_digest(value["execution_context_digest"])
+            validate_host_service_bindings(value["host_service_bindings"])
+            if (
+                value["source_class"] != "typed_capability"
+                or value["authentication_class"] != "none"
+            ):
+                _invalid()
         if type(value["ordinal"]) is not int or not 1 <= value["ordinal"] <= MAX_SELECTED_TOOLS:
             _invalid()
         for key in ("binding_id", "tool_options_snapshot_id"):
@@ -327,7 +345,7 @@ class SavedToolBinding:
 
     @property
     def digest(self) -> str:
-        return tool_value_digest(SAVED_TOOL_BINDING_SCHEMA_ID, self.payload)
+        return tool_value_digest(self.payload["schema_id"], self.payload)
 
     @property
     def definition(self) -> AgentToolDefinition:

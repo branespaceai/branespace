@@ -44,6 +44,7 @@ from branespace.surfaces.http.features.relevance.spatial_semantic_neighborhoods.
     SpatialSemanticNeighborhoodEndpointDenied,
     SpatialSemanticNeighborhoodEndpointNeedsAttention,
     SpatialSemanticNeighborhoodEndpointPending,
+    SpatialSemanticNeighborhoodEndpointSourceUnavailable,
     SpatialSemanticNeighborhoodEndpointUnavailable,
     SpatialSemanticNeighborhoodNodeProjection,
     SpatialSemanticNeighborhoodPageProjection,
@@ -67,11 +68,9 @@ class AppRelevanceMessageNeighborhoodEndpoint:
             app_home=self._home, focus_session_id=focus_session_id, focus_turn_id=focus_turn_id
         )
         discovered = self._query.inspect_source(MESSAGE_SOURCE_PLUGIN_ID)
-        if (
-            discovered is None
-            or discovered.resolution is None
-            or discovered.resolution.sealed_route is None
-        ):
+        if discovered is None:
+            raise SpatialSemanticNeighborhoodEndpointSourceUnavailable
+        if discovered.resolution is None or discovered.resolution.sealed_route is None:
             raise SpatialSemanticNeighborhoodEndpointUnavailable
         if discovered.active_grant is None:
             raise SpatialSemanticNeighborhoodEndpointDenied
@@ -221,8 +220,16 @@ class AppRelevanceMessageNeighborhoodEndpoint:
                             source_brane_id=anchor_id,
                             target_brane_id=target_id,
                             kind="semantic_similarity",
-                            score=float(claim["score"]["value"]),
+                            # Only declared cosine qualifies for bounded geometry.
+                            # Opaque or missing scores retain neutral geometry and
+                            # their original evidence independently of provider rank.
+                            score=(
+                                float(claim["score"]["value"])
+                                if claim.get("score", {}).get("metric") == "cosine_similarity"
+                                else 0.0
+                            ),
                             rank=claim["rank"],
+                            score_details=dict(claim["score"]) if "score" in claim else None,
                         )
                     )
             if (focus, provider, revision, watermark, presentation) != self._coordinates(

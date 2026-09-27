@@ -418,7 +418,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         )
         self.assertEqual(manifest["id"], "ai.branespace.core.conversations")
         self.assertEqual(manifest["name"], "Core Conversations")
-        self.assertEqual(manifest["version"], "0.2.4")
+        self.assertEqual(manifest["version"], "0.2.5")
         self.assertEqual(manifest["type"], "feature")
         self.assertEqual(manifest["entrypoints"], {})
         self.assertEqual(set(manifest["capabilities"]), {"provides", "requires", "contracts"})
@@ -426,7 +426,8 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         self.assertEqual(manifest["capabilities"]["requires"], [])
         self.assertEqual(
             [c["contract_id"] for c in manifest["capabilities"]["contracts"]],
-            ["channel.inspect.v1", "channel.receive_text.v1", "channel.send_text.v1"],
+            ["channel.inspect.v1", "channel.receive_text.v1", "channel.send_text.v1",
+             "channel.setup.inspect.v1", "channel.setup.action.v1"],
         )
         self.assertEqual(
             manifest["brane_types"],
@@ -464,6 +465,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 "channel.route",
                 "channel.result",
                 "channel.source",
+                "core.conversation.turn.acquired_artifact_version",
             ],
         )
         self.assertEqual(
@@ -484,6 +486,8 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 "kernel.conversation.turn.outcome_unknown",
                 "kernel.remote_channel.recorded",
                 "kernel.remote_channel.control_received",
+                "kernel.conversation.turn.artifact_acquired",
+                "kernel.conversation.turn.artifact_disclosure_admitted",
             ],
         )
         self.assertEqual(

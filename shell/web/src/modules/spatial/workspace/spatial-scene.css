@@ -168,6 +168,20 @@
   display: none;
 }
 
+/* A tile flashes as it materializes on entry, then settles to its light. */
+.spatial-enhancement--full .spatial-card {
+  transition: box-shadow 320ms ease, border-color 320ms ease;
+}
+
+.spatial-enhancement--full .spatial-card[data-spatial-reveal="flash"] {
+  border-color: color-mix(in srgb, var(--spatial-hologram) 90%, white 10%);
+  box-shadow:
+    0 0 0 1px color-mix(in srgb, var(--spatial-hologram) 60%, transparent),
+    0 0 52px color-mix(in srgb, var(--spatial-hologram) 72%, transparent),
+    inset 0 0 34px color-mix(in srgb, var(--spatial-hologram) 32%, transparent);
+  transition: none;
+}
+
 /* Projected light is never perfectly steady: a slow scan band crosses each
    pane and its brightness wavers by a hair. Off under reduced motion. */
 .spatial-enhancement--full .spatial-card[data-spatial-shape="pane"],
@@ -282,5 +296,75 @@
 .spatial-enhancement--full .spatial-source-card__file {
   color: var(--spatial-hologram);
   background: color-mix(in srgb, var(--spatial-hologram) 12%, transparent);
+}
+
+
+/* Instrument readout: projected light, mono digits, and a compass whose
+   needle is the camera's bearing around the globe. */
+.spatial-enhancement--full .spatial-readout {
+  color: var(--spatial-hologram);
+  font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  font-size: 0.66rem;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  text-shadow: 0 0 8px color-mix(in srgb, var(--spatial-hologram) 45%, transparent);
+}
+
+.spatial-readout__compass {
+  flex: none;
+  width: 40px;
+  height: 40px;
+  overflow: visible;
+  fill: none;
+  stroke: var(--spatial-hologram);
+}
+
+.spatial-readout__ring {
+  stroke-width: 1;
+  stroke-opacity: 0.55;
+}
+
+.spatial-readout__ticks {
+  stroke-width: 1.2;
+  stroke-opacity: 0.8;
+}
+
+.spatial-readout__needle {
+  fill: var(--spatial-hologram);
+  stroke: none;
+  filter: drop-shadow(0 0 3px var(--spatial-hologram));
+}
+
+.spatial-readout__body {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.spatial-readout__values {
+  display: flex;
+  gap: 12px;
+}
+
+.spatial-readout__cell {
+  display: inline-flex;
+  gap: 5px;
+  align-items: baseline;
+}
+
+.spatial-readout__label {
+  font-size: 0.56rem;
+  opacity: 0.62;
+}
+
+.spatial-readout__value {
+  font-size: 0.78rem;
+}
+
+.spatial-readout__counts {
+  letter-spacing: 0.05em;
+  text-transform: none;
+  opacity: 0.72;
 }
 }

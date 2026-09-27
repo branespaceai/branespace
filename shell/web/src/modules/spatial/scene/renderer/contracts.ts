@@ -131,6 +131,20 @@ export interface SpatialRendererInteraction extends SemanticFieldInteraction {
 
 export interface SpatialRendererPick extends SemanticFieldPick {}
 
+/** Instrument facts of the current frame: where the camera is and what is shown. */
+export interface SpatialRendererReadout {
+  /** Camera bearing around the pivot's vertical axis, degrees from the home view. */
+  readonly azimuthDegrees: number;
+  /** Camera elevation above the pivot plane, degrees. */
+  readonly elevationDegrees: number;
+  /** Camera distance from the orbit pivot in scene units. */
+  readonly distance: number;
+  readonly messages: number;
+  readonly related: number;
+  /** Other sources rendered around the read conversation. */
+  readonly sources: number;
+}
+
 export interface SpatialRendererCallbacks {
   readonly onPrimaryHover?: (primaryId: string | undefined) => void;
   readonly onPrimarySelect?: (primaryId: string) => void;
@@ -144,6 +158,11 @@ export interface SpatialRendererCallbacks {
   readonly onSemanticProjectionStatus?: (
     status: SemanticFieldProjectionStatus,
   ) => void;
+  /**
+   * Reports camera bearing and rendered counts whenever the rounded values
+   * change in a spatial mode; `undefined` once the reader is back.
+   */
+  readonly onFrameReadout?: (readout: SpatialRendererReadout | undefined) => void;
 }
 
 export interface ThreeSpatialRenderer {

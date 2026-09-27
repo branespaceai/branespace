@@ -6,6 +6,12 @@ Date: 2026-09-06
 
 Accepted
 
+Amended in place on 2026-09-27 with owner approval: an optional execution
+context admits arbitrary-schema typed effectful tools and finite host services.
+Its acknowledgement, authority and lifetime rules amend ADR-150/154 only for
+same-plugin record access through the existing host service; CRUD ownership,
+old tool bindings and published packages remain exact.
+
 Clarified 2026-09-26: acknowledged result disclosure does not renew or require invocation readiness; all current source/model authority and pinned-lineage checks remain.
 
 Amended in place on 2026-09-26 with owner approval for optional, exact
@@ -19,6 +25,7 @@ Amended by ADR-170 on 2026-09-25 for a locally paired remote channel route and
 host-owned, route-bound single-use approval presenter. Existing grants remain
 conjunctive; remote access and outbound disclosure require separate local
 authorization. Local CLI and Web authority are not inherited or impersonated.
+Further amended with ADR-170: the 2026-09-27 remote preflight amendment below extends only new-task catalog readiness.
 
 Current selection follows ADR-138’s owner-approved 2026-09-24 text-selection amendment. Fresh exact context authority includes failed/cancelled requests; historical scopes/events, unfinished-output exclusion and uncertain-effect recovery remain unchanged.
 
@@ -40,7 +47,7 @@ Amended by ADR-165 on 2026-09-09 for plugin-declared skills and optional Run-bou
 
 Normative companion: docs/adr/companions/2026-09-06-profile-bound-agent-tools-v1-contract.md
 
-Amends: ADR-004, ADR-010, ADR-016, ADR-028, ADR-034, ADR-040, ADR-064, ADR-071, ADR-074, ADR-079, ADR-116, ADR-117, ADR-118, ADR-123, ADR-125, ADR-131, ADR-134, ADR-135, ADR-136, ADR-138, ADR-145, ADR-146, ADR-147, ADR-148, ADR-163
+Amends: ADR-004, ADR-010, ADR-016, ADR-028, ADR-034, ADR-040, ADR-064, ADR-071, ADR-074, ADR-079, ADR-116, ADR-117, ADR-118, ADR-122, ADR-123, ADR-125, ADR-131, ADR-134, ADR-135, ADR-136, ADR-138, ADR-145, ADR-146, ADR-147, ADR-148, ADR-150, ADR-154, ADR-163
 
 Amended by ADR-160 for OAuth authorization, custody and policy joins (2026-09-06), static-MCP response commitments (2026-09-08),
 typed-resource dispatch commitments in the existing invocation journal (2026-09-09), and reviewed public-client URL onboarding (2026-09-11). The further 2026-09-11 amendment admits root HTTPS resources and standard OAuth discovery/client identity. Exact destination, consent and credential-use fences remain mandatory; no same-Run replay is added.
@@ -110,6 +117,7 @@ and additional custody; there is no provider/model coupling or implicit egress.
 The 2026-09-26 architecture review retains this bounded amendment under the
 existing owner rather than allocating a duplicate decision. Mechanical detail
 is confined to the existing companion; the amended ADR review ceiling is 450 lines.
+The 2026-09-27 review moves duplicate remote mechanics there to retain this ceiling.
 
 ### Prepared configuration and change-driven validity
 
@@ -211,23 +219,22 @@ Clarification on 2026-09-07: a saved binding's positive catalog revision is the 
 event sequence, not its three-transition operation revision or an in-memory counter. It identifies evidence
 and grants no authority.
 
-Amended in place on 2026-09-13: an expired original observation no longer forces an unchanged saved Profile
-to be replaced after explicit discovery. New preparation may join the original admitted selection to a later
-complete, exactly equivalent canonical observation within its unchanged 300-second readiness window. The
-saved binding identity, selected definitions, grants and remembered consent remain unchanged. Any observed
-catalog mismatch permanently quarantines that original lineage, including after change-back. Prepared tools
-retain their pinned readiness observation and deadline; a later read cannot renew a live Run. Read-only
-inspection performs no discovery, and new discovery still requires its independent active catalog grant.
+Amended in place on 2026-09-13: an expired original observation no longer forces an unchanged saved Profile to be replaced after explicit discovery.
+New preparation may join the original admitted selection to a later complete, exactly equivalent canonical observation within its unchanged
+300-second readiness window. The saved binding identity, selected definitions, grants and remembered consent remain unchanged. Any observed catalog
+mismatch permanently quarantines that original lineage, including after change-back. Prepared tools retain their pinned readiness observation and deadline;
+a later read cannot renew a live Run. Read-only inspection performs no discovery, and new discovery still requires its independent active catalog grant.
 
 The further 2026-09-13 preflight amendment permits the trusted Shell to perform that bounded discovery
-automatically after the user requests a new Run or explicitly requests current permissions. It refreshes only
-selected Profile sources whose readiness is expired, unavailable or has at most 60 seconds remaining, under
-their already active exact catalog-read grants. Page loading, read-only GETs, timers and per-tool invocation
-never trigger discovery; the 300-second observation window remains unchanged.
-It adds no grant, Profile save, argument consent or extension of an existing preparation. An uncertain result
-stops that attempt; canonical pending or unknown discovery blocks new dispatch and is never automatically
-retried. Later independently admitted current metadata may support new preparation without asserting the
-uncertain request succeeded. All exact binding joins, mismatch quarantine and unknown-effect rules remain.
+before a requested new Run or current-permission review, for selected sources with expired, unavailable or
+at most 60 seconds' readiness under active exact catalog grants. Page loads, GETs, timers and tool calls do
+not discover. Pending/unknown discovery blocks dispatch; uncertain results stop without automatic retry.
+The companion preserves independent metadata admission, exact joins, the 300-second window and no grant, Profile save, consent or prepared-Run renewal.
+
+With ADR-170, the 2026-09-27 remote preflight amendment permits bounded host preflight before a new task from the exact live paired route,
+using its unchanged saved Profile and existing catalog grants. Only valid canonical saved lineage with expired or at most 60 seconds' readiness
+may refresh; missing, changed or unknown authority fails closed. Private route-affine custody admits no generic remote catalog command,
+local impersonation, changed catalog adoption, automatic uncertain retry or renewal of an existing Run.
 
 Clarification on 2026-09-07: initial consent consumption for a function-tool turn atomically records its exact
 Job, Run, invocation, and approved binding before worker launch. The existing turn projection derives that
@@ -259,56 +266,49 @@ snapshot-fenced. A connection owner contributes an inert source facet; custom so
 with exact connection relations and revision CAS. Source, registration, then selection are acyclic
 commitments.
 
-Clarification on 2026-09-07: the explicit gateway choice is an event-backed selection brane for one source and
-connection, separate from both normalized source and client commitments. Save and clear use an exact
-predecessor revision; clearing or replacing the selection invalidates its captured discovery custody. Restart
-preserves inspectable intent, never an options token, grant, handler, catalog definition, or dispatch context.
-The companion closes these selection events and their typed relation to existing connection events.
+Remote registration and source replay remain exact inert, release-bound commitments.
+Publication creates no selection or operation context, connection or credential
+access. OAuth selectors alone cannot establish registration eligibility. Source
+and gateway selections preserve event-backed revision CAS, exact endpoints,
+existing connection identity and no ambient writer. Only the fixed source-only
+catalog caller gets its narrow exception. The one-operation remote connection
+context exposes only its sealed protocol methods, never a general resolver,
+vault, transport or cross-plugin import. The existing companion retains the
+2026-09-07/08 registration, replay, recipient and dispatch-marker mechanics.
 
-Clarification on 2026-09-07: remote source and client registration use closed inert records. Core derives the
-client's two policy digests only after joining its distinct ordinary providers, retained handlers, and exact
-package sidecars to the same activated release. A source joins its owner's exact connection declaration; OAuth
-selectors alone cannot establish registration eligibility. The companion fixes these record shapes.
-Publication creates no selection or operation context and performs no connection or credential access.
-Normalized source and client bindings remain separate commitments. The host's connection-revision fence uses
-the latest canonical connection lifecycle event, so coincident timestamps cannot preserve a stale selection.
-This leaves ADR-074's existing connection-binding digest unchanged.
+### Generic typed execution contexts
 
-Amended in place on 2026-09-07: the custom-source creation and replacement facts now include the complete
-closed non-secret source content, rather than its digest alone, so canonical events can reconstruct the
-accepted brane. The exact connection relation targets that connection's unique earlier creation event using
-the existing event participant type. Its digest commits the connection id and creation-event id; no second
-connection identity or credential-bearing source object is introduced. Disabled sources cannot be updated or
-re-enabled; deletion remains terminal. The companion fixes replay and projection mechanics under the existing
-ownership and CAS rules.
+The optional `execution_context` contribution admits arbitrary plugin-defined
+request and result schemas under the existing exact package and policy join.
+Its host-created context supplies a typed completion acknowledgement and optional
+finite prepared host services. Zero services are valid: arbitrary business
+behavior stays in plugins without a business-specific Core adapter.
 
-Clarification on 2026-09-07: `connection.endpoint.v1` commits the exact sealed HTTPS endpoint without
-normalization or network admission. Projection retains declaration and field provenance; strict destination
-policy admits the exact value before dispatch; canonicalization cannot silently retarget a granted source.
+The Engine remains caller and grant holder. Preparation commits the descriptor
+and every service's exact authority fingerprint into an additive saved binding
+and leaf scope before Run creation. Each service owns its schema and authority;
+Core composes those services without an ambient name/payload invoker. Registered
+risk/effect/egress floors, current grants and exact argument approval remain
+conjunctive. Merely declaring optional connections does not make local work
+remote; actual selected service authority determines source access and egress.
 
-Only `ai.branespace.core.remote_tool_catalog_caller` receives the source-only catalog-caller exception: no
-runtime, provider, stewardship, or invoke authority. `ai.branespace.core.tools` stewards the fixed MCP
-packages. MCP wire/session behavior belongs to the gateway plugin. Its one-operation remote connection context
-exposes only the sealed endpoint, exact argument schema, conditional credential access, durable one-use
-dispatch marker, and conditional raw bearer-response admission. No shared connection resolver, arbitrary
-setting, vault, network client, or cross-plugin runtime import is exposed. ADR-160 governs the exact-instance
-OAuth and bearer-response joins.
+`context.complete` records one invocation-bound trusted contract acknowledgement,
+not an independent proof of side effects or an OS containment guarantee. It does
+not settle early. Host service evidence takes precedence: uncertainty cannot
+become known and a confirmed effect cannot become `no_effect`. Missing or
+malformed receipts and callback exceptions after dispatch preserve uncertainty;
+invalid business results cannot erase a confirmed effect or authorize replay.
+The context is thread-affine, bounded, nonserializable and revoked before
+settlement. Closing it neither cancels a dispatched effect nor restores it on
+restart. The existing companion fixes the additive grammar and monotone rules.
 
-Clarification on 2026-09-08: static-MCP recipient acceptance is event-backed, with accepted/invalidated
-revisions and a separate signed recipient review coupled to exact catalog grants. Replay restores metadata
-only; repair requires fresh explicit rebind/regrant.
-
-Clarification on 2026-09-07: dispatch-marker acknowledgement returns the host's exact monotonic cutoff. The
-tighter Run, approval, or policy deadline constrains credential access, connection establishment, and every
-catalog page. Invalid, expired, missing, or lost acknowledgement permits no request or bearer release;
-ADR-160's credential and response-admission fences remain mandatory.
-
-Amended in place on 2026-09-07: the frozen event table omitted the durable prefix required by the one-use
-marker. Catalog operations now include reservation and dispatch-start events, as branes with exact
-connection/grant causes. Replay retains interrupted prefixes without contexts or retry authority. Only
-complete admitted metadata is durable; definitions expire and require fresh discovery after custody loss.
-Rejection proves no catalog was admitted, not absence of a request. The companion fixes record and CAS
-mechanics.
+The same-plugin record service reuses ADR-150/154's schema, revision, authority
+and effect path without exposing a database, writer, secret or locator. This
+optional adapter is not the universal tool model. The former read-only path,
+OAuth lane and exact historical bytes remain unchanged. Requiring host adapters
+for every business tool is rejected; trusting result prose as effect evidence
+is also rejected. The cost is explicit acknowledgements and bounded dependency
+preparation rather than implicit success or authority.
 
 ### Additive model and worker contracts
 
@@ -426,8 +426,8 @@ and duplicate-free identities. Incomplete pagination is unsealable. Catalog chan
 never hot-adds tools or proves remote schema immutability. Arguments are approved against the exact observed
 definition.
 
-The eight original versioned plugin API leaves and optional composition extension declared in the companion
-have closed exports and no Core service, storage, registry, or general transport access. ADR-117's outer schema language is
+The original versioned plugin API leaves and optional extensions declared in the companion
+have closed exports and no ambient Core service, storage, registry, or transport access. ADR-117's outer schema language is
 unchanged. V1 excludes stdio/private-network MCP, arbitrary execution, parallel calls, server-initiated
 callbacks, resources/prompts/sampling/elicitation, inferred idempotency, and same-Run OAuth pause/resume.
 Test-only loopback transport grants no production eligibility.

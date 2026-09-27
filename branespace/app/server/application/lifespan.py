@@ -76,6 +76,14 @@ class _AgentSessionLifecycle(Protocol):
     async def stop(self) -> object: ...
 
 
+class _ChannelHostLifecycle(Protocol):
+    def start(self) -> object: ...
+
+    def begin_shutdown(self) -> None: ...
+
+    def stop(self) -> object: ...
+
+
 class _ComputerExecutionShutdown(Protocol):
     def begin_shutdown(self) -> None: ...
 
@@ -107,6 +115,7 @@ class AppServerLifespan:
         memory_wake_worker: _MemoryWakeLifecycle | None,
         relevance_maintenance_worker: _RelevanceMaintenanceLifecycle | None = None,
         agent_session_worker: _AgentSessionLifecycle | None = None,
+        channel_host_supervisor: _ChannelHostLifecycle | None = None,
         trusted_shell_launch_issuer: _WebShellPresenterRegistryShutdown | None = None,
         browser_binding_coordinator: _WebShellPresenterRegistryShutdown | None = None,
         web_shell_reattachment_registry: _WebShellPresenterRegistryShutdown | None = None,
@@ -141,6 +150,7 @@ class AppServerLifespan:
         self._memory_wake_worker = memory_wake_worker
         self._relevance_maintenance_worker = relevance_maintenance_worker
         self._agent_session_worker = agent_session_worker
+        self._channel_hosts = channel_host_supervisor
         self._trusted_shell_launch_issuer = trusted_shell_launch_issuer
         self._browser_binding_coordinator = browser_binding_coordinator
         self._web_shell_reattachment_registry = web_shell_reattachment_registry
@@ -166,6 +176,8 @@ class AppServerLifespan:
         self._memory_wake_stopped = memory_wake_worker is None
         self._relevance_maintenance_worker_stopped = relevance_maintenance_worker is None
         self._agent_session_worker_stopped = agent_session_worker is None
+        self._channel_admission_fenced = channel_host_supervisor is None
+        self._channel_hosts_stopped = channel_host_supervisor is None
         self._binding_coordinator_closed = browser_binding_coordinator is None
         self._trusted_launch_issuer_closed = trusted_shell_launch_issuer is None
         self._computer_admission_fenced = False
@@ -186,6 +198,8 @@ class AppServerLifespan:
                 await self._agent_session_worker.start(
                     post_recovery_reconciliation=self._runtime_ready_reconciliation,
                 )
+            if self._channel_hosts is not None:
+                await asyncio.to_thread(self._channel_hosts.start)
             if self._memory_wake_worker is not None:
                 await self._memory_wake_worker.start()
         except BaseException:
@@ -205,6 +219,14 @@ class AppServerLifespan:
     async def _stop_to_settlement(self, *, task_context: str) -> None:
         cancellation: asyncio.CancelledError | None = None
         admission_fence_error: BaseException | None = None
+
+        if not self._channel_admission_fenced:
+            try:
+                self._channel_hosts.begin_shutdown()
+            except BaseException as error:
+                admission_fence_error = error
+            else:
+                self._channel_admission_fenced = True
 
         if not self._sequential_admission_fenced:
             try:
@@ -230,6 +252,17 @@ class AppServerLifespan:
 
         if admission_fence_error is not None:
             _raise_stage_error(error=admission_fence_error, cancellation=cancellation)
+
+        if not self._channel_hosts_stopped:
+            try:
+                _, step_cancellation = await _run_sync_to_settlement(
+                    self._channel_hosts.stop,
+                    task_name=f"channel-hosts-{task_context}",
+                )
+                cancellation = _first_cancellation(cancellation, step_cancellation)
+            except BaseException as error:
+                _raise_stage_error(error=error, cancellation=cancellation)
+            self._channel_hosts_stopped = True
 
         if not self._oauth_setup_closed:
             try:

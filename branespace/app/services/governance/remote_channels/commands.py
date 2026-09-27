@@ -423,6 +423,12 @@ class _ChannelProviderCalls:
             CapabilityInvocationRequestEnvelope,
         )
         from branespace.kernel.domain.governance.channel_contracts import validate_channel_payload
+        from branespace.kernel.domain.governance.channel_setup_contracts import (
+            CHANNEL_SETUP_ACTION_CAPABILITY,
+            CHANNEL_SETUP_CAPABILITIES,
+            CHANNEL_SETUP_RISKS,
+            validate_channel_setup_payload,
+        )
         from branespace.kernel.domain.governance.channel_transport import (
             CHANNEL_INSPECT_CAPABILITY,
             CHANNEL_RECEIVE_CAPABILITY,
@@ -435,20 +441,25 @@ class _ChannelProviderCalls:
 
         from .dtos import _ChannelDispatchCustody, _ChannelInvocationPreparation
 
+        local_setup = capability_name in CHANNEL_SETUP_CAPABILITIES or (
+            capability_name == CHANNEL_INSPECT_CAPABILITY
+        )
         if (
-            capability_name not in CHANNEL_TRANSPORT_CAPABILITIES
+            capability_name not in CHANNEL_TRANSPORT_CAPABILITIES | CHANNEL_SETUP_CAPABILITIES
             or not callable(require_authority)
             or (capability_name == CHANNEL_RECEIVE_CAPABILITY)
             != (type(receiver) is _ChannelReceiver)
             or (capability_name == CHANNEL_SEND_CAPABILITY)
             != (type(dispatch) is _ChannelDispatchCustody)
-            or capability_name == CHANNEL_INSPECT_CAPABILITY
-            and command_origin not in ("local.cli", "local.http")
-            or capability_name != CHANNEL_INSPECT_CAPABILITY
-            and command_origin != REMOTE_CHANNEL_COMMAND_ORIGIN
+            or local_setup and command_origin not in ("local.cli", "local.http")
+            or not local_setup and command_origin != REMOTE_CHANNEL_COMMAND_ORIGIN
         ):
             raise RemoteChannelUnavailable("channel_invocation_unavailable")
-        frozen = validate_channel_payload(capability_name, payload)
+        validate = (
+            validate_channel_setup_payload
+            if capability_name in CHANNEL_SETUP_CAPABILITIES else validate_channel_payload
+        )
+        frozen = validate(capability_name, payload)
         provider = self.require_current(capability_name, runtime_revision=runtime_revision)
         if dispatch is not None:
             from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
@@ -456,7 +467,7 @@ class _ChannelProviderCalls:
             dispatch.claim(provider, text_commitment(canonical_json_bytes(frozen).decode("utf-8")))
         preparation = _ChannelInvocationPreparation(
             self.home,
-            "kernel.remote_channels." + capability_name.split(".")[1],
+            "kernel.remote_channels." + capability_name.removeprefix("channel."),
             command_origin,
             self.plugin_id,
             capability_name,
@@ -472,7 +483,7 @@ class _ChannelProviderCalls:
             selected_provider_id=provider.provider_id,
             selected_provider_plugin_id=self.plugin_id,
             selected_capability_name=capability_name,
-            selected_risk_class="high",
+            selected_risk_class=CHANNEL_SETUP_RISKS.get(capability_name, "high"),
             payload=frozen,
         )
         handler = selected_provider_handler(
@@ -505,11 +516,22 @@ class _ChannelProviderCalls:
                 channel_receive_context=receiver,
                 operation_authority_guard=current,
                 pre_handler_check=lambda: None if current() else "channel_authority_unavailable",
-                provider_exception_is_outcome_unknown=capability_name == CHANNEL_SEND_CAPABILITY,
-                response_validator=lambda value: validate_channel_payload(
+                provider_exception_is_outcome_unknown=capability_name in (
+                    CHANNEL_SEND_CAPABILITY, CHANNEL_SETUP_ACTION_CAPABILITY,
+                ),
+                response_validator=lambda value: validate(
                     capability_name, value, response=True
                 ),
             )
+        if (
+            capability_name == CHANNEL_SETUP_ACTION_CAPABILITY
+            and result.invocation_state != "succeeded"
+        ):
+            return validate(capability_name, {
+                "schema_version": 1, "state": "outcome_unknown",
+                "reason_code": "native_setup_outcome_unknown",
+                "message": "The native setup result could not be confirmed. Check the Mac before trying again.",
+            }, response=True)
         if result.invocation_state != "succeeded":
             raise RemoteChannelUnavailable("channel_provider_unavailable")
         return result.response_envelope.data

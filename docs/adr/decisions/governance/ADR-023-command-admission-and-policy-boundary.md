@@ -14,6 +14,9 @@ authorization. Local CLI and Web authority are not inherited or impersonated.
 Clarified on 2026-07-14 to distinguish direct surface initiators from plugin
 callers.
 
+Clarified on 2026-09-27 with ADR-170 to distinguish outer command admission
+from inherited provenance in already-authorized internal model operations.
+
 ## Context
 
 Every local-node mutation needs an outer decision before it reaches domain
@@ -122,6 +125,22 @@ disallowed.
 Risk is derived from the selected active provider contract, never from command
 origin or caller-supplied metadata. Dedicated exact-authority contracts may
 further constrain ordinary grants.
+
+### Origin in bound internal model operations
+
+Private host-bound inference and embedding operations execute within the
+authority of their admitted parent. Their executors and typed provider sinks
+preserve a well-formed host-authored origin and require it to match the parent
+invocation metadata; they do not maintain another list of admitted surfaces.
+Origin is provenance here, never a grant or proof of parent admission.
+
+The owning command or Run must establish authority before entering this path.
+Exact caller, provider/model binding, registered risk, current grants and
+parent-operation revalidation remain required under their existing contracts.
+Malformed provenance, mismatched metadata or unavailable authority fails closed.
+This clarification admits no new external command origin, public invocation
+route or plugin-supplied authority. New external entry points still require
+their own explicit admission boundary and command descriptors.
 
 ## Durable Facts And Idempotency
 

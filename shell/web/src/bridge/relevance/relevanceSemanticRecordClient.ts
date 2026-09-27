@@ -266,14 +266,16 @@ function projection(options: {
       targetRevision: record.revision,
       kind: "semantic_similarity" as const,
       // A presentation-only monotone transform of the fused ordinal rank.
-      // No provider score crosses this bridge or is compared by the Shell.
+      // Original provider scores remain separate and retain their own semantics.
       score: 1 / result.rank,
       rank: result.rank,
+      relevanceScores: Object.freeze(result.contributions.map(item => item.scoreDetails ?? null)),
     }));
   return Object.freeze({
     schemaId: SPATIAL_RELEVANCE_RECORD_NEIGHBORHOOD_SCHEMA_ID,
     state: records.length === 0 ? "empty" : "ready",
     federationState: options.state,
+    sourceDiagnostics: Object.freeze(options.federation.sourceDiagnostics.map(item => Object.freeze(item))),
     focusSessionId: options.focusSessionId,
     focusVersionId: options.federation.focusVersionId,
     focusTurnId: options.focusTurnId,

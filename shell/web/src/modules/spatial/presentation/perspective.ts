@@ -84,6 +84,7 @@ export class SpatialPerspective {
           this.chrome.mode.focus({ preventScroll: true });
       },
       onAccelerationLost: () => this.handleAccelerationLoss(),
+      onFrameReadout: (readout) => this.chrome.setReadout(readout),
       onSemanticProjectionStatus: ({ omittedSatelliteIds }) => {
         if (this.#disposed)
           return;

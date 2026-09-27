@@ -53,7 +53,7 @@ FOCUS_TURN_ID = "00000000-0000-4000-8000-000000000002"
 
 
 class HttpRelevanceFederationTests(unittest.TestCase):
-    def test_query_returns_closed_no_store_federation_without_provider_scores(self) -> None:
+    def test_query_returns_closed_no_store_federation_without_merged_scores(self) -> None:
         endpoint = _Endpoint(_projection())
         response = TestClient(_route_app(endpoint)).post(
             PATH,
@@ -84,6 +84,10 @@ class HttpRelevanceFederationTests(unittest.TestCase):
         self.assertEqual(body["results"][0]["rank"], 1)
         self.assertNotIn("score", body["results"][0])
         self.assertNotIn("score", body["results"][0]["contributions"][0])
+        details = body["results"][0]["contributions"][0]["score_details"]
+        for key, value in _response()["claims"][0]["score"].items():
+            self.assertEqual(details[key], value)
+        self.assertIsNone(details.get("metric"))
 
     def test_failed_routes_are_exactly_resolved_or_coordinate_free_discovery(self) -> None:
         projection = _projection(discovery_failure=True)

@@ -27,6 +27,7 @@ from .contracts import (
     SpatialSemanticNeighborhoodEndpointNeedsAttention,
     SpatialSemanticNeighborhoodEndpointNotFound,
     SpatialSemanticNeighborhoodEndpointPending,
+    SpatialSemanticNeighborhoodEndpointSourceUnavailable,
     SpatialSemanticNeighborhoodEndpointUnavailable,
 )
 from .schemas import (
@@ -71,6 +72,8 @@ async def post_spatial_semantic_neighborhood_query(
             423,
             "Related-item indexing needs attention. A previous indexing request has an unconfirmed outcome.",
         )
+    except SpatialSemanticNeighborhoodEndpointSourceUnavailable:
+        raise_http_error(503, "relevance.source_unavailable")
     except SpatialSemanticNeighborhoodEndpointUnavailable:
         raise_http_error(503, "Spatial semantic-neighborhood provider is unavailable.")
     return JSONResponse(
@@ -125,6 +128,8 @@ async def post_spatial_semantic_neighborhood_page_query(
         raise_http_error(422, "Spatial semantic-neighborhood query was rejected.")
     except SpatialSemanticNeighborhoodEndpointDenied:
         raise_http_error(403, "Spatial semantic-neighborhood authority was denied.")
+    except SpatialSemanticNeighborhoodEndpointSourceUnavailable:
+        raise_http_error(503, "relevance.source_unavailable")
     except SpatialSemanticNeighborhoodEndpointUnavailable:
         raise_http_error(503, "Spatial semantic-neighborhood provider is unavailable.")
     return JSONResponse(

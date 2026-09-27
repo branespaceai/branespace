@@ -19,6 +19,11 @@ publication. A bounded 256-result presentation snapshot and opaque cursor pages
 remain; that presentation bound no longer truncates the candidate corpus before
 ranking. Cursors validate focus, corpus, feedback, generation and current authority.
 
+Clarified by ADR-156's owner-approved 2026-09-27 amendment: explicitly declared
+cosine scores may support a disposable presentation visibility filter while
+preserving each lane's original order. Legacy scores remain unqualified; the
+amendment permits neither cross-lane normalization nor browser ranking.
+
 Amended by ADR-157 on 2026-09-04. Existing v2 provider snapshots remain
 text-only; image-only discovery is admitted only through ADR-156 relevance
 claims backed by the separate exact multimodal material and authority boundary.

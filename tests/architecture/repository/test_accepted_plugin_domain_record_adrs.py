@@ -190,7 +190,9 @@ class AcceptedPluginDomainRecordAdrTests(unittest.TestCase):
     def test_writer_frontend_and_model_context_authority_remain_excluded(self) -> None:
         required_exclusions = {
             "150": (
-                "No plugin runtime handler performs or owns a record mutation.",
+                "No plugin runtime handler directly performs or owns a canonical record mutation.",
+                "only prepared same-plugin operations",
+                "The SDK exposes neither storage nor a general capability invoker",
                 "transaction writer in plugin runtime context",
                 "model or Agent context",
                 "plugin-supplied frontend code",

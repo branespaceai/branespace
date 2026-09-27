@@ -12,7 +12,6 @@ import shutil
 import sys
 import time
 import unittest
-from threading import Event, Thread
 from unittest.mock import patch
 from uuid import uuid4
 
@@ -23,7 +22,6 @@ from branespace.app.services.agents.sessions.runtime.function_tool_preparation i
     prepare_function_tool_channel_grants,
 )
 from branespace.app.services.governance.permissions.commands import grant_permission
-from branespace.app.services.governance.remote_channels.commands import _ChannelRouteTransport
 from branespace.app.services.governance.remote_channels.queries import _channel_records
 from branespace.app.services.governance.remote_channels.setup import (
     _ChannelGrantReview,
@@ -31,8 +29,9 @@ from branespace.app.services.governance.remote_channels.setup import (
     inspect_channel_destinations,
     pair_channel,
 )
-from branespace.app.services.governance.remote_channels.worker import ChannelConversationHost
+from branespace.app.services.governance.remote_channels.supervisor import ChannelHostSupervisor
 from branespace.kernel.domain.governance.channel_transport import CHANNEL_TRANSPORT_CAPABILITIES
+from branespace.kernel.domain.governance.remote_channels import ChannelHostPolicy
 from tests.integration.agents.function_tool_preparation.profiles import (
     test_preparation as profile_fixture,
 )
@@ -156,6 +155,8 @@ class InstalledChannelConversationTests(unittest.TestCase):
                 actor_id="local.node.operator",
             )
         destinations = inspect_channel_destinations(calls, settings=settings, direction="incoming")
+        _, request, _ = startup.values.payloads()
+        request["computer_predicates"][0]["approval_requirement"] = "per_operation"
         paired = pair_channel(
             calls,
             destination=destinations[0],
@@ -165,6 +166,7 @@ class InstalledChannelConversationTests(unittest.TestCase):
             allow_submit=True,
             allow_reply=True,
             allow_review=True,
+            host_policy=ChannelHostPolicy(request["computer_predicates"], 1, 600),
         )
         with _channel_records(h.home) as (authority, tx), tx.transaction() as scope:
             authority.transition_route(
@@ -193,31 +195,18 @@ class InstalledChannelConversationTests(unittest.TestCase):
                 )
             finally:
                 grants.close()
-        _, request, _ = startup.values.payloads()
-        request["computer_predicates"][0]["approval_requirement"] = "per_operation"
-        host = ChannelConversationHost(
-            _ChannelRouteTransport(calls, paired.configuration.route_id),
-            computer_predicates=request["computer_predicates"],
-            computer_allowance=1,
-            lifetime_seconds=600,
-        )
-        stop = Event()
-
-        def finish():
-            deadline = time.monotonic() + 45
-            while not stop.wait(0.05):
-                if time.monotonic() > deadline or (
-                    host.last_terminal is not None and not host._worker.is_alive()
-                ):
-                    stop.set()
-
-        observer = Thread(target=finish, daemon=True)
-        observer.start()
+        supervisor = ChannelHostSupervisor(home=h.home, roots=(h.root,), mounted=h.mounted)
+        supervisor.start()
+        self.assertEqual(supervisor.status(paired.configuration.route_id).state, "listening")
+        host = supervisor._hosts[paired.configuration.route_id].host
         try:
-            host.run(stop=stop)
+            deadline = time.monotonic() + 45
+            while time.monotonic() < deadline and (
+                host.last_terminal is None or host._worker.is_alive()
+            ):
+                time.sleep(0.05)
         finally:
-            stop.set()
-            observer.join(timeout=1)
+            supervisor.stop()
         self.assertIsNotNone(host.last_terminal)
         self.assertEqual(
             host.last_terminal.state.value,
@@ -236,3 +225,20 @@ class InstalledChannelConversationTests(unittest.TestCase):
             sent[1]["text"], "[Branespace] " + startup.worker_fixture.FINAL["assistant_text"]
         )
         self.assertEqual(len(h.requests()), 1)
+        # A new host receives the same synthetic external message identity with
+        # fresh transport metadata. Durable admission prevents a second Run/reply.
+        restarted = ChannelHostSupervisor(home=h.home, roots=(h.root,), mounted=h.mounted)
+        restarted.start()
+        host = restarted._hosts[paired.configuration.route_id].host
+        try:
+            deadline = time.monotonic() + 5
+            while host._worker is None and time.monotonic() < deadline:
+                time.sleep(0.05)
+            self.assertIsNotNone(host._worker)
+            host._worker.join(timeout=5)
+            self.assertFalse(host._worker.is_alive())
+            self.assertIsNone(host.last_terminal)
+            self.assertEqual(len(h.requests()), 1)
+            self.assertEqual(len(sends.read_text().splitlines()), 2)
+        finally:
+            restarted.stop()

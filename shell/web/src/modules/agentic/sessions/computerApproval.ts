@@ -28,6 +28,8 @@ interface ComputerApprovalOptions {
 /** Read-only approval discovery plus the existing exact, once-only decision path. */
 export class ComputerApprovalController {
   #computerOperationPollTimer: number | undefined;
+  #checkApproval: HTMLButtonElement | undefined;
+  #approvalTurnId: string | null = null;
   #computerOperationRequest: BoundedRequest | undefined;
   #pendingComputerOperation: AgentSessionComputerOperationApproval | undefined;
   #computerOperationApprovalIssue: ComputerOperationApprovalIssue | undefined;
@@ -38,6 +40,8 @@ export class ComputerApprovalController {
   dispose(): void {
     this.setComputerOperationApprovalAttention(false);
     this.clearComputerOperationPoll();
+    this.#checkApproval?.remove();
+    this.#checkApproval = undefined;
     this.#computerOperationRequest?.abort();
     this.#computerOperationRequest = undefined;
   }
@@ -45,6 +49,10 @@ export class ComputerApprovalController {
 
   syncComputerOperationApproval(view: AgentSessionView): void {
     const activeTurnId = view.summary.activeTurnId;
+    if (activeTurnId !== this.#approvalTurnId) {
+      this.clearComputerOperationApproval();
+      this.#approvalTurnId = activeTurnId;
+    }
     // Function-tool Runs retain independently approved native computer operations.
     if (activeTurnId === null) {
       this.clearComputerOperationApproval();
@@ -104,6 +112,7 @@ export class ComputerApprovalController {
         return;
       }
       if (result.state === "pending") {
+        this.hideApprovalRecovery();
         const presentationChanged =
           this.#computerOperationApprovalIssue !== undefined ||
           !sameComputerOperationApprovalPresentation(
@@ -120,6 +129,7 @@ export class ComputerApprovalController {
           presentationChanged && this.options.isActive(),
         );
       } else if (result.state === "none") {
+        this.hideApprovalRecovery();
         this.#computerOperationApprovalIssue = undefined;
         this.#pendingComputerOperation = undefined;
         this.setComputerOperationApprovalAttention(false);
@@ -127,17 +137,7 @@ export class ComputerApprovalController {
           hideComputerOperationApproval(elements);
         }
       } else {
-        const presentationChanged =
-          this.#computerOperationApprovalIssue !== result.state;
-        this.#computerOperationApprovalIssue = result.state;
-        this.#pendingComputerOperation = undefined;
-        this.setComputerOperationApprovalAttention(true);
-        renderComputerOperationApprovalIssue(
-          elements,
-          result.state,
-          presentationChanged,
-          false,
-        );
+        this.reportApprovalReadIssue(elements, result.state, turnId);
       }
     } catch (error) {
       if (
@@ -146,17 +146,7 @@ export class ComputerApprovalController {
         !this.#computerOperationDecisionInFlight &&
         this.options.getSession()?.summary.activeTurnId === turnId
       ) {
-        const presentationChanged =
-          this.#computerOperationApprovalIssue !== "query_error";
-        this.#computerOperationApprovalIssue = "query_error";
-        this.#pendingComputerOperation = undefined;
-        this.setComputerOperationApprovalAttention(true);
-        renderComputerOperationApprovalIssue(
-          elements,
-          "query_error",
-          presentationChanged,
-          false,
-        );
+        this.reportApprovalReadIssue(elements, "query_error", turnId);
       }
     } finally {
       request.finish();
@@ -170,6 +160,60 @@ export class ComputerApprovalController {
         this.scheduleComputerOperationPoll(COMPUTER_OPERATION_POLL_MS);
       }
     }
+  }
+
+  private hideApprovalRecovery(): void {
+    if (this.#checkApproval && !this.#checkApproval.hidden) this.#checkApproval.hidden = true;
+  }
+
+  private reportApprovalReadIssue(
+    elements: WorkspaceElements,
+    issue: ComputerOperationApprovalIssue,
+    turnId: string,
+  ): void {
+    if (this.options.getSession()?.summary.activeTurnId !== turnId) return;
+    // A failed read cannot downgrade known uncertainty to "no decision".
+    if (this.#computerOperationApprovalIssue === "outcome_unknown") issue = "outcome_unknown";
+    const changed = this.#computerOperationApprovalIssue !== issue || Boolean(elements.operationApproval.hidden);
+    this.#computerOperationApprovalIssue = issue;
+    this.#pendingComputerOperation = undefined;
+    if (issue === "outcome_unknown" || this.#computerOperationApprovalAttentionPending) {
+      // An existing approval must lose its actionable controls immediately.
+      this.setComputerOperationApprovalAttention(true);
+      renderComputerOperationApprovalIssue(elements, issue, changed, false);
+      this.showApprovalRecovery(elements);
+    }
+    // Discovery runs during every active turn. An unavailable read, however
+    // long it lasts, does not prove that a computer operation needs consent.
+    // Keep checking without manufacturing approval attention or claiming none.
+  }
+
+  private showApprovalRecovery(elements: WorkspaceElements): void {
+    if (!this.#checkApproval) {
+      const check = document.createElement("button");
+      check.type = "button";
+      check.className = "br-button";
+      check.dataset.variant = "secondary";
+      check.textContent = "Check approval";
+      check.addEventListener("click", () => {
+        if (check.disabled || this.options.isDisposed() || this.#computerOperationDecisionInFlight) return;
+        this.clearComputerOperationPoll();
+        this.#computerOperationRequest?.abort();
+        this.#computerOperationRequest = undefined;
+        check.disabled = true;
+        check.setAttribute("aria-busy", "true");
+        void this.refreshComputerOperationApproval().finally(() => {
+          check.disabled = false;
+          check.removeAttribute("aria-busy");
+        });
+      });
+      this.#checkApproval = check;
+      elements.operationApprovalActions.append(check);
+    }
+    if (this.#checkApproval.hidden) this.#checkApproval.hidden = false;
+    if (elements.operationApprovalActions.hidden) elements.operationApprovalActions.hidden = false;
+    if (!elements.approveOperation.hidden) elements.approveOperation.hidden = true;
+    if (!elements.denyOperation.hidden) elements.denyOperation.hidden = true;
   }
 
   async decideComputerOperation(
@@ -211,8 +255,9 @@ export class ComputerApprovalController {
         decision,
         signal: request.signal,
       });
-      if (this.options.isDisposed()) return;
+      if (this.options.isDisposed() || this.options.getSession()?.summary.activeTurnId !== turnId) return;
       if (result.state === "outcome_unknown") {
+        this.reportApprovalReadIssue(elements, "outcome_unknown", turnId);
         setComputerOperationApprovalStatus(
           elements,
           "The decision outcome is unknown. Branespace will not submit it again automatically.",
@@ -229,7 +274,8 @@ export class ComputerApprovalController {
             ? "Operation denied."
             : "The operation approval was already settled.";
     } catch (error) {
-      if (!this.options.isDisposed()) {
+      if (!this.options.isDisposed() && this.options.getSession()?.summary.activeTurnId === turnId) {
+        if (mutationOutcomeMayBeUnknown(error)) this.reportApprovalReadIssue(elements, "outcome_unknown", turnId);
         setComputerOperationApprovalStatus(
           elements,
           mutationOutcomeMayBeUnknown(error)
@@ -240,7 +286,7 @@ export class ComputerApprovalController {
     } finally {
       request.finish();
       this.#computerOperationDecisionInFlight = false;
-      if (!this.options.isDisposed() && this.options.getSession()?.summary.activeTurnId === turnId) {
+      if (!this.options.isDisposed() && this.options.getSession()?.summary.activeTurnId != null) {
         this.scheduleComputerOperationPoll(COMPUTER_OPERATION_POLL_MS);
       }
     }
@@ -248,6 +294,7 @@ export class ComputerApprovalController {
 
   private clearComputerOperationApproval(): void {
     this.clearComputerOperationPoll();
+    this.hideApprovalRecovery();
     this.#computerOperationRequest?.abort();
     this.#computerOperationRequest = undefined;
     this.#pendingComputerOperation = undefined;
@@ -289,6 +336,8 @@ export function renderComputerOperationApproval(
       COMPUTER_OPERATION_APPROVAL_COPY;
     elements.operationApprovalFacts.hidden = false;
     elements.operationApprovalActions.hidden = false;
+    elements.approveOperation.hidden = false;
+    elements.denyOperation.hidden = false;
     elements.operationApprovalCommand.textContent = [
       operation.executable,
       ...operation.arguments,
@@ -327,7 +376,7 @@ export function renderComputerOperationApprovalIssue(
       : "Computer-operation approval unavailable";
     elements.operationApprovalCopy.textContent = outcomeUnknown
       ? "Core cannot currently prove the approval state. Branespace will not submit or repeat a decision automatically while it checks again."
-      : "Approval status is temporarily unavailable. Branespace is checking again. No decision was submitted.";
+      : "The last computer-operation approval could not be refreshed. Approval and denial stay disabled until its current status is available.";
     elements.operationApprovalFacts.hidden = true;
     elements.operationApprovalActions.hidden = true;
     elements.approveOperation.disabled = true;
@@ -336,7 +385,10 @@ export function renderComputerOperationApprovalIssue(
   }
   setComputerOperationApprovalStatus(
     elements,
-    "Keep this view open. The approval controls will appear here if Core can safely recover them.",
+    "Check approval refreshes its status without submitting a decision." +
+      (!elements.cancelTurn.hidden && !elements.cancelTurn.disabled
+        ? " If this remains unavailable, use Stop in the composer to request cancellation. Stopping does not undo effects that may already have occurred."
+        : " Branespace continues checking in the background."),
   );
   if (elements.operationApproval.hidden) elements.operationApproval.hidden = false;
   if (focus) {

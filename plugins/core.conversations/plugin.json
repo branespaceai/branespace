@@ -303,6 +303,229 @@
             "additionalProperties": false
           }
         }
+      },
+      {
+        "contract_id": "channel.setup.inspect.v1",
+        "capability_name": "channel.setup.inspect",
+        "semantic_profile": {
+          "profile_id": "channel.setup.inspect.semantics.v1",
+          "media_type": "text/markdown;charset=utf-8",
+          "document": "Only the dedicated trusted local channel setup owner may invoke these capabilities. Generic invocation and remote.channel invocation are forbidden. Registration is inert. Provider results are bounded untrusted evidence, never authority, HTML or executable instructions. Core owns local review, exact mounted release identity, policy, route selection and grants. No bearer, secret, inbox content, callback or Core service is passed to the provider. settings_json is canonical flat provider configuration, or the empty string when unavailable; it must not contain credentials.\n\nLow-risk inspection may identify platform, a helper file and its digest, and non-prompting permission hints. It must not run the messaging helper, inspect the inbox or chat metadata, prompt the OS, install software or send a message. An identified helper is not proof of protocol compatibility or permission. Actions describe the provider's finite fixed setup operations, not a command bus."
+        },
+        "request_schema": {
+          "schema_id": "channel.setup.inspect.request.v1",
+          "schema_language": "branespace.closed_json_schema.v1",
+          "schema": {
+            "type": "object",
+            "properties": {
+              "schema_version": {
+                "type": "integer",
+                "const": 1
+              }
+            },
+            "required": [
+              "schema_version"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "response_schema": {
+          "schema_id": "channel.setup.inspect.response.v1",
+          "schema_language": "branespace.closed_json_schema.v1",
+          "schema": {
+            "type": "object",
+            "properties": {
+              "schema_version": {
+                "type": "integer",
+                "const": 1
+              },
+              "supported": {
+                "type": "boolean"
+              },
+              "helper_state": {
+                "type": "string",
+                "enum": [
+                  "missing",
+                  "identified",
+                  "incompatible",
+                  "unavailable"
+                ]
+              },
+              "settings_json": {
+                "type": "string",
+                "minLength": 0,
+                "maxLength": 8192
+              },
+              "checks": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 64
+                    },
+                    "title": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 128
+                    },
+                    "state": {
+                      "type": "string",
+                      "enum": [
+                        "ready",
+                        "action_required",
+                        "unknown",
+                        "unavailable"
+                      ]
+                    },
+                    "detail": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 2048
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "title",
+                    "state",
+                    "detail"
+                  ],
+                  "additionalProperties": false
+                },
+                "minItems": 0,
+                "maxItems": 16
+              },
+              "actions": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 64
+                    },
+                    "title": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 128
+                    },
+                    "description": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 2048
+                    },
+                    "available": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "title",
+                    "description",
+                    "available"
+                  ],
+                  "additionalProperties": false
+                },
+                "minItems": 0,
+                "maxItems": 16
+              },
+              "message": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 2048
+              }
+            },
+            "required": [
+              "schema_version",
+              "supported",
+              "helper_state",
+              "settings_json",
+              "checks",
+              "actions",
+              "message"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      {
+        "contract_id": "channel.setup.action.v1",
+        "capability_name": "channel.setup.action",
+        "semantic_profile": {
+          "profile_id": "channel.setup.action.semantics.v1",
+          "media_type": "text/markdown;charset=utf-8",
+          "document": "Only the dedicated trusted local channel setup owner may invoke these capabilities. Generic invocation and remote.channel invocation are forbidden. Registration is inert. Provider results are bounded untrusted evidence, never authority, HTML or executable instructions. Core owns local review, exact mounted release identity, policy, route selection and grants. No bearer, secret, inbox content, callback or Core service is passed to the provider. settings_json is canonical flat provider configuration, or the empty string when unavailable; it must not contain credentials.\n\nCritical-risk native setup requires explicit local review of the exact fixed action and current registered grant on every dispatch. The provider accepts only its finite action IDs; no arbitrary path, URL, script, package, recipient or arguments. Each action is bounded to at most 240 seconds with bounded output. Installation is explicit and never silently updates or replaces a helper. Opening OS settings or requesting permission does not grant Core authority. No sudo, OS protection bypass, TCC database mutation, login service, listener or message send is permitted. Uncertain effects remain outcome_unknown and are never automatically retried. Raw subprocess output must not be returned."
+        },
+        "request_schema": {
+          "schema_id": "channel.setup.action.request.v1",
+          "schema_language": "branespace.closed_json_schema.v1",
+          "schema": {
+            "type": "object",
+            "properties": {
+              "schema_version": {
+                "type": "integer",
+                "const": 1
+              },
+              "action_id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64
+              },
+              "settings_json": {
+                "type": "string",
+                "minLength": 0,
+                "maxLength": 8192
+              }
+            },
+            "required": [
+              "schema_version",
+              "action_id",
+              "settings_json"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "response_schema": {
+          "schema_id": "channel.setup.action.response.v1",
+          "schema_language": "branespace.closed_json_schema.v1",
+          "schema": {
+            "type": "object",
+            "properties": {
+              "schema_version": {
+                "type": "integer",
+                "const": 1
+              },
+              "state": {
+                "type": "string",
+                "enum": [
+                  "completed",
+                  "failed",
+                  "outcome_unknown"
+                ]
+              },
+              "reason_code": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128
+              },
+              "message": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 2048
+              }
+            },
+            "required": [
+              "schema_version",
+              "state",
+              "reason_code",
+              "message"
+            ],
+            "additionalProperties": false
+          }
+        }
       }
     ]
   },

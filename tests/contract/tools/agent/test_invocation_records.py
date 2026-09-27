@@ -4,6 +4,9 @@ import unittest
 
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
 from branespace.kernel.domain.tools.agent.authority.approvals import ToolOperationApproval
+from branespace.kernel.domain.tools.agent.authority.execution_authority import (
+    TypedToolExecutionAuthorityScope,
+)
 from branespace.kernel.domain.tools.agent.declarations.bindings import (
     CONNECTION_COMMITMENT_FIELDS,
     SavedToolBinding,
@@ -84,6 +87,106 @@ def observation(reservation, *, success=False, confirmed=False, stage="response"
 
 
 class ToolInvocationRecordContractTests(unittest.TestCase):
+    def test_effectful_context_can_settle_a_successful_acknowledged_no_op(self):
+        legacy = typed_binding_payload()
+        for effect in ("idempotent_write", "non_idempotent_write"):
+            with self.subTest(effect=effect):
+                binding = SavedToolBinding(
+                    legacy
+                    | {
+                        "schema_id": "agent.tool.binding.v2",
+                        "schema_version": 2,
+                        "execution_context_digest": DIGEST,
+                        "host_service_bindings": [],
+                        "effective_policy": legacy["effective_policy"]
+                        | {"effect_floor": effect, "retry_class": "none"},
+                    }
+                )
+                scope = TypedToolExecutionAuthorityScope(binding)
+                payload = reservation_payload(binding_payload=binding.payload)
+                payload["approved_record"] = dict(payload["approved_record"]) | {
+                    "leaf_scope_schema_id": scope.schema_id,
+                    "leaf_scope_digest": scope.digest,
+                }
+                reservation = ToolInvocationReservation(payload)
+                for confirmed in (False, True):
+                    success = observation(reservation, success=True, confirmed=confirmed)
+                    fact = tool_invocation_settlement_fact(
+                        reservation,
+                        observation=success,
+                        dispatched=True,
+                        response_admission_digest=None,
+                        result_bytes=10,
+                        settled_at=NOW,
+                    )
+                    self.assertEqual(
+                        validate_tool_invocation_settlement_fact(
+                            reservation, fact, dispatched=True
+                        ),
+                        success,
+                    )
+                self.assertEqual(reservation.approval.payload["effect_class"], effect)
+                legacy_scope = ToolInvocationReservation(
+                    payload
+                    | {
+                        "approved_record": payload["approved_record"]
+                        | {"leaf_scope_schema_id": "document.read.authority_scope.v1"}
+                    }
+                )
+                with self.assertRaises(AgentToolContractValidationError):
+                    tool_invocation_settlement_fact(
+                        legacy_scope,
+                        observation=observation(legacy_scope, success=True),
+                        dispatched=True,
+                        response_admission_digest=None,
+                        result_bytes=10,
+                        settled_at=NOW,
+                    )
+
+    def test_context_scope_cannot_admit_remote_no_op_or_read_only_effect(self):
+        for remote in (False, True):
+            with self.subTest(remote=remote):
+                payload = reservation_payload(remote=remote)
+                payload["approved_record"] = dict(payload["approved_record"]) | {
+                    "leaf_scope_schema_id": TypedToolExecutionAuthorityScope.schema_id,
+                }
+                reservation = ToolInvocationReservation(payload)
+                with self.assertRaises(AgentToolContractValidationError):
+                    tool_invocation_settlement_fact(
+                        reservation,
+                        observation=observation(reservation, success=True, confirmed=not remote),
+                        dispatched=True,
+                        response_admission_digest=None,
+                        result_bytes=10,
+                        settled_at=NOW,
+                    )
+
+    def test_context_scope_cannot_relax_authenticated_typed_effect_certainty(self):
+        legacy = typed_binding_payload()
+        payload = reservation_payload(
+            authentication="oauth_bearer",
+            binding_payload=legacy
+            | {
+                "authentication_class": "oauth_bearer",
+                **dict.fromkeys(CONNECTION_COMMITMENT_FIELDS, DIGEST),
+                "effective_policy": legacy["effective_policy"]
+                | {"effect_floor": "non_idempotent_write", "retry_class": "none"},
+            },
+        )
+        payload["approved_record"] = dict(payload["approved_record"]) | {
+            "leaf_scope_schema_id": TypedToolExecutionAuthorityScope.schema_id,
+        }
+        reservation = ToolInvocationReservation(payload)
+        with self.assertRaises(AgentToolContractValidationError):
+            tool_invocation_settlement_fact(
+                reservation,
+                observation=observation(reservation, success=True),
+                dispatched=True,
+                response_admission_digest=DIGEST,
+                result_bytes=10,
+                settled_at=NOW,
+            )
+
     def test_empty_binding_limits_admit_no_tool_reservation(self):
         empty = SavedToolBindingSet(())
         limits = RunToolLimits.from_bindings(empty, issued_at=ISSUED, deadline=DEADLINE)

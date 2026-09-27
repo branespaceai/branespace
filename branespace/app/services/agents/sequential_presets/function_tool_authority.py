@@ -752,6 +752,10 @@ class FunctionToolProfileAuthority:
     def _require_current(self):
         if self._closed.is_set() or self._profile is None:
             raise FunctionToolAuthorityUnavailable("tool_profile_authority_stale")
+        if self._computer._channel_grant_review is not None:
+            # Grant-only channel preparation carries the exact local review,
+            # including its live route and Shell presenter, not execution custody.
+            self._computer._channel_grant_review.require_current()
         self._profile.require_binding_current(
             self._binding, computer=self._computer, memory=self._memory
         )

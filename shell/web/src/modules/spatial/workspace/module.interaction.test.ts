@@ -320,7 +320,10 @@ describe("Spatial semantic surface interaction", () => {
       await mountNeighborhoodSurface(null);
     const status = document.body.querySelector<HTMLElement>(".spatial-status")!;
     const loading = container.querySelector<HTMLElement>(".spatial-semantic-loading")!;
+    vi.useFakeTimers();
     setProblem("unavailable");
+    expect(status.hidden).toBe(true);
+    await vi.advanceTimersByTimeAsync(5_000);
     expect(status.hidden).toBe(false);
     expect(status.querySelector(".agentic-notice--error[role=alert]")?.textContent)
       .toContain("Related conversations could not be checked.");
@@ -474,13 +477,17 @@ describe("Spatial semantic surface interaction", () => {
     const { setNeighborhood } = await mountNeighborhoodSurface(projection, "brane-current");
     expect(document.querySelector<HTMLElement>(".spatial-status")?.dataset.semanticState).toBe("current");
     expect(document.body.textContent).not.toContain("The related-item view could not be displayed.");
+    vi.useFakeTimers();
     setNeighborhood({ ...projection, nodes: projection.nodes.map(node => ({ ...node, summary: unicode + "x" })) });
+    expect(document.body.textContent).not.toContain("The related-item view could not be displayed.");
+    await vi.advanceTimersByTimeAsync(5_000);
     expect(document.body.textContent).toContain("The related-item view could not be displayed.");
     setNeighborhood(projection);
     expect(document.querySelector<HTMLElement>(".spatial-status")?.dataset.semanticState).toBe("current");
   });
 
   test("keeps an empty neighborhood-projection failure visible", async () => {
+    vi.useFakeTimers();
     vi.stubGlobal("WebGLRenderingContext", undefined);
     vi.stubGlobal("navigator", {});
 
@@ -496,6 +503,8 @@ describe("Spatial semantic surface interaction", () => {
     );
 
     const status = document.body.querySelector<HTMLElement>(".spatial-status");
+    expect(status?.hidden).toBe(true);
+    await vi.advanceTimersByTimeAsync(5_000);
     expect(status?.hidden).toBe(false);
     expect(status?.dataset.semanticState).toBe("unavailable");
     expect(status?.textContent).toContain(
@@ -504,6 +513,7 @@ describe("Spatial semantic surface interaction", () => {
   });
 
   test("keeps an empty item-projection failure visible", async () => {
+    vi.useFakeTimers();
     vi.stubGlobal("WebGLRenderingContext", class {});
     vi.stubGlobal("requestAnimationFrame", vi.fn(() => 1));
     vi.stubGlobal("cancelAnimationFrame", vi.fn());
@@ -521,6 +531,8 @@ describe("Spatial semantic surface interaction", () => {
 
     await flushMicrotasks();
     const status = document.body.querySelector<HTMLElement>(".spatial-status");
+    expect(status?.hidden).toBe(true);
+    await vi.advanceTimersByTimeAsync(5_000);
     expect(status?.hidden).toBe(false);
     expect(status?.dataset.semanticState).toBe("unavailable");
     expect(status?.dataset.rendererState).toBe("accelerated");

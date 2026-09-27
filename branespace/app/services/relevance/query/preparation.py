@@ -116,7 +116,13 @@ from .local_execution import (
     promoted_record_matches_route,
     resolve_host_local_query_projection,
 )
-from .settlement import settle_query_operation
+from .settlement import settle_query_operation_with_recovery as settle_query_operation
+from .settlement_recovery import QuerySettlementRecovery, QuerySettlementRecoveryUnavailable
+from .startup_recovery import (
+    reconcile_before_queries,
+    recover_prior_runtime,
+    require_reporting_complete,
+)
 
 RELEVANCE_QUERY_ROUTE_KEY_DIGEST_PROTOCOL = "branespace.relevance_query.route_key_digest.v1"
 DEFAULT_RELEVANCE_QUERY_DEADLINE_SECONDS = 15
@@ -174,6 +180,9 @@ class ProductionRelevanceQueryService(_ProductionRelevanceRouteDiscoveryMixin):
         self._lane_lock = Lock()
         self._query_lanes: dict[str, RelevanceProviderInvocationLane] = {}
         self._readiness_lanes: dict[str, RelevanceAuthorityLocalReadinessLane] = {}
+        self._settlement_recovery = QuerySettlementRecovery(
+            reconcile=lambda: reconcile_before_queries(self)
+        )
 
     def inspect_authorization(
         self,
@@ -677,22 +686,30 @@ class ProductionRelevanceQueryService(_ProductionRelevanceRouteDiscoveryMixin):
                 "purpose_id": SPATIAL_RELEVANCE_PURPOSE_ID,
             }
         )
-        with self._database_sessions.existing() as connection:
-            return SQLiteRelevanceQueryOperationStore(connection).create(
-                operation_id=str(uuid.uuid4()),
-                operation_nonce=str(uuid.uuid4()),
-                operation_kind=kind,
-                runtime_generation=self._runtime_generation,
-                route_key_digest=route_key,
-                operation_route_digest=sealed_route.operation_route_digest,
-                source_plugin_id=sealed_route.dataset.source_plugin_id,
-                authority_id=authority_id,
-                caller_plugin_id=SPATIAL_RELEVANCE_CALLER_PLUGIN_ID,
-                purpose_id=SPATIAL_RELEVANCE_PURPOSE_ID,
-                focus_digest=focus_digest,
-                focus_session_id=focus_session_id,
-                now=_timestamp(self._clock()),
-            )
+        operation_id = str(uuid.uuid4())
+        try:
+            with (
+                self._settlement_recovery.reserve(operation_id),
+                self._database_sessions.existing() as connection,
+            ):
+                return SQLiteRelevanceQueryOperationStore(connection).create(
+                    operation_id=operation_id,
+                    operation_nonce=str(uuid.uuid4()),
+                    operation_kind=kind,
+                    runtime_generation=self._runtime_generation,
+                    route_key_digest=route_key,
+                    operation_route_digest=sealed_route.operation_route_digest,
+                    source_plugin_id=sealed_route.dataset.source_plugin_id,
+                    provider_plugin_id=sealed_route.provider.provider_plugin_id,
+                    authority_id=authority_id,
+                    caller_plugin_id=SPATIAL_RELEVANCE_CALLER_PLUGIN_ID,
+                    purpose_id=SPATIAL_RELEVANCE_PURPOSE_ID,
+                    focus_digest=focus_digest,
+                    focus_session_id=focus_session_id,
+                    now=_timestamp(self._clock()),
+                )
+        except QuerySettlementRecoveryUnavailable as error:
+            raise RelevanceQueryRouteBusy("Query receipt custody is unavailable.") from error
 
     def _bind_operation_scope(
         self,
@@ -934,15 +951,10 @@ class ProductionRelevanceQueryService(_ProductionRelevanceRouteDiscoveryMixin):
             )
 
     def _recover_prior_runtime_once(self) -> None:
-        with self._recovery_lock:
-            if self._recovered:
-                return
-            with self._database_sessions.existing() as connection:
-                SQLiteRelevanceQueryOperationStore(connection).recover_prior_runtime(
-                    runtime_generation=self._runtime_generation,
-                    now=_timestamp(self._clock()),
-                )
-            self._recovered = True
+        recover_prior_runtime(self)
+
+    def require_reporting_complete(self) -> int:
+        return require_reporting_complete(self)
 
     def _query_invocation_lane(
         self,

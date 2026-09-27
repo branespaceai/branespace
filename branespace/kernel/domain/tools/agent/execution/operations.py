@@ -9,6 +9,9 @@ from typing import Any
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
 from branespace.kernel.domain.substrate.json_values import FrozenJsonArray
 from branespace.kernel.domain.tools.agent.authority.approvals import ToolOperationApproval
+from branespace.kernel.domain.tools.agent.authority.execution_authority import (
+    TypedToolExecutionAuthorityScope,
+)
 from branespace.kernel.domain.tools.agent.declarations.bindings import SavedToolBindingSet
 from branespace.kernel.domain.tools.agent.execution.exchange import MALFORMED_PROPOSAL_CODES
 from branespace.kernel.domain.tools.agent.execution.worker_values import ToolObservation
@@ -500,7 +503,15 @@ def tool_invocation_settlement_fact(
         _invalid()
     if succeeded:
         expected_certainty = "no_effect" if approval["effect_class"] == "read_only" else "confirmed"
-        if value["effect_certainty"] != expected_certainty:
+        acknowledged_no_op = (
+            approval["source_class"] == "typed_capability"
+            and approval["authentication_class"] == "none"
+            and approval["leaf_scope_schema_id"] == TypedToolExecutionAuthorityScope.schema_id
+            and value["effect_certainty"] == "no_effect"
+        )
+        # A context acknowledgement describes the actual call; its conservative
+        # registered effect floor still governs admission and approval.
+        if value["effect_certainty"] != expected_certainty and not acknowledged_no_op:
             _invalid()
     if approval["effect_class"] == "read_only" and value["effect_certainty"] != "no_effect":
         _invalid()

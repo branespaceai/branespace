@@ -13,7 +13,15 @@ from branespace.app.services.extensions.domain_records.catalog import (
     DomainRecordCatalogUnavailable,
     list_activated_domain_record_types,
 )
-from branespace.app.services.extensions.domain_records.dtos import DomainRecordMutationResult
+from branespace.app.services.extensions.domain_records.command_results import (
+    _duplicate_result,
+    _known_failure_result,
+    _success_result,
+)
+from branespace.app.services.extensions.domain_records.dtos import (
+    DomainRecordCommandAuthority,
+    DomainRecordMutationResult,
+)
 from branespace.bootstrap.adapters.object_store.local.store import LocalObjectStore
 from branespace.data_layer.sqlite.database.manager import (
     DatabaseConnection,
@@ -68,7 +76,6 @@ DOMAIN_RECORD_EVENT_SOURCE = "kernel.domain_records"
 DOMAIN_RECORD_ACTOR_ID = "local.node.operator"
 DOMAIN_RECORD_IDEMPOTENCY_TTL = timedelta(hours=24)
 
-_KNOWN_FAILURES = frozenset(("not_found", "revision_conflict", "already_tombstoned"))
 _MutationKind = Literal["create", "replace", "tombstone"]
 
 
@@ -95,8 +102,12 @@ def create_domain_record(
     declaration_digest: str,
     action_id: str,
     document: Mapping[str, Any],
+    expected_authority: Mapping[str, Any] | None = None,
+    command_authority: DomainRecordCommandAuthority | None = None,
     clock: Callable[[], datetime] = lambda: datetime.now(UTC),
 ) -> DomainRecordMutationResult:
+    plugin_source_roots = tuple(plugin_source_roots)
+    actor_id = DOMAIN_RECORD_ACTOR_ID if command_authority is None else command_authority.actor_id
     activated, reference_targets, action_id = _preflight(
         app_home=app_home,
         plugin_source_roots=plugin_source_roots,
@@ -115,6 +126,7 @@ def create_domain_record(
     content_object_id = ObjectId.from_bytes(content).value
     scope = _scope(
         command_name=DOMAIN_RECORD_CREATE_COMMAND,
+        command_authority=command_authority,
         authority_scope=authority_scope,
         activated=activated,
     )
@@ -131,6 +143,12 @@ def create_domain_record(
         uow, events, branes, projections, idempotency = _transaction_services(connection)
         try:
             with uow.transaction() as transaction:
+                require_expected_local_domain_record_authority(
+                    app_home=app_home,
+                    plugin_source_roots=plugin_source_roots,
+                    declaring_plugin_id=declaring_plugin_id,
+                    expected_authority=expected_authority,
+                )
                 reservation = _reserve(
                     idempotency,
                     scope=scope,
@@ -150,12 +168,12 @@ def create_domain_record(
                 stable = branes.create_brane_in_current_transaction(
                     scope=transaction,
                     brane_type=activated.declaration.stable_brane_type,
-                    actor_id=DOMAIN_RECORD_ACTOR_ID,
+                    actor_id=actor_id,
                 )
                 version = branes.create_brane_in_current_transaction(
                     scope=transaction,
                     brane_type=activated.declaration.version_brane_type,
-                    actor_id=DOMAIN_RECORD_ACTOR_ID,
+                    actor_id=actor_id,
                 )
                 _create_version_relations(
                     branes,
@@ -167,10 +185,11 @@ def create_domain_record(
                     document=frozen,
                     reference_targets=reference_targets,
                     projections=projections,
+                    actor_id=actor_id,
                 )
                 event = events.append(
                     event_type=activated.declaration.created_event_type,
-                    actor_id=DOMAIN_RECORD_ACTOR_ID,
+                    actor_id=actor_id,
                     source=DOMAIN_RECORD_EVENT_SOURCE,
                     payload=_lifecycle_payload(
                         activated=activated,
@@ -246,6 +265,7 @@ def replace_domain_record(
     expected_revision: int,
     document: Mapping[str, Any],
     expected_authority: Mapping[str, Any] | None = None,
+    command_authority: DomainRecordCommandAuthority | None = None,
     clock: Callable[[], datetime] = lambda: datetime.now(UTC),
 ) -> DomainRecordMutationResult:
     plugin_source_roots = tuple(plugin_source_roots)
@@ -272,6 +292,7 @@ def replace_domain_record(
     content_object_id = ObjectId.from_bytes(content).value
     return _mutate_existing(
         kind="replace",
+        command_authority=command_authority,
         expected_authority=expected_authority,
         plugin_source_roots=plugin_source_roots,
         app_home=app_home,
@@ -307,8 +328,11 @@ def tombstone_domain_record(
     action_id: str,
     record_id: str,
     expected_revision: int,
+    expected_authority: Mapping[str, Any] | None = None,
+    command_authority: DomainRecordCommandAuthority | None = None,
     clock: Callable[[], datetime] = lambda: datetime.now(UTC),
 ) -> DomainRecordMutationResult:
+    plugin_source_roots = tuple(plugin_source_roots)
     activated, _reference_targets, action_id = _preflight(
         app_home=app_home,
         plugin_source_roots=plugin_source_roots,
@@ -325,6 +349,9 @@ def tombstone_domain_record(
     )
     return _mutate_existing(
         kind="tombstone",
+        expected_authority=expected_authority,
+        plugin_source_roots=plugin_source_roots,
+        command_authority=command_authority,
         app_home=app_home,
         authority_scope=authority_scope,
         activated=activated,
@@ -362,12 +389,15 @@ def _mutate_existing(
     clock: Callable[[], datetime],
     expected_authority: Mapping[str, Any] | None = None,
     plugin_source_roots: Iterable[Path] = (),
+    command_authority: DomainRecordCommandAuthority | None = None,
 ) -> DomainRecordMutationResult:
+    actor_id = DOMAIN_RECORD_ACTOR_ID if command_authority is None else command_authority.actor_id
     command_name = (
         DOMAIN_RECORD_REPLACE_COMMAND if kind == "replace" else DOMAIN_RECORD_TOMBSTONE_COMMAND
     )
     scope = _scope(
         command_name=command_name,
+        command_authority=command_authority,
         authority_scope=authority_scope,
         activated=activated,
     )
@@ -444,7 +474,7 @@ def _mutate_existing(
                     version = branes.create_brane_in_current_transaction(
                         scope=transaction,
                         brane_type=activated.declaration.version_brane_type,
-                        actor_id=DOMAIN_RECORD_ACTOR_ID,
+                        actor_id=actor_id,
                     )
                     _create_version_relations(
                         branes,
@@ -456,12 +486,13 @@ def _mutate_existing(
                         document=reference_document,
                         reference_targets=reference_targets,
                         projections=projections,
+                        actor_id=actor_id,
                     )
                     next_revision = expected_revision + 1
                     event_type = activated.declaration.replaced_event_type
                     event = events.append(
                         event_type=event_type,
-                        actor_id=DOMAIN_RECORD_ACTOR_ID,
+                        actor_id=actor_id,
                         source=DOMAIN_RECORD_EVENT_SOURCE,
                         payload=_lifecycle_payload(
                             activated=activated,
@@ -491,7 +522,7 @@ def _mutate_existing(
                 else:
                     event = events.append(
                         event_type=activated.declaration.tombstoned_event_type,
-                        actor_id=DOMAIN_RECORD_ACTOR_ID,
+                        actor_id=actor_id,
                         source=DOMAIN_RECORD_EVENT_SOURCE,
                         payload=_lifecycle_payload(
                             activated=activated,
@@ -626,12 +657,21 @@ def _scope(
     command_name: str,
     authority_scope: str,
     activated: ActivatedDomainRecordType,
+    command_authority: DomainRecordCommandAuthority | None = None,
 ) -> CommandIdempotencyScope:
     return CommandIdempotencyScope(
         command_name=command_name,
-        command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
+        command_origin=(
+            LOCAL_HTTP_COMMAND_ORIGIN
+            if command_authority is None
+            else command_authority.command_origin
+        ),
         authority_scope=authority_scope,
-        caller_plugin_id=activated.declaring_plugin_id,
+        caller_plugin_id=(
+            activated.declaring_plugin_id
+            if command_authority is None
+            else command_authority.caller_plugin_id
+        ),
         capability_name=activated.declaration.record_type_id,
     )
 
@@ -714,6 +754,7 @@ def _create_version_relations(
     document: Mapping[str, Any],
     reference_targets: Mapping[str, ActivatedDomainRecordType],
     projections: SQLiteDomainRecordProjectionStore,
+    actor_id: str,
 ) -> None:
     branes.create_relation_in_current_transaction(
         scope=transaction,
@@ -732,7 +773,7 @@ def _create_version_relations(
                 position=2,
             ),
         ),
-        actor_id=DOMAIN_RECORD_ACTOR_ID,
+        actor_id=actor_id,
     )
     for reference in activated.declaration.record_references:
         target_id = document.get(reference.field)
@@ -777,7 +818,7 @@ def _create_version_relations(
                     position=2,
                 ),
             ),
-            actor_id=DOMAIN_RECORD_ACTOR_ID,
+            actor_id=actor_id,
         )
     branes.create_relation_in_current_transaction(
         scope=transaction,
@@ -796,7 +837,7 @@ def _create_version_relations(
                 position=2,
             ),
         ),
-        actor_id=DOMAIN_RECORD_ACTOR_ID,
+        actor_id=actor_id,
     )
 
 
@@ -843,111 +884,6 @@ def _mutation_precondition_failure(
     if current.revision != expected_revision:
         return "revision_conflict"
     return None
-
-
-def _duplicate_result(
-    reservation: CommandIdempotencyReservationResult,
-    *,
-    activated: ActivatedDomainRecordType,
-    action_id: str,
-    events: SQLiteEventStore,
-    projections: SQLiteDomainRecordProjectionStore,
-) -> DomainRecordMutationResult:
-    record = reservation.record
-    if reservation.state is CommandIdempotencyReservationState.CONFLICT:
-        state = "idempotency_conflict"
-    elif reservation.state is CommandIdempotencyReservationState.DUPLICATE_IN_PROGRESS:
-        state = "duplicate_in_progress"
-    elif reservation.state is CommandIdempotencyReservationState.DUPLICATE_FAILED:
-        state = (
-            record.failure_reason
-            if record.failure_reason in _KNOWN_FAILURES
-            else "duplicate_failed"
-        )
-    else:
-        state = "duplicate_completed"
-    revision: int | None = None
-    lifecycle_state: str | None = None
-    corpus_revision: int | None = None
-    if record.invocation_id is not None:
-        current = projections.get(
-            declaring_plugin_id=activated.declaring_plugin_id,
-            record_type_id=activated.declaration.record_type_id,
-            record_id=record.invocation_id,
-        )
-        if current is not None:
-            revision = current.revision
-            lifecycle_state = current.lifecycle_state.value
-            corpus_revision, _ = projections.corpus_revision()
-    if record.trace_event_id is not None:
-        event = events.get_event(record.trace_event_id)
-        if event is not None:
-            if type(event.payload.get("revision")) is int:
-                revision = event.payload["revision"]
-            if event.event_type == activated.declaration.tombstoned_event_type:
-                lifecycle_state = DomainRecordLifecycleState.TOMBSTONED.value
-            elif event.event_type in {
-                activated.declaration.created_event_type,
-                activated.declaration.replaced_event_type,
-            }:
-                lifecycle_state = DomainRecordLifecycleState.ACTIVE.value
-    return DomainRecordMutationResult(
-        declaring_plugin_id=activated.declaring_plugin_id,
-        record_type_id=activated.declaration.record_type_id,
-        declaration_digest=activated.declaration_digest,
-        action_id=action_id,
-        result_state=state,
-        record_id=record.invocation_id,
-        revision=revision,
-        lifecycle_state=lifecycle_state,
-        corpus_revision=corpus_revision,
-        replayed=True,
-    )
-
-
-def _success_result(
-    *,
-    activated: ActivatedDomainRecordType,
-    action_id: str,
-    state: str,
-    row: DomainRecordCurrentRow,
-    corpus_revision: int,
-) -> DomainRecordMutationResult:
-    return DomainRecordMutationResult(
-        declaring_plugin_id=activated.declaring_plugin_id,
-        record_type_id=activated.declaration.record_type_id,
-        declaration_digest=activated.declaration_digest,
-        action_id=action_id,
-        result_state=state,
-        record_id=row.record_id,
-        revision=row.revision,
-        lifecycle_state=row.lifecycle_state.value,
-        corpus_revision=corpus_revision,
-        replayed=False,
-    )
-
-
-def _known_failure_result(
-    *,
-    activated: ActivatedDomainRecordType,
-    action_id: str,
-    state: str,
-    record_id: str,
-    revision: int | None,
-    lifecycle_state: str | None,
-) -> DomainRecordMutationResult:
-    return DomainRecordMutationResult(
-        declaring_plugin_id=activated.declaring_plugin_id,
-        record_type_id=activated.declaration.record_type_id,
-        declaration_digest=activated.declaration_digest,
-        action_id=action_id,
-        result_state=state,
-        record_id=record_id,
-        revision=revision,
-        lifecycle_state=lifecycle_state,
-        corpus_revision=None,
-        replayed=False,
-    )
 
 
 def _content_bytes(

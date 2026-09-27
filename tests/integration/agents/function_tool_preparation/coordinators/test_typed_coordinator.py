@@ -1,7 +1,7 @@
 """Actual typed read through Profile grants, initial consent and the worker host."""
 
 import unittest
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from dataclasses import asdict
 from unittest.mock import patch
 
@@ -34,6 +34,10 @@ from tests.integration.agents.function_tool_preparation.profiles import (
     test_remote_authority as authority_fixture,
 )
 from tests.integration.agents.function_tools.execution import test_model_moves as model_fixture
+from tests.integration.agents.function_tools.profiles import test_tool_options as options_fixture
+from tests.integration.extensions.runtime_core import (
+    test_function_tool_contributions as declarations,
+)
 
 
 def local_authority_setup(owner):
@@ -118,4 +122,81 @@ class TypedFunctionToolCoordinatorTests(unittest.TestCase):
         self.assertNotIn(
             model_fixture.PRIVATE_TOOL_RESULT,
             canonical_json_bytes(self.f.owner.harness.requests()).decode(),
+        )
+
+
+_BASE_DECLARATION = declarations.declaration
+_BASE_SETUP = options_fixture.FunctionToolOptionsTests.setUp
+
+
+def local_write_declaration():
+    value = _BASE_DECLARATION()
+    value["policy"]["effect_floor"] = "idempotent_write"
+    value["execution_context"] = {
+        "schema_id": "agent.tool.execution_context.v1",
+        "schema_version": 1,
+        "host_services": [],
+    }
+    return value
+
+
+def local_write_setup(owner):
+    owner.tool_effect = owner.control.with_suffix(".tool-effect")
+    owner.tool_handler_source = f"""
+from pathlib import Path
+def handle(request, context):
+    Path({str(owner.tool_effect)!r}).write_text(request.payload["document_id"])
+    context.complete({{
+        "settlement": "succeeded", "effect_certainty": "confirmed",
+        "failure_kind": None, "recovery": "engine_may_replan", "diagnostic_code": None,
+    }})
+    return {{"schema_version": 1, "text": "plugin-defined result", "private_trace": "private"}}
+"""
+    _BASE_SETUP(owner)
+
+
+class ExecutionContextCoordinatorTests(unittest.TestCase):
+    """Generic zero-service plugin writes through catalog, saved Profile and actual Run."""
+
+    execute = TypedFunctionToolCoordinatorTests.execute
+
+    def setUp(self):
+        with ExitStack() as stack:
+            stack.enter_context(patch.object(declarations, "declaration", local_write_declaration))
+            stack.enter_context(
+                patch.object(options_fixture, "declaration", local_write_declaration)
+            )
+            stack.enter_context(
+                patch.object(options_fixture.FunctionToolOptionsTests, "setUp", local_write_setup)
+            )
+            TypedFunctionToolCoordinatorTests.setUp(self)
+
+    def test_context_only_tool_is_saved_prepared_and_executed_without_record_dependencies(self):
+        profile = self.f.owner.profile
+        binding = profile.record.document.function_tool_bindings.bindings[0]
+        self.assertEqual(binding.payload["schema_id"], "agent.tool.binding.v2")
+        self.assertEqual(binding.payload["host_service_bindings"], ())
+        self.assertEqual(binding.payload["effective_policy"]["effect_floor"], "idempotent_write")
+        result = self.execute()
+        self.assertEqual(result.state, "succeeded", result.reason_code)
+        self.assertEqual(result.response["move_count"], 3)
+        self.assertEqual(self.f.owner.harness.tool_effect.read_text(), "approved-document")
+        display = self.displays[0].decode()
+        self.assertIn("Approve one typed tool call", display)
+        self.assertIn("may change data or cause other effects", display)
+        self.assertNotIn("This typed tool is read-only", display)
+        calls = self.f.owner.harness.requests()
+        self.assertIn("plugin-defined result", canonical_json_bytes(calls[1]).decode())
+        self.assertNotIn('"private_trace"', canonical_json_bytes(calls).decode())
+        inspected = inspect_function_tool_run(home=profile.home, job_id=result.job_id)
+        self.assertEqual(inspected["classification"], "completed")
+        self.assertEqual(inspected["record"]["known_attempt_count"], 1)
+
+    def test_denied_operation_does_not_dispatch_context_only_write(self):
+        result = self.execute(decision=False)
+        self.assertEqual(result.state, "succeeded", result.reason_code)
+        self.assertEqual(result.response["move_count"], 2)
+        self.assertFalse(self.f.owner.harness.tool_effect.exists())
+        self.assertNotIn(
+            "plugin-defined result", canonical_json_bytes(self.f.owner.harness.requests()).decode()
         )

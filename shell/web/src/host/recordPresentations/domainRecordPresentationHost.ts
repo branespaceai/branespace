@@ -15,10 +15,19 @@ import type {
 import { setUiTooltip } from "../ui/tooltipOverlay";
 import {
   documentFromForm,
-  renderField,
   type DomainRecordReferenceOption,
   type DomainRecordReferenceOptions,
 } from "./domainRecordFields";
+import { renderField } from "./domainRecordFieldControls";
+import {
+  renderRecordDelete,
+  renderRecordFailure,
+  renderRecordFormActions,
+  renderRecordLoading,
+  renderRecordRead,
+  setRecordActionBusy,
+  type RecordDialogStatus,
+} from "./domainRecordDialogContent";
 
 interface DomainRecordPresentationHostOptions {
   readonly toolbar: HTMLElement;
@@ -72,6 +81,7 @@ export class DomainRecordPresentationHost implements Disposable {
   #restoreFocusOnClose = true;
   #pendingPresentation: PendingPresentation | undefined;
   #disposed = false;
+  #contentDisposers: Array<() => void> = [];
 
   constructor(readonly options: DomainRecordPresentationHostOptions) {
     this.#menu.className = "domain-record-create-menu";
@@ -391,7 +401,7 @@ export class DomainRecordPresentationHost implements Disposable {
     }
     this.#dialog.title.textContent = descriptor.title;
     this.#dialog.setDescription(descriptor.description);
-    this.#surface.replaceChildren();
+    this.clearSurface();
     if (view.mode === "read") {
       this.renderRead(view.recordType, descriptor, view.record);
     } else if (view.mode === "delete") {
@@ -412,36 +422,22 @@ export class DomainRecordPresentationHost implements Disposable {
     descriptor: DomainRecordPresentation,
     record: DomainRecord,
   ): void {
-    const values = document.createElement("dl");
-    values.className = "domain-record-fields domain-record-fields--read";
-    for (const field of descriptor.fields) {
-      const row = document.createElement("div");
-      const term = document.createElement("dt");
-      const detail = document.createElement("dd");
-      term.textContent = field.label;
-      detail.textContent = displayValue(record.document?.[field.name]);
-      row.append(term, detail);
-      values.append(row);
-    }
-    const metadata = document.createElement("p");
-    metadata.className = "domain-record-dialog__metadata";
-    metadata.textContent = `Revision ${record.revision} · Updated ${formatTime(record.changedAt)}`;
-    const actions = actionBar();
     const update = presentation(recordType, "update");
-    if (update !== undefined && record.lifecycleState === "active") {
-      actions.append(actionButton(update.title, () => {
-        this.#view = { mode: "update", recordType, record };
-        this.renderView();
-      }));
-    }
     const remove = presentation(recordType, "delete");
-    if (remove !== undefined && record.lifecycleState === "active") {
-      actions.append(actionButton(remove.title, () => {
-        this.#view = { mode: "delete", recordType, record };
-        this.renderView();
-      }, "danger"));
-    }
-    this.#surface.append(values, metadata, actions);
+    this.#contentDisposers.push(renderRecordRead(this.#surface, descriptor, record, {
+      ...(update !== undefined && record.lifecycleState === "active" ? {
+        edit: { label: update.title, run: () => {
+          this.#view = { mode: "update", recordType, record };
+          this.renderView();
+        } },
+      } : {}),
+      ...(remove !== undefined && record.lifecycleState === "active" ? {
+        remove: { label: remove.title, run: () => {
+          this.#view = { mode: "delete", recordType, record };
+          this.renderView();
+        } },
+      } : {}),
+    }));
   }
 
   private renderForm(
@@ -460,18 +456,11 @@ export class DomainRecordPresentationHost implements Disposable {
       );
       return;
     }
-    const loading = document.createElement("p");
-    loading.className = "domain-record-loading";
-    loading.setAttribute("role", "status");
-    loading.textContent = "Loading form options…";
-    this.#surface.append(loading);
+    const activeView = this.#view;
+    this.#contentDisposers.push(renderRecordLoading(this.#surface, "Loading form options…"));
     void this.loadReferenceOptions(recordType).then((referenceOptions) => {
-      if (
-        this.#disposed ||
-        this.#view?.recordType.declarationDigest !== recordType.declarationDigest ||
-        this.#view.mode !== mode
-      ) return;
-      loading.remove();
+      if (this.#disposed || this.#view !== activeView) return;
+      this.clearSurface();
       this.renderFormWithOptions(
         recordType,
         descriptor,
@@ -479,8 +468,9 @@ export class DomainRecordPresentationHost implements Disposable {
         existing,
         referenceOptions,
       );
+      this.focusFirstControl();
     }).catch(() => {
-      if (this.#view?.recordType.declarationDigest !== recordType.declarationDigest) return;
+      if (this.#disposed || this.#view !== activeView) return;
       this.renderFailure(
         "Form unavailable",
         "The current record-reference choices could not be read from Core.",
@@ -500,20 +490,18 @@ export class DomainRecordPresentationHost implements Disposable {
     const fields = document.createElement("div");
     fields.className = "domain-record-fields";
     for (const field of descriptor.fields) {
-      fields.append(
-        renderField(
-          recordType,
-          field,
-          existing?.document?.[field.name],
-          referenceOptions.get(field.name) ?? [],
-        ),
+      const mounted = renderField(
+        recordType,
+        field,
+        existing?.document?.[field.name],
+        referenceOptions.get(field.name) ?? [],
       );
+      fields.append(mounted.element);
+      this.#contentDisposers.push(mounted.dispose);
     }
-    const status = document.createElement("p");
-    status.className = "domain-record-dialog__status";
-    status.setAttribute("aria-live", "polite");
-    const actions = actionBar();
-    const cancel = actionButton("Cancel", () => {
+    const actions = document.createElement("div");
+    actions.className = "domain-record-form__actions";
+    const { status, submit, dispose } = renderRecordFormActions(actions, descriptor.actionLabel ?? descriptor.title, () => {
       if (this.#pendingPresentation !== undefined) this.close();
       else if (existing === undefined) this.close();
       else {
@@ -521,18 +509,14 @@ export class DomainRecordPresentationHost implements Disposable {
         this.renderView();
       }
     });
-    cancel.classList.add("domain-record-action--secondary");
-    const submit = document.createElement("button");
-    submit.type = "submit";
-    submit.dataset.variant = "primary";
-    submit.className = "br-button domain-record-action domain-record-action--primary";
-    submit.textContent = descriptor.actionLabel ?? descriptor.title;
-    actions.append(cancel, submit);
-    form.append(fields, status, actions);
-    form.addEventListener("submit", (event) => {
+    this.#contentDisposers.push(dispose);
+    form.append(fields, actions);
+    const onSubmit = (event: SubmitEvent) => {
       event.preventDefault();
       void this.submitForm(form, status, submit, recordType, descriptor, mode, existing);
-    }, { signal: this.#abort.signal });
+    };
+    form.addEventListener("submit", onSubmit);
+    this.#contentDisposers.push(() => form.removeEventListener("submit", onSubmit));
     this.#surface.append(form);
   }
 
@@ -582,16 +566,18 @@ export class DomainRecordPresentationHost implements Disposable {
 
   private async submitForm(
     form: HTMLFormElement,
-    status: HTMLElement,
+    status: RecordDialogStatus,
     submit: HTMLButtonElement,
     recordType: DomainRecordType,
     descriptor: DomainRecordPresentation,
     mode: "create" | "update",
     existing: DomainRecord | undefined,
   ): Promise<void> {
+    if (submit.disabled || this.#disposed) return;
+    const activeView = this.#view;
     const operations = this.options.operations();
     if (operations === undefined) {
-      status.textContent = "Command authority is unavailable.";
+      status.set("Command authority is unavailable.");
       submit.disabled = true;
       return;
     }
@@ -604,17 +590,18 @@ export class DomainRecordPresentationHost implements Disposable {
         existing?.document ?? undefined,
       );
     } catch (error) {
-      status.textContent = error instanceof Error ? error.message : "Record values are invalid.";
+      status.set(error instanceof Error ? error.message : "Record values are invalid.");
       return;
     }
     const actionId = newActionId();
     if (actionId === undefined) {
-      status.textContent = "A secure action identity could not be created.";
+      status.set("A secure action identity could not be created.");
       submit.disabled = true;
       return;
     }
     submit.disabled = true;
-    status.textContent = mode === "create" ? "Creating record…" : "Saving record…";
+    setRecordActionBusy(submit, true);
+    status.set(mode === "create" ? "Creating record…" : "Saving record…", "info");
     try {
       const outcome = mode === "create"
         ? await operations.createDomainRecord({
@@ -639,15 +626,15 @@ export class DomainRecordPresentationHost implements Disposable {
         (outcome.resultState === "duplicate_completed" &&
           outcome.lifecycleState === "active")
       ) {
-        this.options.onRecordsChanged();
+        if (!this.#disposed) this.options.onRecordsChanged();
+        if (this.#disposed || this.#view !== activeView) return;
         if (this.#pendingPresentation !== undefined) {
           this.settlePending("completed");
           this.close();
           return;
         }
         if (outcome.recordId === undefined) {
-          status.textContent =
-            "Core completed the operation without a readable record identity.";
+          status.set("Core completed the operation without a readable record identity.");
           return;
         }
         const current = await operations.readDomainRecord({
@@ -656,21 +643,23 @@ export class DomainRecordPresentationHost implements Disposable {
           declarationDigest: recordType.declarationDigest,
           recordId: outcome.recordId,
         });
+        if (this.#disposed || this.#view !== activeView) return;
         this.#view = { mode: "read", recordType, record: current };
         this.renderView();
         return;
       }
+      if (this.#disposed || this.#view !== activeView) return;
       if (outcome.resultState === "revision_conflict" && existing !== undefined) {
         if (this.#pendingPresentation !== undefined) {
           this.settlePending("conflict");
           this.close();
           return;
         }
-        status.textContent = "The record changed. Reloading the current revision for review…";
+        status.set("The record changed. Reloading the current revision for review…");
         await this.openRecord(recordType.recordTypeId, existing.recordId);
         return;
       }
-      status.textContent = mutationMessage(outcome.resultState);
+      status.set(mutationMessage(outcome.resultState));
       if (this.#pendingPresentation !== undefined) {
         const presentOutcome = outcome.resultState === "idempotency_conflict"
           ? "conflict"
@@ -686,23 +675,25 @@ export class DomainRecordPresentationHost implements Disposable {
         outcome.resultState === "duplicate_failed" ||
         outcome.resultState === "idempotency_conflict";
     } catch (error) {
+      if (this.#disposed || this.#view !== activeView) return;
       if (
         error instanceof ApiClientError &&
         error.kind === "http" &&
         error.status === 422
       ) {
-        status.textContent =
-          "Core rejected these record values. Review the fields and try again.";
+        status.set("Core rejected these record values. Review the fields and try again.");
         submit.disabled = false;
         return;
       }
-      status.textContent = `${OPERATION_FAILURE} Close this dialog and refresh before deciding what to do next.`;
+      status.set(`${OPERATION_FAILURE} Close this dialog and refresh before deciding what to do next.`);
       // The action stays disabled. A user may close and reconcile, but this
       // host never invents an automatic retry for an uncertain mutation.
       if (this.#pendingPresentation !== undefined) {
         this.settlePending("outcome_unknown");
         this.close();
       }
+    } finally {
+      setRecordActionBusy(submit, false);
     }
   }
 
@@ -711,64 +702,37 @@ export class DomainRecordPresentationHost implements Disposable {
     descriptor: DomainRecordPresentation,
     record: DomainRecord,
   ): void {
-    const warning = document.createElement("div");
-    warning.className = "domain-record-confirmation";
-    warning.setAttribute("role", "alert");
-    const copy = document.createElement("p");
-    copy.textContent = descriptor.confirmation ?? descriptor.description;
-    const boundary = document.createElement("p");
-    boundary.textContent =
-      "This is a logical removal from active results. It does not claim physical erasure.";
-    const identity = document.createElement("dl");
-    identity.className = "domain-record-confirmation__identity";
-    for (const [label, value] of [
-      ["Record type", recordType.recordTypeId],
-      ["Record", record.label],
-      ["Identity", record.recordId],
-      ["Current revision", String(record.revision)],
-    ] as const) {
-      const term = document.createElement("dt");
-      const detail = document.createElement("dd");
-      term.textContent = label;
-      detail.textContent = value;
-      identity.append(term, detail);
-    }
-    warning.append(copy, identity, boundary);
-    const status = document.createElement("p");
-    status.className = "domain-record-dialog__status";
-    status.setAttribute("aria-live", "polite");
-    const actions = actionBar();
-    const cancel = actionButton("Cancel", () => {
-      if (this.#pendingPresentation !== undefined) this.close();
-      else {
-        this.#view = { mode: "read", recordType, record };
-        this.renderView();
-      }
-    });
-    const confirm = actionButton(
-      descriptor.actionLabel ?? descriptor.title,
-      () => void this.submitTombstone(status, confirm, recordType, record),
-      "danger",
-    );
-    actions.append(cancel, confirm);
-    this.#surface.append(warning, status, actions);
+    this.#contentDisposers.push(renderRecordDelete(this.#surface, {
+      recordType, descriptor, record,
+      cancel: () => {
+        if (this.#pendingPresentation !== undefined) this.close();
+        else {
+          this.#view = { mode: "read", recordType, record };
+          this.renderView();
+        }
+      },
+      confirm: (status, button) => void this.submitTombstone(status, button, recordType, record),
+    }));
   }
 
   private async submitTombstone(
-    status: HTMLElement,
+    status: RecordDialogStatus,
     confirm: HTMLButtonElement,
     recordType: DomainRecordType,
     record: DomainRecord,
   ): Promise<void> {
+    if (confirm.disabled || this.#disposed) return;
+    const activeView = this.#view;
     const operations = this.options.operations();
     const actionId = newActionId();
     if (operations === undefined || actionId === undefined) {
-      status.textContent = "Command authority is unavailable.";
+      status.set("Command authority is unavailable.");
       confirm.disabled = true;
       return;
     }
     confirm.disabled = true;
-    status.textContent = "Removing record from active results…";
+    setRecordActionBusy(confirm, true);
+    status.set("Removing record from active results…", "info");
     try {
       const outcome = await operations.tombstoneDomainRecord({
         declaringPluginId: recordType.declaringPluginId,
@@ -784,22 +748,24 @@ export class DomainRecordPresentationHost implements Disposable {
         (outcome.resultState === "duplicate_completed" &&
           outcome.lifecycleState === "tombstoned")
       ) {
-        this.options.onRecordsChanged();
+        if (!this.#disposed) this.options.onRecordsChanged();
+        if (this.#disposed || this.#view !== activeView) return;
         this.settlePending("completed");
         this.close();
         return;
       }
+      if (this.#disposed || this.#view !== activeView) return;
       if (outcome.resultState === "revision_conflict") {
         if (this.#pendingPresentation !== undefined) {
           this.settlePending("conflict");
           this.close();
           return;
         }
-        status.textContent = "The record changed. Reloading the current revision for review…";
+        status.set("The record changed. Reloading the current revision for review…");
         await this.openRecord(recordType.recordTypeId, record.recordId);
         return;
       }
-      status.textContent = mutationMessage(outcome.resultState);
+      status.set(mutationMessage(outcome.resultState));
       if (this.#pendingPresentation !== undefined) {
         const presentOutcome = outcome.resultState === "idempotency_conflict"
           ? "conflict"
@@ -815,11 +781,14 @@ export class DomainRecordPresentationHost implements Disposable {
         outcome.resultState === "duplicate_failed" ||
         outcome.resultState === "idempotency_conflict";
     } catch {
-      status.textContent = `${OPERATION_FAILURE} Close this dialog and refresh before deciding what to do next.`;
+      if (this.#disposed || this.#view !== activeView) return;
+      status.set(`${OPERATION_FAILURE} Close this dialog and refresh before deciding what to do next.`);
       if (this.#pendingPresentation !== undefined) {
         this.settlePending("outcome_unknown");
         this.close();
       }
+    } finally {
+      setRecordActionBusy(confirm, false);
     }
   }
 
@@ -827,33 +796,39 @@ export class DomainRecordPresentationHost implements Disposable {
     this.#view = undefined;
     this.#dialog.title.textContent = "Record";
     this.#dialog.setDescription("");
-    this.#surface.replaceChildren();
-    const loading = document.createElement("p");
-    loading.className = "domain-record-loading";
-    loading.setAttribute("role", "status");
-    loading.textContent = message;
-    this.#surface.append(loading);
+    this.clearSurface();
+    this.#contentDisposers.push(renderRecordLoading(this.#surface, message));
     this.showDialog();
   }
 
   private renderFailure(title: string, message: string): void {
-    this.#surface.replaceChildren();
+    this.clearSurface();
+    this.#view = undefined;
     this.#dialog.title.textContent = title;
     this.#dialog.setDescription("");
-    const copy = document.createElement("p");
-    copy.textContent = message;
-    const close = actionButton("Close", () => this.close());
-    this.#surface.append(copy, close);
+    this.#contentDisposers.push(renderRecordFailure(this.#surface, message, () => this.close()));
     this.showDialog();
   }
 
   private showDialog(): void {
     this.#dialog.show();
+    this.focusFirstControl();
+  }
+
+  private focusFirstControl(): void {
     queueMicrotask(() => {
-      this.#surface.querySelector<HTMLElement>(
-        "input, textarea, select, button",
-      )?.focus();
+      if (this.#disposed || !this.#dialog.open) return;
+      const initial = this.#surface.querySelector<HTMLElement>("[data-record-initial-focus]") ??
+        [...this.#surface.querySelectorAll<HTMLElement>("input, textarea, select, button")]
+        .find(control => control.tabIndex >= 0 && !control.matches(":disabled") &&
+          !control.closest('[hidden], [aria-hidden="true"]'));
+      initial?.focus();
     });
+  }
+
+  private clearSurface(): void {
+    for (const dispose of this.#contentDisposers.splice(0).reverse()) dispose();
+    this.#surface.replaceChildren();
   }
 
   private close(restoreFocus = true): void {
@@ -867,7 +842,7 @@ export class DomainRecordPresentationHost implements Disposable {
   private finishClose(restoreFocus = true): void {
     this.settlePending("cancelled");
     this.#view = undefined;
-    this.#surface.replaceChildren();
+    this.clearSurface();
     const trigger = this.#trigger;
     this.#trigger = undefined;
     if (restoreFocus) queueMicrotask(() => trigger?.focus());
@@ -885,37 +860,6 @@ function isAborted(signal: AbortSignal | undefined): boolean {
   return signal?.aborted === true;
 }
 
-function displayValue(value: unknown): string {
-  if (typeof value === "string") return value.length === 0 ? "—" : value;
-  if (typeof value === "number" && Number.isSafeInteger(value)) return String(value);
-  if (Array.isArray(value) && value.every((item) => typeof item === "string")) {
-    return value.length === 0 ? "—" : value.join(", ");
-  }
-  return "—";
-}
-
-function actionBar(): HTMLElement {
-  const actions = document.createElement("footer");
-  actions.className = "domain-record-dialog__actions";
-  return actions;
-}
-
-function actionButton(
-  label: string,
-  action: () => void,
-  emphasis: "normal" | "danger" = "normal",
-): HTMLButtonElement {
-  const control = document.createElement("button");
-  control.type = "button";
-  control.className = `br-button ${emphasis === "danger"
-    ? "domain-record-action domain-record-action--danger"
-    : "domain-record-action"}`;
-  control.dataset.variant = emphasis === "danger" ? "danger" : "secondary";
-  control.textContent = label;
-  control.addEventListener("click", action);
-  return control;
-}
-
 function mutationMessage(outcome: string): string {
   return outcome === "not_found"
     ? "The record no longer exists in active storage."
@@ -930,9 +874,4 @@ function newActionId(): string | undefined {
   } catch {
     return undefined;
   }
-}
-
-function formatTime(value: string): string {
-  const date = new Date(value);
-  return Number.isFinite(date.valueOf()) ? date.toLocaleString() : value;
 }

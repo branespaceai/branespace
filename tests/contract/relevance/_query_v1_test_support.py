@@ -35,10 +35,10 @@ _BUDGET = CapabilityContractInstanceValidationBudget(
 )
 
 _EXPECTED_DIGESTS = {
-    "semantic": "sha256:b72c109ecde0447ab3bcf73404e629a3b8d2f7aa9015abc15d2a4217e89f5226",
+    "semantic": "sha256:a64870c4e2a059286cecd3d4dde8343f1c511cc8f434da2c1a1e4e5485afe12e",
     "request": "sha256:8b914718c4faf08c2a103168b70ac071339e0320671409c0ecfc45e8abcff137",
-    "response": "sha256:024807202336b6ae11b074d4cc468a175f72223d867c3259a2e230de45c89de2",
-    "package": "sha256:8eb345326571fa669fed6f2c7fc12a6bae2bb333453e53a21daed10397ebf078",
+    "response": "sha256:f2e14808fe6d96d908cb420f73a0ce1aaffe292d2a963966a7121576f1282fb8",
+    "package": "sha256:5d33a2c6edb14239c1c714bb8f8f69e5f4d925a419b1482236c314f622364323",
 }
 
 _EXACT_FACADE_EXPORTS = (

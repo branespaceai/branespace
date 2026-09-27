@@ -26,12 +26,18 @@ from branespace.app.services.governance.remote_channels.control import (
 from branespace.app.services.governance.remote_channels.queries import _channel_records
 from branespace.app.services.governance.remote_channels.setup import _ChannelGrantReview
 from branespace.app.services.governance.remote_channels.worker import ChannelConversationHost
+from branespace.kernel.domain.governance.channel_contracts import CHANNEL_CONTRACT_DIGESTS
+from branespace.kernel.domain.governance.channel_transport import (
+    CHANNEL_CONTRACT_STEWARD,
+    CHANNEL_RECEIVE_CAPABILITY,
+)
 from branespace.kernel.domain.governance.remote_channels import RemoteChannelUnavailable
 from branespace.kernel.domain.governance.scoped_permissions import (
     SCOPED_PERMISSION_GRANTED_EVENT_TYPE,
 )
 from tests.integration.governance.channels import test_run_start as startup
 from tests.integration.governance.channels import test_submission as submission
+from tests.support.memory.operations import operation_plans as memory
 
 
 class ChannelConversationHostTests(unittest.TestCase):
@@ -52,6 +58,20 @@ class ChannelConversationHostTests(unittest.TestCase):
             f.h.mounted,
         )
         calls.plugin_id = f.transport.route.configuration.plugin_id
+        calls.runtime = SimpleNamespace(
+            provider_contract_sidecars=(
+                SimpleNamespace(
+                    provider_id=f.transport.binding.provider_id,
+                    provider_plugin_id=calls.plugin_id,
+                    capability_name=CHANNEL_RECEIVE_CAPABILITY,
+                    runtime_artifact_revision=f.transport.binding.runtime_revision,
+                    steward_plugin_id=CHANNEL_CONTRACT_STEWARD,
+                    contract_id=CHANNEL_RECEIVE_CAPABILITY + ".v1",
+                    contract_digest=CHANNEL_CONTRACT_DIGESTS[CHANNEL_RECEIVE_CAPABILITY],
+                ),
+            )
+        )
+        calls.participant = SimpleNamespace(_require_current=lambda **kwargs: None)
         self.enterContext(
             patch.object(
                 calls,
@@ -176,7 +196,7 @@ class ChannelConversationHostTests(unittest.TestCase):
         with self.assertRaises((RemoteChannelUnavailable, submission.AgentSessionUnavailable)):
             f.submit()
 
-    def memory_fixture(self):
+    def memory_fixture(self, *, model_children=False):
         from tests.integration.agents.function_tool_preparation.coordinators import (
             test_memory as memory_fixture,
         )
@@ -187,7 +207,7 @@ class ChannelConversationHostTests(unittest.TestCase):
 
         def with_memory(test, **kwargs):
             harness = create(test, **kwargs)
-            logs.append(memory_fixture.install_memory(harness))
+            logs.append(memory_fixture.install_memory(harness, model_children=model_children))
             test.replace_profile(
                 harness,
                 memory_mode=memory_fixture.SequentialAgentRunMemoryMode.BOUND,
@@ -234,6 +254,135 @@ class ChannelConversationHostTests(unittest.TestCase):
         )
         self.assertEqual(self.memory_grants(f), grants)
         self.assertEqual(texts[-1][0], "answer")
+
+    def test_remote_memory_runs_query_retention_and_document_children(self):
+        f, host, texts, _ = self.memory_fixture(model_children=True)
+        grants = self.memory_grants(f)
+        f.h.set_response(startup.worker_fixture.FINAL)
+        host.handle(f.message)
+        host._worker.join(timeout=40)
+        self.assertFalse(host._worker.is_alive())
+        self.assertIsNotNone(host.last_terminal, texts)
+        self.assertEqual(host.last_terminal.state.value, "completed", texts)
+        self.assertEqual(
+            (f.h.home / "embedding-calls").read_text().splitlines(), ["called", "called"]
+        )
+        self.assertEqual(
+            (f.h.home / "retention-calls").read_text().splitlines(), ["model.infer called"]
+        )
+        children = tuple(
+            event
+            for event in f.h.events.list_events()
+            if event.event_type
+            in ("kernel.model.embedding.started", "kernel.model.invocation.started")
+            and event.payload["caller_plugin_id"] == memory.PROVIDER_ONE_PLUGIN_ID
+        )
+        self.assertEqual(len(children), 3)
+        self.assertEqual(
+            {event.payload["command_origin"] for event in children}, {"remote.channel"}
+        )
+        self.assertTrue(all(event.payload["payload_persisted"] is False for event in children))
+        outcomes = tuple(
+            event.payload["outcome_state"]
+            for event in f.h.events.list_events()
+            if event.event_type == "kernel.memory.operation.outcome_recorded"
+        )
+        self.assertEqual(outcomes, ("success", "success"))
+        self.assertEqual(self.memory_grants(f), grants)
+        self.assertEqual(texts[-1][0], "answer")
+
+    def test_remote_memory_cannot_regrant_revoked_model_children(self):
+        from branespace.data_layer.sqlite.governance.permissions.scoped_store import (
+            SQLiteScopedPermissionGrantStore,
+        )
+        from branespace.kernel.services.permissions.scoped_grants import (
+            ScopedPermissionGrantService,
+        )
+
+        for capability in ("model.embed", "model.infer"):
+            with self.subTest(capability=capability):
+                f, host, _, log = self.memory_fixture(model_children=True)
+                grants = tuple(
+                    event
+                    for event in f.h.events.list_events()
+                    if event.event_type == SCOPED_PERMISSION_GRANTED_EVENT_TYPE
+                )
+                child = next(
+                    event.payload
+                    for event in grants
+                    if event.payload["caller_plugin_id"] == memory.PROVIDER_ONE_PLUGIN_ID
+                    and event.payload["capability_name"] == capability
+                )
+                ScopedPermissionGrantService(
+                    grants=SQLiteScopedPermissionGrantStore(f.h.connection),
+                    events=f.h.events,
+                    transactions=f.h.transactions,
+                ).revoke(
+                    **{
+                        key: child[key]
+                        for key in (
+                            "caller_plugin_id",
+                            "capability_name",
+                            "risk_class",
+                            "authority_scope_schema_id",
+                            "authority_scope_digest",
+                        )
+                    },
+                    actor_id="local.node.operator",
+                )
+                host.handle(f.message)
+                host._worker.join(timeout=40)
+                self.assertFalse(host._worker.is_alive())
+                self.assertEqual(f.h.requests(), [])
+                self.assertFalse(log.exists())
+                self.assertFalse((f.h.home / "embedding-calls").exists())
+                self.assertFalse((f.h.home / "retention-calls").exists())
+                self.assertEqual(
+                    tuple(
+                        event
+                        for event in f.h.events.list_events()
+                        if event.event_type == SCOPED_PERMISSION_GRANTED_EVENT_TYPE
+                    ),
+                    grants,
+                )
+
+    def test_remote_memory_rechecks_embedding_grant_at_child_dispatch(self):
+        from branespace.app.services.memory.operation_invocations import recall_context
+        from branespace.app.services.models.embedding.authority_commands import (
+            revoke_model_embedding_authority,
+        )
+
+        f, host, texts, _ = self.memory_fixture(model_children=True)
+        invoke = recall_context._invoke_presealed_model_embedding
+        intercepted = []
+
+        def revoke_before_dispatch(**kwargs):
+            child = kwargs["child"]
+            revoke_model_embedding_authority(
+                home=f.h.home,
+                plugin_source_roots=(f.h.root,),
+                caller_plugin_id=child.binding.caller_plugin_id,
+                provider_id=child.binding.provider_id,
+                model_id=child.binding.model_id,
+                command_origin="local.cli",
+                actor_id="local.node.operator",
+            )
+            intercepted.append(kwargs["command_origin"])
+            return invoke(**kwargs)
+
+        with patch.object(
+            recall_context, "_invoke_presealed_model_embedding", side_effect=revoke_before_dispatch
+        ):
+            host.handle(f.message)
+            host._worker.join(timeout=40)
+        self.assertFalse(host._worker.is_alive())
+        self.assertEqual(intercepted, ["remote.channel"])
+        self.assertIsNotNone(host.last_terminal, texts)
+        # Revocation also invalidates the outer Memory pair; its durable closeout
+        # can conservatively remain unknown, but the child must never dispatch.
+        self.assertIn(host.last_terminal.state.value, ("failed", "outcome_unknown"))
+        self.assertFalse((f.h.home / "embedding-calls").exists())
+        self.assertEqual(f.h.requests(), [])
 
     def test_phone_turn_cannot_regrant_revoked_memory_authority(self):
         from branespace.data_layer.sqlite.governance.permissions.scoped_store import (

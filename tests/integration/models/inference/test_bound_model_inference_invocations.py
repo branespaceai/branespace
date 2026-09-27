@@ -132,8 +132,12 @@ class BoundModelInferenceInvocationTests(unittest.TestCase):
             )
             self.assertEqual(copied.state, "unavailable")
 
-    def test_exact_child_succeeds_for_cli_and_private_http_parent_origins(self) -> None:
-        for command_origin in (LOCAL_CLI_COMMAND_ORIGIN, LOCAL_HTTP_COMMAND_ORIGIN):
+    def test_exact_child_preserves_local_and_unfamiliar_parent_origins(self) -> None:
+        for command_origin in (
+            "internal.fixture.bound_parent",
+            LOCAL_CLI_COMMAND_ORIGIN,
+            LOCAL_HTTP_COMMAND_ORIGIN,
+        ):
             with (
                 self.subTest(command_origin=command_origin),
                 tempfile.TemporaryDirectory() as tmpdir,
@@ -153,19 +157,7 @@ class BoundModelInferenceInvocationTests(unittest.TestCase):
                     sidecars=(fixture.child.provider_contract, contextual_sidecar),
                 )
                 checkpoints: list[tuple[tuple[str, ...], int]] = []
-                captured_payloads: list[object] = []
                 original_sink = bound_invocations._invoke_typed_model_inference_provider
-
-                def capture_sink(
-                    prepared,
-                    *,
-                    captured_payloads=captured_payloads,
-                    original_sink=original_sink,
-                    **kwargs,
-                ):
-                    assert prepared.request_envelope is not None
-                    captured_payloads.append(prepared.request_envelope.payload)
-                    return original_sink(prepared, **kwargs)
 
                 with (
                     patch.object(
@@ -176,8 +168,8 @@ class BoundModelInferenceInvocationTests(unittest.TestCase):
                     patch.object(
                         bound_invocations,
                         "_invoke_typed_model_inference_provider",
-                        side_effect=capture_sink,
-                    ),
+                        wraps=original_sink,
+                    ) as sink,
                 ):
                     result = _invoke(
                         fixture,
@@ -197,10 +189,9 @@ class BoundModelInferenceInvocationTests(unittest.TestCase):
                 self.assertIsNotNone(result.response)
                 assert result.response is not None
                 self.assertEqual(result.response.text_outputs, ("retain",))
-                self.assertEqual(
-                    checkpoints,
-                    [((MODEL_INVOCATION_STARTED_EVENT_TYPE,), 0)],
-                )
+                self.assertEqual(checkpoints, [((MODEL_INVOCATION_STARTED_EVENT_TYPE,), 0)])
+                events = _model_events(fixture)
+                self.assertEqual(events[0].payload["command_origin"], command_origin)
                 self.assertEqual(fixture.provider_call_count, 1)
                 self.assertEqual(
                     _model_event_types(fixture),
@@ -209,8 +200,8 @@ class BoundModelInferenceInvocationTests(unittest.TestCase):
                         MODEL_INVOCATION_COMPLETED_EVENT_TYPE,
                     ),
                 )
-                self.assertEqual(len(captured_payloads), 1)
-                payload = captured_payloads[0]
+                sink.assert_called_once()
+                payload = sink.call_args.args[0].request_envelope.payload
                 self.assertEqual(payload["model"]["requested_model_id"], RETENTION_MODEL_ID)
                 self.assertEqual(payload["generation"], {"max_output_tokens": 73})
                 self.assertEqual(
@@ -237,6 +228,7 @@ class BoundModelInferenceInvocationTests(unittest.TestCase):
                 result = _invoke(
                     fixture,
                     text_inputs=("must not be processed",),
+                    command_origin="internal.fixture.bound_parent",
                 )
 
                 self.assertEqual(result.invocation_state, "authority_denied")
@@ -250,7 +242,7 @@ class BoundModelInferenceInvocationTests(unittest.TestCase):
                     b"must not be processed", database_path(fixture.app_home).read_bytes()
                 )
 
-    def test_request_validation_happens_after_authority_and_before_started_fact(self) -> None:
+    def test_invalid_request_or_origin_never_starts_or_invokes(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             fixture = _build_fixture(Path(tmpdir))
 
@@ -258,10 +250,18 @@ class BoundModelInferenceInvocationTests(unittest.TestCase):
 
             self.assertEqual(result.invocation_state, "request_invalid")
             self.assertEqual(result.invocation_reason, _BOUND_INFERENCE_REQUEST_INVALID_REASON)
+            for origin in ("", " padded", "padded ", None, 42):
+                with self.subTest(origin=origin):
+                    invalid_origin = _invoke(fixture, command_origin=origin)
+                    self.assertEqual(invalid_origin.invocation_state, "unavailable")
+                    self.assertEqual(
+                        invalid_origin.invocation_reason, _BOUND_INFERENCE_UNAVAILABLE_REASON
+                    )
             self.assertEqual(fixture.provider_call_count, 0)
             self.assertEqual(_model_event_types(fixture), ())
 
     def test_outer_denial_and_final_child_revocation_prevent_egress(self) -> None:
+        origin = "internal.fixture.bound_parent"
         cases = ("outer_denied", "grant_revoked")
         for case in cases:
             with self.subTest(case=case), tempfile.TemporaryDirectory() as tmpdir:
@@ -273,14 +273,12 @@ class BoundModelInferenceInvocationTests(unittest.TestCase):
                         return None
                     return "authority_denied"
 
-                result = _invoke(fixture, checkpoint=checkpoint)
+                result = _invoke(fixture, checkpoint=checkpoint, command_origin=origin)
 
                 self.assertEqual(result.invocation_state, "authority_denied")
                 self.assertEqual(fixture.provider_call_count, 0)
-                events = _model_events(fixture)
                 self.assertEqual(
-                    tuple(event.event_type for event in events),
-                    (MODEL_INVOCATION_STARTED_EVENT_TYPE,),
+                    _model_event_types(fixture), (MODEL_INVOCATION_STARTED_EVENT_TYPE,)
                 )
 
     def test_outer_exception_and_escaped_coroutine_fail_closed_without_warning(self) -> None:
@@ -665,7 +663,7 @@ class BoundModelInferenceInvocationTests(unittest.TestCase):
                 runtime=current.runtime,
                 child=fixture.child,
                 request=request,
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                command_origin="internal.fixture.bound_parent",
                 vault=None,
             )
 

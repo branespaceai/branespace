@@ -142,7 +142,8 @@ def prepare_function_tool_channel_grants(*, review, **selectors):
         review.route.configuration.profile_revision,
     ):
         raise FunctionToolRunRolesUnavailable(_UNAVAILABLE)
-    return _prepare_roles(surface=_LOCAL_CLI_SURFACE, channel_grant_review=review, **selectors)
+    surface = _LOCAL_CLI_SURFACE if review.command_origin == "local.cli" else review.surface
+    return _prepare_roles(surface=surface, channel_grant_review=review, **selectors)
 
 
 def prepare_function_tool_remote_roles(*, remote, **selectors):
@@ -263,7 +264,14 @@ def _prepare_roles(
                 computer_allowance=computer_allowance,
                 delegation_lifetime_seconds=delegation_lifetime_seconds,
                 challenge_token=SequentialRunChallengeToken.generate().to_transport_value(),
-                web_presenter=_web_presenter_context(surface, presenter_session=presenter),
+                # A local channel grant review retains no Web operation custody.
+                # The actual Shell presenter is still checked above and on every
+                # currentness check through its preparation surface.
+                web_presenter=(
+                    _web_presenter_context(surface, presenter_session=presenter)
+                    if channel_grant_review is None
+                    else None
+                ),
                 remote_presenter=surface.remote,
                 channel_grant_review=channel_grant_review,
             )

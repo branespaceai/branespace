@@ -10,7 +10,8 @@ _LOGGER = logging.getLogger(__name__)
 _CORE_PREFIX = str(Path(__file__).resolve().parents[4]) + "/"
 
 
-def _failure_evidence(error: Exception) -> tuple[str, str, str]:
+def failure_evidence(error: Exception) -> tuple[str, str, str]:
+    """Return bounded, content-free host evidence for relevance failure owners."""
     sites, families, database_errors, seen = [], [], [], set()
     current = error
     for _ in range(8):
@@ -75,7 +76,7 @@ def report_worker_failure(record, error: Exception) -> None:
     """
 
     with suppress(Exception):
-        _, sites, database_errors = _failure_evidence(error)
+        _, sites, database_errors = failure_evidence(error)
         operation = record.inflight_operation
         _LOGGER.warning(
             "indexing_receipt_recovery_required job=%s operation=%s host_sites=%s database_errors=%s",
@@ -101,7 +102,7 @@ def report_maintenance_failure(record, error: Exception, *, stage: str) -> None:
             "report_resolution",
         }:
             return
-        families, sites, database_errors = _failure_evidence(error)
+        families, sites, database_errors = failure_evidence(error)
         operation = None if record is None else record.inflight_operation
         _LOGGER.warning(
             "indexing_maintenance_failure job=%s operation=%s stage=%s "

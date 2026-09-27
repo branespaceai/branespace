@@ -22,6 +22,10 @@ from branespace.kernel.domain.models.model_inference_tools import (
     MODEL_INFER_TOOLS_CONTRACT_DIGEST,
     MODEL_INFER_TOOLS_CONTRACT_ID,
 )
+from branespace.kernel.domain.tools.agent.declarations.execution_context import (
+    EXECUTION_CONTEXT_SCHEMA_ID,
+    validate_execution_context,
+)
 from branespace.kernel.domain.tools.agent.declarations.policy import (
     POLICY_CHOICES,
     AgentToolContractPolicy,
@@ -128,13 +132,14 @@ class AgentToolContractFamily:
     request_projection: AgentToolRequestProjection
     response_projection: AgentToolResponseProjection
     policy: AgentToolContractPolicy
+    execution_context: Mapping[str, Any] | None = None
 
     @classmethod
     def from_declaration(
         cls, value: Mapping[str, Any], *, steward_plugin_id: str
     ) -> AgentToolContractFamily:
         value = bounded_json_value(value, maximum_bytes=196_608, maximum_depth=40)
-        if not isinstance(value, Mapping) or set(value) != {
+        if not isinstance(value, Mapping) or set(value) - {"execution_context"} != {
             "package",
             "model_authorable_fields",
             "model_disclosable_fields",
@@ -176,15 +181,27 @@ class AgentToolContractFamily:
                 "response_projection_digest": response.digest,
             }
         )
-        return cls(request, response, policy)
+        return cls(
+            request,
+            response,
+            policy,
+            validate_execution_context(value["execution_context"])
+            if "execution_context" in value
+            else None,
+        )
 
     def __post_init__(self) -> None:
+        if self.execution_context is not None:
+            object.__setattr__(
+                self, "execution_context", validate_execution_context(self.execution_context)
+            )
         if (
             type(self.request_projection) is not AgentToolRequestProjection
             or type(self.response_projection) is not AgentToolResponseProjection
             or type(self.policy) is not AgentToolContractPolicy
         ):
             raise AgentToolContractValidationError("tool_contract_family_invalid")
+
         request = self.request_projection
         response = self.response_projection
         if (
@@ -206,6 +223,12 @@ class AgentToolContractFamily:
             )
         ):
             raise AgentToolContractValidationError("tool_contract_family_invalid")
+
+    @property
+    def execution_context_digest(self) -> str | None:
+        if self.execution_context is None:
+            return None
+        return tool_value_digest(EXECUTION_CONTEXT_SCHEMA_ID, self.execution_context)
 
 
 @dataclass(frozen=True, slots=True, repr=False)

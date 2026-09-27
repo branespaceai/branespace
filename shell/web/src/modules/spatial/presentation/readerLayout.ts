@@ -1,4 +1,4 @@
-import { type AgenticSpatialSurfaceV3, type SpatialSemanticItem } from "../../../contracts/relevance/spatial";
+import { type AgenticSpatialSurfaceV3, type SpatialRelevanceScore, type SpatialSemanticItem } from "../../../contracts/relevance/spatial";
 import {
   placeReaderSemanticArtifact,
   readerArtifactClusterTransform,
@@ -18,6 +18,8 @@ import {
 } from "../records/neighborhoodPages";
 import { SpatialCards } from "./cards";
 import { SpatialChrome } from "./chrome";
+import { hasCompleteCosineScores, meetsCosineThreshold } from "../filtering/predicate";
+import { DEFAULT_COSINE_THRESHOLD, mountCosineThreshold } from "../filtering/threshold";
 import { combinedSemanticFreshness, readerSemanticFallbackVisible, type SpatialViewProjection } from "./projection";
 interface ReaderContinuation {
   readonly hasMessageContinuation: () => boolean;
@@ -41,6 +43,7 @@ interface ReaderSemanticCandidate {
   readonly streamOrder: number;
   readonly edge: {
     readonly score: number;
+    readonly relevanceScores?: readonly (SpatialRelevanceScore | null)[];
   };
   readonly item?: SpatialSemanticItem;
   readonly card: HTMLElement;
@@ -55,6 +58,8 @@ export class SpatialReaderLayout {
   #readerRevealBatchSize = 1;
   #readerGridProjectionKey: string | undefined;
   #readerLoadingMore = false;
+  #minimumCosine = DEFAULT_COSINE_THRESHOLD;
+  #disposeThreshold: (() => void) | undefined;
 
   constructor(
     private readonly chrome: SpatialChrome,
@@ -76,7 +81,11 @@ export class SpatialReaderLayout {
     }, { signal });
   }
 
-  dispose(): void { this.#disposed = true; }
+  dispose(): void {
+    this.#disposed = true;
+    this.#disposeThreshold?.();
+    this.#disposeThreshold = undefined;
+  }
 
   private readerSemanticFallbackEligible(): boolean {
     return readerSemanticFallbackVisible(this.#projection, this.#fullSpatial);
@@ -198,7 +207,7 @@ export class SpatialReaderLayout {
           similarity: edge.score,
           rank: edge.rank,
           streamOrder: 1,
-          edge: { score: edge.score },
+          edge,
           item,
           card,
           anchorRect,
@@ -209,7 +218,13 @@ export class SpatialReaderLayout {
       ? rankReaderSemanticRelations(eligibleRelations)
       : selectReaderSemanticRelations(eligibleRelations, eligibleRelations.length);
     if (dedicatedGrid) {
-      this.layoutDedicatedReaderSemanticGrid(readerCandidatePool, fieldRect);
+      // Keep the loaded projection and provider order intact. This cutoff only
+      // controls the reader's visible related objects, without a query or write.
+      const matching = rankReaderSemanticRelations(eligibleRelations.filter(candidate =>
+        meetsCosineThreshold(candidate.edge, this.#minimumCosine)));
+      const unscored = new Set(eligibleRelations.filter(candidate =>
+        !hasCompleteCosineScores(candidate.edge)).map(candidate => candidate.satelliteId));
+      this.layoutDedicatedReaderSemanticGrid(matching, fieldRect, readerCandidatePool.length, unscored.size);
       return;
     }
     this.chrome.readerSemanticLayer.style.gridTemplateColumns = "";
@@ -332,11 +347,16 @@ export class SpatialReaderLayout {
 
   private layoutDedicatedReaderSemanticGrid(
     candidates: readonly ReaderSemanticCandidate[],
-    fieldRect: DOMRect
+    fieldRect: DOMRect,
+    loadedCount: number,
+    unscoredCount: number,
   ): void {
-    if (candidates.length === 0) {
-      this.hideReaderSemanticFallback();
-      return;
+    if (!this.#disposeThreshold) {
+      this.#disposeThreshold = mountCosineThreshold(this.chrome.readerSemanticFilter, minimum => {
+        this.#minimumCosine = minimum;
+        this.#readerVisibleHighWater = 0;
+        this.requestLayout();
+      }, this.chrome.readerSemanticLayer.id);
     }
     const projectionKey = [
       this.#projection.neighborhood?.schemaId ?? "",
@@ -473,23 +493,20 @@ export class SpatialReaderLayout {
     const focusedCard = focused?.closest<HTMLElement>(".spatial-reader-semantic-card");
     if (focused?.isConnected && focusedCard && !focusedCard.hidden && !focusedCard.inert)
       focused.focus({ preventScroll: true });
-    const footerStartRow = Math.max(...visibleRowEnds);
-    const footerRowSpan = readerMasonryRowSpan(
-      READER_MASONRY_FOOTER_MIN_HEIGHT_PX,
-      READER_MASONRY_ROW_PX,
-      READER_MASONRY_ROW_GAP_PX
-    );
     this.chrome.readerSemanticFooter.style.gridColumn = "1 / -1";
-    this.chrome.readerSemanticFooter.style.gridRow =
-      `${footerStartRow} / span ${footerRowSpan}`;
     this.chrome.readerSemanticFooter.hidden = false;
     const hasContinuation = this.callbacks.hasMessageContinuation() ||
       this.callbacks.hasDomainRecordContinuation();
-    const countText = `Showing ${visibleCount} of ${candidates.length} loaded related objects` +
+    const countText = (candidates.length === loadedCount
+      ? `Showing ${visibleCount} of ${loadedCount} loaded related objects`
+      : `Showing ${visibleCount} of ${candidates.length} matching related objects (${loadedCount} loaded)`) +
       (hasContinuation ? "; more available" : "");
     if (this.chrome.readerSemanticCount.textContent !== countText) {
       this.chrome.readerSemanticCount.textContent = countText;
     }
+    this.chrome.readerSemanticUnscored.hidden = unscoredCount === 0;
+    this.chrome.readerSemanticUnscored.textContent = unscoredCount === 0 ? "" :
+      `Cosine scores unavailable for ${unscoredCount} ${unscoredCount === 1 ? "item" : "items"}; kept visible.`;
     const allRevealed = visibleCount >= candidates.length;
     const action = !allRevealed
       ? "reveal"
@@ -504,12 +521,20 @@ export class SpatialReaderLayout {
         ? "Show more related objects"
         : action === "load"
           ? "Load more related objects"
-          : "All loaded related objects shown";
+          : candidates.length < loadedCount ? "All matching related objects shown" : "All loaded related objects shown";
     this.chrome.readerSemanticMore.setAttribute(
       "aria-disabled",
       action === "none" || this.#readerLoadingMore ? "true" : "false"
     );
     this.chrome.readerSemanticMore.setAttribute("aria-busy", String(this.#readerLoadingMore));
+    const footerRowSpan = readerMasonryRowSpan(
+      Math.max(READER_MASONRY_FOOTER_MIN_HEIGHT_PX, this.chrome.readerSemanticFooter.scrollHeight,
+        this.chrome.readerSemanticFooter.getBoundingClientRect().height),
+      READER_MASONRY_ROW_PX,
+      READER_MASONRY_ROW_GAP_PX
+    );
+    this.chrome.readerSemanticFooter.style.gridRow =
+      `${Math.max(...visibleRowEnds)} / span ${footerRowSpan}`;
   }
 
   private hideUnplacedCards(visible: ReadonlySet<HTMLElement>): void {

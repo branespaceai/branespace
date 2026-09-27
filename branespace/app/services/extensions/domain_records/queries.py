@@ -249,6 +249,7 @@ def query_domain_records(
     declaration_digest: str,
     limit: int,
     cursor: str | None,
+    expected_authority: Mapping[str, Any] | None = None,
 ) -> DomainRecordPageResult:
     if type(limit) is not int or not 1 <= limit <= MAX_DOMAIN_RECORD_PAGE_ITEMS:
         raise DomainRecordQueryRejected("limit must be between one and fifty.")
@@ -259,6 +260,12 @@ def query_domain_records(
         declaring_plugin_id=declaring_plugin_id,
         record_type_id=record_type_id,
         declaration_digest=declaration_digest,
+    )
+    require_expected_local_domain_record_authority(
+        app_home=app_home,
+        plugin_source_roots=source_roots,
+        declaring_plugin_id=declaring_plugin_id,
+        expected_authority=expected_authority,
     )
     reference_target_types = _reference_target_brane_types(
         app_home=app_home,
@@ -295,6 +302,12 @@ def query_domain_records(
             )
     finally:
         connection.close()
+    require_expected_local_domain_record_authority(
+        app_home=app_home,
+        plugin_source_roots=source_roots,
+        declaring_plugin_id=declaring_plugin_id,
+        expected_authority=expected_authority,
+    )
     visible = rows[:limit]
     next_cursor = None
     if len(rows) > limit:

@@ -88,16 +88,6 @@ from .invocation_events import ModelEmbeddingInvocationEventContext
 __all__: tuple[str, ...] = ()
 
 from .bound_types import (
-    _BOUND_COMMAND_ORIGINS,
-    _BOUND_EMBEDDING_UNAVAILABLE_REASON,
-    _BOUND_RESULT_REASONS,
-    _BoundModelEmbeddingInvocationResult,
-    _CurrentEmbeddingChild,
-    _CurrentEmbeddingChildState,
-    _PresealedModelEmbeddingChild,
-    _scope_from_binding,
-)
-from .bound_types import (
     _BOUND_EMBEDDING_AUTHORITY_DENIED_REASON as _BOUND_EMBEDDING_AUTHORITY_DENIED_REASON,
 )
 from .bound_types import (
@@ -114,6 +104,15 @@ from .bound_types import (
 )
 from .bound_types import (
     _BOUND_EMBEDDING_SUCCEEDED_REASON as _BOUND_EMBEDDING_SUCCEEDED_REASON,
+)
+from .bound_types import (
+    _BOUND_EMBEDDING_UNAVAILABLE_REASON,
+    _BOUND_RESULT_REASONS,
+    _BoundModelEmbeddingInvocationResult,
+    _CurrentEmbeddingChild,
+    _CurrentEmbeddingChildState,
+    _PresealedModelEmbeddingChild,
+    _scope_from_binding,
 )
 from .contract_dispatch import request_for_binding, response_for_binding
 from .multimodal_binding import (
@@ -140,7 +139,8 @@ def _invoke_presealed_model_embedding(
     is never supplied by a provider plugin. This executor independently
     revalidates the exact child binding, runtime, handler, and grant immediately
     before that callback, then performs one final exact grant read before
-    entering the typed provider sink.
+    entering the typed provider sink. Origin preserves admitted-parent provenance;
+    public command admission belongs to the owning entry point.
     """
 
     try:
@@ -151,7 +151,8 @@ def _invoke_presealed_model_embedding(
         if (
             type(child) is not _PresealedModelEmbeddingChild
             or type(command_origin) is not str
-            or command_origin not in _BOUND_COMMAND_ORIGINS
+            or not command_origin
+            or command_origin != command_origin.strip()
             or not callable(pre_provider_revalidation)
             or (before_provider_dispatch is not None and not callable(before_provider_dispatch))
         ):
@@ -622,7 +623,7 @@ def _prepared_child_invocation(
         command_name=MODEL_EMBED_INVOKE_COMMAND_NAME,
         command_origin=command_origin,
         command_allowed=True,
-        command_reason="bound child model embedding origin admitted",
+        command_reason="bound child model embedding parent authority retained",
         caller_plugin_id=child.binding.caller_plugin_id,
         capability_name=MODEL_EMBED_CAPABILITY_NAME,
         requested_provider_id=child.binding.provider_id,

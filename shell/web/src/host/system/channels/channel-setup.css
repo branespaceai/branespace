@@ -1,0 +1,20 @@
+@layer br.layout {
+  .channel-setup, .channel-setup__section, .channel-setup__review, .channel-setup__consents {
+    display: grid;
+    gap: 1rem;
+    min-width: 0;
+  }
+  .channel-setup { font-size: 0.82rem; }
+  .channel-setup p, .channel-setup h3 { margin: 0; }
+  .channel-setup__section, .channel-setup__review { border-top: 1px solid var(--br-border); padding-top: 1.1rem; }
+  .channel-setup__heading, .channel-setup__actions { display: flex; align-items: center; gap: 0.65rem; flex-wrap: wrap; }
+  .channel-setup__heading { justify-content: space-between; }
+  .channel-setup__actions { justify-content: flex-end; }
+  .channel-setup__intro { display: grid; gap: 0.75rem; }
+  .channel-setup__intro > button { justify-self: end; }
+  .channel-setup__hint { color: var(--br-text-muted); font-size: 0.76rem; line-height: 1.45; }
+  .channel-setup__consents { margin: 0; padding: 0; border: 0; }
+  .channel-setup__consents legend { margin-bottom: 0.8rem; font-weight: 600; }
+  .channel-setup__native-action { display: grid; gap: 0.4rem; justify-items: start; }
+  .channel-setup .ui-key-value-table td { white-space: pre-wrap; overflow-wrap: anywhere; }
+}

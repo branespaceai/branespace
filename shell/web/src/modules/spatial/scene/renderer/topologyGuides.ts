@@ -53,6 +53,13 @@ const CONNECTOR_PULSE_SIZE = 0.26;
 const CONNECTOR_PULSE_PERIOD_SECONDS = 1.9;
 const CONNECTOR_END_DIM = 0.55;
 const MAX_AMBIENT_STEP_SECONDS = 0.05;
+// Switching the hologram on: the shell brightens, the core swells and the
+// rings trace themselves in over this long, orbit rings a beat later.
+const REVEAL_SECONDS = 1.4;
+const ORBIT_REVEAL_DELAY = 0.3;
+const UNIT_CIRCUMFERENCE = Math.PI * 2;
+const SHELL_OPACITY = 0.9;
+const WIRE_OPACITY = 0.14;
 const GLOW_TEXTURE_SIZE = 96;
 const DOT_TEXTURE_SIZE = 32;
 const GOLDEN_ANGLE = Math.PI * (3 - Math.sqrt(5));
@@ -62,6 +69,8 @@ export function createSpatialTopologyGuides(scene: THREE.Scene) {
   const glowTexture = createRadialFalloffTexture(GLOW_TEXTURE_SIZE, 2.4);
   const dotTexture = createRadialFalloffTexture(DOT_TEXTURE_SIZE, 1.6);
   const circleGeometry = createUnitCircleGeometry(96);
+  // Tracing rings dash along the circle; distances live on the shared geometry.
+  new THREE.Line(circleGeometry).computeLineDistances();
   const glowGeometry = new THREE.PlaneGeometry(1, 1);
   const cameraQuaternion = new THREE.Quaternion();
   const spinQuaternion = new THREE.Quaternion();
@@ -72,6 +81,8 @@ export function createSpatialTopologyGuides(scene: THREE.Scene) {
   let shellKey = "";
   let shellAngle = 0;
   let clockSeconds = 0;
+  let reveal = 1;
+  let sphereShown = false;
 
   // Source-to-cluster link: a transient hover/focus affordance drawn above
   // card depth so the highlighted connection never looks cut in half.
@@ -165,7 +176,7 @@ export function createSpatialTopologyGuides(scene: THREE.Scene) {
     color: 0xffffff,
     depthTest: true,
     depthWrite: false,
-    opacity: 0.14,
+    opacity: WIRE_OPACITY,
     transparent: true,
     blending: THREE.AdditiveBlending,
   });
@@ -181,7 +192,7 @@ export function createSpatialTopologyGuides(scene: THREE.Scene) {
   const sourceGlobeShellDirections = createFibonacciDirections(
     GLOBE_SHELL_POINT_COUNT,
   );
-  const sourceGlobeShellMaterial = glowMaterial(dotTexture, 0.9, true);
+  const sourceGlobeShellMaterial = glowMaterial(dotTexture, SHELL_OPACITY, true);
   const sourceGlobeShell = new THREE.InstancedMesh(
     glowGeometry,
     sourceGlobeShellMaterial,
@@ -191,7 +202,7 @@ export function createSpatialTopologyGuides(scene: THREE.Scene) {
   sourceGlobeShell.renderOrder = 3;
   sourceGlobeShell.frustumCulled = false;
   sourceGlobeShell.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-  const globeRingMaterial = ringMaterial(0.3);
+  const globeRingMaterial = tracingRingMaterial(0.3);
   const globeRings = GLOBE_RING_TILTS.map((tilt, index) => {
     const ring = new THREE.Line(circleGeometry, globeRingMaterial);
     ring.name = `${SPATIAL_ATMOSPHERE_NAME_PREFIX}globe-ring-${index}`;
@@ -200,7 +211,7 @@ export function createSpatialTopologyGuides(scene: THREE.Scene) {
     orientSpinningRing(ring, tilt, 0);
     return ring;
   });
-  const orbitRingMaterial = ringMaterial(0.2);
+  const orbitRingMaterial = tracingRingMaterial(0.2);
   const orbitRings = ORBIT_RING_TILTS.map((tilt, index) => {
     const ring = new THREE.Line(circleGeometry, orbitRingMaterial);
     ring.name = `${SPATIAL_ATMOSPHERE_NAME_PREFIX}orbit-ring-${index}`;
@@ -305,6 +316,11 @@ export function createSpatialTopologyGuides(scene: THREE.Scene) {
   ): void {
     const showSphere = mode === "sphere" && topologyPlan.sourceShell.radius > 0;
     const radius = Math.max(0.001, topologyPlan.sourceShell.radius);
+    if (showSphere && !sphereShown) {
+      reveal = 0;
+      applyReveal();
+    }
+    sphereShown = showSphere;
     for (const layer of globeLayers) {
       layer.visible = showSphere;
       layer.position.copy(topologyPlan.sourceShell.center);
@@ -321,6 +337,7 @@ export function createSpatialTopologyGuides(scene: THREE.Scene) {
     });
     coreGlow.scale.setScalar(radius * CORE_GLOW_SCALE);
     coreLight.scale.setScalar(radius * CORE_LIGHT_SCALE);
+    if (reveal < 1) applyReveal();
 
     const retainedSourceIds = new Set(
       topologyPlan.sources.map(({ sourceId }) => sourceId),
@@ -456,8 +473,16 @@ export function createSpatialTopologyGuides(scene: THREE.Scene) {
     camera.getWorldQuaternion(cameraQuaternion);
     for (const object of billboards) object.quaternion.copy(cameraQuaternion);
     if (!animate || !(dt > 0)) {
+      if (reveal < 1) {
+        reveal = 1;
+        applyReveal();
+      }
       refreshShellInstances();
       return;
+    }
+    if (reveal < 1) {
+      reveal = Math.min(1, reveal + Math.min(dt, MAX_AMBIENT_STEP_SECONDS) / REVEAL_SECONDS);
+      applyReveal();
     }
     clockSeconds += Math.min(dt, MAX_AMBIENT_STEP_SECONDS);
     // The globe itself turns slowly: its wire and point shell share one axis.
@@ -479,6 +504,17 @@ export function createSpatialTopologyGuides(scene: THREE.Scene) {
       );
     });
     if (sourceConnector.visible) positionConnectorPulse();
+  }
+
+  /** The switch-on: brightness, core and traced rings follow one eased clock. */
+  function applyReveal(): void {
+    const eased = 1 - (1 - reveal) * (1 - reveal);
+    sourceGlobeShellMaterial.opacity = SHELL_OPACITY * eased;
+    sourceGlobeWireMaterial.opacity = WIRE_OPACITY * eased;
+    coreLight.scale.setScalar(shellRadius * CORE_LIGHT_SCALE * (0.3 + 0.7 * eased));
+    traceRing(globeRingMaterial, eased);
+    const orbit = Math.max(0, (reveal - ORBIT_REVEAL_DELAY) / (1 - ORBIT_REVEAL_DELAY));
+    traceRing(orbitRingMaterial, 1 - (1 - orbit) * (1 - orbit));
   }
 
   /** Faces every shell dot toward the camera; skipped while nothing changed. */
@@ -588,4 +624,24 @@ function createFibonacciDirections(count: number): Float32Array {
     directions[index * 3 + 2] = Math.sin(theta) * radial;
   }
   return directions;
+}
+
+/** A ring that can draw itself in: a dash that grows around the circle. */
+function tracingRingMaterial(opacity: number): THREE.LineDashedMaterial {
+  return new THREE.LineDashedMaterial({
+    color: 0xffffff,
+    transparent: true,
+    opacity,
+    depthTest: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    dashSize: UNIT_CIRCUMFERENCE,
+    gapSize: 0,
+  });
+}
+
+function traceRing(material: THREE.LineDashedMaterial, progress: number): void {
+  const clamped = THREE.MathUtils.clamp(progress, 0, 1);
+  material.dashSize = UNIT_CIRCUMFERENCE * clamped;
+  material.gapSize = clamped >= 1 ? 0 : UNIT_CIRCUMFERENCE * (1 - clamped) + 0.001;
 }

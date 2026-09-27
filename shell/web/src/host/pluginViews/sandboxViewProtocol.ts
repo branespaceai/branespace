@@ -13,6 +13,7 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const ROUTE_ID = /^[a-z0-9](?:[a-z0-9._-]{0,254})$/;
 
 const METHODS = new Set<SandboxViewMethod>([
+  "host.appearance.subscribe",
   "context.read",
   "domain_records.propose_update",
   "plugin.operation",
@@ -24,6 +25,7 @@ const METHODS = new Set<SandboxViewMethod>([
 ]);
 
 export type SandboxViewMethod =
+  | "host.appearance.subscribe"
   | "context.read"
   | "domain_records.propose_update"
   | "plugin.operation"
@@ -33,7 +35,11 @@ export type SandboxViewMethod =
   | "domain_records.present_update"
   | "domain_records.present_delete";
 
-export type ParsedRequest = RecordRequest | OperationRequest | ContextReadRequest | RecordProposalRequest;
+export type ParsedRequest = RecordRequest | OperationRequest | ContextReadRequest | RecordProposalRequest | AppearanceSubscriptionRequest;
+interface AppearanceSubscriptionRequest {
+  readonly requestId: string;
+  readonly method: "host.appearance.subscribe";
+}
 interface ContextReadRequest {
   readonly requestId: string;
   readonly method: "context.read";
@@ -52,7 +58,7 @@ interface OperationRequest {
 }
 interface RecordRequest {
   readonly requestId: string;
-  readonly method: Exclude<SandboxViewMethod, "plugin.operation" | "context.read" | "domain_records.propose_update">;
+  readonly method: Exclude<SandboxViewMethod, "plugin.operation" | "context.read" | "domain_records.propose_update" | "host.appearance.subscribe">;
   readonly recordTypeId: string;
   readonly limit?: number;
   readonly cursor?: string;
@@ -62,6 +68,12 @@ interface RecordRequest {
 export function parseRequest(value: unknown, mountNonce: string, protocol = SANDBOX_VIEW_PROTOCOL): ParsedRequest {
   const record = requireObject(value);
   const method = requireEnum(record.method, METHODS);
+  if (method === "host.appearance.subscribe") {
+    requireExactKeys(record, ["protocol", "kind", "mount_nonce", "request_id", "method"]);
+    if (record.protocol !== protocol || record.kind !== "request" || record.mount_nonce !== mountNonce)
+      throw new TypeError();
+    return { method, requestId: requireText(record.request_id, 1, MAX_REQUEST_ID_LENGTH) };
+  }
   if (method === "context.read" || method === "domain_records.propose_update") {
     requireExactKeys(record, ["protocol", "kind", "mount_nonce", "request_id", "method",
       ...(method === "context.read" ? [] : ["expected_revision", "document"])]);

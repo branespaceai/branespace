@@ -93,6 +93,9 @@ describe("spatial reader CSS contract", () => {
     expect(ruleBody(".spatial-source-card__face")).toContain(
       "backface-visibility: hidden",
     );
+    // Text scales with the reader's size setting; the fixed card never spills.
+    expect(ruleBody(".spatial-source-card__face")).toContain("overflow: hidden");
+    expect(ruleBody(".spatial-source-card__face")).toContain("mask-image");
     expect(ruleBody(".spatial-source-card__face--back")).toContain(
       "transform: rotateY(180deg)",
     );

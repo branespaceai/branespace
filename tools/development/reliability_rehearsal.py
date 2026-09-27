@@ -117,6 +117,10 @@ def rehearse(root: Path, plugin_root: Path) -> None:
             return_value=token,
         ):
             app = create_server_app(app_home=home, plugin_source_roots=(catalog,))
+        # This fixture drives maintenance manually rather than entering lifespan.
+        # Run the same bounded query-owner startup reconciliation before reporting.
+        query = app.state.services.spatial_semantic_neighborhood_endpoint._query
+        assert query._settlement_recovery.reconcile_once()
         return TestClient(
             app, headers=headers
         ), app.state.services.relevance_federation_endpoint._maintenance_runtime

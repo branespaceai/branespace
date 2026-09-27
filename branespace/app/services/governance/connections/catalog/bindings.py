@@ -16,6 +16,7 @@ from branespace.app.services.extensions.runtime.loading.queries import (
 from branespace.app.services.governance.connections.catalog.discovery import (
     RemoteCatalogDiscovery,
     RemoteCatalogObservationChanged,
+    RemoteCatalogReadinessExpired,
 )
 from branespace.kernel.domain.governance.permissions import RiskClass
 from branespace.kernel.domain.tools.agent.authority.scopes import McpAuthorityScope
@@ -368,7 +369,7 @@ class RemoteFunctionToolCatalogChanged(RemoteFunctionToolUnavailable):
 
 
 class RemoteFunctionToolPreparationExpired(RemoteFunctionToolUnavailable):
-    """The retained preparation crossed its original fixed deadline."""
+    """Saved readiness or retained preparation crossed its original fixed deadline."""
 
 
 def prepare_remote_function_tools(
@@ -385,6 +386,8 @@ def prepare_remote_function_tools(
         return _prepare_remote_tools(catalog, bindings, home, roots, mounted, _retained)
     except RemoteCatalogObservationChanged:
         raise RemoteFunctionToolCatalogChanged("profile_tools_changed") from None
+    except RemoteCatalogReadinessExpired, RemoteFunctionToolPreparationExpired:
+        raise RemoteFunctionToolPreparationExpired("remote_tool_preparation_unavailable") from None
     except Exception:
         raise RemoteFunctionToolUnavailable("remote_tool_preparation_unavailable") from None
 

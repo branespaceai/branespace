@@ -5,7 +5,8 @@ import sqlite3
 import tempfile
 import unittest
 import uuid
-from dataclasses import replace
+from contextlib import closing
+from dataclasses import asdict, replace
 from pathlib import Path
 
 from branespace.data_layer.sqlite.database.manager import (
@@ -59,12 +60,14 @@ class SQLiteRelevanceQueryOperationStoreTests(unittest.TestCase):
         kind: RelevanceQueryOperationKind = RelevanceQueryOperationKind.QUERY,
         operation_id: str | None = None,
         focus_session_id: str | None = None,
+        provider_plugin_id: str | None = None,
+        runtime_generation: str | None = None,
     ):
         return self._store.create(
             operation_id=operation_id or _uuid(),
             operation_nonce=_uuid(),
             operation_kind=kind,
-            runtime_generation=self._runtime,
+            runtime_generation=runtime_generation or self._runtime,
             route_key_digest=_sha(route),
             operation_route_digest=_sha("b"),
             source_plugin_id="example.records",
@@ -74,6 +77,7 @@ class SQLiteRelevanceQueryOperationStoreTests(unittest.TestCase):
             focus_digest=_sha("c"),
             now="2026-09-04T10:00:00.000Z",
             focus_session_id=focus_session_id,
+            provider_plugin_id=provider_plugin_id,
         )
 
     def _dispatch(self, prepared):
@@ -120,6 +124,128 @@ class SQLiteRelevanceQueryOperationStoreTests(unittest.TestCase):
         finally:
             connection.close()
         self.assertIs(self._create().state, RelevanceQueryOperationState.PREPARED)
+
+    def test_exact_provider_identity_survives_lifecycle_reopen_and_route_reuse(self) -> None:
+        provider = "example.vector_provider"
+        prepared = self._create(provider_plugin_id=provider)
+        self.assertEqual(prepared.provider_plugin_id, provider)
+        self.assertNotEqual(prepared.source_plugin_id, provider)
+        dispatched = self._dispatch(prepared)
+        self.assertEqual(dispatched.provider_plugin_id, provider)
+        with self.assertRaises(RelevanceQueryOperationConflict):
+            self._create(
+                route="b",
+                operation_id=prepared.operation_id,
+                provider_plugin_id="example.replacement_provider",
+            )
+        self.assertEqual(self._store.get(dispatched.operation_id), dispatched)
+        succeeded = self._store.terminalize(
+            operation_id=prepared.operation_id,
+            expected_state=RelevanceQueryOperationState.IN_FLIGHT,
+            terminal_state=RelevanceQueryOperationState.SUCCEEDED,
+            failure_code=None,
+            now="completed",
+        )
+        self.assertEqual(succeeded.provider_plugin_id, provider)
+        replacement = self._create(provider_plugin_id="example.replacement_provider")
+        self.assertEqual(replacement.provider_plugin_id, "example.replacement_provider")
+        with closing(connect_existing_database(self._database_path)) as connection:
+            store = SQLiteRelevanceQueryOperationStore(connection)
+            self.assertEqual(store.get(succeeded.operation_id), succeeded)
+            self.assertEqual(
+                store.recover_prior_runtime(runtime_generation=_uuid(), now="restart"), (1, 0)
+            )
+            self.assertEqual(store.get(succeeded.operation_id), succeeded)
+            self.assertEqual(
+                store.get(replacement.operation_id).provider_plugin_id,
+                "example.replacement_provider",
+            )
+        for invalid in ("", "Example.Provider", "example/provider", 1):
+            with (
+                self.subTest(invalid=invalid),
+                self.assertRaises(RelevanceQueryOperationValidationError),
+            ):
+                self._create(route="c", provider_plugin_id=invalid)
+
+    def test_prior_runtime_pending_batches_are_bounded_ordered_and_nonmutating(self) -> None:
+        current_runtime = _uuid()
+        pending = []
+        for number in (5, 1, 3, 2, 4):
+            record = self._create(
+                route=f"{number:x}",
+                operation_id=str(uuid.UUID(int=number, version=4)),
+                provider_plugin_id="example.vector_provider" if number % 2 else None,
+                kind=RelevanceQueryOperationKind.QUERY
+                if number % 2
+                else RelevanceQueryOperationKind.READINESS,
+            )
+            pending.append(self._dispatch(record) if number % 2 else record)
+        current = (
+            self._create(route="6", runtime_generation=current_runtime),
+            self._dispatch(self._create(route="7", runtime_generation=current_runtime)),
+        )
+        terminal = []
+        for number, state in enumerate(
+            (
+                RelevanceQueryOperationState.FAILED,
+                RelevanceQueryOperationState.SUCCEEDED,
+                RelevanceQueryOperationState.OUTCOME_UNKNOWN,
+                RelevanceQueryOperationState.RESPONSE_REJECTED,
+            ),
+            start=8,
+        ):
+            record = self._create(route=f"{number:x}")
+            if state is not RelevanceQueryOperationState.FAILED:
+                record = self._dispatch(record)
+            terminal.append(
+                self._store.terminalize(
+                    operation_id=record.operation_id,
+                    expected_state=record.state,
+                    terminal_state=state,
+                    failure_code=None
+                    if state is RelevanceQueryOperationState.SUCCEEDED
+                    else "relevance.fixture_failure",
+                    now="completed",
+                )
+            )
+        ordered = tuple(sorted(pending, key=lambda record: record.operation_id))
+        self.assertEqual(
+            self._store.list_prior_runtime_pending(runtime_generation=current_runtime), ordered
+        )
+        collected = []
+        while batch := self._store.list_prior_runtime_pending(
+            runtime_generation=current_runtime, limit=2
+        ):
+            self.assertLessEqual(len(batch), 2)
+            self.assertEqual(batch, ordered[len(collected) : len(collected) + 2])
+            self.assertEqual(
+                self._store.list_prior_runtime_pending(runtime_generation=current_runtime, limit=2),
+                batch,
+            )
+            for record in batch:
+                self.assertEqual(self._store.get(record.operation_id), record)
+                settled = self._store.terminalize(
+                    operation_id=record.operation_id,
+                    expected_state=record.state,
+                    terminal_state=RelevanceQueryOperationState.FAILED
+                    if record.state is RelevanceQueryOperationState.PREPARED
+                    else RelevanceQueryOperationState.OUTCOME_UNKNOWN,
+                    failure_code="relevance.runtime_restarted",
+                    now="restart",
+                )
+                self.assertEqual(settled.provider_plugin_id, record.provider_plugin_id)
+            collected.extend(batch)
+        self.assertEqual(tuple(collected), ordered)
+        for record in (*current, *terminal):
+            self.assertEqual(self._store.get(record.operation_id), record)
+        for invalid in (0, -1, 101, True, False, 1.0, "2", None):
+            with (
+                self.subTest(limit=invalid),
+                self.assertRaises(RelevanceQueryOperationValidationError),
+            ):
+                self._store.list_prior_runtime_pending(
+                    runtime_generation=current_runtime, limit=invalid
+                )
 
     def test_rejection_requires_dispatched_query_evidence(self) -> None:
         prepared = self._create()
@@ -365,7 +491,13 @@ class SQLiteRelevanceQueryOperationStoreTests(unittest.TestCase):
             self.assertEqual(
                 upgraded,
                 tuple(
-                    {**row, "focus_session_id": None, "availability_proven": 0} for row in legacy
+                    {
+                        **row,
+                        "focus_session_id": None,
+                        "availability_proven": 0,
+                        "provider_plugin_id": None,
+                    }
+                    for row in legacy
                 ),
             )
             self.assertEqual(
@@ -383,6 +515,7 @@ class SQLiteRelevanceQueryOperationStoreTests(unittest.TestCase):
                 record = store.get(row["operation_id"])
                 self.assertIsNone(record.focus_session_id)
                 self.assertFalse(record.availability_proven)
+                self.assertIsNone(record.provider_plugin_id)
             prepared = next(row for row in legacy if row["state"] == "prepared")
             repeated_route = {
                 key: prepared[key]
@@ -419,6 +552,38 @@ class SQLiteRelevanceQueryOperationStoreTests(unittest.TestCase):
             )
             self.assertEqual(store.get(unknown["operation_id"]), before)
             self.assertEqual(connection.execute("PRAGMA foreign_key_check").fetchall(), [])
+        finally:
+            connection.close()
+
+    def test_provider_migration_preserves_existing_focus_and_availability_proof(self) -> None:
+        prepared = self._create(focus_session_id=_uuid(), provider_plugin_id="example.vector")
+        self._dispatch(prepared)
+        succeeded = self._store.terminalize(
+            operation_id=prepared.operation_id,
+            expected_state=RelevanceQueryOperationState.IN_FLIGHT,
+            terminal_state=RelevanceQueryOperationState.SUCCEEDED,
+            failure_code=None,
+            availability_proven=True,
+            now="completed",
+        )
+        path = Path(self._temporary.name) / "before-provider-identity.sqlite3"
+        connection = connect_database(path)
+        try:
+            migrations = load_migrations()
+            run_migrations(connection, tuple(item for item in migrations if int(item.version) < 77))
+            fields = asdict(succeeded)
+            del fields["provider_plugin_id"]
+            connection.execute(
+                f"INSERT INTO relevance_query_operations ({','.join(fields)}) "
+                f"VALUES ({','.join('?' for _ in fields)})",
+                tuple(fields.values()),
+            )
+            before = dict(connection.execute("SELECT * FROM relevance_query_operations").fetchone())
+            run_migrations(connection, migrations)
+            after = dict(connection.execute("SELECT * FROM relevance_query_operations").fetchone())
+            self.assertEqual(after, before | {"provider_plugin_id": None})
+            record = SQLiteRelevanceQueryOperationStore(connection).get(succeeded.operation_id)
+            self.assertEqual(record, replace(succeeded, provider_plugin_id=None))
         finally:
             connection.close()
 

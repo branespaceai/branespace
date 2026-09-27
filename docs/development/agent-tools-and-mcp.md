@@ -256,10 +256,126 @@ that the remote service revoked its authorization.
 ## Plugin authors
 
 Typed tools contribute an exact capability contract, request/response
-projection, policy, provider declaration, and runtime sidecar. Supported typed
-reads are local/secretless or use the admitted OAuth resource context. Legacy
-static-secret typed contexts remain outside this slice. Remote MCP supports
-anonymous, static-bearer, and OAuth connections under its separate contract.
+projection, policy, provider declaration, and runtime sidecar. Plugins own their
+tool names, arguments, result schemas and business logic. The generic SDK does
+not interpret SQL, CRM operations or other application languages. Existing
+local/secretless and OAuth typed reads remain supported. An optional execution
+context adds effectful tools and declared host services; it does not replace
+existing CRUD or sandboxed-view contracts. Legacy static-secret typed contexts
+remain outside this slice. Remote MCP supports anonymous, static-bearer, and
+OAuth connections under its separate contract.
+
+### Declaring an execution context
+
+Add an `execution_context` to the existing `AgentToolContractFamily` declaration:
+
+```python
+"execution_context": {
+    "schema_id": "agent.tool.execution_context.v1",
+    "schema_version": 1,
+    "host_services": [],
+}
+```
+
+The handler receives `(request, context)` and returns its ordinary declared
+capability response. The host materializes fixed fields and caller authority;
+only the selected argument projection reaches the model. An empty service list
+is valid: an arbitrary plugin tool need not depend on records. Registered policy
+still defines risk, effects, egress and approval. This local context does not
+grant an ambient network or credential channel.
+
+The public protocol is
+`branespace.plugin_api.runtime.agent_tool_execution_context_v1.AgentToolExecutionContextV1`.
+After determining the outcome, call `context.complete(receipt)` exactly once,
+then return the normal response. For example, a confirmed successful write uses:
+
+```python
+context.complete({
+    "settlement": "succeeded",
+    "effect_certainty": "confirmed",
+    "failure_kind": None,
+    "recovery": "engine_may_replan",
+    "diagnostic_code": None,
+})
+```
+
+Use `no_effect` for a completed read or a known failure before any effect. The
+closed failure and recovery values come from the tool observation contract;
+do not invent labels or claim a known outcome after losing the response. A
+missing or invalid acknowledgement, or an exception after dispatch, preserves
+uncertainty. An invalid result cannot conceal a host-confirmed write. The
+receipt is a provider contract claim under the installed-plugin trust model,
+not independent proof of what arbitrary Python code did.
+
+The context permits at most 64 service calls, with bounded JSON payloads, on
+its invocation thread. It expires when the callback ends and cannot be saved,
+transferred to a background task, or reused. There is no service discovery or
+generic capability dispatch through this object. The host seals new v2 saved
+bindings to the context declaration and each exact service fingerprint; old
+v1 bindings remain valid on their original path. A changed source or service
+binding requires a fresh tool selection and permission review.
+
+### Optional canonical record access
+
+Plugins that need their canonical records can declare the existing record
+owner as one finite host service:
+
+```python
+"host_services": [{
+    "service_id": "domain.records.service.v1",
+    "scope": {"record_access": [{
+        "record_type_id": "your.plugin.contact.v1",
+        "operations": ["describe", "query", "read", "create", "replace", "tombstone"],
+    }]},
+}]
+```
+
+Use only declared record types owned by the providing plugin; declare only the
+operations needed. At runtime,
+`branespace.plugin_api.runtime.domain_records.service_v1.DomainRecordServiceV1(context)`
+provides those methods. `describe()` supplies schemas; `query()` supplies bounded
+summary pages; `read()` retrieves exact documents. Replacements and tombstones
+require the current revision. The host supplies action identities and verifies
+the selected source, current authority and permissions. Agent tool permission
+alone grants no record access. Core-local and remote authoritative routes reuse
+their existing owners. If a service can use a remote authority, the tool must
+declare a conservative egress policy that covers it.
+
+Application filters, record relationships and operation languages belong to
+the plugin. CRM and ERP demonstrate schema/select/insert/update/delete tools
+over this service, including explicit bounded paging. They do not implement
+arbitrary SQL, joins or atomic multi-record transactions in Core. A separate
+tool can expose an entirely different interface through the same SDK.
+
+### Trying CRM and ERP from source
+
+The source implementations are Simple CRM **0.6.0** and Simple ERP **0.4.0**.
+Replace and activate their installed releases through the normal plugin
+lifecycle, then restart the source-development Core and Shell. A source edit or
+restart alone does not replace an installed immutable plugin artifact. Do not
+remove your home or recreate conversations. These source versions have focused
+R&D verification, not release qualification.
+
+In **Settings → Profiles**, edit the Agent used by the conversation and add
+`crm_dml` and/or `erp_dml` from **Tools & connections**. Save, review the Profile's
+required permissions, and review individual tool operations when requested.
+The plugin's selected record authority must also be configured and authorized.
+The Agent can discover each plugin's current schema through the tool before
+reading or editing records. Query continuations are explicit, updates replace a
+single complete document with its current revision, and deletion is logical.
+
+Semantic particles have separate requirements from Agent tools. A plugin may
+show **Local records: Ready** while **Semantic indexing** or **Conversation
+relevance** still says **Permission needed**. Review those exact permissions in
+the plugin settings; a record's presence in CRUD does not prove it was embedded
+or admitted to the conversation's relevance query. Conversation notices now
+identify unavailable sources and link to existing permissions/indexing recovery.
+They do not grant access or hide particles from other working sources.
+
+The new workspace and contextual views use plugin-owned Solid/Kobalte builds
+with a pinned copy of `brane_uikit`. They follow effective Shell appearance
+changes without remounting the editor or losing a draft. Other plugin authors
+remain free to use their own interface implementation.
 
 Public leaves include `branespace.plugin_api.contracts.agent_tools_v1`,
 `branespace.plugin_api.contracts.model_infer_tools_v1`,

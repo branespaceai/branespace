@@ -135,6 +135,10 @@ export function createFunctionToolCatalogReadiness(
             throw new FunctionToolCatalogReadinessError("outcome_unknown", idempotencyKey);
           }
           if (!fresh(result)) {
+            // This exact command's confirmed rollback proves it never started.
+            // Pending latest-operation metadata and lost responses cannot do so.
+            if (result.status === "unavailable" && result.dispatchStatus === "not_started")
+              throw new FunctionToolCatalogReadinessError("unavailable");
             if (result.dispatchStatus === "unknown" ||
               (result.status !== "rejected" && result.status !== "observed")) {
               unknown.set(targetKey, idempotencyKey);

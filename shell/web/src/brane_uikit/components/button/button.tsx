@@ -4,7 +4,7 @@ import type { ComponentProps } from "solid-js";
 
 /** A thin styled button. Kobalte remains responsible for its behavior. */
 export type ButtonProps = ComponentProps<"button"> & {
-  variant?: "primary" | "secondary" | "quiet" | "danger";
+  variant?: "primary" | "secondary" | "quiet" | "danger" | "danger-quiet";
   size?: "small" | "normal";
 };
 export function Button(props: ButtonProps) {

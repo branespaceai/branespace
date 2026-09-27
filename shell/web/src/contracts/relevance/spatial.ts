@@ -94,6 +94,17 @@ export interface SpatialSemanticNeighborhoodEdge {
   readonly kind: "semantic_similarity";
   readonly score: number;
   readonly rank: number;
+  readonly relevanceScores?: readonly (SpatialRelevanceScore | null)[];
+}
+
+/** Provider-authored score meaning; ordinal presentation scores never imply this metric. */
+export interface SpatialRelevanceScore {
+  readonly value: string;
+  readonly metric?: "cosine_similarity";
+  readonly rankingSpaceId: string;
+  readonly rankingSpaceDigest: string;
+  readonly scoreSemanticsId: string;
+  readonly scoreSemanticsDigest: string;
 }
 
 /**
@@ -119,6 +130,23 @@ export interface SpatialSemanticMedia {
   readonly mediaType: string;
   readonly contentSizeBytes: number;
   readonly content: Blob;
+}
+
+/**
+ * Asks the conversation to show one exact artifact of a message in its own
+ * file preview dialog. The media lane's freshness fence applies unchanged:
+ * only an artifact that lane would admit for this target is ever presented.
+ */
+export interface SpatialSemanticArtifactPreviewQuery {
+  readonly target: SpatialSemanticNavigationTarget;
+  /** Required for current-session targets derived from a rendered exact turn. */
+  readonly sourceRevision?: number;
+  /** Required for non-focus targets from a validated semantic projection. */
+  readonly sourceWatermark?: number;
+  readonly versionId: string;
+  /** Focus returns here when the dialog closes. */
+  readonly trigger?: HTMLElement;
+  readonly signal?: AbortSignal;
 }
 
 /**
@@ -210,6 +238,7 @@ export type SpatialRelevanceFederationState =
 export type SpatialRelevanceQueryFailure =
   | "permission_needed"
   | "indexing_needs_attention"
+  | "source_unavailable"
   | "no_routes"
   | "unavailable";
 
@@ -267,6 +296,8 @@ export interface SpatialSemanticRecordEdge {
   readonly kind: "semantic_similarity";
   readonly score: number;
   readonly rank: number;
+  /** One original score per contribution; null preserves unscored evidence. */
+  readonly relevanceScores?: readonly (SpatialRelevanceScore | null)[];
 }
 
 /**
@@ -313,13 +344,16 @@ export interface SpatialSemanticRecordNeighborhoodV2 {
 /**
  * Trusted-Shell projection over the authority-affine relevance federation.
  * Its record text is always the result of a subsequent canonical Core read;
- * provider output contributes identities, ordinal rank, and provenance only.
+ * provider output contributes identities, ordinal rank, provenance, and optional
+ * explicitly qualified scores for presentation filtering, never display content.
  */
 export interface SpatialRelevanceRecordNeighborhoodV1 {
   readonly focusVersionId?: string;
   readonly schemaId: typeof SPATIAL_RELEVANCE_RECORD_NEIGHBORHOOD_SCHEMA_ID;
   readonly state: "ready" | "empty";
   readonly federationState: SpatialRelevanceFederationState;
+  /** Validated source observations; absence is legacy, never proof of full coverage. */
+  readonly sourceDiagnostics?: readonly SpatialRelevanceSourceDiagnostic[];
   readonly focusSessionId: string;
   readonly focusTurnId: string | null;
   readonly projectionIdentity: string;
@@ -331,6 +365,17 @@ export interface SpatialRelevanceRecordNeighborhoodV1 {
   readonly records: readonly SpatialRelevanceRecordNode[];
   readonly edges: readonly SpatialSemanticRecordEdge[];
 }
+
+export type SpatialRelevanceSourceDiagnostic =
+  | { readonly sourcePluginId: string; readonly state: "not_participating" }
+  | { readonly sourcePluginId: string; readonly state: "failed"; readonly failureCode: string }
+  | {
+      readonly sourcePluginId: string;
+      readonly state: "incomplete";
+      readonly providerState: "indexing" | "ready" | "degraded" | "unavailable";
+      readonly coverage: "complete" | "partial" | "lagging";
+      readonly freshness: "current" | "stale" | "indeterminate";
+    };
 
 export type SpatialSemanticRecordNeighborhood =
   | SpatialSemanticRecordNeighborhoodV1
@@ -490,6 +535,7 @@ export interface AgenticSpatialSurfaceV3 {
     | "unavailable"
     | "permission_needed"
     | "indexing_needs_attention"
+    | "source_unavailable"
     | undefined;
   getSemanticFocus?(): SpatialSemanticFocus | undefined;
   /** Bounded canonical turn facts for the rendered conversation. */
@@ -503,6 +549,8 @@ export interface AgenticSpatialSurfaceV3 {
   resolveMessagePresentation(
     query: SpatialSemanticMediaQuery,
   ): Promise<SpatialSemanticMessagePresentation>;
+  /** Resolves true once the conversation's own file preview shows the artifact. */
+  previewArtifact?(query: SpatialSemanticArtifactPreviewQuery): Promise<boolean>;
   /** Resolves true only after the exact canonical message is rendered and focused. */
   navigateToTarget(target: SpatialSemanticNavigationTarget): Promise<boolean>;
   subscribe(listener: () => void): Disposable;

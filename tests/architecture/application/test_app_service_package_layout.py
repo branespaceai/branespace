@@ -76,6 +76,13 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             },
         }
         allowed_modules_by_package = {
+            # Local setup owns detached reviews and command replay fences.
+            Path("app/services/governance/channel_setup"): {
+                "service.py",
+                "profile.py",
+                "reviews.py",
+                "journal.py",
+            },
             # Phone presentation owns control receipts and route-affine live custody.
             Path("app/services/governance/remote_channels"): {
                 "presenter.py",
@@ -85,6 +92,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 "setup.py",
                 "control.py",
                 "worker.py",
+                "supervisor.py",
             },
             Path("app/services/extensions/management/lifecycle"): {"admission.py"},
             Path("app/services/operational_failures"): {
@@ -334,6 +342,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 "presenter.py",
             },
             "agents/tools/execution": {
+                "context.py",
                 "artifact_custody.py",
                 "custody.py",
                 "local.py",
@@ -349,6 +358,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 "provider_options.py",
             },
             "agents/tools/preparation": {
+                "services.py",
                 "agent.py",
                 "changes.py",
                 "index.py",
@@ -419,6 +429,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 "proofs.py",
             },
             "governance/connections/catalog": {
+                "saved_observations.py",
                 "authority.py",
                 "bindings.py",
                 "client_options.py",
@@ -494,6 +505,10 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 "invocations.py",
                 "local_execution.py",
                 "preparation.py",
+                "response_validation.py",
+                "settlement.py",
+                "settlement_recovery.py",
+                "startup_recovery.py",
             },
             "relevance/runtime": {
                 "embedding_authority.py",
@@ -502,6 +517,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 "database.py",
                 "production.py",
                 "publication.py",
+                "query_recovery.py",
             },
             "relevance/sources": {
                 "message_images.py",
@@ -568,6 +584,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 "sequential_runtime.py",
             },
             "projections": {
+                "acquired_artifacts.py",
                 "activity.py",
                 "corpus_revision.py",
                 "provider_failures.py",

@@ -341,6 +341,60 @@ class RelevanceFederationTests(unittest.TestCase):
         self.assertTrue(all("evidence" in item for item in fused["contributions"]))
         self.assertEqual(len(projection.results), 1)
 
+    def test_original_score_is_preserved_per_contribution_without_affecting_fusion(self) -> None:
+        first_route = _route(1)
+        second_route = _route(2)
+        first_response = _validated_response(first_route, scores=("0.64",))
+        second_response = _validated_response(second_route, scores=("999999",))
+        projection = federate_relevance_lanes(
+            (
+                RelevanceFederationLaneOutcome(route=first_route, response=first_response),
+                RelevanceFederationLaneOutcome(route=second_route, response=second_response),
+            ),
+            max_results=4,
+        )
+
+        self.assertEqual(len(projection.results), 1)
+        result = projection.results[0]
+        self.assertEqual(result["rank"], 1)
+        self.assertNotIn("score", result)
+        self.assertNotIn("score_details", result)
+        for contribution, response in zip(
+            result["contributions"], (first_response, second_response), strict=True
+        ):
+            self.assertEqual(contribution["provider_rank"], 1)
+            self.assertEqual(contribution["score_details"], response.claims[0]["score"])
+            self.assertNotIn("metric", contribution["score_details"])
+
+    def test_unscored_claim_is_not_given_a_rank_derived_score(self) -> None:
+        route = _route(1)
+        payload = copy.deepcopy(_response())
+        payload["route_digest"] = route.request_route_digest
+        payload["claims"][0].pop("score")
+        response = RelevanceQueryResponse.from_payload(payload)
+        projection = federate_relevance_lanes(
+            (RelevanceFederationLaneOutcome(route=route, response=response),),
+            max_results=4,
+        )
+
+        self.assertEqual(projection.results[0]["rank"], 1)
+        self.assertNotIn("score_details", projection.results[0]["contributions"][0])
+
+    def test_declared_cosine_keeps_its_original_identity_and_decimal_value(self) -> None:
+        route = _route(1)
+        payload = copy.deepcopy(_response())
+        payload["route_digest"] = route.request_route_digest
+        payload["claims"][0]["score"].update({"metric": "cosine_similarity", "value": "0.64"})
+        response = RelevanceQueryResponse.from_payload(payload)
+        projection = federate_relevance_lanes(
+            (RelevanceFederationLaneOutcome(route=route, response=response),),
+            max_results=4,
+        )
+
+        contribution = projection.results[0]["contributions"][0]
+        self.assertEqual(contribution["score_details"], payload["claims"][0]["score"])
+        self.assertEqual(contribution["provider_rank"], 1)
+
     def test_lane_and_result_bounds_fail_closed(self) -> None:
         route = _route(1)
         response = _validated_response(route)

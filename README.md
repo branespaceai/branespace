@@ -134,7 +134,9 @@ does not import plugin runtime modules or activate anything.
 
 The independent `channel.imessage` plugin connects an explicitly paired chat to
 a saved function-tool Agent Profile, with one-use phone approvals and canonical
-conversation replies. Local setup and foreground hosting use `branespace channels`.
+conversation replies. Guided local setup lives in **System → Modules → iMessage**;
+Core owns listening independently of that window. Advanced foreground hosting
+remains available through `branespace channels`.
 Follow the [setup guide](docs/design/channels/imessage-integration.md) for the
 separate transport, Profile and disclosure permissions. The installed-plugin
 rehearsal uses a simulated native helper; real Mac/iPhone interoperability has

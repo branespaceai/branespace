@@ -1,5 +1,6 @@
 """Trusted HTTP projection of the kernel-owned operational envelope."""
 
+from collections.abc import Callable
 from datetime import UTC, datetime
 
 from branespace.app.services.operational_failures.commands import operational_connection
@@ -236,10 +237,17 @@ def _history_item(event):
 
 class AppOperationalEndpoint:
     def __init__(
-        self, *, app_home, mounted_runtime=None, plugin_source_roots=(), maintenance_service=None
+        self,
+        *,
+        app_home,
+        mounted_runtime=None,
+        plugin_source_roots=(),
+        maintenance_service=None,
+        reporting_complete: Callable[[], object] | None = None,
     ):
         self.home = app_home
         self.mounted = mounted_runtime
+        self._reporting_complete = reporting_complete
         # Reconcile retained tool/query facts and audit once before this host starts
         # work, outside status reads. Failure must not block unrelated Core work.
         self._projection_audit_failed = False
@@ -264,6 +272,7 @@ class AppOperationalEndpoint:
         if self._projection_audit_failed:
             raise OperationalStatusUnavailable("operational status projection is incomplete")
         require_reporting_complete(self.home)
+        revision = None if self._reporting_complete is None else self._reporting_complete()
         with (
             operational_connection(self.home, readonly=True) as connection,
             sqlite_read_snapshot(connection),
@@ -275,7 +284,7 @@ class AppOperationalEndpoint:
             more = bool(failures) and bool(
                 store.list_active(limit=1, after=failures[-1].failure_id)
             )
-            return {
+            result = {
                 "mode": "alternate" if total else "normal",
                 "unresolved_count": total,
                 "observed_at": datetime.now(UTC).isoformat(),
@@ -285,6 +294,12 @@ class AppOperationalEndpoint:
                 ],
                 "next_cursor": failures[-1].failure_id if more else None,
             }
+            require_reporting_complete(self.home)
+            if self._reporting_complete is not None and self._reporting_complete() != revision:
+                raise OperationalStatusUnavailable(
+                    "operational reporting changed during inspection"
+                )
+            return result
 
     def history(self, *, failure_id, after="", limit=50):
         with (

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import re
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
@@ -153,6 +153,60 @@ CHANNEL_ROUTE_STATES = frozenset(("inactive", "enabled", "paused", "revoked"))
 
 
 @dataclass(frozen=True, slots=True, repr=False)
+class ChannelHostPolicy:
+    """Locally reviewed host execution limits, separate from provider settings."""
+
+    computer_predicates: tuple[Mapping, ...]
+    computer_allowance: int
+    lifetime_seconds: int
+
+    def __post_init__(self):
+        from branespace.kernel.domain.agents.sequential.admission.sequential_run_challenge_primitives import (
+            _validate_computer_predicates,
+        )
+
+        if (
+            not isinstance(self.computer_predicates, Sequence)
+            or isinstance(self.computer_predicates, str | bytes)
+            or not 1 <= len(self.computer_predicates) <= 16
+        ):
+            raise ValueError("invalid_channel_host_policy")
+        predicates = _validate_computer_predicates(
+            [to_json_compatible(item) for item in self.computer_predicates]
+        )
+        if any(p["approval_requirement"] != "per_operation" for p in predicates) or any(
+            type(value) is not int or not 1 <= value <= 86_400
+            for value in (self.computer_allowance, self.lifetime_seconds)
+        ):
+            raise ValueError("invalid_channel_host_policy")
+        object.__setattr__(
+            self, "computer_predicates", tuple(freeze_json_like(p) for p in predicates)
+        )
+
+    def payload(self):
+        return {
+            "schema_version": 1,
+            "computer_predicates": [to_json_compatible(item) for item in self.computer_predicates],
+            "computer_allowance": self.computer_allowance,
+            "lifetime_seconds": self.lifetime_seconds,
+        }
+
+    @classmethod
+    def from_payload(cls, value):
+        if (
+            not isinstance(value, Mapping)
+            or set(value)
+            != {"schema_version", "computer_predicates", "computer_allowance", "lifetime_seconds"}
+            or type(value["schema_version"]) is not int
+            or value["schema_version"] != 1
+        ):
+            raise ValueError("invalid_channel_host_policy")
+        return cls(
+            value["computer_predicates"], value["computer_allowance"], value["lifetime_seconds"]
+        )
+
+
+@dataclass(frozen=True, slots=True, repr=False)
 class ChannelRouteConfiguration:
     """Locally reviewed exact configuration; no grants are inferred from it."""
 
@@ -171,11 +225,15 @@ class ChannelRouteConfiguration:
     allow_review: bool
     allow_reply: bool
     direction: str = field(kw_only=True)
+    host_policy: ChannelHostPolicy | None = field(default=None, kw_only=True)
 
     def __post_init__(self):
         for name in self.__dataclass_fields__:
             value = getattr(self, name)
-            if name.startswith("allow_"):
+            if name == "host_policy":
+                if value is not None and type(value) is not ChannelHostPolicy:
+                    object.__setattr__(self, name, ChannelHostPolicy.from_payload(value))
+            elif name.startswith("allow_"):
                 if type(value) is not bool:
                     raise ValueError("invalid_channel_authorization")
             elif name == "direction":
@@ -194,7 +252,14 @@ class ChannelRouteConfiguration:
                 require_identity(value)
 
     def payload(self) -> dict:
-        return {name: to_json_compatible(getattr(self, name)) for name in self.__dataclass_fields__}
+        result = {
+            name: to_json_compatible(getattr(self, name))
+            for name in self.__dataclass_fields__
+            if name != "host_policy"
+        }
+        if self.host_policy is not None:
+            result["host_policy"] = self.host_policy.payload()
+        return result
 
     def binding(self, *, revision: int, host_generation: str) -> RemoteRouteBinding:
         return RemoteRouteBinding(

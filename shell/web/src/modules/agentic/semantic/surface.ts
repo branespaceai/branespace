@@ -15,6 +15,7 @@ interface SpatialSurfaceOptions {
     "projection" | "freshness" | "problem" | "invalidate" | "loadMore"
   >;
   readonly resolveMessagePresentation: AgenticSpatialSurfaceV3["resolveMessagePresentation"];
+  readonly previewArtifact?: NonNullable<AgenticSpatialSurfaceV3["previewArtifact"]>;
   readonly navigateToTarget?: (
     target: SpatialSemanticNavigationTarget,
   ) => Promise<boolean>;
@@ -69,6 +70,9 @@ export class SpatialSurfacePublisher {
       getTurnFacts: () => this.options.getTurnFacts?.() ?? [],
       getProviderBodies: () => this.options.getProviderBodies?.() ?? [],
       resolveMessagePresentation: this.options.resolveMessagePresentation,
+      ...(this.options.previewArtifact === undefined
+        ? {}
+        : { previewArtifact: this.options.previewArtifact }),
       navigateToTarget: (target) =>
         this.options.navigateToTarget?.(target) ?? Promise.resolve(false),
       subscribe: (listener) => {

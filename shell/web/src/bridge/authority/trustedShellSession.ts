@@ -42,6 +42,8 @@ import { createDomainRecordOperations } from "../records/domainRecordClient";
 import { createSpatialSemanticRecordOperations } from "../relevance/spatialSemanticRecordClient";
 import { createRelevanceSemanticRecordOperations } from "../relevance/relevanceSemanticRecordClient";
 import { createPluginViewOperations } from "../plugins/pluginViewClient";
+import { createChannelSetupOperations } from "../plugins/channelSetupClient";
+import type { ChannelSetupOperations } from "../../contracts/channels/channelSetup";
 import { createDefaultConnectionCredentialOperations } from "../connections/defaultConnectionCredentialClient";
 import { createConnectionOperations } from "../connections/connectionClient";
 import { createOAuthConnectionOperations } from "../connections/oauthConnectionClient";
@@ -114,6 +116,7 @@ export interface TrustedCommandOperations
     DomainRecordOperations,
     SpatialSemanticRecordOperations,
     PluginViewOperations,
+    ChannelSetupOperations,
     MemoryManagerOperations,
     MemoryRebuildOperations,
     DefaultConnectionCredentialOperations,
@@ -576,6 +579,10 @@ export function createTrustedShellSession(
       domainRecordAuthorities,
     ),
     ...createPluginViewOperations(routeClient),
+    ...createChannelSetupOperations(routeClient, () => {
+      if (!isActive() || !retainedPresenterMetadata) throw new Error("Channel setup authority unavailable.");
+      return retainedPresenterMetadata.presenterSessionId;
+    }, functionToolGrants),
     ...agentic.operations,
     ...browserBindings,
     async revokeBrowserBinding(

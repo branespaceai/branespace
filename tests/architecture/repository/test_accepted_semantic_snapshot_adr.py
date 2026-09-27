@@ -41,6 +41,18 @@ def _normalized_relevance_decision(number: str) -> str:
 
 
 class AcceptedSemanticSnapshotAdrTests(unittest.TestCase):
+    def test_cosine_presentation_amendment_retains_owner_and_ranking_boundaries(self) -> None:
+        decision = _normalized_relevance_decision("156")
+        for clause in (
+            "metric: cosine_similarity", "`[-1, 1]`", "score_details",
+            "original provider contribution, never the fused rank",
+            "preserving provider and federation order",
+            "any contribution is unqualified", "not cross-provider normalization",
+            "does not imply latest-prompt-only relevance",
+        ):
+            self.assertIn(clause, decision)
+        self.assertIn("2026-09-27", markdown_section(ADR_FILE.read_text(), "Status"))
+
     def test_adr_is_accepted_bounded_and_reciprocal(self) -> None:
         adr = ADR_FILE.read_text(encoding="utf-8")
         records = {number: contents for number, _, contents in adr_records()}
@@ -113,8 +125,9 @@ class AcceptedSemanticSnapshotAdrTests(unittest.TestCase):
         self.assertRegex(spine, re.compile(r"ADR-143\s*->\s*ADR-155"))
         self.assertRegex(spine, re.compile(r"ADR-154\s*->\s*ADR-155"))
         self.assertRegex(spine, re.compile(r"ADR-148\s*->\s*ADR-155"))
-        self.assertIn("The next eligible number is `169`", " ".join(register.split()))
-        self.assertIn("The next eligible number is `169`", " ".join(legacy_map.split()))
+        next_number = max(int(number) for number, _, _ in adr_records()) + 1
+        self.assertIn(f"The next eligible number is `{next_number}`", " ".join(register.split()))
+        self.assertIn(f"The next eligible number is `{next_number}`", " ".join(legacy_map.split()))
 
 
 class AcceptedRelevanceAdrTests(unittest.TestCase):
@@ -275,8 +288,9 @@ class AcceptedRelevanceAdrTests(unittest.TestCase):
             RELEVANCE_ADR_FILES["161"].read_text(encoding="utf-8"),
         )
         self.assertIn("host-private pure planner", " ".join(register.split()))
-        self.assertIn("The next eligible number is `169`", " ".join(register.split()))
-        self.assertIn("The next eligible number is `169`", " ".join(legacy.split()))
+        next_number = max(int(number) for number, _, _ in adr_records()) + 1
+        self.assertIn(f"The next eligible number is `{next_number}`", " ".join(register.split()))
+        self.assertIn(f"The next eligible number is `{next_number}`", " ".join(legacy.split()))
 
 
 if __name__ == "__main__":

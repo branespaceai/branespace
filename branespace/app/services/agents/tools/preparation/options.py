@@ -12,6 +12,7 @@ from pathlib import Path
 
 from branespace.app.runtime.plugins.sources import discover_source_plugins
 from branespace.app.services.agents.tools.preparation.selection import tool_selection_metadata
+from branespace.app.services.agents.tools.preparation.services import prepare_tool_services
 from branespace.app.services.agents.tools.preparation.tools import (
     resolve_model_tool_contract_compatibility,
     resolve_typed_tool_projection,
@@ -340,10 +341,26 @@ class FunctionToolOptionsCatalog:
             maximum=MAX_OPTIONS,
         )
         bindings = _typed_bindings(
-            fresh, query, compatibility.digest, model_digest, secretless_manifests, oauth
+            fresh,
+            query,
+            compatibility.digest,
+            model_digest,
+            secretless_manifests,
+            oauth,
+            home=self._home,
+            roots=self._roots,
+            mounted=self._mounted,
         )
         mounted_bindings = _typed_bindings(
-            generation, query, compatibility.digest, model_digest, secretless_manifests, oauth
+            generation,
+            query,
+            compatibility.digest,
+            model_digest,
+            secretless_manifests,
+            oauth,
+            home=self._home,
+            roots=self._roots,
+            mounted=self._mounted,
         )
         if (
             bindings != mounted_bindings
@@ -427,6 +444,10 @@ def _typed_bindings(
     model_digest: str,
     secretless_manifests: Mapping[str, str],
     oauth_authorizations=(),
+    *,
+    home=None,
+    roots=(),
+    mounted=None,
 ) -> tuple[SavedToolBinding, ...]:
     identifiers = sorted(
         islice(
@@ -443,6 +464,29 @@ def _typed_bindings(
     bindings = []
     for identity in identifiers:
         resolved = resolve_typed_tool_projection(runtime, projection_id=identity)
+        if resolved.family.execution_context is not None:
+            try:
+                services = prepare_tool_services(
+                    home=home,
+                    plugin_source_roots=roots,
+                    mounted_runtime=mounted,
+                    resolved=resolved,
+                )
+                bindings.append(
+                    resolved.saved_execution_binding(
+                        binding_id=str(
+                            uuid.uuid5(uuid.UUID(query.tool_options_snapshot_id), identity)
+                        ),
+                        snapshot_id=query.tool_options_snapshot_id,
+                        ordinal=1,
+                        model_compatibility_digest=compatibility_digest,
+                        model_options_observation_digest=model_digest,
+                        host_service_bindings=services.bindings,
+                    )
+                )
+            except ValueError:
+                continue
+            continue
         if resolved.handler.accepts_context:
             if (
                 resolved.effective_policy["network_policy_class"] != "none"

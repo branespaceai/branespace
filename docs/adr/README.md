@@ -145,6 +145,20 @@ otherwise it merely builds on the prior decision.
 
 ## Current Decision Spine
 
+ADR-159's owner-approved 2026-09-27 generic execution-context amendment admits
+plugin-defined typed tools with optional, finite host-service dependencies and
+an invocation-bound effect acknowledgement. The generic SDK owns no application
+grammar. Saved v2 bindings seal the context and service fingerprints; existing
+v1 bindings retain their exact semantics. ADR-150/154 admit canonical records as
+one optional service through their existing authority and mutation owners.
+Service authority remains conjunctive with Agent tool grants. This introduces
+neither SQL into Core nor a replacement for existing CRUD contracts.
+
+ADR-153's owner-approved 2026-09-27 appearance amendment permits an opt-in,
+bounded presentation subscription on existing installed-view bridges. Effective
+theme values update the same frame; records, effects, consent, verified assets
+and prior views' unsolicited traffic remain unchanged. UIKit use is optional.
+
 ADR-153's owner-approved 2026-09-25 amendment adds v3 contextual installed
 plugin views. Exact verified renderers bind to current authority-qualified
 subjects under ephemeral renderer-and-conversation disclosure consent; semantic
@@ -162,6 +176,20 @@ Exact account/chat/participant and Profile bindings govern a dedicated remote
 origin. Core owns canonical admissions, single-use approvals, disclosure and
 uncertain delivery; verified plugins own bounded transport. It amends
 ADR-004/016/023/123/134/147/159 only for that route; local authority remains exact.
+The 2026-09-27 clarification locates local setup in a contract-derived trusted
+module, retains distinct native capabilities and a separately reviewed Core
+host policy, and binds managed listening to Core lifetime after turn recovery.
+The coordinated ADR-023/170 origin clarification keeps surface allowlists at
+outer command admission. Bound internal model operations retain exact origin
+provenance, parent authority and child grants without another surface allowlist;
+this admits no new public command origin or invocation route.
+The coordinated ADR-159/170 2026-09-27 remote preflight amendment permits one
+bounded catalog refresh per selected source/client/connection before a fresh
+admitted remote task, using the unchanged paired Profile and existing exact
+catalog grants. Private route custody and canonical operation deduplication
+retain all currentness, mismatch and uncertainty fences. Missing/changed
+authority fails closed; no generic remote catalog command, new grant, changed
+catalog adoption, uncertain retry or retained-Run renewal is added.
 
 ADR-169 owns a durable local-operator notification inbox and read-only ongoing
 work projection. Read/dismiss state is independent of operational recovery.
@@ -256,6 +284,9 @@ distinguishes ADR-156's proved completed response rejection from uncertain
 execution. Exact-scope successful work and owner startup reconciliation can
 publish conditional resolution; plugin identities and repair algorithms never
 enter the shared kernel lifecycle. Historical unknown effects remain unchanged.
+Its 2026-09-27 clarification permits recovery of reporting completeness through
+the existing operation owner's exact custody and atomic startup reconciliation.
+It admits no effect replay or automatic removal of anonymous lost-report evidence.
 
 ```text
 global operational envelope and owner-specific recovery
@@ -1117,6 +1148,14 @@ versioned federation. Raw scores merge only under one exact ranking space;
 otherwise federation combines bounded ordinal ranks and preserves explicit
 coverage, freshness, provenance, and partial-failure state. The contract grants
 neither source reads nor Agent-context release.
+
+ADR-156's owner-approved 2026-09-27 amendment admits optional provider-declared
+raw cosine metadata, preserved with exact score identities on original
+contributions and message projections. The Shell may filter visibility by that
+qualified value while preserving ordinal order and retaining explicitly
+unqualified evidence. It changes neither cross-space comparability nor ranking,
+query aggregation, canonical reads, authority, or legacy score meaning; ADR-155
+records the reciprocal presentation-only clarification.
 
 ADR-157 admits exact bounded text, raster-image, and raster-region semantic
 material plus a separate `model.embed.multimodal.v1` contract, vector-space

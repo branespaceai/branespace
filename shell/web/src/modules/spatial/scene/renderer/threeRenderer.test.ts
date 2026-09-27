@@ -245,10 +245,9 @@ describe("ThreeSpatialRenderer", () => {
     const satellite = gpuScene.getObjectByName(
       "semantic-satellite:stable-satellite",
     ) as THREE.Object3D;
-    expect(screenPoint(primary.position, camera, viewport)).toEqual({
-      x: messageRect.left + messageRect.width * 0.5,
-      y: messageRect.top + messageRect.height * 0.5,
-    });
+    // The primary materializes from the topology's core rather than from its
+    // reader rectangle; the satellite still rises from its fresh rectangle.
+    expect(primary.position.distanceTo(new THREE.Vector3(0, 0, -9.5))).toBeLessThan(2.5);
     expect(screenPoint(satellite.position, camera, viewport)).toEqual({
       x: semanticRect.left + semanticRect.width * 0.5,
       y: semanticRect.top + semanticRect.height * 0.5,

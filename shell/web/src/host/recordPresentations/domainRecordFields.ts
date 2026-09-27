@@ -1,8 +1,6 @@
 import type {
-  DomainRecordControlKind,
   DomainRecordDocument,
   DomainRecordPresentation,
-  DomainRecordPresentationField,
   DomainRecordType,
 } from "../../contracts/records/domainRecords";
 
@@ -15,84 +13,6 @@ export type DomainRecordReferenceOptions = ReadonlyMap<
   string,
   readonly DomainRecordReferenceOption[]
 >;
-
-export function renderField(
-  recordType: DomainRecordType,
-  presentationField: DomainRecordPresentationField,
-  value: unknown,
-  referenceOptions: readonly DomainRecordReferenceOption[],
-): HTMLElement {
-  const schema = recordType.fields.find(
-    (candidate) => candidate.fieldId === presentationField.name,
-  );
-  if (schema === undefined) throw new TypeError("Presentation field schema is unavailable.");
-  const label = document.createElement("label");
-  label.className = "domain-record-field";
-  const caption = document.createElement("span");
-  caption.textContent = presentationField.label;
-  let control: HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement;
-  if (presentationField.control === "multiline_text" || presentationField.control === "tags") {
-    control = document.createElement("textarea");
-    if (presentationField.control === "tags") {
-      control.rows = 3;
-      control.value = Array.isArray(value)
-        ? value.filter((item): item is string => typeof item === "string").join("\n")
-        : "";
-      control.setAttribute("aria-description", "Enter one value per line.");
-    } else {
-      control.rows = 5;
-      control.value = typeof value === "string" ? value : "";
-    }
-  } else if (
-    presentationField.control === "select" ||
-    presentationField.control === "record_reference"
-  ) {
-    control = document.createElement("select");
-    if (!schema.required) {
-      const empty = document.createElement("option");
-      empty.value = "";
-      empty.textContent = "None";
-      control.append(empty);
-    }
-    const options = presentationField.control === "record_reference"
-      ? referenceOptions
-      : (schema.enumValues ?? []).map((item) => ({ value: item, label: item }));
-    for (const item of options) {
-      const option = document.createElement("option");
-      option.value = item.value;
-      option.textContent = item.label;
-      option.selected = item.value === value;
-      control.append(option);
-    }
-  } else {
-    control = document.createElement("input");
-    if (presentationField.control === "integer") {
-      control.type = "number";
-      control.step = "1";
-      control.min = String(schema.minimum ?? Number.MIN_SAFE_INTEGER);
-      control.max = String(schema.maximum ?? Number.MAX_SAFE_INTEGER);
-      control.value = typeof value === "number" ? String(value) : "";
-    } else {
-      control.type = inputType(presentationField.control);
-      control.value = typeof value === "string" ? value : "";
-    }
-  }
-  control.className = control instanceof HTMLSelectElement ? "br-input br-native-select" : "br-input";
-  control.name = presentationField.name;
-  control.required = schema.required;
-  if (control instanceof HTMLInputElement || control instanceof HTMLTextAreaElement) {
-    control.maxLength = schema.valueKind === "tags"
-      ? Math.min(32_768, schema.maxLength * (schema.maxItems ?? 1))
-      : schema.maxLength;
-  }
-  label.append(caption, control);
-  if (presentationField.control === "tags") {
-    const hint = document.createElement("small");
-    hint.textContent = "One value per line";
-    label.append(hint);
-  }
-  return label;
-}
 
 export function documentFromForm(
   form: HTMLFormElement,
@@ -131,6 +51,7 @@ export function documentFromForm(
       } else {
         const integer = Number(control.value);
         if (
+          control.value.trim().length === 0 ||
           !Number.isSafeInteger(integer) ||
           integer < (schema.minimum ?? Number.MIN_SAFE_INTEGER) ||
           integer > (schema.maximum ?? Number.MAX_SAFE_INTEGER)
@@ -146,8 +67,4 @@ export function documentFromForm(
     }
   }
   return result as DomainRecordDocument;
-}
-
-function inputType(control: DomainRecordControlKind): "text" | "email" | "tel" {
-  return control === "email" ? "email" : control === "tel" ? "tel" : "text";
 }

@@ -4,6 +4,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from ..scoring.schemas import RelevanceScoreDetailsResponse
 from .contracts import (
     SpatialSemanticNeighborhoodPageProjection,
     SpatialSemanticNeighborhoodProjection,
@@ -125,6 +126,7 @@ class SpatialSemanticNeighborhoodPageEdgeResponse(BaseModel):
     kind: Literal["semantic_similarity"]
     score: float = Field(ge=-1.0, le=1.0)
     rank: int = Field(ge=1, le=256)
+    score_details: RelevanceScoreDetailsResponse | None = None
 
 
 class SpatialSemanticNeighborhoodPageResponse(BaseModel):
@@ -180,6 +182,10 @@ class SpatialSemanticNeighborhoodPageResponse(BaseModel):
                     kind=edge.kind,
                     score=edge.score,
                     rank=edge.rank,
+                    score_details=(
+                        None if edge.score_details is None
+                        else RelevanceScoreDetailsResponse.model_validate(dict(edge.score_details))
+                    ),
                 )
                 for edge in projection.edges
             ],

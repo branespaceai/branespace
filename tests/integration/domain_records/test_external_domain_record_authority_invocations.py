@@ -178,7 +178,7 @@ class ExternalDomainRecordAuthorityInvocationTests(_ExternalAuthorityInvocationF
                 self.assertEqual(self.vault.read_calls, [])
 
         non_inspection = self._invoke(
-            _request("query"),
+            _request("semantic_snapshot"),
             expected_authority_scope_digest=self.scope.digest,
         )
         self.assertEqual(non_inspection.invocation_state, "unavailable")

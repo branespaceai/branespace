@@ -109,6 +109,75 @@
   background: var(--spatial-reader-surface);
 }
 
+/* A thumbnail is the preview trigger: one click opens the exact file in the
+   conversation's own dialog. Other files list beneath with the same action. */
+.spatial-inspector__thumbnail-button {
+  display: block;
+  width: 100%;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  border-radius: var(--br-radius-control);
+  background: transparent;
+  box-shadow: none;
+  cursor: zoom-in;
+}
+
+.spatial-inspector__thumbnail-button:hover .spatial-inspector__thumbnail,
+.spatial-inspector__thumbnail-button:focus-visible .spatial-inspector__thumbnail {
+  outline: 1px solid color-mix(in srgb, var(--spatial-hologram) 70%, transparent);
+}
+
+.spatial-inspector__files {
+  display: grid;
+  gap: 4px;
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.spatial-inspector__files[hidden] {
+  display: none;
+}
+
+.spatial-inspector__file {
+  display: grid;
+  grid-template-areas:
+    "name open"
+    "meta open";
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  column-gap: 8px;
+  padding: 6px 8px;
+  border: 1px solid color-mix(in srgb, var(--br-border) 80%, transparent);
+  border-radius: var(--br-radius-control);
+  background: var(--spatial-reader-surface);
+}
+
+.spatial-inspector__file-name {
+  grid-area: name;
+  overflow: hidden;
+  font-size: 0.68rem;
+  font-weight: 550;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.spatial-inspector__file-meta {
+  grid-area: meta;
+  overflow: hidden;
+  color: var(--spatial-muted);
+  font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  font-size: 0.56rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.spatial-inspector__file-open {
+  grid-area: open;
+  font-size: 0.64rem;
+}
+
 /* Core's facts as chips: the value reads, the label stays for assistive tech. */
 .spatial-inspector__chips {
   display: flex;
@@ -692,6 +761,9 @@
 
   .product-shell .spatial-enhancement[data-reader-layout="grid"]:not(.spatial-enhancement--full) .spatial-reader-semantic-footer {
     display: flex;
+    /* Let intrinsic height shrink after a narrow layout becomes wider. */
+    align-self: start;
+    flex-wrap: wrap;
     align-items: center;
     justify-content: space-between;
     gap: 12px;
@@ -700,6 +772,12 @@
     color: var(--spatial-muted);
     font-size: 0.68rem;
   }
+
+  .spatial-reader-semantic-count { flex: 1 1 170px; }
+  .spatial-reader-semantic-filter { flex: 1 1 160px; min-width: 130px; max-width: 220px; }
+  .spatial-threshold__heading { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+  .spatial-threshold__value { font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .spatial-reader-semantic-unscored { flex-basis: 100%; }
 
   .product-shell .spatial-enhancement[data-reader-layout="grid"]:not(.spatial-enhancement--full) .spatial-reader-semantic-footer[hidden] {
     display: none;

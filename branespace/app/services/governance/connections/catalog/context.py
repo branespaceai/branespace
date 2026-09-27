@@ -37,15 +37,19 @@ class _CatalogContext:
         "_bearer",
         "_raw_admission",
         "_reflection_fence_unconfirmed",
+        "_require_parent_current",
     )
 
-    def __init__(self, owner, requirement, scope, route, record, pin, cutoff):
+    def __init__(
+        self, owner, requirement, scope, route, record, pin, cutoff, *, require_parent_current=None
+    ):
         self._owner, self._requirement, self._scope = owner, requirement, scope
         self._route, self._record, self._pin = route, record, pin
         self._cutoff, self._thread = cutoff, current_thread()
         self._open, self._attempted, self._acknowledged, self._poisoned = True, False, False, False
         self._bearer, self._raw_admission = None, None
         self._reflection_fence_unconfirmed = False
+        self._require_parent_current = require_parent_current
 
     def __repr__(self):
         return "<private catalog operation context>"
@@ -154,6 +158,11 @@ class _CatalogContext:
         ):
             raise RemoteCatalogContextUnavailable
         self._scope._run_while_active(lambda: None)
+        if self._require_parent_current is not None:
+            try:
+                self._require_parent_current()
+            except Exception:
+                self._unavailable()
 
     def _close(self):
         self._open = False

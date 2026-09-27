@@ -537,6 +537,7 @@ describe("Spatial semantic surface interaction", () => {
   );
 
   test("does not render semantic targets attributed to another provider plugin", async () => {
+    vi.useFakeTimers();
     let contribution: ExtensionContribution<AgenticSpatialSurfaceV3> | undefined;
     const module = createSpatialModule();
     const runtime = await module.activate({
@@ -618,6 +619,8 @@ describe("Spatial semantic surface interaction", () => {
     expect(container.querySelectorAll(".spatial-alternative__item")).toHaveLength(
       0,
     );
+    expect(document.body.querySelector<HTMLElement>(".spatial-status")?.hidden).toBe(true);
+    await vi.advanceTimersByTimeAsync(5_000);
     expect(document.body.querySelector(".spatial-status")?.textContent).toContain(
       "The related-item view could not be displayed.",
     );

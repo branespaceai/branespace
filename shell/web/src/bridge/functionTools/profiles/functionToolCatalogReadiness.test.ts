@@ -205,6 +205,44 @@ describe("explicit saved Profile catalog preflight", () => {
     expect(client.post).toHaveBeenCalledTimes(2);
   });
 
+  test("a confirmed reservation rollback permits a new explicit attempt without latching uncertainty", async () => {
+    const { operations, client } = bridge();
+    client.post.mockResolvedValueOnce(operation({ status: "unavailable", dispatch_status: "not_started",
+      expires_at_epoch_ms: null }));
+    await expect(operations.refreshFunctionToolCatalogs(request)).rejects.toMatchObject({ state: "unavailable" });
+    expect(client.post).toHaveBeenCalledTimes(1);
+    await expect(operations.refreshFunctionToolCatalogs(request)).resolves.toBeUndefined();
+    expect(client.post).toHaveBeenCalledTimes(2);
+    expect(client.post.mock.calls[0]![1].body).not.toEqual(client.post.mock.calls[1]![1].body);
+  });
+
+  test("a definite review conflict permits another explicit review without replaying its request", async () => {
+    const { operations, client } = bridge();
+    client.post.mockRejectedValueOnce(new ApiClientError("private detail", "http", 409));
+    await expect(operations.refreshFunctionToolCatalogs(request)).rejects.toMatchObject({ state: "conflict" });
+    expect(client.post).toHaveBeenCalledTimes(1);
+    await expect(operations.refreshFunctionToolCatalogs(request)).resolves.toBeUndefined();
+    expect(client.post).toHaveBeenCalledTimes(2);
+    expect(client.post.mock.calls[0]![1].body).not.toEqual(client.post.mock.calls[1]![1].body);
+  });
+
+  test.each(["started", "unknown"])("unavailable discovery with %s dispatch stays unknown and cannot retry", async (dispatch) => {
+    const { operations, client } = bridge();
+    client.post.mockResolvedValueOnce(operation({ status: "unavailable", dispatch_status: dispatch,
+      expires_at_epoch_ms: null }));
+    await expect(operations.refreshFunctionToolCatalogs(request)).rejects.toMatchObject({ state: "outcome_unknown" });
+    await expect(operations.refreshFunctionToolCatalogs(request)).rejects.toMatchObject({ state: "outcome_unknown" });
+    expect(client.post).toHaveBeenCalledTimes(1);
+  });
+
+  test("an unclassified server failure remains unknown even without a newer catalog operation", async () => {
+    const { operations, client } = bridge();
+    client.post.mockRejectedValueOnce(new ApiClientError("private detail", "http", 503));
+    await expect(operations.refreshFunctionToolCatalogs(request)).rejects.toMatchObject({ state: "outcome_unknown" });
+    await expect(operations.refreshFunctionToolCatalogs(request)).rejects.toMatchObject({ state: "outcome_unknown" });
+    expect(client.post).toHaveBeenCalledTimes(1);
+  });
+
   test.each(["observed", "rejected"])("an explicit unknown dispatch remains unknown despite %s metadata", async (status) => {
     const { operations, client } = bridge();
     client.post.mockResolvedValueOnce(operation({ status, dispatch_status: "unknown" }));

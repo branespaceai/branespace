@@ -48,7 +48,11 @@ Branespace is currently a local-first, same-user, trusted-host system:
   Chat access, model/context authority, approval-detail disclosure and answer
   disclosure are distinct local authorizations. Remote decisions are expiring,
   single-use, exact-operation consent within existing grants; they cannot create
-  grants or administrative authority. Restart, revocation and uncertain delivery
+  grants or administrative authority. A fresh admitted task may refresh expired
+  catalog readiness for the unchanged paired Profile under existing exact
+  grants and live route custody. Missing or changed authority fails closed;
+  no generic remote catalog command, uncertain retry or live-Run renewal is added.
+  Restart, revocation and uncertain delivery
   invalidate outstanding decisions. A channel acknowledgement is not delivery,
   and uncertain effects are never automatically retried. iMessage self-chat
   trusts devices sharing the Apple Account, not an attested iPhone. The native
@@ -426,6 +430,15 @@ Branespace is currently a local-first, same-user, trusted-host system:
   configuration facts never cache active permission, credential-use authority,
   catalog readiness extensions or per-Run resource custody. Revocation and
   exact grant matching remain live checks at execution boundaries.
+- ADR-159's optional typed-tool execution context is invocation-bound, revocable
+  and limited to declared, sealed host services. Business arguments cannot
+  select services, caller identities, credentials or source authority. Tool
+  grants do not replace the selected service's current permissions. Provider
+  effect acknowledgements are contract claims within the installed-plugin trust
+  model, not independent proof or code containment; host-observed effects remain
+  authoritative and post-dispatch uncertainty forbids automatic replay. The
+  canonical record adapter reuses existing CRUD, source guards and revision
+  checks. The generic tool SDK interprets no SQL or plugin business grammar.
 - Managed startup reconciliation may rebind an unchanged Memory settings
   document from an older immutable plugin release only after proving the exact
   deterministic managed default, current inference and embedding default
@@ -478,6 +491,10 @@ Branespace is currently a local-first, same-user, trusted-host system:
   closing its frame does not cancel an already dispatched effect. This profile
   admits neither newly generated executable assets nor remote view URLs and
   does not strengthen the iframe containment claims below.
+- ADR-153 views may opt in to closed host appearance updates on their existing
+  mount-bound port. These contain effective theme values only, grant no settings
+  or data access, and stop on teardown; a theme change does not recreate a view
+  or renew its authority.
 - An ADR-153 frame is an authority reduction, not malicious-code containment.
   It uses an opaque origin, exactly `sandbox="allow-scripts"`, a closed
   `MessagePort`, and a child CSP with no connection, frame, worker, form, or

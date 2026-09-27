@@ -7,12 +7,6 @@ from branespace.app.services.extensions.runtime import PluginRuntimeLoadingResul
 from branespace.app.services.extensions.runtime.mounted.mounted_currentness import (
     _PublishedRuntimeParticipant,
 )
-from branespace.kernel.domain.governance.commands import (
-    INTERNAL_RELEVANCE_PROJECTION_MAINTENANCE_COMMAND_ORIGIN,
-    INTERNAL_RELEVANCE_QUERY_COMMAND_ORIGIN,
-    LOCAL_CLI_COMMAND_ORIGIN,
-    LOCAL_HTTP_COMMAND_ORIGIN,
-)
 from branespace.kernel.domain.models.model_embedding import (
     MODEL_EMBED_CAPABILITY_NAME,
     MODEL_EMBED_DOCUMENT_PURPOSE,
@@ -48,12 +42,6 @@ _BOUND_RESULT_REASONS = {
     "response_invalid": _BOUND_EMBEDDING_RESPONSE_INVALID_REASON,
     "outcome_unknown": _BOUND_EMBEDDING_OUTCOME_UNKNOWN_REASON,
 }
-_BOUND_COMMAND_ORIGINS = (
-    LOCAL_CLI_COMMAND_ORIGIN,
-    LOCAL_HTTP_COMMAND_ORIGIN,
-    INTERNAL_RELEVANCE_QUERY_COMMAND_ORIGIN,
-    INTERNAL_RELEVANCE_PROJECTION_MAINTENANCE_COMMAND_ORIGIN,
-)
 _BOUND_PURPOSES = (MODEL_EMBED_QUERY_PURPOSE, MODEL_EMBED_DOCUMENT_PURPOSE)
 
 

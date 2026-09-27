@@ -1,0 +1,155 @@
+import * as THREE from "three";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { DomAnchorProvider } from "../geometry/domAnchorProvider";
+import { SemanticParticleField } from "./semanticParticleField";
+import {
+  cloneAnchor,
+  fakeCanvasContext,
+  messageAnchor,
+  mockRect,
+  rect,
+} from "./fixtures.test.fixture";
+
+function brightness(colors: THREE.BufferAttribute | THREE.InterleavedBufferAttribute, vertex: number): number {
+  return colors.getX(vertex) + colors.getY(vertex) + colors.getZ(vertex);
+}
+
+function mountField() {
+  const scene = new THREE.Scene();
+  const camera = new THREE.PerspectiveCamera(48, 2, 0.1, 100);
+  camera.position.set(0, 0, 4);
+  camera.lookAt(0, 0, -5.3);
+  camera.updateProjectionMatrix();
+  camera.updateMatrixWorld();
+  const canvas = document.createElement("canvas");
+  mockRect(canvas, rect(0, 0, 1000, 500));
+  const coordinates = new DomAnchorProvider(camera, canvas);
+  const field = new SemanticParticleField(scene, camera, canvas, coordinates);
+  const anchorA = { ...messageAnchor(), id: "message-a" };
+  const shift = new THREE.Vector3(4, 0, -1);
+  const anchorB = {
+    ...cloneAnchor(anchorA),
+    id: "message-b",
+    world: anchorA.world.clone().add(shift),
+    leftWorld: anchorA.leftWorld.clone().add(shift),
+    rightWorld: anchorA.rightWorld.clone().add(shift),
+    centerWorld: anchorA.centerWorld.clone().add(shift),
+  };
+  field.sync(
+    [
+      { id: "shared", type: "Related response", title: "Shared neighbor", summary: "Two messages" },
+      { id: "other", type: "Related question", title: "Other neighbor", summary: "Message B only" },
+    ],
+    [
+      { anchorId: "message-a", satelliteId: "shared", similarity: 0.96, rank: 1 },
+      { anchorId: "message-b", satelliteId: "shared", similarity: 0.92, rank: 2 },
+      { anchorId: "message-b", satelliteId: "other", similarity: 0.84, rank: 3 },
+    ],
+  );
+  field.setMode("sphere");
+  field.setAnchors(new Map([[anchorA.id, anchorA], [anchorB.id, anchorB]]));
+  field.setInteraction({});
+  field.update(1 / 60, true);
+  return { scene, field, anchorA, anchorB };
+}
+
+describe("semanticParticleField reactive particles", () => {
+  beforeEach(() => {
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockImplementation(
+      () => fakeCanvasContext() as unknown as CanvasRenderingContext2D,
+    );
+  });
+
+  afterEach(() => vi.restoreAllMocks());
+
+  test("lights edges from the hovered end and scans a pulse toward the other end", () => {
+    const { scene, field, anchorA } = mountField();
+    const edges = scene.getObjectByName("semantic-relation-edges") as THREE.LineSegments;
+    const pulses = scene.getObjectByName("semantic-relation-pulses") as THREE.LineSegments;
+    const shared = scene.getObjectByName("semantic-satellite:shared") as THREE.Mesh;
+    expect(pulses.visible).toBe(false);
+
+    field.setInteraction({ hoveredSatelliteId: "shared" });
+    field.update(1 / 60, false);
+    const colors = edges.geometry.getAttribute("color");
+    expect(edges.visible).toBe(true);
+    expect(edges.geometry.drawRange.count).toBe(4);
+    // Vertex order is [anchor, satellite]; the hovered satellite is the bright end.
+    expect(brightness(colors, 1)).toBeGreaterThan(brightness(colors, 0));
+    expect(pulses.visible).toBe(true);
+    expect(pulses.geometry.drawRange.count).toBe(4);
+    const positions = pulses.geometry.getAttribute("position");
+    // The pulse leaves the hovered particle and travels toward its anchor.
+    const head = new THREE.Vector3(positions.getX(1), positions.getY(1), positions.getZ(1));
+    const first = head.distanceTo(shared.position);
+    field.update(0.25, false);
+    const later = new THREE.Vector3(positions.getX(1), positions.getY(1), positions.getZ(1));
+    expect(later.distanceTo(shared.position)).toBeGreaterThan(first);
+    expect(later.distanceTo(anchorA.world)).toBeLessThan(head.distanceTo(anchorA.world));
+    // The pulse is hot so the bloom pass reads it as light.
+    const pulseColors = pulses.geometry.getAttribute("color");
+    expect(brightness(pulseColors, 1)).toBeGreaterThan(brightness(colors, 1) * 2);
+
+    // A still frame keeps the lit edge but shows no moving pulse.
+    field.update(1 / 60, true);
+    expect(edges.visible).toBe(true);
+    expect(pulses.visible).toBe(false);
+
+    // Hovering a message lights its edges from the message end instead.
+    field.setInteraction({ hoveredPrimaryId: "message-b" });
+    field.update(1 / 60, false);
+    expect(edges.geometry.drawRange.count).toBe(4);
+    expect(brightness(colors, 0)).toBeGreaterThan(brightness(colors, 1));
+    expect(pulses.visible).toBe(true);
+
+    field.setInteraction({});
+    field.update(1 / 60, false);
+    expect(edges.visible).toBe(false);
+    expect(pulses.visible).toBe(false);
+    field.dispose();
+    expect(scene.getObjectByName("semantic-relation-pulses")).toBeUndefined();
+  });
+
+  test("snaps a bracket reticle onto the hovered, else selected, particle and settles", () => {
+    const { scene, field } = mountField();
+    const reticle = scene.getObjectByName("semantic-satellite-reticle") as THREE.LineSegments;
+    const shared = scene.getObjectByName("semantic-satellite:shared") as THREE.Mesh;
+    const other = scene.getObjectByName("semantic-satellite:other") as THREE.Mesh;
+    expect(reticle.visible).toBe(false);
+    expect(reticle.geometry.getAttribute("position").count).toBe(16);
+
+    field.setInteraction({ hoveredSatelliteId: "shared" });
+    expect(field.update(1 / 60, false)).toBe(true);
+    expect(reticle.visible).toBe(true);
+    expect(reticle.position.distanceTo(shared.position)).toBeLessThan(1e-6);
+    expect(reticle.quaternion.angleTo(shared.quaternion)).toBeLessThan(1e-6);
+    const landing = reticle.scale.x;
+    let frames = 0;
+    let moving = true;
+    while (moving && frames < 120) {
+      moving = field.update(1 / 60, false);
+      frames += 1;
+    }
+    // The snap comes from outside and lands with the particle's own hover
+    // spring; once settled nothing asks for more frames: the scan pulse rides
+    // frames other motion (or the heartbeat) already requested.
+    expect(frames).toBeLessThan(120);
+    expect(reticle.scale.x).toBeLessThan(landing);
+    expect(reticle.scale.x).toBeGreaterThan(shared.scale.x * 2.15);
+    expect(field.update(1 / 60, false)).toBe(false);
+
+    // Selection keeps a reticle when nothing is hovered; hover wins over it.
+    field.setInteraction({ selectedSatelliteId: "other" });
+    field.update(1 / 60, true);
+    expect(reticle.visible).toBe(true);
+    expect(reticle.position.distanceTo(other.position)).toBeLessThan(1e-6);
+    field.setInteraction({ selectedSatelliteId: "other", hoveredSatelliteId: "shared" });
+    field.update(1 / 60, true);
+    expect(reticle.position.distanceTo(shared.position)).toBeLessThan(1e-6);
+
+    field.setMode("reader");
+    field.update(1 / 60, true);
+    expect(reticle.visible).toBe(false);
+    field.dispose();
+  });
+});

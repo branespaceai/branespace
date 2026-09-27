@@ -1,4 +1,5 @@
 import type { Disposable } from "../../../composition/contracts";
+import { validSpatialRelevanceScores } from "../../../contracts/relevance/scoreValidation";
 import {
   SPATIAL_RELEVANCE_RECORD_NEIGHBORHOOD_SCHEMA_ID,
   SPATIAL_SEMANTIC_RECORD_NEIGHBORHOOD_V2_SCHEMA_ID,
@@ -359,6 +360,9 @@ export class SpatialRecordNeighborhood {
         (projection.schemaId !== SPATIAL_RELEVANCE_RECORD_NEIGHBORHOOD_SCHEMA_ID ||
           projection.federationState === "complete"))
         return;
+      if (projection.edges.some(edge => !validSpatialRelevanceScores(edge.relevanceScores))) {
+        throw new TypeError("Spatial record relevance score is invalid.");
+      }
       this.#domainRecordNeighborhood = projection;
       if (projection.schemaId ===
         SPATIAL_RELEVANCE_RECORD_NEIGHBORHOOD_SCHEMA_ID) {

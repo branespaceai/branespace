@@ -1,17 +1,77 @@
 """Durable query completion and its atomic operational-status observation."""
 
+import logging
 from collections.abc import Callable
 from contextlib import suppress
+from uuid import UUID
 
 from branespace.app.services.operational_failures.commands import (
     mark_reporting_unavailable,
     service_for_connection,
 )
 from branespace.app.services.operational_failures.query import publish_query_settlement
+from branespace.app.services.relevance.maintenance.diagnostics import failure_evidence
 from branespace.data_layer.sqlite.relevance.queries.store import SQLiteRelevanceQueryOperationStore
-from branespace.kernel.domain.relevance.query_operations import RelevanceQueryOperationState
+from branespace.kernel.domain.relevance.query_operations import (
+    RelevanceQueryOperationRecord,
+    RelevanceQueryOperationState,
+)
 
 from .preparation_values import _timestamp
+
+_LOGGER = logging.getLogger(__name__)
+
+
+class _ReceiptIdentityUnavailable(ValueError):
+    """Retained metadata cannot prove custody of the durable operation."""
+
+
+def _require_same_operation(operation, current) -> None:
+    if current is None or any(
+        getattr(operation, field) != getattr(current, field)
+        for field in (
+            "operation_id",
+            "operation_nonce",
+            "operation_kind",
+            "runtime_generation",
+            "route_key_digest",
+            "operation_route_digest",
+            "source_plugin_id",
+            "provider_plugin_id",
+            "authority_id",
+            "caller_plugin_id",
+            "purpose_id",
+            "focus_digest",
+            "focus_session_id",
+            "created_at",
+        )
+    ):
+        raise _ReceiptIdentityUnavailable("Query receipt identity is unavailable.")
+    if (
+        operation.authority_scope_digest is not None
+        and operation.authority_scope_digest != current.authority_scope_digest
+    ):
+        raise _ReceiptIdentityUnavailable("Query receipt authority is unavailable.")
+
+
+def _report_settlement_failure(operation, error: Exception) -> None:
+    """Log host locations only; diagnostics cannot settle or replay a query."""
+    with suppress(Exception):
+        operation_id = "unavailable"
+        candidate = getattr(operation, "operation_id", None)
+        if type(candidate) is str and len(candidate) == 36:
+            with suppress(ValueError):
+                if str(UUID(candidate)) == candidate:
+                    operation_id = candidate
+        families, sites, database_errors = failure_evidence(error)
+        _LOGGER.warning(
+            "relevance_query_settlement_failure operation=%s stage=settle "
+            "exception_families=%s host_sites=%s database_errors=%s",
+            operation_id,
+            families,
+            sites,
+            database_errors,
+        )
 
 
 def settle_query_operation(
@@ -26,15 +86,21 @@ def settle_query_operation(
     response=None,
     captured=None,
     availability_is_current: Callable[[], bool] | None = None,
-) -> None:
+    _retained_reporting_custody: bool = False,
+) -> bool:
     try:
         with owner._database_sessions.existing() as connection:
             service, transactions, _ = service_for_connection(connection)
             with transactions.transaction() as scope:
                 store = SQLiteRelevanceQueryOperationStore(connection)
                 current = store.get(operation.operation_id)
-                if current is None or current.is_terminal:
-                    return
+                _require_same_operation(operation, current)
+                if current.provider_plugin_id is not None:
+                    if provider_plugin_id not in (None, current.provider_plugin_id):
+                        raise _ReceiptIdentityUnavailable("Query receipt provider is unavailable.")
+                    provider_plugin_id = current.provider_plugin_id
+                if current.is_terminal:
+                    return True
                 available = False
                 if (
                     succeeded
@@ -74,7 +140,56 @@ def settle_query_operation(
                     publish_query_settlement(
                         service, current, provider_plugin_id, captured=captured, scope=scope
                     )
-    except Exception:
+        return True
+    except Exception as error:
         # Never invent terminal certainty after a failed commit. Startup keeps
         # an unfinished invocation unknown, without replaying it.
-        mark_reporting_unavailable(owner._app_home)
+        _report_settlement_failure(operation, error)
+        if not _retained_reporting_custody or isinstance(error, _ReceiptIdentityUnavailable):
+            mark_reporting_unavailable(owner._app_home)
+        return False
+
+
+def settle_query_operation_with_recovery(owner, operation, **values) -> None:
+    """Retain only local terminal facts after a failed receipt write."""
+    recovery = getattr(owner, "_settlement_recovery", None)
+    if recovery is None:
+        settle_query_operation(owner, operation, **values)
+        return
+    with recovery.claim(operation.operation_id) as claimed:
+        if not claimed:
+            if not recovery.has_custody(operation.operation_id):
+                settle_query_operation(owner, operation, **values)
+            return
+        retained_custody = (
+            type(operation) is RelevanceQueryOperationRecord
+            and operation.provider_plugin_id is not None
+        )
+        if settle_query_operation(
+            owner, operation, _retained_reporting_custody=retained_custody, **values
+        ):
+            recovery.settled(operation.operation_id)
+            return
+        # Do not retain provider responses, query/focus text, or callbacks that
+        # captured disclosure/currentness context. A later receipt can release
+        # this exact route, but cannot resolve an incident from stale availability.
+        terminal_values = {
+            key: values[key]
+            for key in (
+                "succeeded",
+                "failure_code",
+                "provider_plugin_id",
+                "completion_proven",
+                "completion_required",
+            )
+            if key in values
+        }
+        recovery.recover(
+            operation.operation_id,
+            lambda: settle_query_operation(
+                owner,
+                operation,
+                _retained_reporting_custody=retained_custody,
+                **terminal_values,
+            ),
+        )

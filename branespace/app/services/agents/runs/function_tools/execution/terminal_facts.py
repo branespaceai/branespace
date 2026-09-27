@@ -20,6 +20,9 @@ from branespace.data_layer.sqlite.agents.delegations.tool_proposal_rejections im
 from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
 from branespace.data_layer.sqlite.substrate.relations.store import SQLiteRelationStore
 from branespace.kernel.domain.extensions.runtime import MoveState
+from branespace.kernel.domain.tools.agent.authority.execution_authority import (
+    TypedToolExecutionAuthorityScope,
+)
 from branespace.kernel.domain.tools.agent.authority.read_authority import (
     TypedToolReadAuthorityScope,
 )
@@ -180,7 +183,11 @@ class FunctionToolTerminalFacts:
             binding["model_authority_scope_schema_id"], binding["model_tools_authority_scope"]
         )
         leaf = (
-            TypedToolReadAuthorityScope(selected)
+            (
+                TypedToolExecutionAuthorityScope(selected)
+                if selected.payload["schema_version"] == 2
+                else TypedToolReadAuthorityScope(selected)
+            )
             if selected.payload["source_class"] == "typed_capability"
             else next(
                 item.authority_scope for item in profile.remote_tools if item.binding == selected

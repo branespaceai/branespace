@@ -242,6 +242,10 @@ describe("Shell application surface composition", () => {
     expect((captured.systemProps?.sectionRequest as {section: string}).section).toBe("permissions");
     expect(captured.systemProps?.sectionRequest).toMatchObject({ permissionCategory: "query" });
     button(document.body, "Close settings").click();
+    (captured.workspaceProps?.onOpenPlugins as () => void)();
+    expect(document.querySelector(".system-modal")).not.toBeNull();
+    expect(captured.systemProps?.sectionRequest).toMatchObject({ section: "plugins" });
+    button(document.body, "Close settings").click();
     openSystemMenu(product);
     openSubmenu("Settings");
     selectMenuItem("Archived conversations (3)");

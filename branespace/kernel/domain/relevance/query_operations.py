@@ -53,6 +53,7 @@ class RelevanceQueryOperationRecord:
     terminal_at: str | None
     focus_session_id: str | None = None
     availability_proven: bool = False
+    provider_plugin_id: str | None = None
 
     def __post_init__(self) -> None:
         for field_name in ("operation_id", "operation_nonce", "runtime_generation"):
@@ -80,6 +81,8 @@ class RelevanceQueryOperationRecord:
             _digest("authority_scope_digest", self.authority_scope_digest)
         for field_name in ("source_plugin_id", "caller_plugin_id", "purpose_id"):
             _identifier(field_name, getattr(self, field_name))
+        if self.provider_plugin_id is not None:
+            _identifier("provider_plugin_id", self.provider_plugin_id)
         if (
             type(self.authority_id) is not str
             or _AUTHORITY_PATTERN.fullmatch(self.authority_id) is None

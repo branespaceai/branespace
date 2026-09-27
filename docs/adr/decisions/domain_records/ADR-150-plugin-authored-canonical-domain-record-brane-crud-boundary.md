@@ -6,6 +6,12 @@ Date: 2026-08-29
 
 Accepted
 
+Amended by ADR-159 on 2026-09-27 only for its opt-in typed execution context:
+a finite same-plugin record service may call existing host-owned record operations
+under the exact Engine caller, prepared authority and live grants. Plugins gain
+no direct storage writer; existing schemas, CAS, selected source, uncertainty,
+and ordinary CRUD paths remain unchanged.
+
 Amended in place on 2026-09-25 with owner approval, coordinated with ADR-154:
 trusted read and replacement callers may require an exact expected authority
 coordinate. This is a fail-closed equality guard, never authority selection or
@@ -75,8 +81,13 @@ version branes and exact content objects. Core owns the generic persistence and
 state machine; the activated declaration owns every domain name, field, schema,
 and display or semantic selection.
 
-No plugin runtime handler performs or owns a record mutation. Schema validation
-is host execution of inert activated data, not execution of plugin code.
+No plugin runtime handler directly performs or owns a canonical record mutation.
+ADR-159's optional `domain.records.service.v1` lets an admitted handler request
+only prepared same-plugin operations. The host supplies the Engine actor and
+fresh action identity, independently checks the exact current authority and
+schema, and executes these existing commands. The SDK exposes neither storage
+nor a general capability invoker. Schema validation is host execution of inert
+activated data, not execution of plugin code. The plugin owns its tool behavior.
 
 The additive optional `expected_authority` on trusted read/full-replace requests
 contains exactly `mode_id`, `settings_revision` (or null without saved settings),

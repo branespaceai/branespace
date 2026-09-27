@@ -8,7 +8,7 @@ _LOGGER = logging.getLogger(__name__)
 _CORE_PREFIX = str(Path(__file__).resolve().parents[7]) + "/"
 
 
-def report_run_failure(*, turn_id=None, challenge_id=None, stage, error=None):
+def report_run_failure(*, turn_id=None, challenge_id=None, run_id=None, stage, error=None):
     """Keep bounded host locations without exception prose, locals or plugin paths."""
     with suppress(Exception):
         if stage not in {
@@ -40,9 +40,10 @@ def report_run_failure(*, turn_id=None, challenge_id=None, stage, error=None):
                 trace = trace.tb_next
             current = current.__cause__ or current.__context__
         _LOGGER.warning(
-            "agent_run_failure turn=%s challenge=%s stage=%s host_sites=%s",
+            "agent_run_failure turn=%s challenge=%s stage=%s run=%s host_sites=%s",
             turn_id,
             challenge_id,
             stage,
+            run_id,
             ",".join(sites[-16:]) or "unavailable",
         )

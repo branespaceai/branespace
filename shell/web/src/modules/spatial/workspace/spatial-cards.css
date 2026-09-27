@@ -364,6 +364,12 @@
   align-items: flex-start;
   justify-content: flex-start;
   gap: 4px;
+  /* The card is a fixed box while its text scales with the reader's text
+     size: whatever does not fit fades out at the bottom edge instead of
+     spilling over neighbouring cards. */
+  overflow: hidden;
+  -webkit-mask-image: linear-gradient(#000 calc(100% - 14px), transparent);
+  mask-image: linear-gradient(#000 calc(100% - 14px), transparent);
   padding: 10px 12px;
   border: 1px solid color-mix(
     in srgb,
@@ -419,6 +425,7 @@
 
 .spatial-source-card__summary {
   display: -webkit-box;
+  min-height: 0;
   overflow: hidden;
   color: var(--spatial-card-muted);
   font-size: .7rem;

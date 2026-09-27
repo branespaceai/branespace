@@ -21,6 +21,10 @@ export interface SpatialConversationRecord {
   readonly targetPosition: THREE.Vector3;
   readonly targetScale: THREE.Vector3;
   targetOpacity: number;
+  /** Seconds after scene entry before this tile starts to materialize. */
+  revealDelay: number;
+  /** Entry clock at which this tile's materialization flash ends; -1 = not started. */
+  revealFlashUntil: number;
 }
 
 const SPATIAL_OVERSCAN_PX = 180;
@@ -138,6 +142,8 @@ export class SpatialConversationCards {
         targetPosition: new THREE.Vector3(),
         targetScale: new THREE.Vector3(),
         targetOpacity: 0,
+        revealDelay: 0,
+        revealFlashUntil: 0,
       };
       record.object.name = `spatial-primary:${item.id}`;
       prepareCard(card);

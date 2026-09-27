@@ -94,6 +94,9 @@ from branespace.surfaces.http.features.governance.capabilities.routes import (
     capability_invocation_traces_router,
     capability_invocations_router,
 )
+from branespace.surfaces.http.features.governance.channel_setup.routes import (
+    router as channel_setup_router,
+)
 from branespace.surfaces.http.features.governance.computer_delegation_policy.routes import (
     router as computer_delegation_policy_router,
 )
@@ -225,6 +228,7 @@ def create_asgi_app(*, services: HttpServices) -> FastAPI:
     app.include_router(function_tool_inspection_router)
     app.include_router(agent_run_policy_router)
     app.include_router(computer_delegation_policy_router)
+    app.include_router(channel_setup_router)
     app.include_router(response_construction_selection_router)
     app.include_router(function_tool_web_router)
     app.include_router(artifact_imports_router)
@@ -298,6 +302,7 @@ def _requires_no_store(path: str) -> bool:
         "/api/v1/agent-run-sequential-function-tool-composition-presets",
         "/api/v1/agent-run-policy",
         "/api/v1/computer-delegation-policy",
+        "/api/v1/channels/setup",
         "/api/v1/response-construction-selection",
         "/api/v1/agent-run-sequential-function-tool-options",
         "/api/v1/artifact-imports",
@@ -336,6 +341,8 @@ def _requires_no_store(path: str) -> bool:
 def _sensitive_surface_unavailable_detail(
     path: str, *, policy_mutation_dispatched: bool = False
 ) -> str:
+    if path == "/api/v1/channels/setup" or path.startswith("/api/v1/channels/setup/"):
+        return "Channel setup is unavailable. Inspect before trying an action again."
     if policy_mutation_dispatched:
         policy_paths = {
             "/api/v1/agent-run-policy": "agent_run_policy_outcome_unknown",

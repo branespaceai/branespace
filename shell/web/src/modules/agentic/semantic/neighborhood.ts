@@ -17,7 +17,7 @@ import type { SpatialCandidateGeneration, SpatialNeighborhoodQueryLane } from ".
 const QUERY_DEADLINE_MS = 8_000;
 const MAX_SPATIAL_NEIGHBORS = 24;
 
-type SpatialReadProblem = "unavailable" | "permission_needed" | "indexing_needs_attention";
+type SpatialReadProblem = "unavailable" | "permission_needed" | "indexing_needs_attention" | "source_unavailable";
 
 interface SpatialNeighborhoodOptions {
   readonly sessionId: string;
@@ -488,7 +488,7 @@ function sameSpatialNode(
 
 function spatialReadProblem(
   error: unknown,
-): "unavailable" | "permission_needed" | "indexing_needs_attention" | undefined {
+): SpatialReadProblem | undefined {
   if (error instanceof SpatialRelevanceQueryError) {
     return error.outcome === "no_routes" ? undefined : error.outcome;
   }

@@ -1,9 +1,8 @@
 """Finite local typed-tool execution, with durable settlement before disclosure.
 
-This lane accepts context-free secretless or exactly bound OAuth read-only providers.
-The outer host supplies exact prepared routes and capability-specific typed
-settlement readers. Readers are host policy, never provider contributions.
-Unknown or malformed settlement evidence leaves the running prefix unresolved.
+Existing read lanes retain host settlement readers. Explicit context declarations
+also admit generic effectful callbacks with invocation-bound acknowledgements and
+optional finite host services. Unknown evidence leaves the running prefix unresolved.
 """
 
 from __future__ import annotations
@@ -13,6 +12,10 @@ from dataclasses import dataclass
 from threading import get_ident
 from typing import Any
 
+from branespace.app.services.agents.runs.sequential.preparation.session.diagnostics import (
+    report_run_failure,
+)
+from branespace.app.services.agents.tools.execution.context import TypedToolExecutionContext
 from branespace.app.services.agents.tools.execution.custody import RunToolCustody
 from branespace.app.services.agents.tools.execution.oauth_context import TypedToolOAuthContext
 from branespace.app.services.agents.tools.execution.operations import (
@@ -27,6 +30,9 @@ from branespace.kernel.domain.capabilities.capability_invocations import (
 )
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
 from branespace.kernel.domain.tools.agent.authority.approvals import ToolOperationApproval
+from branespace.kernel.domain.tools.agent.authority.execution_authority import (
+    TypedToolExecutionAuthorityScope,
+)
 from branespace.kernel.domain.tools.agent.declarations.bindings import SavedToolBindingSet
 from branespace.kernel.domain.tools.agent.execution.exchange import ModelToolResultFrame
 from branespace.kernel.domain.tools.agent.execution.worker_values import (
@@ -66,12 +72,13 @@ class ToolInvocationOutcomeUnknown(RuntimeError):
 
 @dataclass(frozen=True, slots=True, repr=False)
 class LocalToolSettlement:
-    """Host-interpreted existing contract evidence, not a provider failure label."""
+    """Host-admitted contract evidence; arbitrary provider status fields are insufficient."""
 
     settlement: str
     failure_kind: str | None = None
     recovery: str = "engine_may_replan"
     diagnostic_code: str | None = None
+    effect_certainty: str = "no_effect"
 
     def __post_init__(self):
         self.observation(model_call_id="11111111-1111-4111-8111-111111111111", alias="tool_0001")
@@ -85,7 +92,7 @@ class LocalToolSettlement:
                 "tool_alias": alias,
                 "settlement": self.settlement,
                 "failure_kind": self.failure_kind,
-                "effect_certainty": "no_effect",
+                "effect_certainty": self.effect_certainty,
                 "stage": "response",
                 "recovery": self.recovery,
                 "diagnostic_code": self.diagnostic_code,
@@ -109,6 +116,7 @@ class LocalFunctionToolExecutor:
         ],
         oauth_context_factory: Callable | None = None,
         oauth_preparation: Callable | None = None,
+        execution_context_factory: Callable | None = None,
     ) -> None:
         if (
             type(bindings) is not SavedToolBindingSet
@@ -119,6 +127,8 @@ class LocalFunctionToolExecutor:
             and not callable(oauth_context_factory)
             or oauth_preparation is not None
             and not callable(oauth_preparation)
+            or execution_context_factory is not None
+            and not callable(execution_context_factory)
         ):
             raise LocalToolExecutionError("local_tool_execution_binding_invalid")
         typed_bindings = tuple(
@@ -135,15 +145,24 @@ class LocalFunctionToolExecutor:
                 raise LocalToolExecutionError("local_tool_execution_binding_invalid")
             resolved.require_saved_binding(binding)
             oauth = binding.payload["authentication_class"] == "oauth_bearer"
+            execution = resolved.family.execution_context is not None
+            if execution:
+                TypedToolExecutionAuthorityScope(binding)
             if (
-                resolved.handler.accepts_context is not oauth
+                resolved.handler.accepts_context is not (oauth or execution)
                 or binding.payload["authentication_class"] not in {"none", "oauth_bearer"}
                 or (binding.payload["connection_binding_digest"] is not None) != oauth
                 or oauth
                 and oauth_context_factory is None
-                or resolved.effective_policy["effect_floor"] != "read_only"
-                or resolved.effective_policy["data_egress_floor"]
-                != ("external_provider" if oauth else "none")
+                or not execution
+                and (
+                    resolved.effective_policy["effect_floor"] != "read_only"
+                    or resolved.effective_policy["data_egress_floor"]
+                    != ("external_provider" if oauth else "none")
+                )
+                or execution
+                and binding.payload["host_service_bindings"]
+                and execution_context_factory is None
                 or resolved.effective_policy["settlement_evidence_class"] != "contract_typed"
             ):
                 raise LocalToolExecutionError("local_tool_execution_lane_unavailable")
@@ -151,6 +170,7 @@ class LocalFunctionToolExecutor:
         self._custody, self._journal = custody, journal
         self._oauth_context_factory = oauth_context_factory
         self._oauth_preparation = oauth_preparation
+        self._execution_context_factory = execution_context_factory
         self._thread, self._busy, self._closed = get_ident(), False, False
 
     def invoke(
@@ -214,13 +234,28 @@ class LocalFunctionToolExecutor:
                 payload=request,
             )
             try:
-                if binding.payload["authentication_class"] == "oauth_bearer":
+                if resolved.family.execution_context is not None:
+                    if self._execution_context_factory is not None:
+                        context = self._execution_context_factory(binding, seal, envelope)
+                    else:
+                        context = TypedToolExecutionContext(
+                            service_ids=(), require_current=lambda: self._journal.revalidate(seal)
+                        )
+                        context.bind_services({})
+                    if type(context) is not TypedToolExecutionContext:
+                        raise LocalToolExecutionError("local_tool_execution_binding_invalid")
+                    context.require_bound_services(
+                        item["service_id"] for item in binding.payload["host_service_bindings"]
+                    )
+                    self._journal.mark_dispatch_started(seal)
+                elif binding.payload["authentication_class"] == "oauth_bearer":
                     context = self._oauth_context_factory(binding, seal)
                     if type(context) is not TypedToolOAuthContext:
                         raise LocalToolExecutionError("local_tool_execution_binding_invalid")
                 else:
                     self._journal.mark_dispatch_started(seal)
-            except Exception:
+            except Exception as error:
+                report_run_failure(run_id=self._journal._run_id, stage="execution", error=error)
                 try:
                     self._journal.require_not_dispatched(seal)
                 except Exception:
@@ -245,12 +280,23 @@ class LocalFunctionToolExecutor:
                     ),
                     None,
                 )
+            receipt = None
             try:
                 raw = (
                     resolved.handler.handler(envelope)
                     if context is None
-                    else resolved.handler.handler(envelope, context)
+                    else resolved.handler.handler(
+                        envelope,
+                        context.provider_context
+                        if type(context) is TypedToolExecutionContext
+                        else context,
+                    )
                 )
+                if type(context) is TypedToolExecutionContext:
+                    context.close()
+                    receipt = context.receipt()
+                    if receipt is None:
+                        self._unknown()
                 if type(raw) is CapabilityInvocationResponseEnvelope:
                     if (
                         raw.invocation_id,
@@ -267,9 +313,18 @@ class LocalFunctionToolExecutor:
                     raw = raw.data
                 raw = bounded_json_value(raw)
                 projected = resolved.family.response_projection.project_result(raw)
-                admission = None if context is None else context.admit_normalized(raw)
-                settlement = reader(raw)
+                admission = (
+                    context.admit_normalized(raw)
+                    if type(context) is TypedToolOAuthContext
+                    else None
+                )
+                settlement = LocalToolSettlement(**receipt) if receipt is not None else reader(raw)
                 if type(settlement) is not LocalToolSettlement:
+                    self._unknown()
+                if (
+                    resolved.effective_policy["effect_floor"] == "read_only"
+                    and settlement.effect_certainty != "no_effect"
+                ):
                     self._unknown()
                 observation = settlement.observation(
                     model_call_id=model_call,
@@ -282,7 +337,11 @@ class LocalFunctionToolExecutor:
                         observation = LocalToolSettlement(
                             "failed",
                             "response_invalid",
+                            recovery="stop"
+                            if settlement.effect_certainty == "confirmed"
+                            else "engine_may_replan",
                             diagnostic_code="response_invalid",
+                            effect_certainty=settlement.effect_certainty,
                         ).observation(
                             model_call_id=model_call, alias=binding.definition.payload["tool_alias"]
                         )
@@ -297,16 +356,35 @@ class LocalFunctionToolExecutor:
                                 "canonical_json_content": content,
                             }
                         )
-            except ToolInvocationOutcomeUnknown:
+            except ToolInvocationOutcomeUnknown as error:
+                report_run_failure(run_id=self._journal._run_id, stage="execution", error=error)
                 raise
-            except BaseException:
-                self._unknown()
+            except BaseException as error:
+                report_run_failure(run_id=self._journal._run_id, stage="execution", error=error)
+                if receipt is None or receipt["effect_certainty"] != "confirmed":
+                    self._unknown()
+                # The callback returned and its acknowledgement was validated.
+                # Host result validation cannot erase the already known effect.
+                observation = LocalToolSettlement(
+                    "failed",
+                    "response_invalid",
+                    recovery="stop",
+                    diagnostic_code="response_invalid",
+                    effect_certainty="confirmed",
+                ).observation(
+                    model_call_id=model_call, alias=binding.definition.payload["tool_alias"]
+                )
+                frame, admission = None, None
             return self._settle(
                 seal, proposal, move_id, observation, frame, response_admission_digest=admission
             )
         finally:
             if context is not None:
-                context.close()
+                try:
+                    context.close()
+                except BaseException as error:
+                    report_run_failure(run_id=self._journal._run_id, stage="execution", error=error)
+                    self._unknown()
             self._busy = False
 
     def _settle(
@@ -329,7 +407,8 @@ class LocalFunctionToolExecutor:
             )
             result, transcript = self._custody.publish_known_result(staged)
             return ToolInvocationResult(observation, result, transcript)
-        except BaseException:
+        except BaseException as error:
+            report_run_failure(run_id=self._journal._run_id, stage="execution", error=error)
             self._closed = True
             self._custody.close()
             self._journal.close()

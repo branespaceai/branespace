@@ -70,6 +70,9 @@ from branespace.surfaces.http.features.governance.capabilities.contracts import 
     CapabilityInvocationPreflightReader,
     CapabilityInvocationTraceReader,
 )
+from branespace.surfaces.http.features.governance.channel_setup.contracts import (
+    ChannelSetupEndpoint,
+)
 from branespace.surfaces.http.features.governance.computer_delegation_policy.contracts import (
     ComputerDelegationPolicyEndpoint,
 )
@@ -177,6 +180,7 @@ class HttpServices:
     connection_command: ConnectionCommand | None = None
     connection_reader: ConnectionReader | None = None
     computer_execution_endpoint: ComputerExecutionEndpoint | None = None
+    channel_setup_endpoint: ChannelSetupEndpoint | None = None
     domain_record_authority_endpoint: DomainRecordAuthorityEndpoint | None = None
     domain_record_endpoint: DomainRecordEndpoint | None = None
     event_ledger_reader: EventLedgerReader | None = None

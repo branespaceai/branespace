@@ -446,6 +446,7 @@ def _contribution_value(
             "rerank_rule_digest": trace["rerank_rule_digest"],
         },
         "provider_rank": claim["rank"],
+        **({"score_details": dict(claim["score"])} if "score" in claim else {}),
         "target": dict(claim["target"]),
         "facet": dict(claim["facet"]),
         "presentable_parent": dict(claim["presentable_parent"]),

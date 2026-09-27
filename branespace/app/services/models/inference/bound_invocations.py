@@ -58,10 +58,6 @@ from branespace.kernel.domain.capabilities.capability_invocations import (
 from branespace.kernel.domain.capabilities.provider_failures import (
     provider_failure_code_or_default,
 )
-from branespace.kernel.domain.governance.commands import (
-    LOCAL_CLI_COMMAND_ORIGIN,
-    LOCAL_HTTP_COMMAND_ORIGIN,
-)
 from branespace.kernel.domain.governance.permissions import RiskClass
 from branespace.kernel.domain.governance.scoped_permissions import (
     ScopedPermissionGrant,
@@ -125,7 +121,6 @@ _BOUND_RESULT_REASONS = {
     "response_invalid": _BOUND_INFERENCE_RESPONSE_INVALID_REASON,
     "outcome_unknown": _BOUND_INFERENCE_OUTCOME_UNKNOWN_REASON,
 }
-_BOUND_COMMAND_ORIGINS = (LOCAL_CLI_COMMAND_ORIGIN, LOCAL_HTTP_COMMAND_ORIGIN)
 
 
 class _CurrentInferenceChildState(StrEnum):
@@ -347,7 +342,8 @@ def _invoke_presealed_child(
         if (
             type(child) is not _PresealedModelInferenceChild
             or type(command_origin) is not str
-            or command_origin not in _BOUND_COMMAND_ORIGINS
+            or not command_origin
+            or command_origin != command_origin.strip()
             or not callable(pre_provider_revalidation)
         ):
             raise ValueError
@@ -775,7 +771,7 @@ def _prepared_child_invocation(
         command_name=CAPABILITY_INVOCATION_COMMAND,
         command_origin=command_origin,
         command_allowed=True,
-        command_reason="bound child model inference origin admitted",
+        command_reason="bound child model inference parent authority retained",
         caller_plugin_id=child.caller_activation.plugin_id,
         capability_name=MODEL_INFER_CAPABILITY_NAME,
         requested_provider_id=child.provider.provider_id,

@@ -25,6 +25,41 @@ const DIGEST_C = `sha256:${"c".repeat(64)}`;
 const DIGEST_D = `sha256:${"d".repeat(64)}`;
 
 describe("trusted relevance semantic-record bridge", () => {
+  test.each([undefined, null])("preserves unknown record contributions (%s), never inferring cosine from rank or provider", async score => {
+    const value = federation();
+    if (score !== undefined) Object.assign(value.results[0]!.contributions[0]!, { score_details: score });
+    expect((await query(value)).edges[0]).toMatchObject({ score: 1, relevanceScores: [null] });
+  });
+
+  test.each(["cosine_similarity", null, undefined])("keeps the provider's raw record score and optional metric (%s)", async metric => {
+    const value = federation();
+    Object.assign(value.results[0]!.contributions[0]!, { score_details: {
+      value: "0.64", ...(metric === undefined ? {} : { metric }),
+      ranking_space_id: "example.records.embedding.v1", ranking_space_digest: DIGEST_B,
+      score_semantics_id: "example.score.v1", score_semantics_digest: DIGEST_A,
+    } });
+    const result = await query(value);
+    expect(result.edges[0]).toMatchObject({ score: 1, relevanceScores: [{
+      value: "0.64", rankingSpaceId: "example.records.embedding.v1", rankingSpaceDigest: DIGEST_B,
+      scoreSemanticsId: "example.score.v1", scoreSemanticsDigest: DIGEST_A,
+    }] });
+    expect(result.edges[0]?.relevanceScores?.[0]?.metric).toBe(metric ?? undefined);
+  });
+
+  test.each([
+    { ranking_space_id: "other.space" }, { ranking_space_digest: DIGEST_C }, { metric: "cosine" },
+    { value: "-1.0000000000000001" }, { value: "0.640" }, { score_semantics_digest: "invalid" },
+  ])("rejects record scores outside the exact provider score contract %j", change => {
+    const value = federation();
+    Object.assign(value.results[0]!.contributions[0]!, { score_details: {
+      value: "0.64", metric: "cosine_similarity",
+      ranking_space_id: "example.records.embedding.v1", ranking_space_digest: DIGEST_B,
+      score_semantics_id: "example.score.v1", score_semantics_digest: DIGEST_A,
+      ...change,
+    } });
+    expect(() => parseFederation(value, 24)).toThrow(/Relevance score/);
+  });
+
   test("recognizes admission refusal without repeating a federation or reading records", async () => {
     for (const [status, detailCode, expected] of [
       [429, "relevance.query_busy", SpatialRelevanceQueryBusy],
@@ -302,6 +337,40 @@ describe("trusted relevance semantic-record bridge", () => {
     expect(() => parseFederation(mismatchedAuthority, 24)).toThrow(
       "authority coordinate is inconsistent",
     );
+  });
+
+  test("preserves missing, incomplete and failed sources alongside admitted records", async () => {
+    const value = federation();
+    value.state = "partial";
+    value.routes.nonparticipating = [{
+      source_plugin_id: "example.disabled", authority_id: "example.disabled/local",
+      authority_mode_id: "local", route_kind: "not_participating", route_coordinate_digest: DIGEST_A,
+    }];
+    value.routes.failed = [{ source_plugin_id: "example.permission", failure_code: "relevance.scoped_grant_unavailable" }];
+    const partial = { coverage: "lagging", freshness: "stale", indexed_through_revision: 10 };
+    Object.assign(value.routes.participating[0]!, partial);
+    Object.assign(value.results[0]!.contributions[0]!.basis, partial);
+    value.routes.incomplete = [structuredClone(value.routes.participating[0]!)];
+    const result = await query(value);
+    expect(result.records).toHaveLength(1);
+    expect(result.records[0]?.relevance.federatedRank).toBe(1);
+    expect(result.sourceDiagnostics).toEqual([
+      { sourcePluginId: "example.disabled", state: "not_participating" },
+      { sourcePluginId: "example.permission", state: "failed", failureCode: "relevance.scoped_grant_unavailable" },
+      { sourcePluginId: "ai.example.records", state: "incomplete", providerState: "ready", coverage: "lagging", freshness: "stale" },
+    ]);
+    expect(Object.isFrozen(result.sourceDiagnostics)).toBe(true);
+    expect(JSON.stringify(result.sourceDiagnostics)).not.toContain("authority_id");
+
+    const unavailable = federation();
+    unavailable.state = "unavailable";
+    unavailable.routes.participating = [];
+    unavailable.results = [];
+    unavailable.routes.failed = [{ source_plugin_id: "example.failed", failure_code: "relevance.indexing_needs_attention" }];
+    await expect(query(unavailable)).resolves.toMatchObject({
+      federationState: "unavailable", records: [],
+      sourceDiagnostics: [{ sourcePluginId: "example.failed", state: "failed", failureCode: "relevance.indexing_needs_attention" }],
+    });
   });
 
   test.each([

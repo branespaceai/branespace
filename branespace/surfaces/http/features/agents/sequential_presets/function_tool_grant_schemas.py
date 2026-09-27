@@ -46,6 +46,7 @@ class FunctionToolScopedGrantResponse(BaseModel):
         "agent.run.tool_use.authority_scope.v1",
         "mcp.tool.invoke.authority_scope.v1",
         "agent.tool.read.authority_scope.v1",
+        "agent.tool.execution.authority_scope.v1",
         "image.generate.authority_scope.v2",
         "web.search.authority_scope.v1",
         "model.infer.authority_scope.v1",
@@ -131,31 +132,50 @@ class FunctionToolGrantRequirementResponse(BaseModel):
             ):
                 raise ValueError("Memory child grant role is inconsistent.")
         else:
-            typed = self.effect_class == "read_only"
             use = self.role == "agent_use"
-            capability = "agent.run.tool_use" if use else "mcp.tool.invoke"
-            expected_scope = (
-                "agent.tool.read.authority_scope.v1"
-                if typed and not use
-                else capability + ".authority_scope.v1"
-            )
+            typed_read = not use and scope == "agent.tool.read.authority_scope.v1"
+            typed_execution = not use and scope == "agent.tool.execution.authority_scope.v1"
+            mcp = not use and scope == "mcp.tool.invoke.authority_scope.v1"
             if (
-                (not typed or use)
-                and self.grant.capability_name != capability
-                or scope != expected_scope
-                or (not typed or use)
-                and self.grant.risk_class != "critical"
+                not use
+                and not (typed_read or typed_execution or mcp)
+                or use
+                and (
+                    scope != "agent.run.tool_use.authority_scope.v1"
+                    or self.grant.capability_name != "agent.run.tool_use"
+                    or self.grant.risk_class != "critical"
+                )
                 or self.tool_binding_id is None
                 or self.operation_approval_class
-                not in ({"per_operation", "run_delegated"} if typed else {"per_operation"})
-                or not typed
-                and self.effect_class != "unclassified_external"
+                not in (
+                    {"per_operation", "run_delegated"}
+                    if self.effect_class == "read_only"
+                    else {"per_operation"}
+                )
+                or self.effect_class
+                not in {
+                    "read_only",
+                    "idempotent_write",
+                    "non_idempotent_write",
+                    "unclassified_external",
+                }
                 or self.authentication_class is None
-                or typed
-                and self.authentication_class == "static_bearer"
-                or self.data_egress_class
-                != (
-                    "none" if typed and self.authentication_class == "none" else "external_provider"
+                or self.data_egress_class not in {"none", "external_provider"}
+                or typed_read
+                and (
+                    self.effect_class != "read_only"
+                    or self.authentication_class == "static_bearer"
+                    or self.data_egress_class
+                    != ("none" if self.authentication_class == "none" else "external_provider")
+                )
+                or typed_execution
+                and self.authentication_class != "none"
+                or mcp
+                and (
+                    self.grant.capability_name != "mcp.tool.invoke"
+                    or self.grant.risk_class != "critical"
+                    or self.effect_class != "unclassified_external"
+                    or self.data_egress_class != "external_provider"
                 )
             ):
                 raise ValueError("Tool grant role is inconsistent.")

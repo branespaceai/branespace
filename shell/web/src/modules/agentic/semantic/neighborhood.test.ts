@@ -307,7 +307,7 @@ describe("view-owned semantic neighborhoods", () => {
     expect(current.owner.problem).toBeUndefined();
   });
 
-  test.each(["unavailable", "permission_needed", "indexing_needs_attention"] as const)("indexing pending does not prove recovery from %s", async problem => {
+  test.each(["unavailable", "permission_needed", "indexing_needs_attention", "source_unavailable"] as const)("indexing pending does not prove recovery from %s", async problem => {
     vi.useFakeTimers();
     const query = vi.fn<Query>()
       .mockRejectedValueOnce(new SpatialRelevanceQueryError(problem, "Needs attention"))
@@ -325,7 +325,7 @@ describe("view-owned semantic neighborhoods", () => {
     expect(current.owner.freshness).toBe("current");
   });
 
-  test.each(["unavailable", "permission_needed", "indexing_needs_attention"] as const)("prolonged contention does not clear a confirmed %s problem", async problem => {
+  test.each(["unavailable", "permission_needed", "indexing_needs_attention", "source_unavailable"] as const)("prolonged contention does not clear a confirmed %s problem", async problem => {
     vi.useFakeTimers();
     const query = vi.fn<Query>()
       .mockRejectedValueOnce(new SpatialRelevanceQueryError(problem, "Needs attention"))
@@ -407,7 +407,7 @@ describe("view-owned semantic neighborhoods", () => {
     expect(current.owner.freshness).toBe("current");
   });
 
-  test.each(["unavailable", "permission_needed", "indexing_needs_attention"] as const)("keeps %s until a refresh proves recovery", async problem => {
+  test.each(["unavailable", "permission_needed", "indexing_needs_attention", "source_unavailable"] as const)("keeps %s until a refresh proves recovery", async problem => {
     const pending = deferred<SpatialSemanticNeighborhood>();
     const query = vi.fn<Query>().mockRejectedValueOnce(new SpatialRelevanceQueryError(problem, "Unavailable"))
       .mockImplementationOnce(() => pending.promise);

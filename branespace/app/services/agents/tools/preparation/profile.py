@@ -69,6 +69,7 @@ from branespace.app.services.extensions.runtime.mounted.mounted_currentness impo
 from branespace.app.services.governance.connections.catalog.bindings import (
     PreparedRemoteFunctionTool,
     RemoteFunctionToolCatalogChanged,
+    RemoteFunctionToolPreparationExpired,
     prepare_remote_function_tools,
 )
 from branespace.app.services.governance.connections.catalog.discovery import RemoteCatalogDiscovery
@@ -116,6 +117,10 @@ class FunctionToolProfileConfigurationChanged(FunctionToolProfileUnavailable):
 
 class FunctionToolProfileToolsChanged(FunctionToolProfileUnavailable):
     """Saved tool definitions must be reviewed before preparing this Profile."""
+
+
+class FunctionToolProfileToolsExpired(FunctionToolProfileUnavailable):
+    """Selected remote tools lack readiness within their fixed validity window."""
 
 
 class _PreparedFunctionToolConfiguration(NamedTuple):
@@ -321,6 +326,8 @@ def prepare_function_tool_profile(
             )
     except RemoteFunctionToolCatalogChanged:
         raise FunctionToolProfileToolsChanged("profile_tools_changed") from None
+    except RemoteFunctionToolPreparationExpired:
+        raise FunctionToolProfileToolsExpired("profile_tools_expired") from None
     except Exception:
         raise FunctionToolProfileUnavailable("function_tool_profile_unavailable") from None
 
@@ -653,10 +660,14 @@ def _configuration_dependencies(
 
 
 def _require_typed_authorizations(profile, *, selected=None):
+    from branespace.app.services.agents.tools.preparation.services import (
+        require_profile_tool_services,
+    )
     from branespace.app.services.governance.authorizations.lifecycle.readiness import (
         resolve_oauth_typed_binding_authorization,
     )
 
+    require_profile_tool_services(profile, selected=selected)
     for binding in profile.record.document.function_tool_bindings.bindings:
         if (
             binding.payload["source_class"] == "typed_capability"
@@ -866,6 +877,7 @@ def _projections(
     from branespace.app.services.agents.tools.authority.leaf import (
         typed_read_leaf_scope,
     )
+    from branespace.app.services.agents.tools.preparation.services import prepare_tool_services
     from branespace.app.services.governance.authorizations.lifecycle.readiness import (
         resolve_oauth_typed_binding_authorization,
     )
@@ -923,9 +935,21 @@ def _projections(
         current.require_saved_binding(binding)
         renewed.require_saved_binding(binding)
         typed_read_leaf_scope(binding, current)
-        if (
-            replace(current, handler=renewed.handler) != renewed
-            or current.handler.accepts_context is not oauth
+        if replace(current, handler=renewed.handler) != renewed:
+            raise ValueError
+        if current.family.execution_context is not None:
+            services = prepare_tool_services(
+                home=home,
+                plugin_source_roots=roots,
+                mounted_runtime=mounted,
+                resolved=current,
+                binding=binding,
+            )
+            services.require_current()
+            if _dependencies is not None:
+                _dependencies.update(services.dependencies)
+        elif (
+            current.handler.accepts_context is not oauth
             or current.effective_policy["network_policy_class"] != "none"
             or current.effective_policy["effect_floor"] != "read_only"
             or current.effective_policy["data_egress_floor"]

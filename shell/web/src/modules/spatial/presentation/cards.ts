@@ -1,5 +1,8 @@
 import { createIconElement } from "@brane-uikit";
-import type { SpatialSemanticNeighborhoodFreshness } from "../../../contracts/relevance/spatial";
+import type {
+  SpatialSemanticNeighborhoodFreshness,
+  SpatialSemanticArtifactPreviewQuery,
+} from "../../../contracts/relevance/spatial";
 import { setUiTooltip } from "../../../host/ui/tooltipOverlay";
 import { SpatialPresentationMedia } from "../media/presentationMedia";
 import type { SpatialRendererInteraction } from "../scene/renderer/contracts";
@@ -21,7 +24,7 @@ import {
   spatialCardShape,
   spatialHeadline,
 } from "./dom";
-import { mediaForItem, mediaForSatellite } from "./media";
+import { filesForItem, filesForSatellite, mediaForItem, mediaForSatellite } from "./media";
 import {
   combinedSemanticFreshness,
   readerSemanticFallbackVisible,
@@ -39,6 +42,8 @@ interface CardInteractions {
   readonly openPrimary: (identity: string) => Promise<void>;
   /** Leaves the focused state: clears the selection and returns the camera home. */
   readonly clearSelection: () => void;
+  /** Shows one exact artifact in the conversation's own file preview dialog. */
+  readonly previewArtifact: (query: SpatialSemanticArtifactPreviewQuery) => Promise<boolean>;
   readonly selectDomainRecord: (identity: string, trigger?: HTMLElement) => Promise<void>;
   readonly supportsInteractiveRecord: (identity: string) => boolean;
   readonly openInteractiveRecord: (identity: string, trigger?: HTMLElement) => Promise<void>;
@@ -67,10 +72,13 @@ export class SpatialCards {
     this.#inspector = new SpatialInspector(chrome.inspector, chrome.mode, callbacks.createFeedbackControls, signal, {
       forItem: (item) => mediaForItem(this.media, item),
       forSatellite: (projection, node) => mediaForSatellite(this.media, projection, node),
+      filesForItem: (item) => filesForItem(this.media, item),
+      filesForSatellite: (projection, node) => filesForSatellite(this.media, projection, node),
     }, {
       openPrimary: (item) => void callbacks.openPrimary(item.id),
       openSatellite: (node) => void callbacks.openSatellite(node.braneId),
       onDismiss: () => callbacks.clearSelection(),
+      previewArtifact: (query) => void callbacks.previewArtifact(query),
     });
   }
 

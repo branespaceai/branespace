@@ -341,11 +341,20 @@ def register(context):
         job, run = self.job, self.run
         self.worker = str(uuid4())
         self.outer = _OuterSession()
+        from branespace.kernel.domain.tools.agent.authority.execution_authority import (
+            TypedToolExecutionAuthorityScope,
+        )
         from branespace.kernel.domain.tools.agent.authority.read_authority import (
             TypedToolReadAuthorityScope,
         )
 
-        scope = TypedToolReadAuthorityScope(self.bindings.bindings[0])
+        tool_binding = self.bindings.bindings[0]
+        scope_type = (
+            TypedToolExecutionAuthorityScope
+            if tool_binding.payload["schema_version"] == 2
+            else TypedToolReadAuthorityScope
+        )
+        scope = scope_type(tool_binding)
         self.leaf = FunctionToolLeafScope(scope.schema_id, scope.payload)
         self.admission = FunctionToolRunAdmission(
             connection=self.connection,
@@ -372,7 +381,11 @@ def register(context):
             for capability, risk, authority in (
                 ("model.infer", RiskClass.HIGH, self.scope),
                 ("model.infer", RiskClass.HIGH, self.admission.context_egress_scope),
-                ("document.read", RiskClass.LOW, self.leaf),
+                (
+                    tool_binding.payload["capability_name"],
+                    RiskClass(tool_binding.payload["effective_policy"]["risk_floor"]),
+                    self.leaf,
+                ),
                 ("agent.run.tool_use", RiskClass.CRITICAL, self.admission.agent_use_scopes[0]),
             ):
                 grant_service.grant_in_current_transaction(

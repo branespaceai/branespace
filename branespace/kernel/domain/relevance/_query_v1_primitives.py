@@ -30,7 +30,7 @@ RELEVANCE_QUERY_REQUIRED_RISK_CLASS = RiskClass.HIGH
 
 # Filled from the exact inert steward package in plugins/core.relevance.
 RELEVANCE_QUERY_CONTRACT_DIGEST = (
-    "sha256:8eb345326571fa669fed6f2c7fc12a6bae2bb333453e53a21daed10397ebf078"
+    "sha256:5d33a2c6edb14239c1c714bb8f8f69e5f4d925a419b1482236c314f622364323"
 )
 
 MAX_RELEVANCE_QUERY_TEXT_ITEMS = 16

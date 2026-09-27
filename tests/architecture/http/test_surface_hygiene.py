@@ -572,6 +572,8 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 )
             }
         )
+        # Dedicated local operator setup; the closed operation set is not a generic invoker.
+        allowed_routes[("features/governance/channel_setup/routes.py", "/command", "post")] = 1
         observed_allowed_routes = {}
         observed_optional_allowed_routes = {}
         offenders = []

@@ -28,6 +28,8 @@ describe("host-owned domain-record presentations", () => {
   beforeEach(() => {
     document.body.replaceChildren();
     vi.stubGlobal("crypto", { randomUUID: () => ACTION_ID });
+    vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
+    vi.spyOn(window, "scrollTo").mockImplementation(() => {});
     Object.defineProperty(HTMLDivElement.prototype, "showModal", {
       configurable: true,
       value: function showModal(this: HTMLDivElement) {
@@ -69,9 +71,9 @@ describe("host-owned domain-record presentations", () => {
     expect(dialog?.querySelector('select[name="status"]')).not.toBeNull();
     expect(dialog?.querySelector('textarea[name="tags"]')).not.toBeNull();
 
-    input(dialog, "label").value = "Created";
-    select(dialog, "status").value = "open";
-    textarea(dialog, "tags").value = "alpha\nbeta";
+    changeValue(input(dialog, "label"), "Created");
+    changeValue(select(dialog, "status"), "open");
+    changeValue(textarea(dialog, "tags"), "alpha\nbeta");
     submit(dialog);
     await waitFor(() => operations.createDomainRecord.mock.calls.length === 1);
 
@@ -100,8 +102,8 @@ describe("host-owned domain-record presentations", () => {
       document.querySelector<HTMLDivElement>(".domain-record-dialog")?.hasAttribute("data-expanded") === true
     );
     const dialog = document.querySelector<HTMLDivElement>(".domain-record-dialog");
-    input(dialog, "label").value = "Uncertain";
-    select(dialog, "status").value = "open";
+    changeValue(input(dialog, "label"), "Uncertain");
+    changeValue(select(dialog, "status"), "open");
     submit(dialog);
 
     await expect(outcome).resolves.toBe("outcome_unknown");
@@ -135,7 +137,7 @@ describe("host-owned domain-record presentations", () => {
     const dialog = document.querySelector<HTMLDivElement>(".domain-record-dialog");
 
     button(dialog, "Update example").click();
-    input(dialog, "label").value = "Revised";
+    changeValue(input(dialog, "label"), "Revised");
     submit(dialog);
     await waitFor(() => operations.replaceDomainRecord.mock.calls.length === 1);
     expect(operations.replaceDomainRecord).toHaveBeenCalledWith(
@@ -169,13 +171,96 @@ describe("host-owned domain-record presentations", () => {
     await host.refreshCatalog();
     button(toolbar, "Create example").click();
     const dialog = document.querySelector<HTMLDivElement>(".domain-record-dialog");
-    input(dialog, "label").value = "Uncertain";
-    select(dialog, "status").value = "open";
+    changeValue(input(dialog, "label"), "Uncertain");
+    changeValue(select(dialog, "status"), "open");
     submit(dialog);
     await waitFor(() => dialog?.textContent?.includes("did not retry") === true);
     expect(createDomainRecord).toHaveBeenCalledTimes(1);
     expect(dialog?.querySelector<HTMLButtonElement>('button[type="submit"]')?.disabled)
       .toBe(true);
+    host.dispose();
+  });
+
+  test("accepts only one submit while a record save is pending", async () => {
+    const pending = deferredValue<DomainRecordMutationResult>();
+    const operations = operationsFixture({
+      createDomainRecord: vi.fn().mockReturnValue(pending.promise),
+    });
+    const { host, toolbar } = mountedHost(operations);
+    await host.refreshCatalog();
+    button(toolbar, "Create example").click();
+    const dialog = document.querySelector<HTMLDivElement>(".domain-record-dialog");
+    changeValue(input(dialog, "label"), "One record");
+    changeValue(select(dialog, "status"), "open");
+    submit(dialog);
+    submit(dialog);
+    expect(operations.createDomainRecord).toHaveBeenCalledTimes(1);
+    expect(dialog?.querySelector<HTMLButtonElement>('button[type="submit"]')?.disabled).toBe(true);
+    pending.resolve(mutation("created", 1, "active"));
+    await waitFor(() => dialog?.textContent?.includes("Record details") === true);
+    host.dispose();
+  });
+
+  test("reports a late save success without reopening a cancelled form", async () => {
+    const pending = deferredValue<DomainRecordMutationResult>();
+    const operations = operationsFixture({ createDomainRecord: vi.fn().mockReturnValue(pending.promise) });
+    const changed = vi.fn();
+    const { host, toolbar } = mountedHost(operations, changed);
+    await host.refreshCatalog();
+    button(toolbar, "Create example").click();
+    const dialog = document.querySelector<HTMLDivElement>(".domain-record-dialog");
+    changeValue(input(dialog, "label"), "Save once");
+    changeValue(select(dialog, "status"), "open");
+    submit(dialog);
+    button(dialog, "Cancel").click();
+    expect(dialog?.isConnected).toBe(false);
+
+    pending.resolve(mutation("created", 1, "active"));
+    await waitFor(() => changed.mock.calls.length === 1);
+    expect(document.querySelector(".domain-record-dialog")).toBeNull();
+    expect(operations.readDomainRecord).not.toHaveBeenCalled();
+    expect(operations.createDomainRecord).toHaveBeenCalledTimes(1);
+    host.dispose();
+  });
+
+  test("dismisses the field popup first and disposes open portals with the record dialog", async () => {
+    const operations = operationsFixture();
+    const { host } = mountedHost(operations);
+    const pending = host.presentCreate(reference());
+    await waitFor(() => document.querySelector('.domain-record-dialog button[aria-haspopup="listbox"]') !== null);
+    const dialog = document.querySelector<HTMLDivElement>(".domain-record-dialog")!;
+    const choice = dialog.querySelector<HTMLElement>('button[aria-haspopup="listbox"]')!;
+    choice.focus();
+    pressKey(choice, "ArrowDown");
+    await waitFor(() => document.querySelector('[role="listbox"]') !== null);
+    const popup = document.querySelector<HTMLElement>('[role="listbox"]')!;
+    expect(popup.closest('[role="dialog"]')).toBe(dialog);
+    pressKey(popup, "Escape");
+    await waitFor(() => document.querySelector('[role="listbox"]') === null);
+    expect(dialog.isConnected).toBe(true);
+    await waitFor(() => document.activeElement === choice);
+
+    pressKey(choice, "ArrowDown");
+    await waitFor(() => document.querySelector('[role="listbox"]') !== null);
+    host.dispose();
+    await expect(pending).resolves.toBe("unavailable");
+    expect(document.querySelector('[role="listbox"]')).toBeNull();
+    expect(document.querySelector('.domain-record-dialog')).toBeNull();
+    expect(operations.createDomainRecord).not.toHaveBeenCalled();
+  });
+
+  test("returns focus to the invoking record action after cancellation", async () => {
+    const { host } = mountedHost(operationsFixture());
+    const trigger = document.createElement("button");
+    trigger.textContent = "Open create form";
+    document.body.append(trigger);
+    trigger.focus();
+    const pending = host.presentCreate(reference(), trigger);
+    await waitFor(() => document.querySelector('input[name="label"]') !== null);
+    await waitFor(() => document.activeElement === input(document, "label"));
+    button(document.querySelector(".domain-record-dialog"), "Cancel").click();
+    await expect(pending).resolves.toBe("cancelled");
+    await waitFor(() => document.activeElement === trigger);
     host.dispose();
   });
 
@@ -200,8 +285,8 @@ describe("host-owned domain-record presentations", () => {
     await host.refreshCatalog();
     button(toolbar, "Create example").click();
     const dialog = document.querySelector<HTMLDivElement>(".domain-record-dialog");
-    input(dialog, "label").value = "Rejected first";
-    select(dialog, "status").value = "open";
+    changeValue(input(dialog, "label"), "Rejected first");
+    changeValue(select(dialog, "status"), "open");
 
     submit(dialog);
     await waitFor(() => dialog?.textContent?.includes("Review the fields") === true);
@@ -209,7 +294,7 @@ describe("host-owned domain-record presentations", () => {
       .toBe(false);
     expect(createDomainRecord).toHaveBeenCalledTimes(1);
 
-    input(dialog, "label").value = "Accepted second";
+    changeValue(input(dialog, "label"), "Accepted second");
     submit(dialog);
     await waitFor(() => createDomainRecord.mock.calls.length === 2);
     expect(createDomainRecord.mock.calls.map(([options]) => options.actionId)).toEqual([
@@ -267,9 +352,9 @@ describe("host-owned domain-record presentations", () => {
     button(toolbar, "Create contact").click();
     await waitFor(() => document.querySelector('select[name="account_id"]') !== null);
     const dialog = document.querySelector<HTMLDivElement>(".domain-record-dialog");
-    input(dialog, "name").value = "Ada Lovelace";
-    select(dialog, "account_id").value = ACCOUNT_ID;
-    input(dialog, "probability").value = "75";
+    changeValue(input(dialog, "name"), "Ada Lovelace");
+    changeValue(select(dialog, "account_id"), ACCOUNT_ID);
+    changeValue(input(dialog, "probability"), "75");
     submit(dialog);
     await waitFor(() => operations.createDomainRecord.mock.calls.length === 1);
 
@@ -663,6 +748,19 @@ function submit(root: ParentNode | null): void {
   const form = root?.querySelector<HTMLFormElement>("form");
   if (form === null || form === undefined) throw new Error("Missing form.");
   form.dispatchEvent(new SubmitEvent("submit", { bubbles: true, cancelable: true }));
+}
+
+function changeValue(
+  control: HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement,
+  value: string,
+): void {
+  control.value = value;
+  control.dispatchEvent(new Event("input", { bubbles: true }));
+  control.dispatchEvent(new Event("change", { bubbles: true }));
+}
+
+function pressKey(target: HTMLElement, key: string): void {
+  target.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));
 }
 
 async function waitFor(predicate: () => boolean): Promise<void> {

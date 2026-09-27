@@ -20,6 +20,12 @@ from branespace.kernel.domain.governance.channel_contracts import (
     channel_settings,
     validate_channel_payload,
 )
+from branespace.kernel.domain.governance.channel_setup_contracts import (
+    CHANNEL_SETUP_ACTION_CAPABILITY,
+    CHANNEL_SETUP_CONTRACT_DIGESTS,
+    CHANNEL_SETUP_INSPECT_CAPABILITY,
+    validate_channel_setup_payload,
+)
 from branespace.kernel.domain.governance.channel_transport import (
     CHANNEL_CONTRACT_STEWARD,
     CHANNEL_INSPECT_CAPABILITY,
@@ -42,11 +48,11 @@ class ChannelContractTests(unittest.TestCase):
                 )
                 for item in value["capabilities"]["contracts"]
             },
-            dict(CHANNEL_CONTRACT_DIGESTS),
+            {**CHANNEL_CONTRACT_DIGESTS, **CHANNEL_SETUP_CONTRACT_DIGESTS},
         )
 
     def test_generic_invocation_rejects_every_channel_before_any_home_or_runtime(self):
-        for name in CHANNEL_CONTRACT_DIGESTS:
+        for name in (*CHANNEL_CONTRACT_DIGESTS, *CHANNEL_SETUP_CONTRACT_DIGESTS):
             for origin in ("local.cli", "local.http", "remote.channel"):
                 with self.subTest(name=name, origin=origin):
                     result = invoke_capability_provider(
@@ -58,6 +64,43 @@ class ChannelContractTests(unittest.TestCase):
                     )
                     self.assertFalse(result.command_allowed)
                     self.assertEqual(result.invocation_state, "command_denied")
+
+    def test_native_setup_contracts_reject_open_commands_and_noncanonical_settings(self):
+        request = {"schema_version": 1, "action_id": "open_messages", "settings_json": ""}
+        self.assertEqual(
+            validate_channel_setup_payload(CHANNEL_SETUP_ACTION_CAPABILITY, request), request,
+        )
+        for extra in ({"command": "secret"}, {"url": "https://untrusted.invalid"}):
+            with self.assertRaisesRegex(ValueError, "^invalid_channel_setup_payload$"):
+                validate_channel_setup_payload(CHANNEL_SETUP_ACTION_CAPABILITY, {**request, **extra})
+        with self.assertRaises(ValueError):
+            validate_channel_setup_payload(
+                CHANNEL_SETUP_ACTION_CAPABILITY, {**request, "settings_json": '{ "path":"x"}'},
+            )
+        with self.assertRaises(ValueError):
+            validate_channel_setup_payload(
+                CHANNEL_SETUP_INSPECT_CAPABILITY, {"schema_version": 1, "read_inbox": True},
+            )
+
+    def test_native_setup_evidence_is_bounded_unique_and_does_not_claim_readiness(self):
+        result = {
+            "schema_version": 1, "supported": True, "helper_state": "missing",
+            "settings_json": "", "checks": [], "actions": [], "message": "Install the helper.",
+        }
+        self.assertEqual(
+            validate_channel_setup_payload(CHANNEL_SETUP_INSPECT_CAPABILITY, result, response=True),
+            result,
+        )
+        action = {"id": "install_helper", "title": "Install helper", "description": "Fixed package.",
+                  "available": True}
+        for overrides in (
+            {"helper_state": "identified"}, {"ready": True},
+            {"actions": [action, action]}, {"message": "x" * 2049},
+        ):
+            with self.assertRaisesRegex(ValueError, "^invalid_channel_setup_payload$"):
+                validate_channel_setup_payload(
+                    CHANNEL_SETUP_INSPECT_CAPABILITY, {**result, **overrides}, response=True,
+                )
 
     def test_closed_settings_reject_duplicate_noncanonical_nested_and_nonfinite_data(self):
         self.assertEqual(dict(channel_settings('{"path":"/fixture"}')), {"path": "/fixture"})

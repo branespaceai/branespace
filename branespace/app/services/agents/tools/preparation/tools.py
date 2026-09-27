@@ -378,8 +378,9 @@ class ResolvedTypedToolProjection:
         ordinal: int,
         model_compatibility_digest: str,
         model_options_observation_digest: str,
+        _execution_bindings=None,
     ) -> SavedToolBinding:
-        """Materialize admitted declaration metadata; the host must prove the secretless lane."""
+        """Materialize declaration evidence; the host independently proves lane eligibility."""
         definition = AgentToolDefinition.create(
             tool_alias=f"tool_{ordinal:04d}",
             public_name=self.projection.payload["public_name"],
@@ -388,8 +389,18 @@ class ResolvedTypedToolProjection:
         )
         binding = SavedToolBinding(
             {
-                "schema_id": "agent.tool.binding.v1",
-                "schema_version": 1,
+                "schema_id": "agent.tool.binding.v1"
+                if _execution_bindings is None
+                else "agent.tool.binding.v2",
+                "schema_version": 1 if _execution_bindings is None else 2,
+                **(
+                    {}
+                    if _execution_bindings is None
+                    else {
+                        "execution_context_digest": self.family.execution_context_digest,
+                        "host_service_bindings": list(_execution_bindings),
+                    }
+                ),
                 "binding_id": binding_id,
                 "ordinal": ordinal,
                 "source_class": "typed_capability",
@@ -438,10 +449,29 @@ class ResolvedTypedToolProjection:
         self.require_saved_binding(binding)
         return binding
 
+    def saved_execution_binding(self, *, host_service_bindings, **coordinates) -> SavedToolBinding:
+        """Save exact host-prepared service coordinates; this grants no authority."""
+        if self.family.execution_context is None or not self.handler.accepts_context:
+            raise AgentToolContractValidationError("tool_execution_context_invalid")
+        return self.saved_secretless_binding(
+            _execution_bindings=host_service_bindings, **coordinates
+        )
+
     def require_saved_binding(self, binding: SavedToolBinding) -> None:
         """Compare all projection evidence; connection/options/scopes remain separate checks."""
         if type(binding) is not SavedToolBinding or binding.payload["source_class"] != (
             "typed_capability"
+        ):
+            raise AgentToolContractValidationError("tool_projection_binding_stale")
+        execution = self.family.execution_context
+        if execution is None:
+            if binding.payload["schema_version"] != 1:
+                raise AgentToolContractValidationError("tool_projection_binding_stale")
+        elif (
+            binding.payload["schema_version"] != 2
+            or binding.payload["execution_context_digest"] != self.family.execution_context_digest
+            or tuple(item["service_id"] for item in binding.payload["host_service_bindings"])
+            != tuple(item["service_id"] for item in execution["host_services"])
         ):
             raise AgentToolContractValidationError("tool_projection_binding_stale")
         expected = dict(self.projection.payload) | {

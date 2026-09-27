@@ -54,6 +54,15 @@ const IDLE_ORBIT_SPEED = 0.5;
 const HOME_VIEW_ELEVATION = 0.18;
 const OPACITY_EPSILON = 0.001;
 const RELATION_FOCUS_DIMMED_OPACITY = 0.16;
+// The entry shot: the camera starts high and far and dollies into the home
+// frame while tiles bloom outward from the topology's core, one after the
+// other, each with a brief flash as it materializes.
+const REVEAL_CAMERA_PULLBACK = 0.9;
+const REVEAL_CAMERA_LIFT = 0.35;
+const REVEAL_STAGGER_SECONDS = 0.045;
+const REVEAL_FLASH_SECONDS = 0.32;
+const REVEAL_START_SCALE = 0.2;
+const REVEAL_START_TOWARD = 0.15;
 
 /**
  * Full-spatial CSS3D projection. It deliberately shares the exact camera used
@@ -97,6 +106,8 @@ export class SpatialConversation {
   #focusTransition = false;
   #controlsSettling = false;
   #readerEntryTransition = false;
+  #entryElapsed = 0;
+  #revealPosePending = false;
   #controlsQuietFrames = 0;
   #idleOrbitTimer: number | undefined;
   #idleOrbitSuppressed = false;
@@ -285,25 +296,44 @@ export class SpatialConversation {
       } else {
         this.#settleControlMomentum();
       }
-      for (const [id, record] of this.#cards.records) {
+      const core = this.#externalHomeTarget;
+      let index = 0;
+      for (const record of this.#cards.records.values()) {
         record.item.cardElement.hidden = false;
         if (wasReader) {
           const start = this.#cards.seedStart(
             record.item,
-            [...this.#cards.records.keys()].indexOf(id),
+            index,
             this.#cards.records.size,
           );
-          record.object.position.copy(start.position);
-          record.object.scale.copy(start.scale);
           this.camera.getWorldQuaternion(record.object.quaternion);
           record.positionVelocity.set(0, 0, 0);
           record.scaleVelocity.set(0, 0, 0);
-          record.opacity = start.visible ? 1 : 0;
           record.opacityVelocity = 0;
+          record.revealFlashUntil = 0;
+          delete record.item.cardElement.dataset.spatialReveal;
+          if (core === undefined) {
+            record.object.position.copy(start.position);
+            record.object.scale.copy(start.scale);
+            record.opacity = start.visible ? 1 : 0;
+            record.revealDelay = 0;
+          } else {
+            // Materialize from the core, in reading order.
+            const target = this.#externalSpatialLayout.get(record.key);
+            record.object.position.copy(core);
+            if (target !== undefined) record.object.position.lerp(target, REVEAL_START_TOWARD);
+            record.object.scale.copy(start.scale).multiplyScalar(REVEAL_START_SCALE);
+            record.opacity = 0;
+            record.revealDelay = index * REVEAL_STAGGER_SECONDS;
+            record.revealFlashUntil = -1;
+          }
           record.item.cardElement.style.opacity = String(record.opacity);
         }
+        index += 1;
       }
       this.#readerEntryTransition = wasReader;
+      this.#entryElapsed = 0;
+      this.#revealPosePending = wasReader && core !== undefined;
       if (wasReader) this.#cards.setReaderSeeds([]);
       this.#applyLayout();
       this.#cameraIntent = "home";
@@ -583,7 +613,26 @@ export class SpatialConversation {
     // Keep the world/view matrices current once for the whole record pass so
     // tangent cards can derive a stable, screen-readable local up direction.
     this.camera.updateWorldMatrix(true, false);
+    if (this.#readerEntryTransition && !immediate) this.#entryElapsed += dt;
     for (const record of this.#cards.records.values()) {
+      if (this.#readerEntryTransition && !immediate) {
+        // A tile waits its turn at the core, then flashes as it starts out.
+        if (record.revealDelay > this.#entryElapsed) {
+          moving = true;
+          this.#updateTangentFace(record, record.object.position);
+          continue;
+        }
+        if (record.revealFlashUntil < 0) {
+          record.revealFlashUntil = this.#entryElapsed + REVEAL_FLASH_SECONDS;
+          record.item.cardElement.dataset.spatialReveal = "flash";
+        } else if (
+          record.revealFlashUntil > 0 &&
+          this.#entryElapsed >= record.revealFlashUntil
+        ) {
+          record.revealFlashUntil = 0;
+          delete record.item.cardElement.dataset.spatialReveal;
+        }
+      }
       moving = stepCriticalVector(
         record.object.position,
         record.positionVelocity,
@@ -629,6 +678,10 @@ export class SpatialConversation {
     }
     if (this.#readerEntryTransition && (immediate || !moving)) {
       this.#readerEntryTransition = false;
+      for (const record of this.#cards.records.values()) {
+        record.revealFlashUntil = 0;
+        delete record.item.cardElement.dataset.spatialReveal;
+      }
     }
     return moving;
   }
@@ -945,6 +998,16 @@ export class SpatialConversation {
         distance,
       );
 
+    if (!immediate && this.#revealPosePending) {
+      // The entry shot starts high and far; the spring below dollies it in.
+      this.#revealPosePending = false;
+      const direction = this.#homeCameraPosition.clone().sub(center).normalize();
+      this.camera.position
+        .copy(this.#homeCameraPosition)
+        .addScaledVector(direction, distance * REVEAL_CAMERA_PULLBACK)
+        .add(new THREE.Vector3(0, distance * REVEAL_CAMERA_LIFT, 0));
+      this.controls.target.copy(center);
+    }
     const layoutRadius = Math.max(size.length() * 0.5 + cardRadius, 1);
     this.controls.cursor?.copy(center);
     this.controls.maxTargetRadius = THREE.MathUtils.clamp(

@@ -69,6 +69,7 @@ function requirement(value: unknown): FunctionToolGrantRequirement {
         "agent.run.tool_use.authority_scope.v1",
         "mcp.tool.invoke.authority_scope.v1",
         "agent.tool.read.authority_scope.v1",
+        "agent.tool.execution.authority_scope.v1",
         "image.generate.authority_scope.v2",
         "web.search.authority_scope.v1",
         "model.infer.authority_scope.v1",
@@ -131,20 +132,25 @@ function requirement(value: unknown): FunctionToolGrantRequirement {
         item.operationApprovalClass !== null || item.authenticationClass !== null ||
         item.effectClass !== item.role) invalid();
   } else {
-    const typed = item.effectClass === "read_only";
     const use = item.role === "agent_use";
-    const capability = use ? "agent.run.tool_use" : "mcp.tool.invoke";
-    const expectedScope = typed && !use ? "agent.tool.read.authority_scope.v1" : `${capability}.authority_scope.v1`;
+    const typedRead = !use && scope === "agent.tool.read.authority_scope.v1";
+    const typedExecution = !use && scope === "agent.tool.execution.authority_scope.v1";
+    const mcp = !use && scope === "mcp.tool.invoke.authority_scope.v1";
     if (
-      ((!typed || use) && item.grant.capabilityName !== capability) ||
-      scope !== expectedScope ||
-      ((!typed || use) && item.grant.riskClass !== "critical") ||
+      (!use && !typedRead && !typedExecution && !mcp) ||
+      (use && (scope !== "agent.run.tool_use.authority_scope.v1" ||
+        item.grant.capabilityName !== "agent.run.tool_use" || item.grant.riskClass !== "critical")) ||
       item.toolBindingId === null ||
-      !(typed ? ["per_operation", "run_delegated"] : ["per_operation"]).includes(item.operationApprovalClass ?? "") ||
+      !(item.effectClass === "read_only" ? ["per_operation", "run_delegated"] : ["per_operation"])
+        .includes(item.operationApprovalClass ?? "") ||
       item.authenticationClass === null ||
-      (!typed && item.effectClass !== "unclassified_external") ||
-      (typed && item.authenticationClass === "static_bearer") ||
-      item.dataEgressClass !== (typed && item.authenticationClass === "none" ? "none" : "external_provider")
+      !["read_only", "idempotent_write", "non_idempotent_write", "unclassified_external"].includes(item.effectClass) ||
+      !["none", "external_provider"].includes(item.dataEgressClass) ||
+      (typedRead && (item.effectClass !== "read_only" || item.authenticationClass === "static_bearer" ||
+        item.dataEgressClass !== (item.authenticationClass === "none" ? "none" : "external_provider"))) ||
+      (typedExecution && item.authenticationClass !== "none") ||
+      (mcp && (item.grant.capabilityName !== "mcp.tool.invoke" || item.grant.riskClass !== "critical" ||
+        item.effectClass !== "unclassified_external" || item.dataEgressClass !== "external_provider"))
     )
       invalid();
   }

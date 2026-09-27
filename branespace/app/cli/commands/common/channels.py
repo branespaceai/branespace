@@ -37,6 +37,10 @@ from branespace.app.services.governance.remote_channels.worker import ChannelCon
 from branespace.bootstrap.adapters.secrets.registry import default_secret_vault_registry
 from branespace.bootstrap.home.paths import resolve_home
 from branespace.kernel.domain.governance.channel_transport import CHANNEL_TRANSPORT_CAPABILITIES
+from branespace.kernel.domain.governance.remote_channels import (
+    ChannelHostPolicy,
+    ChannelRouteConfiguration,
+)
 from branespace.kernel.domain.substrate.json_values import to_json_compatible
 
 
@@ -98,6 +102,8 @@ def register_channel_parsers(subcommands, *, add_home_argument, add_plugin_sourc
 def _display_value(value):
     # Durable records contain frozen mappings; dataclasses.asdict deep-copies
     # those and cannot serialize them. Keep this conversion at the CLI boundary.
+    if type(value) in (ChannelHostPolicy, ChannelRouteConfiguration):
+        return value.payload()
     if is_dataclass(value):
         return {field.name: _display_value(getattr(value, field.name)) for field in fields(value)}
     if isinstance(value, Mapping):

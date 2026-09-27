@@ -1,5 +1,6 @@
 import { describe, expect, test } from "vitest";
-import { validateProviderBodies, validateTurnFacts } from "./validation";
+import { validateNeighborhood, validateProviderBodies, validateTurnFacts } from "./validation";
+import { neighborhoodFixture } from "../../agentic/semantic/testFixtures";
 
 const fact = {
   turnId: "turn",
@@ -19,6 +20,22 @@ const fact = {
   toolActivity: [{ kind: "started", toolName: "search", timestamp: "t1" }],
   awaitingApproval: false,
 };
+
+describe("spatial neighborhood score validation", () => {
+  test("retains explicit scores and unknown contributions without numeric inference", () => {
+    const neighborhood = neighborhoodFixture();
+    const score = {
+      value: "0.64", metric: "cosine_similarity", rankingSpaceId: "example.space.v1",
+      rankingSpaceDigest: `sha256:${"a".repeat(64)}`, scoreSemanticsId: "example.score.v1",
+      scoreSemanticsDigest: `sha256:${"b".repeat(64)}`,
+    };
+    Object.assign(neighborhood.edges[0]!, { relevanceScores: [score, null] });
+    expect(validateNeighborhood(neighborhood)?.edges[0]?.relevanceScores).toEqual([score, null]);
+    expect(validateNeighborhood(neighborhoodFixture())?.edges[0]).not.toHaveProperty("relevanceScores");
+    Object.assign(score, { value: "1.0000000000000001" });
+    expect(() => validateNeighborhood(neighborhood)).toThrow("edge is invalid");
+  });
+});
 
 describe("spatial fact validation", () => {
   test("keeps well-formed turn facts, drops malformed ones and bounds activity", () => {

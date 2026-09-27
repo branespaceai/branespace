@@ -76,6 +76,7 @@ from branespace.surfaces.http.features.agents.agent_sessions.schemas import (
     AgentSessionRunDefaultsRequest,
 )
 from branespace.surfaces.http.features.agents.sequential_presets.function_tool_grant_schemas import (
+    FunctionToolGrantRequirementResponse,
     FunctionToolGrantReviewQuery,
 )
 from tests.support.computer.resources.descriptors import _descriptor
@@ -796,6 +797,73 @@ class SequentialHttpContractSchemaTests(unittest.TestCase):
             self.assertNotIn(_TOKEN, repr(exc))
         else:
             self.fail("closed start packet unexpectedly accepted an approval flag.")
+
+
+class FunctionToolExecutionGrantSchemaTests(unittest.TestCase):
+    @staticmethod
+    def _requirement(**changes):
+        return {
+            "requirement_id": _id(71),
+            "role": "leaf_effect",
+            "grant": {
+                "caller_plugin_id": "fixture.agent",
+                "capability_name": "example.operation",
+                "risk_class": "high",
+                "authority_scope_schema_id": "agent.tool.execution.authority_scope.v1",
+                "authority_scope_digest": _DIGEST_1,
+            },
+            "grant_status": "missing",
+            "grant_revision": None,
+            "tool_binding_id": _id(72),
+            "destination": "fixture.provider",
+            "effect_class": "idempotent_write",
+            "data_egress_class": "none",
+            "operation_approval_class": "per_operation",
+            "revocation_scope": "all_exact_grant_dependents",
+            "authentication_class": "none",
+            **changes,
+        }
+
+    def test_generic_execution_grants_keep_registered_effect_and_egress(self):
+        for effect in (
+            "read_only",
+            "idempotent_write",
+            "non_idempotent_write",
+            "unclassified_external",
+        ):
+            for egress in ("none", "external_provider"):
+                with self.subTest(effect=effect, egress=egress):
+                    value = self._requirement(effect_class=effect, data_egress_class=egress)
+                    leaf = FunctionToolGrantRequirementResponse.model_validate(value)
+                    self.assertEqual(leaf.grant.capability_name, "example.operation")
+                    self.assertEqual(leaf.effect_class, effect)
+                    self.assertEqual(leaf.data_egress_class, egress)
+                    value["role"] = "agent_use"
+                    value["grant"] = {
+                        **value["grant"],
+                        "capability_name": "agent.run.tool_use",
+                        "risk_class": "critical",
+                        "authority_scope_schema_id": "agent.run.tool_use.authority_scope.v1",
+                    }
+                    FunctionToolGrantRequirementResponse.model_validate(value)
+
+    def test_execution_grants_reject_unapproved_authentication_egress_and_delegation(self):
+        for change in (
+            {"authentication_class": "oauth_bearer"},
+            {"authentication_class": "static_bearer"},
+            {"data_egress_class": "local_network"},
+            {"effect_class": "invented_effect"},
+            {"operation_approval_class": "run_delegated"},
+        ):
+            with self.subTest(change=change), self.assertRaises(ValidationError):
+                FunctionToolGrantRequirementResponse.model_validate(self._requirement(**change))
+
+    def test_legacy_read_and_mcp_scopes_cannot_adopt_generic_write_policy(self):
+        for scope in ("agent.tool.read.authority_scope.v1", "mcp.tool.invoke.authority_scope.v1"):
+            value = self._requirement()
+            value["grant"]["authority_scope_schema_id"] = scope
+            with self.subTest(scope=scope), self.assertRaises(ValidationError):
+                FunctionToolGrantRequirementResponse.model_validate(value)
 
 
 if __name__ == "__main__":

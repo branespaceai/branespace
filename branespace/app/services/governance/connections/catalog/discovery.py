@@ -22,6 +22,7 @@ from branespace.app.services.governance.connections.catalog.authority import (
     CATALOG_CALLER,
     CATALOG_CAPABILITY,
     RemoteCatalogAuthority,
+    RemoteCatalogAuthorityOutcomeUnknown,
 )
 from branespace.app.services.governance.connections.catalog.context import _CatalogContext
 from branespace.app.services.governance.connections.catalog.runtime_observation import (
@@ -100,6 +101,10 @@ class RemoteCatalogObservationChanged(RemoteCatalogDiscoveryUnavailable):
     """Saved tools need review after their catalog or saved client selection changed."""
 
 
+class RemoteCatalogReadinessExpired(RemoteCatalogDiscoveryUnavailable):
+    """Saved catalog readiness is outside its original fixed validity window."""
+
+
 class RemoteCatalogDiscoveryConflict(RemoteCatalogDiscoveryUnavailable):
     """The command key or exact reviewed choice/grant changed."""
 
@@ -117,10 +122,12 @@ class _DiscoveryCommand:
     scope: CommandIdempotencyScope
     key: str
     digest: str
+    authority_requirement_id: str
     source_id: str
     connection_id: str
     selection_revision: int
     grant_revision: int
+    channel_refresh: object | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -190,6 +197,56 @@ class RemoteCatalogDiscovery:
         command_origin,
     ):
         _admit(command_origin)
+        return self._discover_command(
+            authority_requirement_id=authority_requirement_id,
+            source_id=source_id,
+            connection_id=connection_id,
+            expected_selection_revision=expected_selection_revision,
+            expected_grant_revision=expected_grant_revision,
+            idempotency_key=idempotency_key,
+            command_origin=command_origin,
+        )
+
+    def _discover_for_channel(self, refresh):
+        self._require_channel_refresh(refresh)
+        return self._discover_command(
+            **refresh.command_values(), command_origin="remote.channel", _channel_refresh=refresh
+        )
+
+    def _require_channel_refresh(self, refresh, command=None):
+        from branespace.app.services.governance.remote_channels.readiness import (
+            _ChannelCatalogRefresh,
+        )
+
+        if type(refresh) is not _ChannelCatalogRefresh or refresh.catalog is not self:
+            raise RemoteCatalogDiscoveryUnavailable("remote_catalog_channel_authority_unavailable")
+        if command is None:
+            refresh.require_current()
+        else:
+            refresh.require_command(self, command)
+
+    def _require_command_current(self, command):
+        if command is not None and command.channel_refresh is not None:
+            self._require_channel_refresh(command.channel_refresh, command)
+
+    def _discover_command(
+        self,
+        *,
+        authority_requirement_id,
+        source_id,
+        connection_id,
+        expected_selection_revision,
+        expected_grant_revision,
+        idempotency_key,
+        command_origin,
+        _channel_refresh=None,
+    ):
+        if _channel_refresh is None:
+            _admit(command_origin)
+        elif command_origin != "remote.channel":
+            raise RemoteCatalogDiscoveryUnavailable("remote_catalog_command_not_allowed")
+        else:
+            self._require_channel_refresh(_channel_refresh)
         try:
             validate_idempotency_key(idempotency_key)
             require_correlation_id(authority_requirement_id)
@@ -201,7 +258,11 @@ class RemoteCatalogDiscovery:
             scope = CommandIdempotencyScope(
                 command_name=_COMMAND,
                 command_origin=command_origin,
-                authority_scope="local_operator",
+                authority_scope=(
+                    "local_operator"
+                    if _channel_refresh is None
+                    else _channel_refresh.admission.authority_scope
+                ),
                 profile_namespace="agent_tools.catalog_discovery",
             )
             payload = dict(
@@ -215,11 +276,14 @@ class RemoteCatalogDiscovery:
                 scope,
                 idempotency_key,
                 command_idempotency_request_digest(scope=scope, payload=payload),
+                authority_requirement_id,
                 source_id,
                 connection_id,
                 expected_selection_revision,
                 expected_grant_revision,
+                _channel_refresh,
             )
+            self._require_command_current(command)
             duplicate = self._duplicate(command)
             if duplicate is not None:
                 return duplicate
@@ -238,12 +302,21 @@ class RemoteCatalogDiscovery:
 
     def discover(self, *, authority_requirement_id: str, command_origin: str | None, _command=None):
         """One-off CLI execution, or the already validated idempotent HTTP command."""
-        _admit(command_origin)
+        if (
+            command_origin == "remote.channel"
+            and type(_command) is _DiscoveryCommand
+            and _command.channel_refresh is not None
+        ):
+            self._require_command_current(_command)
+        else:
+            _admit(command_origin)
         if (command_origin == LOCAL_HTTP_COMMAND_ORIGIN and _command is None) or (
             _command is not None
             and (
                 type(_command) is not _DiscoveryCommand
                 or _command.scope.command_origin != command_origin
+                or _command.authority_requirement_id != authority_requirement_id
+                or (command_origin != "remote.channel" and _command.channel_refresh is not None)
             )
         ):
             raise RemoteCatalogDiscoveryUnavailable("remote_catalog_command_key_required")
@@ -286,32 +359,47 @@ class RemoteCatalogDiscovery:
 
     def _discover_with_observation(self, identity, origin, scope, command, observation):
         # Selecting and admitting the exact canonical grant precedes all DNS.
-        with self._authority._lock:
-            requirement = self._authority._require(identity)
-            self._authority._require_current(
-                requirement, maintenance=True, _runtime_observation=observation
-            )
-            route = self._route(requirement)
-            with closing(connect_readonly_database(self._path)) as database:
-                grant, revision = SQLiteScopedPermissionGrantStore(
-                    database
-                ).get_current_with_event_revision(**asdict(requirement.grant))
-                self._authority._require_record(requirement, grant)
-                if grant is None or grant.status != ScopedPermissionGrantStatus.ACTIVE:
-                    raise RemoteCatalogDiscoveryUnavailable("remote_catalog_authorization_required")
-                if command is not None and (
-                    requirement.authority.payload["remote_source_id"],
-                    requirement.selection.connection_id,
-                    requirement.saved_selection.payload["revision"],
-                    revision,
-                ) != (
-                    command.source_id,
-                    command.connection_id,
-                    command.selection_revision,
-                    command.grant_revision,
-                ):
-                    raise RemoteCatalogDiscoveryConflict("remote_catalog_review_conflict")
-            refresh_deadline = time.time_ns() // 1_000_000 + 60_000
+        self._require_command_current(command)
+        try:
+            with self._authority._lock:
+                requirement = self._authority._require(identity)
+                self._authority._require_current(
+                    requirement, maintenance=True, _runtime_observation=observation
+                )
+                route = self._route(requirement)
+                with closing(connect_readonly_database(self._path)) as database:
+                    grant, revision = SQLiteScopedPermissionGrantStore(
+                        database
+                    ).get_current_with_event_revision(**asdict(requirement.grant))
+                    self._authority._require_record(requirement, grant)
+                    if grant is None or grant.status != ScopedPermissionGrantStatus.ACTIVE:
+                        raise RemoteCatalogDiscoveryConflict(
+                            "remote_catalog_authorization_required"
+                        )
+                    if command is not None and (
+                        requirement.authority.payload["remote_source_id"],
+                        requirement.selection.connection_id,
+                        requirement.saved_selection.payload["revision"],
+                        revision,
+                    ) != (
+                        command.source_id,
+                        command.connection_id,
+                        command.selection_revision,
+                        command.grant_revision,
+                    ):
+                        raise RemoteCatalogDiscoveryConflict("remote_catalog_review_conflict")
+                refresh_deadline = time.time_ns() // 1_000_000 + 60_000
+        except (
+            RemoteCatalogDiscoveryConflict,
+            RemoteCatalogDiscoveryOutcomeUnknown,
+            RemoteCatalogAuthorityOutcomeUnknown,
+        ):
+            raise
+        except Exception:
+            # This exact initial gate precedes credential refresh and reservation.
+            # Later failures may follow an OAuth effect and retain uncertainty.
+            raise RemoteCatalogDiscoveryConflict("remote_catalog_review_unavailable") from None
+        self._require_command_current(command)
         if requirement.authority.payload["authorization_binding_digest"] is not None:
             from branespace.app.services.governance.authorizations.lifecycle.refresh import (
                 refresh_oauth_authorization,
@@ -328,6 +416,7 @@ class RemoteCatalogDiscovery:
                 oauth.metadata.payload["refresh_available"]
                 and oauth.metadata.payload["expires_at_epoch_ms"] <= refresh_deadline + 60_000
             ):
+                self._require_command_current(command)
                 refresh_oauth_authorization(
                     home=self._authority._home,
                     plugin_source_roots=self._authority._roots,
@@ -336,6 +425,8 @@ class RemoteCatalogDiscovery:
                     expected_pointer_digest=value_digest(POINTER_SCHEMA_ID, oauth.snapshot.pointer),
                     operation_deadline_epoch_ms=refresh_deadline,
                 )
+                self._require_command_current(command)
+        self._require_command_current(command)
         with self._authority._lock:
             self._authority._require_current(requirement, _runtime_observation=observation)
             # Refresh is its own bounded credential mutation. Issue the catalog
@@ -371,9 +462,12 @@ class RemoteCatalogDiscovery:
             )
             record = CatalogOperationRecord(operation_fields | {"credential_fences": fences})
         operation_id = record.payload["operation_id"]
+        if command is not None and command.channel_refresh is not None:
+            command.channel_refresh.bind_operation(operation_id)
         context = None
         diagnostic = "provider_unavailable"
         try:
+            self._require_command_current(command)
             if command is None:
                 self._write("reserve", record=record)
             else:
@@ -387,10 +481,20 @@ class RemoteCatalogDiscovery:
                     )
             if observation is not None:
                 observation.close()
+            self._require_command_current(command)
             pin = self._network.prepare(
                 requirement.selection.endpoint_projection, deadline_ns=cutoff
             )
-            context = _CatalogContext(self, requirement, scope, route, record, pin, cutoff)
+            context = _CatalogContext(
+                self,
+                requirement,
+                scope,
+                route,
+                record,
+                pin,
+                cutoff,
+                require_parent_current=lambda: self._require_command_current(command),
+            )
             with self._lock:
                 if self._closed.is_set():
                     raise ValueError
@@ -524,6 +628,7 @@ class RemoteCatalogDiscovery:
                 if command is not None:
                     if method != "reserve" or requirement is None:
                         raise ValueError
+                    self._require_command_current(command)
                     self._authority._require_current(
                         requirement, _runtime_observation=runtime_observation
                     )
@@ -534,6 +639,7 @@ class RemoteCatalogDiscovery:
                         raise ValueError
                 result = getattr(store, method)(scope=scope, **fields)
                 if command is not None:
+                    self._require_command_current(command)
                     self._authority._require_current(
                         requirement, _runtime_observation=runtime_observation
                     )

@@ -82,12 +82,21 @@ class LocalFunctionToolExecutionTests(unittest.TestCase):
         self.outer, self.bindings, self.evidence = admission_fixture.registered_evidence(
             tool_handler=self.read_document,
             document_package=local_package(),
+            execution=getattr(self, "execution_context", False),
+        )
+        from branespace.kernel.domain.tools.agent.authority.execution_authority import (
+            TypedToolExecutionAuthorityScope,
         )
         from branespace.kernel.domain.tools.agent.authority.read_authority import (
             TypedToolReadAuthorityScope,
         )
 
-        scope = TypedToolReadAuthorityScope(self.bindings.bindings[0])
+        scope_type = (
+            TypedToolExecutionAuthorityScope
+            if getattr(self, "execution_context", False)
+            else TypedToolReadAuthorityScope
+        )
+        scope = scope_type(self.bindings.bindings[0])
         self.leaf = FunctionToolLeafScope(scope.schema_id, scope.payload)
         self.gate = self.new_gate()
         self.addCleanup(self.gate.close)
@@ -198,6 +207,7 @@ class LocalFunctionToolExecutionTests(unittest.TestCase):
         self.assertIs(type(result.result), ToolResultHandle)
         self.assertEqual(result.observation.payload["settlement"], "succeeded")
         self.assertEqual(len(self.provider_calls), 1)
+
         request = self.provider_calls[0]
         self.assertEqual(request.caller_plugin_id, self.outer.payload["agent_provider_plugin_id"])
         self.assertNotEqual(request.caller_plugin_id, request.selected_provider_plugin_id)
@@ -278,10 +288,22 @@ class LocalFunctionToolExecutionTests(unittest.TestCase):
 
     def test_raw_provider_exception_never_becomes_a_known_failed_observation(self):
         self.behavior = "raise"
-        with self.assertRaisesRegex(
-            ToolInvocationOutcomeUnknown, "^tool_invocation_outcome_unknown$"
+        with (
+            self.assertLogs(
+                "branespace.app.services.agents.runs.sequential.preparation.session.diagnostics",
+                level="WARNING",
+            ) as captured,
+            self.assertRaisesRegex(
+                ToolInvocationOutcomeUnknown, "^tool_invocation_outcome_unknown$"
+            ),
         ):
             self.invoke()
+        message = " ".join(captured.output)
+        self.assertIn("run=" + self.parents["run_id"], message)
+        self.assertIn("host_sites=app.services.agents.tools.execution.local:", message)
+        self.assertNotIn(PRIVATE_DIAGNOSTIC, message)
+        self.assertNotIn(PRIVATE_TEXT, message)
+        self.assertNotIn("private-request-marker", message)
         self.assertIsNone(self.record().settlement)
         self.assertEqual(self.tool_move().state, MoveState.RUNNING)
         self.assertFalse(self.custody._results)
@@ -362,3 +384,86 @@ class LocalFunctionToolExecutionTests(unittest.TestCase):
         self.assertFalse(self.custody._results)
         self.assertIsNone(self.custody._staged_result)
         self.assertEqual(len(self.provider_calls), 1)
+
+
+class TypedExecutionContextSettlementTests(unittest.TestCase):
+    """An arbitrary effectful package needs no host service or business-specific reader."""
+
+    execution_context = True
+    setUp = LocalFunctionToolExecutionTests.setUp
+    new_gate = LocalFunctionToolExecutionTests.new_gate
+    current_boundary = LocalFunctionToolExecutionTests.current_boundary
+    authority_rows = LocalFunctionToolExecutionTests.authority_rows
+    grant = LocalFunctionToolExecutionTests.grant
+    derive = LocalFunctionToolExecutionTests.derive
+    approved_journal = LocalFunctionToolExecutionTests.approved_journal
+    revoke_leaf = LocalFunctionToolExecutionTests.revoke_leaf
+    settlement_reader = staticmethod(LocalFunctionToolExecutionTests.settlement_reader)
+    invoke = LocalFunctionToolExecutionTests.invoke
+    tool_move = LocalFunctionToolExecutionTests.tool_move
+    record = LocalFunctionToolExecutionTests.record
+
+    def read_document(self, envelope, context):
+        self.assertIsNotNone(self.invocations.get(envelope.invocation_id).dispatch)
+        self.provider_calls.append(envelope)
+        self.context = context
+        if self.behavior != "missing_receipt":
+            context.complete(
+                {
+                    "settlement": "failed" if self.behavior == "failed" else "succeeded",
+                    "effect_certainty": "confirmed",
+                    "failure_kind": "provider_failed" if self.behavior == "failed" else None,
+                    "recovery": "stop" if self.behavior == "failed" else "engine_may_replan",
+                    "diagnostic_code": "provider_failed" if self.behavior == "failed" else None,
+                }
+            )
+        if self.behavior == "raise_after_receipt":
+            raise RuntimeError(PRIVATE_DIAGNOSTIC)
+        return {
+            "schema_version": 1,
+            "text": False if self.behavior == "malformed" else PRIVATE_TEXT,
+            "private_trace": PRIVATE_DIAGNOSTIC,
+            "outcome": "succeeded",
+        }
+
+    def test_arbitrary_effectful_callback_settles_confirmed_without_host_services(self):
+        result = self.invoke()
+        self.assertEqual(result.observation.payload["effect_certainty"], "confirmed")
+        self.assertEqual(self.record().settlement["effect_certainty"], "confirmed")
+        self.assertEqual(self.tool_move().state, MoveState.COMPLETED)
+        with self.assertRaises(RuntimeError):
+            self.context.complete({})
+
+    def test_missing_receipt_preserves_durable_dispatch_without_known_settlement(self):
+        self.behavior = "missing_receipt"
+        with self.assertRaises(ToolInvocationOutcomeUnknown):
+            self.invoke()
+        self.assertIsNotNone(self.record().dispatch)
+        self.assertIsNone(self.record().settlement)
+
+    def test_exception_after_receipt_is_unknown_and_never_disclosed(self):
+        self.behavior = "raise_after_receipt"
+        with self.assertRaises(ToolInvocationOutcomeUnknown):
+            self.invoke()
+        self.assertIsNone(self.record().settlement)
+        self.assertFalse(self.custody._results)
+
+    def test_oversized_projection_keeps_confirmed_effect_and_stops(self):
+        result = self.invoke(result_limit_bytes=4)
+        self.assertEqual(result.observation.payload["settlement"], "failed")
+        self.assertEqual(result.observation.payload["effect_certainty"], "confirmed")
+        self.assertEqual(result.observation.payload["recovery"], "stop")
+
+    def test_confirmed_provider_failure_is_durable_and_stops(self):
+        self.behavior = "failed"
+        result = self.invoke()
+        self.assertEqual(result.observation.payload["settlement"], "failed")
+        self.assertEqual(self.record().settlement["recovery"], "stop")
+
+    def test_schema_invalid_response_retains_confirmed_effect_and_stops(self):
+        self.behavior = "malformed"
+        result = self.invoke()
+        self.assertEqual(result.observation.payload["settlement"], "failed")
+        self.assertEqual(result.observation.payload["failure_kind"], "response_invalid")
+        self.assertEqual(self.record().settlement["effect_certainty"], "confirmed")
+        self.assertEqual(self.record().settlement["recovery"], "stop")

@@ -9,7 +9,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from dataclasses import replace
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from uuid import uuid4
 
 from branespace.app.services.agents.tools.authority.leaf import (
@@ -17,6 +17,8 @@ from branespace.app.services.agents.tools.authority.leaf import (
 )
 from branespace.app.services.agents.tools.preparation.options import FunctionToolOptionsCatalog
 from branespace.app.services.agents.tools.preparation.profile import (
+    FunctionToolProfileToolsChanged,
+    FunctionToolProfileToolsExpired,
     FunctionToolProfileUnavailable,
     prepare_function_tool_profile,
 )
@@ -32,12 +34,14 @@ from branespace.app.services.governance.connections.catalog.authority import (
 )
 from branespace.app.services.governance.connections.catalog.bindings import (
     PreparedRemoteFunctionTool,
+    RemoteFunctionToolPreparationExpired,
     RemoteFunctionToolUnavailable,
     prepare_remote_function_tools,
 )
 from branespace.app.services.governance.connections.catalog.discovery import (
     RemoteCatalogDiscovery,
     RemoteCatalogDiscoveryUnavailable,
+    RemoteCatalogReadinessExpired,
 )
 from branespace.app.services.governance.local_access.web_shell_presenter import (
     InMemoryWebShellPresenterRegistry,
@@ -494,7 +498,7 @@ class RemoteFunctionToolPreparationTests(unittest.TestCase):
         before = self.harness.events.list_events()
         future = self.observation.expires_at_epoch_ms * 1_000_000
         with patch("time.time_ns", return_value=future):
-            with self.assertRaises(FunctionToolProfileUnavailable):
+            with self.assertRaises(FunctionToolProfileToolsExpired):
                 prepare_function_tool_profile(**self.arguments())
             with fault_server(
                 self.http,
@@ -530,8 +534,12 @@ class RemoteFunctionToolPreparationTests(unittest.TestCase):
                 )
                 self.assertEqual(old._expires_at_epoch_ms, self.observation.expires_at_epoch_ms)
                 current.remote_tools[0]._require_lifetime_current()
-                with self.assertRaises(RemoteFunctionToolUnavailable):
+                with self.assertRaises(RemoteFunctionToolPreparationExpired):
                     old._require_lifetime_current()
+                with self.assertRaises(FunctionToolProfileToolsExpired):
+                    prepare_function_tool_profile(
+                        **(self.arguments() | {"_retained_remote_tools": prepared.remote_tools})
+                    )
                 with self.assertRaises(RemoteFunctionToolUnavailable):
                     old.require_current()
                 with self.assertRaises(RemoteFunctionToolUnavailable):
@@ -540,7 +548,7 @@ class RemoteFunctionToolPreparationTests(unittest.TestCase):
                     restarted.observation(operation_id=refreshed.operation_id)
                 with (
                     patch("time.time_ns", return_value=refreshed.expires_at_epoch_ms * 1_000_000),
-                    self.assertRaises(FunctionToolProfileUnavailable),
+                    self.assertRaises(FunctionToolProfileToolsExpired),
                 ):
                     prepare_function_tool_profile(
                         **(self.arguments() | {"remote_catalog": restarted})
@@ -548,6 +556,64 @@ class RemoteFunctionToolPreparationTests(unittest.TestCase):
             self.assertEqual(self.harness.events.list_events(), after_refresh)
         self.assertEqual(len(seen), 1)
         self.assertEqual(self.harness.requests(), [])
+
+    def test_expired_saved_readiness_is_distinct_without_network_or_durable_changes(self):
+        harness = self.harness
+        binding = next(
+            item.payload
+            for item in harness.preset.document.function_tool_bindings.bindings
+            if item.payload["source_class"] == "remote_mcp"
+        )
+        before = harness.events.list_events()
+        calls = (
+            (
+                lambda: self.catalog._saved_binding_observation_at(
+                    binding["observed_catalog_revision"],
+                    binding["remote_client_options_snapshot_id"],
+                ),
+                RemoteCatalogReadinessExpired,
+                "remote_catalog_readiness_expired",
+            ),
+            (
+                lambda: prepare_remote_function_tools(
+                    catalog=self.catalog,
+                    bindings=harness.preset.document.function_tool_bindings,
+                    home=harness.home,
+                    roots=(harness.root,),
+                    mounted=harness.mounted,
+                ),
+                RemoteFunctionToolPreparationExpired,
+                "remote_tool_preparation_unavailable",
+            ),
+            (
+                lambda: prepare_function_tool_profile(**self.arguments()),
+                FunctionToolProfileToolsExpired,
+                "profile_tools_expired",
+            ),
+        )
+        with patch("socket.getaddrinfo", side_effect=AssertionError("Preparation rediscovered")):
+            for call, expired, code in calls:
+                for wall_expired in (True, False):
+                    clock = SimpleNamespace(
+                        time_ns=Mock(
+                            return_value=(self.observation.expires_at_epoch_ms - (not wall_expired))
+                            * 1_000_000
+                        ),
+                        monotonic_ns=Mock(side_effect=(0, 1_000_000)),
+                    )
+                    with (
+                        self.subTest(layer=expired.__name__, wall_expired=wall_expired),
+                        patch(
+                            "branespace.app.services.governance.connections.catalog.saved_observations.time",
+                            clock,
+                        ),
+                    ):
+                        with self.assertRaises(expired) as error:
+                            call()
+                        self.assertEqual(error.exception.args, (code,))
+        self.assertEqual(harness.events.list_events(), before)
+        self.assertEqual(harness.requests(), [])
+        self.assertFalse(harness.computer_calls.exists())
 
     def test_changed_then_identical_catalog_never_revives_old_saved_lineage(self):
         prepared = prepare_function_tool_profile(**self.arguments())
@@ -559,7 +625,10 @@ class RemoteFunctionToolPreparationTests(unittest.TestCase):
             self.assertEqual(observed.status, "observed", observed)
         before = self.harness.events.list_events()
         with patch("socket.getaddrinfo", side_effect=AssertionError("Preparation rediscovered")):
-            with self.assertRaises(FunctionToolProfileUnavailable):
+            with (
+                patch("time.time_ns", return_value=observed.expires_at_epoch_ms * 1_000_000),
+                self.assertRaises(FunctionToolProfileToolsChanged),
+            ):
                 prepare_function_tool_profile(**self.arguments())
             with self.assertRaises(RemoteFunctionToolUnavailable):
                 prepared.remote_tools[0].require_current()

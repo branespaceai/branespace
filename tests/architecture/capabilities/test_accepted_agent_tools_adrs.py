@@ -656,9 +656,8 @@ class AcceptedAgentToolsAdrTests(unittest.TestCase):
             "positive signed-64-bit revision",
         ):
             self.assertIn(phrase, text)
-        adr = next(ADR_DIRECTORY.rglob("ADR-159-*.md")).read_text()
-        self.assertIn("Amended in place on 2026-09-07", adr)
-        self.assertIn("rather than its digest alone", " ".join(adr.split()))
+        self.assertIn("Amended in place on 2026-09-07", companion(159))
+        self.assertIn("rather than its digest alone", " ".join(companion(159).split()))
 
     def test_remote_endpoint_commitment_is_exact_and_separate_from_field_provenance(self) -> None:
         from branespace.kernel.domain.tools.agent.declarations.facets import (
@@ -694,7 +693,7 @@ class AcceptedAgentToolsAdrTests(unittest.TestCase):
             'H("connection.endpoint.v1", {"schema_version": 1, "endpoint": E})', companion(159)
         )
         self.assertIn("it cannot rewrite a granted endpoint", companion(159))
-        text = " ".join(next(ADR_DIRECTORY.rglob("ADR-159-*.md")).read_text().split())
+        text = " ".join(companion(159).split())
         self.assertIn("canonicalization cannot silently retarget a granted source", text)
 
     def test_catalog_operation_facts_close_the_one_use_dispatch_prefix_without_replay_authority(
@@ -742,9 +741,8 @@ class AcceptedAgentToolsAdrTests(unittest.TestCase):
                 (ADR_DIRECTORY / "README.md").read_text() if phrase.endswith("custody") else text
             )
             self.assertIn(phrase, haystack)
-        adr = next(ADR_DIRECTORY.rglob("ADR-159-*.md")).read_text()
-        self.assertIn("frozen event table omitted the durable prefix", adr)
-        self.assertIn("Rejection proves no catalog was admitted", adr)
+        self.assertIn("frozen event table omitted the durable prefix", text)
+        self.assertIn("Rejection proves no catalog was admitted", text)
 
     def test_remote_marker_acknowledgement_preserves_the_sealed_host_deadline(self) -> None:
         from branespace.plugin_api.runtime.remote_connection_context_v1 import (

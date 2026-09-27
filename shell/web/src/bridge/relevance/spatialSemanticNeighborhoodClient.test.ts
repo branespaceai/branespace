@@ -18,6 +18,43 @@ const FOCUS_BRANE_ID = `brane_${"a".repeat(32)}`;
 const NEIGHBOR_BRANE_ID = `brane_${"b".repeat(32)}`;
 
 describe("spatial semantic neighborhood Core adapter", () => {
+  test("preserves raw declared cosine independently of the presentation score", async () => {
+    const page = pagedProjection();
+    const scoreDetails = {
+      value: "0.64", metric: "cosine_similarity", ranking_space_id: "example.space.v1",
+      ranking_space_digest: `sha256:${"a".repeat(64)}`, score_semantics_id: "example.score.v1",
+      score_semantics_digest: `sha256:${"b".repeat(64)}`,
+    };
+    Object.assign(page.edges[0]!, { score_details: scoreDetails });
+    const post = vi.fn<TrustedRouteClient["post"]>().mockResolvedValue(page);
+    const result = await queryPagedSpatialSemanticNeighborhood(routeClient(post), { focusSessionId: SESSION_ID });
+    expect(result.edges[0]).toMatchObject({ score: 0.82, relevanceScores: [{
+      value: "0.64", metric: "cosine_similarity", rankingSpaceId: "example.space.v1",
+      rankingSpaceDigest: scoreDetails.ranking_space_digest, scoreSemanticsId: "example.score.v1",
+      scoreSemanticsDigest: scoreDetails.score_semantics_digest,
+    }] });
+  });
+
+  test.each([undefined, null])("does not infer cosine from an old message score (%s)", async details => {
+    const page = pagedProjection();
+    if (details !== undefined) Object.assign(page.edges[0]!, { score_details: details });
+    const post = vi.fn<TrustedRouteClient["post"]>().mockResolvedValue(page);
+    const result = await queryPagedSpatialSemanticNeighborhood(routeClient(post), { focusSessionId: SESSION_ID });
+    expect(result.edges[0]).not.toHaveProperty("relevanceScores");
+  });
+
+  test.each(["1.0000000000000001", "0.640", 0.64])("rejects invalid declared message cosine %s", async value => {
+    const page = pagedProjection();
+    Object.assign(page.edges[0]!, { score_details: {
+      value, metric: "cosine_similarity", ranking_space_id: "example.space.v1",
+      ranking_space_digest: `sha256:${"a".repeat(64)}`, score_semantics_id: "example.score.v1",
+      score_semantics_digest: `sha256:${"b".repeat(64)}`,
+    } });
+    const post = vi.fn<TrustedRouteClient["post"]>().mockResolvedValue(page);
+    await expect(queryPagedSpatialSemanticNeighborhood(routeClient(post), { focusSessionId: SESSION_ID }))
+      .rejects.toThrow("Relevance score is invalid");
+  });
+
   test.each(["a".repeat(279) + "🌧", "🌧".repeat(280)])("accepts a summary bounded in Unicode code points", async (summary) => {
     const page = pagedProjection();
     page.nodes[0]!.summary = summary;
@@ -39,7 +76,22 @@ describe("spatial semantic neighborhood Core adapter", () => {
         await expect(result).rejects.toBeInstanceOf(SpatialRelevanceQueryBusy);
       } else await expect(result).rejects.toBe(error);
       expect(post).toHaveBeenCalledOnce();
-      expect(post.mock.calls[0]?.[1].errorDetails).toEqual({ 429: ["relevance.query_busy"] });
+      expect(post.mock.calls[0]?.[1].errorDetails).toEqual({
+        429: ["relevance.query_busy"], 503: ["relevance.source_unavailable"],
+      });
+    }
+  });
+
+  test("recognizes only Core's exact source-unavailable response without retrying", async () => {
+    for (const [status, detailCode] of [[503, "relevance.source_unavailable"],
+      [503, undefined], [403, "relevance.source_unavailable"]] as const) {
+      const error = new ApiClientError("Unavailable", "http", status, detailCode);
+      const post = vi.fn<TrustedRouteClient["post"]>().mockRejectedValue(error);
+      const result = queryPagedSpatialSemanticNeighborhood(routeClient(post), { focusSessionId: SESSION_ID });
+      if (status === 503 && detailCode === "relevance.source_unavailable") {
+        await expect(result).rejects.toMatchObject({ outcome: "source_unavailable" });
+      } else await expect(result).rejects.toBe(error);
+      expect(post).toHaveBeenCalledOnce();
     }
   });
 

@@ -5,6 +5,8 @@ import { fetchActivatedSettingsCatalog } from "../../../bridge/plugins/pluginSys
 import type { DefaultConnectionCredentialOperations } from "../../../contracts/connections/defaultConnectionCredential";
 import type { JsonValue, PluginSettingsOperations } from "../../../contracts/plugins/pluginSettings";
 import type { PluginViewOperations } from "../../../contracts/plugins/pluginViews";
+import type { ChannelModule, ChannelSetupCatalog, ChannelSetupOperations } from "../../../contracts/channels/channelSetup";
+import { ChannelSetupPanel } from "../channels/ChannelSetupPanel";
 import type { DomainRecordOperations } from "../../../contracts/records/domainRecords";
 import { createInstalledViewLifecycle } from "../../pluginViews/installedViewLifecycle";
 import { PluginWorkspaceViewPane } from "../../pluginViews/PluginWorkspaceView";
@@ -39,6 +41,7 @@ export function DeclaredModuleHost(props: {
   modelOptions?: CapabilityModelOptionsOperations;
   credentials: DefaultConnectionCredentialOperations | undefined;
   pluginViews?: PluginViewOperations;
+  channels?: ChannelSetupOperations;
   domainRecords?: DomainRecordOperations;
   onOpenConnections(): void;
   onRequestCloseMenu(): void;
@@ -48,6 +51,8 @@ export function DeclaredModuleHost(props: {
   const [catalogError, setCatalogError] = createSignal<string>();
   const [loading, setLoading] = createSignal(false);
   const [opened, setOpened] = createSignal<OpenModule>();
+  const [channelCatalog, setChannelCatalog] = createSignal<ChannelSetupCatalog>();
+  const [channelsLoading, setChannelsLoading] = createSignal(false);
   let previousModuleRequestId = 0;
   const installedViews = createInstalledViewLifecycle({
     pluginViews: () => props.pluginViews, domainRecords: () => props.domainRecords,
@@ -69,13 +74,35 @@ export function DeclaredModuleHost(props: {
     props.inventory?.runtimeStarted === true &&
     props.inventory.lifecycleError === null && props.inventory.activationError === null &&
     props.inventory.runtimeLifecycleError === null && props.inventory.runtimeActivationError === null;
+  function channelModule(pluginId: string): ChannelModule | undefined {
+    const identity = props.inventory?.activatedRuntimeIdentities.find(item => item.pluginId === pluginId);
+    return channelCatalog()?.modules.find(module => module.plugin_id === pluginId &&
+      module.manifest_digest === identity?.manifestDigest && module.runtime_revision === identity?.runtimeArtifactRevision);
+  }
   const entries = createMemo(() => current() && catalog()?.lifecycleError === null && catalog()?.activationError === null
     ? props.inventory!.entries.filter((entry) => ready(entry) && (
       catalog()!.schemas.some((schema) => schema.pluginId === entry.pluginId && hasSettings(schema.schema)) ||
       (props.indexing?.forOwner(entry.pluginId).length ?? 0) > 0 ||
       catalog()!.connectionTypes.some((type) => type.pluginId === entry.pluginId) ||
+      channelModule(entry.pluginId) !== undefined ||
       installedViews.catalog().some((view) => view.declaringPluginId === entry.pluginId && view.placement === "system.module")
     )) : []);
+
+  createEffect(() => {
+    inventoryCoordinate();
+    const operations = props.channels;
+    const controller = new AbortController();
+    const execution = moduleDeadline(controller.signal);
+    setChannelCatalog(undefined);
+    setChannelsLoading(!!operations);
+    if (operations) void operations.listChannelSetup({ signal: execution.signal }).then(value => {
+      if (!controller.signal.aborted) setChannelCatalog(value);
+    }).catch(() => {}).finally(() => {
+      execution.dispose();
+      if (!controller.signal.aborted) setChannelsLoading(false);
+    });
+    onCleanup(() => { controller.abort(); execution.dispose(); });
+  });
 
   createEffect(() => {
     inventoryCoordinate();
@@ -101,11 +128,12 @@ export function DeclaredModuleHost(props: {
     const settings = props.settings;
     const credentials = props.credentials;
     const modelOptions = props.modelOptions;
+    const channels = props.channels;
     if (!selected) return;
     if (props.safeMode || !current() || selected.coordinate !== inventoryCoordinate() ||
       !entries().some((entry) => entry.pluginId === selected.plugin.pluginId)) close(false);
     onCleanup(() => {
-      if (settings !== props.settings || credentials !== props.credentials || modelOptions !== props.modelOptions) close(false);
+      if (settings !== props.settings || credentials !== props.credentials || modelOptions !== props.modelOptions || channels !== props.channels) close(false);
     });
   });
   onCleanup(() => { opened()?.controller.abort(); });
@@ -113,10 +141,10 @@ export function DeclaredModuleHost(props: {
   createEffect(() => {
     const request = props.moduleRequest;
     if (!request || request.id === previousModuleRequestId || props.inventoryLoading ||
-        loading() || installedViews.catalogLoading()) return;
+        loading() || channelsLoading() || installedViews.catalogLoading()) return;
     previousModuleRequestId = request.id;
     const plugin = entries().find((entry) => entry.pluginId === request.pluginId);
-    if (!plugin || props.safeMode || (!props.settings && !props.credentials && !props.pluginViews)) {
+    if (!plugin || props.safeMode || (!props.settings && !props.credentials && !props.pluginViews && !props.channels)) {
       props.onModuleRequestUnavailable?.(request.pluginId);
       return;
     }
@@ -141,7 +169,7 @@ export function DeclaredModuleHost(props: {
     <Show when={loading()}><p class="system-menu__module-status">Reading module settings…</p></Show>
     <Show when={catalogError()}>{(error) => <p class="system-menu__module-status" role="status">{error()}</p>}</Show>
     <For each={entries()}>{(plugin) => <DropdownMenu.Item class="br-menu-item" aria-haspopup="dialog"
-      disabled={props.safeMode || props.inventoryLoading || (!props.settings && !props.credentials && !props.pluginViews)}
+      disabled={props.safeMode || props.inventoryLoading || (!props.settings && !props.credentials && !props.pluginViews && !props.channels)}
       onSelect={() => open(plugin)}>{plugin.name}</DropdownMenu.Item>}</For>
     </>, () => !loading() && !catalogError() && entries().length === 0)}
     <Show when={opened()} keyed>{(selected) => {
@@ -152,6 +180,9 @@ export function DeclaredModuleHost(props: {
         schema={schema()?.schema} connections={connections()} settings={props.settings} credentials={props.credentials}
         modelOptions={props.modelOptions} signal={selected.controller.signal} onClose={() => close()}
         onOpenConnections={() => { close(false); props.onOpenConnections(); }}>
+        <Show when={props.channels && channelModule(selected.plugin.pluginId)}>{module =>
+          <ChannelSetupPanel module={module()} operations={props.channels!} signal={selected.controller.signal} />
+        }</Show>
         <Show when={props.indexing?.forOwner(selected.plugin.pluginId).length}>
           <Button variant="secondary" onClick={() => props.indexing?.open(selected.plugin.pluginId)}>
             {props.indexing?.forOwner(selected.plugin.pluginId).some(item => item.needsReindex) ? "Reindexing needed" : "Reindex"}

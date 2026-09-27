@@ -44,6 +44,7 @@ export class ArtifactContentCache {
   read(
     turnId: string,
     artifact: ImportedLocalArtifact,
+    sessionId = this.#options.sessionId,
   ): Promise<CachedArtifactContent> {
     if (this.#disposed) {
       return Promise.reject(new DOMException("View closed.", "AbortError"));
@@ -71,7 +72,7 @@ export class ArtifactContentCache {
     this.#requests.set(controller, timeout);
     const pending = (async () => {
       const content = await readContent({
-        sessionId: this.#options.sessionId,
+        sessionId,
         turnId,
         artifact,
         signal: controller.signal,

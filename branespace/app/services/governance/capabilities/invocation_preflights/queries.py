@@ -33,6 +33,7 @@ from branespace.kernel.domain.domain_records.external_authority import (
 from branespace.kernel.domain.domain_records.plugin_local_authority import (
     DOMAIN_RECORD_PLUGIN_LOCAL_AUTHORITY_CAPABILITY_NAME,
 )
+from branespace.kernel.domain.governance.channel_setup_contracts import CHANNEL_SETUP_CAPABILITIES
 from branespace.kernel.domain.governance.channel_transport import CHANNEL_TRANSPORT_CAPABILITIES
 from branespace.kernel.domain.governance.commands import (
     LOCAL_CLI_COMMAND_ORIGIN,
@@ -78,6 +79,7 @@ GENERIC_MODEL_EMBED_UNSUPPORTED_REASON = (
 _GENERIC_CAPABILITY_INVOCATION_EXCLUSIONS = frozenset(
     (
         *CHANNEL_TRANSPORT_CAPABILITIES,
+        *CHANNEL_SETUP_CAPABILITIES,
         AGENT_RUN_CAPABILITY_NAME,
         AGENT_RUN_SEQUENTIAL_RESPONSE_TRANSFORM_CAPABILITY_NAME,
         COMPUTER_EXECUTE_CAPABILITY_NAME,

@@ -21,6 +21,56 @@ describe("Conversation index recovery", () => {
     return { source, listeners, update(value: number) { count = value; for (const listener of listeners) listener(); } };
   }
 
+  test("opens Plugins for an unavailable source, preserves fresh permission requirements, then clears after success", async () => {
+    const session = spatialAgentSession();
+    const target = secondaryAgentSession();
+    const operations = agenticViewOperationsForSessions([session, target]);
+    let release!: () => void;
+    const pending = new Promise<void>(resolve => { release = resolve; });
+    const query = vi.fn<NonNullable<AgenticViewOperations["querySpatialSemanticNeighborhood"]>>()
+      .mockRejectedValueOnce(new SpatialRelevanceQueryError("source_unavailable", "Unavailable"))
+      .mockImplementationOnce(async () => {
+        await pending;
+        throw new SpatialRelevanceQueryError("permission_needed", "Permission required");
+      })
+      .mockImplementation(async options => semanticNeighborhoodForSessions(session, target, options.focusSessionId, options.focusTurnId));
+    operations.querySpatialSemanticNeighborhood = query;
+    bindAgenticView.mockImplementation(() => operations);
+    const [revision, setRevision] = createSignal(0);
+    const openPlugins = vi.fn();
+    const openPermissions = vi.fn();
+    const host = document.createElement("div"); document.body.append(host);
+    const dispose = render(() => <ShellCompositionWorkspace agenticHost={agenticHost()}
+      onOpenPlugins={openPlugins} onOpenRelevancePermissions={openPermissions}
+      relevanceAuthorizationRevision={revision()} spatialEnabledByDefault />, host);
+    activeDisposers.push(() => { dispose(); host.remove(); });
+    await waitFor(() => host.textContent?.includes("The source plugin for related conversations is unavailable") === true);
+    const panel = host.querySelector<HTMLElement>(".conversation-recovery")!;
+    expect(panel.nextElementSibling?.classList.contains("agentic-composer")).toBe(true);
+    expect(panel.querySelectorAll(".agentic-notice--warning[role=status]")).toHaveLength(1);
+    expect(panel.textContent).not.toContain("could not be checked");
+    expect(panel.querySelector(".spatial-indexing-setup, .spatial-retrieval-retry, .spatial-relevance-permissions")).toBeNull();
+    const action = panel.querySelector<HTMLButtonElement>(".spatial-source-plugins")!;
+    expect(action.textContent).toBe("Open plugins");
+    action.click();
+    expect(openPlugins).toHaveBeenCalledOnce();
+    expect(query).toHaveBeenCalledOnce();
+    setRevision(1);
+    await waitFor(() => query.mock.calls.length === 2);
+    expect(panel.hidden).toBe(false);
+    expect(panel.querySelector(".spatial-source-plugins")).toBe(action);
+    release();
+    await waitFor(() => panel.textContent?.includes("Allow access to your selected sources") === true);
+    expect(panel.querySelector(".spatial-source-plugins")).toBeNull();
+    panel.querySelector<HTMLButtonElement>(".spatial-relevance-permissions")!.click();
+    expect(openPermissions).toHaveBeenCalledExactlyOnceWith("query");
+    expect(query).toHaveBeenCalledTimes(2);
+    setRevision(2);
+    await waitFor(() => panel.hidden === true);
+    expect(query).toHaveBeenCalledTimes(3);
+    expect(panel.textContent).not.toContain("The source plugin for related conversations is unavailable");
+  });
+
   test("does not flash a failure during prolonged Core contention, then displays recovered results", async () => {
     const session = spatialAgentSession();
     const target = secondaryAgentSession();
@@ -60,8 +110,10 @@ describe("Conversation index recovery", () => {
       snapshot = onSnapshot;
       signal?.addEventListener("abort", () => resolve(), { once: true });
     }));
+    let rejectInitial!: (error: unknown) => void;
+    const initial = new Promise<never>((_resolve, reject) => { rejectInitial = reject; });
     const query = vi.fn<NonNullable<AgenticViewOperations["querySpatialSemanticNeighborhood"]>>()
-      .mockRejectedValueOnce(new SpatialRelevanceQueryError("unavailable", "Unavailable"))
+      .mockReturnValueOnce(initial)
       .mockRejectedValueOnce(new SpatialRelevanceIndexingPending())
       .mockImplementation(async (options) => semanticNeighborhoodForSessions(session, target, options.focusSessionId, options.focusTurnId));
     operations.querySpatialSemanticNeighborhood = query;
@@ -69,13 +121,18 @@ describe("Conversation index recovery", () => {
     const host = document.createElement("div"); document.body.append(host);
     const dispose = render(() => <ShellCompositionWorkspace agenticHost={agenticHost()} spatialEnabledByDefault />, host);
     activeDisposers.push(() => { dispose(); host.remove(); });
-    await waitFor(() => host.textContent?.includes("Related conversations could not be checked.") === true);
-    const panel = host.querySelector<HTMLElement>(".conversation-recovery")!;
-    const notice = panel.querySelector('[role="alert"]');
-    const retry = panel.querySelector<HTMLButtonElement>(".spatial-retrieval-retry")!;
-    retry.focus();
+    await waitFor(() => query.mock.calls.length === 1);
     vi.useFakeTimers();
     try {
+      rejectInitial(new SpatialRelevanceQueryError("unavailable", "Unavailable"));
+      await vi.advanceTimersByTimeAsync(0);
+      const panel = host.querySelector<HTMLElement>(".conversation-recovery")!;
+      expect(panel.hidden).toBe(true);
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(panel.textContent).toContain("Related conversations could not be checked.");
+      const notice = panel.querySelector('[role="alert"]');
+      const retry = panel.querySelector<HTMLButtonElement>(".spatial-retrieval-retry")!;
+      retry.focus();
       snapshot?.({ ...session });
       await vi.advanceTimersByTimeAsync(0);
       expect(query).toHaveBeenCalledOnce();
@@ -99,7 +156,10 @@ describe("Conversation index recovery", () => {
     const target = secondaryAgentSession();
     const operations = agenticViewOperationsForSessions([session, target]);
     let unavailable = true;
+    let releaseInitial!: () => void;
+    const initial = new Promise<void>(resolve => { releaseInitial = resolve; });
     operations.querySpatialSemanticNeighborhood = vi.fn(async (options) => {
+      await initial;
       if (unavailable) throw new SpatialRelevanceQueryError("unavailable", "Unavailable");
       return semanticNeighborhoodForSessions(session, target, options.focusSessionId, options.focusTurnId);
     });
@@ -108,7 +168,16 @@ describe("Conversation index recovery", () => {
     const dispose = render(() => <ShellCompositionWorkspace agenticHost={agenticHost()}
       indexingNotice={index.source} spatialEnabledByDefault />, host);
     activeDisposers.push(() => { dispose(); host.remove(); });
-    await waitFor(() => host.textContent?.includes("Related conversations could not be checked.") === true);
+    await waitFor(() => vi.mocked(operations.querySpatialSemanticNeighborhood!).mock.calls.length === 1);
+    vi.useFakeTimers();
+    try {
+      releaseInitial();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(host.textContent).toContain("Reindexing needed (4)");
+      expect(host.textContent).not.toContain("Related conversations could not be checked.");
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(host.textContent).toContain("Related conversations could not be checked.");
+    } finally { vi.useRealTimers(); }
     const panel = host.querySelector<HTMLElement>(".conversation-recovery")!;
     expect(panel.nextElementSibling?.classList.contains("agentic-composer")).toBe(true);
     expect(panel.textContent).toContain("Reindexing needed (4)");

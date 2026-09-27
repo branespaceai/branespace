@@ -1,4 +1,4 @@
-import { afterEach, vi } from "vitest";
+import { afterEach, beforeEach, vi } from "vitest";
 
 import type { SpatialRendererCallbacks, SpatialRendererProjection } from "../scene/renderer/contracts";
 
@@ -884,6 +884,16 @@ function overlapRatio(left: DOMRect, right: DOMRect): number {
 }
 
 export function setupSpatialSurfaceFixtures(): void {
+  beforeEach(() => {
+    const setProperty = CSSStyleDeclaration.prototype.setProperty;
+    // Kobalte's unregistered thumb briefly writes an invalid length. Real
+    // browsers ignore it; jsdom 29's CSS parser throws instead.
+    vi.spyOn(CSSStyleDeclaration.prototype, "setProperty").mockImplementation(function (
+      this: CSSStyleDeclaration, property, value, priority,
+    ) {
+      if (value !== "calc(NaN%)") setProperty.call(this, property, value, priority);
+    });
+  });
   afterEach(async () => {
     for (const disposable of disposables.splice(0).reverse()) {
       await disposable.dispose();

@@ -265,6 +265,14 @@ preserves failure history and explains that a new attempt may repeat model work.
   particles. Revalidate changed projections in the background without replaying
   loading skeletons. Retained stale particles must be visibly labelled and have
   their navigation, actions and media fenced until current results arrive.
+- Generic related-item read failures have a five-second presentation grace.
+  Recovery before that interval ends produces no alert; an unannounced old
+  failure stays quiet while its replacement read is pending. Once shown, keep
+  the notice stable through a retry until a current result supersedes it.
+  Track conversations, records and source failures independently and discard
+  their timers when leaving the conversation. Known permission, source setup
+  and indexing problems remain immediately actionable. This grace changes
+  presentation only: it neither proves a cause nor authorizes another request.
 
 ## Themes, assets, and verification
 
@@ -330,6 +338,28 @@ results, secrets or context selection cross it.
   turn's elapsed time and the message's clock time. Progressive disclosure
   keeps the scene quiet until a message is in focus; nothing on the plate is
   inferred.
+- **The instrument frame** makes the scene read as a console rather than a
+  picture. A readout in the top-left corner shows the camera's bearing around
+  the orbit pivot (azimuth, elevation and distance, with a compass needle)
+  and what the frame really renders: messages, related particles and other
+  sources. The renderer publishes it only when a rounded value changes and
+  clears it in the reader; it is `aria-hidden` because it changes with every
+  orbit step and repeats counts the reader and the Related dock already
+  expose. Around the globe a billboarded chronometer dial carries one tick
+  per rendered message in reading order (longer for replies, the newest lit);
+  while Core reports a live turn a sweep hand runs from the newest tick on
+  real elapsed time, one revolution per minute. Both are facts, never
+  atmosphere: the dial is empty when there are no messages and the hand
+  disappears when the turn settles.
+- **Reactive particles** answer the pointer. Hovering a related particle (or
+  a message) lights its relation edges from the hovered end, and a hot scan
+  pulse leaves that end and travels each edge to the other; a bracket reticle
+  snaps onto the hovered particle from slightly outside and holds, and stays
+  on the selected particle while the inspector is open. Every edge and pulse
+  is a real relation from the projection; nothing is drawn for a particle
+  without one. Reduced motion keeps the lit edge and the reticle but shows no
+  pulse and no snap. The Related dock item glows in step through the same
+  hover state.
 
 Message cards in the scene are glanceable tiles, not reading surfaces. A
 tile carries no role label: the role is a glyph and a color (and stays in
@@ -346,14 +376,30 @@ mono eyebrow with the role's glyph, the picture first when the message is
 one, one headline that the body never repeats, Core's facts about the
 message and its turn as chips, a one-line note on why a related item is
 here (the relevance provider and a compact conversation id, never a raw
-UUID row), and one action bar. Excerpts are plain words everywhere:
-markdown syntax is stripped before any tile, pane, dock item or panel shows
-them. In the full scene a click selects and reads a
+UUID row), and one action bar. A thumbnail, or a file row beneath the text,
+opens the conversation's own file preview dialog for that exact artifact —
+the same dialog, renderers and download path the reader uses, reached
+through the surface seam under the media lane's freshness fence; a related
+message's file opens from its own conversation without leaving the scene.
+Excerpts are plain words everywhere: markdown syntax is stripped before any
+tile, pane, dock item or panel shows them. In the full scene a click selects and reads a
 particle in place; leaving the scene for its conversation ("Open
 conversation" for a related message, "Show in conversation" for a current
 one) is the inspector's one explicit action, never a side effect of a click.
 The Related list is a horizontal dock of compact items linked to their
 particles, so hovering on either side previews the same thing.
+
+The reader's related-card grid offers a UIKit/Kobalte **Minimum cosine** slider
+beside its loaded-object count. It starts at **0.64**, is local to that view, and
+filters loaded cards immediately without querying, reloading, or changing Agent
+context. Only explicitly declared cosine evidence qualifies; ordinal ranks and
+feedback-adjusted priorities are not cosine values. Retain cards with missing or
+unqualified contributions and state their count beside the control. With several
+qualified contributions, retain a card if any reaches the cutoff; never average
+scores or reorder results. Preserve the slider and explicit loading of more
+results when no loaded card matches. This filter does not alter the full spatial
+scene or the provider's whole-conversation matching scope.
+
 Use the canonical [brand assets](../../../../../shell/web/README.md#brand-assets)
 and preserve their proportions and original colors.
 

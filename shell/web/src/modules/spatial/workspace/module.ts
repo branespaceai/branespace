@@ -14,7 +14,8 @@ import {
   type SpatialProviderBody,
   type SpatialSemanticNeighborhoodFreshness,
   type SpatialSemanticNeighborhoodNode,
-  type SpatialTurnFact
+  type SpatialTurnFact,
+  type SpatialSemanticArtifactPreviewQuery,
 } from "../../../contracts/relevance/spatial";
 import { SpatialPresentationMedia } from "../media/presentationMedia";
 import type { SpatialMediaTarget } from "../media/types";
@@ -110,7 +111,7 @@ class SpatialFallbackController implements Disposable {
     this.chrome = new SpatialChrome(container, this.#abort.signal, () => {
       surface.refreshSemanticNeighborhood?.();
       this.#records.invalidateDomainRecordProjection();
-    }, () => this.scheduleLayout(), surface.composerRoot, surface.recoveryNotice);
+    }, () => this.scheduleLayout(), surface.composerRoot, surface.recoveryNotice, options.sourceName);
     this.#records = new SpatialRecordNeighborhood(
       options,
       (change) => this.recordProjectionChanged(change)
@@ -121,6 +122,8 @@ class SpatialFallbackController implements Disposable {
         this.rebuildCards();
         this.syncRendererProjection();
         this.scheduleLayout();
+        // Media arriving after the panel opened must reach it too.
+        this.renderInspector();
       }
     );
     this.#cards = new SpatialCards(this.chrome, this.#presentationMedia, this.#abort.signal, {
@@ -132,6 +135,7 @@ class SpatialFallbackController implements Disposable {
       openSatellite: (id) => this.openSatellite(id),
       openPrimary: (id) => this.openPrimary(id),
       clearSelection: () => this.clearSelection(),
+      previewArtifact: (query) => this.previewArtifact(query),
       selectDomainRecord: (id, trigger) => this.selectDomainRecord(id, trigger),
       supportsInteractiveRecord: (id) => this.#records.supportsInteractive(id),
       openInteractiveRecord: (id, trigger) => this.openInteractiveRecord(id, trigger),
@@ -185,6 +189,9 @@ class SpatialFallbackController implements Disposable {
     const signal = this.#abort.signal;
     this.chrome.indexingSetup.addEventListener("click", () => {
       this.options.onOpenIndexing?.();
+    }, { signal });
+    this.chrome.sourcePlugins.addEventListener("click", () => {
+      this.options.onOpenPlugins?.();
     }, { signal });
     this.chrome.relevancePermissions.addEventListener(
       "click",
@@ -325,8 +332,9 @@ class SpatialFallbackController implements Disposable {
       this.#perspective.state,
       this.#perspective.fullSpatial,
       this.surface.getSemanticFocus !== undefined && this.surface.getSemanticFocus() === undefined,
-      this.surface.getSemanticNeighborhoodProblem?.(),
-      this.surface.refreshSemanticNeighborhood !== undefined || this.options.semanticRecords?.() !== undefined
+        this.surface.getSemanticNeighborhoodProblem?.(),
+      this.surface.refreshSemanticNeighborhood !== undefined || this.options.semanticRecords?.() !== undefined,
+      this.surface.getSemanticFocus?.()?.sessionId,
     );
   }
 
@@ -552,6 +560,26 @@ class SpatialFallbackController implements Disposable {
       return;
     }
     await this.openSatellite(satelliteId);
+  }
+
+  /** The conversation's own file preview, reached through the same seam as its media. */
+  private async previewArtifact(query: SpatialSemanticArtifactPreviewQuery): Promise<boolean> {
+    const preview = this.surface.previewArtifact;
+    if (typeof preview !== "function") {
+      this.chrome.announce("File preview is unavailable here.");
+      return false;
+    }
+    let shown = false;
+    try {
+      shown = await preview.call(this.surface, query);
+    }
+    catch {
+      shown = false;
+    }
+    if (!this.#disposed && !shown) {
+      this.chrome.announce("This file cannot be previewed from here.");
+    }
+    return shown;
   }
 
   private async openSatellite(satelliteId: string): Promise<void> {

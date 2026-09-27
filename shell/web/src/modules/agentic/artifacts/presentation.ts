@@ -314,6 +314,26 @@ export class ArtifactPresentationController implements Disposable {
     await this.presentArtifactPreview({ turnId, artifact });
   }
 
+  /**
+   * Presents one artifact its caller already resolved, from this or another
+   * conversation, in the same dialog. Focus returns to the trigger on close.
+   */
+  async presentArtifact(item: {
+    readonly sessionId: string;
+    readonly turnId: string;
+    readonly artifact: ImportedLocalArtifact;
+    readonly trigger?: HTMLElement;
+  }): Promise<void> {
+    if (this.#elements === undefined || this.#disposed) return;
+    this.#artifactDialogTrigger = item.trigger instanceof HTMLButtonElement ? item.trigger : undefined;
+    this.#artifactDialogTriggerIdentity = undefined;
+    await this.presentArtifactPreview({
+      turnId: item.turnId,
+      artifact: item.artifact,
+      sessionId: item.sessionId,
+    });
+  }
+
   private async navigateArtifactPreview(offset: -1 | 1): Promise<void> {
     if (this.#disposed) return;
     const sequence = conversationArtifactPreviewSequence(this.bindings.getSession());
@@ -361,7 +381,7 @@ export class ArtifactPresentationController implements Disposable {
       if (previewKind === "image") {
         this.#artifactPreviewFailures.delete(versionId);
       }
-      const cached = await this.#content.read(turnId, artifact);
+      const cached = await this.#content.read(turnId, artifact, item.sessionId);
       if (sequence !== this.#artifactDialogSequence || this.#disposed) return;
       this.#artifactDialogContent = cached;
       elements.artifactDialogDownload.disabled = false;

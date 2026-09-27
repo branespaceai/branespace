@@ -148,10 +148,11 @@ class BoundModelEmbeddingInvocationTests(unittest.TestCase):
                 self.assertEqual(result.invocation_state == "succeeded", change == "none")
                 self.assertEqual(fixture.provider_call_count, int(change == "none"))
 
-    def test_typed_sink_rejects_cli_http_origin_mismatch_before_handler(self) -> None:
+    def test_typed_sink_rejects_parent_origin_mismatch_before_handler(self) -> None:
         origin_pairs = (
             (LOCAL_CLI_COMMAND_ORIGIN, LOCAL_HTTP_COMMAND_ORIGIN),
             (LOCAL_HTTP_COMMAND_ORIGIN, LOCAL_CLI_COMMAND_ORIGIN),
+            ("internal.fixture.bound_parent", LOCAL_HTTP_COMMAND_ORIGIN),
         )
         for prepared_origin, expected_origin in origin_pairs:
             with (
@@ -190,8 +191,12 @@ class BoundModelEmbeddingInvocationTests(unittest.TestCase):
                 self.assertIsNone(result.response_envelope)
                 self.assertEqual(fixture.provider_call_count, 0)
 
-    def test_exact_query_child_succeeds_for_honest_cli_and_http_parent_origins(self) -> None:
-        for command_origin in (LOCAL_CLI_COMMAND_ORIGIN, LOCAL_HTTP_COMMAND_ORIGIN):
+    def test_exact_query_child_preserves_local_and_unfamiliar_parent_origins(self) -> None:
+        for command_origin in (
+            "internal.fixture.bound_parent",
+            LOCAL_CLI_COMMAND_ORIGIN,
+            LOCAL_HTTP_COMMAND_ORIGIN,
+        ):
             with (
                 self.subTest(command_origin=command_origin),
                 tempfile.TemporaryDirectory() as tmpdir,
@@ -402,23 +407,23 @@ class BoundModelEmbeddingInvocationTests(unittest.TestCase):
                 child=child,
                 text_inputs=(object(),),  # type: ignore[arg-type]
             )
-            invalid_origin = _invoke(
-                fixture,
-                child=child,
-                text_inputs=("undisclosed",),
-                command_origin="plugin.runtime",
-            )
-
             self.assertEqual(invalid_request.invocation_state, "request_invalid")
             self.assertEqual(
                 invalid_request.invocation_reason,
                 _BOUND_EMBEDDING_REQUEST_INVALID_REASON,
             )
-            self.assertEqual(invalid_origin.invocation_state, "unavailable")
-            self.assertEqual(
-                invalid_origin.invocation_reason,
-                _BOUND_EMBEDDING_UNAVAILABLE_REASON,
-            )
+            for origin in ("", " padded", "padded ", None, 42):
+                with self.subTest(origin=origin):
+                    invalid_origin = _invoke(
+                        fixture,
+                        child=child,
+                        text_inputs=("undisclosed",),
+                        command_origin=origin,
+                    )
+                    self.assertEqual(invalid_origin.invocation_state, "unavailable")
+                    self.assertEqual(
+                        invalid_origin.invocation_reason, _BOUND_EMBEDDING_UNAVAILABLE_REASON
+                    )
             self.assertEqual(fixture.provider_call_count, 0)
             self.assertEqual(embedding_event_types(fixture), ())
 
@@ -473,6 +478,7 @@ class BoundModelEmbeddingInvocationTests(unittest.TestCase):
                 fixture,
                 child=child,
                 text_inputs=("not disclosed",),
+                command_origin="internal.fixture.bound_parent",
                 pre_provider_revalidation=revoke_without_reporting_outer_failure,
             )
 

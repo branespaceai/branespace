@@ -1,7 +1,10 @@
 import {
   RELEVANCE_FEDERATION_PROVIDER_ID,
   type SpatialRelevanceFederationState,
+  type SpatialRelevanceSourceDiagnostic,
+  type SpatialRelevanceScore,
 } from "../../contracts/relevance/spatial";
+import { parseRelevanceScore } from "./relevanceScore";
 
 export const MAX_RESULTS = 256;
 const MAX_ROUTES = 64;
@@ -59,6 +62,7 @@ interface ParsedParticipatingRoute extends ParsedRoute {
 
 interface ParsedDiscoveryFailedRoute {
   readonly sourcePluginId: string;
+  readonly failureCode: string;
 }
 
 export interface ParsedContributionRoute extends ParsedRoute {
@@ -73,6 +77,7 @@ interface ParsedProvider {
   readonly algorithmDigest: string;
   readonly corpusId: string;
   readonly indexGeneration: number;
+  readonly rankingSpaceId: string;
   readonly rankingSpaceDigest: string;
 }
 
@@ -97,6 +102,7 @@ export interface ParsedContribution {
   readonly route: ParsedParticipatingRoute;
   readonly provider: ParsedProvider;
   readonly providerRank: number;
+  readonly scoreDetails?: SpatialRelevanceScore;
   readonly target: BraneReference;
   readonly facet: FacetReference;
   readonly presentableParent: BraneReference;
@@ -119,6 +125,7 @@ export interface ParsedFederation {
   readonly algorithmDigest: string;
   readonly routeIdentity: string;
   readonly results: readonly ParsedResult[];
+  readonly sourceDiagnostics: readonly SpatialRelevanceSourceDiagnostic[];
 }
 
 export function parseFederation(value: unknown, expectedLimit: number): ParsedFederation {
@@ -226,6 +233,7 @@ export function parseFederation(value: unknown, expectedLimit: number): ParsedFe
       .map((route) => `${route.routeCoordinateDigest}:${route.requestRouteDigest}`)
       .join("\u0000"),
     results,
+    sourceDiagnostics: routes.sourceDiagnostics,
   };
 }
 
@@ -234,6 +242,7 @@ function parseRoutes(value: unknown): {
   readonly nonparticipatingCount: number;
   readonly failedCount: number;
   readonly incompleteCount: number;
+  readonly sourceDiagnostics: readonly SpatialRelevanceSourceDiagnostic[];
 } {
   const record = exactRecord(value, [
     "participating",
@@ -295,6 +304,13 @@ function parseRoutes(value: unknown): {
     nonparticipatingCount: nonparticipating.length,
     failedCount: failed.length,
     incompleteCount: incomplete.length,
+    sourceDiagnostics: [
+      ...nonparticipating.map(({ sourcePluginId }) => ({ sourcePluginId, state: "not_participating" as const })),
+      ...failed.map(({ sourcePluginId, failureCode }) => ({ sourcePluginId, state: "failed" as const, failureCode })),
+      ...incomplete.map(({ sourcePluginId, state, coverage, freshness }) => ({
+        sourcePluginId, state: "incomplete" as const, providerState: state, coverage, freshness,
+      })),
+    ],
   };
 }
 
@@ -412,7 +428,7 @@ function parseNonparticipatingRoute(value: unknown): ParsedRoute {
 
 function parseFailedRoute(
   value: unknown,
-): ParsedRoute | ParsedDiscoveryFailedRoute {
+): (ParsedRoute & ParsedDiscoveryFailedRoute) | ParsedDiscoveryFailedRoute {
   const record = exactRecord(value, [
     "source_plugin_id",
     "failure_code",
@@ -423,7 +439,7 @@ function parseFailedRoute(
     "route_coordinate_digest",
     "request_route_digest",
   ]);
-  identifier(record.failure_code, "Relevance route failure code");
+  const failureCode = identifier(record.failure_code, "Relevance route failure code");
   const sourcePluginId = identifier(
     record.source_plugin_id,
     "Relevance route source plugin",
@@ -436,7 +452,7 @@ function parseFailedRoute(
   ];
   const coordinateCount = coordinateKeys.filter((key) => Object.hasOwn(record, key)).length;
   if (coordinateCount === 0 && !Object.hasOwn(record, "request_route_digest")) {
-    return { sourcePluginId };
+    return { sourcePluginId, failureCode };
   }
   if (coordinateCount !== coordinateKeys.length) {
     throw new TypeError("Failed relevance route coordinates are incomplete.");
@@ -447,6 +463,7 @@ function parseFailedRoute(
   }
   return {
     ...route,
+    failureCode,
     ...(record.request_route_digest === undefined
       ? {}
       : {
@@ -564,7 +581,7 @@ function parseContribution(
     "source_lineage",
     "evidence",
     "basis",
-  ], "Relevance contribution");
+  ], "Relevance contribution", ["score_details"]);
   const parsedRoute = parseContributionRoute(record.route);
   const route = participatingByKey.get(routeKey(parsedRoute));
   if (
@@ -575,6 +592,7 @@ function parseContribution(
     throw new TypeError("Relevance contribution route is outside the federation.");
   }
   const provider = parseProvider(record.provider);
+  const scoreDetails = parseRelevanceScore(record.score_details, provider);
   if (provider.providerId !== route.providerId) {
     throw new TypeError("Relevance contribution provider is inconsistent.");
   }
@@ -605,6 +623,7 @@ function parseContribution(
     route,
     provider,
     providerRank,
+    ...(scoreDetails === undefined ? {} : { scoreDetails }),
     target: parseBraneReference(record.target),
     facet: parseFacet(record.facet),
     presentableParent: parseBraneReference(record.presentable_parent),
@@ -653,7 +672,6 @@ function parseProvider(value: unknown): ParsedProvider {
   ], "Relevance provider");
   identifier(record.provider_class, "Relevance provider class");
   identifier(record.algorithm_id, "Relevance algorithm identity");
-  identifier(record.ranking_space_id, "Relevance ranking space");
   digest(record.rerank_rule_digest, "Relevance rerank rule digest");
   return {
     providerId: identifier(record.provider_id, "Relevance provider"),
@@ -673,6 +691,7 @@ function parseProvider(value: unknown): ParsedProvider {
       Number.MAX_SAFE_INTEGER,
       "Relevance index generation",
     ),
+    rankingSpaceId: identifier(record.ranking_space_id, "Relevance ranking space"),
     rankingSpaceDigest: digest(
       record.ranking_space_digest,
       "Relevance ranking space digest",

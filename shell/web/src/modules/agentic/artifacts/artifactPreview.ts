@@ -7,6 +7,8 @@ export const MAX_SOURCE_HIGHLIGHT_CHARACTERS = 100_000;
 export interface ConversationArtifactPreviewItem {
   readonly turnId: string;
   readonly artifact: ImportedLocalArtifact;
+  /** Another conversation's artifact, resolved by its caller; defaults to this view's. */
+  readonly sessionId?: string;
 }
 
 export interface ArtifactSourceLanguage {

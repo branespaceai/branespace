@@ -1,6 +1,8 @@
 import { createIconElement } from "@brane-uikit";
 import { setUiTooltip } from "../../../host/ui/tooltipOverlay";
 import type {
+  SpatialSemanticArtifactPreviewQuery,
+  SpatialSemanticFilePreview,
   SpatialSemanticItem,
   SpatialSemanticNeighborhoodNode,
   SpatialTurnFact,
@@ -27,11 +29,15 @@ interface Preview {
   readonly title: string;
   readonly summary: string;
   readonly media: readonly SpatialMediaPreview[];
+  /** Files beyond the thumbnails, previewable through the same dialog. */
+  readonly files: readonly SpatialSemanticFilePreview[];
   readonly chips: readonly (readonly [string, string])[];
   readonly note: string;
   readonly feedbackId?: string;
   /** The explicit jump out of the scene; never taken by a hover or a click. */
   readonly action?: { readonly label: string; readonly run: () => void };
+  /** Builds the exact preview query for one of this message's artifacts. */
+  readonly artifactQuery?: (versionId: string, trigger: HTMLElement) => SpatialSemanticArtifactPreviewQuery;
 }
 
 export interface SpatialInspectorMedia {
@@ -40,6 +46,11 @@ export interface SpatialInspectorMedia {
     projection: SpatialViewProjection,
     node: SpatialSemanticNeighborhoodNode,
   ) => readonly SpatialMediaPreview[];
+  readonly filesForItem?: (item: SpatialSemanticItem) => readonly SpatialSemanticFilePreview[];
+  readonly filesForSatellite?: (
+    projection: SpatialViewProjection,
+    node: SpatialSemanticNeighborhoodNode,
+  ) => readonly SpatialSemanticFilePreview[];
 }
 
 export interface SpatialInspectorActions {
@@ -47,6 +58,8 @@ export interface SpatialInspectorActions {
   readonly openSatellite?: (node: SpatialSemanticNeighborhoodNode) => void;
   /** Closing the panel also leaves the focused state it belongs to. */
   readonly onDismiss?: () => void;
+  /** Opens the conversation's own file preview for one exact artifact. */
+  readonly previewArtifact?: (query: SpatialSemanticArtifactPreviewQuery) => void;
 }
 
 /**
@@ -60,6 +73,7 @@ export class SpatialInspector {
   readonly #label = element("p", "spatial-inspector__eyebrow");
   readonly #title = element("h4");
   readonly #media = element("div", "spatial-inspector__media");
+  readonly #files = element("ul", "spatial-inspector__files");
   readonly #summary = element("p", "spatial-inspector__summary");
   readonly #header = element("div", "spatial-inspector__header");
   readonly #chips = element("div");
@@ -67,8 +81,11 @@ export class SpatialInspector {
   readonly #actions = element("div", "spatial-inspector__actions");
   readonly #action = button("", "spatial-inspector__open");
   #actionRun: (() => void) | undefined;
+  #artifactQuery: Preview["artifactQuery"];
+  readonly #signal: AbortSignal;
   #chipsKey = "";
   #mediaKey = "";
+  #filesKey = "";
   #glyphName: Preview["glyph"] | undefined;
   #feedback: HTMLElement | undefined;
   #current: Preview | undefined;
@@ -86,6 +103,7 @@ export class SpatialInspector {
     private readonly media: SpatialInspectorMedia = {},
     private readonly actions: SpatialInspectorActions = {},
   ) {
+    this.#signal = signal;
     const close = button("", "br-icon-button spatial-inspector__close");
     close.dataset.size = "small";
     close.dataset.variant = "quiet";
@@ -186,6 +204,7 @@ export class SpatialInspector {
         this.#media,
         this.#title,
         this.#summary,
+        this.#files,
         this.#chips,
         this.#note,
         this.#actions,
@@ -202,12 +221,25 @@ export class SpatialInspector {
     if (this.#title.textContent !== preview.title) this.#title.textContent = preview.title;
     if (this.#summary.textContent !== preview.summary) this.#summary.textContent = preview.summary;
     this.#summary.hidden = preview.summary.length === 0;
-    const mediaKey = preview.media.map((item) => item.versionId).join("\0");
+    this.#artifactQuery = preview.artifactQuery;
+    const previewable = preview.artifactQuery !== undefined;
+    const mediaKey = `${previewable}\0${preview.media.map((item) => item.versionId).join("\0")}`;
     if (mediaKey !== this.#mediaKey) {
-      renderSpatialMediaStrip(this.#media, preview.media, "spatial-inspector__thumbnail");
+      if (previewable) this.renderMedia(preview.media);
+      else renderSpatialMediaStrip(this.#media, preview.media, "spatial-inspector__thumbnail");
       this.#mediaKey = mediaKey;
     }
     this.#media.hidden = preview.media.length === 0;
+    const shownVersionIds = new Set(preview.media.map((item) => item.versionId));
+    const files = previewable
+      ? preview.files.filter((file) => !shownVersionIds.has(file.versionId))
+      : [];
+    const filesKey = files.map((file) => `${file.versionId}\0${file.displayName}`).join("\n");
+    if (filesKey !== this.#filesKey) {
+      this.renderFiles(files);
+      this.#filesKey = filesKey;
+    }
+    this.#files.hidden = files.length === 0;
     const chipsKey = JSON.stringify(preview.chips);
     if (chipsKey !== this.#chipsKey) {
       this.#chips.replaceChildren(chips(preview.chips));
@@ -229,6 +261,46 @@ export class SpatialInspector {
     this.root.hidden = false;
   }
 
+  /** Thumbnails are the preview triggers: one click opens the exact file. */
+  private renderMedia(media: readonly SpatialMediaPreview[]): void {
+    this.#media.replaceChildren();
+    for (const item of media) {
+      const open = button("", "spatial-inspector__thumbnail-button");
+      open.setAttribute("aria-label", `Preview ${item.displayName}`);
+      const image = document.createElement("img");
+      image.className = "spatial-inspector__thumbnail";
+      image.src = item.url;
+      image.alt = "";
+      image.draggable = false;
+      open.append(image);
+      open.addEventListener("click", () => this.openArtifact(item.versionId, open), { signal: this.#signal });
+      this.#media.append(open);
+    }
+  }
+
+  private renderFiles(files: readonly SpatialSemanticFilePreview[]): void {
+    this.#files.replaceChildren();
+    for (const file of files) {
+      const row = element("li", "spatial-inspector__file");
+      const open = button("Preview", "spatial-inspector__file-open");
+      open.dataset.size = "small";
+      open.dataset.variant = "quiet";
+      open.setAttribute("aria-label", `Preview ${file.displayName}`);
+      open.addEventListener("click", () => this.openArtifact(file.versionId, open), { signal: this.#signal });
+      row.append(
+        element("span", "spatial-inspector__file-name", file.displayName),
+        element("span", "spatial-inspector__file-meta", file.mediaType),
+        open,
+      );
+      this.#files.append(row);
+    }
+  }
+
+  private openArtifact(versionId: string, trigger: HTMLElement): void {
+    const query = this.#artifactQuery?.(versionId, trigger);
+    if (query !== undefined) this.actions.previewArtifact?.(query);
+  }
+
   private describe(projection: SpatialViewProjection, interaction: SpatialRendererInteraction): Preview | undefined {
     const hovered = interaction.hoveredPrimaryId !== undefined || interaction.hoveredSatelliteId !== undefined;
     const primaryId = interaction.hoveredPrimaryId ?? (hovered ? undefined : interaction.selectedPrimaryId);
@@ -245,11 +317,22 @@ export class SpatialInspector {
         title: headline.lead,
         summary: headline.rest,
         media: this.media.forItem?.(item) ?? [],
+        files: this.media.filesForItem?.(item) ?? [],
         chips: [["Type", humanizeType(item.type)], ...turnFactChips(projection.turnFacts, item.braneId)],
         note: "",
         ...(open === undefined || item.target === undefined
           ? {}
           : { action: { label: "Show in conversation", run: () => open(item) } }),
+        ...(item.target === undefined || this.actions.previewArtifact === undefined
+          ? {}
+          : {
+            artifactQuery: (versionId, trigger) => ({
+              target: item.target!,
+              ...(item.sourceRevision === undefined ? {} : { sourceRevision: item.sourceRevision }),
+              versionId,
+              trigger,
+            }),
+          }),
       };
     }
     const satellite = projection.neighborhoodFreshness === "current" && projection.satelliteById.get(satelliteId ?? "");
@@ -264,10 +347,25 @@ export class SpatialInspector {
         title: headline.lead,
         summary: headline.rest,
         media: this.media.forSatellite?.(projection, satellite) ?? [],
+        files: this.media.filesForSatellite?.(projection, satellite) ?? [],
         chips: [],
         note: `Related by ${semanticProviderLabel(projection.neighborhood?.providerPluginId ?? "Core")} · conversation ${compactSemanticIdentity(satellite.sessionId)}`,
         feedbackId: satellite.braneId,
         ...(open === undefined ? {} : { action: { label: "Open conversation", run: () => open(satellite) } }),
+        ...(projection.neighborhood === null || this.actions.previewArtifact === undefined
+          ? {}
+          : {
+            artifactQuery: (versionId, trigger) => ({
+              target: {
+                sessionId: satellite.sessionId,
+                turnId: satellite.turnId,
+                messageBraneId: satellite.braneId,
+              },
+              sourceWatermark: projection.neighborhood!.sourceWatermark,
+              versionId,
+              trigger,
+            }),
+          }),
       };
     }
     const record = projection.domainRecordFreshness === "current" && projection.domainRecordTargetById.get(satelliteId ?? "");
@@ -279,6 +377,7 @@ export class SpatialInspector {
       title: plainSpatialText(record.node.label),
       summary: plainSpatialText(record.node.summary),
       media: [],
+      files: [],
       chips: [["Revision", String(record.node.revision)]],
       note: `Related by ${semanticProviderLabel(projection.domainRecordNeighborhood?.providerPluginId ?? "Core")}`,
       feedbackId: record.id,

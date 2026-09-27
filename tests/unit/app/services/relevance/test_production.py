@@ -5,8 +5,9 @@ import unittest
 from contextlib import ExitStack
 from dataclasses import replace
 from pathlib import Path
+from threading import Event
 from types import SimpleNamespace
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock, call, patch
 
 from branespace.app.services.extensions.domain_records.catalog import ActivatedDomainRecordType
 from branespace.app.services.extensions.management.settings import (
@@ -23,6 +24,7 @@ from branespace.app.services.relevance.maintenance.contracts import (
 from branespace.app.services.relevance.maintenance.planning import (
     RelevanceHostProjectionPlanner,
 )
+from branespace.app.services.relevance.query.settlement_recovery import QuerySettlementRecovery
 from branespace.app.services.relevance.runtime.embedding_authority import require_embedding_grant
 from branespace.app.services.relevance.runtime.production import (
     _ProductionRelevanceResolver,
@@ -37,6 +39,7 @@ from branespace.app.services.relevance.sources.coordinates import (
     RELEVANCE_HOST_LOCAL_SOURCE_COORDINATE_SCHEMA_ID,
     RelevanceHostLocalSourceCoordinate,
 )
+from branespace.data_layer.sqlite.database.manager import initialize_database_with_result
 from branespace.data_layer.sqlite.governance.permissions.scoped_store import (
     ScopedPermissionGrantReadError,
 )
@@ -57,6 +60,7 @@ from branespace.kernel.domain.relevance.host_projection_jobs import (
     RelevanceHostProjectionFacetDeclaration,
     RelevanceHostProjectionFacetSet,
 )
+from branespace.kernel.domain.substrate.operational_failures import OperationalStatusUnavailable
 from tests.unit.app.services.relevance._route_fixtures import (
     facets,
     mounted_runtime,
@@ -69,6 +73,175 @@ def _digest(character: str) -> str:
 
 
 class ProductionRelevanceCompositionTests(unittest.TestCase):
+    def test_prior_runtime_recovery_failure_keeps_workers_available_and_reporting_incomplete(
+        self,
+    ) -> None:
+        composition = self.lifecycle_composition()
+        receipt = composition.query_service._settlement_recovery
+        workers = MagicMock()
+        failure = RuntimeError("prior-runtime recovery failed")
+        workers.recover.side_effect = failure
+        with (
+            patch.object(composition.query_service, "_recover_prior_runtime_once", workers.recover),
+            patch.object(receipt, "start", workers.receipt_start),
+            patch.object(receipt, "stop", workers.receipt_stop),
+            patch.object(type(composition.maintenance_runtime), "start", workers.maintenance_start),
+            patch.object(type(composition.maintenance_runtime), "stop", workers.maintenance_stop),
+            self.assertLogs(
+                "branespace.app.services.relevance.query.startup_recovery", level="WARNING"
+            ),
+        ):
+            composition.start()
+        self.assertEqual(
+            workers.mock_calls, [call.recover(), call.receipt_start(), call.maintenance_start()]
+        )
+        self.assertFalse(composition.query_service._recovered)
+        with self.assertRaises(OperationalStatusUnavailable):
+            composition.query_service.require_reporting_complete()
+
+    def test_receipt_worker_retries_failed_startup_reconciliation_without_provider_calls(
+        self,
+    ) -> None:
+        with patch(
+            "branespace.app.services.relevance.query.preparation.QuerySettlementRecovery",
+            side_effect=lambda **options: QuerySettlementRecovery(
+                poll_interval_seconds=0.01, **options
+            ),
+        ):
+            composition = self.lifecycle_composition()
+        query = composition.query_service
+        receipt = query._settlement_recovery
+        initialize_database_with_result(query._app_home)
+        recover_prior_runtime = query._recover_prior_runtime_once
+        retry_entered = Event()
+        release_retry = Event()
+        reconciled = Event()
+        attempts: list[int] = []
+
+        def recover_queries() -> None:
+            attempts.append(len(attempts) + 1)
+            if len(attempts) == 1:
+                raise RuntimeError("initial local reporting write unavailable")
+            if len(attempts) == 2:
+                retry_entered.set()
+                if not release_retry.wait(3):
+                    raise RuntimeError("test did not release local recovery")
+                raise RuntimeError("first local reporting retry unavailable")
+            recover_prior_runtime()
+            reconciled.set()
+
+        with (
+            patch.object(query, "_recover_prior_runtime_once", side_effect=recover_queries),
+            patch.object(
+                query,
+                "_resolve_host_local_execution_binding",
+                side_effect=AssertionError("startup recovery must not invoke a provider"),
+            ) as resolve_binding,
+            patch.object(
+                _ProductionRelevanceResolver,
+                "_invoke_planner",
+                side_effect=AssertionError("startup recovery must not invoke a planner"),
+            ) as invoke_planner,
+            patch.object(
+                _ProductionRelevanceResolver,
+                "_select_embedding",
+                side_effect=AssertionError("startup recovery must not select an embedding model"),
+            ) as select_embedding,
+            patch.object(type(composition.maintenance_runtime), "start") as maintenance_start,
+            patch.object(type(composition.maintenance_runtime), "stop") as maintenance_stop,
+            self.assertLogs(
+                "branespace.app.services.relevance.query.startup_recovery", level="WARNING"
+            ),
+        ):
+            try:
+                composition.start()
+                maintenance_start.assert_called_once_with()
+                self.assertTrue(retry_entered.wait(3), "owned worker did not retry recovery")
+                self.assertFalse(query._recovered)
+                with self.assertRaises(OperationalStatusUnavailable):
+                    query.require_reporting_complete()
+                release_retry.set()
+                self.assertTrue(reconciled.wait(3), "owned worker did not complete local recovery")
+                self.assertTrue(query._recovered)
+                self.assertIs(type(query.require_reporting_complete()), int)
+            finally:
+                release_retry.set()
+                composition.stop()
+            maintenance_stop.assert_called_once_with()
+            resolve_binding.assert_not_called()
+            invoke_planner.assert_not_called()
+            select_embedding.assert_not_called()
+        self.assertEqual(attempts, [1, 2, 3])
+        self.assertEqual(receipt.pending, 0)
+        self.assertIsNotNone(receipt._thread)
+        self.assertFalse(receipt._thread.is_alive())
+
+    def test_maintenance_start_failure_stops_the_started_receipt_worker(self) -> None:
+        composition = self.lifecycle_composition()
+        receipt = composition.query_service._settlement_recovery
+        workers = MagicMock()
+        failure = RuntimeError("maintenance startup failed")
+        workers.maintenance_start.side_effect = failure
+        with (
+            patch.object(composition.query_service, "_recover_prior_runtime_once", workers.recover),
+            patch.object(receipt, "start", workers.receipt_start),
+            patch.object(receipt, "stop", workers.receipt_stop),
+            patch.object(type(composition.maintenance_runtime), "start", workers.maintenance_start),
+            self.assertRaises(RuntimeError) as raised,
+        ):
+            composition.start()
+        self.assertIs(raised.exception, failure)
+        self.assertEqual(
+            workers.mock_calls,
+            [call.recover(), call.receipt_start(), call.maintenance_start(), call.receipt_stop()],
+        )
+
+    def test_receipt_start_failure_does_not_start_maintenance(self) -> None:
+        composition = self.lifecycle_composition()
+        receipt = composition.query_service._settlement_recovery
+        workers = MagicMock()
+        failure = RuntimeError("receipt startup failed")
+        workers.receipt_start.side_effect = failure
+        with (
+            patch.object(composition.query_service, "_recover_prior_runtime_once", workers.recover),
+            patch.object(receipt, "start", workers.receipt_start),
+            patch.object(receipt, "stop", workers.receipt_stop),
+            patch.object(type(composition.maintenance_runtime), "start", workers.maintenance_start),
+            self.assertRaises(RuntimeError) as raised,
+        ):
+            composition.start()
+        self.assertIs(raised.exception, failure)
+        self.assertEqual(workers.mock_calls, [call.recover(), call.receipt_start()])
+
+    def test_shutdown_failure_does_not_skip_the_other_owned_worker(self) -> None:
+        for failed_worker in ("maintenance_stop", "receipt_stop"):
+            with self.subTest(failed_worker=failed_worker):
+                composition = self.lifecycle_composition()
+                receipt = composition.query_service._settlement_recovery
+                workers = MagicMock()
+                failure = RuntimeError("worker shutdown failed")
+                getattr(workers, failed_worker).side_effect = failure
+                with (
+                    patch.object(receipt, "stop", workers.receipt_stop),
+                    patch.object(
+                        type(composition.maintenance_runtime), "stop", workers.maintenance_stop
+                    ),
+                    self.assertRaises(RuntimeError) as raised,
+                ):
+                    composition.stop()
+                self.assertIs(raised.exception, failure)
+                self.assertEqual(workers.mock_calls, [call.maintenance_stop(), call.receipt_stop()])
+
+    def lifecycle_composition(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        home = Path(temporary.name)
+        return create_production_relevance_composition(
+            app_home=home,
+            plugin_source_roots=(home,),
+            mounted_runtime=mounted_runtime(app_home=home, source_roots=(home,)),
+        )
+
     def test_query_recovery_rechecks_local_dependencies_without_provider_callbacks(self):
         prefix = "branespace.app.services.relevance.runtime.query_recovery."
         binding = SimpleNamespace(

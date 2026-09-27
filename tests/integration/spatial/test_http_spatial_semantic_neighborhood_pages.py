@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import unittest
 import uuid
+from dataclasses import replace
 from pathlib import Path
 
 from fastapi.testclient import TestClient
@@ -45,6 +46,29 @@ AUTHORIZATION = {"Authorization": "Bearer spatial-page-test"}
 
 
 class HttpSpatialSemanticNeighborhoodPageTests(unittest.TestCase):
+    def test_original_score_details_survive_http_without_changing_ordinal_rank(self) -> None:
+        descriptor = {
+            "value": "0.64", "metric": "cosine_similarity",
+            "ranking_space_id": "example.space", "ranking_space_digest": "sha256:" + "a" * 64,
+            "score_semantics_id": "example.cosine", "score_semantics_digest": "sha256:" + "b" * 64,
+        }
+
+        class ScoredEndpoint(_Endpoint):
+            def paged_query(self, **kwargs):
+                projection = super().paged_query(**kwargs)
+                return replace(projection, edges=(replace(
+                    projection.edges[0], score=0.64, score_details=descriptor,
+                ),))
+
+        response = TestClient(_route_app(ScoredEndpoint())).post(
+            PATH, headers=AUTHORIZATION, json={"focus_session_id": _id(1), "page_size": 12},
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        edge = response.json()["edges"][0]
+        self.assertEqual(edge["score_details"], descriptor)
+        self.assertEqual(edge["rank"], 1)
+        self.assertEqual(edge["score"], 0.64)
+
     def test_initial_and_continuation_forms_are_closed_and_no_store(self) -> None:
         endpoint = _Endpoint()
         client = TestClient(_route_app(endpoint))
@@ -76,6 +100,7 @@ class HttpSpatialSemanticNeighborhoodPageTests(unittest.TestCase):
             self.assertEqual(body["conversation_watermark"], 42)
             self.assertFalse(body["candidate_snapshot_truncated"])
             self.assertEqual(body["edges"][0]["rank"], expected_rank)
+            self.assertIsNone(body["edges"][0]["score_details"])
             encoded = response.content.decode("utf-8")
             for forbidden in (
                 "provider_snapshot_id",

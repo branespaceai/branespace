@@ -610,3 +610,57 @@ class SavedToolBindingAuthorityTests(unittest.TestCase):
                         + ".authority_scope.v1",
                         payload,
                     )
+
+
+class ExecutionBindingCompatibilityTests(unittest.TestCase):
+    def test_v1_digest_is_unchanged_and_v2_scope_pins_service_authority(self):
+        from branespace.kernel.domain.tools.agent.authority.execution_authority import (
+            TypedToolExecutionAuthorityScope,
+        )
+
+        legacy = typed_binding_payload()
+        self.assertEqual(
+            SavedToolBinding(legacy).digest,
+            "sha256:5c3ec7267514dc561b09da9c16f7b31e97f20db3d02c0cc25261f53e947a579f",
+        )
+        payload = legacy | {
+            "schema_id": "agent.tool.binding.v2",
+            "schema_version": 2,
+            "execution_context_digest": DIGEST,
+            "host_service_bindings": [
+                {"service_id": "fixture.service.v1", "binding_fingerprint": DIGEST}
+            ],
+        }
+        binding = SavedToolBinding(payload)
+        changed = SavedToolBinding(
+            payload
+            | {
+                "host_service_bindings": [
+                    {"service_id": "fixture.service.v1", "binding_fingerprint": OTHER_DIGEST}
+                ]
+            }
+        )
+        self.assertNotEqual(binding.digest, changed.digest)
+        self.assertNotEqual(
+            TypedToolExecutionAuthorityScope(binding).digest,
+            TypedToolExecutionAuthorityScope(changed).digest,
+        )
+        self.assertNotEqual(
+            model_scope(SavedToolBindingSet((binding,))).digest,
+            model_scope(SavedToolBindingSet((changed,))).digest,
+        )
+        for update in (
+            {"schema_id": "agent.tool.binding.v1", "schema_version": 1},
+            {"execution_context_digest": None},
+            {
+                "host_service_bindings": [
+                    {
+                        "service_id": "fixture.service.v1",
+                        "binding_fingerprint": DIGEST,
+                        "risk": "low",
+                    }
+                ]
+            },
+        ):
+            with self.assertRaises(AgentToolContractValidationError):
+                SavedToolBinding(payload | update)

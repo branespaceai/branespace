@@ -23,6 +23,12 @@ from branespace.kernel.domain.agents.presets.sequential_composition_presets impo
     SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_EVENT_SOURCE,
 )
 from branespace.kernel.domain.governance.channel_contracts import CHANNEL_CONTRACT_DIGESTS
+from branespace.kernel.domain.governance.channel_setup_contracts import (
+    CHANNEL_SETUP_ACTION_CAPABILITY,
+    CHANNEL_SETUP_CONTRACT_DIGESTS,
+    CHANNEL_SETUP_INSPECT_CAPABILITY,
+    CHANNEL_SETUP_RISKS,
+)
 from branespace.kernel.domain.governance.channel_transport import (
     CHANNEL_CONTRACT_STEWARD,
     CHANNEL_INSPECT_CAPABILITY,
@@ -38,23 +44,35 @@ from tests.support.plugins.lifecycle import install_enable_activate_plugin
 from tests.support.substrate.home import initialized_home
 
 _PLUGIN = "ai.example.channel"
+_CONTRACTS = {**CHANNEL_CONTRACT_DIGESTS, **CHANNEL_SETUP_CONTRACT_DIGESTS}
 _RUNTIME = """
 from branespace.plugin_api.contracts.channels.text_v1 import (
     CHANNEL_CONTRACT_DIGESTS, CHANNEL_CONTRACT_STEWARD,
 )
+from branespace.plugin_api.contracts.channels.setup_v1 import (
+    CHANNEL_SETUP_CONTRACT_DIGESTS, CHANNEL_SETUP_RISKS,
+)
 def handle(request, context):
     with open(CALL_LOG, "a") as stream:
         stream.write(request.capability_name + "\\n")
+    if request.capability_name == "channel.setup.inspect":
+        return {"schema_version": 1, "supported": True, "helper_state": "missing",
+                "settings_json": "", "checks": [], "actions": [], "message": "Fixture."}
+    if request.capability_name == "channel.setup.action":
+        if request.payload["action_id"] == "uncertain":
+            return {"invalid": True}
+        return {"schema_version": 1, "state": "completed",
+                "reason_code": "fixture_completed", "message": "Fixture action completed."}
     if request.capability_name == "channel.send_text":
         if request.payload["text"].endswith("uncertain"):
             return {"invalid": True}
         return {"schema_version": 1, "state": "accepted"}
     return {"schema_version": 1, "destinations": []}
 def register(context):
-    for name, digest in CHANNEL_CONTRACT_DIGESTS.items():
-        provider = "ai.example.channel." + name.split(".")[1]
+    for name, digest in {**CHANNEL_CONTRACT_DIGESTS, **CHANNEL_SETUP_CONTRACT_DIGESTS}.items():
+        provider = "ai.example.channel." + name.removeprefix("channel.").replace(".", "_")
         context.provide_capability(provider_id=provider, capability_name=name,
-                                   risk_class="high", handler=handle)
+                                   risk_class=CHANNEL_SETUP_RISKS.get(name, "high"), handler=handle)
         context.declare_provider_contract(provider_id=provider,
             steward_plugin_id=CHANNEL_CONTRACT_STEWARD, contract_id=name+".v1",
             contract_digest=digest)
@@ -90,11 +108,11 @@ class ChannelRuntimeTests(unittest.TestCase):
                     "entrypoints": {"python": "fixture_channel:register"},
                     "runtime_artifacts": ["fixture_channel.py"],
                     "capabilities": {
-                        "requires": list(CHANNEL_CONTRACT_DIGESTS),
+                        "requires": list(_CONTRACTS),
                         "provides": [
                             {
                                 "name": name,
-                                "risk_class": "high",
+                                "risk_class": CHANNEL_SETUP_RISKS.get(name, "high"),
                                 "contract_references": [
                                     {
                                         "steward_plugin_id": CHANNEL_CONTRACT_STEWARD,
@@ -103,7 +121,7 @@ class ChannelRuntimeTests(unittest.TestCase):
                                     }
                                 ],
                             }
-                            for name, digest in CHANNEL_CONTRACT_DIGESTS.items()
+                            for name, digest in _CONTRACTS.items()
                         ],
                         "contract_requirements": [
                             {
@@ -116,7 +134,7 @@ class ChannelRuntimeTests(unittest.TestCase):
                                     }
                                 ],
                             }
-                            for name, digest in CHANNEL_CONTRACT_DIGESTS.items()
+                            for name, digest in _CONTRACTS.items()
                         ],
                     },
                     "brane_types": [],
@@ -241,6 +259,34 @@ class ChannelRuntimeTests(unittest.TestCase):
         with self.assertRaises(RemoteChannelUnavailable):
             self.invoke()
         self.assertEqual(self.invocations, [CHANNEL_INSPECT_CAPABILITY])
+
+    def test_native_setup_is_local_only_and_requires_critical_registered_grant(self):
+        status = self.calls.invoke(
+            CHANNEL_SETUP_INSPECT_CAPABILITY, {"schema_version": 1},
+            command_origin="local.http", require_authority=lambda: True,
+        )
+        self.assertEqual(status["helper_state"], "missing")
+        payload = {"schema_version": 1, "action_id": "open_messages", "settings_json": ""}
+        for origin in ("remote.channel", "local.http"):
+            with self.assertRaises(RemoteChannelUnavailable):
+                self.calls.invoke(CHANNEL_SETUP_ACTION_CAPABILITY, payload,
+                                  command_origin=origin, require_authority=lambda: True)
+        self.assertEqual(self.invocations, [CHANNEL_SETUP_INSPECT_CAPABILITY])
+        grant = dict(home=self.home, caller_plugin_id=_PLUGIN,
+                     capability_name=CHANNEL_SETUP_ACTION_CAPABILITY,
+                     risk_class="critical", command_origin="local.cli")
+        grant_permission(**grant)
+        self.addCleanup(lambda: revoke_permission(**grant))
+        result = self.calls.invoke(CHANNEL_SETUP_ACTION_CAPABILITY, payload,
+                                   command_origin="local.http", require_authority=lambda: True)
+        self.assertEqual(result["state"], "completed")
+        result = self.calls.invoke(CHANNEL_SETUP_ACTION_CAPABILITY,
+                                   {**payload, "action_id": "uncertain"},
+                                   command_origin="local.http", require_authority=lambda: True)
+        self.assertEqual(result["state"], "outcome_unknown")
+        self.assertEqual(self.invocations, [CHANNEL_SETUP_INSPECT_CAPABILITY,
+                                           CHANNEL_SETUP_ACTION_CAPABILITY,
+                                           CHANNEL_SETUP_ACTION_CAPABILITY])
 
     def test_canonical_dispatch_is_sent_once_and_survives_reopening(self):
         transport, source = self.paired()

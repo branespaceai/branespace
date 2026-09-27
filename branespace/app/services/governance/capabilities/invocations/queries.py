@@ -37,12 +37,6 @@ from branespace.kernel.domain.capabilities.provider_failures import (
 from branespace.kernel.domain.construction_flows.primitives import (
     CONSTRUCTION_TRANSFORM_CAPABILITY_NAME,
 )
-from branespace.kernel.domain.governance.commands import (
-    INTERNAL_RELEVANCE_PROJECTION_MAINTENANCE_COMMAND_ORIGIN,
-    INTERNAL_RELEVANCE_QUERY_COMMAND_ORIGIN,
-    LOCAL_CLI_COMMAND_ORIGIN,
-    LOCAL_HTTP_COMMAND_ORIGIN,
-)
 from branespace.kernel.domain.governance.permissions import RiskClass
 from branespace.kernel.domain.models.model_embedding import (
     MODEL_EMBED_CAPABILITY_NAME,
@@ -514,7 +508,7 @@ def _invoke_typed_model_inference_provider(
     expected_command_origin: str,
     expected_authority_scope: ModelInferenceAuthorityScope,
 ) -> CapabilityProviderInvocationResult:
-    """Invoke one exact primary-only inference provider through the membrane."""
+    """Invoke one exact primary-only provider, retaining admitted-parent provenance."""
 
     request_envelope = prepared.request_envelope
     preparation = prepared.preparation
@@ -543,7 +537,8 @@ def _invoke_typed_model_inference_provider(
         scope = expected_authority_scope.payload
         if (
             type(expected_command_origin) is not str
-            or expected_command_origin not in (LOCAL_CLI_COMMAND_ORIGIN, LOCAL_HTTP_COMMAND_ORIGIN)
+            or not expected_command_origin
+            or expected_command_origin != expected_command_origin.strip()
             or request_envelope.command_name != CAPABILITY_INVOCATION_COMMAND
             or getattr(preparation, "command_name", None) != CAPABILITY_INVOCATION_COMMAND
             or request_envelope.command_origin != expected_command_origin
@@ -644,7 +639,7 @@ def _invoke_typed_model_embedding_provider(
 
     ``expected_command_origin`` is host evidence, not command admission. Public
     callers must still pass their dedicated command policy, while private
-    composition may preserve an already-admitted owning HTTP operation.
+    composition preserves the already-admitted parent's exact provenance.
     """
     request_envelope = prepared.request_envelope
     preparation = prepared.preparation
@@ -660,13 +655,8 @@ def _invoke_typed_model_embedding_provider(
         typed_request = request_for_binding(binding, request_envelope.payload)
         if (
             type(expected_command_origin) is not str
-            or expected_command_origin
-            not in (
-                LOCAL_CLI_COMMAND_ORIGIN,
-                LOCAL_HTTP_COMMAND_ORIGIN,
-                INTERNAL_RELEVANCE_QUERY_COMMAND_ORIGIN,
-                INTERNAL_RELEVANCE_PROJECTION_MAINTENANCE_COMMAND_ORIGIN,
-            )
+            or not expected_command_origin
+            or expected_command_origin != expected_command_origin.strip()
             or request_envelope.command_name != MODEL_EMBED_INVOKE_COMMAND_NAME
             or getattr(preparation, "command_name", None) != MODEL_EMBED_INVOKE_COMMAND_NAME
             or request_envelope.command_origin != expected_command_origin

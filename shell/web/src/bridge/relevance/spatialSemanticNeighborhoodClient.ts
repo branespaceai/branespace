@@ -1,5 +1,6 @@
 import type { TrustedRouteClient } from "../transport/trustedRouteClient";
 import { ApiClientError } from "../transport/apiClient";
+import { parseRelevanceScore } from "./relevanceScore";
 import {
   SpatialRelevanceIndexingPending,
   SpatialRelevanceQueryBusy,
@@ -101,11 +102,15 @@ export async function queryPagedSpatialSemanticNeighborhood(
 
   return parsePagedSpatialSemanticNeighborhood(
     await client.post(PAGED_QUERY_PATH, {
-      errorDetails: { 429: ["relevance.query_busy"] },
+      errorDetails: { 429: ["relevance.query_busy"], 503: ["relevance.source_unavailable"] },
       signal: options.signal,
       maxResponseBytes: MAX_RESPONSE_BYTES,
       body,
     }).catch((error: unknown) => {
+      if (error instanceof ApiClientError && error.status === 503 &&
+        error.detailCode === "relevance.source_unavailable") {
+        throw new SpatialRelevanceQueryError("source_unavailable", "The conversation source is unavailable.");
+      }
       if (error instanceof ApiClientError && error.status === 429 &&
         error.detailCode === "relevance.query_busy") {
         throw new SpatialRelevanceQueryBusy();
@@ -432,7 +437,9 @@ function parsePagedEdges(
   const edgeKeys = new Set<string>();
   let firstRank: number | undefined;
   return raw.map((candidate, index) => {
-    const edge = requireExactRecord(candidate, [
+    const record = requireRecord(candidate, "Spatial paged neighborhood edge");
+    const edge = requireExactRecord(record, [
+      ...(Object.hasOwn(record, "score_details") ? ["score_details"] : []),
       "source_brane_id",
       "target_brane_id",
       "kind",
@@ -483,12 +490,14 @@ function parsePagedEdges(
       throw new TypeError("Spatial paged neighborhood edges are not unique.");
     }
     edgeKeys.add(key);
+    const scoreDetails = parseRelevanceScore(edge.score_details);
     return {
       sourceBraneId,
       targetBraneId,
       kind: "semantic_similarity",
       score: edge.score,
       rank,
+      ...(scoreDetails === undefined ? {} : { relevanceScores: Object.freeze([scoreDetails]) }),
     };
   });
 }

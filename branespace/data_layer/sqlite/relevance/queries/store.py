@@ -13,7 +13,8 @@ _COLUMNS = """
 operation_id, operation_nonce, operation_kind, runtime_generation, route_key_digest,
 operation_route_digest, source_plugin_id, authority_id, caller_plugin_id,
 purpose_id, focus_digest, authority_scope_digest, state, failure_code,
-created_at, updated_at, nonce_consumed_at, terminal_at, focus_session_id, availability_proven
+created_at, updated_at, nonce_consumed_at, terminal_at, focus_session_id, availability_proven,
+provider_plugin_id
 """
 
 
@@ -45,6 +46,7 @@ class SQLiteRelevanceQueryOperationStore:
         focus_digest: str,
         now: str,
         focus_session_id: str | None = None,
+        provider_plugin_id: str | None = None,
     ) -> RelevanceQueryOperationRecord:
         candidate = RelevanceQueryOperationRecord(
             operation_id=operation_id,
@@ -66,13 +68,14 @@ class SQLiteRelevanceQueryOperationStore:
             nonce_consumed_at=None,
             terminal_at=None,
             focus_session_id=focus_session_id,
+            provider_plugin_id=provider_plugin_id,
         )
         try:
             row = self._connection.execute(
                 f"""
                 INSERT INTO relevance_query_operations ({_COLUMNS})
                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, 'prepared', NULL,
-                        ?, ?, NULL, NULL, ?, 0)
+                        ?, ?, NULL, NULL, ?, 0, ?)
                 ON CONFLICT (route_key_digest) WHERE state IN ('prepared', 'in_flight')
                 DO NOTHING
                 RETURNING {_COLUMNS}
@@ -92,6 +95,7 @@ class SQLiteRelevanceQueryOperationStore:
                     candidate.created_at,
                     candidate.updated_at,
                     candidate.focus_session_id,
+                    candidate.provider_plugin_id,
                 ),
             ).fetchone()
         except sqlite3.IntegrityError as exc:
@@ -275,6 +279,21 @@ class SQLiteRelevanceQueryOperationStore:
         ).rowcount
         return prepared, unknown
 
+    def list_prior_runtime_pending(
+        self, *, runtime_generation: str, limit: int = 100
+    ) -> tuple[RelevanceQueryOperationRecord, ...]:
+        if type(limit) is not int or not 1 <= limit <= 100:
+            raise RelevanceQueryOperationValidationError("recovery batch limit is invalid.")
+        rows = self._connection.execute(
+            f"""
+            SELECT {_COLUMNS} FROM relevance_query_operations
+            WHERE runtime_generation != ? AND state IN ('prepared', 'in_flight')
+            ORDER BY operation_id LIMIT ?
+            """,
+            (runtime_generation, limit),
+        ).fetchall()
+        return tuple(_record(row) for row in rows)
+
 
 def _required_record(row: sqlite3.Row | None) -> RelevanceQueryOperationRecord:
     if row is None:
@@ -304,6 +323,7 @@ def _record(row: sqlite3.Row) -> RelevanceQueryOperationRecord:
         terminal_at=row["terminal_at"],
         focus_session_id=row["focus_session_id"],
         availability_proven=_availability_proven(row["availability_proven"]),
+        provider_plugin_id=row["provider_plugin_id"],
     )
 
 

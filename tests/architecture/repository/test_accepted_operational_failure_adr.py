@@ -65,6 +65,10 @@ class AcceptedOperationalFailureAdrTests(unittest.TestCase):
             "Existing contract owners validate completion",
             "Missing historical proof is never inferred",
             "it never reruns a query to obtain that proof",
+            "retry only its local atomic receipt and observation write",
+            "Pending settlement withholds complete reporting",
+            "A status snapshot spanning a reporting transition",
+            "Anonymous evidence of missing reports remains incomplete",
         ):
             with self.subTest(boundary=boundary):
                 self.assertIn(boundary, decision)

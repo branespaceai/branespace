@@ -27,6 +27,7 @@ class ChannelHostCliTests(unittest.TestCase):
             object(),
             "plugin",
         )
+        calls.runtime = object()
         destination = {
             "account_id": "account",
             "chat_id": "chat",
@@ -44,7 +45,7 @@ class ChannelHostCliTests(unittest.TestCase):
         authority = SimpleNamespace(create_route=lambda config, **_: config)
         tx = SimpleNamespace(transaction=nullcontext)
         with (
-            patch.object(calls, "require_current", return_value=provider),
+            patch.object(setup, "_channel_provider", return_value=provider),
             patch.object(setup, "inspect_channel_destinations", return_value=[destination]),
             patch.object(setup, "prepare_function_tool_profile", return_value=profile),
             patch.object(setup, "AgentSessionService", return_value=sessions),

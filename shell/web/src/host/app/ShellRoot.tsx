@@ -276,6 +276,7 @@ function ProductShell(props: ProductShellProps) {
           agenticHost={props.commands}
           domainRecords={props.commands}
           pluginViews={props.commands}
+          channels={props.commands}
           spatialSemanticRecords={props.commands}
           feedback={props.commands}
           operationalFailures={props.commands}

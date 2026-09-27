@@ -1,17 +1,24 @@
 import { type AgenticSpatialSurfaceV3 } from "../../../contracts/relevance/spatial";
 import { ConversationRecoveryNotice } from "../../../host/indexing/conversationRecovery";
 import { setUiTooltip } from "../../../host/ui/tooltipOverlay";
+import type { SpatialRendererReadout } from "../scene/renderer/contracts";
 import { button, element, loadingIndicator, particleSkeletons } from "./dom";
+import { semanticSourceNotice } from "./sourceNotice";
 import {
   combinedSemanticFreshness,
   readerSemanticFallbackEligible,
   type SpatialViewProjection
 } from "./projection";
 const SPATIAL_PERSPECTIVE_LABEL = "Semantic 3D spatial perspective";
+const GENERIC_WARNING_STABILITY_MS = 5_000;
 let readerSemanticLayerSequence = 0;
 /** Owns the fixed view chrome and its live status announcements. */
 export class SpatialChrome {
   #hasPresentedSemanticParticles = false;
+  #disposed = false;
+  #conversationId: string | undefined;
+  #latestStatus: Parameters<SpatialChrome["updateStatus"]> | undefined;
+  readonly #genericFailures = new Map<string, { visible: boolean; timer?: number }>();
   readonly root = element("section", "spatial-enhancement");
   readonly atmosphere = element("div", "spatial-atmosphere");
   readonly toolbar = element("div", "spatial-toolbar");
@@ -32,6 +39,7 @@ export class SpatialChrome {
     "spatial-control spatial-relevance-permissions"
   );
   readonly indexingSetup = button("Review indexing", "spatial-control spatial-indexing-setup");
+  readonly sourcePlugins = button("Open plugins", "spatial-control spatial-source-plugins");
   readonly #localNotice: ConversationRecoveryNotice | undefined;
   readonly status: HTMLElement;
   readonly #retryButton = button("Try again", "spatial-control spatial-retrieval-retry");
@@ -39,8 +47,16 @@ export class SpatialChrome {
   readonly readerSemanticLayer = element("div", "spatial-reader-semantic-layer");
   readonly readerSemanticFooter = element("div", "spatial-reader-semantic-footer");
   readonly readerSemanticCount = element("span", "spatial-reader-semantic-count");
+  readonly readerSemanticFilter = element("div", "spatial-reader-semantic-filter");
+  readonly readerSemanticUnscored = element("span", "spatial-reader-semantic-unscored");
   readonly readerSemanticMore = button("Show more related objects", "spatial-reader-semantic-more");
   readonly inspector = element("aside", "spatial-inspector");
+  readonly readout = element("div", "spatial-readout");
+  readonly #readoutNeedle = document.createElementNS("http://www.w3.org/2000/svg", "g");
+  readonly #readoutAzimuth = element("span", "spatial-readout__value");
+  readonly #readoutElevation = element("span", "spatial-readout__value");
+  readonly #readoutDistance = element("span", "spatial-readout__value");
+  readonly #readoutCounts = element("span", "spatial-readout__counts");
   readonly alternative = document.createElement("details");
   readonly alternativeSummary = element("summary", "spatial-alternative__summary");
   readonly alternativeLabel = element("span", "spatial-alternative__label", "Related");
@@ -55,13 +71,17 @@ export class SpatialChrome {
     private readonly requestLayout: () => void,
     private readonly composer?: HTMLElement,
     private readonly recoveryNotice?: AgenticSpatialSurfaceV3["recoveryNotice"],
+    private readonly sourceName?: (pluginId: string) => string | undefined,
   ) {
     this.#localNotice = recoveryNotice ? undefined : new ConversationRecoveryNotice();
     this.status = recoveryNotice?.element ?? this.#localNotice!.element;
     this.#retryButton.addEventListener("click", retry, { signal });
+    signal.addEventListener("abort", () => this.clearGenericFailures(), { once: true });
   }
 
   dispose(): void {
+    this.#disposed = true;
+    this.clearGenericFailures();
     this.recoveryNotice?.updateRelatedContext("", false, []);
     this.#localNotice?.dispose();
     if (this.recoveryNotice) {
@@ -84,6 +104,8 @@ export class SpatialChrome {
     this.relevancePermissions.dataset.variant = "primary";
     this.indexingSetup.hidden = true;
     this.indexingSetup.dataset.variant = "primary";
+    this.sourcePlugins.hidden = true;
+    this.sourcePlugins.dataset.variant = "primary";
     this.toolbar.append(
       this.heading,
       this.mode,
@@ -104,7 +126,9 @@ export class SpatialChrome {
     this.readerSemanticCount.setAttribute("aria-live", "polite");
     this.readerSemanticCount.setAttribute("aria-atomic", "true");
     this.readerSemanticMore.setAttribute("aria-controls", this.readerSemanticLayer.id);
-    this.readerSemanticFooter.append(this.readerSemanticCount, this.readerSemanticMore);
+    this.readerSemanticUnscored.hidden = true;
+    this.readerSemanticFooter.append(this.readerSemanticCount, this.readerSemanticFilter,
+      this.readerSemanticMore, this.readerSemanticUnscored);
     this.readerSemanticFooter.hidden = true;
     this.readerSemanticLayer.append(this.readerSemanticFooter);
     this.field.append(this.readerSemanticLayer, this.semanticLoading);
@@ -112,6 +136,7 @@ export class SpatialChrome {
     this.status.hidden = true;
     this.inspector.hidden = true;
     this.inspector.setAttribute("aria-live", "polite");
+    this.mountReadout();
     this.alternative.className = "spatial-alternative";
     this.alternative.hidden = true;
     this.alternativeSummary.tabIndex = 0;
@@ -122,6 +147,7 @@ export class SpatialChrome {
     this.root.append(
       this.atmosphere,
       this.toolbar,
+      this.readout,
       this.status,
       this.field,
       this.inspector,
@@ -137,8 +163,19 @@ export class SpatialChrome {
     fullSpatial: boolean,
     emptyConversation: boolean,
     messageProblem: ReturnType<NonNullable<AgenticSpatialSurfaceV3["getSemanticNeighborhoodProblem"]>>,
-    canRetry: boolean
+    canRetry: boolean,
+    conversationId?: string,
   ): void {
+    if (this.#disposed || this.signal.aborted) return;
+    if (this.#conversationId !== conversationId || emptyConversation) this.clearGenericFailures();
+    this.#conversationId = conversationId;
+    this.#latestStatus = [projection, rendererState, fullSpatial, emptyConversation, messageProblem, canRetry, conversationId];
+    const observedFailures = new Set<string>();
+    const showGeneric = (identity: string, refreshing = false) => {
+      if (emptyConversation) return false;
+      observedFailures.add(identity);
+      return this.stableGenericFailure(identity, refreshing);
+    };
     // Use the declared composer anchor so notices participate in its layout,
     // including the centered reader and the narrower spatial reader column.
     const docked = !fullSpatial && !!this.composer?.parentElement;
@@ -174,22 +211,43 @@ export class SpatialChrome {
     this.status.dataset.semanticState = projectionsAvailable ? freshness : "unavailable";
     this.status.dataset.rendererState = rendererState;
     const recordProblem = projection.domainRecordRelevanceState;
+    const sourceObservations = semanticSourceNotice(projection, this.sourceName);
+    const sources = semanticSourceNotice(projection, this.sourceName,
+      identity => showGeneric(`records:${identity}`, projection.domainRecordFreshness === "refreshing"));
+    const sourceUnavailable = messageProblem === "source_unavailable";
+    this.sourcePlugins.hidden = emptyConversation || !sourceUnavailable;
     const indexingNeedsAttention = messageProblem === "indexing_needs_attention" ||
       recordProblem === "indexing_needs_attention";
-    const permissionNeeded = messageProblem === "permission_needed" ||
+    const generalPermissionNeeded = messageProblem === "permission_needed" ||
       recordProblem === "permission_needed";
+    const permissionNeeded = generalPermissionNeeded || sources.permissions;
     this.relevancePermissions.hidden = emptyConversation || !(permissionNeeded || indexingNeedsAttention);
     this.relevancePermissions.dataset.permissionCategory = permissionNeeded ? "query" : "maintenance";
-    this.relevancePermissions.dataset.recoveryTarget = indexingNeedsAttention ? "operational" : "permissions";
-    this.relevancePermissions.textContent = indexingNeedsAttention ? "Operational status" : "Open permissions";
-    this.relevancePermissions.dataset.variant = indexingNeedsAttention ? "secondary" : "primary";
-    this.indexingSetup.hidden = emptyConversation || !indexingNeedsAttention;
+    const operationalAction = indexingNeedsAttention && !permissionNeeded;
+    this.relevancePermissions.dataset.recoveryTarget = operationalAction ? "operational" : "permissions";
+    this.relevancePermissions.textContent = operationalAction ? "Operational status" : "Open permissions";
+    this.relevancePermissions.dataset.variant = operationalAction ? "secondary" : "primary";
+    this.indexingSetup.hidden = emptyConversation || !(indexingNeedsAttention || sources.indexing);
     this.toolbar.hidden = !this.#hasPresentedSemanticParticles;
-    const failure = (!updating && !projectionsAvailable) || messageProblem === "unavailable" ||
-      recordProblem === "unavailable";
+    // This grace concerns presentation stability only. It neither confirms a
+    // failure's cause nor changes freshness, authority, or query retry policy.
+    const conversationFailure = messageProblem === "unavailable" &&
+      showGeneric("conversations", projection.neighborhoodFreshness === "refreshing");
+    const recordFailure = recordProblem === "unavailable" && sourceObservations.message === "" &&
+      showGeneric("records", projection.domainRecordFreshness === "refreshing");
+    const projectionFailure = !projectionsAvailable && !sourceUnavailable && !generalPermissionNeeded &&
+      !indexingNeedsAttention && showGeneric("projection", freshness === "refreshing");
+    const failure = conversationFailure || recordFailure || projectionFailure ||
+      (recordProblem === "unavailable" && sources.message !== "");
+    for (const [identity, observation] of this.#genericFailures) {
+      if (!observedFailures.has(identity)) {
+        window.clearTimeout(observation.timer);
+        this.#genericFailures.delete(identity);
+      }
+    }
     const unavailableSources = [
-      ...(messageProblem === "unavailable" ? ["Related conversations"] : []),
-      ...(recordProblem === "unavailable" ? ["Related records"] : []),
+      ...(conversationFailure ? ["Related conversations"] : []),
+      ...(recordFailure ? ["Related records"] : []),
     ];
     const message = emptyConversation
       ? ""
@@ -198,17 +256,120 @@ export class SpatialChrome {
         : failure
           ? unavailableSources.length > 0
             ? `${unavailableSources.join(" and ")} could not be checked.`
-            : "The related-item view could not be displayed."
-          : permissionNeeded
+            : sources.message === "" ? "The related-item view could not be displayed." : ""
+          : generalPermissionNeeded
             ? "Allow access to your selected sources in Settings → Permissions to load related items."
             : "";
     const actions = [
+      ...(!this.sourcePlugins.hidden ? [this.sourcePlugins] : []),
       ...(!this.indexingSetup.hidden ? [this.indexingSetup] : []),
       ...(!this.relevancePermissions.hidden ? [this.relevancePermissions] : []),
       ...(failure && !indexingNeedsAttention && canRetry ? [this.#retryButton] : []),
     ];
-    (this.recoveryNotice ?? this.#localNotice)!.updateRelatedContext(message, failure && !indexingNeedsAttention, actions);
+    (this.recoveryNotice ?? this.#localNotice)!.updateRelatedContext(
+      emptyConversation ? "" : [
+        sourceUnavailable ? "The source plugin for related conversations is unavailable. Review its installation and active release in Plugins." : "",
+        generalPermissionNeeded && (failure || indexingNeedsAttention)
+          ? "Allow access to your selected sources in Settings → Permissions to load related items." : "",
+        message, sources.message,
+      ].filter(Boolean).join(" "),
+      failure && !indexingNeedsAttention, actions,
+    );
     this.requestLayout();
+  }
+
+  private stableGenericFailure(identity: string, refreshing: boolean): boolean {
+    const current = this.#genericFailures.get(identity);
+    if (current?.visible) return true;
+    // A retained failure is not a new settled observation while recovery runs.
+    // Already visible failures remain stable until a successful result clears them.
+    if (refreshing) {
+      window.clearTimeout(current?.timer);
+      this.#genericFailures.delete(identity);
+      return false;
+    }
+    if (current === undefined) {
+      const observation: { visible: boolean; timer?: number } = { visible: false };
+      observation.timer = window.setTimeout(() => {
+        if (this.#disposed || this.signal.aborted || this.#genericFailures.get(identity) !== observation) return;
+        observation.visible = true;
+        observation.timer = undefined;
+        if (this.#latestStatus !== undefined) this.updateStatus(...this.#latestStatus);
+      }, GENERIC_WARNING_STABILITY_MS);
+      this.#genericFailures.set(identity, observation);
+    }
+    return false;
+  }
+
+  private clearGenericFailures(): void {
+    for (const observation of this.#genericFailures.values()) window.clearTimeout(observation.timer);
+    this.#genericFailures.clear();
+    this.#latestStatus = undefined;
+  }
+
+  /**
+   * Camera bearing and scene counts as a compact instrument. It changes with
+   * every orbit step, so it stays out of the accessibility tree; the counts
+   * it shows are also exposed by the reader and the Related dock.
+   */
+  private mountReadout(): void {
+    const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    svg.setAttribute("class", "spatial-readout__compass");
+    svg.setAttribute("viewBox", "-20 -20 40 40");
+    svg.setAttribute("aria-hidden", "true");
+    const ring = document.createElementNS("http://www.w3.org/2000/svg", "circle");
+    ring.setAttribute("r", "16");
+    ring.setAttribute("class", "spatial-readout__ring");
+    const ticks = document.createElementNS("http://www.w3.org/2000/svg", "path");
+    ticks.setAttribute("class", "spatial-readout__ticks");
+    ticks.setAttribute("d", [0, 90, 180, 270].map((degrees) => {
+      const radians = (degrees * Math.PI) / 180;
+      const [sin, cos] = [Math.sin(radians), -Math.cos(radians)];
+      return `M${(sin * 13).toFixed(2)} ${(cos * 13).toFixed(2)}L${(sin * 16).toFixed(2)} ${(cos * 16).toFixed(2)}`;
+    }).join(""));
+    const needle = document.createElementNS("http://www.w3.org/2000/svg", "path");
+    needle.setAttribute("class", "spatial-readout__needle");
+    needle.setAttribute("d", "M0 -14L3 0L0 4L-3 0Z");
+    this.#readoutNeedle.append(needle);
+    svg.append(ring, ticks, this.#readoutNeedle);
+    const values = element("span", "spatial-readout__values");
+    const labelled = (label: string, value: HTMLElement): HTMLElement => {
+      const cell = element("span", "spatial-readout__cell");
+      cell.append(element("span", "spatial-readout__label", label), value);
+      return cell;
+    };
+    values.append(
+      labelled("Az", this.#readoutAzimuth),
+      labelled("El", this.#readoutElevation),
+      labelled("R", this.#readoutDistance),
+    );
+    const body = element("span", "spatial-readout__body");
+    body.append(values, this.#readoutCounts);
+    this.readout.append(svg, body);
+    this.readout.setAttribute("aria-hidden", "true");
+    this.readout.hidden = true;
+  }
+
+  setReadout(readout: SpatialRendererReadout | undefined): void {
+    if (this.#disposed || this.signal.aborted) return;
+    if (readout === undefined) {
+      this.readout.hidden = true;
+      return;
+    }
+    const azimuth = ((Math.round(readout.azimuthDegrees) % 360) + 360) % 360;
+    this.#readoutNeedle.setAttribute("transform", `rotate(${azimuth})`);
+    this.#readoutAzimuth.textContent = `${String(azimuth).padStart(3, "0")}°`;
+    const elevation = Math.round(readout.elevationDegrees);
+    this.#readoutElevation.textContent = `${elevation < 0 ? "−" : "+"}${String(Math.abs(elevation)).padStart(2, "0")}°`;
+    this.#readoutDistance.textContent = readout.distance.toFixed(1);
+    const count = (value: number, noun: string): string =>
+      `${value} ${noun}${value === 1 ? "" : "s"}`;
+    this.#readoutCounts.textContent = [
+      count(readout.messages, "message"),
+      `${readout.related} related`,
+      count(readout.sources, "source"),
+    ].join(" · ");
+    this.readout.hidden = false;
   }
 
   announce(message: string): void {

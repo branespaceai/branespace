@@ -1,13 +1,15 @@
-"""Compose ordinary typed reads with the existing Run journal and OAuth context."""
+"""Compose declared typed tools with existing Run, service and OAuth owners."""
 
 from branespace.app.runtime.oauth.resource_http import OAuthPublicDnsResolver
 from branespace.app.services.agents.tools.authority.leaf import typed_read_leaf_scope
+from branespace.app.services.agents.tools.execution.context import TypedToolExecutionContext
 from branespace.app.services.agents.tools.execution.local import (
     LocalFunctionToolExecutor,
     LocalToolSettlement,
     ToolOAuthPreparationUnavailable,
 )
 from branespace.app.services.agents.tools.execution.oauth_context import TypedToolOAuthContext
+from branespace.app.services.agents.tools.preparation.services import prepare_tool_services
 from branespace.app.services.governance.authorizations.lifecycle.readiness import (
     resolve_oauth_typed_binding_authorization,
 )
@@ -107,6 +109,49 @@ def prepare_typed_tool_executor(*, resources, profile, journal, custody, vault):
             vault=vault,
         )
 
+    def execution_context(binding, seal, envelope):
+        journal.revalidate(seal)
+        resolved = next(
+            item
+            for item in profile.projections
+            if item.projection.payload["projection_id"] == binding.payload["projection_id"]
+        )
+        services = prepare_tool_services(
+            home=profile.home,
+            plugin_source_roots=profile.source_roots,
+            mounted_runtime=profile.mounted_runtime,
+            resolved=resolved,
+            binding=binding,
+            vault=vault,
+        )
+
+        def require_current():
+            journal.revalidate(seal)
+            services.require_current()
+
+        result = TypedToolExecutionContext(
+            service_ids=tuple(identity for identity, _ in services.services),
+            require_current=require_current,
+        )
+        opened = {}
+        try:
+            for identity, service in services.services:
+                opened[identity] = service.open(
+                    invocation_id=envelope.invocation_id,
+                    caller_plugin_id=envelope.caller_plugin_id,
+                    actor_id=envelope.caller_plugin_id,
+                    command_origin=envelope.command_origin,
+                    require_current=require_current,
+                    on_effect=result.record_effect,
+                )
+            result.bind_services(opened)
+            return result
+        except Exception:
+            for service in opened.values():
+                service.close()
+            result.close()
+            raise
+
     executor = LocalFunctionToolExecutor(
         bindings=profile.record.document.function_tool_bindings,
         custody=custody,
@@ -114,6 +159,7 @@ def prepare_typed_tool_executor(*, resources, profile, journal, custody, vault):
         prepared=tuple((item, _completed_read) for item in profile.projections),
         oauth_context_factory=context,
         oauth_preparation=prepare,
+        execution_context_factory=execution_context,
     )
     resources.callback(executor.close)
     return executor

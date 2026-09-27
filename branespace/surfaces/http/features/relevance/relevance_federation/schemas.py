@@ -19,6 +19,9 @@ from branespace.kernel.domain.relevance.query_v1 import (
     MAX_RELEVANCE_QUERY_RESULTS,
 )
 from branespace.kernel.domain.substrate.json_values import to_json_compatible
+from branespace.surfaces.http.features.relevance.scoring.schemas import (
+    RelevanceScoreDetailsResponse,
+)
 
 from .contracts import (
     RelevanceAuthorizationListProjection,
@@ -617,6 +620,7 @@ class RelevanceFederationContributionResponse(_ClosedHttpModel):
     route: RelevanceContributionRouteResponse
     provider: RelevanceContributionProviderResponse
     provider_rank: int = Field(ge=1, le=MAX_RELEVANCE_QUERY_RESULTS)
+    score_details: RelevanceScoreDetailsResponse | None = None
     target: RelevanceBraneReferenceResponse
     facet: RelevanceFacetResponse
     presentable_parent: RelevanceBraneReferenceResponse
@@ -629,6 +633,11 @@ class RelevanceFederationContributionResponse(_ClosedHttpModel):
     @model_validator(mode="after")
     def require_source_lineage(self) -> Self:
         _require_source_lineage(self.target, self.presentable_parent, self.source_lineage)
+        if self.score_details is not None and (
+            self.score_details.ranking_space_id != self.provider.ranking_space_id
+            or self.score_details.ranking_space_digest != self.provider.ranking_space_digest
+        ):
+            raise ValueError("relevance contribution score ranking space is inconsistent")
         return self
 
 

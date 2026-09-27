@@ -1,8 +1,5 @@
-import type { IndexingNoticeSource } from "../../../contracts/relevance/recovery";
 import { Button } from "@brane-uikit";
-import type { FeedbackOperations } from "../../../contracts/feedback/feedback";
-import type { OpenFunctionToolProfileDetails } from "../../../contracts/functionTools/profileNavigation";
-import type { RunRequestControlsSource } from "../../../contracts/agents/runRequestControls";
+import type { ShellCompositionWorkspaceProps, WorkspaceAuthorityState } from "./workspaceContracts";
 import {
   For,
   Show,
@@ -30,14 +27,7 @@ import { LocalUiCommandRegistry } from "../../../composition/localUiCommandRegis
 import { FrontendModuleRuntimeManager } from "../../../composition/moduleRuntime";
 import { PresentationRegistry } from "../../../composition/presentationRegistry";
 import { FrontendViewManager } from "../../../composition/viewManager";
-import type { AgenticHostOperations } from "../../../contracts/agents/agentic";
 import type {
-  SpatialSemanticRecordOperations,
-} from "../../../contracts/relevance/spatial";
-import type { DomainRecordOperations } from "../../../contracts/records/domainRecords";
-import type { DomainRecordAuthorityOperations } from "../../../contracts/records/domainRecordAuthorities";
-import type {
-  PluginViewOperations,
   PluginViewTypeDescriptor,
 } from "../../../contracts/plugins/pluginViews";
 import {
@@ -70,55 +60,7 @@ import { WorkspaceViewPane } from "../presentation/WorkspaceViewPane";
 
 export { WorkspaceViewPane } from "../presentation/WorkspaceViewPane";
 
-export type WorkspaceCommand =
-  | "toggle-spatial"
-  | "toggle-safe-mode"
-  | "open-archive";
-
-export interface WorkspaceCommandRequest {
-  readonly id: number;
-  readonly command: WorkspaceCommand;
-}
-
-export interface WorkspaceUtilityState {
-  readonly activeSessionId?: string;
-  readonly archiveDialogOpen: boolean;
-  readonly archivedSessionCount: number;
-  readonly busy: boolean;
-  readonly safeMode: boolean;
-  readonly spatialEnabled: boolean;
-}
-
-export type WorkspaceAuthorityState = "active" | "locked" | "suspended";
-
-interface ShellCompositionWorkspaceProps {
-  agenticHost: AgenticHostOperations | undefined;
-  authorityState?: WorkspaceAuthorityState;
-  domainRecords?: DomainRecordOperations | undefined;
-  domainRecordAuthorities?: DomainRecordAuthorityOperations | undefined;
-  pluginViews?: PluginViewOperations | undefined;
-  spatialSemanticRecords?: SpatialSemanticRecordOperations | undefined;
-  feedback?: FeedbackOperations | undefined;
-  compactControls?: boolean;
-  coreConfigurationRevision?: number;
-  relevanceAuthorizationRevision?: number;
-  preferredInferencePresetId?: string;
-  onActivate?: () => void;
-  onArchiveDialogClose?: () => void;
-  onOpenOperationalStatus?: () => void;
-  onOpenIndexing?: () => void;
-  indexingNotice?: IndexingNoticeSource;
-  onOpenRelevancePermissions?: (category: "query" | "maintenance") => void;
-  onOpenFunctionToolProfileDetails?: OpenFunctionToolProfileDetails;
-  onOpenRunControls?: () => void;
-  runControls?: RunRequestControlsSource;
-  onUtilityStateChange?: (state: WorkspaceUtilityState) => void;
-  openViewRequest?: number;
-  showViewMenu?: boolean;
-  spatialEnabledByDefault?: boolean;
-  tabMount?: HTMLElement;
-  utilityRequest?: WorkspaceCommandRequest;
-}
+export type { WorkspaceCommand, WorkspaceCommandRequest, WorkspaceUtilityState, WorkspaceAuthorityState } from "./workspaceContracts";
 
 interface WorkspaceToast {
   readonly id: number;
@@ -193,8 +135,10 @@ export function ShellCompositionWorkspace(
             if (observation === "feedback_changed") listener();
           }),
           catalogRevision: () => props.coreConfigurationRevision ?? 0,
+          sourceName: pluginId => props.sourceName?.(pluginId),
           onOpenRelevancePermissions: props.onOpenRelevancePermissions,
           onOpenOperationalStatus: props.onOpenOperationalStatus,
+          onOpenPlugins: props.onOpenPlugins,
           onOpenIndexing: props.onOpenIndexing,
           subscribeRelevanceAuthorizationInvalidation: (listener) => {
             relevanceAuthorizationListeners.add(listener);

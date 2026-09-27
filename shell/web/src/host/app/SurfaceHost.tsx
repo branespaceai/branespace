@@ -33,6 +33,7 @@ import type {
 } from "../../contracts/plugins/pluginLifecycle";
 import type { PluginRegistryOperations } from "../../contracts/plugins/pluginRegistry";
 import type { PluginViewOperations } from "../../contracts/plugins/pluginViews";
+import type { ChannelSetupOperations } from "../../contracts/channels/channelSetup";
 import type { ConnectionOperations } from "../../contracts/connections/connections";
 import type { RemoteToolOperations } from "../../contracts/connections/remoteTools";
 import type { FunctionToolProfileOperations } from "../../contracts/functionTools/functionTools";
@@ -87,6 +88,7 @@ interface SurfaceHostProps {
   onboarding: (OnboardingOperations & PluginLifecycleOperations) | undefined;
   pluginRegistries: PluginRegistryOperations | undefined;
   pluginViews?: PluginViewOperations | undefined;
+  channels?: ChannelSetupOperations;
   connections?: ConnectionOperations | undefined;
   remoteTools?: RemoteToolOperations | undefined;
   functionToolProfiles?: FunctionToolProfileOperations | undefined;
@@ -388,6 +390,7 @@ export function ProductSurfaceHost(props: SurfaceHostProps) {
             modelOptions={moduleModelOptions()}
             credentials={props.defaultConnectionCredentials}
             pluginViews={props.pluginViews}
+            channels={props.channels}
             domainRecords={props.domainRecords}
             onOpenConnections={() => openSystemSection("connections")}
             onRequestCloseMenu={closeSystemMenu}
@@ -488,7 +491,9 @@ export function ProductSurfaceHost(props: SurfaceHostProps) {
               window.setTimeout(() => systemSummary?.focus(), 0)
             }
             onOpenOperationalStatus={() => operationalStatus.open()}
+            onOpenPlugins={() => openSystemSection("plugins")}
             indexingNotice={indexing.notice}
+            sourceName={id => moduleInventoryState().inventory?.entries.find(item => item.pluginId === id)?.name}
             onOpenIndexing={() => indexing.openRelevance()}
             onOpenRelevancePermissions={(category = "query") =>
               openSystemSection("permissions", category)

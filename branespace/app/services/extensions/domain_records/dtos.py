@@ -6,6 +6,20 @@ from typing import Any
 
 
 @dataclass(frozen=True, slots=True)
+class DomainRecordCommandAuthority:
+    """Host-issued lineage; plugins receive neither this value nor command services."""
+
+    command_origin: str
+    actor_id: str
+    caller_plugin_id: str
+
+    def __post_init__(self) -> None:
+        for value in (self.command_origin, self.actor_id, self.caller_plugin_id):
+            if type(value) is not str or not value or value != value.strip():
+                raise ValueError("Domain-record command authority is invalid.")
+
+
+@dataclass(frozen=True, slots=True)
 class DomainRecordDisplayResult:
     declaring_plugin_id: str
     record_type_id: str

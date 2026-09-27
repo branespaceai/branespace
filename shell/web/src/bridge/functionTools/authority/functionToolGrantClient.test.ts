@@ -199,6 +199,34 @@ describe("captured function-tool grants", () => {
     }
   });
 
+  test.each(["read_only", "idempotent_write", "non_idempotent_write", "unclassified_external"])(
+    "admits explicitly scoped execution-context %s grants without treating writes as MCP",
+    async effectClass => {
+      const { client, operations } = bridge();
+      for (const dataEgressClass of ["none", "external_provider"]) {
+        const review = { ...GRANT_REVIEW, requirements: GRANT_REVIEW.requirements.map(item =>
+          item.toolBindingId === null ? item : {
+            ...item, effectClass, dataEgressClass, authenticationClass: "none",
+            grant: item.role === "agent_use" ? item.grant : { ...item.grant,
+              capabilityName: "example.operation", riskClass: "high",
+              authorityScopeSchemaId: "agent.tool.execution.authority_scope.v1" },
+          }) };
+        client.get.mockResolvedValue(wire(review));
+        await expect(operations.inspectFunctionToolGrants(query)).resolves.toEqual(review);
+        for (const alteration of [
+          { authenticationClass: "oauth_bearer" },
+          { dataEgressClass: "local_network" },
+          ...(effectClass === "read_only" ? [] : [{ operationApprovalClass: "run_delegated" }]),
+        ]) {
+          client.get.mockResolvedValue(wire({ ...review, requirements: review.requirements.map(item =>
+            item.toolBindingId === null ? item : { ...item, ...alteration }) }));
+          await expect(operations.inspectFunctionToolGrants(query)).rejects.toThrow();
+        }
+      }
+      expect(client.post).not.toHaveBeenCalled();
+    },
+  );
+
   test("retains Memory's own paired model grants and rejects mixed callers or an incomplete pair", async () => {
     const { client, operations } = bridge();
     const base = GRANT_REVIEW.requirements[0]!;

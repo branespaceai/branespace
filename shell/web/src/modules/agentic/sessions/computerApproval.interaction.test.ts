@@ -439,7 +439,7 @@ describe("Agentic workspace interaction boundary", () => {
     }
   });
 
-  test("surfaces an unavailable approval channel and recovers the exact operation", async () => {
+  test.each(["unavailable", "query_error"] as const)("keeps unconfirmed %s quiet until an actual approval arrives", async (issue) => {
     vi.useFakeTimers();
     try {
       const runningTurn: AgentSessionTurn = {
@@ -458,7 +458,12 @@ describe("Agentic workspace interaction boundary", () => {
           >
         >
       > = { state: "unavailable", operation: null };
-      const getApproval = vi.fn(async () => approvalResult);
+      const getApproval = vi.fn(async () => {
+        if (issue === "query_error" && approvalResult.state === "unavailable") {
+          throw new TypeError("req_private_detail");
+        }
+        return approvalResult;
+      });
       const decide = vi.fn<
         NonNullable<AgenticViewOperations["decideAgentSessionComputerOperation"]>
       >();
@@ -478,38 +483,24 @@ describe("Agentic workspace interaction boundary", () => {
       await vi.advanceTimersByTimeAsync(0);
       await flushMicrotasks();
 
+      expect(host.querySelector<HTMLElement>(".agentic-operation-approval")?.hidden).toBe(true);
+      expect(attention.mock.calls.some(([, pending]) => pending)).toBe(false);
+      await vi.advanceTimersByTimeAsync(30_000);
       const panel = host.querySelector<HTMLElement>(
-        ".agentic-operation-approval:not([hidden])",
+        ".agentic-operation-approval",
       );
-      expect(panel).not.toBeNull();
-      expect(panel?.textContent).toContain(
-        "Computer-operation approval unavailable",
-      );
-      expect(panel?.textContent).toContain("No decision was submitted");
-      expect(panel?.querySelector<HTMLElement>(
-        ".agentic-operation-approval__facts",
-      )?.hidden)
-        .toBe(true);
-      expect(panel?.querySelector<HTMLElement>(
-        ".agentic-operation-approval__actions",
-      )?.hidden)
-        .toBe(true);
-      expect(queryButton(panel!, "Approve once")?.disabled).toBe(true);
-      expect(queryButton(panel!, "Deny")?.disabled).toBe(true);
+      expect(panel?.hidden).toBe(true);
+      expect(panel?.textContent).not.toContain("req_private_detail");
       expect(document.activeElement).not.toBe(panel);
-      expect(panel?.textContent).not.toContain("Approval needed");
-      expect(panel?.querySelector(".ui-alert--warning")).not.toBeNull();
-      expect(attention.mock.calls.at(-1)).toEqual([
-        "2aaaaaaa-0000-0000-8000-000000000002",
-        true,
-      ]);
+      expect(attention.mock.calls.some(([, pending]) => pending)).toBe(false);
       expect(decide).not.toHaveBeenCalled();
 
+      const readsBeforeRecovery = getApproval.mock.calls.length;
       approvalResult = pendingComputerOperationApproval();
       await vi.advanceTimersByTimeAsync(500);
       await flushMicrotasks();
 
-      expect(getApproval).toHaveBeenCalledTimes(2);
+      expect(getApproval.mock.calls.length).toBeGreaterThan(readsBeforeRecovery);
       expect(panel?.textContent).toContain("Allow this computer operation?");
       expect(panel?.textContent).toContain('"/usr/bin/env"');
       expect(panel?.querySelector<HTMLElement>(
@@ -528,7 +519,7 @@ describe("Agentic workspace interaction boundary", () => {
     }
   });
 
-  test("surfaces an initial approval query failure without leaking it and clears on none", async () => {
+  test.each(["unavailable", "query_error"] as const)("keeps a transient %s quiet and clears on none", async (issue) => {
     vi.useFakeTimers();
     try {
       const runningTurn: AgentSessionTurn = {
@@ -546,9 +537,10 @@ describe("Agentic workspace interaction boundary", () => {
             AgenticViewOperations["getAgentSessionComputerOperationApproval"]
           >
         >()
-        .mockRejectedValueOnce(
-          new TypeError("approval transport req_private_detail failed"),
-        )
+        .mockImplementationOnce(async () => {
+          if (issue === "query_error") throw new TypeError("approval transport req_private_detail failed");
+          return { state: "unavailable", operation: null };
+        })
         .mockResolvedValue({ state: "none", operation: null });
       const attention = vi.fn<
         NonNullable<
@@ -565,14 +557,10 @@ describe("Agentic workspace interaction boundary", () => {
       await vi.advanceTimersByTimeAsync(0);
       await flushMicrotasks();
 
-      const panel = host.querySelector<HTMLElement>(
-        ".agentic-operation-approval:not([hidden])",
-      );
-      expect(panel?.textContent).toContain(
-        "Computer-operation approval unavailable",
-      );
-      expect(panel?.textContent).not.toContain("req_private_detail");
-      expect(attention.mock.calls.at(-1)?.[1]).toBe(true);
+      const panel = host.querySelector<HTMLElement>(".agentic-operation-approval")!;
+      expect(panel.hidden).toBe(true);
+      expect(panel.textContent).not.toContain("req_private_detail");
+      expect(attention.mock.calls.some(([, pending]) => pending)).toBe(false);
 
       await vi.advanceTimersByTimeAsync(500);
       await flushMicrotasks();
@@ -580,10 +568,228 @@ describe("Agentic workspace interaction boundary", () => {
       expect(getApproval).toHaveBeenCalledTimes(2);
       expect(host.querySelector<HTMLElement>(".agentic-operation-approval")?.hidden)
         .toBe(true);
-      expect(attention.mock.calls.at(-1)?.[1]).toBe(false);
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(panel.hidden).toBe(true);
+      expect(attention.mock.calls.some(([, pending]) => pending)).toBe(false);
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  test("keeps a stalled discovery read quiet, then immediately presents the recovered approval", async () => {
+    vi.useFakeTimers();
+    try {
+      const turn = { ...completedSessionTurn(["Work"], completedSubmission()),
+        state: "running" as const, outputMessageId: null, outputTextBlocks: [], terminalAt: null };
+      const late = deferred<ReturnType<typeof pendingComputerOperationApproval>>();
+      const get = vi.fn().mockRejectedValueOnce(new TypeError("transport"))
+        .mockImplementationOnce(() => late.promise).mockResolvedValue(pendingComputerOperationApproval());
+      const decide = vi.fn();
+      const { host } = await renderAgentic({ awaitReady: false,
+        durableSession: sessionWithTurn(emptySession(), turn),
+        getAgentSessionComputerOperationApproval: get, decideAgentSessionComputerOperation: decide });
+      await flushMicrotasks();
+      await vi.advanceTimersByTimeAsync(0);
+      const panel = host.querySelector<HTMLElement>(".agentic-operation-approval")!;
+      await vi.advanceTimersByTimeAsync(4_999);
+      expect(panel.hidden).toBe(true);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(get).toHaveBeenCalledTimes(2);
+      expect(panel.hidden).toBe(true);
+      late.resolve(pendingComputerOperationApproval());
+      await flushMicrotasks();
+      expect(panel.textContent).toContain("Allow this computer operation?");
+      expect(queryButton(panel, "Approve once")?.disabled).toBe(false);
+      expect(decide).not.toHaveBeenCalled();
+    } finally { vi.useRealTimers(); }
+  });
+
+  test.each(["pending", "outcome_unknown"] as const)("does not delay %s, and fences a subsequent failed read", async (state) => {
+    vi.useFakeTimers();
+    try {
+      const turn = { ...completedSessionTurn(["Work"], completedSubmission()),
+        state: "running" as const, outputMessageId: null, outputTextBlocks: [], terminalAt: null };
+      const get = vi.fn().mockResolvedValueOnce(state === "pending"
+        ? pendingComputerOperationApproval() : { state, operation: null })
+        .mockRejectedValueOnce(new TypeError("transport"))
+        .mockResolvedValue({ state: "unavailable", operation: null });
+      const decide = vi.fn();
+      const { host } = await renderAgentic({ awaitReady: false,
+        durableSession: sessionWithTurn(emptySession(), turn),
+        getAgentSessionComputerOperationApproval: get, decideAgentSessionComputerOperation: decide });
+      await flushMicrotasks();
+      await vi.advanceTimersByTimeAsync(0);
+      const panel = host.querySelector<HTMLElement>(".agentic-operation-approval")!;
+      expect(panel.hidden).toBe(false);
+      expect(queryButton(panel, "Approve once")?.disabled).toBe(state !== "pending");
+      await vi.advanceTimersByTimeAsync(500);
+      expect(panel.hidden).toBe(false);
+      expect(queryButton(panel, "Approve once")?.disabled).toBe(true);
+      expect(queryButton(panel, "Deny")?.disabled).toBe(true);
+      expect(panel.textContent).toContain(state === "pending"
+        ? "Computer-operation approval unavailable" : "Core cannot currently prove the approval state");
+      await vi.advanceTimersByTimeAsync(500);
+      if (state === "outcome_unknown") {
+        expect(panel.textContent).toContain("Core cannot currently prove the approval state");
+        expect(panel.textContent).not.toContain("No decision was submitted");
+      }
+      expect(decide).not.toHaveBeenCalled();
+    } finally { vi.useRealTimers(); }
+  });
+
+  test("keeps intermittent discovery failures quiet instead of accumulating approval attention", async () => {
+    vi.useFakeTimers();
+    try {
+      const turn = { ...completedSessionTurn(["Work"], completedSubmission()),
+        state: "running" as const, outputMessageId: null, outputTextBlocks: [], terminalAt: null };
+      let state: "unavailable" | "none" = "unavailable";
+      const { host } = await renderAgentic({ awaitReady: false,
+        durableSession: sessionWithTurn(emptySession(), turn),
+        getAgentSessionComputerOperationApproval: vi.fn(async () => ({ state, operation: null })) });
+      await flushMicrotasks();
+      await vi.advanceTimersByTimeAsync(0);
+      const panel = host.querySelector<HTMLElement>(".agentic-operation-approval")!;
+      await vi.advanceTimersByTimeAsync(4_000);
+      state = "none";
+      await vi.advanceTimersByTimeAsync(500);
+      state = "unavailable";
+      await vi.advanceTimersByTimeAsync(4_999);
+      expect(panel.hidden).toBe(true);
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(panel.hidden).toBe(true);
+    } finally { vi.useRealTimers(); }
+  });
+
+  test.each(["pending", "outcome_unknown"] as const)("offers read-only recovery for known %s without replaying a decision", async (state) => {
+    vi.useFakeTimers();
+    try {
+      const turn = { ...completedSessionTurn(["Work"], completedSubmission()),
+        state: "running" as const, outputMessageId: null, outputTextBlocks: [], terminalAt: null };
+      const late = deferred<{ state: "outcome_unknown"; operation: null }>();
+      const recovered = deferred<ReturnType<typeof pendingComputerOperationApproval>>();
+      const get = vi.fn().mockResolvedValueOnce(state === "pending"
+        ? pendingComputerOperationApproval() : { state, operation: null })
+        .mockRejectedValueOnce(new TypeError("private transport detail"))
+        .mockImplementationOnce(() => late.promise)
+        .mockImplementationOnce(() => recovered.promise);
+      const decide = vi.fn();
+      const cancel = vi.fn();
+      const { host } = await renderAgentic({ awaitReady: false,
+        durableSession: sessionWithTurn(emptySession(), turn),
+        getAgentSessionComputerOperationApproval: get, decideAgentSessionComputerOperation: decide,
+        cancelAgentSessionTurn: cancel });
+      await flushMicrotasks();
+      await vi.advanceTimersByTimeAsync(1_000);
+      const panel = host.querySelector<HTMLElement>(".agentic-operation-approval")!;
+      const check = queryButton(panel, "Check approval")!;
+      expect(panel.hidden).toBe(false);
+      expect(check.hidden).toBe(false);
+      expect(panel.textContent).not.toContain("private transport detail");
+      expect(panel.textContent).toContain("use Stop in the composer to request cancellation");
+      expect(panel.textContent).toContain("Stopping does not undo effects that may already have occurred");
+      expect(queryButton(panel, "Approve once")?.disabled).toBe(true);
+      expect(queryButton(panel, "Deny")?.disabled).toBe(true);
+      expect(get).toHaveBeenCalledTimes(3);
+      check.click(); check.click();
+      expect(get).toHaveBeenCalledTimes(4);
+      expect(get.mock.calls[2]?.[0].signal.aborted).toBe(true);
+      expect(check.disabled).toBe(true);
+      recovered.resolve(pendingComputerOperationApproval());
+      await flushMicrotasks();
+      late.resolve({ state: "outcome_unknown", operation: null });
+      await flushMicrotasks();
+      expect(panel.textContent).toContain("Allow this computer operation?");
+      expect(check.hidden).toBe(true);
+      expect(queryButton(panel, "Approve once")?.disabled).toBe(false);
+      expect(queryButton(panel, "Deny")?.hidden).toBe(false);
+      expect(decide).not.toHaveBeenCalled();
+      expect(cancel).not.toHaveBeenCalled();
+    } finally { vi.useRealTimers(); }
+  });
+
+  test.each(["outcome_unknown", "transport"] as const)("keeps a %s decision visible across failed reads without replay", async (outcome) => {
+    vi.useFakeTimers();
+    try {
+      const turn = { ...completedSessionTurn(["Work"], completedSubmission()),
+        state: "running" as const, outputMessageId: null, outputTextBlocks: [], terminalAt: null };
+      const get = vi.fn().mockResolvedValueOnce(pendingComputerOperationApproval())
+        .mockRejectedValue(new TypeError("read unavailable"));
+      const decide = vi.fn(async () => {
+        if (outcome === "transport") throw new TypeError("decision transport");
+        return { state: "outcome_unknown" as const, approvalId: pendingComputerOperationApproval().operation!.approvalId };
+      });
+      const { host } = await renderAgentic({ awaitReady: false,
+        durableSession: sessionWithTurn(emptySession(), turn),
+        getAgentSessionComputerOperationApproval: get, decideAgentSessionComputerOperation: decide });
+      await flushMicrotasks();
+      await vi.advanceTimersByTimeAsync(0);
+      const panel = host.querySelector<HTMLElement>(".agentic-operation-approval")!;
+      queryButton(panel, "Approve once")!.click();
+      await flushMicrotasks();
+      expect(panel.textContent).toContain("Computer-operation approval state unknown");
+      await vi.advanceTimersByTimeAsync(6_000);
+      expect(panel.hidden).toBe(false);
+      expect(panel.textContent).not.toContain("No decision was submitted");
+      expect(queryButton(panel, "Approve once")?.disabled).toBe(true);
+      expect(decide).toHaveBeenCalledOnce();
+    } finally { vi.useRealTimers(); }
+  });
+
+  test.each(["terminal", "dispose"] as const)("does not create late discovery attention after %s", async (end) => {
+    vi.useFakeTimers();
+    try {
+      const turn = { ...completedSessionTurn(["Work"], completedSubmission()),
+        state: "running" as const, outputMessageId: null, outputTextBlocks: [], terminalAt: null };
+      let publish: ((view: AgentSessionView) => void) | undefined;
+      const attention = vi.fn();
+      const { host, controller } = await renderAgentic({ awaitReady: false,
+        durableSession: sessionWithTurn(emptySession(), turn),
+        streamAgentSession: async ({ onSnapshot, signal }) => { publish = onSnapshot; await waitForAbort(signal); },
+        getAgentSessionComputerOperationApproval: vi.fn(async () => ({ state: "unavailable" as const, operation: null })),
+        onComputerOperationApprovalAttentionChange: attention });
+      await flushMicrotasks();
+      await vi.advanceTimersByTimeAsync(4_000);
+      const panel = host.querySelector<HTMLElement>(".agentic-operation-approval")!;
+      if (end === "dispose") await controller.dispose();
+      else publish!(sessionWithTurn(emptySession(), completedSessionTurn(["Work"], completedSubmission())));
+      await flushMicrotasks();
+      await vi.advanceTimersByTimeAsync(6_000);
+      expect(panel.hidden).toBe(true);
+      expect(attention.mock.calls.some(([, pending]) => pending)).toBe(false);
+    } finally { vi.useRealTimers(); }
+  });
+
+  test("ignores a late decision response after the session moves to a different active turn", async () => {
+    vi.useFakeTimers();
+    try {
+      const turn = { ...completedSessionTurn(["Work"], completedSubmission()),
+        state: "running" as const, outputMessageId: null, outputTextBlocks: [], terminalAt: null };
+      const next = { ...turn, turnId: "8aaaaaaa-0000-4000-8000-000000000008" };
+      const decision = deferred<{ state: "outcome_unknown"; approvalId: string }>();
+      let publish: ((view: AgentSessionView) => void) | undefined;
+      const get = vi.fn(async () => pendingComputerOperationApproval());
+      const { host } = await renderAgentic({ awaitReady: false,
+        durableSession: sessionWithTurn(emptySession(), turn),
+        streamAgentSession: async ({ onSnapshot, signal }) => { publish = onSnapshot; await waitForAbort(signal); },
+        getAgentSessionComputerOperationApproval: get,
+        decideAgentSessionComputerOperation: () => decision.promise });
+      await flushMicrotasks();
+      await vi.advanceTimersByTimeAsync(0);
+      const panel = host.querySelector<HTMLElement>(".agentic-operation-approval")!;
+      queryButton(panel, "Approve once")!.click();
+      await flushMicrotasks();
+      publish!(sessionWithTurn(emptySession(), next));
+      await flushMicrotasks();
+      expect(panel.hidden).toBe(true);
+      decision.resolve({ state: "outcome_unknown", approvalId: pendingComputerOperationApproval().operation!.approvalId });
+      await flushMicrotasks();
+      expect(panel.hidden).toBe(true);
+      await vi.advanceTimersByTimeAsync(500);
+      expect(get.mock.calls.length).toBeGreaterThan(1);
+      expect(panel.textContent).toContain("Allow this computer operation?");
+      expect(panel.textContent).not.toContain("state unknown");
+      expect(queryButton(panel, "Approve once")?.disabled).toBe(false);
+    } finally { vi.useRealTimers(); }
   });
 
   test("retries a failed inactive session fence and stops approval polling at terminal truth", async () => {
@@ -705,7 +911,7 @@ describe("Agentic workspace interaction boundary", () => {
             AgenticViewOperations["getAgentSessionComputerOperationApproval"]
           >
         >()
-        .mockResolvedValueOnce({ state: "unavailable", operation: null })
+        .mockResolvedValueOnce({ state: "outcome_unknown", operation: null })
         .mockImplementationOnce(() => lateApproval.promise);
       const attention = vi.fn<
         NonNullable<
@@ -734,7 +940,7 @@ describe("Agentic workspace interaction boundary", () => {
         ".agentic-operation-approval:not([hidden])",
       );
       expect(panel?.textContent).toContain(
-        "Computer-operation approval unavailable",
+        "Computer-operation approval state unknown",
       );
       expect(attention.mock.calls.at(-1)?.[1]).toBe(true);
       expect(publishSnapshot).toBeDefined();

@@ -24,6 +24,7 @@ import type { JsonValue } from "../../contracts/plugins/pluginSettings";
 import { MAX_PLUGIN_VIEW_OPERATION_REPLY_BYTES, MAX_PLUGIN_VIEW_OPERATION_RESULT_BYTES } from "../../contracts/plugins/pluginViews";
 import { samePluginViewCoordinate } from "../../bridge/plugins/pluginViewClient";
 import type { DomainRecordPresentationOutcome } from "../recordPresentations/domainRecordPresentationHost";
+import { observePluginViewAppearance, readPluginViewAppearance } from "./pluginViewAppearance";
 
 export const SANDBOX_VIEW_HOST_PATH = "/plugin-view-host.html";
 
@@ -127,6 +128,7 @@ export class SandboxedPluginViewController implements Disposable {
   #handshakeTimer: number | undefined;
   #mountResolve: (() => void) | undefined;
   #mountReject: ((reason?: unknown) => void) | undefined;
+  #appearanceSubscription: Disposable | undefined;
 
   constructor(readonly options: SandboxedPluginViewOptions) {}
 
@@ -201,6 +203,8 @@ export class SandboxedPluginViewController implements Disposable {
     if (this.#disposed) return;
     this.#disposed = true;
     this.#abort.abort();
+    this.#appearanceSubscription?.dispose();
+    this.#appearanceSubscription = undefined;
     if (this.#handshakeTimer !== undefined) {
       window.clearTimeout(this.#handshakeTimer);
       this.#handshakeTimer = undefined;
@@ -375,6 +379,23 @@ export class SandboxedPluginViewController implements Disposable {
     }, requestDeadlineMilliseconds(request.method));
     try {
       const types = await this.revalidateCurrent(controller.signal);
+      if (request.method === "host.appearance.subscribe") {
+        if (this.#disposed) return;
+        if (timedOut) {
+          this.postError(request.requestId, "deadline_exceeded", "The view request deadline elapsed.");
+          return;
+        }
+        this.#appearanceSubscription ??= observePluginViewAppearance((appearance) => {
+          this.#port?.postMessage({
+            protocol: this.protocol,
+            kind: "host_appearance_changed",
+            mount_nonce: this.#mountNonce,
+            appearance,
+          });
+        });
+        this.postResponse(request, readPluginViewAppearance());
+        return;
+      }
       if (request.method === "context.read" || request.method === "domain_records.propose_update") {
         const gateway = this.requireContextualGateway(request.method === "domain_records.propose_update");
         if (request.method === "context.read") {
@@ -655,7 +676,7 @@ function bridgeOperation(method: SandboxViewMethod): PluginViewRecordOperation {
 }
 
 function requestDeadlineMilliseconds(method: SandboxViewMethod): number {
-  return method === "domain_records.query" || method === "domain_records.read" || method === "context.read"
+  return method === "domain_records.query" || method === "domain_records.read" || method === "context.read" || method === "host.appearance.subscribe"
     ? RECORD_REQUEST_DEADLINE_MS
     : PRESENTATION_REQUEST_DEADLINE_MS;
 }
