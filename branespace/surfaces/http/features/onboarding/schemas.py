@@ -50,6 +50,45 @@ class NativeToolOptionsResponse(BaseModel):
     options: list[NativeToolOptionResponse] = Field(max_length=256)
 
 
+class NativeToolCandidateResponse(NativeToolOptionResponse):
+    compatibility: Literal["supported", "unverified"]
+    check_scope_digest: str | None = Field(default=None, pattern=r"^sha256:[0-9a-f]{64}$")
+
+
+class NativeToolCandidatesResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    schema_version: Literal[1] = 1
+    options: list[NativeToolCandidateResponse] = Field(max_length=512)
+
+
+class NativeToolCatalogRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+
+class NativeToolCheckRequest(NativeToolOptionResponse):
+    operation_id: str = Field(
+        pattern=r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+    )
+    expected_scope_digest: str = Field(pattern=r"^sha256:[0-9a-f]{64}$")
+    allow_billable_check: Literal[True]
+
+    @field_validator("allow_billable_check", mode="before")
+    @classmethod
+    def require_explicit_consent(cls, value):
+        if value is not True:
+            raise ValueError("Explicit check consent is required.")
+        return value
+
+
+class NativeToolCheckResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    schema_version: Literal[1] = 1
+    operation_id: str = Field(
+        pattern=r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+    )
+    state: Literal["supported", "not_confirmed", "outcome_unknown", "unavailable", "access_denied"]
+
+
 class OnboardingApplyRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
 

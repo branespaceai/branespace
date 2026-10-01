@@ -19,6 +19,7 @@ export function ModuleSettingsDialog(props: {
   modelOptions?: CapabilityModelOptionsOperations;
   signal: AbortSignal;
   onClose(): void;
+  onSaved?(): void;
   onOpenConnections(): void;
   children?: JSX.Element;
 }) {
@@ -52,6 +53,7 @@ export function ModuleSettingsDialog(props: {
           <Tabs.Content class="br-tab-panel module-settings__panel" value="settings" forceMount hidden={active() !== "settings"}>
             <ModuleSettingsForm pluginId={props.pluginId} schema={props.schema!} operations={props.settings!}
               activeManifestDigest={props.activeManifestDigest}
+              onSaved={props.onSaved}
               modelOptions={props.modelOptions} signal={props.signal} header={header()} footer={footer()}
               active={active() === "settings"} />
           </Tabs.Content>

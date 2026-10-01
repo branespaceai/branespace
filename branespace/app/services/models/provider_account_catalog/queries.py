@@ -80,6 +80,7 @@ def list_model_provider_account_catalog_from_mounted_runtime(
     provider_id: str,
     max_models: int = MODEL_PROVIDER_ACCOUNT_CATALOG_MAX_MODELS,
     vault: SecretVault | None = None,
+    _connection_record_validator=None,
 ) -> ModelProviderAccountCatalogResult:
     """Return one transient account-visible model catalog from the mounted runtime."""
 
@@ -112,6 +113,7 @@ def list_model_provider_account_catalog_from_mounted_runtime(
             selected=selected,
             max_models=normalized_max_models,
             vault=vault,
+            connection_record_validator=_connection_record_validator,
         )
     except Exception:
         return _unavailable_result(
@@ -232,6 +234,7 @@ def _query_catalog_provider(
     selected: _SelectedCatalogProvider,
     max_models: int,
     vault: SecretVault | None,
+    connection_record_validator=None,
 ) -> ModelProviderAccountCatalogResult:
     provider = selected.provider
     authority = selected.authority
@@ -252,6 +255,7 @@ def _query_catalog_provider(
         bound_connection_type_id=authority.connection_type_id,
         vault=vault if vault is not None else default_secret_vault_registry(),
         secret_value_recorder=record_revealed_secret,
+        connection_record_validator=connection_record_validator,
     )
     query = ModelProviderAccountCatalogQuery(
         schema_id=MODEL_PROVIDER_ACCOUNT_CATALOG_QUERY_SCHEMA_ID,

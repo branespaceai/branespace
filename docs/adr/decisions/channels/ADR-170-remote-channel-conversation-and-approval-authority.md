@@ -20,6 +20,17 @@ internal model operations; outer channel admission and exact grants are unchange
 
 Amended with ADR-159 on 2026-09-27 for bounded new-task catalog preflight through
 private route-affine custody, preserving its exact saved-lineage and grant joins.
+Further amended with ADR-159 on 2026-09-30 with owner approval: catalog freshness
+admits a new Run; its fixed selected definitions retain its original approved lifetime.
+
+Clarified on 2026-09-28 for single-session transports: a route's sends may use its
+live receive session; each send remains one Core-custodied attempt.
+
+Amended in place on 2026-09-28 (owner-approved): transport calls may use the default
+connection of the provider plugin's single declared connection type; setup calls
+still receive none. Clarified the same day for service-announced connection refresh
+and a bounded repeat of an unconfirmed polling read; a further owner-approved amendment
+admits signed HTTPS push delivery to a credential-free loopback child listener.
 
 ## Context
 
@@ -113,6 +124,43 @@ writer. The plugin cannot choose the destination of a host-authored reply.
 Stop, disable, release change and shutdown revoke callbacks and fence later
 dispatch; an already dispatched external effect is not claimed to be undone.
 
+Clarification (2026-09-28): some transports admit only one live native session
+per linked account device, so a separate helper per send would displace the
+listener. Such a provider may deliver each Core-admitted send through that exact
+route's live receive session. The send contract's dedicated helper means custody
+the send call itself starts. No send custody outlives the listener, a send
+without the exact live session dispatches nothing, and each call stays one attempt
+whose uncertainty remains `outcome_unknown`. No queue, reconnect or retry follows,
+and the v1 contract texts and digests are unchanged.
+
+Amendment (2026-09-28): transport calls previously had no connection authority, so
+a service needing bearer tokens would push credentials into plugin-held storage.
+Inspection, receive and send may now resolve only the default connection of the
+provider plugin's own single declared connection type, through ADR-074's existing
+connection and secret-reference lifecycle within the invocation's operation scope.
+Zero or several declared types bind nothing, another plugin's type is refused,
+setup capabilities still receive no credentials, and route settings stay
+credential-free.
+
+Clarification (2026-09-28): when the messaging service announces that it will close
+a connection for a refresh, the transport may open a replacement for the same
+verified application and account before the old one closes. Intake continues
+without replay or backfill; an unannounced loss still ends intake without restart.
+
+Clarification (2026-09-28): a polling transport's service holds each update until
+a later read confirms it. Such a transport may repeat a failed read of the same
+unconfirmed position at most three times within seconds; this neither skips nor
+replays input and reconnects nothing. A refusal, a competing reader, revoked
+credentials or persistent failure still ends intake without restart.
+
+Amendment (2026-09-28, owner-approved): some services deliver messages only by HTTPS
+push to a public endpoint. For them, inspection and receive may run a listener bound
+to loopback in a child process holding no Core authority or connection secret,
+reached through a tunnel the operator runs; anyone reaching it is untrusted. It
+exists only within that call, reads no body before the service's signed token
+verifies against published keys, issuer, audience, validity and bound endpoint, and
+refuses all else. Inspection may await one such message to learn a conversation.
+
 Trusted host composition derives a distinct `remote.channel` origin and remote
 actor from the admitted route. Only dedicated session submission, exact-session
 status, cancellation and exact pending-approval commands admit it. Plugin data
@@ -143,13 +191,12 @@ Route, Profile, stop/cancellation and source/credential authority remain live
 through reservation, network and credential release, dispatch and response
 admission. Independent OAuth maintenance rechecks the route before initiation
 and after settlement; its original owner retains authority over an already
-admitted exchange. Complete exactly equivalent canonical observations may support only
-new preparation; mismatch quarantine, fixed readiness and retained Run deadlines
-remain unchanged. Uncertain results stop the attempt without automatic retry.
-Status, approval and cancellation messages, startup, timers and per-tool calls
-never trigger discovery. This grants no tools, permissions or credential access
-and never adopts changed catalog definitions or impersonates local command
-authority. ADR-159's existing exact companion owns the bounded mechanics.
+admitted exchange. Complete exactly equivalent canonical observations support only
+new preparation. Freshness admits a new Run; its original approved deadline and
+mismatch quarantine remain binding. Uncertain results stop without automatic retry.
+Status, approval and cancellation messages, startup, timers and tool calls never
+trigger discovery. No tool, grant, credential access, changed catalog or local-command
+impersonation is admitted. ADR-159's existing exact companion owns the mechanics.
 
 Inbound messages are untrusted data until exact account, route, participant,
 direction, freshness, transport generation and external message identity pass
@@ -219,7 +266,9 @@ The transport is trusted native code on the selected host. Participant matching
 authenticates only the account/conversation evidence the transport can supply;
 it does not attest an iPhone or defend against account or host compromise.
 Self-chat explicitly authorizes every device able to send as that Apple
-Account. It must be selected locally with that limitation disclosed.
+Account. It must be selected locally with that limitation disclosed. The
+2026-09-28 clarification applies the same rule to any transport account, such as
+every device linked to a WhatsApp account.
 
 Remote action review necessarily sends its displayed material to the external
 messaging system and recipient devices. Users must approve that destination.

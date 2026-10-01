@@ -84,11 +84,13 @@ export function createOAuthConnectionOperations(client: TrustedRouteClient, pres
 }
 
 export function parseOAuthAuthorization(value: unknown, connectionId: string): OAuthAuthorizationStatus {
+  const hasDiagnostic = typeof value === "object" && value !== null && Object.hasOwn(value, "diagnostic_code");
   const v = remoteRecord(value, [
     "schema_version", "connection_id", "authorization_id", "lifecycle_state",
     "authorization_revision", "lease_generation", "operation_id", "operation_stage", "operation_deadline_epoch_ms",
     "outcome", "disconnect_pending", "generation", "credential_revision",
     "expires_at_epoch_ms", "refresh_available",
+    ...(hasDiagnostic ? ["diagnostic_code"] : []),
   ]);
   if (v.schema_version !== 1 || remoteConnectionIdentity(v.connection_id) !== connectionId) return invalidRemoteResponse();
   const result: OAuthAuthorizationStatus = {
@@ -105,6 +107,9 @@ export function parseOAuthAuthorization(value: unknown, connectionId: string): O
       "exchanging", "refreshing", "reconciling", "disconnecting", "settled", "awaiting_writer",
     ]),
     outcome: v.outcome === null ? null : remoteOneOf(v.outcome, ["no_effect", "succeeded", "action_required", "outcome_unknown"]),
+    diagnosticCode: !hasDiagnostic || v.diagnostic_code === null ? null : remoteOneOf(v.diagnostic_code, [
+      "scope_changed", "token_rejected", "exchange_outcome_unknown", "refresh_outcome_unknown",
+    ]),
     disconnectPending: remoteBoolean(v.disconnect_pending),
     generation: v.generation === null ? null : remoteInteger(v.generation, 1),
     credentialRevision: v.credential_revision === null ? null : remoteInteger(v.credential_revision, 1),
@@ -116,6 +121,8 @@ export function parseOAuthAuthorization(value: unknown, connectionId: string): O
       (result.credentialRevision === null && result.refreshAvailable) ||
       (result.operationId === null) !== (result.operationStage === null) ||
       (result.operationId === null) !== (result.operationDeadlineEpochMs === null) ||
+      (result.diagnosticCode != null && (result.operationStage !== "settled" || result.disconnectPending ||
+        !["action_required", "outcome_unknown"].includes(result.outcome ?? ""))) ||
       (result.authorizationId === null && (result.lifecycleState !== "absent" || result.authorizationRevision !== 0 ||
         result.leaseGeneration !== 0 || result.operationId !== null || result.credentialRevision !== null || result.disconnectPending))) {
     return invalidRemoteResponse();

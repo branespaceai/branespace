@@ -55,6 +55,14 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 "__init__.py",
                 "service.py",
             },
+            # Local setup composes route ceremonies, detached reviews and replay fences.
+            Path("app/services/governance/channel_setup"): {
+                "__init__.py",
+                "service.py",
+                "profile.py",
+                "reviews.py",
+                "journal.py",
+            },
             Path("app/services/governance/notifications"): {
                 "__init__.py",
                 "publication.py",
@@ -69,6 +77,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             },
             Path("app/services/feedback"): {"__init__.py", "commands.py"},
             Path("app/services/extensions/views"): {
+                "tool_results.py",
                 "__init__.py",
                 "assets.py",
                 "catalog.py",
@@ -76,13 +85,6 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             },
         }
         allowed_modules_by_package = {
-            # Local setup owns detached reviews and command replay fences.
-            Path("app/services/governance/channel_setup"): {
-                "service.py",
-                "profile.py",
-                "reviews.py",
-                "journal.py",
-            },
             # Phone presentation owns control receipts and route-affine live custody.
             Path("app/services/governance/remote_channels"): {
                 "presenter.py",
@@ -91,6 +93,8 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 "computer_presenter.py",
                 "setup.py",
                 "control.py",
+                "readiness.py",
+                "operational.py",
                 "worker.py",
                 "supervisor.py",
             },
@@ -98,6 +102,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             Path("app/services/operational_failures"): {
                 "fallback.py",
                 "recovery.py",
+                "query.py",
                 "relevance.py",
                 "uncertainty.py",
             },
@@ -128,6 +133,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 "managed_profiles.py",
                 "agent_tool_selection.py",
                 "provider_catalog.py",
+                "plugin_readiness.py",
                 "runtime_reconciliation.py",
                 "standard_memory_settings.py",
                 "standard_sequential_preset_identity.py",
@@ -180,12 +186,14 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 "authority.py",
                 "authority_ceremony.py",
                 "catalog.py",
+                "command_results.py",
                 "external_authority.py",
                 "external_authority_admission.py",
                 "external_authority_responses.py",
                 "external_authority_values.py",
                 "semantic_authorities.py",
                 "semantic_snapshots.py",
+                "tool_service.py",
             },
             Path("app/services/governance/secrets"): {
                 "mcp_bearer_response.py",
@@ -355,6 +363,9 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             },
             "agents/tools/native": {
                 "bound_invocations.py",
+                "check_scope.py",
+                "compatibility_checks.py",
+                "discovery.py",
                 "provider_options.py",
             },
             "agents/tools/preparation": {
@@ -497,6 +508,8 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 "worker_protocol.py",
             },
             "relevance/query": {
+                "admission.py",
+                "diagnostics.py",
                 "preparation_values.py",
                 "authorization.py",
                 "coordinator.py",
@@ -512,11 +525,15 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             },
             "relevance/runtime": {
                 "embedding_authority.py",
+                "embedding_plans.py",
                 "authority_local_readiness.py",
                 "context.py",
                 "database.py",
                 "production.py",
+                "projection_compatibility.py",
                 "publication.py",
+                "query_binding.py",
+                "query_invocation.py",
                 "query_recovery.py",
             },
             "relevance/sources": {
@@ -524,6 +541,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 "_route_primitives.py",
                 "canonical.py",
                 "catalog.py",
+                "compatibility.py",
                 "coordinates.py",
                 "domain_records.py",
                 "materialization.py",

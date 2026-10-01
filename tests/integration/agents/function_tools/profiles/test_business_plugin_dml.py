@@ -10,8 +10,10 @@ import asyncio
 import json
 import shutil
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from dataclasses import replace
+from threading import Barrier, local
 from types import SimpleNamespace
 from unittest.mock import patch
 from uuid import uuid4
@@ -22,6 +24,7 @@ from branespace.app.services.agents.runs.function_tools.inspection.runs import (
 )
 from branespace.app.services.agents.tools.execution.context import TypedToolExecutionContext
 from branespace.app.services.agents.tools.preparation.options import FunctionToolOptionsCatalog
+from branespace.app.services.agents.tools.preparation.profile import prepare_function_tool_profile
 from branespace.app.services.agents.tools.preparation.services import prepare_tool_services
 from branespace.app.services.agents.tools.preparation.tools import resolve_typed_tool_projection
 from branespace.app.services.extensions.domain_records.catalog import (
@@ -39,6 +42,7 @@ from branespace.data_layer.sqlite.database.manager import connect_database, data
 from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.extensions.plugins import PluginManifest
+from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
 from branespace.kernel.services.composition_presets.sequential_agent_run import (
     SequentialAgentRunCompositionPresetService,
 )
@@ -224,7 +228,17 @@ class BusinessPluginDmlTests(unittest.TestCase):
 
     def test_crm_general_reference_query_mutations_conflict_and_tombstone(self):
         schema, receipt, effects = self.invoke("crm_dml", {"operation": "schema"})
-        self.assertEqual(len(schema["record_types"]), 5)
+        self.assertEqual(
+            {item["record_type_id"] for item in schema["record_types"]},
+            {
+                "crm.account.v1",
+                "crm.contact.v2",
+                "crm.contact_account_relationship.v1",
+                "crm.opportunity.v1",
+                "crm.activity.v1",
+                "crm.query_report.v1",
+            },
+        )
         self.assertEqual(receipt["effect_certainty"], "no_effect")
         self.assertEqual(effects, ())
         account, _, _ = self.invoke(
@@ -468,3 +482,152 @@ class BusinessPluginCoordinatorTests(unittest.TestCase):
             {"operation": "select", "record_type_id": "crm.contact.v2", "fields": ["full_name"]},
             "Disposable CRM contact",
         )
+
+    def _business_profile_arguments(self):
+        original = self.f.owner.profile
+        with closing(
+            FunctionToolOptionsCatalog(
+                home=original.home,
+                plugin_source_roots=original.source_roots,
+                mounted_runtime=original.mounted_runtime,
+            )
+        ) as catalog:
+            options = catalog.issue(**fixture.QUERY)
+            selected = catalog.resolve(
+                tool_options_snapshot_id=options.tool_options_snapshot_id,
+                binding_ids=[
+                    item.binding_id
+                    for item in options.options
+                    if item.public_name in {"crm_dml", "erp_dml"}
+                ],
+                **fixture.QUERY,
+            )
+        self.assertEqual(len(selected.bindings), 2)
+        with closing(connect_database(database_path(original.home))) as connection:
+            service = SequentialAgentRunCompositionPresetService(
+                presets=SQLiteSequentialAgentRunCompositionPresetStore(connection),
+                events=SQLiteEventStore(connection),
+                transactions=SQLiteUnitOfWork(connection),
+            )
+            record = service.create(
+                preset_id="preset_" + uuid4().hex,
+                document=replace(original.record.document, function_tool_bindings=selected),
+                timestamp=fixture.TIME,
+                **fixture.ORIGIN,
+            ).record
+        return dict(
+            home=original.home,
+            plugin_source_roots=original.source_roots,
+            mounted_runtime=original.mounted_runtime,
+            preset_id=record.preset_id,
+            expected_revision=record.revision,
+        )
+
+    def test_business_profile_checks_reuse_metadata_inside_writer_but_read_live_authority(self):
+        from branespace.app.services.agents.tools.preparation import services
+        from branespace.app.services.extensions.domain_records import tool_service
+
+        profile = prepare_function_tool_profile(**self._business_profile_arguments())
+        self.assertTrue(profile._configuration.cacheable)
+        with (
+            patch.object(services, "prepare_tool_services", side_effect=AssertionError),
+            patch.object(
+                tool_service, "list_activated_domain_record_types", side_effect=AssertionError
+            ),
+            patch.object(
+                tool_service,
+                "_list_activated_domain_record_types_from_sources",
+                side_effect=AssertionError,
+            ),
+            patch.object(
+                tool_service,
+                "resolve_domain_record_authority",
+                wraps=tool_service.resolve_domain_record_authority,
+            ) as authority,
+            closing(connect_database(database_path(profile.home))) as connection,
+            SQLiteUnitOfWork(connection).transaction(),
+        ):
+            profile.require_current()
+            profile.require_current()
+        self.assertEqual(authority.call_count, 4)
+        self.assertEqual(
+            {call.kwargs["activated"].declaring_plugin_id for call in authority.call_args_list},
+            {"ai.branespace.crm.simple", "ai.branespace.erp.simple"},
+        )
+        retained = profile._host_tool_services
+        with self.assertRaisesRegex(ValueError, "tool_host_service_binding_changed"):
+            replace(profile, _host_tool_services=retained[:1]).require_current()
+        forged = tuple((key, replace(value, _owner=("foreign",))) for key, value in retained)
+        with self.assertRaisesRegex(ValueError, "tool_host_service_binding_changed"):
+            replace(profile, _host_tool_services=forged).require_current()
+        source = retained[0][1].services[0][1]._source
+        with patch.object(
+            tool_service,
+            "resolve_domain_record_authority",
+            return_value=replace(source.selected, settings_revision="changed"),
+        ):
+            for _ in range(2):
+                with self.assertRaises(tool_service.DomainRecordServiceUnavailable):
+                    profile.require_current()
+        from branespace.app.services.extensions.management.lifecycle.commands import disable_plugin
+
+        disable_plugin(
+            home=profile.home,
+            plugin_id="ai.branespace.crm.simple",
+            plugin_source_roots=profile.source_roots,
+            command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+        )
+        for _ in range(2):
+            with self.assertRaises(tool_service.DomainRecordServiceUnavailable):
+                retained[0][1].require_current()
+
+    def test_three_business_profiles_check_concurrently_without_catalog_work_inside_writer(self):
+        from branespace.app.services.agents.tools.preparation import services
+        from branespace.app.services.extensions.domain_records import tool_service
+
+        arguments = self._business_profile_arguments()
+        warm = prepare_function_tool_profile(**arguments)
+        self.assertTrue(warm._configuration.cacheable)
+        barrier, phase = Barrier(3), local()
+        original_prepare = services.prepare_tool_services
+        original_catalog = tool_service._list_activated_domain_record_types_from_sources
+
+        def outside_writer(callback):
+            def checked(*args, **kwargs):
+                self.assertFalse(getattr(phase, "writer", False))
+                return callback(*args, **kwargs)
+
+            return checked
+
+        def check():
+            profile = prepare_function_tool_profile(**arguments)
+            self.assertTrue(profile._configuration.cacheable)
+            barrier.wait(timeout=10)
+            with (
+                closing(connect_database(database_path(profile.home))) as connection,
+                SQLiteUnitOfWork(connection).transaction(),
+            ):
+                phase.writer = True
+                try:
+                    profile.require_current()
+                    profile.require_current()
+                finally:
+                    phase.writer = False
+            return profile
+
+        with (
+            patch.object(services, "prepare_tool_services", outside_writer(original_prepare)),
+            patch.object(
+                tool_service,
+                "_list_activated_domain_record_types_from_sources",
+                outside_writer(original_catalog),
+            ),
+            patch.object(
+                tool_service, "list_activated_domain_record_types", side_effect=AssertionError
+            ),
+            ThreadPoolExecutor(max_workers=3) as pool,
+        ):
+            futures = [pool.submit(check) for _ in range(3)]
+            profiles = [future.result(timeout=15) for future in futures]
+        self.assertEqual(len({id(profile) for profile in profiles}), 3)
+        self.assertEqual(len({id(profile._host_tool_services[0][1]) for profile in profiles}), 3)

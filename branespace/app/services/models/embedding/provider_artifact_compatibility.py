@@ -28,6 +28,9 @@ from branespace.kernel.domain.models.model_embedding import (
     MODEL_EMBED_CAPABILITY_NAME,
     ModelEmbeddingVectorSpace,
 )
+from branespace.kernel.domain.models.model_embedding_multimodal import (
+    ModelMultimodalEmbeddingVectorSpace,
+)
 from branespace.kernel.domain.substrate.json_values import FrozenJsonArray
 
 _MAX_PROVIDER_ACTIVATION_HISTORY = 4_096
@@ -42,15 +45,15 @@ class ModelEmbeddingProviderArtifactCompatibilityError(RuntimeError):
 def resolve_compatible_model_embedding_vector_space(
     *,
     app_home: Path,
-    current_vector_space: ModelEmbeddingVectorSpace,
+    current_vector_space: ModelEmbeddingVectorSpace | ModelMultimodalEmbeddingVectorSpace,
     artifact_facet: ModelEmbeddingProviderRuntimeArtifactFacet,
     expected_vector_space_digest: str,
     _history_reader=None,
-) -> ModelEmbeddingVectorSpace:
+) -> ModelEmbeddingVectorSpace | ModelMultimodalEmbeddingVectorSpace:
     """Preserve a proven historical descriptor with unchanged provider semantics.
 
     Runtime integrity is checked independently. Provider/plugin, model revision,
-    dimensions, preprocessing, encoding, normalization and metric must all match;
+    dimensions, modalities, pairings, preprocessing, encoding, normalization and metric must match;
     only executable provenance may differ. Historical code is never imported.
     """
 
@@ -85,17 +88,18 @@ def resolve_compatible_model_embedding_vector_space(
 
 def _validate_current_vector_space(
     *,
-    current_vector_space: ModelEmbeddingVectorSpace,
+    current_vector_space: ModelEmbeddingVectorSpace | ModelMultimodalEmbeddingVectorSpace,
     artifact_facet: ModelEmbeddingProviderRuntimeArtifactFacet,
-) -> ModelEmbeddingVectorSpace:
+) -> ModelEmbeddingVectorSpace | ModelMultimodalEmbeddingVectorSpace:
     if (
-        type(current_vector_space) is not ModelEmbeddingVectorSpace
+        type(current_vector_space)
+        not in (ModelEmbeddingVectorSpace, ModelMultimodalEmbeddingVectorSpace)
         or type(artifact_facet) is not ModelEmbeddingProviderRuntimeArtifactFacet
     ):
         raise ModelEmbeddingProviderArtifactCompatibilityError(
             "model embedding provider artifact compatibility unavailable."
         )
-    current = ModelEmbeddingVectorSpace.from_payload(current_vector_space.payload)
+    current = type(current_vector_space).from_payload(current_vector_space.payload)
     payload = current.payload
     if (
         artifact_facet.capability_name != MODEL_EMBED_CAPABILITY_NAME
@@ -112,11 +116,11 @@ def _validate_current_vector_space(
 def _historical_compatible_space(
     *,
     app_home: Path,
-    current: ModelEmbeddingVectorSpace,
+    current: ModelEmbeddingVectorSpace | ModelMultimodalEmbeddingVectorSpace,
     artifact_facet: ModelEmbeddingProviderRuntimeArtifactFacet,
     expected_digest: str,
     _history_reader=None,
-) -> ModelEmbeddingVectorSpace:
+) -> ModelEmbeddingVectorSpace | ModelMultimodalEmbeddingVectorSpace:
     read_history = (
         read_distinct_plugin_runtime_fallback_events if _history_reader is None else _history_reader
     )
@@ -128,10 +132,15 @@ def _historical_compatible_space(
         current_manifest_digest=artifact_facet.activated_manifest_digest,
         limit=_MAX_PROVIDER_ACTIVATION_HISTORY + 1,
         include_scoped=True,
+        current_fallback_runtime_artifact_revision=(
+            artifact_facet.runtime_artifact_revision
+            if artifact_facet.provider_artifact_digest == artifact_facet.runtime_artifact_revision
+            else None
+        ),
     )
     if len(events) > _MAX_PROVIDER_ACTIVATION_HISTORY:
         raise _unavailable()
-    matches: dict[str, ModelEmbeddingVectorSpace] = {}
+    matches: dict[str, ModelEmbeddingVectorSpace | ModelMultimodalEmbeddingVectorSpace] = {}
     for event in events:
         payload = event.payload
         if (
@@ -232,12 +241,12 @@ def _exact_artifact_subset(
 
 
 def _vector_space_with_provider_artifact_digest(
-    vector_space: ModelEmbeddingVectorSpace,
+    vector_space: ModelEmbeddingVectorSpace | ModelMultimodalEmbeddingVectorSpace,
     provider_artifact_digest: str,
-) -> ModelEmbeddingVectorSpace:
+) -> ModelEmbeddingVectorSpace | ModelMultimodalEmbeddingVectorSpace:
     payload: dict[str, Any] = dict(vector_space.payload)
     payload["provider_artifact_digest"] = _require_digest(provider_artifact_digest)
-    return ModelEmbeddingVectorSpace.from_payload(payload)
+    return type(vector_space).from_payload(payload)
 
 
 def _require_digest(value: Any) -> str:

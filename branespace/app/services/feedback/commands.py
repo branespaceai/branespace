@@ -6,6 +6,12 @@ from branespace.data_layer.sqlite.database.manager import (
     SQLiteDatabaseSessionFactory,
     database_path,
 )
+from branespace.data_layer.sqlite.extensions.views.results import (
+    SOURCE as TOOL_RESULT_AUTHORITY,
+)
+from branespace.data_layer.sqlite.extensions.views.results import (
+    SQLitePluginViewResultStore,
+)
 from branespace.data_layer.sqlite.feedback.store import SQLiteFeedbackStore
 from branespace.data_layer.sqlite.relevance.projections.message_source import (
     MESSAGE_SOURCE_AUTHORITY_ID,
@@ -53,6 +59,17 @@ class LocalFeedbackCommands:
                             or target.message_id != command.target.version_id
                         ):
                             raise FeedbackConflict("feedback target is no longer eligible")
+                if receipt is None and command.target.authority_id == TOOL_RESULT_AUTHORITY:
+                    results = SQLitePluginViewResultStore(connection, transactions).read(
+                        conversation_id=command.context.brane_id,
+                        result_id=command.target.brane_id,
+                    )
+                    if (
+                        command.context.authority_id != MESSAGE_SOURCE_AUTHORITY_ID
+                        or len(results) != 1
+                        or command.target.version_id != command.target.brane_id
+                    ):
+                        raise FeedbackConflict("feedback result is not in this conversation")
                 assessment = FeedbackService(
                     store,
                     SQLiteEventStore(connection),

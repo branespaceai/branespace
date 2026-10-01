@@ -20,6 +20,9 @@
     --br-primary-hover: #dac8f7;
     --br-on-primary: #241935;
     --br-spatial-hologram: #8ccdf4;
+    --br-spatial-user: #a8bcf2;
+    --br-spatial-assistant: #9cd2dc;
+    --br-spatial-instrument-font: "B612", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
     --br-focus: #cfb3ff;
     --br-success: #acd8c5;
     --br-warning: #dbc191;

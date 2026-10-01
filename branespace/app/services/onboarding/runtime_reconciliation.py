@@ -4,6 +4,10 @@ from collections.abc import Iterable
 from pathlib import Path
 from typing import Literal
 
+from branespace.app.runtime.computer.platforms import (
+    UnsupportedComputerHostPlatform,
+    resolve_local_computer_platform,
+)
 from branespace.app.services.agents.composition_presets import (
     get_agent_run_composition_preset,
     list_agent_run_composition_presets,
@@ -79,8 +83,6 @@ from .agent_tool_selection import (
 from .provider_catalog import (
     AGENT_PLUGIN_ID,
     DEFAULT_MEMORY_SCOPE_ID,
-    LOCAL_COMPUTER_PLUGIN_ID,
-    LOCAL_COMPUTER_PROVIDER_ID,
     LOCAL_MEMORY_OBSERVE_PROVIDER_ID,
     LOCAL_MEMORY_PLUGIN_ID,
     LOCAL_MEMORY_RECALL_PROVIDER_ID,
@@ -313,13 +315,17 @@ def reconcile_standard_sequential_preset_resource_state(
     ):
         return "blocked"
 
+    try:
+        computer_platform = resolve_local_computer_platform()
+    except UnsupportedComputerHostPlatform:
+        return "blocked"
     providers = mounted_runtime.loading_result.active_capabilities.descriptors_for(
         COMPUTER_EXECUTE_CAPABILITY_NAME
     )
     if (
         len(providers) != 1
-        or providers[0].provider_id != LOCAL_COMPUTER_PROVIDER_ID
-        or providers[0].provider_plugin_id != LOCAL_COMPUTER_PLUGIN_ID
+        or providers[0].provider_id != computer_platform.provider_id
+        or providers[0].provider_plugin_id != computer_platform.plugin_id
     ):
         return "blocked"
     try:

@@ -536,7 +536,6 @@ class ProjectMetadataTests(unittest.TestCase):
             "`focus_turn_id`: null",
         ):
             self.assertNotIn(forbidden, normalized, path)
-
         adr_133_path = (
             ADR_DIRECTORY
             / "decisions/surfaces/ADR-133-bounded-onboarding-runtime-generation-expansion.md"
@@ -550,13 +549,13 @@ class ProjectMetadataTests(unittest.TestCase):
             re.DOTALL,
         )
         self.assertIsNotNone(closed_runtime_match, adr_133_path)
-        if closed_runtime_match is None:
-            self.fail(adr_133_path)
         expected_registration_only_plugin_ids = frozenset(
             {
                 "ai.branespace.core.agentic_engine",
                 "ai.branespace.provider.openai",
                 "ai.branespace.provider.ollama",
+                "ai.branespace.provider.gemini",
+                "ai.branespace.provider.anthropic",
                 "ai.branespace.relevance.local_vector",
             }
         )
@@ -570,6 +569,8 @@ class ProjectMetadataTests(unittest.TestCase):
             | {
                 "ai.branespace.memory.local_vector",
                 "ai.branespace.provider.computer.local_macos",
+                "ai.branespace.provider.computer.local_windows",
+                "ai.branespace.provider.computer.local_linux",
             },
         )
         normalized_133 = " ".join(adr_133.split())
@@ -585,7 +586,6 @@ class ProjectMetadataTests(unittest.TestCase):
             "cannot execute an activated outside-set entrypoint",
         ):
             self.assertIn(required, normalized_133, adr_133_path)
-
         adr_146_path = (
             ADR_DIRECTORY
             / "decisions/surfaces/ADR-146-standard-agentic-foundation-onboarding-boundary.md"

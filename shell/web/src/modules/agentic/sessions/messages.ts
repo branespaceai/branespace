@@ -36,6 +36,10 @@ const FUNCTION_TOOL_INITIAL_APPROVAL_EXPIRED_MESSAGE =
   "The approval expired before the Run started. Send your message again when you’re ready to approve.";
 const FUNCTION_TOOL_INITIAL_UNAVAILABLE_MESSAGE =
   "Core couldn’t start the Agent, and the cause has not been established. Review the profile used by this attempt. Opening it does not send your message again.";
+const FUNCTION_TOOL_CONTEXT_PERMISSION_REQUIRED_MESSAGE =
+  "This earlier attempt did not start because it needed model or conversation-context permission. After allowing access for this profile, send your message again to start a new attempt. This notice remains a record of the earlier failure.";
+const FUNCTION_TOOL_CONTEXT_STORAGE_BUSY_MESSAGE =
+  "The Agent could not start because local storage was busy. Your message was saved. Send it again when you’re ready.";
 const MEMORY_ACTIVE_GENERATION_VECTOR_SPACE_MISMATCH_MESSAGE =
   "This turn stopped because its Memory index could not be matched to the selected embedding model. Core did not invoke the model or tools. Your conversations and learned memories are preserved. Open System → Settings → Profiles → Memory collections, select this profile's collection, and check whether a rebuild is needed. Retry your message when the collection is ready.";
 
@@ -128,11 +132,13 @@ export function renderSessionMessage(
     (turn.state === "failed" || turn.state === "outcome_unknown")
   ) {
     const notice = feedbackNotice(fallback, "error", "historical");
-    if (turn.state === "failed" && turn.reasonCode === "function_tool_initial_unavailable") {
+    if (turn.state === "failed" && (turn.reasonCode === "function_tool_initial_unavailable" ||
+        turn.reasonCode === "function_tool_context_permission_required")) {
       const review = document.createElement("button");
       review.type = "button";
       review.className = "br-button agentic-secondary-action";
-      review.textContent = "Review profile";
+      review.textContent = turn.reasonCode === "function_tool_context_permission_required"
+        ? "Review permissions" : "Review profile";
       review.dataset.messageAction = "review-profile";
       review.dataset.messageRole = "assistant";
       review.dataset.turnId = turn.turnId;
@@ -631,6 +637,12 @@ function assistantFallback(turn: AgentSessionTurn): string {
   }
   if (turn.state === "failed" && turn.reasonCode === "function_tool_initial_unavailable") {
     return FUNCTION_TOOL_INITIAL_UNAVAILABLE_MESSAGE;
+  }
+  if (turn.state === "failed" && turn.reasonCode === "function_tool_context_permission_required") {
+    return FUNCTION_TOOL_CONTEXT_PERMISSION_REQUIRED_MESSAGE;
+  }
+  if (turn.state === "failed" && turn.reasonCode === "function_tool_context_storage_busy") {
+    return FUNCTION_TOOL_CONTEXT_STORAGE_BUSY_MESSAGE;
   }
   if (
     turn.state === "failed" &&

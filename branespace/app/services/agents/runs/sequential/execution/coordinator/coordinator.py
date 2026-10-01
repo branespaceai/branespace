@@ -120,7 +120,7 @@ from .memory import (
 class SequentialAgentRunCoordinator:
     """Execute one exact private sequential custody to a proven terminal or uncertainty."""
 
-    __slots__ = "_http_hooks", "_live_control_slot", "_output_workspace"
+    __slots__ = "_http_hooks", "_live_control_slot", "_output_workspace", "_model_input_capture"
 
     def __init__(
         self,
@@ -128,6 +128,7 @@ class SequentialAgentRunCoordinator:
         _live_control_slot: _SequentialAgentLiveCancellationControlSlot | None = None,
         _http_hooks: _http._SequentialHttpCoordinatorHooks | None = None,
         _output_workspace: AgentSessionOperationWorkspace | None = None,
+        model_input_capture=None,
     ) -> None:
         if _live_control_slot is not None and (
             type(_live_control_slot) is not _SequentialAgentLiveCancellationControlSlot
@@ -141,6 +142,7 @@ class SequentialAgentRunCoordinator:
         self._live_control_slot = _live_control_slot
         self._http_hooks = _http.revalidate(_http_hooks, _live_control_slot)
         self._output_workspace = _output_workspace
+        self._model_input_capture = model_input_capture
 
     def run(
         self,
@@ -268,6 +270,8 @@ class SequentialAgentRunCoordinator:
                 relations=relations,
                 branes=branes,
                 lifecycle=lifecycle,
+                model_input_capture=self._model_input_capture,
+                connection=connection,
             )
             native_tools = _compose_sequential_native_tool_callbacks(
                 prepared=prepared,

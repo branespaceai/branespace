@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, vi } from "vitest";
 
-import type { SpatialRendererCallbacks, SpatialRendererProjection } from "../scene/renderer/contracts";
+import type { SpatialRendererCallbacks, SpatialRendererProjection } from "../scene/renderer/host/contracts";
 
 const rendererTransitionState = vi.hoisted(() => ({
   calls: [] as Array<{
@@ -77,8 +77,8 @@ vi.mock("three/addons/controls/OrbitControls.js", async () => {
   return { OrbitControls };
 });
 
-vi.mock("../scene/renderer/threeRenderer", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("../scene/renderer/threeRenderer")>();
+vi.mock("../scene/renderer/host/threeRenderer", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../scene/renderer/host/threeRenderer")>();
   return {
     ...actual,
     async mountThreeSpatialRenderer(
@@ -141,6 +141,7 @@ import {
 } from "../../../contracts/relevance/spatial";
 
 import { createSpatialModule } from "./module";
+import type { SpatialModuleOptions } from "./options";
 
 const disposables: Disposable[] = [];
 
@@ -473,6 +474,7 @@ async function mountNeighborhoodSurface(
   failNeighborhoodProjection = false,
   loadMoreSemanticNeighborhood?: AgenticSpatialSurfaceV3["loadMoreSemanticNeighborhood"],
   getItemsOverride?: AgenticSpatialSurfaceV3["getItems"],
+  options: SpatialModuleOptions = {},
 ): Promise<{
   container: HTMLDivElement;
   navigateToTarget: ReturnType<typeof vi.fn>;
@@ -494,7 +496,7 @@ async function mountNeighborhoodSurface(
   const onOpenOperationalStatus = vi.fn();
   const onOpenIndexing = vi.fn();
   const onOpenRelevancePermissions = vi.fn();
-  const module = createSpatialModule({ onOpenOperationalStatus, onOpenIndexing, onOpenRelevancePermissions });
+  const module = createSpatialModule({ onOpenOperationalStatus, onOpenIndexing, onOpenRelevancePermissions, ...options });
   const runtime = await module.activate({
     moduleId: "ai.branespace.shell.spatial",
     abortSignal: new AbortController().signal,
@@ -522,6 +524,7 @@ async function mountNeighborhoodSurface(
   let notifyChange: (() => void) | undefined;
   const surface: AgenticSpatialSurfaceV3 = {
     apiVersion: 3,
+    isActive: () => true,
     viewId: "view-current",
     readerRoot,
     composerRoot,

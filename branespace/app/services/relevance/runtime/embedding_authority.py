@@ -26,6 +26,7 @@ def require_embedding_grant(
     caller_plugin_id: str,
     authority_scope: ModelEmbeddingAuthorityScope,
     binding_digest: str,
+    compatible_promoted_generation=None,
 ) -> None:
     grant = ScopedPermissionGrant(
         caller_plugin_id=caller_plugin_id,
@@ -52,5 +53,7 @@ def require_embedding_grant(
         if record.status is ScopedPermissionGrantStatus.ACTIVE:
             return
     raise RelevanceEmbeddingPermissionNeeded(
-        RelevanceEmbeddingPermission(caller_plugin_id, authority_scope, binding_digest)
+        RelevanceEmbeddingPermission(
+            caller_plugin_id, authority_scope, binding_digest, compatible_promoted_generation
+        )
     )

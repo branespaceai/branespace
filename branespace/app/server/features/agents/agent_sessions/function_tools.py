@@ -39,6 +39,7 @@ from branespace.app.services.governance.local_access.web_shell_presenter.artifac
     ComputerArtifactPresenterProof,
 )
 from branespace.app.services.governance.local_access.web_shell_presenter.tool_operation_delivery import (
+    FunctionToolApprovalSnapshot,
     FunctionToolPresenterUnavailable,
 )
 from branespace.app.services.governance.local_access.web_shell_presenter.tool_operation_proof import (
@@ -84,6 +85,7 @@ class AppFunctionToolWebEndpoint:
         computer_process_gates,
         activity_hub=None,
         lifecycle_admission=None,
+        model_input_capture=None,
     ):
         self._lifecycle_admission = lifecycle_admission or PluginLifecycleAdmission()
         self._home = resolve_home(app_home)
@@ -97,6 +99,7 @@ class AppFunctionToolWebEndpoint:
             presenter_registry=presenter_registry,
             computer_process_gates=computer_process_gates,
             activity_hub=activity_hub,
+            model_input_capture=model_input_capture,
         )
         self._lock, self._closed = RLock(), False
         self._owners = OrderedDict()
@@ -284,15 +287,25 @@ class AppFunctionToolWebEndpoint:
     ):
         with _errors():
             surface = self.require_surface(**surface)
-            presenter = self._tool_presenter(job_id, tool_presenter_session_id, surface)
-            snapshot = presenter.wait_for_approval(
-                job_id=job_id,
-                presenter_session_id=tool_presenter_session_id,
-                shell_origin=surface["shell_origin"],
-                after_revision=after_revision,
-                wait_ms=wait_ms,
-                command_origin="local.http",
-            )
+            try:
+                presenter = self._tool_presenter(job_id, tool_presenter_session_id, surface)
+                snapshot = presenter.wait_for_approval(
+                    job_id=job_id,
+                    presenter_session_id=tool_presenter_session_id,
+                    shell_origin=surface["shell_origin"],
+                    after_revision=after_revision,
+                    wait_ms=wait_ms,
+                    command_origin="local.http",
+                )
+            except FunctionToolWebTurnUnavailable, FunctionToolPresenterUnavailable:
+                closed = self._owner(job_id=job_id).closed_approval_presentation(
+                    job_id=job_id,
+                    tool_presenter_session_id=tool_presenter_session_id,
+                    after_revision=after_revision,
+                    wait_ms=wait_ms,
+                    **surface,
+                )
+                snapshot = FunctionToolApprovalSnapshot(closed.revision, closed.state, None, None)
             review = snapshot.review
             return dict(
                 job_id=job_id,
@@ -349,47 +362,71 @@ class AppFunctionToolWebEndpoint:
     ):
         with _errors():
             surface = self.require_surface(**surface)
-            presenter = self._artifact_presenter(job_id, tool_presenter_session_id, surface)
-            if presenter is None:
-                tool_owner = self._tool_presenter(job_id, tool_presenter_session_id, surface)._owner
+            try:
+                presenter = self._artifact_presenter(job_id, tool_presenter_session_id, surface)
+                if presenter is None:
+                    tool_owner = self._tool_presenter(
+                        job_id, tool_presenter_session_id, surface
+                    )._owner
+                    return dict(
+                        schema_id="agent.run.computer_artifact_approval_inspection.v1",
+                        schema_version=1,
+                        job_id=job_id,
+                        run_id=tool_owner._admission._run_id,
+                        worker_generation=tool_owner._admission._worker_generation,
+                        presenter_session_id=tool_presenter_session_id,
+                        state="idle",
+                        approval_revision=0,
+                        approval_id=None,
+                        review=None,
+                    )
+                snapshot = presenter.wait_for_approval(
+                    job_id=job_id,
+                    presenter_session_id=tool_presenter_session_id,
+                    shell_origin=surface["shell_origin"],
+                    after_revision=after_revision,
+                    wait_ms=wait_ms,
+                    command_origin="local.http",
+                )
+                review = snapshot.review
                 return dict(
                     schema_id="agent.run.computer_artifact_approval_inspection.v1",
                     schema_version=1,
                     job_id=job_id,
-                    run_id=tool_owner._admission._run_id,
-                    worker_generation=tool_owner._admission._worker_generation,
+                    run_id=presenter._owner._run_id,
+                    worker_generation=presenter._owner._worker_generation,
                     presenter_session_id=tool_presenter_session_id,
-                    state="idle",
-                    approval_revision=0,
+                    state=snapshot.state,
+                    approval_revision=snapshot.approval_revision,
+                    approval_id=snapshot.approval_id,
+                    review=None
+                    if review is None
+                    else {
+                        "approval": to_json_compatible(review.approval.payload),
+                        "rendering": review.rendering,
+                    },
+                )
+            except FunctionToolWebTurnUnavailable, ComputerArtifactApprovalUnavailable:
+                closed = self._owner(job_id=job_id).closed_approval_presentation(
+                    job_id=job_id,
+                    tool_presenter_session_id=tool_presenter_session_id,
+                    artifact=True,
+                    after_revision=after_revision,
+                    wait_ms=wait_ms,
+                    **surface,
+                )
+                return dict(
+                    schema_id="agent.run.computer_artifact_approval_inspection.v1",
+                    schema_version=1,
+                    job_id=job_id,
+                    run_id=closed.run_id,
+                    worker_generation=closed.worker_generation,
+                    presenter_session_id=tool_presenter_session_id,
+                    state=closed.state,
+                    approval_revision=closed.revision,
                     approval_id=None,
                     review=None,
                 )
-            snapshot = presenter.wait_for_approval(
-                job_id=job_id,
-                presenter_session_id=tool_presenter_session_id,
-                shell_origin=surface["shell_origin"],
-                after_revision=after_revision,
-                wait_ms=wait_ms,
-                command_origin="local.http",
-            )
-            review = snapshot.review
-            return dict(
-                schema_id="agent.run.computer_artifact_approval_inspection.v1",
-                schema_version=1,
-                job_id=job_id,
-                run_id=presenter._owner._run_id,
-                worker_generation=presenter._owner._worker_generation,
-                presenter_session_id=tool_presenter_session_id,
-                state=snapshot.state,
-                approval_revision=snapshot.approval_revision,
-                approval_id=snapshot.approval_id,
-                review=None
-                if review is None
-                else {
-                    "approval": to_json_compatible(review.approval.payload),
-                    "rendering": review.rendering,
-                },
-            )
 
     def decide_artifact(
         self, *, job_id, tool_presenter_session_id, approval_id, presenter_proof, **command

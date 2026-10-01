@@ -14,6 +14,20 @@ const absent = () => ({
 });
 
 describe("OAuth connection status bridge", () => {
+  test("reads only a closed reason for the current settled failure", () => {
+    const id = "11111111-1111-4111-8111-111111111111";
+    const failed = { ...absent(), authorization_id: id, authorization_revision: 2,
+      lease_generation: 1, lifecycle_state: "action_required", operation_id: id,
+      operation_stage: "settled", operation_deadline_epoch_ms: Date.now(),
+      outcome: "action_required", diagnostic_code: "scope_changed" };
+    expect(parseOAuthAuthorization(failed, CONNECTION).diagnosticCode).toBe("scope_changed");
+    expect(parseOAuthAuthorization(absent(), CONNECTION).diagnosticCode).toBeNull();
+    for (const changed of [
+      { diagnostic_code: "private-provider-error" }, { operation_stage: "pending_callback" },
+      { outcome: "succeeded" }, { disconnect_pending: true }, { token: "forbidden" },
+    ]) expect(() => parseOAuthAuthorization({ ...failed, ...changed }, CONNECTION)).toThrow();
+  });
+
   test("preserves a serialized client metadata failure for the saved-review recovery UI", async () => {
     const id = "11111111-1111-4111-8111-111111111111";
     const raw = {

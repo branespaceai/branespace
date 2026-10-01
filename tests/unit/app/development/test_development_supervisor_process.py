@@ -5,6 +5,8 @@ from __future__ import annotations
 import errno
 import http.client
 import queue
+import select
+import shutil
 import signal
 import socket
 import subprocess
@@ -23,7 +25,8 @@ from tests.integration.governance.authority import (
 )
 
 ROOT = Path(__file__).resolve().parents[4]
-PLUGIN_ID = "ai.branespace.core.conversations"
+PLUGIN_SOURCE = ROOT.parent / "branespace_plugins" / "core.connections"
+PLUGIN_ID = "ai.branespace.core.connections"
 
 
 class DevelopmentSupervisorProcessTests(unittest.TestCase):
@@ -35,9 +38,36 @@ class DevelopmentSupervisorProcessTests(unittest.TestCase):
             self.assertEqual(rejected.exception.errno, errno.EADDRINUSE)
 
     def test_real_cli_rollover_preserves_browser_binding_listener_and_lifetime(self):
+        self._assert_real_cli_rollover("ai.branespace.core.conversations")
+
+    @unittest.skipUnless(
+        (PLUGIN_SOURCE / "plugin.json").is_file(), "actual Core Connections plugin is unavailable"
+    )
+    def test_actual_connection_plugin_rollover_drains_pending_browser_reads(self):
+        self._assert_real_cli_rollover(
+            PLUGIN_ID, additional_plugin_source=PLUGIN_SOURCE, runtime_after_activation=True
+        )
+
+    def _assert_real_cli_rollover(
+        self,
+        plugin_id,
+        *,
+        additional_plugin_source=None,
+        runtime_after_activation=False,
+        operations=("install", "enable", "activate", "disable"),
+    ):
         proof = browser_fixture.DevelopmentShellRecoveryTests()
         proof.setUp()
         self.addCleanup(proof.doCleanups)
+        additional_source_arguments = []
+        if additional_plugin_source is not None:
+            catalog = proof.home.parent / "plugin-sources"
+            shutil.copytree(
+                additional_plugin_source,
+                catalog / additional_plugin_source.name,
+                ignore=shutil.ignore_patterns(".git", ".venv", "__pycache__", "node_modules"),
+            )
+            additional_source_arguments = ["--plugin-source-root", str(catalog)]
         with socket.socket() as reservation:
             reservation.bind(("127.0.0.1", 0))
             port = reservation.getsockname()[1]
@@ -50,6 +80,7 @@ class DevelopmentSupervisorProcessTests(unittest.TestCase):
             str(proof.home),
             "--plugin-source-root",
             str(ROOT / "plugins"),
+            *additional_source_arguments,
             "--port",
             str(port),
             "--shell-url",
@@ -66,6 +97,7 @@ class DevelopmentSupervisorProcessTests(unittest.TestCase):
         self.addCleanup(self.stop, process)
         lines = queue.Queue()
         diagnostics = []
+        drain_failures = []
 
         def drain(stream, *, ready=False):
             for line in stream:
@@ -74,6 +106,15 @@ class DevelopmentSupervisorProcessTests(unittest.TestCase):
                 else:
                     diagnostics.append(line)
                     del diagnostics[:-30]
+                    if any(
+                        marker in line
+                        for marker in (
+                            "timeout graceful shutdown exceeded",
+                            "Exception in ASGI application",
+                            "CancelledError",
+                        )
+                    ):
+                        drain_failures.append(line.strip())
 
         output_thread = threading.Thread(
             target=drain, args=(process.stdout,), kwargs={"ready": True}, daemon=True
@@ -102,7 +143,7 @@ class DevelopmentSupervisorProcessTests(unittest.TestCase):
             current = proof.renew(client)
             first_lifetime = current["supervisor_lifetime_id"]
             first_generation = current["generation_id"]
-            for operation in ("install", "enable", "activate", "disable"):
+            for operation in operations:
                 headers = {
                     **browser_fixture.CONTEXT,
                     "Authorization": f"Bearer {current['authority_token']}",
@@ -110,7 +151,7 @@ class DevelopmentSupervisorProcessTests(unittest.TestCase):
                 listing = client.get("/api/v1/plugins", headers=headers)
                 self.assertEqual(listing.status_code, 200)
                 entry = next(
-                    item for item in listing.json()["entries"] if item["plugin_id"] == PLUGIN_ID
+                    item for item in listing.json()["entries"] if item["plugin_id"] == plugin_id
                 )
                 identity = {
                     f"expected_{key}": entry[key]
@@ -121,8 +162,26 @@ class DevelopmentSupervisorProcessTests(unittest.TestCase):
                         "lifecycle_state",
                     )
                 }
+                pending_reads = []
+                if operation != "install":
+                    # The supported maximum cursor keeps these metadata-only
+                    # requests pending even when this lifecycle event advances
+                    # the corpus. They must observe drain, not time out or rely
+                    # on the client disconnecting, while the browser stays open.
+                    for _ in range(2):
+                        pending = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+                        self.addCleanup(pending.close)
+                        pending.request(
+                            "GET",
+                            "/api/v1/agent-sessions/corpus-revision"
+                            f"?after_revision={2**63 - 1}&wait_ms=20000",
+                            headers=headers,
+                        )
+                        pending_reads.append(pending)
+                    for pending in pending_reads:
+                        self.assertEqual(select.select([pending.sock], [], [], 0.1)[0], [])
                 result = client.post(
-                    f"/api/v1/plugins/{PLUGIN_ID}/{operation}", json=identity, headers=headers
+                    f"/api/v1/plugins/{plugin_id}/{operation}", json=identity, headers=headers
                 )
                 self.assertEqual(result.status_code, 200, f"{operation} rejected: {result.text}")
                 if operation == "install":
@@ -133,6 +192,11 @@ class DevelopmentSupervisorProcessTests(unittest.TestCase):
                     "managed_reconnect",
                     f"{operation}: {result.json()}",
                 )
+                for pending in pending_reads:
+                    drained = pending.getresponse()
+                    self.assertEqual(drained.status, 200, f"{operation}: pending read failed")
+                    drained.read()
+                    pending.close()
                 old_generation = current["generation_id"]
                 deadline = time.monotonic() + 20
                 while time.monotonic() < deadline:
@@ -150,6 +214,27 @@ class DevelopmentSupervisorProcessTests(unittest.TestCase):
                 )
                 self.assertEqual(current["supervisor_lifetime_id"], first_lifetime)
                 self.assertEqual(current["presenter_session"]["binding_id"], proof.binding_id)
+                refreshed = client.get(
+                    "/api/v1/plugins",
+                    headers={
+                        **browser_fixture.CONTEXT,
+                        "Authorization": f"Bearer {current['authority_token']}",
+                    },
+                )
+                self.assertEqual(refreshed.status_code, 200)
+                active = next(
+                    item for item in refreshed.json()["entries"] if item["plugin_id"] == plugin_id
+                )
+                self.assertEqual(active["source_version"], entry["source_version"])
+                self.assertEqual(active["source_manifest_digest"], entry["source_manifest_digest"])
+                self.assertEqual(
+                    active["lifecycle_state"], "disabled" if operation == "disable" else "enabled"
+                )
+                self.assertEqual(active["activated"], operation == "activate")
+                self.assertEqual(
+                    active["runtime_loaded"], runtime_after_activation and operation == "activate"
+                )
+                self.assertEqual(drain_failures, [], "request drain emitted an ASGI failure")
             self.assertNotEqual(current["generation_id"], first_generation)
             # No replacement minted a second trusted launch, and Vite was never owned.
             self.assertFalse(
@@ -171,6 +256,7 @@ class DevelopmentSupervisorProcessTests(unittest.TestCase):
         keepalive.close()
         output_thread.join(timeout=2)
         error_thread.join(timeout=2)
+        self.assertEqual(drain_failures, [], "request drain emitted an ASGI failure")
         with self.assertRaises(OSError) as prior_behavior:
             _reserve_loopback_listener(port)
         self.assertEqual(prior_behavior.exception.errno, errno.EADDRINUSE)

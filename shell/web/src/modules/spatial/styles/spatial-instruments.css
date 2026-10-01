@@ -1,0 +1,152 @@
+/* The instrument bay. In the full scene, interactive views from plugins rest
+   as instrument tiles along the bottom edge, right of the Related dock, and
+   come up one at a time. The articles are the host's own; only their
+   placement and dress belong to the scene, and the sandboxed frame inside
+   stays untouched and readable.
+
+   Deliberately unlayered: the host's contextual-views.css is unlayered, and
+   unlayered declarations outrank any cascade layer, so these rules can only
+   win by specificity. Every selector here carries the full-scene class and
+   an instrument attribute for that reason. */
+
+.spatial-enhancement--full .spatial-reader-contextual-layer {
+  position: absolute;
+  inset: auto 16px 16px 190px;
+  width: auto;
+  max-height: none;
+  overflow: visible;
+}
+
+.spatial-enhancement--full .contextual-view-cards {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 8px;
+}
+
+.spatial-enhancement--full .contextual-view-cards > [role="status"] {
+  flex-basis: 100%;
+}
+
+/* A tile: the view's identity only, the frame and controls folded away,
+   seated in a round well like an instrument dish on a console. */
+.spatial-enhancement--full .contextual-view[data-spatial-instrument="tile"] {
+  width: 240px;
+  height: auto;
+  min-height: 0;
+  cursor: pointer;
+  border-radius: 28px;
+  padding-inline: 6px;
+  background: color-mix(in srgb, var(--spatial-panel) 82%, transparent);
+  border: 1px solid color-mix(in srgb, var(--spatial-hologram) 55%, transparent);
+  box-shadow:
+    0 0 18px color-mix(in srgb, var(--spatial-hologram) 20%, transparent),
+    inset 0 0 16px color-mix(in srgb, var(--spatial-hologram) 12%, transparent);
+  transition: border-color 200ms ease, box-shadow 200ms ease;
+}
+
+.spatial-enhancement--full .contextual-view[data-spatial-instrument="tile"]:hover {
+  border-color: var(--spatial-hologram);
+  box-shadow: 0 0 26px color-mix(in srgb, var(--spatial-hologram) 34%, transparent);
+}
+
+.spatial-enhancement--full .contextual-view[data-spatial-instrument="tile"] .contextual-view__body,
+.spatial-enhancement--full .contextual-view[data-spatial-instrument="tile"] .contextual-view__footer,
+.spatial-enhancement--full .contextual-view[data-spatial-instrument="tile"] .contextual-view__header > button {
+  display: none;
+}
+
+.spatial-enhancement--full .contextual-view[data-spatial-instrument="tile"] .contextual-view__header {
+  padding: 8px 10px 0;
+}
+
+.spatial-enhancement--full .contextual-view[data-spatial-instrument="tile"] .contextual-view__attribution {
+  padding: 0 10px 8px;
+}
+
+/* Projected: one instrument in hand above the bay, capped so the scene
+   stays the picture. Its title folds it back. */
+.spatial-enhancement--full .contextual-view[data-spatial-instrument="projected"] {
+  position: absolute;
+  right: 0;
+  bottom: 72px;
+  width: min(42vw, 640px);
+  height: min(62vh, 560px);
+  min-height: 0;
+  z-index: 45;
+  border: 1px solid color-mix(in srgb, var(--spatial-hologram) 70%, transparent);
+  box-shadow:
+    0 0 0 1px color-mix(in srgb, var(--spatial-hologram) 25%, transparent),
+    0 0 42px color-mix(in srgb, var(--spatial-hologram) 30%, transparent);
+}
+
+.spatial-enhancement--full .contextual-view[data-spatial-instrument="projected"]::before,
+.spatial-enhancement--full .contextual-view[data-spatial-instrument="projected"]::after {
+  content: "";
+  position: absolute;
+  width: 14px;
+  height: 14px;
+  pointer-events: none;
+  border-color: var(--spatial-hologram);
+  border-style: solid;
+}
+
+.spatial-enhancement--full .contextual-view[data-spatial-instrument="projected"]::before {
+  top: -1px;
+  left: -1px;
+  border-width: 2px 0 0 2px;
+}
+
+.spatial-enhancement--full .contextual-view[data-spatial-instrument="projected"]::after {
+  right: -1px;
+  bottom: -1px;
+  border-width: 0 2px 2px 0;
+}
+
+/* The header is the fold handle, and says so. */
+.spatial-enhancement--full .contextual-view[data-spatial-instrument="projected"] .contextual-view__header {
+  cursor: pointer;
+}
+
+.spatial-enhancement--full .contextual-view[data-spatial-instrument="projected"] .contextual-view__header strong::after {
+  content: " ▾";
+  opacity: 0.7;
+}
+
+/* A collapsed view holds only the host's preview: no taller than that. */
+.spatial-enhancement--full .contextual-view--compact[data-spatial-instrument="projected"] {
+  height: auto;
+}
+
+/* Instrument text: the attribution reads as an eyebrow, led by the glyph of
+   an interactive brane, a framed rectangle. */
+.spatial-enhancement--full .contextual-view[data-spatial-instrument] .contextual-view__attribution {
+  font-family: var(--spatial-instrument-font);
+  font-size: 10px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--spatial-hologram);
+  opacity: 0.9;
+}
+
+.spatial-enhancement--full .contextual-view[data-spatial-instrument] .contextual-view__attribution::before {
+  content: "";
+  display: inline-block;
+  width: 9px;
+  height: 7px;
+  margin-right: 6px;
+  border: 1.5px solid currentColor;
+  border-top-width: 3px;
+}
+
+.spatial-enhancement--full .contextual-view[data-spatial-instrument] .contextual-view__header strong {
+  font-size: 13px;
+}
+
+/* The host's own full-screen expansion still works in the scene and wins. */
+.spatial-enhancement--full .contextual-view--expanded[data-spatial-instrument] {
+  position: fixed;
+  inset: 28px;
+  width: auto;
+  height: auto;
+}

@@ -22,10 +22,10 @@ export function PermissionIconAction(props: {
   }</UiTooltip>;
 }
 
-export function PermissionState(props: { state: RelevanceAuthorizationRoute["state"]; embeddingNeeded?: boolean }) {
+export function PermissionState(props: { state: RelevanceAuthorizationRoute["state"]; embeddingNeeded?: boolean; settingsReviewNeeded?: boolean }) {
   return <Badge class="br-badge relevance-permission-state" data-state={props.state}
-    data-tone={props.state === "authorized" ? "success" : props.state === "permission_needed" || props.embeddingNeeded ? "warning" : undefined}>
-    {props.embeddingNeeded ? "Model permission needed" : permissionStateLabel(props.state)}
+    data-tone={props.state === "authorized" ? "success" : props.state === "permission_needed" || props.embeddingNeeded || props.settingsReviewNeeded ? "warning" : undefined}>
+    {props.settingsReviewNeeded ? "Settings review needed" : props.embeddingNeeded ? "Model permission needed" : permissionStateLabel(props.state)}
   </Badge>;
 }
 

@@ -8,8 +8,8 @@ import type {
   SpatialTurnFact,
 } from "../../../contracts/relevance/spatial";
 import type { SpatialMediaPreview } from "../media/types";
-import type { SpatialRendererInteraction } from "../scene/renderer/contracts";
-import { plainSpatialText, spatialHeadline } from "../text";
+import type { SpatialRendererInteraction } from "../scene/renderer/host/contracts";
+import { plainSpatialText, spatialHeadline } from "../text/spatialText";
 import {
   button,
   chips,

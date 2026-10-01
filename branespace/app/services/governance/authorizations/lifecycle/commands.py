@@ -55,6 +55,17 @@ def connect_from_controlling_terminal(
         return attempt.operation_id
 
 
+def _operation_diagnostic(snapshot, operation_id):
+    return next(
+        (
+            q["diagnostic_code"]
+            for q in reversed(snapshot.quarantines)
+            if q["operation_id"] == operation_id
+        ),
+        None,
+    )
+
+
 def operation_status(snapshot, operation_id):
     operation = next(
         o for o in snapshot.operations if o.record.payload["operation_id"] == operation_id
@@ -66,14 +77,7 @@ def operation_status(snapshot, operation_id):
         "lifecycle_state": snapshot.lifecycle.state,
         "operation_stage": operation.state.stage,
         "outcome": operation.state.outcome,
-        "diagnostic_code": next(
-            (
-                q["diagnostic_code"]
-                for q in reversed(snapshot.quarantines)
-                if q["operation_id"] == operation_id
-            ),
-            None,
-        ),
+        "diagnostic_code": _operation_diagnostic(snapshot, operation_id),
         "credential_revision": None
         if snapshot.pointer is None
         else snapshot.pointer["bundle_revision"],
@@ -164,6 +168,9 @@ def authorization_status(snapshot, connection_id, *, refresh_authorized=False):
         if pending is not None and pending.retirement is None
         else (None if operation is None else operation.state.stage),
         "outcome": None if operation is None or pending is not None else operation.state.outcome,
+        "diagnostic_code": None
+        if operation is None or pending is not None or operation.state.stage != "settled"
+        else _operation_diagnostic(snapshot, operation.record.payload["operation_id"]),
         "disconnect_pending": pending is not None,
         "generation": None
         if snapshot is None or snapshot.binding is None

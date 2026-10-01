@@ -261,6 +261,7 @@ function ProductShell(props: ProductShellProps) {
           recoveryRegion={props.recoveryRegion}
           reconcileManagedRuntime={props.reconcileManagedRuntime}
           nativeStats={props.commands?.nativeStats}
+          agentDebugger={props.commands?.agentDebugger}
           pluginSettings={props.commands}
           defaultConnectionCredentials={props.commands}
           memoryRebuilds={props.commands}

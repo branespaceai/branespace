@@ -48,6 +48,7 @@ from branespace.kernel.domain.tools.agent.authority.response_construction import
 from branespace.kernel.domain.tools.agent.authority.scopes import (
     CONTEXTUAL_FUNCTION_TOOLS_PROFILE,
     FUNCTION_TOOLS_PROFILE,
+    INSTRUCTION_CONTEXT_FUNCTION_TOOLS_PROFILE,
     OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE,
 )
 from branespace.kernel.domain.tools.agent.declarations.bindings import (
@@ -158,6 +159,9 @@ _PROFILE_REQUEST_SCHEMAS = {
     FUNCTION_TOOLS_PROFILE: "agent.run.request.sequential_conversation.v2",
     CONTEXTUAL_FUNCTION_TOOLS_PROFILE: "agent.run.request.sequential_conversation_contextual.v3",
     OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE: (
+        "agent.run.request.sequential_conversation_contextual.v4"
+    ),
+    INSTRUCTION_CONTEXT_FUNCTION_TOOLS_PROFILE: (
         "agent.run.request.sequential_conversation_contextual.v4"
     ),
 }

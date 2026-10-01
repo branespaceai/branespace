@@ -16,6 +16,14 @@ class SecretBackendUnavailable(SecretVaultError):
     """Raised when a secret backend cannot service a namespace."""
 
 
+class SecretBackendPreconditionUnavailable(SecretBackendUnavailable):
+    """Unavailable before this vault call entered any credential mutation.
+
+    This says nothing about earlier calls or the enclosing operation's outcome.
+    It is not permission to retry an enclosing operation automatically.
+    """
+
+
 class SecretNamespaceReadOnly(SecretVaultError):
     """Raised when a mutation is attempted against a read-only namespace."""
 

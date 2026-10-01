@@ -179,6 +179,7 @@ export function DeclaredModuleHost(props: {
         activeManifestDigest={props.inventory?.activatedRuntimeIdentities.find(item => item.pluginId === selected.plugin.pluginId)?.manifestDigest}
         schema={schema()?.schema} connections={connections()} settings={props.settings} credentials={props.credentials}
         modelOptions={props.modelOptions} signal={selected.controller.signal} onClose={() => close()}
+        onSaved={() => { void props.indexing?.refresh(); }}
         onOpenConnections={() => { close(false); props.onOpenConnections(); }}>
         <Show when={props.channels && channelModule(selected.plugin.pluginId)}>{module =>
           <ChannelSetupPanel module={module()} operations={props.channels!} signal={selected.controller.signal} />

@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import contextlib
 import io
+import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -28,6 +30,65 @@ TRUSTED_URL = (
 
 
 class WebShellCliTests(unittest.TestCase):
+    def test_cli_metadata_import_does_not_require_posix_locking(self) -> None:
+        # Preload host stdlib, then simulate Windows' missing native primitives.
+        script = """
+import asyncio
+import importlib.abc
+import os
+import sys
+from pathlib import Path
+from unittest.mock import patch
+
+class NoFcntl(importlib.abc.MetaPathFinder):
+    def find_spec(self, fullname, path=None, target=None):
+        if fullname == "fcntl":
+            raise ModuleNotFoundError("No module named 'fcntl'", name="fcntl")
+
+sys.modules.pop("fcntl", None)
+sys.meta_path.insert(0, NoFcntl())
+for name in ("waitpid", "WNOHANG"):
+    if hasattr(os, name):
+        delattr(os, name)
+from branespace.app.cli.main import main
+from branespace.app.runtime.computer import process
+from branespace.app.runtime.web_shell import supervisor
+
+for argv in (["--version"], ["--help"]):
+    try:
+        main(argv)
+    except SystemExit as result:
+        assert result.code == 0
+    else:
+        raise AssertionError("CLI metadata did not complete")
+
+with patch.object(supervisor, "ensure_home") as create_home:
+    try:
+        supervisor._acquire_installed_runtime_lock(Path("unused-home"))
+    except supervisor.WebShellLaunchError as result:
+        assert "unsupported" in str(result)
+    else:
+        raise AssertionError("unavailable native locking was accepted")
+    create_home.assert_not_called()
+
+try:
+    process._ExactChildCustody()
+except RuntimeError as result:
+    assert "unsupported" in str(result)
+else:
+    raise AssertionError("unavailable exact-child custody was accepted")
+"""
+        result = subprocess.run(
+            [sys.executable, "-B", "-c", script],
+            capture_output=True,
+            text=True,
+            timeout=15,
+            check=False,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("branespace", result.stdout)
+        self.assertEqual(result.stderr, "")
+
     def test_parser_registers_closed_production_launch_command(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary).resolve()

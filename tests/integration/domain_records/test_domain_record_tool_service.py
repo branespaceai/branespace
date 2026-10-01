@@ -261,6 +261,31 @@ class DomainRecordToolServiceTests(unittest.TestCase):
             with self.subTest(scope=scope), self.assertRaises(ValueError):
                 validate_domain_record_service_scope(scope)
 
+    def test_rejected_source_inputs_cannot_be_paired_with_original_records_on_retry(self):
+        prepared = self._prepare()
+        original_inputs = prepared._source_inputs = object()
+        changed_inputs = (None, ())
+        changed_records = tuple(
+            replace(record, declaration_digest="sha256:" + "f" * 64)
+            for record in prepared._source.records
+        )
+        with (
+            patch.object(
+                tool_service,
+                "_list_activated_domain_record_types_from_sources",
+                return_value=changed_records,
+            ),
+            patch.object(
+                prepared,
+                "_capture",
+                side_effect=lambda: prepared._capture_with_sources(changed_inputs),
+            ),
+        ):
+            for _ in range(2):
+                with self.assertRaises(DomainRecordServiceUnavailable):
+                    prepared.require_current()
+                self.assertIs(prepared._source_inputs, original_inputs)
+
 
 class ExternalDomainRecordToolServiceTests(_ExternalAuthorityInvocationFixture):
     def _prepare_service(self):
@@ -294,6 +319,14 @@ class ExternalDomainRecordToolServiceTests(_ExternalAuthorityInvocationFixture):
         self.assertIn(("connection_type", CONNECTION_TYPE_ID), prepared.dependencies)
         self.assertEqual(self.vault.read_calls, [])
         self.assertEqual(self.handler_calls, [])
+        with patch.object(
+            tool_service,
+            "inspect_external_domain_record_route",
+            wraps=tool_service.inspect_external_domain_record_route,
+        ) as inspect:
+            prepared.require_current()
+            prepared.require_current()
+        self.assertEqual(inspect.call_count, 2)
         adapter, sdk, effects, invocation = _open(prepared)
         self.addCleanup(adapter.close)
         record_type = self.declarations[0].record_type_id

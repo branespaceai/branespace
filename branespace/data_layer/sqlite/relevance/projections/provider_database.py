@@ -16,7 +16,7 @@ import sqlite3
 import stat
 import time
 from collections.abc import Callable
-from contextlib import suppress
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass, field
 from enum import StrEnum
 from pathlib import Path, PurePosixPath
@@ -206,6 +206,7 @@ class SQLiteRelevanceProviderDatabaseController:
         "_revalidate",
         "_sessions",
         "_transaction_deadline_seconds",
+        "_transaction_observer",
     )
 
     def __init__(
@@ -217,7 +218,12 @@ class SQLiteRelevanceProviderDatabaseController:
         deadline_seconds: float = _DEFAULT_DEADLINE_SECONDS,
     ) -> None:
         try:
-            _revalidate_binding(binding, allow_rollback_journal=False)
+            _revalidate_binding(
+                binding,
+                allow_rollback_journal=(
+                    binding.operation_binding.mode is RelevanceProviderDatabaseMode.READ
+                ),
+            )
         except Exception:
             raise _unavailable() from None
         if cancelled is not None and not callable(cancelled):
@@ -244,6 +250,34 @@ class SQLiteRelevanceProviderDatabaseController:
         self._revalidate = revalidate
         self._sessions: list[RelevanceProviderDatabaseSession] = []
         self._transaction_deadline_seconds = float(deadline_seconds)
+        self._transaction_observer = None
+
+    def _set_transaction_observer(self, observer) -> bool:
+        """Attach optional host diagnostics before first use; never effect evidence."""
+        with self._lock:
+            if (
+                not callable(observer)
+                or not self._active
+                or self._in_flight
+                or self._next_ordinal != 1
+                or get_ident() != self._owner_thread_id
+            ):
+                return False
+            self._transaction_observer = observer
+            return True
+
+    @contextmanager
+    def _observe_transaction(self):
+        finish = None
+        with suppress(BaseException):
+            if self._transaction_observer is not None:
+                finish = self._transaction_observer()
+        try:
+            yield
+        finally:
+            with suppress(BaseException):
+                if callable(finish):
+                    finish()
 
     @property
     def mode(self) -> RelevanceProviderDatabaseMode:
@@ -274,27 +308,29 @@ class SQLiteRelevanceProviderDatabaseController:
                 connection.interrupt()
         if ordinal is None:
             raise _unavailable() from None
-        try:
-            result, outcome = _run_transaction(self, work)
-        except _OutcomeUnknown:
-            self._finish(
-                ordinal, RelevanceProviderDatabaseSessionOutcome.OUTCOME_UNKNOWN, stop=True
-            )
-            raise _unavailable() from None
-        except BaseException as exc:
-            outcome = RelevanceProviderDatabaseSessionOutcome.KNOWN_ROLLED_BACK
-            self._finish(ordinal, outcome, stop=not isinstance(exc, Exception))
-            if isinstance(exc, Exception):
+        with self._observe_transaction():
+            try:
+                result, outcome = _run_transaction(self, work)
+            except _OutcomeUnknown:
+                self._finish(
+                    ordinal, RelevanceProviderDatabaseSessionOutcome.OUTCOME_UNKNOWN, stop=True
+                )
                 raise _unavailable() from None
-            raise
-        self._finish(ordinal, outcome, stop=False)
-        return result
+            except BaseException as exc:
+                outcome = RelevanceProviderDatabaseSessionOutcome.KNOWN_ROLLED_BACK
+                self._finish(ordinal, outcome, stop=not isinstance(exc, Exception))
+                if isinstance(exc, Exception):
+                    raise _unavailable() from None
+                raise
+            self._finish(ordinal, outcome, stop=False)
+            return result
 
     def freeze_and_revoke(self) -> RelevanceProviderDatabaseControllerSnapshot:
         with self._lock:
             if self._frozen is not None:
                 return self._frozen
             self._active = False
+            self._transaction_observer = None
             connection = self._connection
             self._frozen = RelevanceProviderDatabaseControllerSnapshot(
                 sessions=tuple(self._sessions),
@@ -537,7 +573,7 @@ def _run_transaction(
                 connection,
                 controller._binding,
                 mode=controller.mode,
-                allow_rollback_journal=False,
+                allow_rollback_journal=True,
             )
             return result, RelevanceProviderDatabaseSessionOutcome.KNOWN_READ
         commit_dispatched = True
@@ -584,7 +620,15 @@ def _open_verified(
     *,
     mode: RelevanceProviderDatabaseMode,
 ) -> sqlite3.Connection:
-    _revalidate_binding(binding, allow_rollback_journal=False)
+    # A live writer's rollback journal is compatible with concurrent readers.
+    # SQLite's read-only pager owns that distinction: a hot journal requiring
+    # recovery fails with SQLITE_READONLY_ROLLBACK instead of repairing it.
+    # Keep maintenance admission strict, including its read-only sealing open.
+    allow_rollback_journal = (
+        mode is RelevanceProviderDatabaseMode.READ
+        and binding.operation_binding.mode is RelevanceProviderDatabaseMode.READ
+    )
+    _revalidate_binding(binding, allow_rollback_journal=allow_rollback_journal)
     sqlite_mode = "ro" if mode is RelevanceProviderDatabaseMode.READ else "rw"
     connection = sqlite3.connect(
         f"{binding.database_path.as_uri()}?mode={sqlite_mode}&cache=private",
@@ -608,7 +652,7 @@ def _open_verified(
             connection,
             binding,
             mode=mode,
-            allow_rollback_journal=False,
+            allow_rollback_journal=allow_rollback_journal,
         )
         return connection
     except BaseException:

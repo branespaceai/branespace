@@ -7,11 +7,53 @@ from tests.support.architecture.adr_corpus import (
     adr_declared_amendment_targets,
     adr_records,
     adr_status,
+    legacy_records,
 )
 from tools.repository.repository_paths import REPOSITORY_ROOT
 
 
 class AcceptedStableComputerSelectionAdrTests(unittest.TestCase):
+    def test_onboarding_host_selection_preserves_exact_computer_authority(self) -> None:
+        records = {number: text for number, _, text in adr_records()}
+        foundation = records["146"]
+        normalized = " ".join(foundation.split())
+        self.assertEqual(adr_status(foundation), "Accepted")
+        self.assertEqual(adr_declared_amendment_targets(foundation), {"133", "135"})
+        self.assertLessEqual(len(foundation.splitlines()), 400)
+        for platform, plugin in (
+            ("darwin", "local_macos"),
+            ("win32", "local_windows"),
+            ("linux", "local_linux"),
+        ):
+            self.assertIn(
+                f"| `{platform}` | `ai.branespace.provider.computer.{plugin}` |",
+                foundation,
+            )
+        for clause in (
+            "provider id is its plugin identity plus `.current_user`",
+            "only from its own host OS",
+            "there is no macOS or other-provider fallback",
+            "readiness, Apply, runtime pre-import include sets, and managed reconciliation",
+            "cannot be newly imported, activated, or mounted by this onboarding path",
+            "does not substitute another provider into a saved stable selection or custom Profile",
+            "Historical family-v4 macOS lineage retains its original exact provider tuple",
+            "Selection alone does not prove a source exists",
+            "Installation, activation, mounting, settings, and preset selection grant no",
+        ):
+            self.assertIn(clause, normalized)
+        self.assertIn("Amended by ADR-146 on 2026-09-30", records["133"])
+        register = (ADR_DIRECTORY / "README.md").read_text(encoding="utf-8")
+        self.assertIn("ADR-146's 2026-09-30 amendment", register)
+        self.assertIn("Historical macOS lineage and saved exact selections", register)
+        self.assertIn("Gemini and Anthropic", records["133"])
+        self.assertIn("registration-only", records["133"])
+        for clause in (
+            "Ordinary text-contract Agent profiles",
+            "neither adds function-tool compatibility nor bypasses native protocol state",
+            "No finite model-name list is introduced",
+        ):
+            self.assertIn(clause, normalized)
+
     def test_adr_163_is_accepted_bounded_and_reciprocal(self) -> None:
         path = (
             ADR_DIRECTORY
@@ -77,8 +119,11 @@ class AcceptedStableComputerSelectionAdrTests(unittest.TestCase):
 
         self.assertIn("ADR-147 -> ADR-163", register)
         self.assertIn("ADR-148 -> ADR-163", register)
-        self.assertIn("The next eligible number is `168`", register)
-        self.assertIn("The next eligible\nnumber is `168`", legacy)
+        reserved = {int(number) for number, _, _ in adr_records()}
+        reserved.update(int(number) for number, _, _, _ in legacy_records())
+        next_clause = f"The next eligible number is `{max(reserved) + 1}`"
+        self.assertIn(next_clause, " ".join(register.split()))
+        self.assertIn(next_clause, " ".join(legacy.split()))
         self.assertIn(
             "`agent.run.composition_preset.sequential_trusted_host.v4` | "
             "Reserved legacy preset family",

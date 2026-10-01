@@ -21,6 +21,7 @@ import { ApiClientError } from "../transport/apiClient";
 import {
   ShellAuthorityRecoveryError,
   type ShellAuthorityRecovery,
+  type ShellAuthorityRenewal,
 } from "./browserBindingRecovery";
 import { managedRuntimeVerificationSubject } from "./managedRuntimeVerification";
 
@@ -68,6 +69,9 @@ interface ActiveGeneration {
 
 const RECOVERY_RETRY_DELAYS_MS = [250, 1_000, 2_500, 5_000] as const;
 const MANAGED_ROLLOVER_FIRST_RENEWAL_DELAY_MS = 250;
+// One bounded wait for the old Core to drain and its replacement to start.
+// Successful renewal of the old generation does not restart this window.
+const MANAGED_RECOVERY_WINDOW_MS = 75_000;
 const MANAGED_VERIFICATION_RETRY_DELAYS_MS = [250, 1_000, 2_500, 5_000] as const;
 const MANAGED_RUNTIME_HELD_GUIDANCE = Object.freeze({
   kind: "managed_runtime_held" as const,
@@ -126,7 +130,14 @@ export function createStableShellAuthorityController(
   let active: ActiveGeneration | undefined;
   let recoveryEpoch = 0;
   let recoveryTimer: number | undefined;
-  let managedRecoveryError: ManagedRuntimeReconciliationPendingError | undefined;
+  let recoveryRenewalInFlight: Promise<ShellAuthorityRenewal> | undefined;
+  let managedRecoveryError:
+    | ManagedRuntimeReconciliationPendingError
+    | ManagedRuntimeGenerationUnchangedError
+    | undefined;
+  let managedRecoveryDeadline: number | undefined;
+  let managedRecoveryDeadlineTimer: number | undefined;
+  let managedRecoveryExpiryError: ManagedRuntimeGenerationUnchangedError | undefined;
   let managedActivationHeld = false;
   let managedMutationInFlight = false;
   let managedReconciliationInFlight = false;
@@ -225,6 +236,11 @@ export function createStableShellAuthorityController(
     delay = MANAGED_ROLLOVER_FIRST_RENEWAL_DELAY_MS,
   ): void {
     if (recovery === undefined || state !== "reconnecting") return;
+    const deadline = startManagedRecoveryWindow();
+    if (performance.now() >= deadline) {
+      expireManagedRecovery();
+      return;
+    }
     clearRecoveryGuidance();
     managedRecoveryError = undefined;
     const epoch = ++recoveryEpoch;
@@ -232,10 +248,53 @@ export function createStableShellAuthorityController(
     recoveryTimer = window.setTimeout(() => {
       recoveryTimer = undefined;
       void attemptRecovery(epoch, 0);
-    }, delay);
+    }, Math.min(delay, deadline - performance.now()));
+  }
+
+  function startManagedRecoveryWindow(): number {
+    if (managedRecoveryDeadline === undefined) {
+      managedRecoveryDeadline = performance.now() + MANAGED_RECOVERY_WINDOW_MS;
+      managedRecoveryDeadlineTimer = window.setTimeout(
+        expireManagedRecovery,
+        MANAGED_RECOVERY_WINDOW_MS,
+      );
+    }
+    return managedRecoveryDeadline;
+  }
+
+  function expireManagedRecovery(): void {
+    if (managedRecoveryDeadlineTimer !== undefined) {
+      window.clearTimeout(managedRecoveryDeadlineTimer);
+    }
+    managedRecoveryDeadlineTimer = undefined;
+    clearRecoveryTimer();
+    recoveryEpoch += 1;
+    if (managedActivationHeld) {
+      managedRecoveryError = managedRecoveryExpiryError ??
+        new ManagedRuntimeReconciliationPendingError(
+          "Branespace runtime reconnection did not become ready in time.",
+        );
+    } else {
+      recoveryGuidance = MANAGED_RUNTIME_HELD_GUIDANCE;
+    }
+    publish();
+  }
+
+  function clearManagedRecoveryDeadline(): void {
+    if (managedRecoveryDeadlineTimer !== undefined) {
+      window.clearTimeout(managedRecoveryDeadlineTimer);
+    }
+    managedRecoveryDeadlineTimer = undefined;
+    managedRecoveryDeadline = undefined;
+    managedRecoveryExpiryError = undefined;
   }
 
   async function attemptRecovery(epoch: number, attempt: number): Promise<void> {
+    if (managedActivationHeld && recoveryRenewalInFlight !== undefined) {
+      // A timed-out epoch must retire its reply before a verification retry
+      // can request a fresh renewal from the coalescing transport owner.
+      await recoveryRenewalInFlight.catch(() => undefined);
+    }
     if (
       recovery === undefined ||
       epoch !== recoveryEpoch ||
@@ -243,15 +302,28 @@ export function createStableShellAuthorityController(
     ) {
       return;
     }
+    if (managedRecoveryDeadline !== undefined && performance.now() >= managedRecoveryDeadline) {
+      expireManagedRecovery();
+      return;
+    }
+    managedRecoveryExpiryError = undefined;
+    let renewal: Promise<ShellAuthorityRenewal> | undefined;
     try {
-      const renewed = await recovery.renew({
+      renewal = recovery.renew({
         ...(heldRuntimeHoldId === undefined
           ? {}
           : { ownedManagedRuntimeHoldId: heldRuntimeHoldId }),
       });
+      recoveryRenewalInFlight = renewal;
+      const renewed = await renewal;
       const session = renewed.session;
       if (epoch !== recoveryEpoch || state !== "reconnecting") {
         session.invalidate();
+        return;
+      }
+      if (managedRecoveryDeadline !== undefined && performance.now() >= managedRecoveryDeadline) {
+        session.invalidate();
+        expireManagedRecovery();
         return;
       }
       try {
@@ -267,21 +339,7 @@ export function createStableShellAuthorityController(
         (error.disposition === "transient" ||
           error.disposition === "managed_runtime_held")
       ) {
-        if (
-          (managedActivationHeld ||
-            error.disposition === "managed_runtime_held") &&
-          attempt >= RECOVERY_RETRY_DELAYS_MS.length
-        ) {
-          if (managedActivationHeld) {
-            managedRecoveryError = new ManagedRuntimeReconciliationPendingError(
-              "Branespace runtime reconnection did not become ready in time.",
-            );
-          } else {
-            recoveryGuidance = MANAGED_RUNTIME_HELD_GUIDANCE;
-          }
-          publish();
-          return;
-        }
+        if (error.disposition === "managed_runtime_held") startManagedRecoveryWindow();
         const delay =
           RECOVERY_RETRY_DELAYS_MS[
             Math.min(attempt, RECOVERY_RETRY_DELAYS_MS.length - 1)
@@ -290,7 +348,9 @@ export function createStableShellAuthorityController(
         recoveryTimer = window.setTimeout(() => {
           recoveryTimer = undefined;
           void attemptRecovery(epoch, attempt + 1);
-        }, delay);
+        }, managedRecoveryDeadline !== undefined
+          ? Math.min(delay, Math.max(0, managedRecoveryDeadline - performance.now()))
+          : delay);
         return;
       }
       suspend(
@@ -299,6 +359,8 @@ export function createStableShellAuthorityController(
           ? "unpaired"
           : "security_failure",
       );
+    } finally {
+      if (recoveryRenewalInFlight === renewal) recoveryRenewalInFlight = undefined;
     }
   }
 
@@ -327,6 +389,7 @@ export function createStableShellAuthorityController(
     };
     active = installed;
     recoveryGuidance = undefined;
+    if (!managedActivationHeld) clearManagedRecoveryDeadline();
     if (!managedActivationHeld && recoveryNotice !== undefined) {
       pendingRecoveryNotice = controllerRecoveryNotice(recoveryNotice);
     }
@@ -364,6 +427,8 @@ export function createStableShellAuthorityController(
         if (!managedActivationHeld || heldRuntimeGenerationId === undefined) {
           throw new Error("No managed runtime reconciliation is awaiting verification.");
         }
+        clearManagedRecoveryDeadline();
+        managedRecoveryError = undefined;
         if (active === undefined) beginManagedRolloverRecovery();
         return await verifyHeldManagedRuntime(request.verify);
       }
@@ -513,18 +578,17 @@ export function createStableShellAuthorityController(
         candidate.session.runtimeGenerationId !== undefined &&
         candidate.session.runtimeGenerationId !== expectedPreviousRuntimeGeneration
       ) {
+        clearManagedRecoveryDeadline();
         break;
       }
-      if (
-        sameGenerationAttempt >= MANAGED_VERIFICATION_RETRY_DELAYS_MS.length
-      ) {
-        throw new ManagedRuntimeGenerationUnchangedError();
-      }
+      managedRecoveryExpiryError = new ManagedRuntimeGenerationUnchangedError();
       afterGeneration = candidate.generation;
       retireManagedRecoveryCandidate(candidate);
       candidate = undefined;
       beginManagedRolloverRecovery(
-        MANAGED_VERIFICATION_RETRY_DELAYS_MS[sameGenerationAttempt],
+        MANAGED_VERIFICATION_RETRY_DELAYS_MS[
+          Math.min(sameGenerationAttempt, MANAGED_VERIFICATION_RETRY_DELAYS_MS.length - 1)
+        ],
       );
     }
 
@@ -735,6 +799,7 @@ export function createStableShellAuthorityController(
   }
 
   function clearLocalManagedRuntimeHold(): void {
+    clearManagedRecoveryDeadline();
     managedActivationHeld = false;
     heldRuntimeHoldId = undefined;
     heldSupervisorLifetimeId = undefined;

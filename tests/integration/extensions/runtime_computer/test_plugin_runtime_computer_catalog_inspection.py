@@ -42,6 +42,7 @@ from tests.support.computer.resources.mounts import (
     _declaration,
     _facet,
     _FakeSupervisorManager,
+    _host_facts,
     _inspect,
     _loading_result,
     _mount,
@@ -57,10 +58,47 @@ class _DeclarationSubclass(ComputerResourceDescriptorDeclaration):
 
 
 class MountedComputerResourceCatalogTests(unittest.TestCase):
+    def test_linux_host_mounts_only_matching_platform_and_posix_contract(self) -> None:
+        catalog = _mount(
+            (
+                _facet(
+                    provider_id=_provider_id("linux"),
+                    resolver=lambda: _declaration(platform_family="linux"),
+                ),
+                _facet(provider_id=_provider_id("macos"), resolver=_valid_resolver),
+                _facet(
+                    provider_id=_provider_id("wrong_contract"),
+                    resolver=lambda: _declaration(platform_family="linux"),
+                    windows_contract=True,
+                ),
+            )
+        )
+        with patch(
+            "branespace.app.services.extensions.runtime.computer.computer_mount_state."
+            "resolve_local_computer_host_facts",
+            return_value=_host_facts(platform_family="linux"),
+        ):
+            (record,) = _inspect(catalog)
+        self.assertEqual(record.descriptor.platform_family, "linux")
+        self.assertEqual(record.descriptor.argument_transport_id, "posix_argv")
+        self.assertEqual(record.descriptor.platform_release, "6.12")
+
+    def test_linux_mount_rejects_host_principal_drift_during_provider_resolution(self) -> None:
+        catalog = _mount((_facet(resolver=lambda: _declaration(platform_family="linux")),))
+        with patch(
+            "branespace.app.services.extensions.runtime.computer.computer_mount_state."
+            "resolve_local_computer_host_facts",
+            side_effect=(
+                _host_facts(platform_family="linux"),
+                _host_facts(platform_family="linux", host_principal_revision="sha256:" + "d" * 64),
+            ),
+        ):
+            self.assertEqual(_inspect(catalog), ())
+
     def test_empty_facets_are_lazy_and_never_read_host_facts(self) -> None:
         with patch(
             "branespace.app.services.extensions.runtime.computer.computer_mount_state."
-            "resolve_local_macos_computer_host_facts"
+            "resolve_local_computer_host_facts"
         ) as host_facts:
             catalog = _mount(())
             self.assertEqual(_inspect(catalog), ())
@@ -346,7 +384,7 @@ class MountedComputerResourceCatalogTests(unittest.TestCase):
         )
         with patch(
             "branespace.app.services.extensions.runtime.computer.computer_mount_state."
-            "resolve_local_macos_computer_host_facts"
+            "resolve_local_computer_host_facts"
         ) as host_facts:
             accepted = _mount(facets[:COMPUTER_RESOURCE_MAX_MOUNTED_DESCRIPTORS])
             self.assertEqual(callback_count, 0)

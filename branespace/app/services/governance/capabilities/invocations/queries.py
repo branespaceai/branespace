@@ -50,6 +50,7 @@ from branespace.kernel.domain.models.model_inference import (
 from branespace.kernel.domain.models.model_inference_authority import (
     ModelInferenceAuthorityScope,
 )
+from branespace.kernel.domain.substrate.connections import ConnectionRecord
 from branespace.kernel.ports.substrate.secrets import SecretVault
 
 from .activity_secrets import (
@@ -507,6 +508,7 @@ def _invoke_typed_model_inference_provider(
     *,
     expected_command_origin: str,
     expected_authority_scope: ModelInferenceAuthorityScope,
+    before_provider_dispatch: Callable[[], None] | None = None,
 ) -> CapabilityProviderInvocationResult:
     """Invoke one exact primary-only provider, retaining admitted-parent provenance."""
 
@@ -613,6 +615,14 @@ def _invoke_typed_model_inference_provider(
     except AttributeError, KeyError, TypeError, ValueError:
         return _typed_model_inference_denied_result(prepared, reason=REVALIDATION_DRIFT_REASON)
 
+    def observe_dispatch():
+        try:
+            if before_provider_dispatch is not None:
+                before_provider_dispatch()
+        except Exception:
+            pass  # A passive diagnostic observer cannot change invocation or retry it.
+        return None
+
     return _invoke_provider_handler_membrane(
         preparation=preparation,
         request_envelope=request_envelope,
@@ -625,6 +635,7 @@ def _invoke_typed_model_inference_provider(
             "connection_type_id"
         ],
         provider_exception_is_outcome_unknown=True,
+        pre_handler_check=observe_dispatch if before_provider_dispatch is not None else None,
     )
 
 
@@ -819,6 +830,7 @@ def _invoke_provider_handler_membrane(
     activity_sink: Callable[[str, Mapping[str, Any]], None] | None = None,
     pre_handler_check: Callable[[], str | None] | None = None,
     operation_authority_guard: Callable[[], bool] | None = None,
+    connection_record_validator: Callable[[ConnectionRecord], None] | None = None,
     response_validator: Callable[[Mapping[str, Any]], None] | None = None,
     channel_receive_context=None,
 ) -> CapabilityProviderInvocationResult:
@@ -856,6 +868,7 @@ def _invoke_provider_handler_membrane(
                 bound_connection_type_id=bound_connection_type_id,
                 activity_sink=activity_guard.activity_sink,
                 operation_authority_guard=operation_authority_guard,
+                connection_record_validator=connection_record_validator,
                 native_stats_sink=statistics.record,
                 channel_receive_context=channel_receive_context,
             )

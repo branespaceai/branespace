@@ -66,6 +66,7 @@ _OPERATIONS = frozenset(
         "emit_activity",
         "tool_model_inference",
         "tool_model_composed_inference",
+        "tool_model_instruction_inference",
         "tool_use",
         "image_generation",
         "web_search",
@@ -276,6 +277,9 @@ class FunctionToolWorkerHostSession(_SequentialHostExecutionCoordination):
     def invoke_bound_composed_tool_model_inference(self, *, operation_ordinal, payload):
         return self._invoke_model("tool_model_composed_inference", operation_ordinal, payload)
 
+    def invoke_bound_instruction_tool_model_inference(self, *, operation_ordinal, payload):
+        return self._invoke_model("tool_model_instruction_inference", operation_ordinal, payload)
+
     def _invoke_model(self, operation, operation_ordinal, payload):
         def invoke(value):
             with self._lock:
@@ -286,8 +290,24 @@ class FunctionToolWorkerHostSession(_SequentialHostExecutionCoordination):
                     memory_text=self._memory_text,
                     memory_move=self._memory_move,
                 )
-                if operation == "tool_model_composed_inference":
+                if operation in (
+                    "tool_model_composed_inference",
+                    "tool_model_instruction_inference",
+                ):
                     layout = replace(layout, text_composition="ordered_text.v1")
+                if operation == "tool_model_instruction_inference":
+                    instructions = _resolved_model_layout(
+                        value["instructions"],
+                        base_text=(),
+                        transient_text=tuple(self._transient_text),
+                        memory_text=(),
+                        memory_move=None,
+                    )
+                    layout = replace(
+                        layout,
+                        instruction_references=instructions.references,
+                        instruction_texts=instructions.text_inputs,
+                    )
             self._callbacks._prepare_model(
                 operation_ordinal=operation_ordinal,
                 payload=value,

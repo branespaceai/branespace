@@ -35,6 +35,7 @@ from branespace.kernel.domain.extensions.runtime import MoveState
 from branespace.kernel.domain.substrate.json_values import to_json_compatible
 from branespace.kernel.domain.substrate.objects import ObjectId
 from branespace.kernel.domain.tools.agent.authority.scopes import (
+    INSTRUCTION_CONTEXT_FUNCTION_TOOLS_PROFILE,
     OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE,
 )
 from branespace.kernel.domain.tools.agent.execution.artifact_acquisition_facts import (
@@ -60,6 +61,8 @@ DIGEST = custody_fixture.DIGEST
 
 
 class AcquiredArtifactProjectionTests(unittest.TestCase):
+    execution_profile = OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE
+
     def setUp(self):
         self.fixture = custody_fixture.RunArtifactCustodyTests()
         self.addCleanup(self.fixture.doCleanups)
@@ -71,7 +74,7 @@ class AcquiredArtifactProjectionTests(unittest.TestCase):
         run = self.runtime.create_run(job_id=job.id)
         self.fixture.identity = replace(self.fixture.identity, job_id=job.id, run_id=run.id)
         self.record = SimpleNamespace(
-            execution_profile=OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE,
+            execution_profile=self.execution_profile,
             turn_id=self.fixture.identity.turn_id,
             job_id=job.id,
             run_id=run.id,
@@ -109,6 +112,7 @@ class AcquiredArtifactProjectionTests(unittest.TestCase):
 
     def receipt(self, content):
         metadata = _metadata() | {
+            "execution_profile": self.execution_profile,
             "invocation_id": self.record.agent_run_invocation_id,
             "agent_provider_plugin_id": self.fixture.identity.actor_id,
             "binding_digest": DIGEST,
@@ -338,3 +342,7 @@ class AcquiredArtifactProjectionTests(unittest.TestCase):
         self.assertNotEqual((workspace.inputs / "01-image.png").read_bytes(), source.read_bytes())
         self.assertEqual(selected[0].artifact_version_id, artifact.artifact_version_id)
         self.assertEqual(self.record.attachments, ())
+
+
+class InstructionAcquiredArtifactProjectionTests(AcquiredArtifactProjectionTests):
+    execution_profile = INSTRUCTION_CONTEXT_FUNCTION_TOOLS_PROFILE

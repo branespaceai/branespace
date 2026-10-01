@@ -108,12 +108,24 @@ class RelevanceFederationQueryRequest(_ClosedHttpModel):
     focus_session_id: str = Field(min_length=36, max_length=36)
     focus_turn_id: str | None = Field(default=None, min_length=36, max_length=36)
     max_results: int = Field(default=24, ge=1, le=MAX_RELEVANCE_QUERY_RESULTS)
+    source_plugin_ids: list[CanonicalIdentifier] | None = Field(
+        default=None, min_length=1, max_length=MAX_RELEVANCE_FEDERATION_HTTP_ROUTES
+    )
 
     @model_validator(mode="before")
     @classmethod
     def require_omitted_optional_focus(cls, value: object) -> object:
-        if isinstance(value, dict) and "focus_turn_id" in value and value["focus_turn_id"] is None:
-            raise ValueError("focus_turn_id must be omitted instead of null.")
+        if isinstance(value, dict):
+            for name in ("focus_turn_id", "source_plugin_ids"):
+                if name in value and value[name] is None:
+                    raise ValueError(f"{name} must be omitted instead of null.")
+        return value
+
+    @field_validator("source_plugin_ids")
+    @classmethod
+    def require_unique_sources(cls, value: list[str] | None) -> list[str] | None:
+        if value is not None and len(value) != len(set(value)):
+            raise ValueError("source_plugin_ids must be unique.")
         return value
 
     @field_validator("focus_session_id", "focus_turn_id")

@@ -29,6 +29,7 @@ from .contracts import (
     RelevanceFederationEndpointNoEnabledRoutes,
     RelevanceFederationEndpointPending,
     RelevanceFederationEndpointPermissionNeeded,
+    RelevanceFederationEndpointSourceRefreshPending,
     RelevanceFederationEndpointUnavailable,
 )
 from .schemas import (
@@ -54,7 +55,7 @@ router = APIRouter(
 )
 
 NO_STORE_HEADERS = {"Cache-Control": "no-store"}
-MAX_RELEVANCE_FEDERATION_QUERY_REQUEST_BYTES = 1_024
+MAX_RELEVANCE_FEDERATION_QUERY_REQUEST_BYTES = 18_432
 MAX_RELEVANCE_AUTHORIZATION_REQUEST_BYTES = 2_048
 
 
@@ -291,9 +292,17 @@ async def post_relevance_federation_query(
             focus_turn_id=body.focus_turn_id,
             max_results=body.max_results,
             caller_coordinate=caller_coordinate,
+            **({} if body.source_plugin_ids is None else {
+                "source_plugin_ids": tuple(body.source_plugin_ids),
+            }),
         )
     except RelevanceFederationEndpointNoEnabledRoutes:
         raise_http_error(409, "No relevance-federation routes are enabled.")
+    except RelevanceFederationEndpointSourceRefreshPending:
+        raise HTTPException(
+            425, "relevance.source_refresh_pending",
+            headers={**NO_STORE_HEADERS, "Retry-After": "2"},
+        ) from None
     except RelevanceFederationEndpointPending:
         raise HTTPException(
             425,

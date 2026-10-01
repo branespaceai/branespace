@@ -123,6 +123,7 @@ class AgentToolProviderOptionsResolverReference:
     provider_plugin_id: str
     capability_name: str
     resolver: AgentToolProviderOptionsResolver = field(repr=False, compare=False)
+    catalog_provider_id: str | None = None
 
     def __post_init__(self) -> None:
         for field_name in ("provider_id", "provider_plugin_id"):
@@ -136,6 +137,12 @@ class AgentToolProviderOptionsResolverReference:
             raise ValueError("agent tool options capability is unsupported.")
         object.__setattr__(self, "capability_name", capability_name)
         _validate_resolver(self.resolver)
+        if self.catalog_provider_id is not None:
+            object.__setattr__(
+                self,
+                "catalog_provider_id",
+                require_non_empty("catalog_provider_id", self.catalog_provider_id),
+            )
 
     def resolve(self, query: Any, context: Any) -> Any:
         return self.resolver(query, context)
@@ -148,7 +155,7 @@ class AgentToolProviderOption:
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "model_id", require_non_empty("model_id", self.model_id))
-        if self.availability not in {"available", "unavailable"}:
+        if self.availability not in {"available", "unavailable", "unverified"}:
             raise ValueError("agent tool provider option availability is invalid.")
 
 
@@ -164,6 +171,7 @@ def agent_tool_provider_options_query(
     *,
     requested_model_id: str | None,
     max_options: int = AGENT_TOOL_PROVIDER_OPTIONS_MAX_OPTIONS,
+    version: int = 1,
 ) -> Mapping[str, Any]:
     if requested_model_id is not None:
         requested_model_id = require_non_empty("requested_model_id", requested_model_id)
@@ -172,9 +180,11 @@ def agent_tool_provider_options_query(
         or not 1 <= max_options <= AGENT_TOOL_PROVIDER_OPTIONS_MAX_OPTIONS
     ):
         raise ValueError("agent tool provider option limit is invalid.")
+    if type(version) is not int or version not in (1, 2):
+        raise ValueError("agent tool provider option version is invalid.")
     return {
-        "schema_id": AGENT_TOOL_PROVIDER_OPTIONS_QUERY_SCHEMA_ID,
-        "schema_version": 1,
+        "schema_id": f"agent.tool.provider_options.query.v{version}",
+        "schema_version": version,
         "requested_model_id": requested_model_id,
         "max_options": max_options,
     }
@@ -186,6 +196,7 @@ def validate_agent_tool_provider_options(
     provider_id: str,
     provider_plugin_id: str,
     capability_name: str,
+    version: int = 1,
 ) -> AgentToolProviderOptions:
     if not isinstance(payload, Mapping):
         raise ValueError("agent tool provider options must be an object.")
@@ -200,8 +211,11 @@ def validate_agent_tool_provider_options(
     }:
         raise ValueError("agent tool provider options fields are invalid.")
     if (
-        value["schema_id"] != AGENT_TOOL_PROVIDER_OPTIONS_SCHEMA_ID
-        or value["schema_version"] != 1
+        type(version) is not int
+        or version not in (1, 2)
+        or value["schema_id"] != f"agent.tool.provider_options.v{version}"
+        or type(value["schema_version"]) is not int
+        or value["schema_version"] != version
         or value["provider_id"] != provider_id
         or value["provider_plugin_id"] != provider_plugin_id
         or value["capability_name"] != capability_name
@@ -216,6 +230,8 @@ def validate_agent_tool_provider_options(
         if type(item) is not dict or set(item) != {"model_id", "availability"}:
             raise ValueError("agent tool provider option is invalid.")
         option = AgentToolProviderOption(**item)
+        if version == 1 and option.availability == "unverified":
+            raise ValueError("unverified options require version 2.")
         if option.model_id in seen:
             raise ValueError("agent tool provider options repeat a model.")
         seen.add(option.model_id)
@@ -484,6 +500,7 @@ class AgentToolRuntimeRegistration:
         provider_id: str,
         capability_name: str,
         resolver: Callable[[Any, Any], Any],
+        catalog_provider_id: str | None = None,
     ) -> None:
         normalized_provider_id = require_non_empty("provider_id", provider_id)
         normalized_capability = require_non_empty("capability_name", capability_name)
@@ -513,6 +530,7 @@ class AgentToolRuntimeRegistration:
                 provider_plugin_id=self.plugin_id,
                 capability_name=normalized_capability,
                 resolver=resolver,
+                catalog_provider_id=catalog_provider_id,
             )
         except (TypeError, ValueError) as exc:
             raise CapabilityRegistrationError(str(exc)) from exc

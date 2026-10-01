@@ -6,6 +6,17 @@ Date: 2026-08-27
 
 Accepted
 
+In-place amended on 2026-09-30: the former macOS-only foundation becomes one
+host-selected local computer plugin from the closed macOS, Windows, and Linux
+mapping below. OS selection does not establish native readiness, conformance,
+or effect authority. ADR-133's corresponding resource-bearing exception follows
+this mapping; ADR-122 execution and ADR-163 exact selection remain unchanged.
+
+Further amended on 2026-09-30 with owner approval and ADR-133 to add the exact
+Gemini and Anthropic inference runtimes to the registration-only foundation
+set. Ordinary text-contract Agent profiles may use their exact admitted models;
+this neither adds function-tool compatibility nor bypasses native protocol state.
+
 Amended by ADR-159 on 2026-09-11: current Agent profiles share a default whether
 tools are selected or not. Explicitly adding tools to the same managed preset id
 makes it user-customized; onboarding and startup must not recreate or reconcile it.
@@ -134,28 +145,52 @@ The standard local onboarding offering includes these additional foundations:
 ai.branespace.core.memory                         source contract
 ai.branespace.core.computer_resources             source contract
 ai.branespace.memory.local_vector                  mounted runtime
-ai.branespace.provider.computer.local_macos        mounted runtime
 ```
 
-They join the existing Agentic Engine, selected model providers, and local
-spatial provider. An official bundle must expose all of these sources through
-its declared catalog roots; development source topology may remain explicit.
+They join the existing Agentic Engine, selected model providers, local spatial
+provider, and exactly one host-selected local computer runtime:
+
+| Core host `sys.platform` | Plugin identity |
+| --- | --- |
+| `darwin` | `ai.branespace.provider.computer.local_macos` |
+| `win32` | `ai.branespace.provider.computer.local_windows` |
+| `linux` | `ai.branespace.provider.computer.local_linux` |
+
+Each exact provider id is its plugin identity plus `.current_user`. Core derives
+the target only from its own host OS, never browser facts, request data, registry
+order, or whichever plugin is present. An unknown OS or absent exact source is
+an explicit setup blocker; there is no macOS or other-provider fallback. An
+official bundle must expose the sources for its supported host through declared
+catalog roots; development source topology may remain explicit. Selection alone
+does not prove a source exists or that native execution is supported or ready.
 
 ### One Closed Monotonic Foundation Expansion
 
 ADR-133's onboarding expansion may now construct and publish a complete
-candidate containing the exact local Memory runtime and exact local macOS
+candidate containing the exact local Memory runtime and host-selected local
 computer runtime. This is not generic hot reload. The closed foundation-addition
-set is:
+set contains the following common runtimes and exactly the one computer plugin
+selected above:
 
 ```text
 ai.branespace.core.agentic_engine
 ai.branespace.provider.openai
 ai.branespace.provider.ollama
-ai.branespace.spatial.local_lexical
+ai.branespace.provider.gemini
+ai.branespace.provider.anthropic
+ai.branespace.relevance.local_vector
 ai.branespace.memory.local_vector
-ai.branespace.provider.computer.local_macos
 ```
+
+The two added model runtimes have no resource-bearing exception. Account model
+availability alone proves no function-tool, contextual, structured, embedding,
+image or search support; each separately claimed package and exact authority
+remains required. No finite model-name list is introduced by this amendment.
+
+The same host-selected subset governs readiness, Apply, runtime pre-import
+include sets, and managed reconciliation. Other OS computer plugins cannot be
+newly imported, activated, or mounted by this onboarding path. Unknown or
+unavailable targets do not silently omit the computer foundation.
 
 Exact unrelated registration-only runtimes already mounted by Core may coexist
 under ADR-133's retained-identity and contribution-projection checks; they are
@@ -173,7 +208,7 @@ The resource-bearing branch is admissible only when:
 - the current mounted computer catalog contains no resource;
 - no computer operation, preparation, worker, supervisor, quarantine, or
   lifecycle hook has been published from that empty catalog;
-- the candidate contributes exactly the local macOS computer resolver and the
+- the candidate contributes exactly the host-selected computer resolver and the
   local Memory active-generation resolvers admitted here;
 - the candidate contributes no application lifecycle hook;
 - Core constructs the replacement computer catalog under the existing host
@@ -244,6 +279,12 @@ ready mounted resource. Core then performs a compare-and-swap replacement of
 only the managed record's changed generation-local resource or newly ready
 absent optional role and refreshes the default's exact revision through the
 existing canonical preset events.
+
+The host mapping does not substitute another provider into a saved stable
+selection or custom Profile. Historical family-v4 macOS lineage retains its
+original exact provider tuple; changing hosts does not convert that evidence
+into a Windows or Linux selection. ADR-163 still requires fresh exact selection
+and current per-Run authority without rewriting historical bindings.
 
 That same eligible reconciliation first proves the embedding-default pointer's
 exact current preset revision and derives the complete standard Memory settings

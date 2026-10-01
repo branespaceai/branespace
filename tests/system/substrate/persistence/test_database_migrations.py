@@ -4,7 +4,9 @@ import tempfile
 import unittest
 from contextlib import closing
 from pathlib import Path
+from unittest.mock import patch
 
+from branespace.data_layer.sqlite.database import manager
 from branespace.data_layer.sqlite.database.manager import (
     MIGRATION_TABLE,
     Migration,
@@ -13,10 +15,57 @@ from branespace.data_layer.sqlite.database.manager import (
     connect_database,
     load_migrations,
     run_migrations,
+    split_sql_statements,
 )
 from tests.system.substrate.migration_profiles.fixtures import (
     _DatabaseMigrationFixtures,
 )
+
+
+class MigrationStatementSplittingTests(unittest.TestCase):
+    def test_long_statement_does_not_reparse_every_character(self):
+        migration = Migration("0001", "long_text", "SELECT '" + "value " * 4_000 + "';")
+        with patch.object(
+            manager.sqlite3, "complete_statement", wraps=manager.sqlite3.complete_statement
+        ) as parse:
+            self.assertEqual(split_sql_statements(migration), (migration.sql,))
+        self.assertLessEqual(parse.call_count, 2)
+
+    def test_quoted_semicolons_comments_and_trigger_bodies_preserve_statements(self):
+        migration = Migration(
+            "0001",
+            "delimiters",
+            """
+            -- A commented delimiter; must not end the next statement.
+            CREATE TABLE "records;table" ([value;field] TEXT, `counter;field` INTEGER);
+            CREATE TABLE observed (value TEXT);
+            CREATE TRIGGER after_record AFTER INSERT ON "records;table" BEGIN
+                /* A fake END; inside a comment cannot close the trigger. */
+                INSERT INTO observed VALUES ('BEGIN; quoted ''text''; END;');
+                UPDATE "records;table" SET `counter;field` = 1;
+            END;
+            INSERT INTO "records;table" VALUES ('source;value', 0);
+            """,
+        )
+        self.assertEqual(len(split_sql_statements(migration)), 4)
+        with (
+            tempfile.TemporaryDirectory() as directory,
+            closing(connect_database(Path(directory) / "delimiters.sqlite3")) as database,
+        ):
+            self.assertEqual(run_migrations(database, (migration,)), 1)
+            self.assertEqual(
+                tuple(database.execute('SELECT * FROM "records;table"').fetchone()),
+                ("source;value", 1),
+            )
+            self.assertEqual(
+                database.execute("SELECT value FROM observed").fetchone()[0],
+                "BEGIN; quoted 'text'; END;",
+            )
+
+    def test_missing_terminator_and_unclosed_quote_or_comment_remain_incomplete(self):
+        for sql in ("SELECT 1", "SELECT 'unfinished;", "SELECT 1 /* unfinished;"):
+            with self.subTest(sql=sql), self.assertRaisesRegex(MigrationError, "incomplete SQL"):
+                split_sql_statements(Migration("0001", "incomplete", sql))
 
 
 class DatabaseMigrationTests(_DatabaseMigrationFixtures, unittest.TestCase):

@@ -55,6 +55,18 @@ class PluginViewTypeCatalogResponse(BaseModel):
         return cls(view_types=tuple(dict(item) for item in projection.view_types))
 
 
+class PluginViewToolResultReadRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    conversation_id: str = Field(
+        pattern=r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+    )
+    result_id: str = Field(
+        pattern=r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+    )
+    source_binding_digest: str = Field(pattern=r"^sha256:[0-9a-f]{64}$")
+    view: dict[str, Any]
+
+
 class PluginViewAssetResponse(BaseModel):
     schema_version: int = 1
     declaring_plugin_id: str

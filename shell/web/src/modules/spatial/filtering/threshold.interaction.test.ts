@@ -38,7 +38,7 @@ describe("spatial cosine threshold", () => {
     expect(DEFAULT_COSINE_THRESHOLD).toBe(0.64);
     expect(thumb.getAttribute("aria-valuenow")).toBe("0.64");
     expect(thumb.getAttribute("aria-controls")).toBe("related-particles");
-    expect(document.getElementById(thumb.getAttribute("aria-labelledby")!)?.textContent).toBe("Minimum cosine");
+    expect(document.getElementById(thumb.getAttribute("aria-labelledby")!)?.textContent).toBe("Minimum relevance");
     expect(root.querySelector(".spatial-threshold__value")?.textContent).toBe("≥ 0.64");
     expect(onChange).not.toHaveBeenCalled();
 

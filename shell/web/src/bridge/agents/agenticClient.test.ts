@@ -261,6 +261,18 @@ describe("Agentic Core HTTP adapter", () => {
     host.clear();
   });
 
+  test("distinguishes local artifact preflight rejection from a malformed post-dispatch response", async () => {
+    const postBinary = vi.fn<TrustedRouteClient["postBinary"]>().mockResolvedValue({});
+    const host = createAgenticHostOperations(routeClient(vi.fn(), vi.fn(), vi.fn(), vi.fn(), postBinary));
+    const operations = host.operations.bindAgenticView({ moduleId: "ai.branespace.shell.agentic", viewId: "import-preflight" });
+    const input = { content: new Blob(["image"]), displayName: "x".repeat(256), mediaType: "image/png" };
+    await expect(operations.importLocalArtifact({ input })).rejects.toMatchObject({ kind: "invalid_request" });
+    expect(postBinary).not.toHaveBeenCalled();
+    await expect(operations.importLocalArtifact({ input: { ...input, displayName: "image.png" } })).rejects.toBeInstanceOf(TypeError);
+    expect(postBinary).toHaveBeenCalledOnce();
+    host.clear();
+  });
+
   test("imports bounded artifact bytes through the exact trusted binary route", async () => {
     const postBinary = vi
       .fn<TrustedRouteClient["postBinary"]>()

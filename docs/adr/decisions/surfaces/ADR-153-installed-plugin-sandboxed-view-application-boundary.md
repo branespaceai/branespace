@@ -6,6 +6,10 @@ Date: 2026-08-29
 
 Accepted
 
+Amended in place on the owner's 2026-09-28 instruction, coordinated with ADR-159:
+v4 contextual views may bind one completed typed-tool presentation snapshot.
+This is an opt-in disclosure/retention boundary, not an implicit CRM write.
+
 Amended in place on 2026-09-27 with owner approval: installed views may opt in
 to bounded host appearance updates. This adds presentation metadata only;
 existing record, operation, consent and asset boundaries remain unchanged.
@@ -44,7 +48,7 @@ may use an additive v2 bridge for finitely declared same-plugin capability
 operations. The v1 record bridge and its declaration digests remain unchanged.
 Declarative settings and credential forms remain host-rendered.
 
-Amends: ADR-006, ADR-064, ADR-117, ADR-118, ADR-126, ADR-149, ADR-151, ADR-152, ADR-154
+Amends: ADR-006, ADR-064, ADR-117, ADR-118, ADR-126, ADR-149, ADR-151, ADR-152, ADR-154, ADR-159
 
 Builds on ADR-004, ADR-005, ADR-007, ADR-008, ADR-012, ADR-013, ADR-016,
 ADR-040, ADR-042, ADR-118, ADR-130, ADR-134, ADR-150, and ADR-151.
@@ -73,6 +77,37 @@ opaque-origin frames, and remote web apps have materially different tradeoffs,
 and the existing ADRs intentionally defer this choice.
 
 ## Decision
+
+### Completed Tool-Result Views (v4)
+
+A v4 contextual view declares one `tool_result_access`: same-plugin provider,
+capability and exact contract reference, plus one top-level response field.
+That field contains either an empty string (no presentation) or a bounded JSON
+object string (maximum 32 KiB). The response must pass the registered contract;
+the host never interprets SQL, business status, chart types or record fields.
+V4 has no record or operation access. Its sole data method is selector-free
+`context.read`; appearance subscription retains the existing closed contract.
+
+After proved successful typed-tool settlement, the host may retain only this
+declared payload as a content object with a canonical result brane, capture event
+and typed links to the exact invocation and conversation. Raw tool results and
+transcripts remain ephemeral under ADR-159. Capture failure never changes tool
+settlement or permits replay. Initial eligibility requires secretless typed
+execution-context tools with local-only services; remote data is not mirrored.
+
+Discovery returns content-free offers for the selected conversation. Exact
+installed renderer/release, contract, source service fingerprints and live
+authority are rechecked before content release. The user grants ephemeral
+renderer, source-binding and conversation consent before executable assets or data reach an
+opaque-origin frame. Changing conversation, source or release destroys that
+frame. A snapshot is labelled as the result at capture time; it is never a live
+database claim. Relevance filtering cannot erase direct evidence from a tool
+invoked in this conversation. Existing v1/v2/v3 and CRUD remain unchanged.
+
+Compared with silently saving reports during SELECT, this preserves read-only
+business semantics. Compared with retaining all tool output, explicit bounded
+presentation fields minimize disclosure and leave plugin authors in control.
+
 
 Branespace admits one optional inert manifest family named `view_types`. An
 activated declaration may place one installed-plugin application type in the

@@ -111,13 +111,14 @@ class BoundModelEmbeddingArchitectureTests(unittest.TestCase):
                 ("vault", "SecretVault | None"),
                 ("pre_provider_revalidation", "Callable[[], str | None]"),
                 ("before_provider_dispatch", "Callable[[], str | None] | None"),
+                ("_mounted_runtime", "MountedPluginRuntime | None"),
             ),
         )
         self.assertEqual(
             tuple(
                 None if value is None else ast.unparse(value) for value in function.args.kw_defaults
             ),
-            (None, None, None, "()", "None", None, None, None, "None"),
+            (None, None, None, "()", "None", None, None, None, "None", "None"),
         )
         self.assertIsNotNone(function.returns)
         assert function.returns is not None

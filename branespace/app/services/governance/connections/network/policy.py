@@ -138,7 +138,8 @@ def _exact_endpoint(value):
         or parsed.username is not None
         or parsed.password is not None
         or not 1 <= port <= 65535
-        or not parsed.path.startswith("/")
+        or parsed.path
+        and not parsed.path.startswith("/")
     ):
         raise ValueError
     if any(

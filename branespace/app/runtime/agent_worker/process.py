@@ -66,6 +66,9 @@ from branespace.kernel.domain.agents.sequential.contracts.sequential_requirement
 )
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
 from branespace.kernel.domain.substrate.json_values import to_json_compatible
+from branespace.kernel.domain.tools.agent.authority.scopes import (
+    INSTRUCTION_CONTEXT_FUNCTION_TOOLS_PROFILE,
+)
 
 __all__: tuple[str, ...] = ()
 
@@ -101,6 +104,7 @@ _FUNCTION_WORKER_API_LEAVES = frozenset(
         "branespace.plugin_api.runtime.agent_run_provider_context_v2",
     }
 )
+_INSTRUCTION_WORKER_API_LEAF = "branespace.plugin_api.runtime.agent_model_input_v2"
 
 
 def _worker_main(
@@ -146,6 +150,8 @@ def _worker_main(
         if launch.recipe.execution_profile in AGENT_RUN_FUNCTION_TOOL_EXECUTION_PROFILES:
             for leaf in sorted(_FUNCTION_WORKER_API_LEAVES):
                 _IMPORT_MODULE(leaf)
+        if launch.recipe.execution_profile == INSTRUCTION_CONTEXT_FUNCTION_TOOLS_PROFILE:
+            _IMPORT_MODULE(_INSTRUCTION_WORKER_API_LEAF)
         manifest_path = str(snapshot.root_path / "plugin.json")
         with runtime_import_scope(
             launch.recipe.staged_module_name,
@@ -486,6 +492,9 @@ def _restricted_plugin_imports(
         public_leaf = (
             execution_profile in AGENT_RUN_FUNCTION_TOOL_EXECUTION_PROFILES
             and resolved in _FUNCTION_WORKER_API_LEAVES
+        ) or (
+            execution_profile == INSTRUCTION_CONTEXT_FUNCTION_TOOLS_PROFILE
+            and resolved == _INSTRUCTION_WORKER_API_LEAF
         )
         if (
             not public_leaf

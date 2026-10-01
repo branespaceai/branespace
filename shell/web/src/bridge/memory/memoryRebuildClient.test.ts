@@ -53,6 +53,24 @@ test("preview rejects another collection or missing target identity", async () =
     "Incomplete",
   );
 });
+
+test("read-only preview and job inspection forward cancellation without changing payloads", async () => {
+  const jobId = "a3ece614-f3eb-4321-a8be-291de06771d9";
+  const post = vi.fn().mockResolvedValue(response);
+  const get = vi.fn().mockResolvedValue({ result_state: "found", job_id: jobId,
+    job_state: "running", authorization_state: "active" });
+  const client = createMemoryRebuildOperations({ post, get } as unknown as TrustedRouteClient);
+  const signal = new AbortController().signal;
+  await client.previewMemoryRebuild(request, { signal });
+  await client.memoryRebuildStatus(jobId, { signal });
+  expect(post).toHaveBeenCalledExactlyOnceWith("/api/v1/memory-revectorizations/preview",
+    expect.objectContaining({ signal, body: {
+      memory_provider_id: request.memoryProviderId, memory_scope_id: request.memoryScopeId,
+      expected_settings_revision: request.expectedSettingsRevision,
+    } }));
+  expect(get).toHaveBeenCalledExactlyOnceWith(`/api/v1/memory-revectorizations/${jobId}`,
+    expect.objectContaining({ signal }));
+});
 test("start carries exact approval and the caller's retry identity", async () => {
   const post = vi.fn().mockResolvedValue(response);
   const client = createMemoryRebuildOperations({

@@ -156,17 +156,93 @@ class PluginSettingsDocumentValidationTests(unittest.TestCase):
             ):
                 validate_plugin_settings_document(settings, memory_settings_schema())
 
-    def test_only_exact_annotation_key_is_stripped_from_closed_schema(self) -> None:
+    def test_unknown_annotations_are_not_stripped_from_closed_schema(self) -> None:
         schema = memory_settings_schema()
-        schema["description"] = "unsupported"
+        schema["format"] = "unsupported"
         with self.assertRaises(PluginSettingsValidationError):
             validate_plugin_settings_document(memory_settings(), schema)
-
         schema = memory_settings_schema()
         target = schema["properties"]["embedding_target"]
         target["x-branespace-option"] = target.pop(PLUGIN_SETTINGS_OPTIONS_ANNOTATION)
         with self.assertRaises(PluginSettingsValidationError):
             validate_plugin_settings_document(memory_settings(), schema)
+
+    def test_presentation_annotations_preserve_constraints_and_absent_defaults(self) -> None:
+        schema = {
+            "type": "object", "title": "Example settings", "description": "Module settings",
+            "properties": {"guidance": {
+                "type": "string", "title": "Guidance", "description": "Optional custom text",
+                "minLength": 1, "maxLength": 40, "default": "Declared\ndefault",
+                "x-branespace-ui": "multiline",
+            }},
+            "required": [], "additionalProperties": False,
+        }
+        original = copy.deepcopy(schema)
+        self.assertEqual(validate_plugin_settings_document({}, schema).settings, {})
+        self.assertEqual(
+            validate_plugin_settings_document({"guidance": "Custom\ntext"}, schema).settings,
+            {"guidance": "Custom\ntext"},
+        )
+        self.assertEqual(schema, original)
+        for value in ("", "x" * 41, 1, None):
+            with self.subTest(value=value), self.assertRaises(PluginSettingsValidationError):
+                validate_plugin_settings_document({"guidance": value}, schema)
+        with self.assertRaises(PluginSettingsValidationError):
+            validate_plugin_settings_document({"unknown": "text"}, schema)
+
+    def test_presentation_metadata_and_defaults_are_validated(self) -> None:
+        for field in (
+            {"type": "string", "title": False},
+            {"type": "string", "description": None},
+            {"type": "string", "description": "\ud800"},
+            {"type": "string", "description": "x" * 65_536},
+            {"type": "string", "default": 1},
+            {"type": "string", "minLength": 2, "default": "x"},
+            {"type": "string", "default": "\ud800"},
+            {"type": "string", "x-branespace-ui": None},
+            {"type": "string", "x-branespace-ui": {"control": "multiline"}},
+            {"type": "string", "x-branespace-ui": "textarea"},
+            {"type": "integer", "x-branespace-ui": "multiline"},
+            {"type": "string", "enum": ["a"], "x-branespace-ui": "multiline"},
+            {"type": "array", "items": {"type": "string", "x-branespace-ui": "multiline"}},
+        ):
+            schema = {"type": "object", "properties": {"value": field},
+                      "required": [], "additionalProperties": False}
+            with self.subTest(field=field), self.assertRaises(PluginSettingsValidationError):
+                validate_plugin_settings_document({}, schema)
+        with self.assertRaises(PluginSettingsValidationError):
+            validate_plugin_settings_document({}, {
+                "type": "object", "properties": {}, "required": [],
+                "additionalProperties": False, "x-branespace-ui": "multiline",
+            })
+
+    def test_model_selector_presentation_keeps_exact_selector_validation(self) -> None:
+        schema = memory_settings_schema()
+        target = schema["properties"]["embedding_target"]
+        target["title"] = "Embedding model"
+        target["properties"]["model_id"]["description"] = "Exact selected model"
+        target["default"] = memory_settings()["embedding_target"]
+        result = validate_plugin_settings_document(memory_settings(), schema)
+        self.assertEqual(len(result.model_selectors), 2)
+        target["properties"]["extra"] = {"type": "string", "default": "hidden"}
+        with self.assertRaises(PluginSettingsValidationError):
+            validate_plugin_settings_document(memory_settings(), schema)
+
+    def test_capability_schemas_do_not_admit_settings_presentation_annotations(self) -> None:
+        from branespace.kernel.domain.capabilities.contract_instances import (
+            validate_capability_contract_instance,
+        )
+        from branespace.kernel.domain.capabilities.contract_primitives import (
+            CapabilityContractDeclarationValidationError,
+        )
+        from branespace.kernel.domain.extensions.plugin_settings import (
+            PLUGIN_SETTINGS_INSTANCE_VALIDATION_BUDGET,
+        )
+        with self.assertRaises(CapabilityContractDeclarationValidationError):
+            validate_capability_contract_instance(
+                {"type": "string", "title": "Text", "x-branespace-ui": "multiline"},
+                "value", budget=PLUGIN_SETTINGS_INSTANCE_VALIDATION_BUDGET,
+            )
 
     def test_null_annotation_is_malformed_not_absent(self) -> None:
         schema = memory_settings_schema()

@@ -1,4 +1,4 @@
-import { profileButton } from "../profiles/configuration/profileTestControls";
+import { profileButton, profileStep } from "../profiles/configuration/profileTestControls";
 
 import { render } from "solid-js/web";
 
@@ -636,7 +636,7 @@ function deferred<T>() {
 }
 
 function finishProfileWizard(host: HTMLElement) {
-  buttonByLabel(host, "Review").dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+  profileStep(host, "Review").dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
   return buttonByLabel(host, "Finish");
 }
 

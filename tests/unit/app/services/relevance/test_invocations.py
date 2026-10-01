@@ -6,7 +6,7 @@ import unittest
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from branespace.app.services.governance.connection_context import (
     RuntimeConnectionResolutionError,
@@ -45,6 +45,37 @@ from tests.unit.app.services.relevance.invocation_fixtures import (
 
 
 class RelevanceQueryInvocationTests(unittest.TestCase):
+    def test_local_database_setup_failure_does_not_record_provider_dispatch(self) -> None:
+        request = _request("core_query")
+        handler = Mock(return_value=_response_for(request))
+        consume = Mock(return_value=True)
+        mounted, sealed = _sealed_route(
+            handler=lambda request, context: handler(request, context), authority_kind="core_query"
+        )
+        with tempfile.TemporaryDirectory() as tmpdir:
+            binding = _local_execution_binding(
+                Path(tmpdir).resolve(),
+                provider_plugin_id=_SOURCE_PLUGIN_ID,
+                plugin_version="1.2.3",
+                manifest_digest=_SOURCE_MANIFEST_DIGEST,
+                runtime_artifact_revision=_SOURCE_RUNTIME_REVISION,
+                embed_calls=[],
+            )
+            binding = replace(
+                binding,
+                open_provider_database=Mock(side_effect=RuntimeError("database unavailable")),
+            )
+            result = _invoke_ready(
+                mounted=mounted,
+                sealed=sealed,
+                request=request,
+                local_execution_binding=binding,
+                consume_operation_nonce=consume,
+            )
+        self.assertIs(result.state, RelevanceQueryInvocationState.PROVIDER_FAILED)
+        handler.assert_not_called()
+        consume.assert_not_called()
+
     def test_host_local_connection_custody_never_proves_completion(self) -> None:
         request = _request("core_query")
         response = _response_for(request)
@@ -536,6 +567,9 @@ class RelevanceQueryInvocationTests(unittest.TestCase):
                 )
                 self.assertIs(failed.state, RelevanceQueryInvocationState.UNAVAILABLE)
                 self.assertIs(failed.reason, expected_reason)
+                self.assertEqual(
+                    failed.source_refresh_required, field_name == "revalidate_currentness"
+                )
         self.assertEqual(handler_calls, 1)
 
     def test_post_dispatch_revocation_and_invalid_response_are_not_exposed(self) -> None:
@@ -556,6 +590,7 @@ class RelevanceQueryInvocationTests(unittest.TestCase):
         )
         self.assertIs(revoked.state, RelevanceQueryInvocationState.UNAVAILABLE)
         self.assertIs(revoked.reason, RelevanceQueryInvocationReason.SOURCE_NO_LONGER_CURRENT)
+        self.assertFalse(revoked.source_refresh_required)
         self.assertIsNone(revoked.response)
 
         response_box["response"] = {"malformed": True}
@@ -725,13 +760,22 @@ class RelevanceQueryInvocationTests(unittest.TestCase):
             nonce_calls += 1
             return True
 
-        timed_out = _invoke_ready(
-            mounted=mounted,
-            sealed=sealed,
-            request=request,
-            consume_operation_nonce=consume,
-            invocation_lane=lane,
+        with self.assertLogs(
+            "branespace.app.services.relevance.query.diagnostics", level="WARNING"
+        ) as captured:
+            timed_out = _invoke_ready(
+                mounted=mounted,
+                sealed=sealed,
+                request=request,
+                consume_operation_nonce=consume,
+                invocation_lane=lane,
+            )
+        self.assertEqual(len(captured.records), 1)
+        self.assertIn(
+            f"operation={request.operation_id} stage=caller_wait wait_budget_seconds=0.03",
+            captured.records[0].getMessage(),
         )
+        self.assertIsNone(captured.records[0].exc_info)
         busy = _invoke_ready(
             mounted=mounted,
             sealed=sealed,

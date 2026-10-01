@@ -8,6 +8,7 @@ describe("Agentic semantic surface publication", () => {
     const composerRoot = document.createElement("form");
     const getItems = vi.fn(() => []);
     let session = sessionFixture();
+    let active = true;
     const neighborhood = {
       projection: neighborhoodFixture(),
       freshness: "current" as const,
@@ -19,6 +20,7 @@ describe("Agentic semantic surface publication", () => {
     const navigate = vi.fn(async () => true);
     const publisher = new SpatialSurfacePublisher({
       viewId: "current-view",
+      isActive: () => active,
       getSession: () => session,
       neighborhood,
       resolveMessagePresentation: resolve,
@@ -27,6 +29,9 @@ describe("Agentic semantic surface publication", () => {
     const surface = publisher.snapshot({ readerRoot, composerRoot, getItems });
     expect(surface.readerRoot).toBe(readerRoot);
     expect(surface.composerRoot).toBe(composerRoot);
+    expect(surface.isActive()).toBe(true);
+    active = false;
+    expect(surface.isActive()).toBe(false);
     expect(surface.getSemanticNeighborhood()).toBe(neighborhood.projection);
     surface.getItems(["assistant-message"]);
     expect(getItems).toHaveBeenCalledWith(["assistant-message"]);
@@ -48,6 +53,7 @@ describe("Agentic semantic surface publication", () => {
   test("isolates listener failures and removes subscriptions on disposal", () => {
     const publisher = new SpatialSurfacePublisher({
       viewId: "current-view",
+      isActive: () => true,
       getSession: () => undefined,
       neighborhood: {
         projection: null, freshness: "unavailable", problem: undefined,

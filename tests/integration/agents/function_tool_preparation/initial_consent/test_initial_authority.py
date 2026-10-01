@@ -63,6 +63,9 @@ from branespace.kernel.domain.agents.sessions.session_turns import (
     AGENT_SESSION_TURN_EVENT_SOURCE,
     AgentSessionTurnSelection,
 )
+from branespace.kernel.services.composition_presets.sequential_agent_run import (
+    SequentialAgentRunCompositionPresetRevisionConflict,
+)
 from branespace.surfaces.http.features.agents.sequential_presets.function_tool_grant_schemas import (
     FunctionToolGrantRequirementResponse,
 )
@@ -285,7 +288,7 @@ class FunctionToolInitialAuthorityTests(unittest.TestCase):
             {item.record.authority_scope_schema_id for item in captured.grants},
             {
                 "model.infer.tools.authority_scope.v1",
-                "agent.run.conversation_context_egress_authority_scope.v4",
+                "agent.run.conversation_context_egress_authority_scope.v5",
                 "agent.run.tool_use.authority_scope.v1",
                 "mcp.tool.invoke.authority_scope.v1",
             },
@@ -354,16 +357,43 @@ class FunctionToolInitialAuthorityTests(unittest.TestCase):
         self.assertEqual(self.owner.harness.requests(), [])
         self.assertFalse(self.owner.harness.computer_calls.exists())
 
-    def test_profile_change_after_capture_invalidates_approval_before_run_creation(self):
+    def test_nonterminal_turn_blocks_profile_change_without_invalidating_captured_consent(self):
         self.owner.authorize(self.owner.grants.inspect())
         approved = self.approve()
         authority = capture_function_tool_initial_authority(self.prepared)
-        profile_fixture.FunctionToolProfilePreparationTests.replace_profile(
-            self.owner,
-            self.owner.harness,
-            display_name="Changed after consent",
+        before = self.owner.harness.events.list_events()
+        with self.assertRaisesRegex(
+            SequentialAgentRunCompositionPresetRevisionConflict,
+            "composition preset revision is in use by a nonterminal turn",
+        ):
+            profile_fixture.FunctionToolProfilePreparationTests.replace_profile(
+                self.owner,
+                self.owner.harness,
+                display_name="Changed after consent",
+            )
+        self.assertEqual(self.owner.harness.events.list_events(), before)
+        self.assertEqual(self.owner.harness.preset, self.prepared.profile.record)
+        result = self.consume(approved, authority)
+        self.assertEqual(result.state, "initialized", result.reason)
+        self.assertIsNotNone(result.custody)
+        self.assertEqual(self.owner.harness.requests(), [])
+        self.assertFalse(self.owner.harness.computer_calls.exists())
+
+    def test_grant_revocation_after_capture_invalidates_approval_before_run_creation(self):
+        self.owner.authorize(self.owner.grants.inspect())
+        approved = self.approve()
+        authority = capture_function_tool_initial_authority(self.prepared)
+        inspection = self.owner.grants.inspect()
+        selected = next(item for item in inspection.requirements if item.role == "agent_use")
+        self.owner.grants.revoke(
+            requirement_id=selected.requirement_id,
+            expected_preset_revision=inspection.preset_revision,
+            expected_grant_revision=selected.grant_revision,
+            idempotency_key=str(uuid4()),
+            command_origin="local.cli",
         )
         before = self.owner.harness.events.list_events()
+        before_jobs = self.owner.harness.store.list_jobs()
         result = self.consume(approved, authority)
         self.assertEqual(result.state, "invalidated")
         self.assertIsNone(result.custody)
@@ -372,4 +402,6 @@ class FunctionToolInitialAuthorityTests(unittest.TestCase):
             result.invalidated_challenge.state, SequentialRunSupervisedChallengeState.INVALIDATED
         )
         self.assertEqual(self.owner.harness.events.list_events(), before)
+        self.assertEqual(self.owner.harness.store.list_jobs(), before_jobs)
         self.assertEqual(self.owner.harness.requests(), [])
+        self.assertFalse(self.owner.harness.computer_calls.exists())

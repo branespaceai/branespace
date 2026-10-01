@@ -12,9 +12,13 @@ from branespace.app.services.relevance.maintenance.planner_protocol import (
     RelevanceHostProjectionPlannerRequest,
     RelevanceHostProjectionPlannerResponse,
     RelevanceHostProjectionPlannerValidationError,
+    RelevanceHostProjectionRankingIncompatible,
 )
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
 from branespace.kernel.domain.models.model_embedding import ModelEmbeddingVectorSpace
+from branespace.kernel.domain.models.model_embedding_multimodal import (
+    ModelMultimodalEmbeddingVectorSpace,
+)
 from branespace.kernel.domain.relevance.host_projection_jobs import (
     MAX_RELEVANCE_HOST_PROJECTION_REVISION,
     RelevanceHostProjectionRankingDescriptor,
@@ -138,10 +142,11 @@ def _ranking_request(
     *,
     phase: RelevanceHostProjectionPlannerPhase,
     target: RelevanceHostProjectionEmbeddingTarget | None = None,
-    vector_space: ModelEmbeddingVectorSpace | None = None,
+    vector_space: ModelEmbeddingVectorSpace | ModelMultimodalEmbeddingVectorSpace | None = None,
     generation: int = 7,
     source_item_upper_bound: int | None = None,
     expected_descriptor: RelevanceHostProjectionRankingDescriptor | None = None,
+    retained_vector_space_digest: str | None = None,
 ) -> RelevanceHostProjectionPlannerRequest:
     target = target or _target()
     vector_space = vector_space or _vector_space(target)
@@ -153,6 +158,7 @@ def _ranking_request(
         vector_space=vector_space,
         source_item_upper_bound=source_item_upper_bound,
         expected_ranking_descriptor=expected_descriptor,
+        retained_vector_space_digest=retained_vector_space_digest,
         **_common_request_fields(generation=generation),
     )
 
@@ -173,6 +179,130 @@ def _response(
 
 
 class RelevanceHostProjectionPlannerProtocolTests(unittest.TestCase):
+    def test_ordinary_requests_omit_retained_evidence_and_keep_existing_digest(self) -> None:
+        requests = (
+            _select_request(_target()),
+            _ranking_request(
+                phase=RelevanceHostProjectionPlannerPhase.DESCRIBE_RANKING,
+                source_item_upper_bound=0,
+            ),
+        )
+        for request in requests:
+            with self.subTest(phase=request.phase):
+                explicit_none = replace(request, retained_vector_space_digest=None)
+                self.assertNotIn("retained_vector_space_digest", request.payload)
+                self.assertEqual(explicit_none.payload, request.payload)
+                self.assertEqual(explicit_none.digest, request.digest)
+
+    def test_exact_retained_space_allows_only_embedding_artifact_drift_in_ranking(self) -> None:
+        previous = _target()
+        current = replace(
+            previous,
+            provider_plugin_version="1.1.0",
+            provider_manifest_digest=_digest("a"),
+            provider_runtime_artifact_revision=_digest("b"),
+            provider_artifact_digest=_digest("c"),
+        )
+        multimodal = ModelMultimodalEmbeddingVectorSpace.from_resolved_target(
+            provider_id=previous.provider_id,
+            provider_plugin_id=previous.provider_plugin_id,
+            provider_artifact_digest=previous.provider_artifact_digest,
+            model_id=previous.model_id,
+            resolved_target={
+                "revision_kind": "immutable",
+                "revision_id": "embedding-revision-v1",
+                "dimensions": 384,
+                "aligned_modalities": ["text", "raster_image"],
+                "retrieval_pairings": [
+                    "text:text",
+                    "text:raster_image",
+                    "raster_image:text",
+                    "raster_image:raster_image",
+                ],
+                "text_query_preprocessing_id": "query-v1",
+                "text_document_preprocessing_id": "document-v1",
+                "raster_query_preprocessing_id": "image-query-v1",
+                "raster_document_preprocessing_id": "image-document-v1",
+                "normalization": "unit_l2",
+            },
+        )
+        for vector in (_vector_space(previous), multimodal):
+            descriptor = _descriptor(vector)
+            for phase in (
+                RelevanceHostProjectionPlannerPhase.DESCRIBE_RANKING,
+                RelevanceHostProjectionPlannerPhase.REVALIDATE_RANKING,
+            ):
+                with self.subTest(vector=type(vector).__name__, phase=phase):
+                    fields = (
+                        {"source_item_upper_bound": 3}
+                        if phase.value == "describe_ranking"
+                        else {"expected_descriptor": descriptor}
+                    )
+                    request = _ranking_request(
+                        phase=phase,
+                        target=current,
+                        vector_space=vector,
+                        retained_vector_space_digest=vector.digest,
+                        **fields,
+                    )
+                    self.assertEqual(request.payload["retained_vector_space_digest"], vector.digest)
+                    self.assertEqual(request.payload["selected_embedding_target"], current.payload)
+                    self.assertIs(
+                        _response(request, descriptor=descriptor)
+                        .validate_for(request)
+                        .ranking_descriptor,
+                        descriptor,
+                    )
+                    with self.assertRaisesRegex(
+                        RelevanceHostProjectionPlannerValidationError,
+                        "changed the selected embedding target",
+                    ):
+                        _response(request, target=previous, descriptor=descriptor).validate_for(
+                            request
+                        )
+                    for changes in (
+                        {"provider_id": "other.embedding"},
+                        {"provider_plugin_id": "other.provider"},
+                        {"model_id": "other-model"},
+                    ):
+                        with (
+                            self.subTest(changes=changes),
+                            self.assertRaisesRegex(
+                                RelevanceHostProjectionPlannerValidationError,
+                                "does not match the selected embedding target",
+                            ),
+                        ):
+                            replace(request, selected_embedding_target=replace(current, **changes))
+
+    def test_retained_evidence_is_exact_phase_bound_and_part_of_request_digest(self) -> None:
+        for invalid in (True, 1, "not-a-digest", _digest("f")):
+            with (
+                self.subTest(invalid=invalid),
+                self.assertRaises(RelevanceHostProjectionPlannerValidationError),
+            ):
+                _ranking_request(
+                    phase=RelevanceHostProjectionPlannerPhase.DESCRIBE_RANKING,
+                    source_item_upper_bound=1,
+                    retained_vector_space_digest=invalid,
+                )
+        with self.assertRaisesRegex(
+            RelevanceHostProjectionPlannerValidationError, "invalid phase fields"
+        ):
+            replace(
+                _select_request(_target()),
+                retained_vector_space_digest=_vector_space(_target()).digest,
+            )
+        original = _ranking_request(
+            phase=RelevanceHostProjectionPlannerPhase.DESCRIBE_RANKING, source_item_upper_bound=1
+        )
+        retained = replace(original, retained_vector_space_digest=original.vector_space.digest)
+        self.assertNotEqual(original.digest, retained.digest)
+        self.assertEqual(original.planning_key_digest, retained.planning_key_digest)
+        with self.assertRaisesRegex(RelevanceHostProjectionPlannerValidationError, "exact request"):
+            _response(original, descriptor=_descriptor(original.vector_space)).validate_for(
+                retained
+            )
+
     def test_selection_admits_exact_eligible_target_and_round_trips(self) -> None:
         first = _target(model_id="embed-v1")
         second = _target(
@@ -294,10 +424,23 @@ class RelevanceHostProjectionPlannerProtocolTests(unittest.TestCase):
 
         drifted_descriptor = replace(descriptor, algorithm_digest=_digest("e"))
         with self.assertRaisesRegex(
-            RelevanceHostProjectionPlannerValidationError,
+            RelevanceHostProjectionRankingIncompatible,
             "no longer admits the promoted ranking descriptor",
         ):
             _response(request, descriptor=drifted_descriptor).validate_for(request)
+
+        # Invalid vector/generation evidence cannot establish a changed recipe.
+        for invalid in (
+            replace(drifted_descriptor, vector_space_digest=_digest("f")),
+            replace(drifted_descriptor, index_generation=8),
+            replace(drifted_descriptor, dimensions=768),
+        ):
+            with self.subTest(invalid=invalid.digest):
+                with self.assertRaises(RelevanceHostProjectionPlannerValidationError) as raised:
+                    _response(request, descriptor=invalid).validate_for(request)
+                self.assertNotIsInstance(
+                    raised.exception, RelevanceHostProjectionRankingIncompatible
+                )
 
     def test_revalidation_request_refuses_stale_generation_or_vector_descriptor(self) -> None:
         target = _target()

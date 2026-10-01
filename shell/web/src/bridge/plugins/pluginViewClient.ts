@@ -10,6 +10,7 @@ import type {
   PluginViewOperation,
   PluginViewOperationResult,
   PluginViewSubjectAccess,
+  PluginToolResultOffer,
 } from "../../contracts/plugins/pluginViews";
 import type { JsonValue } from "../../contracts/plugins/pluginSettings";
 import { MAX_PLUGIN_VIEW_OPERATION_REPLY_BYTES } from "../../contracts/plugins/pluginViews";
@@ -44,6 +45,51 @@ export function createPluginViewOperations(
   let currentViews = new Map<string, PluginViewTypeDescriptor>();
 
   const operations: PluginViewOperations = {
+    async listPluginViewToolResults(options): Promise<readonly PluginToolResultOffer[]> {
+      const response = requireRecord(await client.get(`/api/v1/plugin-view-results?conversation_id=${encodeURIComponent(options.conversationId)}`, {
+        signal: options.signal, maxResponseBytes: 256 * 1024,
+      }), "Tool-result offers");
+      requireKeys(response, ["schema_version", "items"]);
+      if (response.schema_version !== 1) throw new TypeError("Invalid tool-result offers.");
+      const items = requireArray(response.items, 3, "Tool-result offers").map(value => {
+        const item = requireRecord(value, "Tool-result offer");
+        requireKeys(item, ["result_id", "conversation_id", "turn_id", "captured_at", "source_binding_digest", "view"], ["focus_version_id"]);
+        const focusVersionId = item.focus_version_id === undefined ? undefined :
+          requireUnpaddedUtf8Text(item.focus_version_id, 1, 512, "Feedback context version");
+        if (focusVersionId !== undefined && !focusVersionId.startsWith(`${options.conversationId}@messages:`))
+          throw new TypeError("Foreign feedback context.");
+        const view = parseViewType(item.view);
+        if (view.bridgeVersion !== 4 || item.conversation_id !== options.conversationId) throw new TypeError("Foreign tool-result offer.");
+        currentViews.set(viewKey(view), view);
+        return { ...(focusVersionId === undefined ? {} : { focusVersionId }),
+          sourceBindingDigest: requireDigest(item.source_binding_digest, "Source binding digest"),
+          resultId: requireRouteId(item.result_id, "Result identity"),
+          conversationId: options.conversationId, turnId: requireRouteId(item.turn_id, "Turn identity"),
+          capturedAt: requireUnpaddedUtf8Text(item.captured_at, 1, 64, "Capture time"), view };
+      });
+      requireUnique(items.map(item => item.resultId), "Duplicate tool-result offer.");
+      return items;
+    },
+    async readPluginViewToolResult(options) {
+      const view = requireCurrentView(options.offer.view, currentViews);
+      if (view.bridgeVersion !== 4) throw new TypeError("Invalid tool-result renderer.");
+      const response = requireRecord(await client.post("/api/v1/plugin-view-results/read", {
+        body: { conversation_id: options.offer.conversationId, result_id: options.offer.resultId,
+          source_binding_digest: options.offer.sourceBindingDigest,
+          view: { declaring_plugin_id: view.declaringPluginId, plugin_version: view.pluginVersion,
+            view_type_id: view.viewTypeId, declaration_digest: view.declarationDigest, manifest_digest: view.manifestDigest,
+            activation_lifecycle_revision: view.activationLifecycleRevision, runtime_artifact_revision: view.runtimeArtifactRevision } },
+        signal: options.signal, maxResponseBytes: 40 * 1024,
+      }), "Tool-result context");
+      requireKeys(response, ["schema_version", "subject", "data"]);
+      const subject = requireRecord(response.subject, "Tool-result subject");
+      requireKeys(subject, ["kind", "result_id", "conversation_id", "turn_id", "captured_at"]);
+      if (response.schema_version !== 1 || subject.kind !== "tool_result" || subject.result_id !== options.offer.resultId ||
+          subject.conversation_id !== options.offer.conversationId || subject.turn_id !== options.offer.turnId ||
+          subject.captured_at !== options.offer.capturedAt) throw new TypeError("Tool-result subject changed.");
+      requireRecord(response.data, "Tool-result data");
+      return response as Readonly<Record<string, JsonValue>>;
+    },
     async invokePluginViewOperation(options): Promise<PluginViewOperationResult> {
       const view = requireCurrentView(options.view, currentViews);
       if ((view.bridgeVersion !== 2 && view.bridgeVersion !== 3) || !view.operationAccess?.some((item) => item.operationId === options.operationId)) {
@@ -132,8 +178,9 @@ function parseCatalog(value: unknown): PluginViewTypeCatalog {
 function parseViewType(value: unknown): PluginViewTypeDescriptor {
   const record = requireRecord(value, "Plugin view type");
   requireKeys(record, [
-    ...(record.bridge_version === 2 || record.bridge_version === 3 ? ["bridge_version", "placement", "operation_access"] : []),
+    ...(record.bridge_version === 2 || record.bridge_version === 3 || record.bridge_version === 4 ? ["bridge_version", "placement", "operation_access"] : []),
     ...(record.bridge_version === 3 ? ["subject_access"] : []),
+    ...(record.bridge_version === 4 ? ["tool_result_access"] : []),
     "declaring_plugin_id",
     "plugin_name",
     "plugin_version",
@@ -176,8 +223,9 @@ function parseViewType(value: unknown): PluginViewTypeDescriptor {
     throw new TypeError("Record proposals require a declared contextual subject.");
   }
   return {
-    ...(record.bridge_version === 2 || record.bridge_version === 3 ? parseOperationAccess(record) : {}),
+    ...(record.bridge_version === 2 || record.bridge_version === 3 || record.bridge_version === 4 ? parseOperationAccess(record) : {}),
     ...(subjectAccess === undefined ? {} : { subjectAccess }),
+    ...(record.bridge_version === 4 ? { toolResultAccess: parseToolResultAccess(record) } : {}),
     declaringPluginId: requireRouteId(
       record.declaring_plugin_id,
       "Plugin identity",
@@ -222,9 +270,9 @@ function parseViewType(value: unknown): PluginViewTypeDescriptor {
 }
 
 function parseOperationAccess(record: Record<string, unknown>): Pick<PluginViewTypeDescriptor, "bridgeVersion" | "placement" | "operationAccess"> {
-  if (record.bridge_version === 3 && record.placement !== "contextual") throw new TypeError("Invalid contextual view placement.");
+  if ((record.bridge_version === 3 || record.bridge_version === 4) && record.placement !== "contextual") throw new TypeError("Invalid contextual view placement.");
   if (record.placement !== "workspace" && record.placement !== "system.module" &&
-      !(record.bridge_version === 3 && record.placement === "contextual")) throw new TypeError("Invalid view placement.");
+      !((record.bridge_version === 3 || record.bridge_version === 4) && record.placement === "contextual")) throw new TypeError("Invalid view placement.");
   const declaringPluginId = requireRouteId(record.declaring_plugin_id, "Plugin identity");
   const operations: PluginViewOperation[] = requireArray(record.operation_access, 16, "View operations").map((value) => {
     const item = requireRecord(value, "View operation");
@@ -242,7 +290,7 @@ function parseOperationAccess(record: Record<string, unknown>): Pick<PluginViewT
     };
   });
   requireUnique(operations.map((item) => item.operationId), "Duplicate view operation.");
-  return { bridgeVersion: record.bridge_version as 2 | 3, placement: record.placement as PluginViewTypeDescriptor["placement"], operationAccess: operations };
+  return { bridgeVersion: record.bridge_version as 2 | 3 | 4, placement: record.placement as PluginViewTypeDescriptor["placement"], operationAccess: operations };
 }
 
 function parseSubjectAccess(record: Record<string, unknown>, recordAccess: readonly PluginViewRecordAccess[]): readonly PluginViewSubjectAccess[] {
@@ -383,6 +431,7 @@ function sameViewCoordinate(
     left.placement === right.placement &&
     JSON.stringify(left.operationAccess) === JSON.stringify(right.operationAccess) &&
     JSON.stringify(left.subjectAccess) === JSON.stringify(right.subjectAccess) &&
+    JSON.stringify(left.toolResultAccess) === JSON.stringify(right.toolResultAccess) &&
     left.declaringPluginId === right.declaringPluginId &&
     left.pluginVersion === right.pluginVersion &&
     left.viewTypeId === right.viewTypeId &&
@@ -455,8 +504,8 @@ function requireRecord(value: unknown, label: string): Record<string, unknown> {
   return value as Record<string, unknown>;
 }
 
-function requireKeys(record: Record<string, unknown>, required: readonly string[]): void {
-  const allowed = new Set(required);
+function requireKeys(record: Record<string, unknown>, required: readonly string[], optional: readonly string[] = []): void {
+  const allowed = new Set([...required, ...optional]);
   if (
     !required.every((key) => Object.hasOwn(record, key)) ||
     Object.keys(record).some((key) => !allowed.has(key))
@@ -554,4 +603,18 @@ function requireUnpaddedUtf8Text(
   const result = requireUtf8Text(value, minimumBytes, maximumBytes, label);
   if (result.trim() !== result) throw new TypeError(`${label} is invalid.`);
   return result;
+}
+
+
+function parseToolResultAccess(record: Record<string, unknown>): NonNullable<PluginViewTypeDescriptor["toolResultAccess"]> {
+  if (record.placement !== "contextual" || !Array.isArray(record.record_access) || record.record_access.length ||
+      !Array.isArray(record.operation_access) || record.operation_access.length) throw new TypeError("Invalid tool-result scope.");
+  const value = requireRecord(record.tool_result_access, "Tool-result access");
+  requireKeys(value, ["provider_id", "capability_name", "contract_reference", "response_field"]);
+  const synthetic = { ...record, operation_access: [{ operation_id: "result.read", provider_id: value.provider_id,
+    capability_name: value.capability_name, contract_reference: value.contract_reference }] };
+  const operation = parseOperationAccess(synthetic).operationAccess![0]!;
+  if (operation.contractReference.stewardPluginId !== record.declaring_plugin_id) throw new TypeError("Foreign tool-result contract.");
+  return { providerId: operation.providerId, capabilityName: operation.capabilityName,
+    contractReference: operation.contractReference, responseField: requireRouteId(value.response_field, "Response field") };
 }

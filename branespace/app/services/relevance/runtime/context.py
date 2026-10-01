@@ -1,6 +1,7 @@
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
+from contextlib import suppress
 from dataclasses import dataclass
 from threading import Lock, get_ident
 from typing import Any
@@ -25,7 +26,10 @@ from branespace.kernel.domain.relevance.query_v1 import (
     MAX_RELEVANCE_QUERY_TEXT_ITEMS,
     MAX_RELEVANCE_QUERY_TEXT_UTF8_BYTES,
 )
+from branespace.kernel.domain.substrate.json_values import freeze_json_like
 from branespace.kernel.ports.relevance.relevance_sources import RelevanceQuerySourceReader
+
+from ..query.diagnostics import _RelevanceQueryTimings
 
 RELEVANCE_QUERY_OPERATION_BINDING_SCHEMA_ID = "branespace.relevance_query.operation_binding.v1"
 RELEVANCE_HOST_PROJECTION_WORKER_OPERATION_BINDING_SCHEMA_ID = (
@@ -196,6 +200,7 @@ class RelevanceHostProjectionWorkerOperationBindingContext:
     from_revision: int
     through_revision: int
     batch_digest: str | None
+    base_generation_handoff: Mapping[str, str] | None = None
 
     def __post_init__(self) -> None:
         if (
@@ -227,6 +232,12 @@ class RelevanceHostProjectionWorkerOperationBindingContext:
         )
         base_generation = self.base_generation
         base_generation_digest = self.base_generation_digest
+        handoff = _validated_base_generation_handoff(
+            self.base_generation_handoff,
+            base_generation=base_generation,
+            operation_kind=self.operation_kind,
+        )
+        object.__setattr__(self, "base_generation_handoff", handoff)
         if (
             not all(type(value) is str and value and value == value.strip() for value in required)
             or self.operation_kind not in {"seed", "apply", "finalize"}
@@ -239,7 +250,12 @@ class RelevanceHostProjectionWorkerOperationBindingContext:
                 base_generation is not None
                 and (
                     base_generation.digest != base_generation_digest
-                    or base_generation.maintenance_route_digest != self.maintenance_route_digest
+                    or (
+                        self.operation_kind == "seed"
+                        and handoff is None
+                        and base_generation.maintenance_route_digest
+                        != self.maintenance_route_digest
+                    )
                 )
             )
             or any(
@@ -280,6 +296,35 @@ class RelevanceHostProjectionWorkerOperationBindingContext:
             or self.batch_digest is not None
         ):
             raise ValueError(_PROJECTION_CONTEXT_UNAVAILABLE)
+
+
+def _validated_base_generation_handoff(value, *, base_generation, operation_kind):
+    """Canonical prior-scope coordinates, not authority to access that scope."""
+    if value is None:
+        return None
+    fields = {
+        "base_generation_digest",
+        "authority_binding_digest",
+        "privacy_scope_digest",
+        "tenant_scope_digest",
+        "provider_runtime_artifact_digest",
+    }
+    if (
+        operation_kind != "seed"
+        or type(base_generation) is not RelevanceHostProjectionBaseGeneration
+        or not isinstance(value, Mapping)
+        or set(value) != fields
+        or any(
+            type(digest) is not str
+            or len(digest) != 71
+            or not digest.startswith("sha256:")
+            or any(character not in "0123456789abcdef" for character in digest[7:])
+            for digest in value.values()
+        )
+        or value["base_generation_digest"] != base_generation.digest
+    ):
+        raise ValueError(_PROJECTION_CONTEXT_UNAVAILABLE)
+    return freeze_json_like(dict(value))
 
 
 class _RelevanceProviderExecutionContext:
@@ -473,6 +518,10 @@ class RelevanceHostProjectionWorkerContext:
         return self.__execution.operation_binding_context
 
     @property
+    def base_generation_handoff(self) -> Mapping[str, str] | None:
+        return self.__execution.operation_binding_context.base_generation_handoff
+
+    @property
     def provider_database(self) -> SQLiteRelevanceProviderDatabaseController:
         return self.__execution.provider_database
 
@@ -550,6 +599,7 @@ class RelevanceQueryLocalExecutionBinding:
         query_text_inputs: tuple[str, ...],
         operation_authority_guard: Callable[[], bool],
         _completion: _RelevanceQueryCompletionEvidence | None = None,
+        _timings: _RelevanceQueryTimings | None = None,
     ) -> _RelevanceProviderExecutionContext:
         if (
             type(operation_binding) is not RelevanceQueryOperationBindingContext
@@ -582,15 +632,27 @@ class RelevanceQueryLocalExecutionBinding:
         if not _authority_guard_succeeds(operation_authority_guard):
             database.interrupt_and_revoke()
             raise RuntimeConnectionResolutionError(_CONTEXT_UNAVAILABLE) from None
+        if _timings is not None:
+            with suppress(BaseException):
+                database._set_transaction_observer(_timings.observe_database)
+
+        def embed(text_inputs=None):
+            inputs = query_text_inputs if text_inputs is None else text_inputs
+            if _timings is None:
+                return self.embed_query(operation_binding, inputs, operation_authority_guard)
+            return _timings.invoke(
+                "model_embedding",
+                self.embed_query,
+                operation_binding,
+                inputs,
+                operation_authority_guard,
+            )
+
         execution = _seal_relevance_provider_execution_context(
             operation_binding_context=operation_binding,
             provider_database=database,
             vector_space=self.vector_space,
-            embed_query=lambda text_inputs=None: self.embed_query(
-                operation_binding,
-                query_text_inputs if text_inputs is None else text_inputs,
-                operation_authority_guard,
-            ),
+            embed_query=embed,
             operation_authority_guard=operation_authority_guard,
             query_completion=_completion,
         )

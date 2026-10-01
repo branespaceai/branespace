@@ -9,6 +9,10 @@ Accepted
 Accepted on 2026-09-10 after the owner approved shared, Core-backed contextual
 assessments with replaceable provider-owned interpretation.
 
+Amended in place on 2026-09-28 on the owner's instruction: the Shell hides
+strongly negative related items in their assessed conversation, with an explicit
+way to reveal and change that feedback. Provider ranking remains independent.
+
 Amends: ADR-004, ADR-156
 
 Builds on ADR-001, ADR-002, ADR-010, ADR-013, and ADR-150.
@@ -66,12 +70,26 @@ archive, deletion, permission, and source-version checks precede interpretation;
 positive feedback never restores an ineligible target. Feedback itself grants
 no Agent context or external effect.
 
+For related-item presentation, a confirmed current `context_usefulness`
+assessment with negative direction and strength three suppresses the exact
+target in that conversation by default. This is a reversible Shell visibility
+choice, separate from provider scoring and the raw-cosine filter. It neither
+deletes a brane nor changes candidate eligibility, rank, Agent context or other
+conversations. The Shell applies only feedback bound to the current conversation
+identity and target version; a later conversation focus does not undo the choice.
+Missing, stale or uncertain feedback is not a hide instruction.
+An explicit hidden-items affordance reveals suppressed items with their feedback
+controls so the user can change or withdraw the assessment. Weaker feedback,
+neutral feedback and withdrawal do not suppress. Acknowledged changes update
+visibility immediately, and opening the conversation reads canonical feedback.
+
 ## Alternatives
 
 - Provider-private votes couple user facts to a replaceable index and duplicate
   a shared lifecycle.
 - A kernel scoring engine couples unrelated ranking spaces and future types.
-- Hard exclusion treats a contextual assessment as permanent deletion policy.
+- Hard exclusion as source policy treats a contextual assessment as permanent
+  deletion policy; reversible conversation presentation suppression does not.
 
 ## Consequences
 

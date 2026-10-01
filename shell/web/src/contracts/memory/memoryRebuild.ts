@@ -26,6 +26,7 @@ export interface MemoryRebuildStatus {
 export interface MemoryRebuildOperations {
   previewMemoryRebuild(
     request: MemoryRebuildRequest,
+    options?: { signal?: AbortSignal },
   ): Promise<MemoryRebuildPreview>;
   startMemoryRebuild(
     request: MemoryRebuildRequest & {
@@ -33,6 +34,6 @@ export interface MemoryRebuildOperations {
       readonly actionId: string;
     },
   ): Promise<MemoryRebuildPreview>;
-  memoryRebuildStatus(jobId: string): Promise<MemoryRebuildStatus>;
+  memoryRebuildStatus(jobId: string, options?: { signal?: AbortSignal }): Promise<MemoryRebuildStatus>;
   cancelMemoryRebuild(jobId: string, actionId: string): Promise<void>;
 }

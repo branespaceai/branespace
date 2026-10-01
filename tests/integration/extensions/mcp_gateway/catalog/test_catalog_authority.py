@@ -274,7 +274,7 @@ class RemoteCatalogAuthorityTests(unittest.TestCase):
         self.assertEqual(last_event_sequence(self.home), before)
         self.assertEqual(self.command("revoke", inspection).grant_status, "revoked")
 
-    def test_source_only_caller_must_remain_activated_and_exact(self):
+    def test_loose_caller_source_edit_preserves_exact_published_authority(self):
         inspection = self.inspect()
         self.command("authorize", inspection)
         path = self.roots[0] / "core.remote_tool_catalog_caller/plugin.json"
@@ -284,14 +284,17 @@ class RemoteCatalogAuthorityTests(unittest.TestCase):
         raw["name"] = "Unactivated edited caller"
         path.write_text(json.dumps(raw))
         before = last_event_sequence(self.home)
-        with self.assertRaises(RemoteCatalogAuthorityUnavailable):
-            self.command("authorize", inspection)
-        with self.assertRaises(RemoteCatalogAuthorityUnavailable):
-            self.inspect()
+        # ADR-159: the published caller stays exact until a lifecycle change;
+        # an inert source edit is not a new activation or authority binding.
+        with patch("socket.getaddrinfo", side_effect=AssertionError("review did DNS")):
+            current = self.inspect()
+            self.assertEqual(current.grant, inspection.grant)
+            self.assertEqual(current.grant_status, "active")
+            self.assertEqual(self.command("authorize", inspection).grant_status, "active")
         self.assertEqual(last_event_sequence(self.home), before)
         self.assertEqual(self.command("revoke", inspection).grant_status, "revoked")
 
-    def test_absent_caller_manifest_and_duplicate_or_altered_requirement_are_unavailable(self):
+    def test_invalid_caller_facts_fail_but_loose_source_removal_preserves_publication(self):
         from branespace.app.services.governance.connections.catalog.authority import (
             _require_catalog_caller,
         )
@@ -324,9 +327,14 @@ class RemoteCatalogAuthorityTests(unittest.TestCase):
         path = self.roots[0] / "core.remote_tool_catalog_caller/plugin.json"
         original_bytes = path.read_bytes()
         self.addCleanup(path.write_bytes, original_bytes)
+        inspection = self.inspect()
+        before = last_event_sequence(self.home)
         path.unlink()
-        with self.assertRaises(RemoteCatalogAuthorityUnavailable):
-            self.inspect()
+        with patch("socket.getaddrinfo", side_effect=AssertionError("review did DNS")):
+            current = self.inspect()
+        self.assertEqual(current.grant, inspection.grant)
+        self.assertEqual(current.grant_status, "missing")
+        self.assertEqual(last_event_sequence(self.home), before)
 
     def test_grant_event_failure_rolls_back_the_projection_and_retry_is_still_an_explicit_action(
         self,

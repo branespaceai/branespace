@@ -39,6 +39,17 @@ class PluginViewAssetProjection:
 
 
 class PluginViewEndpoint(Protocol):
+    def list_tool_results(self, *, conversation_id: str) -> Mapping[str, Any]: ...
+
+    def read_tool_result(
+        self,
+        *,
+        conversation_id: str,
+        result_id: str,
+        source_binding_digest: str,
+        view: Mapping[str, Any],
+    ) -> Mapping[str, Any]: ...
+
     def invoke_operation(
         self,
         *,

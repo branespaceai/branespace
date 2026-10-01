@@ -1,5 +1,5 @@
 import { Badge, Button } from "@brane-uikit";
-import { For, Show, createMemo, createSignal } from "solid-js";
+import { For, Show, createMemo, createSignal, onCleanup } from "solid-js";
 import { Portal } from "solid-js/web";
 
 import type {
@@ -27,7 +27,8 @@ import type {
 } from "../../../../contracts/functionTools/functionTools";
 import { FunctionToolProfileTools } from "../functionTools/FunctionToolProfileTools";
 import { FunctionToolGrantPanel } from "../../../permissions/FunctionToolGrantPanel";
-import type { FunctionToolGrantOperations } from "../../../../contracts/functionTools/functionToolGrants";
+import { withDeadline } from "../../../../composition/lifecycle";
+import type { FunctionToolCatalogReadinessError, FunctionToolGrantOperations } from "../../../../contracts/functionTools/functionToolGrants";
 import type {
   FunctionToolProfileServices,
   FunctionToolProfilesController,
@@ -35,6 +36,8 @@ import type {
 import { FunctionToolProfileEditor } from "../functionTools/FunctionToolProfileEditor";
 import type { ProfileMemoryManagement } from "../configuration/ProfileMemoryFields";
 import type { RunRequestControlsSource } from "../../../../contracts/agents/runRequestControls";
+import type { AgentDebuggerOperations } from "../../../../contracts/agents/agentDebugger";
+import { AgentDebuggerDialog } from "../debugger/AgentDebuggerDialog";
 
 export type RunFamily = "model-only" | "sequential";
 type RunProfileFamily = RunFamily | "function-tools";
@@ -64,12 +67,14 @@ interface SystemRunProfilesPanelProps extends SystemProfilesControllerProps {
   readonly runProfiles: readonly RunProfile[];
   readonly query?: string;
   readonly functionTools?: FunctionToolProfileServices;
+  readonly agentDebugger?: AgentDebuggerOperations;
   readonly functionProfiles: FunctionToolProfilesController;
   readonly controller: SystemProfilesController;
   readonly toolbarActionMount: () => HTMLDivElement | undefined;
   readonly memoryManagement?: ProfileMemoryManagement;
   readonly runControls?: RunRequestControlsSource;
   readonly onOpenRunControls?: () => void;
+  readonly onOpenConnectionTools?: (target: NonNullable<FunctionToolCatalogReadinessError["target"]>) => void;
 }
 
 export function SystemRunProfilesPanel(props: SystemRunProfilesPanelProps) {
@@ -77,6 +82,7 @@ export function SystemRunProfilesPanel(props: SystemRunProfilesPanelProps) {
   const [editor, setEditor] = createSignal<EditorState>();
   const [detailsProfile, setDetailsProfile] = createSignal<RunProfile>();
   const [deleteProfile, setDeleteProfile] = createSignal<RunProfile>();
+  const [debugProfile, setDebugProfile] = createSignal<RunProfile>();
   const [makeDefault, setMakeDefault] = createSignal(true);
   const [functionEditorBusy, setFunctionEditorBusy] = createSignal(false);
   const [grantBusy, setGrantBusy] = createSignal(false);
@@ -430,6 +436,10 @@ export function SystemRunProfilesPanel(props: SystemRunProfilesPanelProps) {
                         setDetailsProfile(profile);
                       }}
                       onEdit={(event) => openEdit(profile, event)}
+                      onDebug={props.agentDebugger && profile.family !== "model-only" ? (event) => {
+                        rememberOrigin(event);
+                        setDebugProfile(profile);
+                      } : undefined}
                       onDefault={() => void changeDefault(profile)}
                       onDelete={(event) => {
                         rememberOrigin(event);
@@ -471,6 +481,11 @@ export function SystemRunProfilesPanel(props: SystemRunProfilesPanelProps) {
           </Button>
         </Show>
 
+        <Show when={props.agentDebugger && debugProfile()}>{profile =>
+          <AgentDebuggerDialog operations={props.agentDebugger!} presetId={profile().preset.presetId}
+            expectedRevision={profile().preset.revision} displayName={profile().preset.displayName}
+            onClose={() => { setDebugProfile(undefined); restoreOrigin(); }} />
+        }</Show>
         <Show when={editor()}>
           {(state) => (
             <ProfileDialog
@@ -557,6 +572,7 @@ export function SystemRunProfilesPanel(props: SystemRunProfilesPanelProps) {
                 grants={props.functionTools?.grants}
                 runControls={props.runControls}
                 onOpenRunControls={props.onOpenRunControls}
+                onOpenConnectionTools={props.onOpenConnectionTools ? target => { setDetailsProfile(undefined); props.onOpenConnectionTools?.(target); } : undefined}
                 onGrantBusyChange={setGrantBusy}
                 onReviewTools={() => {
                   const current = profile();
@@ -663,6 +679,7 @@ function RunProfileRow(props: {
   readonly mutable: boolean;
   readonly onDetails: (event: MouseEvent) => void;
   readonly onEdit: (event: MouseEvent) => void;
+  readonly onDebug?: (event: MouseEvent) => void;
   readonly onDefault: () => void;
   readonly onDelete: (event: MouseEvent) => void;
 }) {
@@ -682,6 +699,10 @@ function RunProfileRow(props: {
     </Show></td>
     <td><div class="profile-inventory__row-actions">
       <ProfileIconAction icon="eye" label={`View details for ${profile().preset.displayName}`} onClick={props.onDetails} />
+      <Show when={props.onDebug}>{onDebug =>
+        <ProfileIconAction icon="code" label={`Open Agent debugger for ${profile().preset.displayName}`}
+          tooltip="Inspect Agent inputs and recent model requests" onClick={onDebug()} />
+      }</Show>
       <Show when={profileCanBeEdited(profile())}>
         <ProfileIconAction icon="edit" primary label={`Edit ${profile().preset.displayName}`} disabled={!props.mutable || props.busy} onClick={props.onEdit} />
       </Show>
@@ -702,25 +723,41 @@ export function ProfileDetails(props: {
   readonly onGrantBusyChange?: (busy: boolean) => void;
   readonly runControls?: RunRequestControlsSource;
   readonly onOpenRunControls?: () => void;
+  readonly onOpenConnectionTools?: (target: NonNullable<FunctionToolCatalogReadinessError["target"]>) => void;
   readonly onReviewTools?: () => void;
   readonly defaultKnown?: boolean;
+  readonly grantActionHost?: HTMLElement;
+  readonly onReturn?: () => void;
 }) {
+  const [setupError, setSetupError] = createSignal<string>();
+  let setupSequence = 0;
+  let setupRequest: AbortController | undefined;
+  onCleanup(() => { setupSequence += 1; setupRequest?.abort(); });
+  async function openConnectionTools(target: NonNullable<FunctionToolCatalogReadinessError["target"]>) {
+    const profile = props.profile;
+    const operations = props.functionTools;
+    if (profile.family !== "function-tools" || !operations || !props.onOpenConnectionTools) return;
+    const expected = ++setupSequence;
+    setupRequest?.abort();
+    const active = (setupRequest = new AbortController());
+    setSetupError(undefined);
+    try {
+      const current = await withDeadline(operations.inspectFunctionToolProfile({ presetId: profile.preset.presetId, signal: active.signal }), 8_000, "Profile details");
+      if (expected !== setupSequence || active.signal.aborted || props.profile.preset !== profile.preset || props.functionTools !== operations) return;
+      if (current.presetId !== profile.preset.presetId || current.revision !== profile.preset.revision || current.status !== "active" ||
+          !current.functionToolBindings.some(tool => tool.sourceClass === "remote_mcp" && tool.sourceId === target.sourceId &&
+            tool.connectionId === target.connectionId)) {
+        setSetupError("This profile changed. Close its details and review the current profile before opening connection setup.");
+        return;
+      }
+      props.onOpenConnectionTools?.(target);
+    } catch {
+      if (expected === setupSequence && props.profile.preset === profile.preset) setSetupError("The selected profile could not be verified. Review its current details before opening connection setup.");
+    } finally { active.abort(); }
+  }
   const preset = () => props.profile.preset;
   const status = () => profileStatus(props.profile);
-  return (
-    <div class="profile-details">
-      <Show when={props.profile.family === "function-tools" ? props.profile.preset : undefined}>
-        {(profile) => (
-          <FunctionToolGrantPanel
-            profile={profile()}
-            operations={props.grants}
-            runControls={props.runControls}
-            onOpenRunControls={props.onOpenRunControls}
-            onReviewTools={props.onReviewTools}
-            onBusyChange={props.onGrantBusyChange}
-          />
-        )}
-      </Show>
+  const Details = () => <>
       <UiKeyValueTable label="Profile details" compact>
         <tr><th scope="row">Family</th><td>{familyLabel(props.profile.family)}</td></tr>
         <tr><th scope="row">Status</th><td>{status().label}</td></tr>
@@ -779,6 +816,28 @@ export function ProfileDetails(props: {
           </Show>
         </UiKeyValueTable>
       </ProfileDisclosure>
+  </>;
+  return (
+    <div class="profile-details">
+      <Show when={setupError()}>{message => <UiAlert severity="warning">{message()}</UiAlert>}</Show>
+      <Show when={props.profile.family === "function-tools" ? props.profile.preset : undefined}>
+        {(profile) => (
+          <FunctionToolGrantPanel
+            profile={profile()}
+            operations={props.grants}
+            runControls={props.runControls}
+            onOpenRunControls={props.onOpenRunControls}
+            onReviewTools={props.onReviewTools}
+            onOpenConnectionTools={props.onOpenConnectionTools ? openConnectionTools : undefined}
+            onBusyChange={props.onGrantBusyChange}
+            actionHost={props.grantActionHost}
+            onReturn={props.onReturn}
+          />
+        )}
+      </Show>
+      <Show when={props.onReturn} fallback={<Details />}>
+        <ProfileDisclosure title="Profile details"><Details /></ProfileDisclosure>
+      </Show>
     </div>
   );
 }

@@ -1,12 +1,14 @@
 import { createIconElement, type IconName } from "@brane-uikit";
 import { setUiTooltip } from "../../../host/ui/tooltipOverlay";
 import type { FeedbackAssessment, FeedbackOperations, FeedbackSubject } from "../../../contracts/feedback/feedback";
+import type { FeedbackVisibility } from "../filtering/feedbackVisibility";
 
 /** Local contextual votes. A failed mutation is reconciled before another vote. */
 export function feedbackControls(options: {
   operations: () => FeedbackOperations | undefined;
   subject: () => FeedbackSubject | undefined;
   signal: AbortSignal;
+  visibility?: FeedbackVisibility;
 }): HTMLElement {
   const root = document.createElement("div");
   root.className = "spatial-feedback";
@@ -50,11 +52,17 @@ export function feedbackControls(options: {
     const key = JSON.stringify(subject);
     if (loading) await loading;
     if (key !== loadedKey) {
+      const epoch = options.visibility?.inspectionEpoch(subject);
       loading = operations.inspectFeedback(subject, options.signal).then(value => {
         current = value;
         loadedKey = key;
+        if (!options.signal.aborted && epoch !== undefined)
+          options.visibility?.observeInspection(subject, value, epoch);
       });
-      try { await loading; } finally { loading = undefined; }
+      try { await loading; } catch (error) {
+        if (epoch !== undefined) options.visibility?.uncertainInspection(subject, epoch);
+        throw error;
+      } finally { loading = undefined; }
     }
   }
   async function vote(direction: -1 | 0 | 1, requestedStrength?: 1 | 2 | 3) {
@@ -68,18 +76,22 @@ export function feedbackControls(options: {
     status.classList.add("br-sr-only");
     status.textContent = "Saving feedback";
     render();
+    let mutationStarted = false;
     try {
       await load(subject, operations);
       // The projection may have changed during the read; never relabel a vote.
       if (JSON.stringify(options.subject()) !== JSON.stringify(subject)) throw new Error("Context changed");
+      mutationStarted = true;
       current = await operations.setFeedback({ ...subject, commandId: crypto.randomUUID(),
         revision: current?.revision ?? 0, direction,
         strength: direction === 0 ? 0 : requestedStrength ?? (current?.strength || 2),
       }, options.signal);
       if (!options.signal.aborted) {
+        options.visibility?.observe(subject, current);
         status.textContent = direction === 0 ? "Cleared" : "Saved";
       }
     } catch {
+      if (mutationStarted) options.visibility?.uncertain(subject);
       loadedKey = undefined;
       status.classList.remove("br-sr-only");
       status.textContent = "Could not confirm. Refresh or try again.";
@@ -99,7 +111,9 @@ export function feedbackControls(options: {
     const subject = options.subject();
     const operations = options.operations();
     if (busy || !subject || !operations || loadedKey === JSON.stringify(subject)) return;
-    try { await load(subject, operations); } catch { loadedKey = undefined; }
+    try { await load(subject, operations); } catch {
+      loadedKey = undefined;
+    }
     finally { render(); }
   };
   root.addEventListener("feedbackrefresh", () => { render(); void preview(); });

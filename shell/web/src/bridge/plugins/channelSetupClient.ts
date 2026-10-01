@@ -43,7 +43,7 @@ export function createChannelSetupOperations(
       const profile = catalog.profiles.find(item => item.profile_id === selected.profile_id);
       if (profile && profile.revision !== selected.profile_revision) return {
         status: "failed",
-        message: "Your Agent Profile changed. Choose Pair again to remove the old pairing, then select the same chat and review the current Profile and permissions. This starts a new conversation; your previous conversation stays available on this Mac.",
+        message: "Your Agent Profile changed. Choose Pair again to remove the old pairing, then select the same chat and review the current Profile and permissions. This starts a new conversation; your previous conversation stays available in Branespace.",
       };
     }
     fence();

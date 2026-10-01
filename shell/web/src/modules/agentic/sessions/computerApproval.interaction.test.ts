@@ -439,7 +439,7 @@ describe("Agentic workspace interaction boundary", () => {
     }
   });
 
-  test.each(["unavailable", "query_error"] as const)("keeps unconfirmed %s quiet until an actual approval arrives", async (issue) => {
+  test.each(["unavailable", "query_error"] as const)("bounds unconfirmed %s reads despite repeated snapshots and recovers to normal polling", async (issue) => {
     vi.useFakeTimers();
     try {
       const runningTurn: AgentSessionTurn = {
@@ -472,9 +472,12 @@ describe("Agentic workspace interaction boundary", () => {
           AgenticModuleBindings["onComputerOperationApprovalAttentionChange"]
         >
       >();
+      const view = sessionWithTurn(emptySession(), runningTurn);
+      let publish!: (view: AgentSessionView) => void;
       const { host } = await renderAgentic({
         awaitReady: false,
-        durableSession: sessionWithTurn(emptySession(), runningTurn),
+        durableSession: view,
+        streamAgentSession: async ({ onSnapshot, signal }) => { publish = onSnapshot; await waitForAbort(signal); },
         getAgentSessionComputerOperationApproval: getApproval,
         decideAgentSessionComputerOperation: decide,
         onComputerOperationApprovalAttentionChange: attention,
@@ -485,7 +488,11 @@ describe("Agentic workspace interaction boundary", () => {
 
       expect(host.querySelector<HTMLElement>(".agentic-operation-approval")?.hidden).toBe(true);
       expect(attention.mock.calls.some(([, pending]) => pending)).toBe(false);
-      await vi.advanceTimersByTimeAsync(30_000);
+      for (let elapsed = 0; elapsed < 30_000; elapsed += 500) {
+        publish(view);
+        await vi.advanceTimersByTimeAsync(500);
+      }
+      expect(getApproval).toHaveBeenCalledTimes(8);
       const panel = host.querySelector<HTMLElement>(
         ".agentic-operation-approval",
       );
@@ -497,7 +504,7 @@ describe("Agentic workspace interaction boundary", () => {
 
       const readsBeforeRecovery = getApproval.mock.calls.length;
       approvalResult = pendingComputerOperationApproval();
-      await vi.advanceTimersByTimeAsync(500);
+      await vi.advanceTimersByTimeAsync(5_000);
       await flushMicrotasks();
 
       expect(getApproval.mock.calls.length).toBeGreaterThan(readsBeforeRecovery);
@@ -514,6 +521,9 @@ describe("Agentic workspace interaction boundary", () => {
       expect(queryButton(panel!, "Approve once")?.disabled).toBe(false);
       expect(queryButton(panel!, "Deny")?.disabled).toBe(false);
       expect(attention.mock.calls.filter(([, pending]) => pending)).toHaveLength(1);
+      const confirmedReads = getApproval.mock.calls.length;
+      await vi.advanceTimersByTimeAsync(500);
+      expect(getApproval).toHaveBeenCalledTimes(confirmedReads + 1);
     } finally {
       vi.useRealTimers();
     }
@@ -562,7 +572,7 @@ describe("Agentic workspace interaction boundary", () => {
       expect(panel.textContent).not.toContain("req_private_detail");
       expect(attention.mock.calls.some(([, pending]) => pending)).toBe(false);
 
-      await vi.advanceTimersByTimeAsync(500);
+      await vi.advanceTimersByTimeAsync(1_000);
       await flushMicrotasks();
 
       expect(getApproval).toHaveBeenCalledTimes(2);
@@ -622,13 +632,14 @@ describe("Agentic workspace interaction boundary", () => {
       const panel = host.querySelector<HTMLElement>(".agentic-operation-approval")!;
       expect(panel.hidden).toBe(false);
       expect(queryButton(panel, "Approve once")?.disabled).toBe(state !== "pending");
-      await vi.advanceTimersByTimeAsync(500);
+      await vi.advanceTimersByTimeAsync(state === "pending" ? 500 : 1_000);
       expect(panel.hidden).toBe(false);
       expect(queryButton(panel, "Approve once")?.disabled).toBe(true);
       expect(queryButton(panel, "Deny")?.disabled).toBe(true);
       expect(panel.textContent).toContain(state === "pending"
         ? "Computer-operation approval unavailable" : "Core cannot currently prove the approval state");
-      await vi.advanceTimersByTimeAsync(500);
+      await vi.advanceTimersByTimeAsync(state === "pending" ? 1_000 : 2_000);
+      expect(get).toHaveBeenCalledTimes(3);
       if (state === "outcome_unknown") {
         expect(panel.textContent).toContain("Core cannot currently prove the approval state");
         expect(panel.textContent).not.toContain("No decision was submitted");
@@ -651,7 +662,7 @@ describe("Agentic workspace interaction boundary", () => {
       const panel = host.querySelector<HTMLElement>(".agentic-operation-approval")!;
       await vi.advanceTimersByTimeAsync(4_000);
       state = "none";
-      await vi.advanceTimersByTimeAsync(500);
+      await vi.advanceTimersByTimeAsync(4_000);
       state = "unavailable";
       await vi.advanceTimersByTimeAsync(4_999);
       expect(panel.hidden).toBe(true);
@@ -674,12 +685,13 @@ describe("Agentic workspace interaction boundary", () => {
         .mockImplementationOnce(() => recovered.promise);
       const decide = vi.fn();
       const cancel = vi.fn();
+      const attention = vi.fn();
       const { host } = await renderAgentic({ awaitReady: false,
         durableSession: sessionWithTurn(emptySession(), turn),
         getAgentSessionComputerOperationApproval: get, decideAgentSessionComputerOperation: decide,
-        cancelAgentSessionTurn: cancel });
+        cancelAgentSessionTurn: cancel, onComputerOperationApprovalAttentionChange: attention });
       await flushMicrotasks();
-      await vi.advanceTimersByTimeAsync(1_000);
+      await vi.advanceTimersByTimeAsync(state === "pending" ? 1_500 : 3_000);
       const panel = host.querySelector<HTMLElement>(".agentic-operation-approval")!;
       const check = queryButton(panel, "Check approval")!;
       expect(panel.hidden).toBe(false);
@@ -689,6 +701,7 @@ describe("Agentic workspace interaction boundary", () => {
       expect(panel.textContent).toContain("Stopping does not undo effects that may already have occurred");
       expect(queryButton(panel, "Approve once")?.disabled).toBe(true);
       expect(queryButton(panel, "Deny")?.disabled).toBe(true);
+      expect(attention.mock.calls.at(-1)?.[1]).not.toBe(true);
       expect(get).toHaveBeenCalledTimes(3);
       check.click(); check.click();
       expect(get).toHaveBeenCalledTimes(4);
@@ -702,6 +715,7 @@ describe("Agentic workspace interaction boundary", () => {
       expect(check.hidden).toBe(true);
       expect(queryButton(panel, "Approve once")?.disabled).toBe(false);
       expect(queryButton(panel, "Deny")?.hidden).toBe(false);
+      expect(attention.mock.calls.at(-1)?.[1]).toBe(true);
       expect(decide).not.toHaveBeenCalled();
       expect(cancel).not.toHaveBeenCalled();
     } finally { vi.useRealTimers(); }
@@ -942,10 +956,10 @@ describe("Agentic workspace interaction boundary", () => {
       expect(panel?.textContent).toContain(
         "Computer-operation approval state unknown",
       );
-      expect(attention.mock.calls.at(-1)?.[1]).toBe(true);
+      expect(attention.mock.calls.at(-1)?.[1]).not.toBe(true);
       expect(publishSnapshot).toBeDefined();
 
-      await vi.advanceTimersByTimeAsync(500);
+      await vi.advanceTimersByTimeAsync(1_000);
       await flushMicrotasks();
       expect(getApproval).toHaveBeenCalledTimes(2);
 
@@ -957,12 +971,12 @@ describe("Agentic workspace interaction boundary", () => {
       );
       expect(host.textContent).toContain("granting permission does not rerun it");
       expect(panel?.hidden).toBe(true);
-      expect(attention.mock.calls.at(-1)?.[1]).toBe(false);
+      expect(attention.mock.calls.at(-1)?.[1]).not.toBe(true);
 
       lateApproval.reject(new TypeError("late approval query failed"));
       await flushMicrotasks();
       expect(panel?.hidden).toBe(true);
-      expect(attention.mock.calls.at(-1)?.[1]).toBe(false);
+      expect(attention.mock.calls.at(-1)?.[1]).not.toBe(true);
 
       await vi.advanceTimersByTimeAsync(1_000);
       await flushMicrotasks();

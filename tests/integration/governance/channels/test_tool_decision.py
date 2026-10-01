@@ -4,6 +4,7 @@ This exercises the original effect owner, not Agent Session submission or Apple.
 The existing MCP harness provides live grants and a real local gateway process.
 """
 
+import hashlib
 import re
 import unittest
 from contextlib import contextmanager
@@ -210,6 +211,33 @@ class RemoteToolDecisionTests(unittest.TestCase):
             )
         ]
         self.assertEqual({e.actor_id for e in events}, {self.transport.binding.actor_id})
+
+    def test_phone_review_is_compact_and_is_the_stored_rendering(self):
+        with self.phone():
+            approved = self.approve()
+        self.assertEqual(approved.payload["state"], "approved")
+        review, footer = self.texts[0].removeprefix("[Branespace] ").split("\n\n")
+        self.assertEqual(
+            review.splitlines(),
+            [
+                "Approve this external tool call?",
+                'Tool: "second"',
+                'Destination: "https://mcp.example/endpoint"',
+                "Effect: unclassified external effects",
+                'Data egress: "external_provider"',
+                'Result goes to model "fixture.tools" via "ai.branespace.fixture.tool_model".',
+                'Arguments: {"message":"private phone argument"}',
+            ],
+        )
+        self.assertRegex(
+            footer, r"^Expires within \d+ seconds\.\nApprove once: /approve [A-Z2-9]{8}"
+        )
+        self.assertEqual(
+            approved.payload["trusted_rendering_digest"],
+            "sha256:" + hashlib.sha256(review.encode()).hexdigest(),
+        )
+        for identity in (self.h.run.id, self.h.admission._job_id):
+            self.assertNotIn(identity, self.texts[0])
 
     def test_deny_and_uncertain_review_never_create_a_tool_move(self):
         with self.phone("deny"):

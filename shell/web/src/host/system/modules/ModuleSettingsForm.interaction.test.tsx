@@ -43,6 +43,26 @@ describe("module settings draft integrity", () => {
     }));
   });
 
+  test.each([true, false])("notifies index observers only after a confirmed save (confirmed: %s)", async confirmed => {
+    const operations: PluginSettingsOperations = {
+      listPluginSettings: vi.fn().mockResolvedValue({ snapshots: [{ pluginId, revision: "revision-1", settings: {} }] }),
+      replacePluginSettings: confirmed
+        ? vi.fn().mockResolvedValue({ pluginId, revision: "revision-2", settings: {} })
+        : vi.fn().mockRejectedValue(new Error("lost reply")),
+    };
+    const onSaved = vi.fn();
+    const host = document.createElement("div"); document.body.append(host);
+    disposers.push(render(() => <ModuleSettingsForm pluginId={pluginId} operations={operations}
+      schema={{ type: "object", properties: {} }} signal={new AbortController().signal} onSaved={onSaved} />, host));
+    const save = host.querySelector<HTMLButtonElement>('button[type="submit"]')!;
+    await waitFor(() => !save.disabled);
+    expect(onSaved).not.toHaveBeenCalled();
+    save.click();
+    await waitFor(() => host.textContent!.includes(confirmed ? "Settings saved." : "save could not be confirmed"));
+    expect(onSaved).toHaveBeenCalledTimes(confirmed ? 1 : 0);
+    expect(operations.replacePluginSettings).toHaveBeenCalledOnce();
+  });
+
   test("reviews settings after a release change and clears the warning only after saving", async () => {
     const settings = { mode: "saved", nested: { keep: true } };
     const activeManifestDigest = `sha256:${"a".repeat(64)}`;
@@ -64,6 +84,60 @@ describe("module settings draft integrity", () => {
     expect(host.textContent).not.toContain("Review settings after the plugin update");
     expect(operations.replacePluginSettings).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
       pluginId, expectedRevision: "revision-1", settings,
+    }));
+  });
+
+  test.each([false, true])("saving inherited multiline defaults preserves omission (existing document: %s)", async existing => {
+    const operations: PluginSettingsOperations = {
+      listPluginSettings: vi.fn().mockResolvedValue({ snapshots: existing ? [{
+        pluginId, revision: "revision-1", settings: { retained: "Keep" },
+      }] : [] }),
+      replacePluginSettings: vi.fn().mockImplementation(async request => ({
+        pluginId, revision: "revision-2", settings: request.settings,
+      })),
+    };
+    const host = document.createElement("div");
+    document.body.append(host);
+    disposers.push(render(() => <ModuleSettingsForm pluginId={pluginId} operations={operations}
+      schema={{ type: "object", properties: { notes: { type: "string", title: "Notes",
+        default: "Module default\ntext", "x-branespace-ui": "multiline" } } }}
+      signal={new AbortController().signal} />, host));
+    const save = host.querySelector<HTMLButtonElement>('button[type="submit"]')!;
+    await waitFor(() => !save.disabled);
+    expect(host.querySelector<HTMLTextAreaElement>('textarea[aria-label="Notes"]')!.value).toBe("Module default\ntext");
+    expect(host.textContent).toContain("Saving settings can interrupt active work using this module.");
+    save.click();
+    await waitFor(() => host.textContent!.includes("Settings saved."));
+    expect(operations.replacePluginSettings).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      expectedRevision: existing ? "revision-1" : null, settings: existing ? { retained: "Keep" } : {},
+    }));
+  });
+
+  test("resetting a custom multiline field takes effect only on explicit save", async () => {
+    const operations: PluginSettingsOperations = {
+      listPluginSettings: vi.fn().mockResolvedValue({ snapshots: [{ pluginId, revision: "revision-1",
+        settings: { notes: "Old custom value", retained: "Keep" } }] }),
+      replacePluginSettings: vi.fn().mockImplementation(async request => ({
+        pluginId, revision: "revision-2", settings: request.settings,
+      })),
+    };
+    const host = document.createElement("div");
+    document.body.append(host);
+    disposers.push(render(() => <ModuleSettingsForm pluginId={pluginId} operations={operations}
+      schema={{ type: "object", properties: { notes: { type: "string", title: "Notes",
+        default: "New release default", "x-branespace-ui": "multiline" } } }}
+      signal={new AbortController().signal} />, host));
+    const save = host.querySelector<HTMLButtonElement>('button[type="submit"]')!;
+    await waitFor(() => !save.disabled);
+    const notes = host.querySelector<HTMLTextAreaElement>('textarea[aria-label="Notes"]')!;
+    expect(notes.value).toBe("Old custom value");
+    host.querySelector<HTMLButtonElement>('[aria-label="Use plugin default for notes"]')!.click();
+    expect(notes.value).toBe("New release default");
+    expect(operations.replacePluginSettings).not.toHaveBeenCalled();
+    save.click();
+    await waitFor(() => host.textContent!.includes("Settings saved."));
+    expect(operations.replacePluginSettings).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      expectedRevision: "revision-1", settings: { retained: "Keep" },
     }));
   });
 

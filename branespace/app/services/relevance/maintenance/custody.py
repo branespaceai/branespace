@@ -53,6 +53,7 @@ from .contracts import (
     RelevanceHostProjectionPermissionUnavailable,
     RelevanceReindexConflict,
     _attempt,
+    embedding_plan_reuses_promoted_generation,
 )
 
 
@@ -124,13 +125,23 @@ class RelevanceHostProjectionJobCustody:
         )
         base = None
         if promoted is not None and (
-            promoted.maintenance_route_digest == maintenance_route_digest
-            and promoted.authorization.target_generation.projection_space_digest
+            promoted.authorization.target_generation.projection_space_digest
             == route.provider_plan.ranking_descriptor.projection_space_digest
-            and promoted.authorization.payload["embedding_target_digest"]
-            == route.provider_plan.embedding_target_digest
-            and promoted.authorization.payload["embedding_binding_digest"]
-            == route.provider_plan.embedding_binding_digest
+            and (
+                embedding_plan_reuses_promoted_generation(
+                    promoted,
+                    route.provider_plan,
+                    sealed_route=route.sealed_route,
+                    source_coordinate=route.source_coordinate,
+                )
+                or (
+                    promoted.maintenance_route_digest == maintenance_route_digest
+                    and promoted.authorization.payload["embedding_target_digest"]
+                    == route.provider_plan.embedding_target_digest
+                    and promoted.authorization.payload["embedding_binding_digest"]
+                    == route.provider_plan.embedding_binding_digest
+                )
+            )
         ):
             base = promoted.as_promoted_base_generation()
         target = RelevanceHostProjectionGeneration(

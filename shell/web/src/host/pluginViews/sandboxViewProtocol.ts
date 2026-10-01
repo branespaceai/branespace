@@ -4,6 +4,7 @@ import { canonicalJsonV1Bytes, type CanonicalJsonValue } from "../../presenter/c
 
 export const SANDBOX_VIEW_PROTOCOL = "branespace.sandbox_view.bridge.v1";
 export const SANDBOX_VIEW_PROTOCOL_V2 = "branespace.sandbox_view.bridge.v2";
+export const SANDBOX_VIEW_PROTOCOL_V4 = "branespace.sandbox_view.bridge.v4";
 export const SANDBOX_VIEW_PROTOCOL_V3 = "branespace.sandbox_view.bridge.v3";
 export const SANDBOX_VIEW_HOST_PROTOCOL = "branespace.sandbox_view.host.v1";
 const MAX_MESSAGE_BYTES = 1_048_576;
@@ -77,7 +78,7 @@ export function parseRequest(value: unknown, mountNonce: string, protocol = SAND
   if (method === "context.read" || method === "domain_records.propose_update") {
     requireExactKeys(record, ["protocol", "kind", "mount_nonce", "request_id", "method",
       ...(method === "context.read" ? [] : ["expected_revision", "document"])]);
-    if (protocol !== SANDBOX_VIEW_PROTOCOL_V3 || record.protocol !== protocol ||
+    if ((protocol !== SANDBOX_VIEW_PROTOCOL_V3 && !(protocol === SANDBOX_VIEW_PROTOCOL_V4 && method === "context.read")) || record.protocol !== protocol ||
         record.kind !== "request" || record.mount_nonce !== mountNonce) throw new TypeError();
     const requestId = requireText(record.request_id, 1, MAX_REQUEST_ID_LENGTH);
     if (method === "context.read") return { method, requestId };
@@ -97,7 +98,7 @@ export function parseRequest(value: unknown, mountNonce: string, protocol = SAND
   }
   // Contextual grants disclose one host-bound subject. Broader reads and
   // workflows require a separately declared typed plugin operation.
-  if (protocol === SANDBOX_VIEW_PROTOCOL_V3) throw new TypeError();
+  if (protocol === SANDBOX_VIEW_PROTOCOL_V3 || protocol === SANDBOX_VIEW_PROTOCOL_V4) throw new TypeError();
   const common = ["protocol", "kind", "mount_nonce", "request_id", "method", "record_type_id"];
   const optional: string[] = [];
   if (method === "domain_records.query") {

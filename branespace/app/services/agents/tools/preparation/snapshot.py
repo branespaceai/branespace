@@ -128,7 +128,10 @@ def _schema():
         DomainRecordTypeDeclaration,
     )
     from branespace.kernel.domain.extensions.plugin_views import (
+        PluginViewOperationDeclaration,
         PluginViewRecordAccessDeclaration,
+        PluginViewSubjectAccessDeclaration,
+        PluginViewToolResultAccessDeclaration,
         PluginViewTypeDeclaration,
         ViewRecordOperation,
     )
@@ -246,6 +249,9 @@ def _schema():
         DomainRecordAuthorityModeDeclaration,
         PluginViewTypeDeclaration,
         PluginViewRecordAccessDeclaration,
+        PluginViewSubjectAccessDeclaration,
+        PluginViewOperationDeclaration,
+        PluginViewToolResultAccessDeclaration,
         SemanticFacetDeclaration,
         RelevanceRouteDeclaration,
         PluginSkillDeclaration,

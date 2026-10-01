@@ -21,7 +21,12 @@ class SQLiteNativeStatsRepository:
         self._path = path
 
     def record(self, observation: NativeStatsObservation) -> None:
-        with closing(connect_existing_database(self._path)) as connection, connection:
+        # Optional usage must not wait on SQLite contention before the model
+        # result can settle. Its owner preserves missing counts without retry.
+        with (
+            closing(connect_existing_database(self._path, busy_timeout_ms=0)) as connection,
+            connection,
+        ):
             connection.execute("BEGIN IMMEDIATE")
             existing = connection.execute(
                 "SELECT sequence, id, event_type, actor_id, source, payload_json, created_at "

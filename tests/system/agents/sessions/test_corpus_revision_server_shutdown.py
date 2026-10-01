@@ -88,7 +88,7 @@ class CorpusRevisionServerShutdownTests(unittest.TestCase):
                 self.assertFalse(request_thread.is_alive(), log)
                 self.assertEqual(
                     outcomes,
-                    [(200, "no-store", {"revision": 0, "changed": False})],
+                    [(200, "no-store", {"revision": 0, "changed": False, "feedback_only": False})],
                 )
                 self.assertLess(
                     signal_elapsed,

@@ -16,6 +16,8 @@ export interface IndexEntry {
   inspectionUnavailable?: boolean;
 }
 const LIVE = new Set(["preparing", "indexing", "finalizing", "settling"]);
+const INVENTORY_POLL_MS = 30_000;
+const PROGRESS_POLL_MS = 4_000;
 export const indexRunning = (entry: IndexEntry) => LIVE.has(entry.state);
 class IndexReviewChanged extends Error {}
 
@@ -24,7 +26,7 @@ export function createIndexingController(options: {
   memory: () => MemoryRebuildOperations | undefined;
   settings: () => Pick<PluginSettingsOperations, "listPluginSettings"> | undefined;
   profiles: () => Pick<OnboardingOperations, "listSequentialCompositionPresets"> | undefined;
-  providers: () => Promise<readonly AgenticProvider[]>;
+  providers: (signal?: AbortSignal) => Promise<readonly AgenticProvider[]>;
   enabled: () => boolean;
 }) {
   const [entries, setEntries] = createSignal<readonly IndexEntry[]>([]);
@@ -40,6 +42,7 @@ export function createIndexingController(options: {
   const seen = new Map<string, string | null>();
   const previouslyNeeded = new Map<string, boolean>();
   let initialized = false, generation = 0, readRevision = 0;
+  let inventoryDue = 0, fullRequested = false;
   let inflight: Promise<void> | undefined;
   let controller: AbortController | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -53,37 +56,46 @@ export function createIndexingController(options: {
     generation++;
     controller?.abort(); clearTimeout(timer);
     controller = new AbortController();
-    initialized = false; inflight = undefined; seen.clear(); previouslyNeeded.clear(); pending.clear();
+    initialized = false; inflight = undefined; fullRequested = false; inventoryDue = 0; seen.clear(); previouslyNeeded.clear(); pending.clear();
     setEntries([]); setUncertain([]); setOpened(false); setError(undefined); setReadError(undefined); setBusy(false); setReviewed([]); setOwner(undefined); setReviewScope("affected");
     if (isEnabled) void refresh();
   });
   onCleanup(() => { generation++; controller?.abort(); clearTimeout(timer); });
 
-  function refresh(): Promise<void> {
+  function refresh(): Promise<void> { return requestRead(true); }
+
+  function requestRead(full: boolean): Promise<void> {
     // A requested refresh invalidates the previous snapshot immediately, even
     // while its transport is pending. Coalesce queued refreshes to the newest.
     const revision = ++readRevision, ticket = generation;
+    fullRequested ||= full;
     if (inflight) return inflight.then(() => {
-      if (ticket === generation && revision === readRevision) return refresh();
+      if (ticket === generation && revision === readRevision) return requestRead(fullRequested);
     });
-    const attempt = readSnapshot(revision).finally(() => { if (inflight === attempt) inflight = undefined; });
+    const readInventory = fullRequested;
+    fullRequested = false;
+    const attempt = readSnapshot(revision, readInventory).finally(() => { if (inflight === attempt) inflight = undefined; });
     inflight = attempt;
     return attempt;
   }
 
-  async function readSnapshot(revision: number) {
+  async function readSnapshot(revision: number, full: boolean) {
     if (!enabled()) return;
     const ticket = generation, signal = controller?.signal;
     clearTimeout(timer);
+    if (full) inventoryDue = Date.now() + INVENTORY_POLL_MS;
     try {
+      const previous = untrack(entries);
       const lanes = await Promise.allSettled([
-        options.relevance()?.inspectRelevanceIndexes({ signal }).then(items => items.map(relevanceEntry)) ?? [],
-        memoryEntries(options, untrack(entries)),
+        full || previous.some(item => item.relevance && indexRunning(item))
+          ? options.relevance()?.inspectRelevanceIndexes({ signal }).then(items => items.map(relevanceEntry)) ?? []
+          : previous.filter(item => item.relevance),
+        full ? memoryEntries(options, previous, signal) : memoryProgress(options.memory(), previous, signal),
       ]);
       if (ticket !== generation || revision !== readRevision || signal?.aborted) return;
       const next = lanes.flatMap((lane, index) => lane.status === "fulfilled" ? lane.value :
         entries().filter(item => index === 0 ? !!item.relevance : item.id.startsWith("memory:"))
-          .map(item => ({ ...item, canStart: false, state: "unavailable" })));
+          .map(item => ({ ...item, canStart: false, state: "unavailable", inspectionUnavailable: true })));
       setReadError(lanes.some(lane => lane.status === "rejected") || next.some(item => item.inspectionUnavailable)
         ? "Some index owners could not be inspected. Refresh to check their saved status." : undefined);
       const changed = next.some(item => item.needsReindex && item.targetKey &&
@@ -96,13 +108,21 @@ export function createIndexingController(options: {
       }
       setUncertain([...pending.keys()]);
       setEntries(next);
+      if (!full && previous.some(item => item.memory && indexRunning(item) &&
+        next.some(value => value.id === item.id && !indexRunning(value) && value.state !== "unavailable"))) {
+        // Only the Memory owner can establish compatibility after completion.
+        // Its saved job status is enough for progress, never for new consent.
+        inventoryDue = 0;
+      }
       if (initialized && changed && !opened()) { setOwner(undefined); setReviewScope("affected"); setReviewed(next.filter(item => item.needsReindex || indexRunning(item)).map(item => item.id)); setOpened(true); }
       initialized = true;
     } catch {
       if (ticket === generation && revision === readRevision) setReadError("Could not read saved index status. Refresh to check progress.");
     } finally {
       if (ticket === generation) {
-        timer = setTimeout(() => void refresh(), 4000);
+        const remaining = Math.max(0, inventoryDue - Date.now());
+        const delay = entries().some(indexRunning) ? Math.min(PROGRESS_POLL_MS, remaining) : remaining;
+        timer = setTimeout(() => void requestRead(Date.now() >= inventoryDue), delay);
       }
     }
   }
@@ -194,13 +214,28 @@ function relevanceEntry(item: RelevanceIndex): IndexEntry {
     completed: item.completedRevisions, total: item.totalRevisions, relevance: item };
 }
 
+/** Existing job observations update progress without rediscovering configuration. */
+async function memoryProgress(memory: MemoryRebuildOperations | undefined, previous: readonly IndexEntry[], signal?: AbortSignal): Promise<IndexEntry[]> {
+  return Promise.all(previous.filter(item => item.id.startsWith("memory:")).map(async item => {
+    if (!memory || !item.jobId || !indexRunning(item)) return item;
+    try {
+      const status = await memory.memoryRebuildStatus(item.jobId, { signal });
+      return { ...item, state: ["queued", "running"].includes(status.jobState) ? "indexing" : status.jobState,
+        canStart: false, inspectionUnavailable: false };
+    } catch {
+      return { ...item, state: "unavailable", canStart: false, inspectionUnavailable: true };
+    }
+  }));
+}
+
 /** The existing Memory owner resolves compatibility and seals its own consent. */
-async function memoryEntries(options: Parameters<typeof createIndexingController>[0], previous: readonly IndexEntry[]): Promise<IndexEntry[]> {
+async function memoryEntries(options: Parameters<typeof createIndexingController>[0], previous: readonly IndexEntry[], signal?: AbortSignal): Promise<IndexEntry[]> {
   const memory = options.memory(), settings = options.settings(), profiles = options.profiles();
   if (!memory || !settings || !profiles) return [];
   const [catalog, snapshots, providers] = await Promise.all([
-    profiles.listSequentialCompositionPresets(), settings.listPluginSettings(), options.providers(),
+    profiles.listSequentialCompositionPresets({ signal }), settings.listPluginSettings({ signal }), options.providers(signal),
   ]);
+  if (signal?.aborted) return [];
   const collections = new Map<string, { pluginId: string; request: MemoryRebuildRequest }>();
   for (const profile of catalog.presets) {
     if (profile.memoryMode !== "bound" || !profile.memoryPluginId || !profile.memoryScopeId) continue;
@@ -215,9 +250,10 @@ async function memoryEntries(options: Parameters<typeof createIndexingController
   return Promise.all([...collections.entries()].map(async ([key, { pluginId, request }]): Promise<IndexEntry> => {
     const id = `memory:${key}`;
     try {
-      const preview = await memory.previewMemoryRebuild(request);
+      const preview = await memory.previewMemoryRebuild(request, { signal });
+      signal?.throwIfAborted();
       const jobId = preview.jobId ?? preview.latestJobId;
-      const status = jobId ? await memory.memoryRebuildStatus(jobId) : undefined;
+      const status = jobId ? await memory.memoryRebuildStatus(jobId, { signal }) : undefined;
       const running = status && ["queued", "running"].includes(status.jobState);
       const needed = preview.resultState === "ready";
       return { id, ownerPluginId: pluginId, source: `Memory · ${request.memoryScopeId}`,

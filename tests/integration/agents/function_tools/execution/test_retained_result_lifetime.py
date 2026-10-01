@@ -97,7 +97,7 @@ class RetainedRemoteResultLifetimeTests(TestCase):
         self.h = self.f.harness
         self.source = _settle(self, self.f)
 
-    def test_expired_catalog_allows_retained_result_but_cannot_authorize_another_invocation(self):
+    def test_expired_catalog_keeps_admitted_run_and_retained_result_authority(self):
         self.h.set_response(
             {
                 "schema_version": 1,
@@ -114,10 +114,7 @@ class RetainedRemoteResultLifetimeTests(TestCase):
         with _expired_catalog(self.source):
             with self.assertRaises(RemoteFunctionToolUnavailable):
                 self.source.require_current()
-            with (
-                self.h.transactions.transaction() as scope,
-                self.assertRaises(FunctionToolAdmissionError),
-            ):
+            with self.h.transactions.transaction() as scope:
                 self.h.admission.require_current(scope, self.f.approved)
             with self.h.transactions.transaction() as scope:
                 self.h.bound.require_current(scope)

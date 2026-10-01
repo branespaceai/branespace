@@ -3,6 +3,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Literal
 
+from branespace.app.runtime.computer.platforms import resolve_local_computer_platform
+
 AGENT_PLUGIN_ID = "ai.branespace.core.agentic_engine"
 AGENT_PROVIDER_ID = "ai.branespace.core.agentic_engine.agent_run"
 SEQUENTIAL_AGENT_PROVIDER_ID = "ai.branespace.core.agentic_engine.agent_run.sequential_trusted_host"
@@ -13,6 +15,7 @@ LOCAL_MEMORY_OBSERVE_PROVIDER_ID = "ai.branespace.memory.local_vector.observe"
 DEFAULT_MEMORY_SCOPE_ID = "default"
 COMPUTER_RESOURCES_STEWARD_PLUGIN_ID = "ai.branespace.core.computer_resources"
 TOOLS_STEWARD_PLUGIN_ID = "ai.branespace.core.tools"
+# Historical v4 lineage is macOS-specific; never derive it from the current host.
 LOCAL_COMPUTER_PLUGIN_ID = "ai.branespace.provider.computer.local_macos"
 LOCAL_COMPUTER_PROVIDER_ID = f"{LOCAL_COMPUTER_PLUGIN_ID}.current_user"
 SPATIAL_SEMANTICS_STEWARD_PLUGIN_ID = "ai.branespace.core.spatial_semantics"
@@ -48,7 +51,7 @@ class OnboardingProviderDefinition:
     suggested_base_url: str | None
 
 
-ONBOARDING_FOUNDATIONS = (
+ONBOARDING_COMMON_FOUNDATIONS = (
     OnboardingFoundationDefinition(
         plugin_id="ai.branespace.core.conversations",
         label="Conversation message source",
@@ -105,11 +108,6 @@ ONBOARDING_FOUNDATIONS = (
         readiness_requirement=RUNTIME_READINESS,
     ),
     OnboardingFoundationDefinition(
-        plugin_id=LOCAL_COMPUTER_PLUGIN_ID,
-        label="Local computer resource",
-        readiness_requirement=RUNTIME_READINESS,
-    ),
-    OnboardingFoundationDefinition(
         plugin_id=LOCAL_RELEVANCE_PLUGIN_ID,
         label="Local vector relevance",
         readiness_requirement=RUNTIME_READINESS,
@@ -117,14 +115,24 @@ ONBOARDING_FOUNDATIONS = (
 )
 ONBOARDING_ACTIVATION_ONLY_PLUGIN_IDS = frozenset(
     foundation.plugin_id
-    for foundation in ONBOARDING_FOUNDATIONS
+    for foundation in ONBOARDING_COMMON_FOUNDATIONS
     if foundation.readiness_requirement == ACTIVATION_READINESS
 )
 ONBOARDING_SOURCE_ONLY_PLUGIN_IDS = frozenset(
     foundation.plugin_id
-    for foundation in ONBOARDING_FOUNDATIONS
+    for foundation in ONBOARDING_COMMON_FOUNDATIONS
     if foundation.readiness_requirement == SOURCE_READINESS
 )
+
+
+def onboarding_foundations() -> tuple[OnboardingFoundationDefinition, ...]:
+    computer = resolve_local_computer_platform()
+    return (
+        *ONBOARDING_COMMON_FOUNDATIONS[:-1],
+        OnboardingFoundationDefinition(computer.plugin_id, computer.label, RUNTIME_READINESS),
+        ONBOARDING_COMMON_FOUNDATIONS[-1],
+    )
+
 
 ONBOARDING_PROVIDERS = (
     OnboardingProviderDefinition(
@@ -162,9 +170,9 @@ ONBOARDING_PROVIDERS = (
         provider_key="anthropic",
         label="Anthropic",
         kind="cloud",
-        support_state="contract_only",
+        support_state="supported",
         plugin_id="ai.branespace.provider.anthropic",
-        model_provider_id=None,
+        model_provider_id="ai.branespace.provider.anthropic.default",
         embedding_provider_id=None,
         connection_type_id="ai.branespace.provider.anthropic.connection.account",
         required_secret_names=("api_key",),
@@ -176,9 +184,9 @@ ONBOARDING_PROVIDERS = (
         provider_key="google",
         label="Google Gemini",
         kind="cloud",
-        support_state="contract_only",
+        support_state="supported",
         plugin_id="ai.branespace.provider.gemini",
-        model_provider_id=None,
+        model_provider_id="ai.branespace.provider.gemini.default",
         embedding_provider_id=None,
         connection_type_id="ai.branespace.provider.gemini.connection.account",
         required_secret_names=("api_key",),

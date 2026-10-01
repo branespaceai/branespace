@@ -11,6 +11,55 @@ import {
   projectedCardBounds,
   rect,
 } from "./fixtures.test.fixture";
+import { RELATION_FOCUS_DIMMED_OPACITY, cardTargetOpacity, cardTargetQuaternion, updateTangentFace } from "./motion";
+
+describe("card pose", () => {
+  test("dims cards outside a relation focus, fades unselected cards, and faces outward cards along their normal", () => {
+    const record = { item: { id: "m1" } };
+    expect(cardTargetOpacity(record, {})).toBe(1);
+    expect(cardTargetOpacity(record, { selectedPrimaryId: "m2" })).toBe(0.34);
+    expect(cardTargetOpacity(record, { focusActive: true, emphasizedPrimaryIds: new Set(["m1"]) })).toBe(1);
+    expect(cardTargetOpacity(record, { focusActive: true })).toBe(RELATION_FOCUS_DIMMED_OPACITY);
+    expect(cardTargetOpacity({ item: { id: "s", semanticAnchor: false } }, { focusActive: true })).toBe(1);
+    const camera = new THREE.PerspectiveCamera(48, 1, 0.1, 100);
+    camera.position.set(0, 0, 10);
+    camera.lookAt(0, 0, 0);
+    camera.updateMatrixWorld();
+    const billboard = cardTargetQuaternion("m1", new THREE.Vector3(3, 0, 0), new Map(), camera);
+    expect(billboard.angleTo(camera.quaternion)).toBeLessThan(1e-9);
+    const outward = cardTargetQuaternion("m1", new THREE.Vector3(3, 0, 0), new Map([["m1", new THREE.Vector3(1, 0, 0)]]), camera);
+    expect(outward.angleTo(camera.quaternion)).toBeGreaterThan(0.5);
+    // A card facing +X at (3, 0, 0) shows the camera at (0, 0, 10) its back;
+    // one facing +Z shows its front; a billboard carries no face at all.
+    const cardElement = document.createElement("button");
+    const faced = { key: "m1", item: { cardElement }, object: { quaternion: outward } };
+    updateTangentFace(faced, new THREE.Vector3(3, 0, 0), new Map([["m1", new THREE.Vector3(1, 0, 0)]]), camera);
+    expect(cardElement.dataset.spatialFace).toBe("back");
+    const toward = cardTargetQuaternion("m1", new THREE.Vector3(3, 0, 0), new Map([["m1", new THREE.Vector3(0, 0, 1)]]), camera);
+    updateTangentFace({ ...faced, object: { quaternion: toward } }, new THREE.Vector3(3, 0, 0), new Map([["m1", new THREE.Vector3(0, 0, 1)]]), camera);
+    expect(cardElement.dataset.spatialFace).toBe("front");
+    updateTangentFace(faced, new THREE.Vector3(3, 0, 0), new Map(), camera);
+    expect(cardElement.dataset.spatialFace).toBeUndefined();
+  });
+});
+
+describe("spatial conversation table view", () => {
+  test("frames the pivot from high above at the home distance, keeping the bearing", () => {
+    const { camera, conversation } = mountConversation(3, 1_000, 640);
+    conversation.setMode("sphere");
+    conversation.update(1 / 60, true);
+    const target = conversation.controls.target.clone();
+    const before = camera.position.clone().sub(target);
+    conversation.frameTable(true);
+    conversation.update(1 / 60, true);
+    const after = camera.position.clone().sub(target);
+    const elevation = THREE.MathUtils.radToDeg(Math.atan2(after.y, Math.hypot(after.x, after.z)));
+    expect(elevation).toBeCloseTo(58, 0);
+    expect(Math.atan2(after.x, after.z)).toBeCloseTo(Math.atan2(before.x, before.z), 3);
+    expect(after.length()).toBeCloseTo(before.length(), 1);
+    conversation.dispose();
+  });
+});
 
 describe("spatial conversation framing", () => {
   test("fits the active 3D layout and focuses a card from its world-space face", () => {

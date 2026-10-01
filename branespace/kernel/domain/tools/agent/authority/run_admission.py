@@ -9,6 +9,7 @@ from typing import Any
 from branespace.kernel.domain.tools.agent.authority.scopes import (
     CONTEXTUAL_FUNCTION_TOOLS_PROFILE,
     FUNCTION_TOOLS_PROFILE,
+    INSTRUCTION_CONTEXT_FUNCTION_TOOLS_PROFILE,
     OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE,
 )
 from branespace.kernel.domain.tools.agent.declarations.bindings import SavedToolBindingSet
@@ -89,6 +90,7 @@ class ToolLeafConsumerRequirement:
         if value["execution_profile"] not in (
             FUNCTION_TOOLS_PROFILE,
             CONTEXTUAL_FUNCTION_TOOLS_PROFILE,
+            INSTRUCTION_CONTEXT_FUNCTION_TOOLS_PROFILE,
             OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE,
         ):
             _invalid()

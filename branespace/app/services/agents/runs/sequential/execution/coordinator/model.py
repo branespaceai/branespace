@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 
+from branespace.app.services.agents.debugging.attribution import capture_profile_coordinates
 from branespace.app.services.agents.runs.sequential.callbacks.model.callback import (
     SequentialAgentModelCallback,
 )
@@ -36,7 +37,24 @@ def _compose_sequential_model_callback(
     relations: SQLiteRelationStore,
     branes: BraneRegistryService,
     lifecycle: SequentialAgentMoveLifecycleOwner,
+    model_input_capture=None,
+    connection=None,
 ) -> SequentialAgentModelCallback:
+    capture_profile = None
+    if model_input_capture is not None and connection is not None:
+        try:
+            turn = prepared.semantic_input.request.get("metadata", {}).get(
+                "branespace.conversation_turn.v1", {}
+            )
+            capture_profile = capture_profile_coordinates(
+                connection,
+                job=prepared.session.job,
+                authority_scope=prepared.session.authority_scope,
+                run_id=prepared.session.run.id,
+                turn_id=turn.get("turn_id"),
+            )
+        except Exception:
+            pass  # Missing diagnostic attribution cannot fail execution.
     return SequentialAgentModelCallback(
         identity=_model_identity(prepared, metadata),
         custody=prepared.model,
@@ -48,6 +66,8 @@ def _compose_sequential_model_callback(
             relation_store=relations,
         ),
         lifecycle=lifecycle,
+        model_input_capture=model_input_capture,
+        capture_profile=capture_profile,
     )
 
 

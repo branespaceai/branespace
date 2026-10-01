@@ -1,15 +1,21 @@
 from __future__ import annotations
 
+import inspect
+import json
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from fastapi.testclient import TestClient
 
 from branespace.app.server.application.main import create_server_app
 from branespace.bootstrap.home.paths import ensure_home
 from branespace.data_layer.sqlite.database.manager import initialize_database
+from branespace.kernel.ports.substrate.secrets import (
+    SecretBackendPreconditionUnavailable,
+    SecretBackendUnavailable,
+)
 from tests.integration.onboarding.test_first_run_runtime_expansion import (
     AUTHORIZATION,
     EXTERNAL_PLUGIN_SOURCE_ROOT,
@@ -21,9 +27,198 @@ from tests.integration.onboarding.test_first_run_runtime_expansion import (
     stage_manifest_plugin,
 )
 from tests.support.secrets.local_http import RecordingSecretVault
+from tests.support.secrets.recording_vault import RecordingReadWriteVault
 
 
 class MultipleModelProvidersTests(unittest.TestCase):
+    def test_prepare_new_cloud_providers_and_apply_independent_embeddings(self) -> None:
+        cases = (("google", "gemini"), ("anthropic", "anthropic"))
+        for key, plugin_name in cases:
+            with (
+                self.subTest(provider=key),
+                tempfile.TemporaryDirectory() as directory,
+                ollama_fixture() as ollama_url,
+            ):
+                root = Path(directory)
+                home = ensure_home(root / ".branespace")
+                initialize_database(home)
+                roots = stage_first_run_bundle_catalogs(root / "catalog-fixture")
+                cloud_root = root / "cloud-provider"
+                stage_manifest_plugin(
+                    EXTERNAL_PLUGIN_SOURCE_ROOT / f"provider.{plugin_name}",
+                    cloud_root / f"provider.{plugin_name}",
+                )
+                roots = (*roots, cloud_root)
+                with patch(
+                    "branespace.app.server.application.main.generate_local_http_command_authority_token",
+                    return_value="local-secret",
+                ):
+                    app = create_server_app(app_home=home, plugin_source_roots=roots)
+                vault = RecordingReadWriteVault()
+                with (
+                    patch(
+                        "branespace.app.services.governance.connections.lifecycle.onboarding.default_secret_vault_registry",
+                        return_value=vault,
+                    ),
+                    patch(
+                        "branespace.app.services.models.provider_account_catalog.queries.default_secret_vault_registry",
+                        return_value=vault,
+                    ),
+                    TestClient(app) as client,
+                ):
+                    initial = client.get("/api/v1/onboarding", headers=AUTHORIZATION).json()
+                    selected = provider(initial, key)
+                    self.assertEqual(selected["support_state"], "supported")
+                    self.assertEqual(
+                        selected["model_provider_id"],
+                        f"ai.branespace.provider.{plugin_name}.default",
+                    )
+                    self.assertIsNone(selected["embedding_provider_id"])
+                    self.assertFalse(selected["runtime_loaded"])
+                    prepared = client.post(
+                        "/api/v1/onboarding/prepare-provider",
+                        headers=AUTHORIZATION,
+                        json={
+                            "provider_key": key,
+                            "settings": {},
+                            "secret_values": {"api_key": "fixture-only-cloud-key"},
+                        },
+                    )
+                    self.assertEqual(prepared.status_code, 200, prepared.text)
+                    self.assertFalse(prepared.json()["restart_required"])
+                    status = client.get("/api/v1/onboarding", headers=AUTHORIZATION).json()
+                    self.assertTrue(provider(status, key)["runtime_loaded"])
+                    self.assertTrue(provider(status, key)["default_connection_available"])
+                    model_id = f"{plugin_name}-fixture-future-model"
+                    provider_id = selected["model_provider_id"]
+                    resolver = next(
+                        item.resolver
+                        for item in app.state.plugin_runtime.loading_result.model_provider_account_catalog_resolvers
+                        if item.provider_id == provider_id
+                    )
+                    if key == "google":
+                        native_catalog = {
+                            "models": [
+                                {
+                                    "name": f"models/{model_id}",
+                                    "supportedGenerationMethods": ["generateContent"],
+                                }
+                            ],
+                        }
+                        transport_name = "request_json"
+                        catalog_result = native_catalog
+                    else:
+                        native_catalog = {
+                            "data": [
+                                {
+                                    "type": "model",
+                                    "id": model_id,
+                                    "created_at": "2026-09-30T00:00:00Z",
+                                }
+                            ],
+                            "has_more": False,
+                        }
+                        transport_name = "run_anthropic_http_transport_process"
+                        catalog_result = json.dumps(native_catalog).encode("utf-8")
+                    # Keep the real mounted resolver and its scoped credential
+                    # context, replacing only the external transport boundary.
+                    transport = Mock(return_value=catalog_result)
+                    with (
+                        patch.dict(
+                            inspect.unwrap(resolver).__globals__,
+                            {transport_name: transport},
+                        ),
+                        patch(
+                            "subprocess.Popen",
+                            side_effect=AssertionError("catalog fixture must not spawn transport"),
+                        ),
+                    ):
+                        catalog = client.post(
+                            f"/api/v1/model-provider-account-catalog/{provider_id}/query",
+                            headers=AUTHORIZATION,
+                            json={"max_models": 10},
+                        )
+                    self.assertEqual(catalog.status_code, 200, catalog.text)
+                    transport.assert_called_once()
+                    self.assertEqual(len(vault.read_refs), 1)
+                    self.assertEqual(catalog.json()["models"][0]["model_id"], model_id)
+                    self.assertNotIn("fixture-only-cloud-key", catalog.text)
+                    applied = client.post(
+                        "/api/v1/onboarding/apply",
+                        headers=AUTHORIZATION,
+                        json={
+                            "inference": {
+                                "provider_key": key,
+                                "model_id": model_id,
+                                "settings": {},
+                                "secret_values": {},
+                            },
+                            "embedding": {
+                                "provider_key": "ollama",
+                                "model_id": MODEL_ID,
+                                "settings": {"base_url": ollama_url},
+                                "secret_values": {},
+                            },
+                        },
+                    )
+                    self.assertEqual(applied.status_code, 200, applied.text)
+                    self.assertFalse(applied.json()["restart_required"])
+                    ready = client.get("/api/v1/onboarding", headers=AUTHORIZATION).json()
+                    self.assertEqual(ready["readiness_state"], "ready")
+                    self.assertEqual(ready["default_inference"]["model_id"], model_id)
+                    self.assertEqual(ready["default_inference"]["provider_key"], key)
+                    self.assertEqual(ready["default_embedding"]["provider_key"], "ollama")
+
+    def test_prepare_provider_distinguishes_vault_precondition_from_uncertain_write(self) -> None:
+        raw_detail = "fixture-only-secret-with-native-error"
+        cases = (
+            (SecretBackendPreconditionUnavailable, "secret_backend_precondition_unavailable"),
+            (SecretBackendUnavailable, "onboarding_rejected"),
+        )
+        for failure_type, failure_code in cases:
+            with self.subTest(failure=failure_type), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                home = ensure_home(root / ".branespace")
+                initialize_database(home)
+                roots = stage_first_run_bundle_catalogs(root / "catalog-fixture")
+                openai_root = root / "openai-catalog"
+                stage_manifest_plugin(
+                    EXTERNAL_PLUGIN_SOURCE_ROOT / "provider.openai",
+                    openai_root / "provider.openai",
+                )
+                with patch(
+                    "branespace.app.server.application.main.generate_local_http_command_authority_token",
+                    return_value="local-secret",
+                ):
+                    app = create_server_app(app_home=home, plugin_source_roots=(*roots, openai_root))
+                vault = RecordingSecretVault()
+                with (
+                    patch(
+                        "branespace.app.services.governance.connections.lifecycle.onboarding.default_secret_vault_registry",
+                        return_value=vault,
+                    ),
+                    patch.object(vault, "store_secret", side_effect=failure_type(raw_detail)) as write,
+                    TestClient(app) as client,
+                ):
+                    response = client.post(
+                        "/api/v1/onboarding/prepare-provider",
+                        headers=AUTHORIZATION,
+                        json={
+                            "provider_key": "openai",
+                            "settings": {},
+                            "secret_values": {"api_key": raw_detail},
+                        },
+                    )
+                    self.assertEqual(response.status_code, 422, response.text)
+                    self.assertEqual(response.json()["state"], "rejected")
+                    self.assertEqual(response.json()["failure_code"], failure_code)
+                    self.assertTrue(response.json()["completed_steps"])
+                    self.assertNotIn(raw_detail, response.text)
+                    self.assertEqual(write.call_count, 1)
+                    self.assertEqual(vault.calls, [])
+                    status = client.get("/api/v1/onboarding", headers=AUTHORIZATION).json()
+                    self.assertFalse(provider(status, "openai")["default_connection_available"])
+
     def test_prepare_additional_provider_apply_defaults_then_save_exact_profiles(self) -> None:
         """Rehearse the Shell's multi-provider sequence through real Core HTTP and storage."""
         with tempfile.TemporaryDirectory() as directory, ollama_fixture() as ollama_url:

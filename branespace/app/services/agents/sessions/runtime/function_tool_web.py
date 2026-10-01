@@ -37,6 +37,8 @@ from branespace.app.services.agents.runs.sequential.preparation.session.diagnost
 )
 from branespace.app.services.agents.sessions.context.function_tool_context import (
     FunctionToolTurnContextOutcomeUnknown,
+    FunctionToolTurnContextPermissionRequired,
+    FunctionToolTurnContextStorageBusy,
     prepare_function_tool_web_turn,
 )
 from branespace.app.services.agents.sessions.contracts.errors import AgentSessionOutcomeUnknown
@@ -160,6 +162,14 @@ class FunctionToolWebInitialSnapshot:
 
 
 @dataclass(frozen=True, slots=True)
+class FunctionToolWebApprovalClosure:
+    state: str
+    revision: int
+    run_id: str
+    worker_generation: str
+
+
+@dataclass(frozen=True, slots=True)
 class FunctionToolWebInitialDecisionReceipt:
     state: str
     challenge_id: str
@@ -207,11 +217,13 @@ class FunctionToolWebTurn:
         attachment_egress_confirmed=False,
         read_requests=(),
         response_construction=None,
+        model_input_capture=None,
     ):
         self._home = resolve_home(home)
         self._roots, self._mounted = tuple(plugin_source_roots), mounted_runtime
         self._catalog, self._presenters = remote_catalog, presenter_registry
         self._computer_gates = computer_process_gates
+        self._model_input_capture = model_input_capture
         self._computer_presenter = None
         self._artifact_presenter = None
         self._live_control = None
@@ -230,6 +242,7 @@ class FunctionToolWebTurn:
         self._decisions = {}
         self._initial_owner = self._custody = None
         self._presenter = self._tool_session = None
+        self._approval_closure = None
         self._turn = None
         self._snapshot = FunctionToolWebInitialSnapshot(0, "preparing", None)
         self._activity = activity_hub
@@ -337,6 +350,13 @@ class FunctionToolWebTurn:
         cutoff = self._wait_deadline(wait_ms)
         if type(after_revision) is not int or after_revision < 0:
             raise FunctionToolWebTurnUnavailable()
+        if wait_ms == 0:
+            with self._condition:
+                if after_revision > self._snapshot.revision:
+                    raise FunctionToolWebTurnUnavailable()
+                result = self._snapshot
+            self._require_surface(**surface)
+            return result
         with self._condition:
             if after_revision > self._snapshot.revision or self._waiters >= _MAX_WAITERS:
                 raise FunctionToolWebTurnUnavailable()
@@ -442,6 +462,11 @@ class FunctionToolWebTurn:
         ):
             raise FunctionToolWebTurnUnavailable()
         return presenter, session
+
+    def closed_approval_presentation(self, **selectors):
+        from .function_tool_closed_presentation import closed_approval_presentation
+
+        return closed_approval_presentation(self, **selectors)
 
     def _serve(self):
         service = AgentSessionService(app_home=self._home, plugin_source_roots=self._roots)
@@ -562,6 +587,7 @@ class FunctionToolWebTurn:
                         computer_process_gates=self._computer_gates,
                         computer_presenter_factory=self._computer_presenter_factory,
                         live_control_ready=self._live_control_ready,
+                        model_input_capture=self._model_input_capture,
                     )
                     self._publish(
                         "outcome_unknown"
@@ -618,6 +644,11 @@ class FunctionToolWebTurn:
                         initial_approval_expired=isinstance(
                             error, _FunctionToolInitialApprovalExpired
                         ),
+                        context_permission_required=isinstance(
+                            error, FunctionToolTurnContextPermissionRequired
+                        ),
+                        context_storage_busy=stage == "context"
+                        and type(error) is FunctionToolTurnContextStorageBusy,
                     )
                 except Exception:
                     unknown = True
@@ -635,6 +666,9 @@ class FunctionToolWebTurn:
                         resource.close()
                     except Exception:
                         self._publish("outcome_unknown")
+            from .function_tool_closed_presentation import retain_approval_closure
+
+            retain_approval_closure(self)
             with self._condition:
                 self._blocks = self._pending = self._tool_session = None
                 self._initial_owner = self._custody = self._presenter = None
@@ -811,7 +845,16 @@ class FunctionToolWebTurn:
             self._presenter, self._tool_session = presenter, session
         self._publish("running")
 
-    def _fail_unpublished_turn(self, service, claimed, *, unknown, initial_approval_expired=False):
+    def _fail_unpublished_turn(
+        self,
+        service,
+        claimed,
+        *,
+        unknown,
+        initial_approval_expired=False,
+        context_permission_required=False,
+        context_storage_busy=False,
+    ):
         with self._condition:
             unapproved_expiry = (
                 initial_approval_expired
@@ -829,6 +872,8 @@ class FunctionToolWebTurn:
             claimed,
             unknown=unknown,
             initial_approval_expired=unapproved_expiry,
+            context_permission_required=context_permission_required,
+            context_storage_busy=context_storage_busy,
         )
 
     def _publish(self, state, *, prepare_result=None, turn_id=None):

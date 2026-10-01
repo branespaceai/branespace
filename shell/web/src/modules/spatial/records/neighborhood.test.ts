@@ -51,6 +51,7 @@ function domainOperations(list = async () => recordCatalog): DomainRecordOperati
 
 function context(revision: number, freshness: "current" | "refreshing" = "current") {
   return {
+    active: true,
     focus: { sessionId: "session", conversationRevision: revision },
     neighborhood: null,
     neighborhoodFreshness: freshness,
@@ -99,12 +100,141 @@ function feedbackHarness(
     },
     ...options,
   }, changed);
-  owner.mount(document.createElement("div"), document.createElement("section"));
+  owner.mount(document.createElement("div"), document.createElement("section"), document.createElement("section"), vi.fn());
   return { owner, changed, feedback: () => feedback(), authorization: () => authorization(), unsubscribe };
 }
 
 describe("record neighborhood lifetime", () => {
   afterEach(() => { document.body.replaceChildren(); vi.restoreAllMocks(); vi.useRealTimers(); });
+
+  test("leaving a pending conversation lookup cannot start a hidden record query", async () => {
+    let active = true;
+    const pending = deferred<ReturnType<typeof neighborhoodFixture>>();
+    const queryMessages = vi.fn(() => pending.promise);
+    const queryRecords = vi.fn(async () => page(1));
+    const { owner: records } = feedbackHarness(queryRecords);
+    const session = sessionFixture();
+    const messages = new SpatialNeighborhoodController({
+      sessionId: session.summary.sessionId, query: queryMessages,
+      candidateGeneration: new SpatialCandidateGeneration(), queryLane: new SpatialNeighborhoodQueryLane(),
+      abortSignal: new AbortController().signal, isActive: () => active,
+      isDisposed: () => false, isProfileLoading: () => false,
+      getSession: () => session, request: requestFixture,
+      onChange: () => records.sync({ ...context(1), active,
+        focus: { sessionId: session.summary.sessionId, conversationRevision: 1 },
+        items: context(1).items.map(item => ({ ...item,
+          target: { ...item.target, sessionId: session.summary.sessionId },
+        })),
+        neighborhood: messages.projection, neighborhoodFreshness: messages.freshness,
+      }),
+    });
+    try {
+      messages.refresh(session);
+      await flushPromises();
+      expect(queryMessages).toHaveBeenCalledOnce();
+      expect(queryRecords).not.toHaveBeenCalled();
+      active = false;
+      messages.release();
+      await flushPromises();
+      expect(queryRecords).not.toHaveBeenCalled();
+      active = true;
+      messages.prepareActivation();
+      messages.refresh(session);
+      pending.resolve(neighborhoodFixture());
+      await flushPromises();
+      expect(queryRecords).toHaveBeenCalledOnce();
+      expect(records.freshness).toBe("current");
+    } finally { messages.dispose(); records.dispose(); }
+  });
+
+  test.each(["busy", "indexing", "unknown"] as const)("hidden views pause %s admission without replaying uncertain reads", async state => {
+    vi.useFakeTimers();
+    const error = state === "busy" ? new SpatialRelevanceQueryBusy()
+      : state === "indexing" ? new SpatialRelevanceIndexingPending() : new Error("Response lost");
+    const query = vi.fn().mockRejectedValueOnce(error).mockResolvedValue(page(1));
+    const { owner } = feedbackHarness(query);
+    try {
+      owner.sync(context(1));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(query).toHaveBeenCalledOnce();
+      owner.sync({ ...context(1), active: false });
+      await vi.advanceTimersByTimeAsync(20_000);
+      expect(query).toHaveBeenCalledOnce();
+      owner.sync(context(1));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(query).toHaveBeenCalledTimes(state === "unknown" ? 1 : 2);
+      owner.sync(context(1));
+      await vi.advanceTimersByTimeAsync(20_000);
+      expect(query).toHaveBeenCalledTimes(state === "unknown" ? 1 : 2);
+    } finally { owner.dispose(); }
+  });
+
+  test.each(["busy", "unknown"] as const)("a dispatched read may settle %s while hidden without cancellation or replay", async state => {
+    vi.useFakeTimers();
+    const pending = deferred<SpatialSemanticRecordNeighborhoodV2>();
+    const query = vi.fn().mockReturnValueOnce(pending.promise).mockResolvedValue(page(1));
+    const { owner } = feedbackHarness(query);
+    try {
+      owner.sync(context(1));
+      await vi.advanceTimersByTimeAsync(0);
+      const signal = query.mock.calls[0]![0].signal;
+      owner.sync({ ...context(1), active: false });
+      expect(signal.aborted).toBe(false);
+      pending.reject(state === "busy" ? new SpatialRelevanceQueryBusy() : new DOMException("Read interrupted", "AbortError"));
+      await vi.advanceTimersByTimeAsync(20_000);
+      expect(query).toHaveBeenCalledOnce();
+      owner.sync(context(1));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(query).toHaveBeenCalledTimes(state === "unknown" ? 1 : 2);
+    } finally { owner.dispose(); }
+  });
+
+  test("hidden views defer catalogs and unchanged active snapshots reuse them", async () => {
+    const list = vi.fn(async () => recordCatalog);
+    const records = domainOperations(list);
+    const query = vi.fn(async () => page(1));
+    const { owner } = feedbackHarness(query, { domainRecords: () => records });
+    try {
+      owner.sync({ ...context(1), active: false });
+      await flushPromises();
+      expect(list).not.toHaveBeenCalled();
+      expect(query).not.toHaveBeenCalled();
+      owner.sync(context(1));
+      await flushPromises();
+      owner.sync(context(1));
+      owner.sync(context(1));
+      await flushPromises();
+      expect(list).toHaveBeenCalledOnce();
+      expect(query).toHaveBeenCalledOnce();
+    } finally { owner.dispose(); }
+  });
+
+  test("reactivation revalidates a changed focus before a late hidden result can become current", async () => {
+    const oldRead = deferred<SpatialSemanticRecordNeighborhoodV2>();
+    const currentRead = deferred<SpatialSemanticRecordNeighborhoodV2>();
+    const query = vi.fn().mockReturnValueOnce(oldRead.promise).mockReturnValueOnce(currentRead.promise);
+    const { owner } = feedbackHarness(query);
+    try {
+      owner.sync(context(1));
+      await flushPromises();
+      owner.sync({ ...context(2), active: false });
+      oldRead.resolve(page(1));
+      await flushPromises();
+      expect(query).toHaveBeenCalledOnce();
+      owner.sync(context(2));
+      expect(query).toHaveBeenCalledTimes(2);
+      expect(query.mock.calls[1]![0].conversationRevision).toBe(2);
+      expect(owner.freshness).toBe("refreshing");
+      currentRead.resolve(page(2));
+      await flushPromises();
+      expect(owner.neighborhood).toEqual(page(2));
+      expect(owner.freshness).toBe("current");
+      owner.sync({ ...context(2), active: false });
+      owner.sync(context(2));
+      await flushPromises();
+      expect(query).toHaveBeenCalledTimes(2);
+    } finally { owner.dispose(); }
+  });
 
   test.each([true, false])("validates optional score metadata before publishing record projections (%s)", async valid => {
     const projection = page(1);
@@ -401,7 +531,7 @@ describe("record neighborhood lifetime", () => {
       queryPagedSpatialSemanticRecordNeighborhood: query,
       querySpatialSemanticRecordNeighborhood: async () => { throw new Error("Unexpected v1 query"); },
     };
-    owner.mount(document.createElement("div"), document.createElement("section"));
+    owner.mount(document.createElement("div"), document.createElement("section"), document.createElement("section"), vi.fn());
     try {
       owner.sync(context(1));
       await vi.advanceTimersByTimeAsync(21_000);
@@ -439,7 +569,7 @@ describe("record neighborhood lifetime", () => {
     const owner = new SpatialRecordNeighborhood({
       domainRecords: () => records, semanticRecords: () => semantic, catalogRevision: () => revision,
     }, vi.fn());
-    owner.mount(document.createElement("div"), document.createElement("section"));
+    owner.mount(document.createElement("div"), document.createElement("section"), document.createElement("section"), vi.fn());
     try {
       owner.sync(context(1));
       await vi.advanceTimersByTimeAsync(0);
@@ -479,7 +609,7 @@ describe("record neighborhood lifetime", () => {
     const owner = new SpatialRecordNeighborhood({
       domainRecords: () => records, semanticRecords: () => semantic,
     }, vi.fn());
-    owner.mount(document.createElement("div"), document.createElement("section"));
+    owner.mount(document.createElement("div"), document.createElement("section"), document.createElement("section"), vi.fn());
     try {
       owner.sync(context(1));
       await vi.advanceTimersByTimeAsync(6_000);
@@ -531,7 +661,7 @@ describe("record neighborhood lifetime", () => {
     const owner = new SpatialRecordNeighborhood({
       domainRecords: () => records, semanticRecords: () => semantic,
     }, vi.fn());
-    owner.mount(document.createElement("div"), document.createElement("section"));
+    owner.mount(document.createElement("div"), document.createElement("section"), document.createElement("section"), vi.fn());
     try {
       owner.sync(context(1));
       await vi.advanceTimersByTimeAsync(0);
@@ -574,7 +704,7 @@ describe("record neighborhood lifetime", () => {
       domainRecords: () => records, semanticRecords: () => semantic,
       subscribeRelevanceAuthorizationInvalidation: () => ({ dispose: unsubscribe }),
     }, changed);
-    owner.mount(document.createElement("div"), document.createElement("section"));
+    owner.mount(document.createElement("div"), document.createElement("section"), document.createElement("section"), vi.fn());
     owner.sync(context(1));
     owner.dispose();
     catalog.resolve(emptyCatalog);
@@ -601,7 +731,7 @@ describe("record neighborhood lifetime", () => {
     const owner = new SpatialRecordNeighborhood({
       domainRecords: () => records, semanticRecords: () => semantic,
     }, changed);
-    owner.mount(document.createElement("div"), document.createElement("section"));
+    owner.mount(document.createElement("div"), document.createElement("section"), document.createElement("section"), vi.fn());
     try {
       owner.sync(context(1));
       await vi.waitFor(() => expect(query).toHaveBeenCalledOnce());

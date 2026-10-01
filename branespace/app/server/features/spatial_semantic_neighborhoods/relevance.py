@@ -5,6 +5,7 @@ from pathlib import Path
 from branespace.app.services.agents.sessions.projections.corpus_revision import (
     read_agent_session_corpus_revision,
 )
+from branespace.app.services.relevance.query.admission import relevance_lane_is_proved_busy
 from branespace.app.services.relevance.query.coordinator import RelevanceCoordinationLaneState
 from branespace.app.services.relevance.query.focus import (
     RelevanceCompletedFocusUnavailable,
@@ -44,6 +45,7 @@ from branespace.surfaces.http.features.relevance.spatial_semantic_neighborhoods.
     SpatialSemanticNeighborhoodEndpointDenied,
     SpatialSemanticNeighborhoodEndpointNeedsAttention,
     SpatialSemanticNeighborhoodEndpointPending,
+    SpatialSemanticNeighborhoodEndpointSourceRefreshPending,
     SpatialSemanticNeighborhoodEndpointSourceUnavailable,
     SpatialSemanticNeighborhoodEndpointUnavailable,
     SpatialSemanticNeighborhoodNodeProjection,
@@ -129,6 +131,8 @@ class AppRelevanceMessageNeighborhoodEndpoint:
                     caller_coordinate=caller_coordinate,
                     source_plugin_ids=(MESSAGE_SOURCE_PLUGIN_ID,),
                 )
+                if result.source_refresh_pending:
+                    raise SpatialSemanticNeighborhoodEndpointSourceRefreshPending
                 lane = next(
                     (
                         lane
@@ -141,12 +145,7 @@ class AppRelevanceMessageNeighborhoodEndpoint:
                     lane is None
                     or lane.state is not RelevanceCoordinationLaneState.RESPONSE_ACCEPTED
                 ):
-                    if (
-                        lane is not None
-                        and lane.state is RelevanceCoordinationLaneState.PREPARATION_UNAVAILABLE
-                        and lane.reason_code == "relevance.query_busy"
-                        and lane.request is None
-                    ):
+                    if relevance_lane_is_proved_busy(result, lane):
                         raise SpatialSemanticNeighborhoodEndpointBusy
                     if lane is not None and lane.reason_code == "relevance.indexing_pending":
                         raise SpatialSemanticNeighborhoodEndpointPending

@@ -2,23 +2,34 @@ from __future__ import annotations
 
 import tempfile
 import unittest
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
 from branespace.app.services.extensions.runtime import ProviderHandlerReference
 from branespace.app.services.governance.capabilities.invocations.queries import (
+    _invoke_provider_handler_membrane,
     invoke_provider_handler,
 )
 from branespace.app.services.governance.connection_context import (
+    ProviderAccountCatalogContext,
     ProviderInvocationContext,
     RuntimeConnectionResolutionError,
 )
 from branespace.app.services.governance.connection_context import queries as connection_queries
+from branespace.app.services.governance.connections.lifecycle.queries import (
+    connection_record_result,
+)
 from branespace.kernel.domain.capabilities.capability_invocations import (
     CapabilityInvocationRequestEnvelope,
 )
 from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
+from branespace.kernel.domain.substrate.connections import (
+    ConnectionRecord,
+    connection_binding_digest,
+)
+from branespace.kernel.domain.substrate.secrets import SecretValue
 
 CALLER_PLUGIN_ID = "ai.example.bound_connection_caller"
 CAPABILITY_NAME = "example.bound_connection"
@@ -181,6 +192,214 @@ class BoundProviderConnectionContextTests(unittest.TestCase):
             {"connection_type_id": BOUND_CONNECTION_TYPE_ID},
         )
         resolve.assert_called_once()
+
+
+class CapturedConnectionValidationTests(unittest.TestCase):
+    def record(self):
+        return ConnectionRecord(
+            connection_id="conn_" + "a" * 32,
+            display_name="Synthetic connection",
+            connection_type_id=BOUND_CONNECTION_TYPE_ID,
+            declaring_plugin_id=PROVIDER_PLUGIN_ID,
+            connection_type_digest="sha256:" + "1" * 64,
+            status="active",
+            settings={},
+            secret_refs={"api_key": "env:SYNTHETIC_A"},
+            created_at="2026-09-29T00:00:00Z",
+            updated_at="2026-09-29T00:00:00Z",
+        )
+
+    def resolve(self, record):
+        self.enterContext(
+            patch.object(
+                connection_queries,
+                "resolve_activated_connection_type",
+                return_value=SimpleNamespace(plugin_id=PROVIDER_PLUGIN_ID),
+            )
+        )
+        return self.enterContext(
+            patch.object(
+                connection_queries,
+                "resolve_global_default_connection",
+                return_value=SimpleNamespace(
+                    available=True, connection=connection_record_result(record)
+                ),
+            )
+        )
+
+    def context(self, validator, vault, guard=lambda: True):
+        return ProviderInvocationContext(
+            app_home=Path("/synthetic-unused"),
+            plugin_source_roots=(),
+            selected_provider_plugin_id=PROVIDER_PLUGIN_ID,
+            vault=vault,
+            operation_authority_guard=guard,
+            connection_record_validator=validator,
+        )
+
+    def test_membrane_rejects_captured_other_account_after_default_changes_back(self):
+        approved = self.record()
+        other = replace(
+            approved,
+            connection_id="conn_" + "b" * 32,
+            secret_refs={"api_key": "env:SYNTHETIC_B"},
+        )
+        current = [approved]
+        resolved = self.resolve(approved)
+        seen, released = [], []
+        vault = FailOnAccessVault()
+
+        def capture_during_change(**_values):
+            current[0] = other
+            captured = current[0]
+            current[0] = approved
+            return SimpleNamespace(available=True, connection=connection_record_result(captured))
+
+        resolved.side_effect = capture_during_change
+
+        def exact_record(record):
+            seen.append(record)
+            if (record.connection_id, connection_binding_digest(record)) != (
+                approved.connection_id,
+                connection_binding_digest(approved),
+            ):
+                raise ValueError("private connection selection detail")
+
+        def handle(_request, context):
+            connection = context.require_default_connection(BOUND_CONNECTION_TYPE_ID)
+            released.append(connection.settings)
+            connection.require_secret("api_key")
+            return {"state": "must-not-succeed"}
+
+        with tempfile.TemporaryDirectory() as directory:
+            preparation, request = invocation_inputs(Path(directory))
+            result = _invoke_provider_handler_membrane(
+                preparation=preparation,
+                request_envelope=request,
+                handler_ref=ProviderHandlerReference(
+                    provider_id=PROVIDER_ID,
+                    provider_plugin_id=PROVIDER_PLUGIN_ID,
+                    capability_name=CAPABILITY_NAME,
+                    handler=handle,
+                ),
+                plugin_source_roots=(),
+                vault=vault,
+                operation_authority_guard=lambda: current[0] == approved,
+                connection_record_validator=exact_record,
+            )
+        self.assertEqual(seen, [other])
+        self.assertEqual(released, [])
+        self.assertEqual(vault.accesses, [])
+        self.assertEqual(result.invocation_state, "provider_failed")
+        self.assertNotIn("private connection", repr(result))
+
+    def test_changed_credential_binding_is_rejected_even_with_same_connection_id(self):
+        approved = self.record()
+        changed = replace(approved, secret_refs={"api_key": "env:SYNTHETIC_B"})
+        self.resolve(changed)
+        vault = FailOnAccessVault()
+
+        def exact_record(record):
+            if connection_binding_digest(record) != connection_binding_digest(approved):
+                raise ValueError
+
+        context = self.context(exact_record, vault)
+        self.addCleanup(context._invalidate_operation_scope)
+        with self.assertRaisesRegex(RuntimeConnectionResolutionError, "^connection unavailable$"):
+            context.require_default_connection(BOUND_CONNECTION_TYPE_ID)
+        self.assertEqual(vault.accesses, [])
+
+    def test_account_catalog_rejects_captured_other_account_and_keeps_secret_fence(self):
+        approved = self.record()
+        other = replace(approved, secret_refs={"api_key": "env:SYNTHETIC_B"})
+        resolver = self.resolve(other)
+        vault, checks, allowed = FailOnAccessVault(), [], [True]
+
+        def exact_record(record):
+            checks.append(record)
+            if not allowed[0] or connection_binding_digest(record) != connection_binding_digest(
+                approved
+            ):
+                raise ValueError
+
+        context = ProviderAccountCatalogContext(
+            app_home=Path("/synthetic-unused"),
+            plugin_source_roots=(),
+            selected_provider_id=PROVIDER_ID,
+            selected_provider_plugin_id=PROVIDER_PLUGIN_ID,
+            bound_connection_type_id=BOUND_CONNECTION_TYPE_ID,
+            vault=vault,
+            connection_record_validator=exact_record,
+        )
+        self.addCleanup(context._invalidate_operation_scope)
+        with self.assertRaises(RuntimeConnectionResolutionError):
+            context.require_bound_connection()
+        resolver.return_value = SimpleNamespace(
+            available=True, connection=connection_record_result(approved)
+        )
+        connection = context.require_bound_connection()
+        allowed[0] = False
+        with self.assertRaises(RuntimeConnectionResolutionError):
+            connection.require_secret("api_key")
+        self.assertEqual(checks, [other, approved, approved])
+        self.assertEqual(vault.accesses, [])
+        context._invalidate_operation_scope()
+        allowed[0] = True
+        with self.assertRaises(RuntimeConnectionResolutionError):
+            connection.require_secret("api_key")
+        self.assertEqual(checks, [other, approved, approved])
+        self.assertEqual(vault.accesses, [])
+
+    def test_validator_rechecks_captured_record_before_each_secret_and_scope_closure(self):
+        approved = self.record()
+        resolved = self.resolve(approved)
+        allowed, checks = [True], []
+        vault = FailOnAccessVault()
+
+        def exact_record(record):
+            checks.append(record)
+            if not allowed[0]:
+                raise ValueError("private validation failure")
+
+        context = self.context(exact_record, vault)
+        self.addCleanup(context._invalidate_operation_scope)
+        connection = context.require_default_connection(BOUND_CONNECTION_TYPE_ID)
+        allowed[0] = False
+        with self.assertRaisesRegex(RuntimeConnectionResolutionError, "^connection unavailable$"):
+            connection.require_secret("api_key")
+        self.assertEqual(checks, [approved, approved])
+        resolved.assert_called_once()
+        self.assertEqual(vault.accesses, [])
+        context._invalidate_operation_scope()
+        allowed[0] = True
+        with self.assertRaisesRegex(RuntimeConnectionResolutionError, "^secret unavailable$"):
+            connection.require_secret("api_key")
+        self.assertEqual(checks, [approved, approved])
+        self.assertEqual(vault.accesses, [])
+
+    def test_exact_record_succeeds_and_nonvalidator_results_fail_closed(self):
+        approved = self.record()
+        self.resolve(approved)
+        reads, checks = [], []
+
+        def read(reference):
+            reads.append(reference)
+            return SecretValue("synthetic-secret")
+
+        context = self.context(
+            lambda record: checks.append(record), SimpleNamespace(read_secret=read)
+        )
+        self.addCleanup(context._invalidate_operation_scope)
+        connection = context.require_default_connection(BOUND_CONNECTION_TYPE_ID)
+        self.assertEqual(connection.require_secret("api_key").reveal(), "synthetic-secret")
+        self.assertEqual(checks, [approved, approved])
+        self.assertEqual(len(reads), 1)
+        for result in (False, True, 1):
+            with self.subTest(result=result):
+                context = self.context(lambda _record, result=result: result, FailOnAccessVault())
+                self.addCleanup(context._invalidate_operation_scope)
+                with self.assertRaises(RuntimeConnectionResolutionError):
+                    context.require_default_connection(BOUND_CONNECTION_TYPE_ID)
 
 
 class FailOnAccessVault:

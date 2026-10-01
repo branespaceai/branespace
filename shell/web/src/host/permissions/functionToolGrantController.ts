@@ -32,7 +32,9 @@ export function createFunctionToolGrantController(props: {
   const [checkingControls, setCheckingDefaults] = createSignal(false);
   const [checkingTools, setCheckingTools] = createSignal(false);
   const [toolsChanged, setToolsChanged] = createSignal(false);
+  const [catalogBlocker, setCatalogBlocker] = createSignal<{ profile: FunctionToolProfile; target: NonNullable<FunctionToolCatalogReadinessError["target"]> }>();
   const [mutating, setMutating] = createSignal(false);
+  const [authorizationConfirmed, setAuthorizationConfirmed] = createSignal(false);
   const [notice, setNotice] = createSignal<{
     severity: "warning" | "info";
     text: string;
@@ -63,6 +65,7 @@ export function createFunctionToolGrantController(props: {
     props.onBusyChange?.(value);
   }
   function invalidate() {
+    setAuthorizationConfirmed(false);
     generation += 1;
     if (request && postingRequest === request) uncertain = true;
     request?.abort();
@@ -73,6 +76,7 @@ export function createFunctionToolGrantController(props: {
     setCheckingDefaults(false);
     setCheckingTools(false);
     setToolsChanged(false);
+    setCatalogBlocker(undefined);
     setBusy(false);
     setNotice(uncertain ? { severity: "warning", text: UNKNOWN } : undefined);
   }
@@ -136,6 +140,7 @@ export function createFunctionToolGrantController(props: {
     expected: number,
     active: AbortController,
   ) {
+    setCatalogBlocker(undefined);
     setCheckingTools(true);
     await operations.refreshFunctionToolCatalogs({
       presetId: profile.presetId,
@@ -167,6 +172,8 @@ export function createFunctionToolGrantController(props: {
   }
   function readFailure(error: unknown) {
     clearReview();
+    setCatalogBlocker(error instanceof FunctionToolCatalogReadinessError && error.state !== "catalog_caller_unavailable" && error.target
+      ? { profile: props.profile, target: error.target } : undefined);
     if (error instanceof FunctionToolProfileToolsChangedError) setToolsChanged(true);
     const message = error instanceof FunctionToolProfileToolsChangedError ||
       error instanceof FunctionToolCatalogReadinessError ? error.message
@@ -178,6 +185,7 @@ export function createFunctionToolGrantController(props: {
     const operations = props.operations;
     const source = props.runControls;
     if (!operations || !source || reading() || mutating()) return;
+    setAuthorizationConfirmed(false);
     const profile = props.profile;
     const expected = ++generation;
     request?.abort();
@@ -213,6 +221,7 @@ export function createFunctionToolGrantController(props: {
     if (!operations || !source || !captured || !writable()) return;
     if (requirement && (!revocable() || !captured.requirements.includes(requirement) ||
       requirement.grantStatus !== "active" || requirement.grantRevision === null)) return;
+    setAuthorizationConfirmed(false);
     const profile = props.profile;
     const expected = ++generation;
     const active = (request = new AbortController());
@@ -269,6 +278,7 @@ export function createFunctionToolGrantController(props: {
         });
       if (generation !== expected || request !== active) return;
       if (active.signal.aborted) throw new FunctionToolGrantMutationError("outcome_unknown");
+      setAuthorizationConfirmed(!requirement);
       setNotice({ severity: "info", text: requirement
         ? "Permission revoked for every consumer of this exact grant. Review current permissions to see the result."
         : "Permissions allowed. You can return to your conversation.",
@@ -300,7 +310,8 @@ export function createFunctionToolGrantController(props: {
   }
   return {
     allowance, lifetime, review, expired, reading, checkingControls, checkingTools,
-    mutating, notice, toolsChanged, validPolicy, writable, revocable, inspect,
+    catalogTarget: () => catalogBlocker()?.profile === props.profile ? catalogBlocker()?.target : undefined,
+    mutating, authorizationConfirmed, notice, toolsChanged, validPolicy, writable, revocable, inspect,
     authorize: () => change(), revoke: change,
   };
 }

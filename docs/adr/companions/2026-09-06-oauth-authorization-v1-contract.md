@@ -813,6 +813,22 @@ reauthorization. `offline_access` is added only with refresh opt-in and explicit
 server support. New reviews retain their exact protected-resource metadata record
 and previously granted scope set alongside the requested scopes. No metadata read
 grants these permissions: the user must approve the new browser review.
+
+The 2026-09-29 scope-choice amendment gives an explicitly empty registration
+choice precedence when no previously granted scopes exist: the request remains
+unnamed, including with advertised scopes and refresh opt-in. The provider's
+consent page chooses permissions; the returned set binds the new generation.
+Fresh review parents include `scope_request_policy=registration_choice_v1`
+alongside the resource record and previous grants. Historical parents without
+that field retain their recorded derivation (discovery requirements when those
+two evidence fields exist, otherwise registration defaults). The discriminator
+is covered by the approval digest and current-review equality; historical decoding
+does not grant new consent. Named defaults and nonempty previous grants retain
+the union rule above, and refresh retains exact equality. The trusted client
+configuration explicitly distinguishes choosing permissions at sign-in from
+requesting named scopes. Authorization inspection may expose only the closed
+quarantine diagnostic for the latest operation, never token or candidate material;
+`scope_changed` explains that a new permission review is needed.
 Compatibility validates the full normalized documents and exact registration;
 it supplies no browser consent, credential use or refresh grant.
 
@@ -1278,6 +1294,17 @@ name UTF-8. Content-Length, chunked and close-delimited bodies each retain the
 128-byte size-line bound. These are transport compatibility limits, not claims
 that the rejected wire forms are all forbidden by HTTP. This reader supplies
 neither discovery approval nor permission to select a candidate.
+
+The response-cookie amendment on 2026-09-28 applies to every Core OAuth HTTP
+reader: public metadata, the resource probe, client setup, token exchange,
+refresh and typed protected-resource reads. Each still applies the field-name,
+ASCII and header-size checks to `Set-Cookie`, then discards the field before the
+duplicate rule, so a repeated cookie no longer rejects. A discarded field is
+never stored, returned, logged or sent back; requests still carry no Cookie
+field and no reader keeps a cookie jar. Every other duplicate or folded field
+still rejects, and `WWW-Authenticate` keeps its combining rule. The pinned
+`header_rules` values and policy digests are unchanged because they govern the
+admitted fields. The independent MCP data-plane policy is not changed.
 
 User-agent navigation is separate: the trusted presenter may launch only the
 exact sealed authorization endpoint and public parameter commitment under the
@@ -3567,7 +3594,9 @@ This is a fixed description of the implemented host transport and public-address
 classifier, not ordinary configuration, a selectable policy, a destination proof,
 or a capability grant. Numeric limits in the host reader are taken from this
 immutable value. The other fields describe the fixed wire/TLS/parser behavior;
-they do not enable switches or alternate transports. The classifier still
+they do not enable switches or alternate transports. Its `header_rules` value
+governs admitted fields; the 2026-09-28 response-cookie amendment discards
+`Set-Cookie` before that rule. The classifier still
 requires the standard library's global classification and rejects reserved,
 multicast, unspecified, loopback, link-local and scoped addresses, in addition
 to the explicit excluded networks and IPv6 restriction below.
@@ -3912,10 +3941,14 @@ phase `browser_ceremony`, and maximum canonical size 262,144 bytes. Its parents
 contain every discovery-review parent plus exactly `discovery_approval_digest`,
 `registration_record`, `issuer_selection_record`, `issuer_selection_digest`,
 `network_binding`, `network_binding_digest`, `requested_scopes`, `allow_refresh`,
-and `bearer_response_guard_digest`. The full registration, issuer evidence and
+and `bearer_response_guard_digest`. Fresh reviews also retain
+`protected_resource_metadata_record`, `previously_granted_scopes`, and
+`scope_request_policy=registration_choice_v1` under the scope-choice amendment
+above. Historical records lacking that discriminator retain their original
+derivation. The full registration, issuer evidence and
 network binding are independently checked against their canonical ancestors.
-Requested scopes are the selected registration's default scopes; refresh is a
-separate Boolean choice shown in this review. Consumed approval expiry cannot
+Requested scopes follow that recorded rule; refresh is a separate Boolean choice
+shown in this review. Consumed approval expiry cannot
 revoke an already admitted callback, but the pending-attempt deadline and all
 current parent/fence checks still apply.
 

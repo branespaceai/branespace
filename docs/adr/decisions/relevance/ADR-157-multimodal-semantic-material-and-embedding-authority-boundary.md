@@ -6,6 +6,9 @@ Date: 2026-09-04
 
 Accepted
 
+Amended by ADR-161 on 2026-09-30 for verified multimodal semantic compatibility
+across releases; exact current runtime and separate multimodal grants remain required.
+
 In-place amended on 2026-09-23 after the owner requested capability-driven
 image indexing with the existing text-only behavior preserved.
 
@@ -20,12 +23,10 @@ ADR-097, ADR-117, ADR-118, ADR-128, ADR-136, ADR-148, ADR-150, ADR-152, ADR-154,
 
 ## Context
 
-ADR-156 admits exact semantic facets but leaves media materialization open.
-`model.embed.v1` accepts text only; ADR-140's thumbnail enrichment follows text
-ranking, and ADR-155 defers image-only discovery. Local image artifacts, scanned
-documents, and shared CRM/ERP media need semantic retrieval beside their canonical
-authority, without each client downloading and re-embedding a shared corpus.
-Storage selection cannot authorize decoding, model use, or downstream disclosure.
+ADR-156 leaves media materialization open; `model.embed.v1` is text-only,
+ADR-140 enriches text rankings with thumbnails, and ADR-155 defers image-only discovery.
+Image artifacts, scans and shared media need retrieval beside canonical authority.
+Storage selection grants no decoding, model use or downstream disclosure.
 
 Widening the text contract would reinterpret existing grants and vector spaces.
 Raw plugin vectors cannot prove source provenance or comparability. These concrete
@@ -163,11 +164,14 @@ or alleged compatibility is insufficient. Vectors with different space
 digests are never compared, stored in one generation, or merged by raw score.
 ADR-156 may fuse their ordinal ranks while retaining each original space.
 
-Changing any committed rule creates a new vector space and projection
-generation. Existing vectors remain historical projection data until retired;
-they are never relabeled. An ANN algorithm or parameter change may rebuild an
-index from retained exact same-space vectors without re-embedding, but it
-creates a new index generation and cannot change score semantics.
+Semantic changes create a new space and generation. Under ADR-161, a historical
+multimodal descriptor may remain exact only when successful activation provenance
+and both immutable stages verify, and substituting only its verified artifact leaf
+into the current descriptor reconstructs its digest. Every other leaf, including
+modalities, alignment and purpose-specific preprocessing, must agree. Text proof
+never authorizes multimodal use. Current bindings and grants remain separate.
+Vectors are never relabeled. ANN changes may rebuild from exact same-space vectors
+without re-embedding, but require a new index generation and unchanged score semantics.
 
 ### Materialization, Custody, And Egress
 
@@ -275,12 +279,8 @@ similarity relation.
 
 - **Widen `model.embed.v1` in place.** Rejected because historical contracts,
   grants, providers, presets, and vector-space identities are text-only.
-- **Allow plugins to contribute vectors directly.** Rejected because a float
-  array does not prove source version, model, preprocessing, alignment,
-  authorization, freshness, or freedom from poisoning.
-- **Copy every remote image into a host index.** Rejected because shared
-  authorities should compute beside their corpus and ADR-154 forbids a local
-  record mirror.
+- **Plugin-contributed vectors.** Floats prove neither source, model, preprocessing, alignment, authority, freshness nor freedom from poisoning.
+- **Host-copy remote images.** Shared authorities compute beside their corpus; ADR-154 forbids a local record mirror.
 - **Require one universal text-image model.** Rejected because independent
   authorities and specialist domains may require different spaces or
   non-vector relevance, whose raw scores are not comparable.

@@ -11,6 +11,7 @@ from typing import Any, Protocol
 from branespace.app.services.extensions.runtime.facets.relevance_provider_facets import (
     RelevanceProviderRuntimeFacetValidationError,
 )
+from branespace.app.services.extensions.runtime.mounted.mount import MountedPluginRuntime
 from branespace.app.services.models.embedding.bound_invocations import (
     _invoke_presealed_model_embedding,
     _PresealedModelEmbeddingChild,
@@ -257,6 +258,7 @@ def prepare_relevance_host_local_query_execution_binding(
     revalidate_release_currentness: Callable[[], None],
     revalidate_recovery_currentness: Callable[[], None] | None = None,
     vault: SecretVault | None = None,
+    _mounted_runtime: MountedPluginRuntime | None = None,
 ) -> RelevanceQueryLocalExecutionBinding:
     """Prepare one query binding without exposing paths, DB handles, or model routes."""
 
@@ -325,6 +327,7 @@ def prepare_relevance_host_local_query_execution_binding(
                 text_inputs=text_inputs,
                 command_origin=INTERNAL_RELEVANCE_QUERY_COMMAND_ORIGIN,
                 vault=vault,
+                _mounted_runtime=_mounted_runtime,
                 pre_provider_revalidation=lambda: _embedding_revalidation(
                     operation,
                     operation_authority_guard=operation_authority_guard,

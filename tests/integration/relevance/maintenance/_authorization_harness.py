@@ -8,6 +8,10 @@ from tests.integration.relevance.maintenance._fixtures import (
 
 
 class LegacyAuthorizedMaintenanceHarness:
+    def source_is_fully_promoted(self, **_values):
+        # Synthetic state-machine fixtures always exercise full planning.
+        return False
+
     def _authority_scope_for_record(self, record):
         return SimpleNamespace(record=record)
 

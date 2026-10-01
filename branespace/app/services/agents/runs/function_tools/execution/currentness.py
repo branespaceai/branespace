@@ -88,6 +88,7 @@ from branespace.kernel.domain.tools.agent.authority.initial_consent import (
     FUNCTION_TOOL_TURN_RUN_BOUND_EVENT_TYPE,
 )
 from branespace.kernel.domain.tools.agent.authority.scopes import (
+    INSTRUCTION_CONTEXT_FUNCTION_TOOLS_PROFILE,
     OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE,
 )
 from branespace.kernel.domain.tools.agent.values.primitives import require_correlation_id
@@ -320,7 +321,7 @@ class FunctionToolRunCurrentness:
                 if result_release:
                     remote._require_result_release_with_observations(remote_observations)
                 else:
-                    remote._require_current_with_observations(remote_observations)
+                    remote._require_admitted_run_current_with_observations(remote_observations)
                 active_plugins.add(remote.binding.payload["provider_plugin_id"])
         # Configuration metadata is fixed, but changes during the independent
         # Computer, Memory or remote checks must stop this retained Run too.
@@ -487,10 +488,10 @@ class FunctionToolRunCurrentness:
 
     def _require_native_role(self, role):
         if role is SequentialMoveRole.COMPUTER_ARTIFACT_ACQUISITION:
-            if (
-                self._profile.record.document.execution_profile
-                != OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE
-            ):
+            if self._profile.record.document.execution_profile not in {
+                OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE,
+                INSTRUCTION_CONTEXT_FUNCTION_TOOLS_PROFILE,
+            }:
                 raise FunctionToolSessionUnavailable("function_tool_session_native_unavailable")
             return
         if (
@@ -554,7 +555,14 @@ class FunctionToolRunCurrentness:
             self._require_live_worker(allow_ready=False)
             with runtime_currentness_transaction(self._transactions) as scope:
                 self.read_current_boundary(scope, ())
-                self._model_move(move_id, callback_ordinal, MoveState.COMPLETED, role=role)
+                terminal_state = MoveState.COMPLETED
+                if role is SequentialMoveRole.MEMORY_RECALL:
+                    move = self._runtime.get_move(move_id)
+                    if move is not None and move.state is MoveState.FAILED:
+                        # Return the exact failed receipt to the Memory adapter,
+                        # which raises its fatal typed result without any payload.
+                        terminal_state = MoveState.FAILED
+                self._model_move(move_id, callback_ordinal, terminal_state, role=role)
             return True
         except Exception:
             return False

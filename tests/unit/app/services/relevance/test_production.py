@@ -19,6 +19,7 @@ from branespace.app.services.relevance.maintenance.contracts import (
     RelevanceEmbeddingPermissionNeeded,
     RelevanceHostProjectionMaintenanceUnavailable,
     RelevanceHostProjectionRouteDrifted,
+    RelevanceHostProjectionSourceAdvanced,
     RelevanceSettingsReviewNeeded,
 )
 from branespace.app.services.relevance.maintenance.planning import (
@@ -40,9 +41,13 @@ from branespace.app.services.relevance.sources.coordinates import (
     RelevanceHostLocalSourceCoordinate,
 )
 from branespace.data_layer.sqlite.database.manager import initialize_database_with_result
+from branespace.data_layer.sqlite.extensions.domain_records.store import (
+    SQLiteDomainRecordProjectionStore,
+)
 from branespace.data_layer.sqlite.governance.permissions.scoped_store import (
     ScopedPermissionGrantReadError,
 )
+from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
 from branespace.kernel.domain.extensions.domain_records import (
     DomainRecordDisplayDeclaration,
     DomainRecordTypeDeclaration,
@@ -681,6 +686,62 @@ class ProductionRelevanceCompositionTests(unittest.TestCase):
         resolver._ranking_request.assert_not_called()
         resolver._invoke_planner.assert_not_called()
 
+    def test_source_mutation_between_coordinate_and_count_is_safe_replanning(self):
+        composition = self.lifecycle_composition()
+        resolver = composition.maintenance_runtime.service._planner._complete_provider_plan.__self__
+        initialize_database_with_result(resolver._app_home)
+        activated_source = source(
+            semantic_facets=(
+                replace(
+                    facets()[0],
+                    material_selector="/name",
+                    presentable_source_relation_type="example.record.has_version",
+                ),
+            )
+        )
+        coordinate = replace(_coordinate(activated_source), corpus_revision=0)
+        selected = MagicMock()
+        resolver._revalidate_embedding_preplan = MagicMock(return_value=selected)
+        resolver._ranking_request = MagicMock()
+        resolver._invoke_planner = MagicMock()
+        sealed_route = MagicMock()
+        sealed_route.dataset.source_plugin_id = activated_source.source_plugin_id
+        # Another source transaction commits after coordinate capture, before the
+        # production resolver opens its independent, revision-fenced count read.
+        with resolver._database_sessions.existing() as connection:
+            event = SQLiteEventStore(connection).append(
+                event_type="example.record.changed",
+                actor_id="test",
+                source="kernel.domain_records",
+                payload={"schema_version": 1},
+            )
+            SQLiteDomainRecordProjectionStore(connection).advance_corpus_revision(
+                source_event_sequence=event.sequence,
+            )
+        with self.assertRaisesRegex(
+            RelevanceHostProjectionSourceAdvanced,
+            "source corpus advanced",
+        ):
+            resolver.complete_provider_plan(
+                source=activated_source,
+                activated_records=(_activated_record(),),
+                sealed_route=sealed_route,
+                source_coordinate=coordinate,
+                generation=1,
+                embedding_preplan=MagicMock(),
+                require_maintenance_authorization=lambda: None,
+            )
+        resolver._ranking_request.assert_not_called()
+        resolver._invoke_planner.assert_not_called()
+        self.assertEqual(
+            resolver._source_item_upper_bound(
+                source=activated_source,
+                activated_records=(_activated_record(),),
+                source_coordinate=replace(coordinate, corpus_revision=1),
+            ),
+            0,
+        )
+
     def test_ranking_revalidation_rejects_same_space_target_or_binding_drift(
         self,
     ) -> None:
@@ -720,18 +781,23 @@ class ProductionRelevanceCompositionTests(unittest.TestCase):
         resolver._app_home = Path("/tmp/production-relevance-query-authority-test")
         resolver._plugin_source_roots = ()
         resolver._vault = None
+        resolver._mounted_runtime = object()
         selected = MagicMock()
         selected.target.digest = _digest("1")
         selected.binding.digest = _digest("2")
         selected.binding.payload = {"binding": "exact"}
         selected.authority_scope = MagicMock()
         resolver._revalidate_ranking = MagicMock(return_value=selected)
+        resolver._ranking_request = MagicMock()
+        resolver._invoke_planner = MagicMock()
         promoted = MagicMock()
         promoted.authorization.target_generation.generation = 2
         promoted.authorization.payload = {
             "embedding_target_digest": _digest("1"),
             "embedding_binding_digest": _digest("2"),
         }
+        resolver._invoke_planner.return_value.ranking_descriptor = promoted.ranking_descriptor
+        local_guard = MagicMock()
         scope = MagicMock()
         scope.digest = _digest("3")
         scope.payload = {"scope": "exact"}
@@ -740,23 +806,28 @@ class ProductionRelevanceCompositionTests(unittest.TestCase):
         with (
             patch.object(resolver, "_embedding_preplan", return_value=MagicMock()),
             patch(
-                "branespace.app.services.relevance.runtime.production._PresealedModelEmbeddingChild",
+                "branespace.app.services.relevance.runtime.query_binding._PresealedModelEmbeddingChild",
                 return_value=MagicMock(),
             ),
             patch(
-                "branespace.app.services.relevance.runtime.production."
+                "branespace.app.services.relevance.runtime.query_binding."
                 "build_relevance_host_projection_maintenance_authority_scope",
                 return_value=scope,
             ),
             patch(
-                "branespace.app.services.relevance.runtime.production."
+                "branespace.app.services.relevance.runtime.query_binding."
                 "require_relevance_host_projection_maintenance_authorization",
             ) as require_authorization,
             patch(
-                "branespace.app.services.relevance.runtime.production."
+                "branespace.app.services.relevance.runtime.query_binding."
                 "prepare_relevance_host_local_query_execution_binding",
                 return_value=binding,
             ) as prepare_binding,
+            patch(
+                "branespace.app.services.relevance.runtime.query_binding."
+                "prepare_query_recovery_revalidation",
+                return_value=local_guard,
+            ),
         ):
             result = resolver.resolve_query_binding(
                 sealed_route=MagicMock(),
@@ -764,6 +835,9 @@ class ProductionRelevanceCompositionTests(unittest.TestCase):
                 promoted_record=promoted,
             )
             self.assertIs(result, binding)
+            self.assertIs(
+                prepare_binding.call_args.kwargs["_mounted_runtime"], resolver._mounted_runtime
+            )
             self.assertEqual(require_authorization.call_count, 1)
 
             revalidate_operation_authority = prepare_binding.call_args.kwargs[
@@ -776,15 +850,31 @@ class ProductionRelevanceCompositionTests(unittest.TestCase):
             self.assertEqual(require_authorization.call_count, 2)
             self.assertEqual(resolver._revalidate_ranking.call_count, 1)
             revalidate_release_currentness()
-            self.assertEqual(require_authorization.call_count, 3)
-            self.assertEqual(resolver._revalidate_ranking.call_count, 2)
+            self.assertEqual(local_guard.call_count, 2)
+            self.assertEqual(resolver._revalidate_ranking.call_count, 1)
+            for _ in range(3):
+                revalidate_release_currentness()
+            self.assertEqual(resolver._revalidate_ranking.call_count, 1)
+            self.assertEqual(resolver._invoke_planner.call_count, 4)
+            local_guard.side_effect = [None, ValueError("connection changed during planner")]
+            with self.assertRaises(ValueError):
+                revalidate_release_currentness()
+            local_guard.side_effect = None
+            resolver._invoke_planner.return_value.ranking_descriptor = object()
+            with self.assertRaisesRegex(RuntimeError, "plan is no longer current"):
+                revalidate_release_currentness()
+            resolver._invoke_planner.return_value.ranking_descriptor = promoted.ranking_descriptor
             require_authorization.side_effect = RelevanceHostProjectionMaintenanceUnavailable(
                 "maintenance permission revoked"
             )
             with self.assertRaises(RelevanceHostProjectionMaintenanceUnavailable):
                 revalidate_operation_authority()
+            local_guard.side_effect = RelevanceHostProjectionMaintenanceUnavailable(
+                "embedding dependency changed"
+            )
             with self.assertRaises(RelevanceHostProjectionMaintenanceUnavailable):
                 revalidate_release_currentness()
+            self.assertEqual(resolver._invoke_planner.call_count, 6)
 
         resolver._revalidate_ranking.assert_called()
 

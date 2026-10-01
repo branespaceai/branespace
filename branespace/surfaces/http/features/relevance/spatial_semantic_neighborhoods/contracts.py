@@ -39,6 +39,10 @@ class SpatialSemanticNeighborhoodEndpointBusy(SpatialSemanticNeighborhoodEndpoin
     """The query was not dispatched because its route is occupied."""
 
 
+class SpatialSemanticNeighborhoodEndpointSourceRefreshPending(SpatialSemanticNeighborhoodEndpointError):
+    """The query is proved undispatched after its source snapshot changed."""
+
+
 class SpatialSemanticNeighborhoodEndpointNeedsAttention(SpatialSemanticNeighborhoodEndpointError):
     pass
 
@@ -137,6 +141,7 @@ __all__ = (
     "SpatialSemanticNeighborhoodEndpointError",
     "SpatialSemanticNeighborhoodEndpointNeedsAttention",
     "SpatialSemanticNeighborhoodEndpointNotFound",
+    "SpatialSemanticNeighborhoodEndpointSourceRefreshPending",
     "SpatialSemanticNeighborhoodEndpointSourceUnavailable",
     "SpatialSemanticNeighborhoodEndpointUnavailable",
     "SpatialSemanticNeighborhoodNodeProjection",

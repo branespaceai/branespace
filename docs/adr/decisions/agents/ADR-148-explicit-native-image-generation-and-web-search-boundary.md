@@ -6,6 +6,10 @@ Date: 2026-08-29
 
 Accepted
 
+Amended in place on 2026-09-29, with ADR-131 and ADR-159, for live native-tool
+discovery and explicit, one-use local-operator compatibility checks. Existing
+Agent grants, contract packages and role schemas remain exact.
+
 Amended by ADR-159 on 2026-09-15 for function-tool Profile preparation only:
 native-tool options may be retained as configuration observations for unchanged
 release, settings and selected connection dependencies. Credential access,
@@ -31,24 +35,50 @@ Amended by ADR-159 on 2026-09-06: the generic-tool exclusion gains only separate
 
 ## Context
 
-`model.infer.v1` is intentionally text-only and owns no tools. Passing a provider-native `tools` array through that contract would hide additional network effects, output types, authority, cost, and provenance behind an old
-grant and an old digest. Letting the Agent call a provider SDK directly would
-instead bypass Core routing, policy, connection custody, contract validation,
-and Moves.
+`model.infer.v1` is text-only. Hidden provider tools would expand old grants and
+digests with new effects, types, costs and provenance; direct SDK calls would
+bypass Core routing, policy, connection custody, validation and Moves. Raster
+artifacts and untrusted search evidence require distinct custody and contracts.
 
-Image generation and Web search also have materially different results. One
-returns bounded binary content that may become a durable artifact; the other
-returns bounded untrusted external evidence. A single generic provider-tool
-envelope would erase those differences and become an ambient extension point.
-
-The admission gate is met. An ordinary conversation and the OpenAI provider
-are concrete consumers; the change introduces new public contracts, exact
-authority, Agent roles, profile identities, egress, and artifact custody.
-Deferral, hidden provider tools, trusted-host reconstruction, and two explicit
-capabilities have materially different safety and portability tradeoffs. The
-choice is independent of one prompt, model family, endpoint, or provider.
+Ordinary conversations and OpenAI are concrete consumers. The admission gate
+is met because public contracts, authority, roles, profile identities, egress
+and artifact custody change. Deferral, hidden tools, trusted-host reconstruction
+and explicit capabilities have different safety and portability tradeoffs;
+the choice is independent of any prompt, model family, endpoint or provider.
 
 ## Decision
+
+### Observed Compatibility Without Model-Name Allowlists
+
+Native-tool options v2 may link an exact same-plugin account-catalog provider
+with the same connection type. V2 separates `available`, `unverified` and
+`unavailable`; v1 keeps its closed vocabulary. Catalog presence and names prove
+no support. Exact provider-advertised support may be available; otherwise an
+operator may check one exact account-visible candidate and tool contract.
+
+This dedicated local-operator command uses explicit consent naming provider,
+model and capability after disclosing fixed synthetic content and possible
+charges. It is not an Agent Run or generic invoker. Kernel policy admits only
+registered high-risk image/search providers, without synthetic plugin grants.
+The host consumes one durable operation reservation before the typed provider
+membrane. Duplicate identities never dispatch again; unsettled reservations
+remain outcome-unknown across restart. No automatic retry, fallback model,
+user content, profile mutation or grant is permitted.
+
+The host validates the exact contract response; the provider must establish
+actual native tool execution, not merely HTTP/text success. Only metadata-only
+terminal receipts persist; image bytes and search text are discarded. Success
+binds provider/plugin, manifest/runtime revision, contract, model, connection
+binding digest and lifecycle event revision, and fixed test-template digest.
+Canonical facts validate unchanged receipts across restart. They prove observed
+compatibility, not current health, entitlement or authorization: aliases may
+change, and normal invocation validation/failure rules remain. Transient failure
+neither proves unsupported status nor revokes older compatible evidence.
+Explicit `unavailable` provider metadata always wins.
+
+Catalogs remain transient. Local receipt inspection repeats no network discovery
+or paid probes during preparation/invocation. Source/connection changes invalidate
+old evidence without deleting grants or silently changing saved selections.
 
 ### Two Closed Capabilities, Never A Generic Tool
 
@@ -117,7 +147,7 @@ does not start a Run or invoke a provider. Revocation is independently
 persistent and does not revoke unrelated model, context, image, search, or
 computer authority.
 
-Each invocation creates one just-in-time ADR-123 Move for its exact bound role.
+Each Agent invocation creates one just-in-time ADR-123 Move for its exact bound role.
 The Move and ordinary capability facts retain metadata-only intent and terminal
 provenance; prompt, query, image bytes, answer, sources, provider bodies, and
 secrets do not enter generic durable facts. A provider and Engine perform no
@@ -175,18 +205,14 @@ compatibility, preset availability, new binding, preparation, or dispatch. A sep
 recognize an existing durable record only from its complete exact historical package coordinates; doing so confers no
 current authority. Core never mixes a historical component with the current text-v4/contextual-v5 pair.
 
-The Agentic Engine alone interprets the current user goal, decomposes it,
-chooses whether either role is causally necessary, supplies its bounded prompt
-or query, consumes typed observations, verifies the result, and replans within
-the Run. Core does not detect picture/search words, synthesize provider tools,
-choose queries, rewrite prompts, or infer intent. The Engine receives only the
-two typed callbacks, not a capability registry, provider id, service locator,
-or generic role invoker.
-
-Prior conversation, Memory, accepted artifacts, available roles, and earlier
-tool results remain context and evidence. They cannot independently trigger a
-new search, image, retry, mutation, or publication. The current submitted user
-turn remains the sole operative goal.
+The Engine alone interprets and decomposes the current goal, determines causal
+tool need, supplies bounded prompts/queries, consumes typed observations,
+verifies and replans. Core detects no picture/search words, synthesizes no tools,
+chooses no queries, rewrites no prompts and infers no intent. The Engine gets
+only typed callbacks, never a registry, provider id, service locator or generic invoker.
+Prior conversation, Memory, artifacts, roles and earlier results remain evidence;
+they cannot independently trigger search, images, retry, mutation or publication.
+Only the current submitted user turn is operative.
 
 ### Provider Compatibility Is Explicit
 
@@ -194,14 +220,13 @@ An account model listing proves only that an id exists for that account. Model
 name prefixes, family substrings, pricing pages, text-inference success, or
 provider defaults never prove support for either capability. A provider owns
 the bounded compatibility declaration for each exact capability/model pair and
-must reject an unsupported pair before sending content.
+must reject a declared unsupported pair before sending content. Unverified
+pairs admit only the explicit synthetic check above.
 
-An independent Web-search provider instead owns one or more explicit search
-target identities. Its compatibility declaration applies to that exact target
-and contract; it neither imports nor enumerates the leaf provider's models.
-Core binds the independently selected target and the Engine consumes only the
-typed callback, so an Ollama leaf model and a Brave search target remain two
-separate providers, connections, grants, effects, and provenance chains.
+An independent Web-search provider declares support for its own exact search
+targets/contracts, never importing or enumerating leaf-provider models. Core
+binds that target; the Engine receives only the typed callback. An Ollama leaf
+and Brave search retain separate providers, connections, grants, effects and provenance.
 
 For either same-provider or independent routes, provider compatibility alone
 does not make a connection-bound option ready. The host also resolves the exact
@@ -234,72 +259,42 @@ name, media type, size, and digest cross the worker callback as Engine evidence.
 The Engine receives no object-store handle, data URL, artifact id, path, or
 publication authority.
 
-After successful Run settlement, Core merges each generated image draft with
-the same bounded all-or-none artifact publication transaction governed by
-ADR-144 and ADR-147. The exact bytes become durable only there. Cancellation,
-denial, invalid output, failed Run settlement, or publication failure publishes
-nothing. A published image then follows ADR-145 context, preview, download,
-retention, and explicit next-turn exclusion rules without a special browser
-artifact universe.
+Only successful Run settlement admits drafts to ADR-144/147's bounded all-or-none
+artifact transaction; bytes become durable only there. Cancellation, denial,
+invalid output, failed settlement or publication publishes nothing. Published
+images follow ADR-145 context, preview, download, retention and explicit next-turn
+exclusion rules, without a special browser artifact universe.
 
-This specialized native-image source may publish its one validated image of at
-most 8,388,608 bytes. It does not widen ADR-144's generic provider-authored
-artifact-draft limits of 786,432 bytes per draft and 2 MiB aggregate, or any
-computer/workspace output limit. Those independent sources keep their exact
-contracts and validation paths.
+The native-image source may publish one validated image of at most 8,388,608 bytes.
+ADR-144's generic limits remain 786,432 bytes per draft and 2 MiB aggregate;
+computer/workspace limits and independent-source contracts/validation stay exact.
 
 ### Search Results Are Bounded Untrusted Evidence
 
-The Web-search callback returns only its validated answer and ordered source
-records to the live Engine worker. The Engine treats both as untrusted evidence
-and may include ordinary Markdown links in its final response. URLs confer no
-browser, network, computer, instruction, citation-correctness, or truth
-authority. Core does not fetch, execute, persist as a new source database, or
-silently enrich them.
-
-The completed conversation message remains ordinary conversation truth about
-what the Agent said, not proof that a linked claim is true. A future durable
-research-source or citation graph requires its own admitted ownership and
-contract; it is not fabricated by this first bounded search capability.
+Only validated answers and ordered source records reach the live Engine as
+untrusted evidence; final responses may include ordinary Markdown links. URLs
+confer no browser, network, computer, instruction, citation-correctness or truth
+authority. Core neither fetches, executes, silently enriches nor stores them in a
+new source database. Conversation truth records what the Agent said, not proof
+of linked claims. A durable research-source/citation graph requires separately
+admitted ownership and a contract.
 
 ## Alternatives Considered
 
-### Pass Provider Tools Through `model.infer`
-
-Rejected because old text-inference contracts and grants would silently gain
-new effects, output types, provider custody, and cost. Tool order and output
-parsing would also become provider protocol visible to generic callers.
-
-### Let The Engine Import Provider Code Or Invoke Any Capability
-
-Rejected because it bypasses Core contracts and authority and gives one plugin
-ambient reach into every present and future provider.
-
-### Use Trusted-Host Programs For Every Image And Search
-
-Rejected because local programs are not equivalent to a selected provider's
-native service, require broader computer authority, and obscure provider/model
-egress and provenance.
-
-### Add One Generic Provider-Tool Contract
-
-Rejected because raster bytes and external search evidence have different
-validation, authority, custody, and persistence. An open name/payload map would
-be an unbounded plugin RPC protocol.
-
-### Infer Support From Model Names Or Account Catalogs
-
-Rejected because names and availability change independently from endpoint and tool compatibility. False positives disclose content before discovering the
-mismatch.
+| Rejected alternative | Reason |
+| --- | --- |
+| Pass provider tools through `model.infer` | Old contracts and grants would silently gain effects, output types, custody and costs; generic callers would receive provider-specific ordering and parsing. |
+| Let the Engine import provider code or invoke any capability | Bypasses Core contracts and authority, giving one plugin ambient reach into present and future providers. |
+| Use trusted-host programs for every image and search | Not equivalent to the selected native service; requires broader computer authority and obscures provider/model egress and provenance. |
+| Add one generic provider-tool contract | Raster bytes and search evidence differ in validation, authority, custody and persistence; an open name/payload map becomes unbounded plugin RPC. |
+| Infer support from names or account catalogs | Names and availability change independently of endpoint/tool compatibility; false positives disclose content before discovering the mismatch. |
 
 ## Consequences
 
 A compatible model in an ordinary durable Agent conversation can use native raster generation and bounded
-provider-mediated Web search without turning Core into a prompt router or the Engine into an ambient capability
-client. Generated raster bytes reuse the durable artifact/Shell preview path; search evidence remains bounded and
-explicitly untrusted.
+provider-mediated Web search. Core remains outside prompt routing; the Engine gains no ambient capability access.
+Raster bytes reuse durable artifacts and Shell previews; search evidence stays bounded and explicitly untrusted.
 
-The cost is additive image v2 and current Agent identities, exact grants and roles, compatibility declarations, Run-scoped
-image custody, and typed observations while predecessors remain readable. Audio, video, file search, code interpreters,
-browser automation, arbitrary functions, source archives, citation graphs, parallel tools, and generic discovery
-remain out.
+The cost is additive image v2/Agent identities, exact grants and roles, compatibility evidence, Run-scoped image custody
+and typed observations; predecessors remain readable. Audio, video, file search, code interpreters, browser automation,
+arbitrary functions, source archives, citation graphs, parallel tools and generic discovery remain out.

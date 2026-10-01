@@ -323,8 +323,13 @@ class OnboardingStatusTests(unittest.TestCase):
         providers = {provider.provider_key: provider for provider in result.providers}
         self.assertEqual(providers["openai"].support_state, "supported")
         self.assertEqual(providers["ollama"].support_state, "supported")
-        self.assertEqual(providers["anthropic"].support_state, "contract_only")
-        self.assertEqual(providers["google"].support_state, "contract_only")
+        for key, plugin in (("anthropic", "anthropic"), ("google", "gemini")):
+            self.assertEqual(providers[key].support_state, "supported")
+            self.assertEqual(
+                providers[key].model_provider_id, f"ai.branespace.provider.{plugin}.default"
+            )
+            self.assertIsNone(providers[key].embedding_provider_id)
+            self.assertEqual(providers[key].suggested_model_ids, ())
         self.assertEqual(providers["openai"].required_secret_names, ("api_key",))
         self.assertEqual(
             providers["openai"].suggested_model_ids,

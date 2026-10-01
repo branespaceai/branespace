@@ -1,13 +1,40 @@
 """Content-free local diagnostics for relevance maintenance and exact recovery."""
 
 import logging
+import re
+import sys
 from contextlib import suppress
 from pathlib import Path
+from types import ModuleType
 
-from branespace.data_layer.sqlite.database.manager import DatabaseSessionError
+from branespace.data_layer.sqlite.database.manager import database_error_identity
 
 _LOGGER = logging.getLogger(__name__)
-_CORE_PREFIX = str(Path(__file__).resolve().parents[4]) + "/"
+_CORE_ROOT = Path(__file__).resolve().parents[4]
+_CORE_PREFIX = str(_CORE_ROOT) + "/"
+_HOST_MODULE = re.compile(r"branespace(?:\.[A-Za-z_][A-Za-z0-9_]*)+")
+
+
+def _host_site(trace) -> str | None:
+    """Identify an actual loaded host namespace, never an arbitrary traceback path."""
+    namespace = trace.tb_frame.f_globals
+    name = namespace.get("__name__")
+    if type(name) is not str or len(name) > 256 or _HOST_MODULE.fullmatch(name) is None:
+        return None
+    module = sys.modules.get(name)
+    if type(module) is not ModuleType or vars(module) is not namespace:
+        return None
+    filename = trace.tb_frame.f_code.co_filename
+    if namespace.get("__file__") != filename:
+        return None
+    relative_name = name.removeprefix("branespace.")
+    source = _CORE_ROOT.joinpath(*relative_name.split("."))
+    if Path(filename) not in {source.with_suffix(".py"), source / "__init__.py"}:
+        return None
+    line = trace.tb_lineno
+    if type(line) is not int or not 1 <= line <= 1_000_000:
+        return None
+    return f"{relative_name}:{line}"
 
 
 def failure_evidence(error: Exception) -> tuple[str, str, str]:
@@ -18,8 +45,12 @@ def failure_evidence(error: Exception) -> tuple[str, str, str]:
         if current is None or id(current) in seen:
             break
         seen.add(id(current))
-        if type(current) is DatabaseSessionError and current.sqlite_error_name is not None:
-            database_errors.append(f"{current.sqlite_error_name}:{current.sqlite_error_code}")
+        database_identity = database_error_identity(current)
+        if database_identity is not None:
+            name, code = database_identity
+            label = name if code is None else f"{name}:{code}"
+            if label not in database_errors:
+                database_errors.append(label)
         # Never print arbitrary exception class names: plugins may define them
         # from private data. These fixed builtin families are diagnostic only.
         families.append(
@@ -50,14 +81,9 @@ def failure_evidence(error: Exception) -> tuple[str, str, str]:
         )
         trace = current.__traceback__
         while trace is not None:
-            code = trace.tb_frame.f_code
-            if code.co_filename.startswith(_CORE_PREFIX):
-                # Module identities distinguish the many commands.py and
-                # queries.py files without exposing installation paths.
-                module = code.co_filename[len(_CORE_PREFIX) :].removesuffix(".py")
-                site = f"{module.replace('/', '.')}:{trace.tb_lineno}"
-                if site not in sites:
-                    sites.append(site)
+            site = _host_site(trace)
+            if site is not None and site not in sites:
+                sites.append(site)
             trace = trace.tb_next
         current = current.__cause__ or current.__context__
     return (

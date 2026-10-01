@@ -470,7 +470,9 @@ def _prepare_initial_consent(
             authority,
             artifact_inputs,
             construction,
-            execution_facts=admit_function_tool_execution_facts(binding),
+            execution_facts=admit_function_tool_execution_facts(
+                binding, memory_evidence=None if memory is None else memory.disclosure_evidence()
+            ),
             remote=remote,
         )
         result.require_current(now=issued)

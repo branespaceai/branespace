@@ -20,6 +20,22 @@ const route: ChannelRoute = { route_id: "route-one", revision: 1, state: "enable
 describe("host-owned channel setup", () => {
   afterEach(() => { disposers.splice(0).reverse().forEach(dispose => dispose()); document.body.replaceChildren(); vi.restoreAllMocks(); });
 
+  test("shared setup identifies the host computer while preserving provider-specific facts", async () => {
+    const { operations } = mount([route]);
+    expect(document.body.textContent).toContain("Checking the host computer…");
+    await ready();
+    expect(document.body.textContent).toContain("The computer running Branespace hosts the connection.");
+    expect(document.body.textContent).toContain("keep the host computer awake");
+    button("Pair another conversation").click();
+    expect(document.body.textContent).toContain("1. Prepare the host computer");
+    expect(document.querySelector('[aria-label="Host computer readiness"]')).not.toBeNull();
+    expect(document.body.textContent).toContain("Review Mac access");
+    button("Continue").click();
+    expect(document.body.textContent).toContain("Final responses and status leave the host computer through the messaging service.");
+    expect(document.body.textContent).toContain("Complete action details leave the host computer.");
+    expect(vi.mocked(operations.channelSetupCommand).mock.calls.map(call => call[0].operation)).toEqual(["inspect_native"]);
+  });
+
   test("a pairing with an older Profile offers explicit pairing recovery instead of enable", async () => {
     const { operations } = mount([{ ...route, state: "paused", profile_revision: "revision-older" }]);
     await ready();
@@ -217,7 +233,7 @@ describe("host-owned channel setup", () => {
     vi.mocked(operations.channelSetupCommand).mockRejectedValueOnce(new Error("private backend exception"));
     button("Confirm and continue").click();
     await waitFor(() => document.body.textContent!.includes("Could not load conversations"));
-    expect(document.body.textContent).toContain("Use Back to check this Mac's Messages read access");
+    expect(document.body.textContent).toContain("Use Back to check the host computer's channel setup");
     expect(document.body.textContent).not.toContain("uncertain outcome");
     expect(document.body.textContent).not.toContain("private backend exception");
     expect(document.querySelector('[aria-label="Conversation"]')).toBeNull();

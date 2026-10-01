@@ -2,12 +2,14 @@ from __future__ import annotations
 
 import tempfile
 import unittest
+from contextlib import closing
 from dataclasses import dataclass
 from pathlib import Path
 from threading import Event, Thread
 from types import MappingProxyType
 
 from branespace.app.services.governance.connection_context import (
+    ProviderAccountCatalogContext,
     ProviderInvocationContext,
     RuntimeConnection,
     RuntimeConnectionResolutionError,
@@ -22,7 +24,13 @@ from branespace.app.services.governance.connections import (
     disable_connection,
     set_global_default_connection,
 )
+from branespace.data_layer.sqlite.database.manager import connect_readonly_database, database_path
+from branespace.data_layer.sqlite.governance.connections.store import SQLiteConnectionStore
 from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
+from branespace.kernel.domain.substrate.connections import (
+    ConnectionRecord,
+    connection_binding_digest,
+)
 from branespace.kernel.domain.substrate.secrets import (
     SecretRef,
     SecretValue,
@@ -38,6 +46,56 @@ from tests.support.connections.fixtures import (
 
 
 class RuntimeConnectionContextTests(unittest.TestCase):
+    def test_captured_record_validator_accepts_real_default_query_dto_for_both_contexts(self):
+        with tempfile.TemporaryDirectory() as directory:
+            home = initialized_home(directory)
+            activate_openai_plugin(home)
+            created = create_openai_default_connection(home)
+            with closing(connect_readonly_database(database_path(home))) as database:
+                expected = SQLiteConnectionStore(database).get(created.connection_id)
+            self.assertIs(type(expected), ConnectionRecord)
+            checks = []
+
+            def exact_record(record):
+                self.assertIs(type(record), ConnectionRecord)
+                self.assertEqual(record, expected)
+                self.assertEqual(
+                    connection_binding_digest(record), connection_binding_digest(expected)
+                )
+                checks.append(record)
+
+            for catalog in (False, True):
+                with self.subTest(account_catalog=catalog):
+                    vault = RecordingReadableVault({"env:OPENAI_API_KEY": "synthetic-secret"})
+                    values = dict(
+                        app_home=home,
+                        plugin_source_roots=PLUGIN_SOURCE_ROOTS,
+                        selected_provider_plugin_id=OPENAI_PLUGIN_ID,
+                        vault=vault,
+                        connection_record_validator=exact_record,
+                    )
+                    context = (
+                        ProviderAccountCatalogContext(
+                            **values,
+                            selected_provider_id=OPENAI_PLUGIN_ID + ".fixture",
+                            bound_connection_type_id=OPENAI_CONNECTION_TYPE_ID,
+                        )
+                        if catalog
+                        else ProviderInvocationContext(**values)
+                    )
+                    self.addCleanup(context._invalidate_operation_scope)
+                    connection = (
+                        context.require_bound_connection()
+                        if catalog
+                        else context.require_default_connection(OPENAI_CONNECTION_TYPE_ID)
+                    )
+                    self.assertEqual(
+                        connection.require_secret("api_key").reveal(), "synthetic-secret"
+                    )
+                    self.assertEqual(vault.read_refs, ["env:OPENAI_API_KEY"])
+                    context._invalidate_operation_scope()
+            self.assertEqual(checks, [expected] * 4)
+
     def assert_no_secret_accessor_attributes(self, value) -> None:
         for attribute_name in ("vault", "_vault", "secret_refs", "_secret_refs"):
             with self.subTest(value=type(value).__name__, attribute_name=attribute_name):

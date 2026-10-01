@@ -27,6 +27,7 @@ from .contracts import (
     SpatialSemanticNeighborhoodEndpointNeedsAttention,
     SpatialSemanticNeighborhoodEndpointNotFound,
     SpatialSemanticNeighborhoodEndpointPending,
+    SpatialSemanticNeighborhoodEndpointSourceRefreshPending,
     SpatialSemanticNeighborhoodEndpointSourceUnavailable,
     SpatialSemanticNeighborhoodEndpointUnavailable,
 )
@@ -105,6 +106,11 @@ async def post_spatial_semantic_neighborhood_page_query(
         raise_http_error(404, "Spatial focus session or completed turn was not found.")
     except SpatialSemanticNeighborhoodEndpointCursorExpired:
         raise_http_error(409, "Spatial semantic-neighborhood cursor has expired.")
+    except SpatialSemanticNeighborhoodEndpointSourceRefreshPending:
+        raise HTTPException(
+            425, "relevance.source_refresh_pending",
+            headers={**NO_STORE_HEADERS, "Retry-After": "2"},
+        ) from None
     except SpatialSemanticNeighborhoodEndpointPending:
         raise HTTPException(
             425,

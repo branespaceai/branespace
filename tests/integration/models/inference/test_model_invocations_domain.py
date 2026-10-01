@@ -93,6 +93,10 @@ class ModelInvocationEventDomainTests(unittest.TestCase):
                 "model.infer.request.contextual_tools.v2",
                 "model.infer.contextual_tools.authority_scope.v2",
             ),
+            (
+                "model.infer.request.contextual_tools.v3",
+                "model.infer.contextual_tools.authority_scope.v3",
+            ),
         )
         for request, scope in pairs:
             selected = {

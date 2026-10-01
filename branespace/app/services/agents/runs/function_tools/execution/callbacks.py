@@ -8,6 +8,7 @@ authority: the exact model and tool services admit every effect independently.
 
 from __future__ import annotations
 
+from contextlib import suppress
 from threading import Event, current_thread
 from uuid import uuid4
 
@@ -25,6 +26,9 @@ from branespace.app.services.agents.runs.sequential.execution.currentness.transa
 )
 from branespace.app.services.agents.runs.sequential.execution.lifecycle.lifecycle_types import (
     SequentialMoveOutcomeUnknown,
+)
+from branespace.app.services.agents.runs.sequential.preparation.session.diagnostics import (
+    report_run_failure,
 )
 from branespace.app.services.agents.tools.authority.admission import FunctionToolAdmissionError
 from branespace.app.services.agents.tools.authority.operation_approval import (
@@ -167,7 +171,10 @@ class FunctionToolWorkerCallbacks:
             self._protocol.admit(operation, value)
             layout = validate_layout_for_identity(resolved_layout, self._model._bound.identity)
             expected_composition = (
-                "ordered_text.v1" if operation == "tool_model_composed_inference" else None
+                "ordered_text.v1"
+                if operation
+                in ("tool_model_composed_inference", "tool_model_instruction_inference")
+                else None
             )
             if layout.text_composition != expected_composition:
                 raise ValueError("function_tool_model_composition_mismatch")
@@ -177,6 +184,15 @@ class FunctionToolWorkerCallbacks:
             )
             if tuple(value["layout"]) != references:
                 raise ValueError
+            instruction_references = tuple(
+                {"kind": item.kind, "handle_ordinal": item.handle_ordinal}
+                for item in layout.instruction_references
+            )
+            if (
+                operation == "tool_model_instruction_inference"
+                and tuple(value["instructions"]) != instruction_references
+            ) or (operation != "tool_model_instruction_inference" and instruction_references):
+                raise ValueError("function_tool_model_instruction_mismatch")
             result = self._model.invoke(
                 layout=layout,
                 generation=dict(value["generation"]),
@@ -426,10 +442,18 @@ class FunctionToolWorkerCallbacks:
             self._check()
             return frame
         except _UNCERTAIN as exc:
+            with suppress(BaseException):
+                report_run_failure(
+                    run_id=self._model._bound.identity.run_id, stage="execution", error=exc
+                )
             self._record_uncertainty(exc)
             self.close()
             raise
-        except Exception:
+        except Exception as exc:
+            with suppress(BaseException):
+                report_run_failure(
+                    run_id=self._model._bound.identity.run_id, stage="execution", error=exc
+                )
             self._failure_kind = "tool_callback_failed"
             self.close()
             raise FunctionToolWorkerCallbackUnavailable(

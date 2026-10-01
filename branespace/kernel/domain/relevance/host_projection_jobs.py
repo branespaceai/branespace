@@ -650,8 +650,7 @@ def _validate_generation_ranking(
             "target generation does not match the sealed ranking descriptor."
         )
     if base_generation is not None and (
-        base_generation.maintenance_route_digest != generation.maintenance_route_digest
-        or base_generation.projection_space_digest != generation.projection_space_digest
+        base_generation.projection_space_digest != generation.projection_space_digest
         or base_generation.generation >= generation.generation
     ):
         raise RelevanceHostProjectionValidationError(

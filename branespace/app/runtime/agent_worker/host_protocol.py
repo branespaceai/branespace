@@ -13,7 +13,9 @@ from branespace.app.runtime.agent_worker.protocol import (
     _AgentRunSequentialWorkerIdentity,
 )
 from branespace.app.runtime.agent_worker.semantic_protocol import (
+    _FUNCTION_TOOL_OPERATIONS,
     _SEMANTIC_ENQUEUE_MAX_WAIT_NS,
+    _TOOL_MODEL_OPERATIONS,
     AgentRunSequentialWorkerSemanticInput,
     _AgentRunSequentialWorkerOperationRequest,
     _AgentRunSequentialWorkerOperationResult,
@@ -36,6 +38,7 @@ from branespace.kernel.domain.computer.resources.computer_resources import (
 )
 from branespace.kernel.domain.substrate.json_values import to_json_compatible
 from branespace.kernel.domain.tools.agent.authority.scopes import (
+    INSTRUCTION_CONTEXT_FUNCTION_TOOLS_PROFILE,
     OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE,
 )
 from branespace.kernel.domain.tools.agent.execution.artifact_acquisition import (
@@ -226,13 +229,14 @@ def _dispatch_host_operation(
                 result=failure,
             )
         return returned
-    if request.operation in ("tool_use", "tool_model_inference", "tool_model_composed_inference"):
+    if request.operation in _FUNCTION_TOOL_OPERATIONS:
         callback = getattr(
             host_callbacks,
             {
                 "tool_use": "invoke_bound_tool",
                 "tool_model_inference": "invoke_bound_tool_model_inference",
                 "tool_model_composed_inference": "invoke_bound_composed_tool_model_inference",
+                "tool_model_instruction_inference": "invoke_bound_instruction_tool_model_inference",
             }[request.operation],
             None,
         )
@@ -348,8 +352,7 @@ def _send_callback_result_in_delivery_window(
         if type(result) is not _AgentRunSequentialWorkerOperationResult:
             if request.operation not in {
                 "computer_execution",
-                "tool_model_inference",
-                "tool_model_composed_inference",
+                *_TOOL_MODEL_OPERATIONS,
             }:
                 raise ValueError("sequential agent worker callback result is invalid.")
             result = _materialize_deferred_result(dispatched, request=request)
@@ -409,7 +412,10 @@ def _admit_operation_request(
     if request.operation == "computer_artifact_acquisition":
         if (
             semantic_input.provider_context["execution_profile"]
-            != OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE
+            not in (
+                OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE,
+                INSTRUCTION_CONTEXT_FUNCTION_TOOLS_PROFILE,
+            )
             or semantic_input.provider_context.get("computer_artifact_acquisition_available")
             is not True
             or set(payload) != {"request"}
@@ -417,9 +423,17 @@ def _admit_operation_request(
             raise ValueError("computer artifact acquisition is unavailable.")
         ComputerArtifactAcquisitionRequest.from_payload(payload["request"])
         return
-    if request.operation in ("tool_use", "tool_model_inference", "tool_model_composed_inference"):
+    if request.operation in _FUNCTION_TOOL_OPERATIONS:
         if not function_tools:
             raise ValueError("function tools require the exact v2 worker profile.")
+        if request.operation in _TOOL_MODEL_OPERATIONS and (
+            (request.operation == "tool_model_instruction_inference")
+            != (
+                semantic_input.provider_context["execution_profile"]
+                == INSTRUCTION_CONTEXT_FUNCTION_TOOLS_PROFILE
+            )
+        ):
+            raise ValueError("function tool model profile is invalid.")
         if state.function_tools is None:
             state.function_tools = FunctionToolProtocolState(
                 semantic_input.provider_context["tool_definitions"],
@@ -429,6 +443,12 @@ def _admit_operation_request(
         if request.operation != "tool_use":
             _require_layout(payload["layout"], state=state)
             _require_generation(payload["generation"])
+            if request.operation == "tool_model_instruction_inference":
+                _require_layout(payload["instructions"], state=state)
+                if any(item["kind"] != "transient" for item in payload["instructions"]) or any(
+                    item in payload["layout"] for item in payload["instructions"]
+                ):
+                    raise ValueError("model instruction handles are invalid.")
         return
     if request.operation == "seal_base":
         if set(payload) != {"blocks", "handle_ordinals"} or state.base_count is not None:
@@ -512,7 +532,7 @@ def _validate_and_record_operation_result(
     state: _AgentRunSequentialWorkerOperationState,
 ) -> _AgentRunSequentialWorkerOperationResult:
     payload = to_json_compatible(result.result)
-    if request.operation in ("tool_use", "tool_model_inference", "tool_model_composed_inference"):
+    if request.operation in _FUNCTION_TOOL_OPERATIONS:
         if state.function_tools is None:
             raise ValueError("function tool protocol custody is missing.")
         state.function_tools.observe(request.operation, payload)
@@ -565,7 +585,7 @@ def _materialize_deferred_result(
         raise TypeError("deferred callback materialization is invalid.")
     error_schema = (
         "agent.run.sequential.callback_error.v2"
-        if request.operation in ("tool_model_inference", "tool_model_composed_inference")
+        if request.operation in _TOOL_MODEL_OPERATIONS
         else "agent.run.sequential.callback_error.v1"
     )
     state = "failed" if compatible.get("schema_id") == error_schema else "succeeded"
@@ -874,6 +894,7 @@ def _failed_operation_result(
         "tool_use": "tool_use",
         "tool_model_inference": "tool_model_inference",
         "tool_model_composed_inference": "tool_model_composed_inference",
+        "tool_model_instruction_inference": "tool_model_instruction_inference",
         "computer_execution": "computer_execution",
         "image_generation": "image_generation",
         "memory_recall": "memory_recall",
@@ -890,13 +911,9 @@ def _failed_operation_result(
         state="failed",
         result={
             "schema_id": "agent.run.sequential.callback_error.v2"
-            if request.operation
-            in ("tool_use", "tool_model_inference", "tool_model_composed_inference")
+            if request.operation in _FUNCTION_TOOL_OPERATIONS
             else "agent.run.sequential.callback_error.v1",
-            "schema_version": 2
-            if request.operation
-            in ("tool_use", "tool_model_inference", "tool_model_composed_inference")
-            else 1,
+            "schema_version": 2 if request.operation in _FUNCTION_TOOL_OPERATIONS else 1,
             "role": role,
             "reason": reason,
         },

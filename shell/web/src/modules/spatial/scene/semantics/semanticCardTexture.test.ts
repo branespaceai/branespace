@@ -14,7 +14,7 @@ import {
   SemanticParticleField,
 } from "./semanticParticleField";
 import { DARK_SPATIAL_PALETTE } from "../geometry/spatialPalette";
-import { createCardTexture } from "./semanticCardTexture";
+import { createCardTexture, sameTextureData } from "./semanticCardTexture";
 import {
   fakeCanvasContext,
   messageAnchor,
@@ -362,7 +362,24 @@ describe("semanticCardTexture glow", () => {
     expect(shadowBlurs.at(-1)).toBe(0);
     // Surface, glow edge, crisp edge, four brackets and the eyebrow rule.
     expect(context.stroke).toHaveBeenCalledTimes(7);
+    // The surface and a message's point glyph.
+    expect(context.fill).toHaveBeenCalledTimes(2);
+    texture?.dispose();
+  });
+
+  test("marks the kind of brane with a glyph before the eyebrow, and tells kinds apart", () => {
+    const context = fakeCanvasContext();
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockImplementation(
+      () => context as unknown as CanvasRenderingContext2D,
+    );
+    const record = { id: "r", type: "Account details", title: "OpenAI", summary: "AI partner", sourceKind: "module" as const };
+    const texture = createCardTexture(record, DARK_SPATIAL_PALETTE);
+    expect(texture).toBeInstanceOf(THREE.CanvasTexture);
+    // A record's square is stroked, so the eyebrow text starts past it.
+    expect(context.stroke).toHaveBeenCalledTimes(8);
     expect(context.fill).toHaveBeenCalledOnce();
+    expect(context.fillText).toHaveBeenCalledWith("ACCOUNT DETAILS", 60, 52, 542);
+    expect(sameTextureData(record, { ...record, sourceKind: "conversation" })).toBe(false);
     texture?.dispose();
   });
 });

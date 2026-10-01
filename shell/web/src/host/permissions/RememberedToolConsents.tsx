@@ -119,9 +119,9 @@ export function RememberedToolConsents(props: {
       }
     }
   }
-  return <section aria-label="Remembered MCP approvals" aria-busy={busy()}>
-    <h5>Remembered MCP approvals</h5>
-    <p class="system-muted">These choices allow future arguments to an exact tool and connection. Revoking a choice stops its use for later calls; it does not undo calls already admitted.</p>
+  return <section aria-label="Remembered tool approvals" aria-busy={busy()}>
+    <h5>Remembered tool approvals</h5>
+    <p class="system-muted">These choices allow future arguments to an exact tool and source, including changes or deletions the tool supports. Each choice applies to the conversation or Profile shown below. Revoking a choice stops its use for later calls; it does not undo calls already admitted.</p>
     <Button variant="secondary" class="system-action" type="button" disabled={!props.operations || busy()} onClick={() => void read()}>{busy() ? "Updating approvals…" : "Refresh remembered approvals"}</Button>
     <Show when={notice()}><UiAlert severity="warning">{notice()}</UiAlert></Show>
     <Show when={loaded() && records().length === 0}><p>No remembered approvals for this Profile.</p></Show>

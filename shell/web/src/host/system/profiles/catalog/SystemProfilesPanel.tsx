@@ -1,7 +1,9 @@
 import { Tabs } from "@brane-uikit";
+import type { AgentDebuggerOperations } from "../../../../contracts/agents/agentDebugger";
 import type { MemoryRebuildOperations } from "../../../../contracts/memory/memoryRebuild";
 import type { PluginSettingsOperations } from "../../../../contracts/plugins/pluginSettings";
 import type { ActivatedSettingsCatalog } from "../../../../contracts/plugins/pluginSystem";
+import type { FunctionToolCatalogReadinessError } from "../../../../contracts/functionTools/functionToolGrants";
 import type { FunctionToolProfileDetailsNavigationRequest } from "../../../../contracts/functionTools/profileNavigation";
 import type { RunControlsOperations, RunRequestControlsSource } from "../../../../contracts/agents/runRequestControls";
 import { FunctionToolProfileDetailsNavigation } from "../functionTools/FunctionToolProfileDetailsNavigation";
@@ -27,6 +29,7 @@ import {
 export function SystemProfilesPanel(
   props: SystemProfilesControllerProps & {
     readonly functionTools?: FunctionToolProfileServices;
+    readonly agentDebugger?: AgentDebuggerOperations;
     readonly memoryRebuilds?: MemoryRebuildOperations;
     readonly pluginSettings?: PluginSettingsOperations;
     readonly settingsCatalog?: ActivatedSettingsCatalog;
@@ -36,6 +39,7 @@ export function SystemProfilesPanel(
     readonly runControlOperations?: RunControlsOperations;
     readonly capabilityContractsRequest?: number;
     readonly onOpenRunControls?: () => void;
+    readonly onOpenConnectionTools?: (target: NonNullable<FunctionToolCatalogReadinessError["target"]>) => void;
     readonly refreshRevision?: number;
   },
 ) {
@@ -175,6 +179,7 @@ export function SystemProfilesPanel(
         request={props.profileDetailsRequest?.id === inspectingSavedRequest() ? undefined : props.profileDetailsRequest}
         operations={props.functionTools?.profiles}
         services={props.functionTools}
+        nativeToolOperations={props.operations}
         providers={controller.agenticProviders()}
         memoryManagement={{
           collections: collections(), operations: props.memoryRebuilds,
@@ -192,6 +197,7 @@ export function SystemProfilesPanel(
         grants={props.functionTools?.grants}
         runControls={props.runControls}
         onOpenRunControls={props.onOpenRunControls}
+        onOpenConnectionTools={props.onOpenConnectionTools}
         defaultPresetId={controller.sequentialPresets()?.defaultPresetId}
         onClose={() => props.onProfileDetailsClose?.()}
       />

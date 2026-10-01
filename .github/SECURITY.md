@@ -29,6 +29,16 @@ computer output, or other sensitive user data.
 
 ## Current trust boundaries
 
+- ADR-159 permits explicit local capture of prepared portable Agent requests for
+  one exact Profile revision. Copies remain only in bounded, expiring process
+  memory, independently of execution custody; clearing/disabling is synchronous
+  and restart loses them. Capture failures do not change dispatch or settlement.
+  Captured request text can contain private user content: this is not semantic
+  secret redaction. Credentials, native wire payloads and artifact bytes are not
+  capture inputs. Durable audit remains content-free; a prepared request does
+  not prove transmission or success and supplies no effect/replay authority.
+  Plugin-owned editable guidance retains settings/currentness and grant fences.
+
 - ADR-165 skills are inert plugin resources. Exact activation binds declarations
   to staged bytes; each conversation Run retains its selected catalog revision.
   Resource reads are limited to declared files under one non-overlapping skill
@@ -58,6 +68,62 @@ Branespace is currently a local-first, same-user, trusted-host system:
   trusts devices sharing the Apple Account, not an attested iPhone. The native
   helper remains trusted same-user code with macOS-granted access; no OS sandbox
   or reduced Full Disk Access scope is claimed.
+- The R&D WhatsApp channel plugin uses Baileys, an unofficial WhatsApp client, in
+  a pinned Node.js helper. Linking makes this Mac a linked device of one account;
+  its keys grant account access and stay in a private 0700 per-user folder outside
+  every Branespace home, not in settings, logs or snapshots. Node's permission
+  model narrows the helper's file access but is not an OS sandbox. Self-chat
+  authorizes every device linked to that account. Under ADR-170's 2026-09-28
+  clarification, sends use the route's live listener session; without active
+  receive custody nothing is sent, and there is no reconnect or retry.
+- The R&D Slack channel plugin connects outbound through Socket Mode and the Slack
+  Web API; no public listener exists. Its bot and app-level tokens are ordinary
+  Core connection secrets: under ADR-170's 2026-09-28 amendment only its transport
+  calls resolve them, per invocation, and setup calls receive none. Messages pass
+  through Slack's cloud. The paired DM authorizes one exact workspace user; a
+  service-announced refresh may replace the socket before it closes, but any other
+  loss pauses the route. Replies escape Slack control markup and are never retried.
+- The R&D Telegram channel plugin long-polls the Bot API outbound; no public
+  listener or webhook exists. Its bot token is an ordinary Core connection secret
+  resolved as for Slack. The Bot API carries it in the request path, so it is sent
+  only over TLS to the fixed api.telegram.org host, without proxies or redirects,
+  and never logged. Bot chats are Telegram cloud chats, not end-to-end encrypted.
+  The paired chat authorizes one exact Telegram user. Only a failed read repeats,
+  at most three times at the same unconfirmed position (ADR-170's 2026-09-28
+  clarification); replies are plain text, refused over the limit, never retried.
+- The R&D Signal channel plugin runs signal-cli, an unofficial client installed
+  separately, as a linked device of one account. Linking lets it read that
+  account's new messages and metadata; its keys and send log stay in a private
+  0700 per-user folder outside every Branespace home, not in settings, logs or
+  snapshots. It runs with a closed environment, `--trust-new-identities
+  on-first-use` and downloads off, which is not an OS sandbox. Note to Self
+  authorizes every device linked to the account. Under ADR-170's 2026-09-28
+  clarification, sends use the route's live signal-cli session; without it nothing
+  is sent, and there is no restart or retry. signal-cli's own internal network
+  reconnects are invisible to the plugin; only its exit ends intake.
+- The R&D Teams channel plugin receives Microsoft Bot Framework deliveries through
+  a Dev Tunnel the operator runs, so anyone who learns the tunnel URL can reach its
+  listener. Under ADR-170's 2026-09-28 amendment that listener binds 127.0.0.1 only
+  while inspecting or listening, runs in a child process without Core authority or
+  the client secret, and reads no request body before the token verifies: RS256
+  against Microsoft's published keys, issuer, audience, validity, serviceUrl and
+  channel endorsement. The client secret is an ordinary Core connection secret; its
+  access token goes only to smba.trafficmanager.net. Replies are plain text, never
+  retried, and a personal chat authorizes one exact Entra user.
+- The R&D Google Chat channel plugin pulls a classic Chat app's events from a
+  dedicated Cloud Pub/Sub subscription over outbound HTTPS; no public listener or
+  tunnel exists. Its service-account JSON key is an ordinary Core connection
+  secret resolved as for Slack; a running listener holds it until its route stops.
+  A stdlib RS256 signer mints one token per scope; tokens go only to oauth2,
+  pubsub and chat .googleapis.com, without proxies or redirects. Pub/Sub events
+  carry no Google signature: inbound authenticity rests on topic publish IAM plus
+  exact route matching, so anyone who can publish to the topic can forge task and
+  control messages (/status, /cancel, /new) or a removal from the paired user, and
+  anyone who can attach a subscription to the topic reads every inbound message.
+  No one can approve without the code shown in the DM, but a topic reader also
+  sees it in the user's reply, so topic publishers and subscribers must stay with
+  the owner. Delivery is at least once and deduplicated, replies are never
+  retried, and the DM authorizes one exact Workspace user.
 - Core, the Web Shell, and installed plugins are trusted by the same local
   operator. Plugin workers run as the current operating-system user with
   `containment=none`; capability and approval checks are not an OS sandbox.
@@ -66,8 +132,11 @@ Branespace is currently a local-first, same-user, trusted-host system:
   A model-authored tool call needs the exact Profile binding, Agent and leaf
   grants, live provider/connection authority, and informed argument approval.
   MCP users may explicitly remember consent for future arguments to the exact
-  tool and connection in a conversation or selected Profile. This is separate
-  from ordinary grants, revocable, and invalidated by relevant binding changes;
+  tool and connection in a conversation or selected Profile. SDK execution-context
+  typed tools with v2 bindings, no connection authentication and the exact execution
+  authority leaf may remember consent only for the exact conversation and Profile.
+  Future validated arguments may include writes. This consent is separate from
+  ordinary grants, revocable, and invalidated by relevant binding or service changes;
   it does not lower registered risk or authorize replay of uncertain effects.
   Arbitrary remote MCP is critical unclassified-effect work. A possible
   unconfirmed tool effect remains `outcome_unknown` and is never replayed.
@@ -137,8 +206,25 @@ Branespace is currently a local-first, same-user, trusted-host system:
   choice to the provider's consent page. The exact returned set binds the new
   credential generation. Named requests remain ceilings; refresh cannot expand
   or reduce the saved set, and account consent never authorizes MCP tool calls.
+  An explicitly empty registration with no previous grants stays unnamed despite
+  metadata or refresh opt-in. The reviewed scope-selection rule is recorded;
+  historical approvals retain their original scope interpretation (ADR-160,
+  2026-09-29). A mismatch requires fresh consent, never acceptance of a quarantined
+  credential or automatic replay of its exchange.
+- Under ADR-160's 2026-09-28 amendment, Core's OAuth HTTP readers and MCP Gateway
+  0.1.5 discard `Set-Cookie` response fields unread, because CDN edges such as
+  HubSpot's set several cookies per response. No cookie is stored, returned or
+  sent; every other repeated or folded field still rejects, and the gateway's
+  reflection scan still covers the complete raw response.
+- The R&D HubSpot integration registers HubSpot's MCP server as a confidential
+  OAuth client (`client_secret_post`). The client secret is an ordinary Core
+  connection secret used only for token requests, and the plugin's metadata
+  adapter admits only `https://mcp.hubspot.com`. HubSpot defines the tools; they
+  remain unclassified external effects that need approval, and their arguments
+  go to HubSpot.
 - The supported HTTP node binds to loopback. Remote exposure, Core-managed TLS,
-  and a hostile network boundary are not supported.
+  and a hostile network boundary are not supported. ADR-170's signed push ingress
+  for channel plugins is the one exception; see the Teams channel entry.
 - An installed home uses one stable `127.0.0.1` Shell Origin and may pair
   several browser profiles independently. Each profile keeps one
   non-extractable ECDSA P-256 private key in origin-scoped IndexedDB; Core stores
@@ -306,6 +392,19 @@ Branespace is currently a local-first, same-user, trusted-host system:
   external evidence and grant no browser, network, computer, instruction, or
   truth authority. A provider or Agent must not automatically retry either
   operation when external dispatch or custody is uncertain.
+- Native-tool compatibility discovery is separate from execution authority.
+  Account-visible models with unknown support cannot be bound on catalog
+  membership alone. An explicit trusted-local check may send one fixed synthetic
+  request to the displayed exact model/account and incur charges. It sends no
+  profile or conversation content and grants no Agent permission. The kernel
+  admits the exact registered high-risk effect against a consumed one-use
+  operation; the credential context validates the captured connection binding.
+  Metadata-only event/brane receipts survive restart for unchanged connection,
+  release and contract identities. A duplicate or unsettled operation never
+  dispatches again. Provider output is validated then discarded, and a timeout,
+  access failure or rate limit proves no incompatibility. Catalog/cache refresh
+  does not renew or revoke permission. A compatibility receipt records observed
+  behavior, not a guarantee about later provider-side alias or entitlement changes.
 - A trusted-Shell Agentic profile still needs its exact, persistent, revocable
   leaf-model authorization. The loopback bearer admits the bounded command but
   is not model-egress permission. Profile selection and onboarding do not grant
@@ -330,6 +429,14 @@ Branespace is currently a local-first, same-user, trusted-host system:
   digest, so the broader default cannot reuse an earlier narrower grant;
   revoking context disclosure leaves the independently reusable leaf-model
   grant unchanged.
+- Function-tool context-disclosure v5 requires explicit new review of exact
+  host-derived Memory intent, including prospective Recall and selected external
+  query embedding. Historical v3/v4 grants remain immutable and never authorize
+  v5. Fresh equivalent recipient/configuration semantics may reuse an unrevoked
+  v5 grant after retention, internal revision or A→B→A; stale prepared operations
+  and revoked grants never revive. Exact Memory bindings, child authority and
+  invocation checks remain live. Empty Recall sends no input and performs no
+  semantic or embedding call; there is no automatic grant or effect retry.
 - Saved Memory items remain private to their exact provider and corpus. The
   trusted local Memory manager may expose only its bounded, no-store inventory
   and exact-revision logical-forget commands; Core and the Shell must not query
@@ -385,6 +492,15 @@ Branespace is currently a local-first, same-user, trusted-host system:
   proof; recovery across such storage rollback is unsupported, and Branespace
   must not claim that an uncertain model effect can then be reconciled
   automatically.
+- Proven host-local non-dispatch closure requires the exact current operation
+  never to have dispatched, exact completed receipts for every earlier dispatch
+  in that generation, and no unresolved operation or effect. Before reporting
+  proof, the provider atomically persists a terminal tombstone excluding late
+  entry. Missing durable evidence is not proof of absence. Preserve completed
+  receipts, history, and checkpoint; never replay the closed operation or revive
+  a revoked grant. Successors require fresh identities and current authority.
+  A fresh authorized generation may recompute confirmed embedding work, but
+  cannot replay the exact closed operation or an uncertain effect.
 - A bundled provider manager may inspect only whether one exact declared
   required credential is configured and may submit a replacement through the
   trusted local command boundary. It receives no connection id, secret ref,
@@ -430,6 +546,14 @@ Branespace is currently a local-first, same-user, trusted-host system:
   configuration facts never cache active permission, credential-use authority,
   catalog readiness extensions or per-Run resource custody. Revocation and
   exact grant matching remain live checks at execution boundaries.
+- Catalog evidence must be fresh through new Agent Run admission. The admitted
+  Run retains its exact selected definitions and observation lineage within its
+  original approved finite lifetime; catalog age alone does not shorten an
+  invocation or its settlement. No issued Run or operation is extended. Per-call
+  grants, revocation, current source/credential/recipient authority, operation
+  deadlines and observed-mismatch quarantine remain binding. This accepts an
+  unobserved remote change remaining undetected through that original Run lease;
+  MCP supplies no atomic schema precondition. No per-call rediscovery is added.
 - ADR-159's optional typed-tool execution context is invocation-bound, revocable
   and limited to declared, sealed host services. Business arguments cannot
   select services, caller identities, credentials or source authority. Tool
@@ -491,6 +615,16 @@ Branespace is currently a local-first, same-user, trusted-host system:
   closing its frame does not cancel an already dispatched effect. This profile
   admits neither newly generated executable assets nor remote view URLs and
   does not strengthen the iframe containment claims below.
+- ADR-153 v4 views may consume one declared, bounded presentation snapshot from
+  a successfully settled, secretless local typed tool. Only that opt-in field is
+  retained as a content object with canonical invocation/conversation provenance;
+  raw tool transcripts remain ephemeral. Failed or uncertain calls release no
+  snapshot. Capture failures cannot change settlement or justify retry. Discovery
+  carries no result data; content and verified executable assets require exact
+  renderer, source-binding and conversation consent. Current release and source
+  authority are checked again on read. The frame can read only its assigned
+  historical snapshot and appearance; it has no record query or mutation methods.
+  This local profile does not retain remote results or expand iframe containment.
 - ADR-153 views may opt in to closed host appearance updates on their existing
   mount-bound port. These contain effective theme values only, grant no settings
   or data access, and stop on teardown; a theme change does not recreate a view

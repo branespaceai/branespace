@@ -62,6 +62,14 @@ class RelevanceHostProjectionPlannerValidationError(ValueError):
     """Raised when content-free planner facts are not exact."""
 
 
+class RelevanceHostProjectionRankingIncompatible(RelevanceHostProjectionPlannerValidationError):
+    """A validated current recipe differs from the exact promoted recipe.
+
+    Only response validation raises this after checking request identity, target,
+    generation and vector semantics. A provider exception is not this evidence.
+    """
+
+
 class RelevanceHostProjectionPlannerPhase(StrEnum):
     """Pure phases: construction selects/describes; reads only re-admit a recipe."""
 
@@ -182,6 +190,7 @@ class RelevanceHostProjectionPlannerRequest:
         default=None,
         repr=False,
     )
+    retained_vector_space_digest: str | None = None
 
     def __post_init__(self) -> None:
         try:
@@ -259,6 +268,7 @@ class RelevanceHostProjectionPlannerRequest:
                     self.vector_space,
                     self.source_item_upper_bound,
                     self.expected_ranking_descriptor,
+                    self.retained_vector_space_digest,
                 )
             ):
                 raise RelevanceHostProjectionPlannerValidationError(
@@ -272,19 +282,28 @@ class RelevanceHostProjectionPlannerRequest:
         _digest("selection_digest", self.selection_digest)
         target = self.selected_embedding_target
         vector_space = self.vector_space
-        if (
-            type(target) is not RelevanceHostProjectionEmbeddingTarget
-            or type(vector_space) not in (ModelEmbeddingVectorSpace, ModelMultimodalEmbeddingVectorSpace)
+        if type(target) is not RelevanceHostProjectionEmbeddingTarget or type(vector_space) not in (
+            ModelEmbeddingVectorSpace,
+            ModelMultimodalEmbeddingVectorSpace,
         ):
             raise RelevanceHostProjectionPlannerValidationError(
                 "ranking planner request requires an exact embedding target and space."
             )
         _digest("embedding_binding_digest", self.embedding_binding_digest)
+        if self.retained_vector_space_digest is not None:
+            _digest("retained_vector_space_digest", self.retained_vector_space_digest)
+            if self.retained_vector_space_digest != vector_space.digest:
+                raise RelevanceHostProjectionPlannerValidationError(
+                    "retained vector-space evidence does not match the exact resolved space."
+                )
         vector = vector_space.payload
         if (
             vector["provider_id"] != target.provider_id
             or vector["provider_plugin_id"] != target.provider_plugin_id
-            or vector["provider_artifact_digest"] != target.provider_artifact_digest
+            or (
+                self.retained_vector_space_digest is None
+                and vector["provider_artifact_digest"] != target.provider_artifact_digest
+            )
             or vector["model_id"] != target.model_id
         ):
             raise RelevanceHostProjectionPlannerValidationError(
@@ -379,6 +398,12 @@ class RelevanceHostProjectionPlannerRequest:
                     if self.expected_ranking_descriptor is None
                     else self.expected_ranking_descriptor.payload
                 ),
+                # Ordinary v1 requests retain their closed payload and digest.
+                **(
+                    {"retained_vector_space_digest": self.retained_vector_space_digest}
+                    if self.retained_vector_space_digest is not None
+                    else {}
+                ),
             }
         )
 
@@ -464,7 +489,7 @@ class RelevanceHostProjectionPlannerResponse:
             request.phase is RelevanceHostProjectionPlannerPhase.REVALIDATE_RANKING
             and self.ranking_descriptor != request.expected_ranking_descriptor
         ):
-            raise RelevanceHostProjectionPlannerValidationError(
+            raise RelevanceHostProjectionRankingIncompatible(
                 "planner no longer admits the promoted ranking descriptor."
             )
         return self
@@ -637,4 +662,5 @@ __all__ = (
     "RelevanceHostProjectionPlannerRequest",
     "RelevanceHostProjectionPlannerResponse",
     "RelevanceHostProjectionPlannerValidationError",
+    "RelevanceHostProjectionRankingIncompatible",
 )

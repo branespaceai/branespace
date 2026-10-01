@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import type { SpatialSourceKind } from "../geometry/spatialClusterLayout";
 import {
   type ResolvedSpatialPalette,
 } from "../geometry/spatialPalette";
@@ -64,12 +65,13 @@ export function createCardTexture(
   const textWidth = hasThumbnail ? 350 : 568;
   drawEyebrowRule(context, semanticColor, textWidth);
   context.fillStyle = semanticColor;
+  drawKindGlyph(context, data.sourceKind);
   context.font = "700 25px system-ui, sans-serif";
   context.fillText(
-    truncate(data.type.toUpperCase(), hasThumbnail ? 22 : 36),
-    34,
+    truncate(data.type.toUpperCase(), hasThumbnail ? 21 : 34),
+    KIND_GLYPH_TEXT_X,
     52,
-    textWidth,
+    textWidth - (KIND_GLYPH_TEXT_X - 34),
   );
   context.fillStyle = palette.text;
   context.font = "700 36px system-ui, sans-serif";
@@ -95,6 +97,33 @@ export function createCardTexture(
   texture.colorSpace = THREE.SRGBColorSpace;
   texture.needsUpdate = true;
   return texture;
+}
+
+/** The eyebrow text starts here, past the kind glyph. */
+const KIND_GLYPH_TEXT_X = 60;
+
+/**
+ * One glyph per kind of brane, in the card's own colour already set on the
+ * context: a message is a point, a module's record a square, another source
+ * a ring. Shape carries the class, so colour stays free for role and
+ * attention.
+ */
+function drawKindGlyph(
+  context: CanvasRenderingContext2D,
+  kind: SpatialSourceKind | undefined,
+): void {
+  context.lineWidth = 3;
+  context.globalAlpha = 1;
+  if (kind === "module") {
+    roundedRect(context, 35, 37, 14, 14, 2);
+    context.stroke();
+  } else if (kind === "source") {
+    roundedRect(context, 35, 37, 14, 14, 7);
+    context.stroke();
+  } else {
+    roundedRect(context, 37, 39, 10, 10, 5);
+    context.fill();
+  }
 }
 
 function drawCornerBrackets(
@@ -271,6 +300,7 @@ export function sameTextureData(
   right: SemanticSatelliteInput,
 ): boolean {
   return left.type === right.type &&
+    left.sourceKind === right.sourceKind &&
     left.title === right.title &&
     left.summary === right.summary &&
     left.role === right.role &&

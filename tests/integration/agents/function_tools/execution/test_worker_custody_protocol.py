@@ -14,7 +14,10 @@ from branespace.app.runtime.agent_worker.semantic_protocol import (
 )
 from branespace.app.runtime.agent_worker.session import launch_agent_run_sequential_worker
 from branespace.kernel.domain.substrate.json_values import to_json_compatible
-from branespace.kernel.domain.tools.agent.authority.scopes import FUNCTION_TOOLS_PROFILE
+from branespace.kernel.domain.tools.agent.authority.scopes import (
+    FUNCTION_TOOLS_PROFILE,
+    INSTRUCTION_CONTEXT_FUNCTION_TOOLS_PROFILE,
+)
 from branespace.kernel.domain.tools.agent.declarations.definitions import tool_definition_set_digest
 from branespace.kernel.domain.tools.agent.execution.worker_values import ToolObservation
 from branespace.kernel.domain.tools.agent.values.json_values import parse_bounded_json
@@ -132,7 +135,7 @@ class CustodyHost(RecordingHostCallbacks):
         return result
 
 
-def launch_fixture(root, source=SOURCE):
+def launch_fixture(root, source=SOURCE, *, profile=FUNCTION_TOOLS_PROFILE):
     home, old = stage_sequential_worker_recipe(root, {"sequential.py": source})
     recipe = AgentRunSequentialWorkerLaunchRecipe(
         provider_id=old.provider_id,
@@ -142,7 +145,7 @@ def launch_fixture(root, source=SOURCE):
         runtime_artifact_paths=old.runtime_artifact_paths,
         staged_module_name=old.staged_module_name,
         handler_name=old.handler_name,
-        execution_profile=FUNCTION_TOOLS_PROFILE,
+        execution_profile=profile,
     )
     old_input = _semantic_input()
     host = CustodyHost()
@@ -151,7 +154,7 @@ def launch_fixture(root, source=SOURCE):
     context = to_json_compatible(old_input.provider_context) | {
         "schema_id": "agent.run.sequential.provider_context.v2",
         "schema_version": 2,
-        "execution_profile": FUNCTION_TOOLS_PROFILE,
+        "execution_profile": profile,
         "image_generation_available": False,
         "web_search_available": False,
         "tool_definitions": definitions,
@@ -168,6 +171,62 @@ def launch_fixture(root, source=SOURCE):
 
 
 class FunctionToolWorkerCustodyProtocolTests(unittest.TestCase):
+    def test_instruction_worker_separates_handles_through_tool_settlement(self):
+        source = SOURCE.replace(
+            "from branespace.plugin_api.runtime.agent_run_provider_context_v2 import ValidatedToolProposal",
+            "from branespace.plugin_api.runtime.agent_run_provider_context_v2 import ValidatedToolProposal\n"
+            "from branespace.plugin_api.runtime.agent_model_input_v2 import AgentModelInputContextV2",
+        ).replace(
+            "def handle(request, context):",
+            "def handle(request, context: AgentModelInputContextV2):",
+        )
+        source = source.replace(
+            "    first = context.invoke_bound_tool_model_inference(layout=base, generation={})",
+            "    instructions = context.seal_transient_blocks(({'type': 'text', 'text': 'Engine guidance'},))\n"
+            "    first = context.invoke_bound_instruction_tool_model_inference(\n"
+            "        instructions=instructions, layout=base, generation={})",
+        ).replace(
+            "context.invoke_bound_tool_model_inference(layout=base, generation={}, transcript=result.transcript)",
+            "context.invoke_bound_instruction_tool_model_inference("
+            "instructions=instructions, layout=base, generation={}, transcript=result.transcript)",
+        )
+        with TemporaryDirectory() as temporary:
+            session, host, semantic = launch_fixture(
+                Path(temporary), source, profile=INSTRUCTION_CONTEXT_FUNCTION_TOOLS_PROFILE
+            )
+            received = []
+
+            def instruction_model(*, operation_ordinal, payload):
+                received.append(to_json_compatible(payload))
+                return host.invoke_bound_tool_model_inference(
+                    operation_ordinal=operation_ordinal, payload=payload
+                )
+
+            try:
+                with patch.object(
+                    host,
+                    "invoke_bound_instruction_tool_model_inference",
+                    instruction_model,
+                    create=True,
+                ):
+                    result = session.execute(semantic_input=semantic, host_callbacks=host)
+                self.assertEqual(result.text_outputs, ("Finished with a known tool observation.",))
+                self.assertEqual(len(received), 2)
+                for frame in received:
+                    self.assertEqual(
+                        set(frame), {"instructions", "layout", "generation", "transcript_ordinal"}
+                    )
+                    self.assertEqual(
+                        frame["instructions"], [{"kind": "transient", "handle_ordinal": 0}]
+                    )
+                    self.assertEqual(frame["layout"], [{"kind": "base", "handle_ordinal": 0}])
+                self.assertEqual([frame["transcript_ordinal"] for frame in received], [None, 1])
+                self.assertEqual(host.sent_model_exchanges[1][1]["kind"], "failure")
+                session.close()
+            finally:
+                session.terminate()
+                host.custody.close()
+
     def test_real_worker_uses_captured_round_limit_above_thirty_three(self):
         source = """
 def handle(request, context):

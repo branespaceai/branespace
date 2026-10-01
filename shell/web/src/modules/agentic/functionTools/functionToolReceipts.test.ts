@@ -12,6 +12,7 @@ import {
 import { FunctionToolReceiptControls } from "./functionToolReceipts";
 import { renderAgentSession } from "../sessions/presentation";
 import { buildWorkspace } from "../workspace/view";
+import { INSTRUCTION_CONTEXT_FUNCTION_TOOLS, TEXT_FUNCTION_TOOLS } from "../../../contracts/functionTools/functionTools";
 
 const mounted: FunctionToolReceiptControls[] = [];
 afterEach(() => {
@@ -31,11 +32,12 @@ const settle = async () => {
   for (let i = 0; i < 8; i++) await Promise.resolve();
 };
 
-test("reload renders durable limitations without a saved Profile, preserves focus and never offers execution", async () => {
+test.each([TEXT_FUNCTION_TOOLS, INSTRUCTION_CONTEXT_FUNCTION_TOOLS])("reload of %s renders durable limitations without a saved Profile, preserves focus and never offers execution", async executionProfile => {
   const { controls, operations } = fixture();
+  operations.getTurnReceipts.mockResolvedValue({ ...receiptPage, executionProfile });
   const elements = buildWorkspace("receipts");
   document.body.append(elements.root);
-  const view = receiptSession();
+  const view = receiptSession([{ ...receiptTurn, executionProfile }]);
   controls.reconcile(view);
   const render = () =>
     renderAgentSession(

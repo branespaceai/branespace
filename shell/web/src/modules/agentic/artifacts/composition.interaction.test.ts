@@ -3,6 +3,8 @@ import type { AgentSessionView, LocalArtifactImportOutcome } from "../../../cont
 import { emptySession, completedSessionTurn, completedSubmission, sessionWithTurn } from "../interactionFixtures/sessions.test.fixture";
 import { buildWorkspace, type WorkspaceElements } from "../workspace/view";
 import { ArtifactCompositionController } from "./composition";
+import { ShellAuthorityUnavailableError } from "../../../bridge/authority/stableShellAuthority";
+import { ApiClientError } from "../../../bridge/transport/apiClient";
 
 const createObjectURL = vi.fn(() => "blob:composition-preview");
 const revokeObjectURL = vi.fn();
@@ -14,6 +16,25 @@ afterEach(() => {
 });
 
 describe("Artifact composition import lifetime", () => {
+  test.each([
+    [new ShellAuthorityUnavailableError("reconnecting"), "This file import was not sent"],
+    [new ApiClientError("private detail", "invalid_request"), "Nothing was sent"],
+    [new ApiClientError("private detail", "network"), "response is uncertain"],
+    [new TypeError("private response shape"), "response is uncertain"],
+  ])("classifies an import rejection without retrying or losing the draft", async (error, expected) => {
+    const setup = fixture();
+    setup.elements.goal.value = "Preserve this unsent draft.";
+    setup.importLocalArtifact.mockRejectedValueOnce(error);
+    await setup.controller.importFiles([new File(["image"], "image.png", { type: "image/png" })]);
+    expect(setup.elements.attachmentStatus.textContent).toContain(expected);
+    expect(setup.elements.attachmentStatus.textContent).not.toContain("private");
+    expect(setup.elements.goal.value).toBe("Preserve this unsent draft.");
+    expect(setup.importLocalArtifact).toHaveBeenCalledOnce();
+    expect(setup.controller.pendingCount).toBe(0);
+    expect(setup.controller.importing).toBe(false);
+    setup.controller.dispose();
+  });
+
   test.each(["dispose", "unmount", "replace"] as const)("a late import after %s cannot allocate previews or publish composer changes", async (close) => {
     const setup = fixture();
     const importing = setup.controller.importFiles([new File(["image"], "image.png", { type: "image/png" })]);

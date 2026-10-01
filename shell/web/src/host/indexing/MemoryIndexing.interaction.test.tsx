@@ -21,7 +21,7 @@ const compatible: MemoryRebuildPreview = { resultState: "compatible", approvalDi
   sourceModelId: "embed-a", targetProviderId: "example.embed", targetModelId: "embed-a",
   externalEgress: true, latestJobId: null, jobId: null, jobState: null };
 let dispose: (() => void) | undefined;
-afterEach(() => { dispose?.(); document.body.replaceChildren(); vi.restoreAllMocks(); });
+afterEach(() => { dispose?.(); document.body.replaceChildren(); vi.restoreAllMocks(); vi.useRealTimers(); });
 
 async function setup() {
   let preview = compatible, revision = "settings-1";
@@ -34,23 +34,24 @@ async function setup() {
     memoryRebuildStatus: vi.fn(async () => ({ jobId: "memory-job", jobState: "running", authorizationState: "active" })),
     cancelMemoryRebuild: vi.fn(async () => {}),
   };
-  const profiles = { listSequentialCompositionPresets: vi.fn(async () => ({ defaultPresetId: profile.presetId,
+  const profiles = { listSequentialCompositionPresets: vi.fn(async (_options?: { signal?: AbortSignal }) => ({ defaultPresetId: profile.presetId,
     presets: [profile, { ...profile, presetId: "p2", modelId: "chat-b" }] })) };
   const settings = { listPluginSettings: vi.fn(async () => ({ limit: 100, returnedCount: 1,
     snapshots: [{ pluginId: "example.memory", pluginVersion: "1", manifestDigest: digest, revision,
       createdAt: "now", updatedAt: "now", settings: { opaque_plugin_owned_value: "not interpreted" } }] })) };
   const relevance = { inspectRelevanceIndexes: vi.fn(async () => []), startRelevanceReindex: vi.fn() };
+  const providers = vi.fn(async () => [{ providerId: "example.revectorize", providerPluginId: "example.memory",
+    capabilityName: "memory.revectorize" as const, riskClass: "local_mutation" as const }]);
   let controller!: IndexingController;
   const container = document.createElement("div"); document.body.append(container);
   dispose = render(() => {
     controller = createIndexingController({ relevance: () => relevance, memory: () => memory,
       settings: () => settings, profiles: () => profiles, enabled: () => true,
-      providers: async () => [{ providerId: "example.revectorize", providerPluginId: "example.memory",
-        capabilityName: "memory.revectorize", riskClass: "local_mutation" }] });
+      providers });
     return <IndexingDialog controller={controller} name={value => value} onPermissions={() => {}} onOperationalStatus={() => {}} />;
   }, container);
   await vi.waitFor(() => expect(controller.entries()).toHaveLength(1));
-  return { controller, memory, relevance, profiles,
+  return { controller, memory, relevance, profiles, settings, providers,
     saved(value: MemoryRebuildPreview, version = revision) { preview = value; revision = version; } };
 }
 
@@ -80,6 +81,77 @@ test("Memory owners determine compatibility; profiles sharing a collection produ
   const progress = document.querySelector('[role="progressbar"]');
   expect(progress).not.toBeNull();
   expect(progress!.hasAttribute("aria-valuenow")).toBe(false);
+});
+
+test("idle reconciliation reads the full inventory every thirty seconds, not every four", async () => {
+  vi.useFakeTimers();
+  const state = await setup();
+  await vi.advanceTimersByTimeAsync(4_000);
+  expect(state.profiles.listSequentialCompositionPresets).toHaveBeenCalledOnce();
+  expect(state.settings.listPluginSettings).toHaveBeenCalledOnce();
+  expect(state.providers).toHaveBeenCalledOnce();
+  expect(state.memory.previewMemoryRebuild).toHaveBeenCalledOnce();
+  state.saved({ ...compatible, resultState: "ready", targetModelId: "external-change" }, "settings-2");
+  await vi.advanceTimersByTimeAsync(26_000);
+  expect(state.profiles.listSequentialCompositionPresets).toHaveBeenCalledTimes(2);
+  expect(state.controller.needed()).toHaveLength(1);
+  expect(state.memory.startMemoryRebuild).not.toHaveBeenCalled();
+});
+
+test("running Memory jobs use status reads, then refresh the complete inventory on completion", async () => {
+  vi.useFakeTimers();
+  const state = await setup();
+  state.saved({ ...compatible, resultState: "in_progress", jobId: "memory-job", jobState: "running" });
+  await state.controller.refresh();
+  await vi.advanceTimersByTimeAsync(8_000);
+  expect(state.memory.memoryRebuildStatus).toHaveBeenCalledTimes(3);
+  expect(state.profiles.listSequentialCompositionPresets).toHaveBeenCalledTimes(2);
+  expect(state.settings.listPluginSettings).toHaveBeenCalledTimes(2);
+  expect(state.providers).toHaveBeenCalledTimes(2);
+  expect(state.memory.previewMemoryRebuild).toHaveBeenCalledTimes(2);
+  expect(state.relevance.inspectRelevanceIndexes).toHaveBeenCalledTimes(2);
+  state.memory.memoryRebuildStatus.mockResolvedValue({ jobId: "memory-job", jobState: "completed", authorizationState: "active" });
+  state.saved(compatible);
+  await vi.advanceTimersByTimeAsync(4_001);
+  expect(state.profiles.listSequentialCompositionPresets).toHaveBeenCalledTimes(3);
+  expect(state.controller.entries()[0]!.state).toBe("ready");
+  expect(state.memory.startMemoryRebuild).not.toHaveBeenCalled();
+  state.controller.close();
+  await vi.advanceTimersByTimeAsync(4_000);
+  expect(state.profiles.listSequentialCompositionPresets).toHaveBeenCalledTimes(3);
+});
+
+test("disposal aborts inventory reads and never starts later Memory observations", async () => {
+  const state = await setup();
+  let release!: () => void;
+  state.providers.mockImplementationOnce(() => new Promise(resolve => { release = () => resolve([]); }));
+  const reading = state.controller.refresh();
+  const signal = state.profiles.listSequentialCompositionPresets.mock.calls.at(-1)?.[0]?.signal;
+  expect(signal?.aborted).toBe(false);
+  dispose?.(); dispose = undefined;
+  expect(signal?.aborted).toBe(true);
+  release();
+  await reading;
+  expect(state.memory.previewMemoryRebuild).toHaveBeenCalledOnce();
+});
+
+test("local refreshes coalesce behind a pending progress read and supersede its snapshot", async () => {
+  vi.useFakeTimers();
+  const state = await setup();
+  state.saved({ ...compatible, resultState: "in_progress", jobId: "memory-job", jobState: "running" });
+  await state.controller.refresh();
+  let release!: () => void;
+  state.memory.memoryRebuildStatus.mockImplementationOnce(() => new Promise(resolve => {
+    release = () => resolve({ jobId: "memory-job", jobState: "completed", authorizationState: "active" });
+  }));
+  await vi.advanceTimersByTimeAsync(4_000);
+  state.saved(compatible);
+  const first = state.controller.refresh(), second = state.controller.refresh();
+  expect(state.profiles.listSequentialCompositionPresets).toHaveBeenCalledTimes(2);
+  release();
+  await Promise.all([first, second]);
+  expect(state.profiles.listSequentialCompositionPresets).toHaveBeenCalledTimes(3);
+  expect(state.controller.entries()[0]!.state).toBe("ready");
 });
 
 test("an owner-reported compatibility change offers a rebuild even with the same model name", async () => {

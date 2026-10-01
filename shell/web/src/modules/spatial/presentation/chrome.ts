@@ -1,8 +1,9 @@
 import { type AgenticSpatialSurfaceV3 } from "../../../contracts/relevance/spatial";
 import { ConversationRecoveryNotice } from "../../../host/indexing/conversationRecovery";
 import { setUiTooltip } from "../../../host/ui/tooltipOverlay";
-import type { SpatialRendererReadout } from "../scene/renderer/contracts";
+import type { SpatialRendererReadout } from "../scene/renderer/host/contracts";
 import { button, element, loadingIndicator, particleSkeletons } from "./dom";
+import { annunciatorLamps, masterCaution, type SpatialLamp } from "../instruments/annunciator";
 import { semanticSourceNotice } from "./sourceNotice";
 import {
   combinedSemanticFreshness,
@@ -30,6 +31,7 @@ export class SpatialChrome {
   );
   readonly semanticLoading = particleSkeletons();
   readonly layout = button("Layout: sphere", "spatial-control");
+  readonly table = button("Table view", "spatial-control");
   readonly rotateLeft = button("Rotate left", "spatial-control spatial-control--icon");
   readonly rotateRight = button("Rotate right", "spatial-control spatial-control--icon");
   readonly zoomOut = button("Zoom out", "spatial-control spatial-control--icon");
@@ -45,11 +47,16 @@ export class SpatialChrome {
   readonly #retryButton = button("Try again", "spatial-control spatial-retrieval-retry");
   readonly field = element("div", "spatial-field");
   readonly readerSemanticLayer = element("div", "spatial-reader-semantic-layer");
+  // Opened applications are not children of ranking-owned cards. This region
+  // stays mounted while those cards are reordered, filtered or replaced.
+  readonly readerContextualLayer = element("section", "spatial-reader-contextual-layer");
   readonly readerSemanticFooter = element("div", "spatial-reader-semantic-footer");
   readonly readerSemanticCount = element("span", "spatial-reader-semantic-count");
   readonly readerSemanticFilter = element("div", "spatial-reader-semantic-filter");
   readonly readerSemanticUnscored = element("span", "spatial-reader-semantic-unscored");
   readonly readerSemanticMore = button("Show more related objects", "spatial-reader-semantic-more");
+  readonly readerSourceCoverage = element("span", "spatial-reader-semantic-unscored");
+  readonly readerSourceRefresh = button("Refresh related items", "spatial-control");
   readonly inspector = element("aside", "spatial-inspector");
   readonly readout = element("div", "spatial-readout");
   readonly #readoutNeedle = document.createElementNS("http://www.w3.org/2000/svg", "g");
@@ -57,11 +64,14 @@ export class SpatialChrome {
   readonly #readoutElevation = element("span", "spatial-readout__value");
   readonly #readoutDistance = element("span", "spatial-readout__value");
   readonly #readoutCounts = element("span", "spatial-readout__counts");
+  readonly #annunciator = element("ul", "spatial-annunciator");
   readonly alternative = document.createElement("details");
   readonly alternativeSummary = element("summary", "spatial-alternative__summary");
   readonly alternativeLabel = element("span", "spatial-alternative__label", "Related");
   readonly alternativeCount = element("span", "spatial-alternative__count");
   readonly alternativeList = element("div", "spatial-alternative__list");
+  readonly alternativeSourceCoverage = element("p", "spatial-reader-semantic-unscored");
+  readonly alternativeSourceRefresh = button("Refresh related items", "spatial-control");
   readonly live = element("p", "spatial-live");
 
   constructor(
@@ -76,6 +86,8 @@ export class SpatialChrome {
     this.#localNotice = recoveryNotice ? undefined : new ConversationRecoveryNotice();
     this.status = recoveryNotice?.element ?? this.#localNotice!.element;
     this.#retryButton.addEventListener("click", retry, { signal });
+    this.readerSourceRefresh.addEventListener("click", retry, { signal });
+    this.alternativeSourceRefresh.addEventListener("click", retry, { signal });
     signal.addEventListener("abort", () => this.clearGenericFailures(), { once: true });
   }
 
@@ -96,6 +108,7 @@ export class SpatialChrome {
     this.mode.setAttribute("aria-label", SPATIAL_PERSPECTIVE_LABEL);
     setUiTooltip(this.mode, SPATIAL_PERSPECTIVE_LABEL);
     this.layout.hidden = true;
+    this.table.hidden = true;
     this.rotateLeft.hidden = true;
     this.rotateRight.hidden = true;
     this.zoomOut.hidden = true;
@@ -111,6 +124,7 @@ export class SpatialChrome {
       this.mode,
       this.rendererLoading,
       this.layout,
+      this.table,
       this.rotateLeft,
       this.rotateRight,
       this.zoomOut,
@@ -127,10 +141,15 @@ export class SpatialChrome {
     this.readerSemanticCount.setAttribute("aria-atomic", "true");
     this.readerSemanticMore.setAttribute("aria-controls", this.readerSemanticLayer.id);
     this.readerSemanticUnscored.hidden = true;
+    this.readerSourceCoverage.hidden = true;
+    this.readerSourceRefresh.hidden = true;
     this.readerSemanticFooter.append(this.readerSemanticCount, this.readerSemanticFilter,
-      this.readerSemanticMore, this.readerSemanticUnscored);
+      this.readerSemanticMore, this.readerSemanticUnscored, this.readerSourceCoverage, this.readerSourceRefresh);
     this.readerSemanticFooter.hidden = true;
-    this.readerSemanticLayer.append(this.readerSemanticFooter);
+    this.readerContextualLayer.setAttribute("aria-label", "Open related applications");
+    this.readerContextualLayer.tabIndex = -1;
+    this.readerContextualLayer.hidden = true;
+    this.readerSemanticLayer.append(this.readerContextualLayer, this.readerSemanticFooter);
     this.field.append(this.readerSemanticLayer, this.semanticLoading);
     this.semanticLoading.hidden = true;
     this.status.hidden = true;
@@ -141,7 +160,10 @@ export class SpatialChrome {
     this.alternative.hidden = true;
     this.alternativeSummary.tabIndex = 0;
     this.alternativeSummary.append(this.alternativeLabel, this.alternativeCount);
-    this.alternative.append(this.alternativeSummary, this.alternativeList);
+    this.alternativeSourceCoverage.hidden = true;
+    this.alternativeSourceRefresh.hidden = true;
+    this.alternative.append(this.alternativeSummary, this.alternativeSourceCoverage,
+      this.alternativeSourceRefresh, this.alternativeList);
     this.live.setAttribute("aria-live", "polite");
     this.live.setAttribute("aria-atomic", "true");
     this.root.append(
@@ -214,6 +236,16 @@ export class SpatialChrome {
     const sourceObservations = semanticSourceNotice(projection, this.sourceName);
     const sources = semanticSourceNotice(projection, this.sourceName,
       identity => showGeneric(`records:${identity}`, projection.domainRecordFreshness === "refreshing"));
+    const pending = emptyConversation ? "" : sources.pending;
+    this.root.dataset.sourcePending = String(pending !== "");
+    for (const coverage of [this.readerSourceCoverage, this.alternativeSourceCoverage]) {
+      if (coverage.textContent !== pending) coverage.textContent = pending;
+      coverage.hidden = pending === "";
+    }
+    for (const refresh of [this.readerSourceRefresh, this.alternativeSourceRefresh]) {
+      refresh.hidden = pending === "";
+      refresh.disabled = !canRetry || projection.domainRecordFreshness === "refreshing";
+    }
     const sourceUnavailable = messageProblem === "source_unavailable";
     this.sourcePlugins.hidden = emptyConversation || !sourceUnavailable;
     const indexingNeedsAttention = messageProblem === "indexing_needs_attention" ||
@@ -228,17 +260,26 @@ export class SpatialChrome {
     this.relevancePermissions.textContent = operationalAction ? "Operational status" : "Open permissions";
     this.relevancePermissions.dataset.variant = operationalAction ? "secondary" : "primary";
     this.indexingSetup.hidden = emptyConversation || !(indexingNeedsAttention || sources.indexing);
+    this.setAnnunciator(annunciatorLamps({
+      relevancePending: pending !== "",
+      indexingAttention: !emptyConversation && (indexingNeedsAttention || sources.indexing),
+      permissionNeeded: !emptyConversation && permissionNeeded,
+      sourceUnavailable: !emptyConversation && (sourceUnavailable || sources.failure),
+      providerGrantMissing: (projection.providerBodies ?? []).some((body) => body.grantState !== "active"),
+      turns: projection.turnFacts ?? [],
+    }));
     this.toolbar.hidden = !this.#hasPresentedSemanticParticles;
     // This grace concerns presentation stability only. It neither confirms a
     // failure's cause nor changes freshness, authority, or query retry policy.
     const conversationFailure = messageProblem === "unavailable" &&
       showGeneric("conversations", projection.neighborhoodFreshness === "refreshing");
     const recordFailure = recordProblem === "unavailable" && sourceObservations.message === "" &&
+      sourceObservations.pending === "" &&
       showGeneric("records", projection.domainRecordFreshness === "refreshing");
     const projectionFailure = !projectionsAvailable && !sourceUnavailable && !generalPermissionNeeded &&
       !indexingNeedsAttention && showGeneric("projection", freshness === "refreshing");
     const failure = conversationFailure || recordFailure || projectionFailure ||
-      (recordProblem === "unavailable" && sources.message !== "");
+      sources.failure;
     for (const [identity, observation] of this.#genericFailures) {
       if (!observedFailures.has(identity)) {
         window.clearTimeout(observation.timer);
@@ -344,7 +385,7 @@ export class SpatialChrome {
       labelled("R", this.#readoutDistance),
     );
     const body = element("span", "spatial-readout__body");
-    body.append(values, this.#readoutCounts);
+    body.append(values, this.#readoutCounts, this.#annunciator);
     this.readout.append(svg, body);
     this.readout.setAttribute("aria-hidden", "true");
     this.readout.hidden = true;
@@ -368,8 +409,33 @@ export class SpatialChrome {
       count(readout.messages, "message"),
       `${readout.related} related`,
       count(readout.sources, "source"),
+      ...(readout.indexing ? ["indexing"] : []),
     ].join(" · ");
     this.readout.hidden = false;
+  }
+
+  /**
+   * The annunciator panel under the readout: one lamp per subsystem state
+   * Core reports, and a master caution on the compass ring when any lamp
+   * needs a person. It repeats the status notices, so it stays out of the
+   * accessibility tree with the rest of the readout.
+   */
+  setAnnunciator(lamps: readonly SpatialLamp[]): void {
+    if (this.#disposed || this.signal.aborted) return;
+    const items = [...this.#annunciator.children] as HTMLElement[];
+    lamps.forEach((lamp, index) => {
+      let item = items[index];
+      if (item === undefined) {
+        item = element("li", "spatial-annunciator__lamp");
+        this.#annunciator.append(item);
+      }
+      item.dataset.lamp = lamp.id;
+      item.dataset.state = lamp.state;
+      item.title = lamp.reason;
+      if (item.textContent !== lamp.label) item.textContent = lamp.label;
+    });
+    for (const extra of items.slice(lamps.length)) extra.remove();
+    this.readout.dataset.caution = String(masterCaution(lamps));
   }
 
   announce(message: string): void {

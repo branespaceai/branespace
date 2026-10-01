@@ -1,0 +1,122 @@
+"""Conjunctive model release checks using an actual prepared remote catalog."""
+
+from __future__ import annotations
+
+import unittest
+from dataclasses import replace
+from unittest.mock import patch
+
+from branespace.app.services.agents.tools.authority.admission import FunctionToolAdmissionError
+from tests.integration.agents.function_tools.execution import test_oauth_remote_execution as remote
+from tests.support.extensions.mcp_gateway import reply, tool
+
+
+class ModelReleaseCurrentnessTests(unittest.TestCase):
+    def setUp(self):
+        self.fixture = remote.OAuthRemoteToolExecutionTests()
+        self.addCleanup(self.fixture.doCleanups)
+
+        def catalog_reply(body, result):
+            if "tools" in result:
+                result = {"tools": [tool("echo"), *(tool(f"read_{i}") for i in range(1, 4))]}
+            return reply(body, result)
+
+        with patch.object(remote, "reply", catalog_reply):
+            self.fixture.prepare()
+        self.host = self.fixture.f.harness
+        self.admission = self.host.admission
+        self.sources = tuple(item.digest for item in self.host.bindings.bindings)
+        self.assertEqual(len(self.sources), 4)
+
+    def release(self, sources):
+        with self.host.transactions.transaction() as scope:
+            self.admission.require_model_release(scope=scope, source_binding_digests=sources)
+
+    def test_shared_checks_run_once_but_every_selected_leaf_is_validated(self):
+        for sources in ((), self.sources[:1], self.sources):
+            with (
+                self.subTest(count=len(sources)),
+                patch.object(
+                    self.admission,
+                    "_require_live_parents",
+                    wraps=self.admission._require_live_parents,
+                ) as parents,
+                patch.object(
+                    self.admission, "_require_model", wraps=self.admission._require_model
+                ) as model,
+                patch.object(
+                    self.admission,
+                    "_require_grant_facts",
+                    wraps=self.admission._require_grant_facts,
+                ) as grants,
+                patch.object(
+                    self.admission,
+                    "_read_result_release_boundary",
+                    wraps=self.admission._read_result_release_boundary,
+                ) as boundary,
+            ):
+                self.release(sources)
+                self.assertEqual(parents.call_count, 1)
+                self.assertEqual(model.call_count, 1)
+                self.assertEqual(grants.call_count, 2 + 2 * len(sources))
+                if sources:
+                    self.assertEqual(boundary.call_count, 1)
+                    self.assertEqual(boundary.call_args.args[1], sources)
+                else:
+                    self.assertEqual(boundary.call_count, 0)
+        self.assertEqual(self.host.requests(), [])
+
+    def test_later_release_rechecks_selected_leaf_and_agent_use_revocation(self):
+        for capability, authority in (
+            ("mcp.tool.invoke", self.fixture.f.leaves[-1]),
+            ("agent.run.tool_use", self.admission.agent_use_scopes[-1]),
+        ):
+            with self.subTest(capability=capability):
+                self.release(self.sources)
+                self.fixture.f.revoke(capability, authority)
+                # An unused disabled source cannot block another retained result.
+                self.release(self.sources[:1])
+                with self.assertRaises(FunctionToolAdmissionError):
+                    self.release(self.sources)
+                with self.host.transactions.transaction() as scope:
+                    self.fixture.f.grant(capability, authority, scope=scope)
+                self.release(self.sources)
+
+    def test_model_and_context_grants_are_fresh_even_without_result_sources(self):
+        for authority in (self.admission.model_scope, self.admission.context_egress_scope):
+            with self.subTest(scope=authority.schema_id):
+                self.release(self.sources)
+                self.fixture.f.revoke("model.infer", authority)
+                for sources in ((), self.sources):
+                    with self.assertRaises(FunctionToolAdmissionError):
+                        self.release(sources)
+                with self.host.transactions.transaction() as scope:
+                    self.fixture.f.grant("model.infer", authority, scope=scope)
+                self.release(self.sources)
+
+    def test_malformed_sources_and_later_pinned_lineage_mismatch_fail_closed(self):
+        for sources in (
+            list(self.sources),
+            (self.sources[0], self.sources[0]),
+            ("sha256:" + "f" * 64,),
+            (None,),
+            self.sources + (self.sources[0],),
+        ):
+            with (
+                self.subTest(sources_type=type(sources).__name__),
+                self.assertRaises(FunctionToolAdmissionError),
+            ):
+                self.release(sources)
+        self.release(self.sources)
+        key = self.sources[-1]
+        original = self.admission._remote_tools[key]
+        self.admission._remote_tools[key] = replace(
+            original, _readiness_revision=original._readiness_revision + 1
+        )
+        try:
+            self.release(self.sources[:1])
+            with self.assertRaises(FunctionToolAdmissionError):
+                self.release(self.sources)
+        finally:
+            self.admission._remote_tools[key] = original
+        self.release(self.sources)

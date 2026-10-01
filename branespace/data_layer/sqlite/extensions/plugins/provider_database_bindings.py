@@ -78,14 +78,21 @@ def _open_unmanaged_existing_database(
     *,
     mode: MemoryProviderDatabaseMode,
 ) -> sqlite3.Connection:
-    _revalidate_sqlite_binding(binding, allow_rollback_journal=False)
+    # Read-only SQLite can read the committed snapshot alongside a live
+    # writer's journal, but cannot recover a hot journal. Write/maintenance
+    # bindings retain strict admission, including their read-only sealing.
+    allow_rollback_journal = (
+        mode is MemoryProviderDatabaseMode.READ
+        and _sqlite_binding_mode(binding) is MemoryProviderDatabaseMode.READ
+    )
+    _revalidate_sqlite_binding(binding, allow_rollback_journal=allow_rollback_journal)
     connection = _connect_existing_database(binding.database_path, mode=mode)
     try:
         _revalidate_open_database(
             connection,
             binding=binding,
             mode=mode,
-            allow_rollback_journal=False,
+            allow_rollback_journal=allow_rollback_journal,
         )
         return connection
     except BaseException:

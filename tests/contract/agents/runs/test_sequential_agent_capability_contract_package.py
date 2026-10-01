@@ -207,10 +207,10 @@ class SequentialAgentCapabilityContractPackageTests(unittest.TestCase):
             }
         }
 
-    def test_steward_manifest_publishes_nine_inert_exact_packages(self) -> None:
+    def test_steward_manifest_publishes_ten_inert_exact_packages(self) -> None:
         self.assertEqual(self.discovery.errors, ())
         self.assertEqual(self.discovery.conflicts, ())
-        self.assertEqual(self.manifest.version, "0.1.12")
+        self.assertEqual(self.manifest.version, "0.1.13")
         self.assertEqual(self.manifest.entrypoints, {})
         self.assertEqual(self.manifest.capabilities.provides, ())
         self.assertEqual(self.manifest.capabilities.requires, ())
@@ -226,6 +226,7 @@ class SequentialAgentCapabilityContractPackageTests(unittest.TestCase):
                 "agent.run.sequential.conversation_function_tools_trusted_host.v1",
                 "agent.run.sequential.conversation_contextual_function_tools_trusted_host.v1",
                 "agent.run.sequential.conversation_contextual_function_tools_trusted_host.v2",
+                "agent.run.sequential.conversation_contextual_function_tools_trusted_host.v3",
             ),
         )
         self.assertEqual(self.artifact_package.capability_name, "agent.run")
@@ -285,6 +286,45 @@ class SequentialAgentCapabilityContractPackageTests(unittest.TestCase):
             self.transform_package.response_schema_id,
             AGENT_RUN_SEQUENTIAL_RESPONSE_TRANSFORM_RESPONSE_SCHEMA_ID,
         )
+
+    def test_instruction_aware_profile_adds_only_exact_semantics(self) -> None:
+        raw = {item["contract_id"]: item for item in self.raw_manifest["capabilities"]["contracts"]}
+        prefix = "agent.run.sequential.conversation_contextual_function_tools_trusted_host."
+        new, old = raw[prefix + "v3"], raw[prefix + "v2"]
+        self.assertEqual(new["request_schema"], old["request_schema"])
+        self.assertEqual(new["response_schema"], old["response_schema"])
+        self.assertEqual(
+            new["semantic_profile"]["profile_id"],
+            "agent.run.semantics.sequential.conversation_contextual_function_tools_trusted_host.v3",
+        )
+        self.assertIn("model.infer.contextual_tools.v3", new["semantic_profile"]["document"])
+        self.assertIn("planning and finalization", new["semantic_profile"]["document"])
+        self.assertEqual(
+            _independent_digest_vector(steward_plugin_id=STEWARD_PLUGIN_ID, package=new),
+            {
+                "semantic_profile": "sha256:545b01b4e93b69bbc25ab6046c48f3c756099e09e637d75caa2554ad61338100",
+                "request_schema": "sha256:79055aefd821fc262606b1da6912f604efe956593d108aa0a19b5ba0a16c5929",
+                "response_schema": RESPONSE_SCHEMA_DIGEST,
+                "package": "sha256:b0674ce7bc57e2819e693d73493199dd8db38030076a64c677e78e826975c7fc",
+            },
+        )
+        # The other package families have literal digest tests below. Freeze every
+        # legacy function-tool package too: new instructions cannot rewrite one.
+        text_profile = "agent.run.sequential.conversation_function_tools_trusted_host.v1"
+        legacy = {
+            text_profile: "sha256:42d82807e8dec6946f7c96a89fde15ffd1a3251f959eb8d4b746cda820d896e5",
+            prefix
+            + "v1": "sha256:3aa34dc6ed515e7870efe775f7a64569aa8e96199725a40b498c86f964a090b6",
+            prefix
+            + "v2": "sha256:5998b02048cdac48d59957704f2f88b09f06fdd60e41e234fa397da8e0bc7ea2",
+        }
+        for identity, digest in legacy.items():
+            self.assertEqual(
+                _independent_digest_vector(
+                    steward_plugin_id=STEWARD_PLUGIN_ID, package=raw[identity]
+                )["package"],
+                digest,
+            )
 
     def test_current_tool_profiles_use_bounded_requests_and_image_v2(self) -> None:
         cases = (

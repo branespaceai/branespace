@@ -10,6 +10,7 @@ import {
   requireString,
 } from "./agenticProjectionValidation";
 import type { TrustedRouteClient } from "../transport/trustedRouteClient";
+import { ApiClientError } from "../transport/apiClient";
 
 const ARTIFACT_IMPORT_CONTENT_TYPE =
   "application/vnd.branespace.artifact-import.v1";
@@ -21,6 +22,29 @@ export async function importLocalArtifact(
   input: LocalArtifactImportInput,
   signal: AbortSignal | undefined,
 ): Promise<LocalArtifactImportOutcome> {
+  let envelope: Blob;
+  let idempotencyKey: string;
+  try {
+    envelope = encodeArtifactImport(input);
+    idempotencyKey = crypto.randomUUID();
+  } catch {
+    // This boundary precedes transport. Response parsing below must retain
+    // uncertainty because the import may already have committed.
+    throw new ApiClientError("The file import could not be prepared locally.", "invalid_request");
+  }
+  return parseArtifactImport(
+    await client.postBinary("/api/v1/artifact-imports", {
+      signal,
+      headers: { "Idempotency-Key": idempotencyKey },
+      acceptedStatuses: [202, 409],
+      maxResponseBytes: 65_536,
+      contentType: ARTIFACT_IMPORT_CONTENT_TYPE,
+      body: envelope,
+    }),
+  );
+}
+
+function encodeArtifactImport(input: LocalArtifactImportInput): Blob {
   if (!(input.content instanceof Blob) || input.content.size > MAX_ARTIFACT_BYTES) {
     throw new TypeError("Artifact content exceeds the Shell import bound.");
   }
@@ -38,19 +62,9 @@ export async function importLocalArtifact(
   }
   const length = new Uint8Array(4);
   new DataView(length.buffer).setUint32(0, metadata.byteLength, false);
-  const envelope = new Blob([length, metadata, input.content], {
+  return new Blob([length, metadata, input.content], {
     type: ARTIFACT_IMPORT_CONTENT_TYPE,
   });
-  return parseArtifactImport(
-    await client.postBinary("/api/v1/artifact-imports", {
-      signal,
-      headers: { "Idempotency-Key": crypto.randomUUID() },
-      acceptedStatuses: [202, 409],
-      maxResponseBytes: 65_536,
-      contentType: ARTIFACT_IMPORT_CONTENT_TYPE,
-      body: envelope,
-    }),
-  );
 }
 
 function parseArtifactImport(value: unknown): LocalArtifactImportOutcome {

@@ -2,7 +2,7 @@ import { Button } from "@brane-uikit";
 import { Show, createEffect, createSignal, onCleanup, untrack } from "solid-js";
 
 import { withDeadline } from "../../../../composition/lifecycle";
-import type { FunctionToolGrantOperations } from "../../../../contracts/functionTools/functionToolGrants";
+import type { FunctionToolCatalogReadinessError, FunctionToolGrantOperations } from "../../../../contracts/functionTools/functionToolGrants";
 import type {
   FunctionToolProfile,
   FunctionToolProfileOperations,
@@ -10,6 +10,7 @@ import type {
 import type { FunctionToolProfileDetailsNavigationRequest } from "../../../../contracts/functionTools/profileNavigation";
 import type { RunRequestControlsSource } from "../../../../contracts/agents/runRequestControls";
 import type { AgenticProviderCatalog } from "../../../../contracts/agents/agentic";
+import type { OnboardingOperations } from "../../../../contracts/onboarding/onboarding";
 import type { FunctionToolProfileServices } from "./functionToolProfilesController";
 import type { ProfileMemoryManagement } from "../configuration/ProfileMemoryFields";
 import { FunctionToolProfileEditor } from "./FunctionToolProfileEditor";
@@ -22,6 +23,7 @@ export function FunctionToolProfileDetailsNavigation(props: {
   readonly operations: FunctionToolProfileOperations | undefined;
   readonly grants: FunctionToolGrantOperations | undefined;
   readonly services?: FunctionToolProfileServices;
+  readonly nativeToolOperations?: Pick<OnboardingOperations, "listNativeToolOptions" | "checkNativeToolCompatibility">;
   readonly providers?: AgenticProviderCatalog;
   readonly memoryManagement?: ProfileMemoryManagement;
   readonly onSaved?: (profile: FunctionToolProfile) => void;
@@ -29,6 +31,7 @@ export function FunctionToolProfileDetailsNavigation(props: {
   readonly defaultPresetId?: string | null;
   readonly runControls?: RunRequestControlsSource;
   readonly onOpenRunControls?: () => void;
+  readonly onOpenConnectionTools?: (target: NonNullable<FunctionToolCatalogReadinessError["target"]>) => void;
   readonly onClose: () => void;
 }) {
   const [profile, setProfile] = createSignal<FunctionToolProfile>();
@@ -36,6 +39,7 @@ export function FunctionToolProfileDetailsNavigation(props: {
   const [error, setError] = createSignal<string>();
   const [busy, setBusy] = createSignal(false);
   const [editingTools, setEditingTools] = createSignal(false);
+  const [actionHost, setActionHost] = createSignal<HTMLDivElement>();
   let active: AbortController | undefined;
   let closeButton: HTMLButtonElement | undefined;
   let sequence = 0;
@@ -108,6 +112,14 @@ export function FunctionToolProfileDetailsNavigation(props: {
         setError(
           "This profile changed since it was selected. Return to the conversation and select it again before reviewing permissions.",
         );
+      } else if (navigation.target.catalogTarget) {
+        const target = navigation.target.catalogTarget;
+        if (!props.onOpenConnectionTools || !current.functionToolBindings.some(tool => tool.sourceClass === "remote_mcp" && tool.sourceId === target.sourceId &&
+            tool.connectionId === target.connectionId)) {
+          setError("The requested tool connection is no longer selected in this profile. Return to the conversation and review its current tools.");
+          return;
+        }
+        props.onOpenConnectionTools(target);
       } else {
         setProfile(current);
         setEditingTools(navigation.target.mode === "tools");
@@ -151,6 +163,15 @@ export function FunctionToolProfileDetailsNavigation(props: {
           closeLabel="Return to conversation"
           locked={busy()}
           onClose={close}
+          footer={<Show when={!editingTools()}>
+            <div class="profile-access-footer" ref={setActionHost}>
+              <Show when={!profile()}>
+                <Button variant="secondary" type="button" ref={closeButton} disabled={busy()} onClick={close}>
+                  Back to conversation
+                </Button>
+              </Show>
+            </div>
+          </Show>}
         >
           <Show when={loading()}>
             <UiLoadingIndicator label="Opening the selected profile…" />
@@ -172,14 +193,18 @@ export function FunctionToolProfileDetailsNavigation(props: {
                   grants={props.grants}
                   runControls={props.runControls}
                   onOpenRunControls={props.onOpenRunControls}
+                  onOpenConnectionTools={props.onOpenConnectionTools}
                   onGrantBusyChange={setBusy}
                   onReviewTools={reviewTools}
+                  grantActionHost={actionHost()}
+                  onReturn={close}
                 />
               }>
                 <FunctionToolProfileEditor
                   preset={current()}
                   initialStep="tools"
                   services={props.services ?? { profiles: props.operations, remoteTools: undefined, connections: undefined }}
+                  nativeToolOperations={props.nativeToolOperations}
                   providers={props.providers}
                   memoryManagement={props.memoryManagement}
                   onSaved={(saved) => { props.onSaved?.(saved); props.onClose(); }}
@@ -189,19 +214,6 @@ export function FunctionToolProfileDetailsNavigation(props: {
                 />
               </Show>
             )}
-          </Show>
-          <Show when={!editingTools()}>
-            <div class="profile-subdialog__actions">
-              <Button variant="secondary"
-                class="system-action"
-                type="button"
-                disabled={busy()}
-                ref={closeButton}
-                onClick={close}
-              >
-                Back to conversation
-              </Button>
-            </div>
           </Show>
         </ProfileDialog>
     </Show>

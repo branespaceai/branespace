@@ -89,7 +89,7 @@ class TypedProfileGrantCliTests(unittest.TestCase):
         self.assertEqual(before_context["grant_status"], "missing")
         self.assertEqual(
             next_context["grant"]["authority_scope_schema_id"],
-            "agent.run.conversation_context_egress_authority_scope.v4",
+            "agent.run.conversation_context_egress_authority_scope.v5",
         )
         self.assertEqual(before_context["grant"], next_context["grant"])
         self.command("revoke", selection=active["requirements"].index(next_context))

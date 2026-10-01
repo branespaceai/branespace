@@ -17,6 +17,10 @@ class DomainRecordProjectionConflict(RuntimeError):
     """Raised when a disposable record projection is no longer current."""
 
 
+class DomainRecordCorpusAdvanced(DomainRecordProjectionConflict):
+    """A committed source revision overtook a read-only cardinality snapshot."""
+
+
 class DomainRecordLifecycleState(StrEnum):
     ACTIVE = "active"
     TOMBSTONED = "tombstoned"
@@ -464,6 +468,10 @@ class SQLiteDomainRecordProjectionStore:
         if len(rows) != len(normalized) or tuple(int(row["ordinal"]) for row in rows) != tuple(
             range(len(normalized))
         ):
+            if self.corpus_revision()[0] > expected_corpus_revision:
+                raise DomainRecordCorpusAdvanced(
+                    "domain record corpus advanced before declaration count."
+                )
             raise DomainRecordProjectionConflict(
                 "domain record corpus revision changed before declaration count."
             )

@@ -335,6 +335,16 @@ class RelevanceHostProjectionCoordinationStore(Protocol):
         maintenance_route_digest: str,
     ) -> RelevanceHostProjectionCoordinationRecord | None: ...
 
+    def get_promoted_for_source(
+        self,
+        *,
+        source_authority_id: str,
+        source_corpus_id: str,
+        source_plugin_id: str,
+        provider_id: str,
+        provider_plugin_id: str,
+    ) -> RelevanceHostProjectionCoordinationRecord | None: ...
+
     def list_recoverable(
         self,
         *,

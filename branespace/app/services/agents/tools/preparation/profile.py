@@ -22,6 +22,7 @@ from branespace.app.services.agents.runs.sequential.callbacks.computer.execution
     SequentialRunComputerResourcePreparation,
 )
 from branespace.app.services.agents.runs.sequential.callbacks.native.preparation import (
+    NativeToolCompatibilityReviewRequired,
     PreparedSequentialNativeTool,
     prepare_sequential_native_tool,
 )
@@ -44,6 +45,7 @@ from branespace.app.services.agents.tools.preparation.index import (
     ProfilePreparationStale,
 )
 from branespace.app.services.agents.tools.preparation.model import (
+    FunctionToolModelToolsChanged,
     PreparedFunctionToolModel,
     prepare_function_tool_model,
 )
@@ -116,7 +118,7 @@ class FunctionToolProfileConfigurationChanged(FunctionToolProfileUnavailable):
 
 
 class FunctionToolProfileToolsChanged(FunctionToolProfileUnavailable):
-    """Saved tool definitions must be reviewed before preparing this Profile."""
+    """Saved model/tool evidence or native compatibility requires explicit review."""
 
 
 class FunctionToolProfileToolsExpired(FunctionToolProfileUnavailable):
@@ -182,6 +184,7 @@ class PreparedFunctionToolProfile:
         default=None, repr=False, compare=False
     )
     _manifests: tuple[ActivatedPluginManifest, ...] = field(default=(), repr=False)
+    _host_tool_services: tuple = field(default=(), repr=False, compare=False)
 
     def _require_configuration_current(self) -> None:
         if (
@@ -324,7 +327,11 @@ def prepare_function_tool_profile(
                     _retained_model,
                 )
             )
-    except RemoteFunctionToolCatalogChanged:
+    except (
+        RemoteFunctionToolCatalogChanged,
+        FunctionToolModelToolsChanged,
+        NativeToolCompatibilityReviewRequired,
+    ):
         raise FunctionToolProfileToolsChanged("profile_tools_changed") from None
     except RemoteFunctionToolPreparationExpired:
         raise FunctionToolProfileToolsExpired("profile_tools_expired") from None
@@ -420,6 +427,9 @@ def _prepare(
         manifests,
     )
     profile._require_configuration_current()
+    from .services import prepare_profile_tool_services
+
+    profile = replace(profile, _host_tool_services=prepare_profile_tool_services(profile))
     _require_typed_authorizations(profile)
     profile._require_configuration_current()
     return profile

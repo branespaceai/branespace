@@ -151,19 +151,21 @@ describe("saved Agent model selection", () => {
     expect(document.querySelector('.profile-wizard__intro h3')?.textContent).toContain("Memory");
   });
 
-  test("saves explicitly selected image tools through the existing profile mutation", async () => {
+  test.each(["supported", "unverified"] as const)("saves %s image tools through the existing profile mutation only after explicit compatibility consent", async compatibility => {
     const preset = sequentialCompositionPreset();
     const replacement = vi.fn().mockResolvedValue(preset);
     const listNativeToolOptions = vi.fn().mockResolvedValue([
-      { capabilityName: "image.generate", providerId: "fixture.image", providerPluginId: "fixture.provider", modelId: "fixture-image-target" },
+      { capabilityName: "image.generate", providerId: "fixture.image", providerPluginId: "fixture.provider", modelId: "fixture-image-target", compatibility, checkScopeDigest: `sha256:${"a".repeat(64)}` },
     ]);
+    const checkNativeToolCompatibility = vi.fn<NonNullable<OnboardingOperations["checkNativeToolCompatibility"]>>()
+      .mockImplementation(async input => ({ operationId: input.operationId, state: "supported" }));
     fetchMock.mockImplementation(async input => jsonResponse(readProjection(String(input))));
     const operations = { ...onboardingOperations({
       listSequentialCompositionPresets: vi.fn().mockResolvedValue({ defaultPresetId: preset.presetId, presets: [preset] }),
       listSequentialCompositionOptions: vi.fn().mockResolvedValue(sequentialCompositionOptions()),
       listEmbeddingTargetPresets: vi.fn().mockResolvedValue({ defaultPresetId: null, presets: [] }),
       replaceSequentialCompositionPreset: replacement,
-    }), listNativeToolOptions };
+    }), listNativeToolOptions, checkNativeToolCompatibility };
     const { host } = renderSystem(undefined, undefined, operations);
     clickButton(host, "Profiles");
     await waitFor(() => document.body.textContent?.includes(preset.displayName));
@@ -175,6 +177,14 @@ describe("saved Agent model selection", () => {
     await waitFor(() => !buttonByLabel(editor, "Fetch image and Web tools").disabled);
     expect(profileValue(profileControl(editor, "Image generation"))).toBe("");
     chooseProfileOption(profileControl(editor, "Image generation"), JSON.stringify(["fixture.image", "fixture.provider", "fixture-image-target"]));
+    if (compatibility === "unverified") {
+      expect(replacement).not.toHaveBeenCalled();
+      expect(checkNativeToolCompatibility).not.toHaveBeenCalled();
+      expect(buttonByLabel(editor, "Go to profile step").disabled).toBe(true);
+      clickButton(editor, "Check compatibility");
+      await waitFor(() => !buttonByLabel(editor, "Go to profile step").disabled);
+      expect(checkNativeToolCompatibility).toHaveBeenCalledOnce();
+    }
     finishProfileWizard(editor).click();
     await waitFor(() => replacement.mock.calls.length === 1);
     expect(replacement).toHaveBeenCalledWith(expect.objectContaining({

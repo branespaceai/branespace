@@ -36,6 +36,38 @@ from tests.support.computer.resources.mounts import (
 
 
 class MountedComputerResourceCatalogTests(unittest.TestCase):
+    def test_linux_principal_drift_fences_supervisor_before_command_preparation(self) -> None:
+        manager = _FakeSupervisorManager()
+        current = _host_facts(platform_family="linux")
+        with (
+            patch(
+                "branespace.app.services.extensions.runtime.computer.computer_mount_state."
+                "ComputerProviderSupervisorManager",
+                return_value=manager,
+            ),
+            patch(
+                "branespace.app.services.extensions.runtime.computer.computer_mount_state."
+                "resolve_local_computer_host_facts",
+                side_effect=lambda: current,
+            ),
+        ):
+            catalog = _mount(
+                (_facet(resolver=lambda: _declaration(platform_family="linux"), with_handler=True),)
+            )
+            (record,) = _inspect(catalog)
+            self.assertTrue(record.execution_ready)
+            current = _host_facts(
+                platform_family="linux", host_principal_revision="sha256:" + "d" * 64
+            )
+            with self.assertRaises(MountedComputerResourceIdentityDrift):
+                catalog.prepare_resource(
+                    resource_reference=record.descriptor.resource_reference,
+                    identity=_identity(catalog, record.descriptor.resource_reference),
+                    durable_quarantined_physical_resource_lock_ids=(),
+                )
+        self.assertGreaterEqual(manager.close_count, 1)
+        self.assertTrue(all(proxy.state == "closed" for proxy in manager.proxies))
+
     def test_catalog_constructs_exactly_one_owned_supervisor_manager(self) -> None:
         manager = _FakeSupervisorManager()
         with patch(
@@ -532,7 +564,7 @@ class MountedComputerResourceCatalogTests(unittest.TestCase):
             ),
             patch(
                 "branespace.app.services.extensions.runtime.computer.computer_mount_state."
-                "resolve_local_macos_computer_host_facts",
+                "resolve_local_computer_host_facts",
                 side_effect=host_facts,
             ),
         ):
@@ -770,7 +802,7 @@ class MountedComputerResourceCatalogTests(unittest.TestCase):
             ),
             patch(
                 "branespace.app.services.extensions.runtime.computer.computer_mount_state."
-                "resolve_local_macos_computer_host_facts",
+                "resolve_local_computer_host_facts",
                 side_effect=lambda: current_host,
             ),
         ):

@@ -50,7 +50,10 @@ from branespace.kernel.domain.extensions.relevance_declarations import (
 )
 from branespace.kernel.domain.relevance.host_projection_jobs import (
     MAX_RELEVANCE_HOST_PROJECTION_REVISION,
+    RelevanceHostProjectionCoverageState,
+    RelevanceHostProjectionLifecycleState,
     RelevanceHostProjectionRankingDescriptor,
+    RelevanceHostProjectionReadinessState,
 )
 from branespace.kernel.domain.relevance.host_projection_maintenance_authority import (
     RelevanceHostProjectionMaintenanceAuthorityScope,
@@ -145,6 +148,44 @@ class RelevanceHostProjectionPlanner:
         for record in records:
             grouped.setdefault(record.declaring_plugin_id, []).append(record)
         return sources, {plugin_id: tuple(values) for plugin_id, values in grouped.items()}
+
+    def source_is_fully_promoted(
+        self,
+        *,
+        source: ActivatedRelevanceSource,
+        records: tuple[ActivatedDomainRecordType, ...],
+        admit_route: Callable[[SealedRelevanceRoute, RelevanceHostLocalSourceCoordinate], None],
+    ) -> bool:
+        """Skip scheduling only; this does not establish query readiness or authority.
+
+        An unchanged complete corpus needs no new maintenance operation. Provider
+        settings/embedding drift still goes through independent fresh inspection
+        and the explicit reindex command; a pending build always uses full planning.
+        """
+        _, sealed, coordinate = self._prepare_route_identity(source=source, records=records)
+        admit_route(sealed, coordinate)
+        with self._database_sessions.readonly() as connection:
+            store = SQLiteRelevanceHostProjectionCoordinationStore(connection)
+            if (
+                store.get_build_for_source(
+                    source_authority_id=coordinate.source_authority_id,
+                    source_corpus_id=coordinate.source_corpus_id,
+                    source_plugin_id=source.source_plugin_id,
+                )
+                is not None
+            ):
+                return False
+            promoted = store.get_promoted_for_route(coordinate.maintenance_route_digest(sealed))
+            return (
+                promoted is not None
+                and promoted.lifecycle_state is RelevanceHostProjectionLifecycleState.PROMOTED
+                and promoted.readiness_state is RelevanceHostProjectionReadinessState.READY
+                and promoted.inflight_operation is None
+                and promoted.checkpoint.coverage is RelevanceHostProjectionCoverageState.COMPLETE
+                and promoted.checkpoint.indexed_through_revision
+                == promoted.checkpoint.target_corpus_revision
+                == coordinate.corpus_revision
+            )
 
     def prepare_for_record(
         self,
@@ -281,6 +322,10 @@ class RelevanceHostProjectionPlanner:
             != authorization.embedding_preplan.embedding_binding_digest
             or plan.document_embedding_child
             != authorization.embedding_preplan.document_embedding_child
+            or plan.compatible_promoted_generation
+            != authorization.embedding_preplan.compatible_promoted_generation
+            or plan.promoted_source_compatibility
+            != authorization.embedding_preplan.promoted_source_compatibility
         ):
             raise RelevanceHostProjectionRouteDrifted(
                 "relevance provider plan substituted its authorized embedding preplan"
@@ -326,11 +371,44 @@ class RelevanceHostProjectionPlanner:
             raise RelevanceHostProjectionMaintenanceUnavailable(
                 "relevance projection generation is exhausted"
             )
+        with self._database_sessions.readonly() as connection:
+            reuse_record = promoted_source_generation(
+                SQLiteRelevanceHostProjectionCoordinationStore(connection),
+                sealed_route=sealed,
+                source_coordinate=coordinate,
+            )
+        reuse_source_proof = None
+        if reuse_record is not None and reuse_record.maintenance_route_digest != (
+            coordinate.maintenance_route_digest(sealed)
+        ):
+            from ..sources.compatibility import (
+                RelevanceSourceSemanticsChanged,
+                prove_promoted_source_compatibility,
+            )
+
+            try:
+                reuse_source_proof = prove_promoted_source_compatibility(
+                    app_home=self._app_home,
+                    source=source,
+                    selected_authority=selected,
+                    sealed_route=sealed,
+                    source_coordinate=coordinate,
+                    promoted_record=reuse_record,
+                )
+            except RelevanceSourceSemanticsChanged:
+                reuse_record = None
+            else:
+                if reuse_source_proof is None:
+                    raise RelevanceHostProjectionMaintenanceUnavailable(
+                        "promoted relevance source compatibility is unavailable"
+                    )
         preplan = self._resolve_embedding_preplan(
             source=source,
             sealed_route=sealed,
             source_coordinate=coordinate,
             generation=generation,
+            reuse_record=reuse_record,
+            reuse_source_proof=reuse_source_proof,
         )
         maintenance_authority_scope = build_relevance_host_projection_maintenance_authority_scope(
             sealed_route=sealed,
@@ -683,6 +761,17 @@ def require_prepared_execution(
         raise RelevanceHostProjectionMaintenanceUnavailable(
             "relevance projection execution plan does not match its route"
         )
+
+
+def promoted_source_generation(store, *, sealed_route, source_coordinate):
+    """Read the latest promoted owner generation, including a previous release route."""
+    return store.get_promoted_for_source(
+        source_plugin_id=sealed_route.dataset.source_plugin_id,
+        source_authority_id=source_coordinate.source_authority_id,
+        source_corpus_id=source_coordinate.source_corpus_id,
+        provider_id=sealed_route.provider.provider_id,
+        provider_plugin_id=sealed_route.provider.provider_plugin_id,
+    )
 
 
 def record_matches_prepared(

@@ -52,6 +52,52 @@ function button(element: HTMLElement, text: string): HTMLButtonElement {
 }
 
 describe("OAuth sign-in status", () => {
+  test("a scope mismatch offers explicit provider permission choice and then a fresh sign-in", async () => {
+    const id = "11111111-1111-4111-8111-111111111111";
+    const failed: OAuthAuthorizationStatus = { ...status(), lifecycleState: "action_required",
+      authorizationId: id, operationId: id, operationStage: "settled", outcome: "action_required",
+      diagnosticCode: "scope_changed" };
+    let saved = view("idle");
+    const client: OAuthClientSetupView = {
+      operation_id: id, record_digest: "sha256:" + "a".repeat(64), rendering_digest: "sha256:" + "b".repeat(64),
+      state: "client_configuration", display_text: "Review sign-in permissions.",
+      presenter_session_id: id, host_generation_id: id, nonce: "c".repeat(64), reason: null,
+      issued_at_epoch_ms: Date.now() - 100, expires_at_epoch_ms: Date.now() + 60_000,
+      configuration: { issuer: "https://issuer.example", issuers: [], methods: ["metadata_document"],
+        metadata_uri: "https://branespace.ai/oauth/client-metadata.json", scopes: ["account:read", "user:read"] },
+    };
+    const prepare = vi.fn().mockImplementation(async () => saved = { ...view("client_setup"), clientSetup: client });
+    const select = vi.fn().mockImplementation(async () => saved = { ...view("client_setup"),
+      clientSetup: { ...client, state: "registration_review", record_digest: "sha256:" + "d".repeat(64) } });
+    const decide = vi.fn().mockImplementation(async () => saved = { ...view("client_setup"),
+      clientSetup: { ...client, state: "ready", record_digest: "sha256:" + "e".repeat(64) } });
+    const element = host();
+    dispose.push(render(() => <OAuthConnectionSetup connectionId={CONNECTION} sourceId="fixture.source" sourceRevision={1}
+      operations={{ inspectOAuthAuthorization: vi.fn().mockResolvedValue(failed),
+        inspectOAuthSetup: vi.fn().mockImplementation(async () => saved), prepareOAuthSetup: prepare,
+        selectOAuthSetup: select, decideOAuthSetup: decide }} refreshRevision={0} nowEpochMs={Date.now()} />, element));
+    await vi.waitFor(() => expect(button(element, "Change sign-in permissions").disabled).toBe(false));
+    expect(element.textContent).toContain("Branespace has not accepted this sign-in");
+    expect(prepare).not.toHaveBeenCalled();
+    button(element, "Change sign-in permissions").click();
+    await vi.waitFor(() => expect(button(element, "Review client setup").disabled).toBe(false));
+    expect(prepare.mock.calls[0][0].configureClient).toBe(true);
+    expect(element.querySelector<HTMLInputElement>('[aria-label="Requested OAuth scopes"]')?.value).toBe("account:read user:read");
+    await chooseConnectionOption(element, "Sign-in permissions", "provider");
+    expect(element.querySelector('[aria-label="Requested OAuth scopes"]')).toBeNull();
+    expect(select).not.toHaveBeenCalled();
+    button(element, "Review client setup").click();
+    await vi.waitFor(() => expect(button(element, "Confirm client setup").disabled).toBe(false));
+    expect(select.mock.calls[0][0].clientSetupInput.scopes).toEqual([]);
+    expect(decide).not.toHaveBeenCalled();
+    button(element, "Confirm client setup").click();
+    await vi.waitFor(() => expect(button(element, "Continue to sign-in").disabled).toBe(false));
+    expect(prepare).toHaveBeenCalledTimes(1);
+    button(element, "Continue to sign-in").click();
+    await vi.waitFor(() => expect(prepare).toHaveBeenCalledTimes(2));
+    expect(prepare.mock.calls[1][0].configureClient).toBeUndefined();
+  });
+
   test("a required reauthorization exposes explicit sign-in without changing the saved ready status", async () => {
     const ready: OAuthAuthorizationStatus = { ...status(), lifecycleState: "ready", generation: 1,
       authorizationId: "11111111-1111-4111-8111-111111111111", expiresAtEpochMs: Date.now() + 60_000 };

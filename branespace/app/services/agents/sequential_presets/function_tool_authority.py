@@ -19,9 +19,15 @@ from threading import Event, current_thread
 from branespace.app.services.agents.runs.sequential.callbacks.computer.execution.resource_profile import (
     SequentialRunComputerResourcePreparation,
 )
+from branespace.app.services.agents.runs.sequential.execution.currentness.transactions import (
+    runtime_currentness_transaction,
+)
 from branespace.app.services.agents.sessions.runtime.function_tool_preparation import (
     FunctionToolRunRolesToolsChanged,
     PreparedFunctionToolRunRoles,
+)
+from branespace.app.services.agents.tools.authority.execution_facts import (
+    function_tool_context_scope,
 )
 from branespace.app.services.agents.tools.authority.leaf import (
     prepared_function_tool_leaves,
@@ -47,7 +53,6 @@ from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfW
 from branespace.kernel.domain.agents.presets.composition_presets import validate_preset_revision
 from branespace.kernel.domain.agents.sequential.contracts.sequential_session_metadata import (
     SequentialAgentRunBinding,
-    sequential_function_tool_context_egress_scope_v4,
 )
 from branespace.kernel.domain.governance.command_idempotency import (
     CommandIdempotencyRecordState,
@@ -454,7 +459,7 @@ class FunctionToolProfileAuthority:
                 grants=grants, events=SQLiteEventStore(database), transactions=transactions
             )
             idempotency = SQLiteCommandIdempotencyRegistry(database)
-            with transactions.transaction() as scope:
+            with runtime_currentness_transaction(transactions) as scope:
                 reservation = idempotency.reserve(
                     scope=idempotency_scope,
                     idempotency_key=key,
@@ -615,7 +620,7 @@ class FunctionToolProfileAuthority:
             ("model_tools", model.authority_scope),
             (
                 "conversation_context",
-                sequential_function_tool_context_egress_scope_v4(self._binding),
+                function_tool_context_scope(self._binding, memory=self._memory),
             ),
         ):
             append(
@@ -705,6 +710,7 @@ class FunctionToolProfileAuthority:
                     grant_caller=participant.binding.caller_plugin_id,
                 )
         if self._memory_children is not None:
+            self._require_memory_disclosure_requirements()
             for child in self._memory_children.requirements:
                 scope_type = (
                     ModelInferenceAuthorityScope
@@ -725,6 +731,35 @@ class FunctionToolProfileAuthority:
                 )
         return tuple(requirements)
 
+    def _require_memory_disclosure_requirements(self):
+        """Displayed child recipients must equal the admitted pair's actual targets."""
+        from branespace.app.services.agents.runs.sequential.memory.preparation.child_authority import (
+            _embedding_requirement,
+            _retention_requirement,
+        )
+
+        if self._memory is None or self._memory_children is None:
+            raise FunctionToolAuthorityUnavailable("tool_profile_memory_disclosure_unavailable")
+        plan = self._memory._observe_admitted.plan
+        plan.__post_init__()
+        dependency = plan.participants[0].selection.dependency
+        expected = []
+        if dependency.retention_inference is not None:
+            expected.append(_retention_requirement(dependency.retention_inference))
+        embedding = dependency.document_embedding
+        if embedding is None:
+            embedding = self._memory._recall_admitted.plan.participants[
+                0
+            ].selection.dependency.query_embedding
+        if embedding is not None:
+            expected.append(_embedding_requirement(embedding))
+        # Legacy providers can have no operation-bound model dependencies. Their
+        # v5 intent retains exact evidence; configured child grants cannot invent
+        # a prospective target or make a later changed binding match this grant.
+        reviewed = {child.kind: child for child in self._memory_children.requirements}
+        if any(reviewed.get(child.kind) != child for child in expected):
+            raise FunctionToolAuthorityUnavailable("tool_profile_memory_disclosure_changed")
+
     def _prepare_memory_children(self):
         from branespace.app.services.agents.runs.sequential.memory.preparation.child_authority import (
             _prepare_sequential_memory_child_authority_currentness,
@@ -733,11 +768,19 @@ class FunctionToolProfileAuthority:
         if self._memory is None:
             return None
         profile = self._profile
+        operation_embedding = self._memory._observe_admitted.plan.participants[
+            0
+        ].selection.dependency.document_embedding
+        if operation_embedding is None:
+            operation_embedding = self._memory._recall_admitted.plan.participants[
+                0
+            ].selection.dependency.query_embedding
         return _prepare_sequential_memory_child_authority_currentness(
             preset_id=self._preset_id,
             app_home=profile.home,
             source_roots=profile.source_roots,
             runtime_snapshot=profile.agent.generation,
+            _operation_embedding=operation_embedding,
             **{
                 key: self._binding.payload[key]
                 for key in (
@@ -761,6 +804,7 @@ class FunctionToolProfileAuthority:
         )
         if self._memory_child_currentness is not None:
             self._memory_child_currentness.require_current(self._memory_children)
+            self._require_memory_disclosure_requirements()
         elif self._memory_children is not None or self._memory is not None:
             raise FunctionToolAuthorityUnavailable("tool_profile_authority_stale")
 

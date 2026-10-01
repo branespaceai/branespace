@@ -2,6 +2,7 @@ import type {
   ConnectionOnboardingInput,
   EmbeddingTargetPresetCreateInput,
   NativeToolOption,
+  NativeToolCompatibilityState,
   OnboardingOperations,
   PresetCreateInput,
   SequentialCompositionPresetCreateInput,
@@ -35,49 +36,93 @@ export {
 
 const MAX_RESPONSE_BYTES = 65_536;
 
+function nativeToolIdentifier(value: unknown): string {
+  const result = string(value);
+  if (new TextEncoder().encode(result).length > 255 || /[\uD800-\uDFFF]/u.test(result)) {
+    throw new TypeError("Native tool identifier is invalid.");
+  }
+  return result;
+}
+
+function nativeToolOperationId(value: unknown): string {
+  if (typeof value !== "string" || !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(value)) {
+    throw new TypeError("Native tool check identity is invalid.");
+  }
+  return value;
+}
+
 export function createOnboardingOperations(
   client: TrustedRouteClient,
 ): OnboardingOperations {
   return Object.freeze({
     async listNativeToolOptions(options: { signal?: AbortSignal } = {}) {
       const response = exactRecord(
-        await client.get("/api/v1/onboarding/native-tool-options", {
+        await client.post("/api/v1/onboarding/native-tool-options/query", {
+          body: {},
           signal: options.signal,
-          maxResponseBytes: 262_144,
+          maxResponseBytes: 1_048_576,
         }),
         ["schema_version", "options"],
         "Native tool options response is invalid.",
       );
       if (response.schema_version !== 1) throw new TypeError("Native tool options version is unsupported.");
       const items = array(response.options);
-      if (items.length > 256) throw new TypeError("Native tool options exceed their limit.");
+      if (items.length > 512) throw new TypeError("Native tool options exceed their limit.");
       const seen = new Set<string>();
-      const identifier = (value: unknown) => {
-        const result = string(value);
-        if (new TextEncoder().encode(result).length > 255 || /[\uD800-\uDFFF]/u.test(result)) {
-          throw new TypeError("Native tool identifier is invalid.");
-        }
-        return result;
-      };
+      const counts = { "image.generate": 0, "web.search": 0 };
       return items.map((item): NativeToolOption => {
+        const raw = record(item);
         const fields = exactRecord(item,
-          ["capability_name", "provider_id", "provider_plugin_id", "model_id"],
+          ["capability_name", "provider_id", "provider_plugin_id", "model_id", ...(Object.hasOwn(raw, "compatibility") ? ["compatibility"] : []),
+            ...(Object.hasOwn(raw, "check_scope_digest") ? ["check_scope_digest"] : [])],
           "Native tool option is invalid.",
         );
         if (fields.capability_name !== "image.generate" && fields.capability_name !== "web.search") {
           throw new TypeError("Native tool capability is unsupported.");
         }
+        if (++counts[fields.capability_name] > 256) throw new TypeError("Native tool capability options exceed their limit.");
+        const compatibility = fields.compatibility ?? "supported";
+        if (compatibility !== "supported" && compatibility !== "unverified" || fields.compatibility === null) {
+          throw new TypeError("Native tool compatibility is invalid.");
+        }
+        const checkScopeDigest = fields.check_scope_digest ?? null;
+        if (checkScopeDigest !== null && (typeof checkScopeDigest !== "string" || !/^sha256:[0-9a-f]{64}$/.test(checkScopeDigest))) {
+          throw new TypeError("Native tool check scope is invalid.");
+        }
         const option: NativeToolOption = {
           capabilityName: fields.capability_name,
-          providerId: identifier(fields.provider_id),
-          providerPluginId: identifier(fields.provider_plugin_id),
-          modelId: identifier(fields.model_id),
+          providerId: nativeToolIdentifier(fields.provider_id),
+          providerPluginId: nativeToolIdentifier(fields.provider_plugin_id),
+          modelId: nativeToolIdentifier(fields.model_id),
+          compatibility,
+          checkScopeDigest,
         };
-        const identity = JSON.stringify(option);
+        const identity = JSON.stringify([option.capabilityName, option.providerId, option.providerPluginId, option.modelId]);
         if (seen.has(identity)) throw new TypeError("Native tool options contain duplicate identities.");
         seen.add(identity);
         return Object.freeze(option);
       });
+    },
+    async checkNativeToolCompatibility(input: Parameters<NonNullable<OnboardingOperations["checkNativeToolCompatibility"]>>[0]) {
+      const operationId = nativeToolOperationId(input.operationId);
+      if (typeof input.expectedScopeDigest !== "string" || !/^sha256:[0-9a-f]{64}$/.test(input.expectedScopeDigest)) {
+        throw new TypeError("Native tool check scope is required.");
+      }
+      if (input.allowBillableCheck !== true || !["image.generate", "web.search"].includes(input.capabilityName)) {
+        throw new TypeError("Explicit native tool compatibility consent is required.");
+      }
+      const value = await client.post("/api/v1/onboarding/native-tool-options/check", {
+        body: { operation_id: operationId, expected_scope_digest: input.expectedScopeDigest, capability_name: input.capabilityName,
+          provider_id: nativeToolIdentifier(input.providerId), provider_plugin_id: nativeToolIdentifier(input.providerPluginId),
+          model_id: nativeToolIdentifier(input.modelId), allow_billable_check: true },
+        signal: input.signal, maxResponseBytes: MAX_RESPONSE_BYTES,
+      });
+      const response = exactRecord(value, ["schema_version", "operation_id", "state"], "Native tool check response is invalid.");
+      if (response.schema_version !== 1 || response.operation_id !== operationId ||
+        !["supported", "not_confirmed", "outcome_unknown", "unavailable", "access_denied"].includes(response.state as string)) {
+        throw new TypeError("Native tool check response is invalid.");
+      }
+      return Object.freeze({ operationId, state: response.state as NativeToolCompatibilityState });
     },
     async inspectOnboarding(options: { signal?: AbortSignal } = {}) {
       return parseOnboarding(

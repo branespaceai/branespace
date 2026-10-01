@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any, NoReturn, final
 
 from branespace.kernel.domain.computer.resources.resource_primitives import (
+    COMPUTER_RESOURCE_PLATFORM_LINUX,
     COMPUTER_RESOURCE_PLATFORM_MACOS,
 )
 
@@ -46,7 +47,10 @@ class ComputerHostFacts:
         architecture: str,
         host_principal_revision: str,
     ) -> None:
-        if type(platform_family) is not str or platform_family != COMPUTER_RESOURCE_PLATFORM_MACOS:
+        if type(platform_family) is not str or platform_family not in (
+            COMPUTER_RESOURCE_PLATFORM_MACOS,
+            COMPUTER_RESOURCE_PLATFORM_LINUX,
+        ):
             raise ComputerHostFactsUnavailable(COMPUTER_HOST_FACTS_UNAVAILABLE_REASON)
         object.__setattr__(self, "_platform_family", platform_family)
         object.__setattr__(
@@ -108,6 +112,18 @@ class ComputerHostFacts:
     def __deepcopy__(self, memo: dict[int, Any]) -> NoReturn:
         del memo
         raise TypeError("trusted computer host facts are process-local.")
+
+
+def resolve_local_computer_host_facts() -> ComputerHostFacts:
+    """Dispatch only to an independently implemented native host probe."""
+
+    if sys.platform == "darwin":
+        return resolve_local_macos_computer_host_facts()
+    if sys.platform == "linux":
+        from .linux_host import resolve_local_linux_computer_host_facts
+
+        return resolve_local_linux_computer_host_facts()
+    raise ComputerHostFactsUnavailable(COMPUTER_HOST_FACTS_UNAVAILABLE_REASON)
 
 
 def resolve_local_macos_computer_host_facts() -> ComputerHostFacts:

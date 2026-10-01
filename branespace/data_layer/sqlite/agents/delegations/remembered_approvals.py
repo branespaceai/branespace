@@ -12,7 +12,6 @@ from branespace.kernel.domain.tools.agent.authority.approvals import (
 )
 from branespace.kernel.domain.tools.agent.authority.remembered_approvals import (
     REMEMBERED_TOOL_APPROVAL_EVENT,
-    REMEMBERED_TOOL_APPROVAL_SCHEMA,
     RememberedToolApproval,
 )
 from branespace.kernel.domain.tools.agent.values.json_values import parse_bounded_json
@@ -63,7 +62,7 @@ class SQLiteRememberedToolApprovalStore:
             brane = self._branes.get_brane(consent_id)
             if (
                 brane is None
-                or brane.brane_type != REMEMBERED_TOOL_APPROVAL_SCHEMA
+                or brane.brane_type != versions[0].payload["schema_id"]
                 or brane.source_event_id != rows[0]["id"]
             ):
                 raise RememberedToolApprovalUnavailable("remembered_consent_brane_invalid")
@@ -113,7 +112,7 @@ class SQLiteRememberedToolApprovalStore:
         event = self._append(record)
         self._branes.create_brane(
             brane_id=record.payload["consent_id"],
-            brane_type=REMEMBERED_TOOL_APPROVAL_SCHEMA,
+            brane_type=record.payload["schema_id"],
             source_event_id=event.id,
         )
         if self.get(record.payload["consent_id"]) != record:

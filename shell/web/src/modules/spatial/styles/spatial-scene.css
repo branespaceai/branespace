@@ -1,0 +1,441 @@
+/* Full spatial scene: holographic atmosphere and card treatment.
+ * These rules change only presentation. Layout geometry, picking, card
+ * dimensions and every interaction remain owned by the scene modules. */
+@layer br.layout {
+.spatial-enhancement--full .spatial-three-canvas {
+  opacity: 1;
+}
+
+/* Deep-space backdrop: a hologram haze behind the globe, a vignette, two
+   fixed pseudo-random star tiles and a receding grid floor. Static by design. */
+.spatial-enhancement--full .spatial-atmosphere {
+  background:
+    radial-gradient(
+      ellipse 58% 46% at 50% 44%,
+      color-mix(in srgb, var(--spatial-hologram) 15%, transparent),
+      transparent 72%
+    ),
+    radial-gradient(
+      ellipse 120% 92% at 50% 56%,
+      transparent 42%,
+      color-mix(in srgb, var(--spatial-scene-vignette) 70%, transparent) 100%
+    ),
+    radial-gradient(circle at 157px 55px, var(--spatial-star) 0, var(--spatial-star) 0.7px, transparent 1.7px) 0 0 / 1280px 900px,
+    radial-gradient(circle at 40px 608px, var(--spatial-star) 0, var(--spatial-star) 0.7px, transparent 1.7px) 0 0 / 1280px 900px,
+    radial-gradient(circle at 477px 878px, var(--spatial-star) 0, var(--spatial-star) 0.7px, transparent 1.7px) 0 0 / 1280px 900px,
+    radial-gradient(circle at 1043px 871px, var(--spatial-star) 0, var(--spatial-star) 0.7px, transparent 1.7px) 0 0 / 1280px 900px,
+    radial-gradient(circle at 386px 650px, var(--spatial-star) 0, var(--spatial-star) 0.7px, transparent 1.7px) 0 0 / 1280px 900px,
+    radial-gradient(circle at 81px 125px, var(--spatial-star) 0, var(--spatial-star) 0.7px, transparent 1.7px) 0 0 / 1280px 900px,
+    radial-gradient(circle at 768px 515px, var(--spatial-star) 0, var(--spatial-star) 0.7px, transparent 1.7px) 0 0 / 1280px 900px,
+    radial-gradient(circle at 513px 882px, var(--spatial-star) 0, var(--spatial-star) 0.7px, transparent 1.7px) 0 0 / 1280px 900px,
+    radial-gradient(circle at 470px 139px, var(--spatial-star) 0, var(--spatial-star) 0.7px, transparent 1.7px) 0 0 / 1280px 900px,
+    radial-gradient(circle at 845px 727px, var(--spatial-star) 0, var(--spatial-star) 0.7px, transparent 1.7px) 0 0 / 1280px 900px,
+    radial-gradient(circle at 115px 745px, var(--spatial-star) 0, var(--spatial-star) 0.7px, transparent 1.7px) 0 0 / 1280px 900px,
+    radial-gradient(circle at 642px 740px, var(--spatial-star) 0, var(--spatial-star) 0.7px, transparent 1.7px) 0 0 / 1280px 900px,
+    radial-gradient(circle at 1120px 634px, var(--spatial-star) 0, var(--spatial-star) 0.7px, transparent 1.7px) 0 0 / 1280px 900px,
+    radial-gradient(circle at 419px 601px, var(--spatial-star) 0, var(--spatial-star) 0.7px, transparent 1.7px) 0 0 / 1280px 900px,
+    radial-gradient(circle at 1239px 792px, var(--spatial-star) 0, var(--spatial-star) 0.7px, transparent 1.7px) 0 0 / 1280px 900px,
+    radial-gradient(circle at 931px 721px, var(--spatial-star) 0, var(--spatial-star) 0.7px, transparent 1.7px) 0 0 / 1280px 900px,
+    radial-gradient(circle at 342px 205px, var(--spatial-star) 0, var(--spatial-star) 0.7px, transparent 1.7px) 0 0 / 1280px 900px,
+    radial-gradient(circle at 263px 544px, var(--spatial-star) 0, var(--spatial-star) 0.7px, transparent 1.7px) 0 0 / 1280px 900px,
+    radial-gradient(circle at 669px 361px, var(--spatial-star) 0, var(--spatial-star) 0.7px, transparent 1.7px) 0 0 / 1280px 900px,
+    radial-gradient(circle at 522px 252px, var(--spatial-star) 0, var(--spatial-star) 0.7px, transparent 1.7px) 0 0 / 1280px 900px,
+    radial-gradient(circle at 696px 21px, var(--spatial-star) 0, var(--spatial-star) 0.7px, transparent 1.7px) 0 0 / 1280px 900px,
+    radial-gradient(circle at 875px 374px, var(--spatial-star) 0, var(--spatial-star) 0.7px, transparent 1.7px) 0 0 / 1280px 900px,
+    radial-gradient(circle at 1138px 521px, var(--spatial-star-dim) 0, var(--spatial-star-dim) 1.0px, transparent 2.3px) 0 0 / 1800px 1240px,
+    radial-gradient(circle at 1516px 57px, var(--spatial-star-dim) 0, var(--spatial-star-dim) 1.0px, transparent 2.3px) 0 0 / 1800px 1240px,
+    radial-gradient(circle at 1630px 190px, var(--spatial-star-dim) 0, var(--spatial-star-dim) 1.0px, transparent 2.3px) 0 0 / 1800px 1240px,
+    radial-gradient(circle at 373px 1147px, var(--spatial-star-dim) 0, var(--spatial-star-dim) 1.0px, transparent 2.3px) 0 0 / 1800px 1240px,
+    radial-gradient(circle at 779px 998px, var(--spatial-star-dim) 0, var(--spatial-star-dim) 1.0px, transparent 2.3px) 0 0 / 1800px 1240px,
+    radial-gradient(circle at 1526px 366px, var(--spatial-star-dim) 0, var(--spatial-star-dim) 1.0px, transparent 2.3px) 0 0 / 1800px 1240px,
+    radial-gradient(circle at 853px 227px, var(--spatial-star-dim) 0, var(--spatial-star-dim) 1.0px, transparent 2.3px) 0 0 / 1800px 1240px,
+    radial-gradient(circle at 1134px 314px, var(--spatial-star-dim) 0, var(--spatial-star-dim) 1.0px, transparent 2.3px) 0 0 / 1800px 1240px,
+    radial-gradient(circle at 826px 325px, var(--spatial-star-dim) 0, var(--spatial-star-dim) 1.0px, transparent 2.3px) 0 0 / 1800px 1240px,
+    radial-gradient(circle at 329px 367px, var(--spatial-star-dim) 0, var(--spatial-star-dim) 1.0px, transparent 2.3px) 0 0 / 1800px 1240px,
+    radial-gradient(circle at 1491px 398px, var(--spatial-star-dim) 0, var(--spatial-star-dim) 1.0px, transparent 2.3px) 0 0 / 1800px 1240px,
+    radial-gradient(circle at 174px 759px, var(--spatial-star-dim) 0, var(--spatial-star-dim) 1.0px, transparent 2.3px) 0 0 / 1800px 1240px,
+    var(--spatial-scene-background);
+}
+
+.spatial-enhancement--full .spatial-atmosphere::after {
+  position: absolute;
+  right: -24%;
+  bottom: -14%;
+  left: -24%;
+  height: 48%;
+  content: "";
+  pointer-events: none;
+  background:
+    linear-gradient(var(--spatial-grid) 1px, transparent 1px) 0 0 / 100% 46px,
+    linear-gradient(90deg, var(--spatial-grid) 1px, transparent 1px) 0 0 / 46px 100%;
+  transform: perspective(720px) rotateX(64deg);
+  transform-origin: 50% 0;
+  -webkit-mask-image: radial-gradient(ellipse 52% 72% at 50% 28%, black 18%, transparent 74%);
+  mask-image: radial-gradient(ellipse 52% 72% at 50% 28%, black 18%, transparent 74%);
+}
+
+/* Message branes: translucent panes lit by their role color, framed by
+   hologram brackets. Transforms belong to CSS3D and are never set here. */
+.spatial-enhancement--full .spatial-card {
+  --spatial-bracket: color-mix(in srgb, var(--spatial-hologram) 78%, transparent);
+  gap: 6px;
+  padding: 10px 12px 9px;
+  border: 1px solid color-mix(in srgb, var(--spatial-accent) 52%, transparent);
+  border-radius: var(--br-radius-control);
+  color: var(--spatial-card-text);
+  background:
+    linear-gradient(
+      180deg,
+      color-mix(in srgb, var(--spatial-accent) 13%, transparent),
+      transparent 42%
+    ),
+    color-mix(in srgb, var(--spatial-card-surface) 58%, transparent);
+  box-shadow:
+    0 0 0 1px color-mix(in srgb, var(--spatial-hologram) 8%, transparent),
+    0 0 24px color-mix(in srgb, var(--spatial-accent) 22%, transparent),
+    inset 0 0 22px color-mix(in srgb, var(--spatial-accent) 7%, transparent),
+    inset 0 1px 0 color-mix(in srgb, var(--br-text) 12%, transparent);
+}
+
+.spatial-enhancement--full .spatial-card::after {
+  position: absolute;
+  inset: 3px;
+  content: "";
+  pointer-events: none;
+  border-radius: inherit;
+  background:
+    linear-gradient(var(--spatial-bracket), var(--spatial-bracket)) top left / 10px 1px,
+    linear-gradient(var(--spatial-bracket), var(--spatial-bracket)) top left / 1px 10px,
+    linear-gradient(var(--spatial-bracket), var(--spatial-bracket)) top right / 10px 1px,
+    linear-gradient(var(--spatial-bracket), var(--spatial-bracket)) top right / 1px 10px,
+    linear-gradient(var(--spatial-bracket), var(--spatial-bracket)) bottom left / 10px 1px,
+    linear-gradient(var(--spatial-bracket), var(--spatial-bracket)) bottom left / 1px 10px,
+    linear-gradient(var(--spatial-bracket), var(--spatial-bracket)) bottom right / 10px 1px,
+    linear-gradient(var(--spatial-bracket), var(--spatial-bracket)) bottom right / 1px 10px;
+  background-repeat: no-repeat;
+}
+
+.spatial-enhancement--full .spatial-card:hover,
+.spatial-enhancement--full .spatial-card--preview {
+  border-color: color-mix(in srgb, var(--spatial-accent) 82%, transparent);
+  box-shadow:
+    0 0 0 1px color-mix(in srgb, var(--spatial-hologram) 18%, transparent),
+    0 0 36px color-mix(in srgb, var(--spatial-accent) 40%, transparent),
+    inset 0 0 26px color-mix(in srgb, var(--spatial-accent) 12%, transparent),
+    inset 0 1px 0 color-mix(in srgb, var(--br-text) 16%, transparent);
+}
+
+.spatial-enhancement--full .spatial-card--selected {
+  --spatial-bracket: var(--spatial-hologram);
+  border-color: color-mix(in srgb, var(--spatial-accent) 92%, white 8%);
+  box-shadow:
+    0 0 0 1px color-mix(in srgb, var(--spatial-hologram) 34%, transparent),
+    0 0 44px color-mix(in srgb, var(--spatial-accent) 52%, transparent),
+    inset 0 0 30px color-mix(in srgb, var(--spatial-accent) 16%, transparent),
+    inset 0 1px 0 color-mix(in srgb, var(--br-text) 18%, transparent);
+}
+
+.spatial-enhancement--full .spatial-card__strip {
+  padding-bottom: 5px;
+  border-bottom: 1px solid color-mix(in srgb, var(--spatial-hologram) 24%, transparent);
+  color: color-mix(in srgb, var(--spatial-card-muted) 88%, transparent);
+}
+
+.spatial-enhancement--full .spatial-card__ordinal,
+.spatial-enhancement--full .spatial-card__glyph {
+  color: var(--spatial-hologram);
+}
+
+.spatial-enhancement--full .spatial-card__lead {
+  font-size: 0.84rem;
+}
+
+/* A query strip is a thin bar lit from its leading edge, not a pane. */
+.spatial-enhancement--full .spatial-card[data-spatial-shape="strip"] {
+  gap: 4px;
+  padding: 8px 12px 8px 14px;
+  border-inline-start: 2px solid color-mix(in srgb, var(--spatial-accent) 85%, transparent);
+  background: color-mix(in srgb, var(--spatial-card-surface) 46%, transparent);
+  box-shadow: 0 0 18px color-mix(in srgb, var(--spatial-accent) 16%, transparent);
+}
+
+.spatial-enhancement--full .spatial-card[data-spatial-shape="strip"] .spatial-card__strip {
+  padding-bottom: 0;
+  border-bottom: 0;
+}
+
+.spatial-enhancement--full .spatial-card[data-spatial-shape="strip"]::after {
+  display: none;
+}
+
+/* A tile flashes as it materializes on entry, then settles to its light. */
+.spatial-enhancement--full .spatial-card {
+  transition: box-shadow 320ms ease, border-color 320ms ease;
+}
+
+.spatial-enhancement--full .spatial-card[data-spatial-reveal="flash"] {
+  border-color: color-mix(in srgb, var(--spatial-hologram) 90%, white 10%);
+  box-shadow:
+    0 0 0 1px color-mix(in srgb, var(--spatial-hologram) 60%, transparent),
+    0 0 52px color-mix(in srgb, var(--spatial-hologram) 72%, transparent),
+    inset 0 0 34px color-mix(in srgb, var(--spatial-hologram) 32%, transparent);
+  transition: none;
+}
+
+/* A tile flickers once as a projection update rebuilds its words, then
+   settles back to its own light. Off under reduced motion. */
+.spatial-enhancement--full .spatial-card[data-spatial-refresh="flash"] {
+  animation: spatial-refresh 420ms ease-out;
+}
+
+@keyframes spatial-refresh {
+  0%, 35% {
+    border-color: color-mix(in srgb, var(--spatial-hologram) 90%, white 10%);
+    box-shadow:
+      0 0 0 1px color-mix(in srgb, var(--spatial-hologram) 60%, transparent),
+      0 0 52px color-mix(in srgb, var(--spatial-hologram) 72%, transparent),
+      inset 0 0 34px color-mix(in srgb, var(--spatial-hologram) 32%, transparent);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .spatial-enhancement--full .spatial-card[data-spatial-refresh="flash"] {
+    animation: none;
+  }
+}
+
+/* Projected light is never perfectly steady: a slow scan band crosses each
+   pane and its brightness wavers by a hair. Off under reduced motion. */
+.spatial-enhancement--full .spatial-card[data-spatial-shape="pane"],
+.spatial-enhancement--full .spatial-card[data-spatial-shape="visual"] {
+  background:
+    linear-gradient(
+      180deg,
+      transparent 0%,
+      color-mix(in srgb, var(--spatial-hologram) 10%, transparent) 50%,
+      transparent 100%
+    ) 0 -80px / 100% 80px no-repeat,
+    linear-gradient(
+      180deg,
+      color-mix(in srgb, var(--spatial-accent) 13%, transparent),
+      transparent 42%
+    ),
+    color-mix(in srgb, var(--spatial-card-surface) 58%, transparent);
+  animation:
+    spatial-scan 7.5s linear infinite,
+    spatial-flicker 6.1s steps(1, end) infinite;
+}
+
+.spatial-enhancement--full .spatial-card[data-spatial-shape="strip"] {
+  animation: spatial-flicker 8.3s steps(1, end) infinite;
+}
+
+@keyframes spatial-scan {
+  from { background-position: 0 -80px, 0 0, 0 0; }
+  to { background-position: 0 calc(100% + 80px), 0 0, 0 0; }
+}
+
+@keyframes spatial-flicker {
+  0%, 93%, 100% { filter: brightness(1) blur(var(--spatial-focus-blur, 0px)); }
+  94% { filter: brightness(1.05) blur(var(--spatial-focus-blur, 0px)); }
+  95% { filter: brightness(0.97) blur(var(--spatial-focus-blur, 0px)); }
+  96% { filter: brightness(1.02) blur(var(--spatial-focus-blur, 0px)); }
+}
+
+/* Rack focus: the renderer sets --spatial-focus-blur on each card from its
+   screen distance to the focused card, so the CSS3D layer softens with the
+   GPU frame. The flicker keyframes carry the same blur so they never
+   override it. */
+.spatial-enhancement--full .spatial-card {
+  filter: blur(var(--spatial-focus-blur, 0px));
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .spatial-enhancement--full .spatial-card {
+    animation: none;
+  }
+}
+
+/* A prompt docks onto the top edge of the reply it produced: one turn tile. */
+.spatial-enhancement--full .spatial-card[data-spatial-pair="prompt"] {
+  border-bottom-right-radius: 0;
+  border-bottom-left-radius: 0;
+}
+
+.spatial-enhancement--full .spatial-card[data-spatial-pair="reply"] {
+  border-top-left-radius: 0;
+  border-top-right-radius: 0;
+}
+
+/* An image message leads with its picture at a readable size. */
+.spatial-enhancement--full .spatial-card[data-spatial-shape="visual"] .spatial-card__thumbnail {
+  max-height: 170px;
+  object-fit: contain;
+}
+
+.spatial-enhancement--full .spatial-card .spatial-card__thumbnail {
+  border-color: color-mix(in srgb, var(--spatial-hologram) 32%, transparent);
+  background: color-mix(in srgb, var(--spatial-card-surface) 70%, transparent);
+}
+
+/* Source nodes: larger panes on the globe shell lit by the hologram color. */
+.spatial-enhancement--full .spatial-source-card__face {
+  border: 1px solid color-mix(in srgb, var(--spatial-hologram) 55%, transparent);
+  background:
+    linear-gradient(
+      180deg,
+      color-mix(in srgb, var(--spatial-hologram) 16%, transparent),
+      transparent 38%
+    ),
+    color-mix(in srgb, var(--spatial-card-surface) 62%, transparent);
+  box-shadow:
+    0 0 0 1px color-mix(in srgb, var(--spatial-hologram) 10%, transparent),
+    0 0 30px color-mix(in srgb, var(--spatial-hologram) 24%, transparent),
+    inset 0 0 28px color-mix(in srgb, var(--spatial-hologram) 8%, transparent),
+    inset 0 1px 0 color-mix(in srgb, var(--br-text) 14%, transparent);
+}
+
+.spatial-enhancement--full .spatial-source-card:hover .spatial-source-card__face,
+.spatial-enhancement--full .spatial-source-card:focus-visible .spatial-source-card__face {
+  border-color: color-mix(in srgb, var(--spatial-hologram) 84%, transparent);
+  box-shadow:
+    0 0 0 1px color-mix(in srgb, var(--spatial-hologram) 22%, transparent),
+    0 0 42px color-mix(in srgb, var(--spatial-hologram) 42%, transparent),
+    inset 0 0 30px color-mix(in srgb, var(--spatial-hologram) 12%, transparent),
+    inset 0 1px 0 color-mix(in srgb, var(--br-text) 18%, transparent);
+}
+
+.spatial-enhancement--full .spatial-source-card--selected .spatial-source-card__face {
+  border-color: var(--spatial-hologram);
+  box-shadow:
+    0 0 0 1px color-mix(in srgb, var(--spatial-hologram) 40%, transparent),
+    0 0 54px color-mix(in srgb, var(--spatial-hologram) 56%, transparent),
+    inset 0 0 34px color-mix(in srgb, var(--spatial-hologram) 16%, transparent),
+    inset 0 1px 0 color-mix(in srgb, var(--br-text) 20%, transparent);
+}
+
+.spatial-enhancement--full .spatial-source-card__kind {
+  color: var(--spatial-hologram);
+}
+
+.spatial-enhancement--full .spatial-source-card__thumbnail,
+.spatial-enhancement--full .spatial-source-card__file {
+  border-color: color-mix(in srgb, var(--spatial-hologram) 34%, transparent);
+}
+
+.spatial-enhancement--full .spatial-source-card__file {
+  color: var(--spatial-hologram);
+  background: color-mix(in srgb, var(--spatial-hologram) 12%, transparent);
+}
+
+
+/* Instrument readout: projected light, mono digits, and a compass whose
+   needle is the camera's bearing around the globe. */
+.spatial-enhancement--full .spatial-readout {
+  color: var(--spatial-hologram);
+  font-family: var(--spatial-instrument-font);
+  font-size: 0.66rem;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  text-shadow: 0 0 8px color-mix(in srgb, var(--spatial-hologram) 45%, transparent);
+}
+
+.spatial-readout__compass {
+  flex: none;
+  width: 40px;
+  height: 40px;
+  overflow: visible;
+  fill: none;
+  stroke: var(--spatial-hologram);
+}
+
+.spatial-readout__ring {
+  stroke-width: 1;
+  stroke-opacity: 0.55;
+}
+
+.spatial-readout__ticks {
+  stroke-width: 1.2;
+  stroke-opacity: 0.8;
+}
+
+.spatial-readout__needle {
+  fill: var(--spatial-hologram);
+  stroke: none;
+  filter: drop-shadow(0 0 3px var(--spatial-hologram));
+}
+
+.spatial-readout__body {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.spatial-readout__values {
+  display: flex;
+  gap: 12px;
+}
+
+.spatial-readout__cell {
+  display: inline-flex;
+  gap: 5px;
+  align-items: baseline;
+}
+
+.spatial-readout__label {
+  font-size: 0.56rem;
+  opacity: 0.62;
+}
+
+.spatial-readout__value {
+  font-variant-numeric: tabular-nums;
+  font-size: 0.78rem;
+}
+
+/* The annunciator: one lamp per subsystem state Core reports. Off lamps
+   are dim outlines so the panel reads as a panel; work in progress is lit
+   in the hologram colour; only states that need a person are caution, and
+   the compass ring takes the master caution with them. */
+.spatial-annunciator {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin: 6px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.spatial-annunciator__lamp {
+  padding: 1px 5px;
+  border: 1px solid color-mix(in srgb, var(--spatial-hologram) 30%, transparent);
+  border-radius: 2px;
+  font-family: var(--spatial-instrument-font);
+  font-size: 9px;
+  letter-spacing: 0.1em;
+  color: color-mix(in srgb, var(--spatial-hologram) 45%, transparent);
+}
+
+.spatial-annunciator__lamp[data-state="lit"] {
+  border-color: var(--spatial-hologram);
+  color: var(--spatial-hologram);
+  box-shadow: 0 0 8px color-mix(in srgb, var(--spatial-hologram) 45%, transparent);
+}
+
+.spatial-annunciator__lamp[data-state="caution"] {
+  border-color: var(--spatial-attention);
+  background: color-mix(in srgb, var(--spatial-attention) 82%, transparent);
+  color: var(--spatial-panel);
+  box-shadow: 0 0 10px color-mix(in srgb, var(--spatial-attention) 55%, transparent);
+}
+
+.spatial-readout[data-caution="true"] .spatial-readout__ring {
+  stroke: var(--spatial-attention);
+}
+
+.spatial-readout__counts {
+  letter-spacing: 0.05em;
+  text-transform: none;
+  opacity: 0.72;
+}
+}

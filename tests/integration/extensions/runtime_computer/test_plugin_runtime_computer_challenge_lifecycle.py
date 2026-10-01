@@ -385,7 +385,7 @@ class MountedComputerResourceCatalogTests(unittest.TestCase):
 
         with patch(
             "branespace.app.services.extensions.runtime.computer.computer_mount_state."
-            "resolve_local_macos_computer_host_facts"
+            "resolve_local_computer_host_facts"
         ) as host_facts:
             with self.assertRaises(MountedComputerResourcesUnavailable):
                 _inspect(catalog)

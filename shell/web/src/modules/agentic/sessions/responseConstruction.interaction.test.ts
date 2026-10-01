@@ -40,12 +40,16 @@ describe("ordinary response-filter review in the conversation", () => {
     await waitFor(() => host.querySelector<HTMLElement>('[aria-label="Review response filters"]')?.hidden === false && queryButton(host, "Approve filters")?.hidden === false && host.textContent?.includes("fixture.filter"));
     expect(f.ops.observe.mock.calls.length).toBeGreaterThan(1); expect(f.ops.decide).not.toHaveBeenCalled();
   });
-  test("query failure hides approval until a fresh exact review arrives", async () => {
-    const f = fixture(); f.ops.observe.mockRejectedValueOnce(new Error("private fixture detail"));
+  test("a background query failure does not manufacture approval before a fresh exact review arrives", async () => {
+    const f = fixture();
+    let recover!: (value: ResponseConstructionObservation) => void;
+    f.ops.observe.mockRejectedValueOnce(new Error("private fixture detail"))
+      .mockImplementationOnce(() => new Promise(resolve => { recover = resolve; }));
     const { host } = await renderAgentic({ durableSession: f.session, responseConstruction: f.ops });
-    await waitFor(() => host.textContent?.includes("review could not be confirmed"));
+    await waitFor(() => f.ops.observe.mock.calls.length === 2);
+    expect(host.querySelector<HTMLElement>('[aria-label="Review response filters"]')?.hidden).toBe(true);
     expect(host.textContent).not.toContain("private fixture detail");
-    expect(queryButton(host, "Approve filters")?.hidden).toBe(true);
+    recover({ state: "prepared", review });
     await waitFor(() => host.querySelector<HTMLElement>('[aria-label="Review response filters"]')?.hidden === false && queryButton(host, "Approve filters")?.hidden === false);
     expect(f.ops.decide).not.toHaveBeenCalled();
   });
@@ -59,6 +63,17 @@ describe("ordinary response-filter review in the conversation", () => {
     await waitFor(() => f.ops.observe.mock.calls.length > 1);
     expect(f.ops.decide).toHaveBeenCalledOnce();
     expect(queryButton(host, "Approve filters")?.hidden).toBe(true);
+    expect(queryButton(host, "Check review")?.hidden).toBe(false);
+  });
+  test("a known review losing currentness exposes read-only recovery without claiming consent is waiting", async () => {
+    const f = fixture();
+    f.ops.observe.mockResolvedValueOnce({ state: "prepared", review }).mockRejectedValue(new Error("lost read"));
+    const { host } = await renderAgentic({ durableSession: f.session, responseConstruction: f.ops });
+    await waitFor(() => host.textContent?.includes("review could not be confirmed"));
+    expect(queryButton(host, "Check review")?.hidden).toBe(false);
+    expect(queryButton(host, "Approve filters")?.hidden).toBe(true);
+    expect(host.querySelector(".agentic-session-status")?.textContent ?? "").not.toContain("Waiting for approval");
+    expect(f.ops.decide).not.toHaveBeenCalled();
   });
   test("empty selected stack still presents the mandatory publication check", async () => {
     const f = fixture(); f.ops.observe.mockResolvedValue({ state: "prepared", review: { ...review, providers: [], rendering: "{}" } });

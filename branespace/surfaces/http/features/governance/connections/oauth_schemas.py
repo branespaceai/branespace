@@ -52,6 +52,12 @@ class OAuthAuthorizationResponse(BaseModel):
         | None
     )
     outcome: Literal["no_effect", "succeeded", "action_required", "outcome_unknown"] | None
+    diagnostic_code: (
+        Literal[
+            "scope_changed", "token_rejected", "exchange_outcome_unknown", "refresh_outcome_unknown"
+        ]
+        | None
+    ) = None
     disconnect_pending: bool
     generation: Positive | None
     credential_revision: Positive | None
@@ -67,6 +73,14 @@ class OAuthAuthorizationResponse(BaseModel):
             or (self.credential_revision is None and self.refresh_available)
             or (self.operation_id is None) != (self.operation_stage is None)
             or (self.operation_id is None) != (self.operation_deadline_epoch_ms is None)
+            or (
+                self.diagnostic_code is not None
+                and (
+                    self.operation_stage != "settled"
+                    or self.disconnect_pending
+                    or self.outcome not in ("action_required", "outcome_unknown")
+                )
+            )
             or self.authorization_id is None
             and (
                 self.lifecycle_state != "absent"

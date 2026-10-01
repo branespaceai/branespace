@@ -63,6 +63,7 @@ from branespace.kernel.domain.extensions.runtime import (
 )
 from branespace.kernel.domain.substrate.events import Event
 from branespace.kernel.domain.tools.agent.authority.scopes import (
+    INSTRUCTION_CONTEXT_FUNCTION_TOOLS_PROFILE,
     OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE,
 )
 from branespace.kernel.domain.tools.agent.execution.artifact_acquisition_facts import (
@@ -549,7 +550,10 @@ class SequentialAgentRunTerminalizer:
         move_types = _SEQUENTIAL_MOVE_TYPES
         if metadata["execution_profile"] in AGENT_RUN_FUNCTION_TOOL_EXECUTION_PROFILES:
             move_types = move_types | {TOOL_INVOCATION_MOVE_TYPE}
-        if metadata["execution_profile"] == OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE:
+        if metadata["execution_profile"] in {
+            OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE,
+            INSTRUCTION_CONTEXT_FUNCTION_TOOLS_PROFILE,
+        }:
             move_types = move_types | {COMPUTER_ARTIFACT_ACQUISITION_MOVE_TYPE}
         if any(move.move_type not in move_types for move in moves):
             raise _SequentialTerminalStructuralInvalid

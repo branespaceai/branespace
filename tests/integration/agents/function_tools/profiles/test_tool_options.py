@@ -39,6 +39,7 @@ from branespace.kernel.domain.models.model_inference import MODEL_INFER_CONTRACT
 from branespace.kernel.domain.models.model_inference_tools import (
     MODEL_INFER_CONTEXTUAL_TOOLS_CONTRACT_DIGEST,
     MODEL_INFER_CONTEXTUAL_TOOLS_V2_CONTRACT_DIGEST,
+    MODEL_INFER_CONTEXTUAL_TOOLS_V3_CONTRACT_DIGEST,
     MODEL_INFER_TOOLS_CONTRACT_DIGEST,
 )
 from branespace.kernel.services.composition_presets.sequential_agent_run import (
@@ -155,6 +156,10 @@ def register(context):
                 (
                     "model.infer.contextual_tools.v2",
                     MODEL_INFER_CONTEXTUAL_TOOLS_V2_CONTRACT_DIGEST,
+                ),
+                (
+                    "model.infer.contextual_tools.v3",
+                    MODEL_INFER_CONTEXTUAL_TOOLS_V3_CONTRACT_DIGEST,
                 ),
             )
         ]

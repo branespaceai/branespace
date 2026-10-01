@@ -13,6 +13,7 @@ from datetime import UTC, datetime, timedelta
 from typing import NoReturn
 from uuid import uuid4
 
+from branespace.app.runtime.plugins.snapshot_imports import plugin_runtime_callback_gate
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
 from branespace.kernel.domain.tools.agent.authority.approvals import ToolOperationApproval
 
@@ -354,7 +355,7 @@ class InMemoryWebShellPresenterRegistry:
             raise _proof_rejected() from None
         if not callable(durable_commit):
             raise WebShellPresenterValidationError("durable_commit must be callable.")
-        with self._lock:
+        with plugin_runtime_callback_gate(), self._lock:
             record = self._active_record(exact_session_id, now=self._utc_snapshot())
             if record is None or record.binding.browser_binding_id is not None:
                 raise _proof_rejected()
@@ -560,6 +561,10 @@ class InMemoryWebShellPresenterRegistry:
         execute a Run or computer operation, call back into this registry, or
         retain the session key. A callback exception propagates so its caller
         can classify possible CAS/readback uncertainty without retrying.
+
+        Reserve the runtime lane first: currentness may already own that lane
+        and SQLite's writer while reading this registry. Keep this lock through
+        the callback's commit and strict readback; ordinary reads stay ungated.
         """
 
         exact_proof = _revalidate_proof(proof)
@@ -567,7 +572,7 @@ class InMemoryWebShellPresenterRegistry:
         exact_generation = _uuid("host_generation_id", host_generation_id)
         if not callable(approval_cas):
             raise WebShellPresenterValidationError("approval_cas must be callable.")
-        with self._lock:
+        with plugin_runtime_callback_gate(), self._lock:
             now = self._utc_snapshot()
             record = self._active_record(exact_proof.presenter_session_id, now=now)
             if record is None or exact_generation != self._host_generation_id:
@@ -630,6 +635,7 @@ class InMemoryWebShellPresenterRegistry:
 
         The operation may perform durable admission checks, never dispatch an
         external effect, wait for user input, or reenter this registry.
+        Journal callers reserve the runtime callback lane before this method.
         """
         return self._tool_presenters.run_while_active(
             job_id=job_id, binding=binding, operation=operation
@@ -667,7 +673,7 @@ class InMemoryWebShellPresenterRegistry:
             generation = _uuid("host_generation_id", host_generation_id)
         except ValueError, TypeError:
             raise _proof_rejected() from None
-        with self._lock:
+        with plugin_runtime_callback_gate(), self._lock:
             now = self._utc_snapshot()
             if exact.payload["presenter_session_id"] in self._tool_presenters._issued:
                 return self._tool_presenters._apply_locked(
@@ -701,23 +707,26 @@ class InMemoryWebShellPresenterRegistry:
             return approval_cas(target, replacement, timestamp)
 
     def apply_verified_static_mcp_recipient_proof(self, *, proof, review, acceptance_cas):
-        return apply_recipient_proof(
-            self, proof=proof, review=review, acceptance_cas=acceptance_cas
-        )
+        with plugin_runtime_callback_gate():
+            return apply_recipient_proof(
+                self, proof=proof, review=review, acceptance_cas=acceptance_cas
+            )
 
     def apply_verified_computer_artifact_proof(self, **inputs):
         from .artifact_proof import apply_artifact_proof
 
-        return apply_artifact_proof(self, **inputs)
+        with plugin_runtime_callback_gate():
+            return apply_artifact_proof(self, **inputs)
 
     def apply_verified_oauth_proof(self, *, proof, approval, shell_origin, approval_cas):
-        return apply_oauth_proof(
-            self,
-            proof=proof,
-            approval=approval,
-            shell_origin=shell_origin,
-            approval_cas=approval_cas,
-        )
+        with plugin_runtime_callback_gate():
+            return apply_oauth_proof(
+                self,
+                proof=proof,
+                approval=approval,
+                shell_origin=shell_origin,
+                approval_cas=approval_cas,
+            )
 
     def close(self) -> None:
         """Invalidate the generation and wipe retained key bytes best-effort."""

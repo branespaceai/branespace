@@ -18,7 +18,7 @@ MCP_NORMALIZED_TOOL_RESPONSE_LIMIT = 6 * MAX_RESULT_BYTES + 4096
 def create_tool_bearer_custody(context):
     require_tool_bearer_current(context)
     binding = context._prepared.binding.payload
-    observation = context._prepared._binding_observation()
+    observation = context._prepared._binding_observation(admitted_run=True)
     candidate = observation.recipient
     if binding["authentication_class"] == "static_bearer" and (
         candidate is None

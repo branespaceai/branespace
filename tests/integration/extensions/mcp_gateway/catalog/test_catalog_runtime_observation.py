@@ -27,6 +27,7 @@ from branespace.app.services.extensions.runtime.mounted.scopes import (
     PluginRuntimeOperationScopeUnavailable,
 )
 from branespace.app.services.governance.connections import update_connection
+from branespace.app.services.governance.connections.catalog import authority as authority_module
 from branespace.app.services.governance.connections.catalog import client_options as options_module
 from branespace.app.services.governance.connections.catalog import runtime_observation as observed
 from branespace.app.services.governance.connections.catalog.discovery import (
@@ -188,6 +189,11 @@ class CatalogRuntimeObservationTests(unittest.TestCase):
             patch.object(
                 options_module, "load_plugin_runtime_providers", wraps=load_plugin_runtime_providers
             ) as ordinary,
+            patch.object(
+                authority_module,
+                "load_plugin_runtime_providers",
+                wraps=load_plugin_runtime_providers,
+            ) as caller_load,
             patch.object(self.f.authority, "_require_current", checked),
             patch.object(self.f.authority, "_derive_authority", derived),
             patch.object(self.f.discovery._network, "prepare", before_dns),
@@ -198,6 +204,7 @@ class CatalogRuntimeObservationTests(unittest.TestCase):
             tokens, reserved_facts, retained_loads, ordinary_loads, closed = before_network[0]
             self.assertEqual(retained_loads + ordinary_loads, 1)
             self.assertEqual(retained_loads, 1)
+            self.assertEqual(caller_load.call_count, 0)
             self.assertEqual(len(tokens), 4)
             self.assertTrue(all(token is tokens[0] for token in tokens))
             self.assertEqual(reserved_facts, (expected,) * 4)
@@ -371,6 +378,26 @@ class CatalogRuntimeObservationTests(unittest.TestCase):
         self.assertIsNone(fallback._fresh)
         self.assertIsNone(fallback._fingerprint)
         self.assertEqual(fallback._routes, {})
+        # Without a complete pinned witness, the providerless caller keeps its
+        # own narrow fresh load; it must not trigger a second full registration.
+        with (
+            patch.object(fallback, "fresh", side_effect=AssertionError("Full reload")),
+            patch.object(
+                authority_module,
+                "load_plugin_runtime_providers",
+                wraps=load_plugin_runtime_providers,
+            ) as caller_load,
+        ):
+            self.f.authority._prepare_catalog_participants(
+                self.requirement.selection,
+                self.requirement.generation,
+                _runtime_observation=fallback,
+            )
+        caller_load.assert_called_once_with(
+            home=self.f.home,
+            plugin_source_roots=self.f.roots,
+            included_plugin_ids=(authority_module.CATALOG_CALLER,),
+        )
         fallback.close()
         fallback.close()
         with self.assertRaises(ValueError):

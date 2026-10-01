@@ -175,6 +175,7 @@ export function requireSpatialSurface(value: unknown): AgenticSpatialSurfaceV3 {
     typeof value !== "object" ||
     (value as Partial<AgenticSpatialSurfaceV3>).apiVersion !== 3 ||
     typeof (value as Partial<AgenticSpatialSurfaceV3>).viewId !== "string" ||
+    typeof (value as Partial<AgenticSpatialSurfaceV3>).isActive !== "function" ||
     !((value as Partial<AgenticSpatialSurfaceV3>).readerRoot instanceof HTMLElement) ||
     !((value as Partial<AgenticSpatialSurfaceV3>).composerRoot instanceof HTMLElement) ||
     typeof (value as Partial<AgenticSpatialSurfaceV3>).getItems !== "function" ||

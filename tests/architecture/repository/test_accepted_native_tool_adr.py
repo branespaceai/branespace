@@ -7,6 +7,7 @@ from tests.support.architecture.adr_corpus import (
     adr_declared_amendment_targets,
     adr_records,
     adr_status,
+    legacy_records,
     markdown_section,
 )
 
@@ -64,6 +65,25 @@ class AcceptedNativeToolAdrTests(unittest.TestCase):
             "absent from live source registration",
             "separate read-only validator",
             "compare-and-swap replaces the managed record and default through canonical events",
+            "Observed Compatibility Without Model-Name Allowlists",
+            "V2 separates `available`, `unverified` and `unavailable`; v1 keeps its closed vocabulary",
+            "explicit consent naming provider, model and capability",
+            "disclosing fixed synthetic content and possible charges",
+            "Kernel policy admits only registered high-risk image/search providers",
+            "without synthetic plugin grants",
+            "consumes one durable operation reservation before the typed provider membrane",
+            "Duplicate identities never dispatch again",
+            "unsettled reservations remain outcome-unknown across restart",
+            "actual native tool execution, not merely HTTP/text success",
+            "Only metadata-only terminal receipts persist",
+            "connection binding digest and lifecycle event revision",
+            "fixed test-template digest",
+            "Canonical facts validate unchanged receipts across restart",
+            "Transient failure neither proves unsupported status nor revokes older compatible evidence",
+            "Explicit `unavailable` provider metadata always wins",
+            "Catalogs remain transient",
+            "Local receipt inspection repeats no network discovery or paid probes",
+            "Unverified pairs admit only the explicit synthetic check above",
         )
         for clause in required_clauses:
             with self.subTest(clause=clause):
@@ -93,8 +113,12 @@ class AcceptedNativeToolAdrTests(unittest.TestCase):
         security = (ADR_DIRECTORY.parent.parent / ".github/SECURITY.md").read_text(encoding="utf-8")
 
         self.assertIn("ADR-147 -> ADR-148", register)
-        self.assertIn("The next eligible number is `168`", register)
-        self.assertIn("The next eligible\nnumber is `168`", legacy)
+        reserved = {int(number) for number, _, _ in adr_records()}
+        reserved.update(int(number) for number, _, _, _ in legacy_records())
+        next_number = max(reserved) + 1
+        next_clause = f"The next eligible number is `{next_number}`"
+        self.assertIn(next_clause, " ".join(register.split()))
+        self.assertIn(next_clause, " ".join(legacy.split()))
         self.assertIn("not hidden `model.infer` tools", security)
         self.assertIn("untrusted external evidence", " ".join(security.split()))
         self.assertIn("image.generate.v2", security)

@@ -9,12 +9,14 @@ from typing import Any
 
 from branespace.app.services.governance.connections import (
     ConnectionQueryError,
+    ConnectionRecordResult,
     resolve_global_default_connection,
 )
 from branespace.app.services.governance.connections.lifecycle.contract_resolution import (
     ConnectionContractResolutionError,
     resolve_activated_connection_type,
 )
+from branespace.kernel.domain.substrate.connections import ConnectionRecord, ConnectionStatus
 from branespace.kernel.domain.substrate.json_values import (
     FrozenJsonArray,
     freeze_json_like,
@@ -180,9 +182,12 @@ class ProviderInvocationContext:
         bound_connection_type_id: str | None = None,
         activity_sink: Callable[[str, Mapping[str, Any]], None] | None = None,
         operation_authority_guard: Callable[[], bool] | None = None,
+        connection_record_validator: Callable[[ConnectionRecord], None] | None = None,
         native_stats_sink: Callable[[Mapping[str, Any]], None] | None = None,
         channel_receive_context=None,
     ) -> None:
+        if connection_record_validator is not None and not callable(connection_record_validator):
+            raise RuntimeConnectionResolutionError("connection unavailable") from None
         resolved_app_home = app_home
         resolved_source_roots = tuple(Path(root) for root in plugin_source_roots)
         operation_scope = _OperationScope(authority_guard=operation_authority_guard)
@@ -209,6 +214,7 @@ class ProviderInvocationContext:
                 connection_type_id=connection_type_id,
                 secret_value_recorder=secret_value_recorder,
                 operation_scope=operation_scope,
+                connection_record_validator=connection_record_validator,
             )
 
         self._operation_binding_context = require_immutable_operation_binding_context(
@@ -394,7 +400,10 @@ class ProviderAccountCatalogContext:
         bound_connection_type_id: str | None,
         vault: SecretVault,
         secret_value_recorder: Callable[[str], None] | None = None,
+        connection_record_validator: Callable[[ConnectionRecord], None] | None = None,
     ) -> None:
+        if connection_record_validator is not None and not callable(connection_record_validator):
+            raise RuntimeConnectionResolutionError("connection unavailable") from None
         if type(selected_provider_id) is not str or not selected_provider_id:
             raise RuntimeConnectionResolutionError("connection unavailable")
         if type(selected_provider_plugin_id) is not str or not selected_provider_plugin_id:
@@ -415,6 +424,7 @@ class ProviderAccountCatalogContext:
                 connection_type_id=bound_connection_type_id,
                 secret_value_recorder=secret_value_recorder,
                 operation_scope=operation_scope,
+                connection_record_validator=connection_record_validator,
             )
 
         self._require_bound_connection_callback = operation_scope.register(
@@ -523,6 +533,7 @@ def _resolve_default_connection(
     connection_type_id: str,
     secret_value_recorder: Callable[[str], None] | None,
     operation_scope: _OperationScope,
+    connection_record_validator: Callable[[ConnectionRecord], None] | None = None,
 ) -> RuntimeConnection:
     try:
         resolved_type = resolve_activated_connection_type(
@@ -552,10 +563,13 @@ def _resolve_default_connection(
             raise RuntimeConnectionResolutionError("default connection missing")
         raise RuntimeConnectionResolutionError("default connection unavailable")
 
-    connection = default.connection
+    connection = _validate_connection_record(default.connection, connection_record_validator)
     secret_refs = MappingProxyType(dict(connection.secret_refs))
 
     def require_secret_by_name(requirement_name: str) -> SecretValue:
+        # Recheck the exact captured record, not a fresh default that could have
+        # changed away and back while this callback retained another credential.
+        _validate_connection_record(connection, connection_record_validator)
         return _resolve_secret_by_requirement_name(
             secret_refs=secret_refs,
             vault=vault,
@@ -573,6 +587,29 @@ def _resolve_default_connection(
             unavailable_message="secret unavailable",
         ),
     )
+
+
+def _validate_connection_record(connection, validator):
+    if validator is None:
+        return connection
+    try:
+        if type(connection) is ConnectionRecordResult:
+            # The application query returns a detached DTO. Normalize that exact
+            # capture once so its settings, credential references and validator
+            # all use the same immutable domain record, without another query.
+            connection = ConnectionRecord(
+                **{
+                    field.name: getattr(connection, field.name)
+                    for field in fields(ConnectionRecord)
+                    if field.name != "status"
+                },
+                status=ConnectionStatus(connection.status),
+            )
+        if type(connection) is not ConnectionRecord or validator(connection) is not None:
+            raise ValueError
+        return connection
+    except Exception:
+        raise RuntimeConnectionResolutionError("connection unavailable") from None
 
 
 def _resolve_bound_connection_settings(

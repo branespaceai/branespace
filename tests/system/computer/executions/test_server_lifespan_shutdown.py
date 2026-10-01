@@ -83,6 +83,27 @@ _SCALED_STALLED_PROVIDER_SECONDS = SERVER_GRACEFUL_REQUEST_DRAIN_TIMEOUT_SECONDS
 
 
 class ServerLifespanFailClosedShutdownTests(unittest.IsolatedAsyncioTestCase):
+    async def test_debug_capture_closes_once_at_admission_fence(self) -> None:
+        events: list[str] = []
+        lifespan = AppServerLifespan(
+            mounted_runtime=_LifecycleRuntime(events),
+            memory_wake_worker=None,
+            computer_executions=_LifecycleComputerExecution(events),
+            agent_debugger_close=lambda: events.append("debugger.close"),
+            agent_debugger_prune=lambda: events.append("debugger.prune"),
+        )
+        await lifespan.start()
+        await asyncio.sleep(1.05)
+        self.assertEqual(events.count("debugger.prune"), 1)
+        lifespan.begin_request_drain()
+        self.assertEqual(events.count("debugger.close"), 1)
+        await lifespan.stop()
+        await lifespan.stop()
+        await asyncio.sleep(1.05)
+        self.assertEqual(events.count("debugger.prune"), 1)
+        self.assertEqual(events.count("debugger.close"), 1)
+        self.assertLess(events.index("debugger.close"), events.index("runtime.stop"))
+
     async def test_runtime_ready_reconciliation_precedes_background_workers(self) -> None:
         events: list[str] = []
         lifespan = AppServerLifespan(

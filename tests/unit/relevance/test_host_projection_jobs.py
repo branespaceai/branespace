@@ -244,6 +244,16 @@ class RelevanceHostProjectionJobDomainTests(unittest.TestCase):
             provider_receipt_digest=_digest("7"),
         )
         self.assertEqual(_metadata(2, base=base).base_generation, base)
+        historical_route = replace(base, maintenance_route_digest=_digest("e"))
+        self.assertEqual(
+            _metadata(2, base=historical_route).base_generation,
+            historical_route,
+        )
+        with self.assertRaisesRegex(
+            RelevanceHostProjectionValidationError,
+            "earlier promoted generation",
+        ):
+            _metadata(2, base=replace(base, projection_space_digest=_digest("e")))
         with self.assertRaisesRegex(
             RelevanceHostProjectionValidationError,
             "earlier promoted generation",

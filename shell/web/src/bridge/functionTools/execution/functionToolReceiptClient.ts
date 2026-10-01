@@ -6,6 +6,7 @@ import type {
 import {
   CONTEXTUAL_FUNCTION_TOOLS,
   OPTIONAL_CONTEXT_FUNCTION_TOOLS,
+  INSTRUCTION_CONTEXT_FUNCTION_TOOLS,
   TEXT_FUNCTION_TOOLS,
 } from "../../../contracts/functionTools/functionTools";
 import {
@@ -89,6 +90,7 @@ function parsePage(
       TEXT_FUNCTION_TOOLS,
       CONTEXTUAL_FUNCTION_TOOLS,
       OPTIONAL_CONTEXT_FUNCTION_TOOLS,
+      INSTRUCTION_CONTEXT_FUNCTION_TOOLS,
     ]),
     jobId: nullableUuid(r.job_id),
     runId: nullableUuid(r.run_id),

@@ -11,6 +11,7 @@ from branespace.kernel.domain.substrate.json_values import to_json_compatible
 from branespace.plugin_api.contracts.connection_authorization_oauth_v1._authorization.ceremony_approvals import (
     CEREMONY_APPROVAL_SCHEMA_ID,
     NETWORK_BINDING_SCHEMA_ID,
+    REGISTRATION_SCOPE_POLICY,
     OAuthCeremonyApproval,
     ceremony_requested_scopes,
     network_binding,
@@ -80,12 +81,43 @@ def ceremony_payload(*, current):
                 proof=proof,
                 resource=resource,
                 allow_refresh=True,
+                scope_request_policy=None,
             ),
         )
     return to_json_compatible(payload)
 
 
 class CeremonyScopeHistoryTests(unittest.TestCase):
+    def test_empty_choice_does_not_reinterpret_historical_discovery_or_allow_policy_stripping(self):
+        original = fixture.registration_payload
+
+        def unnamed(*args, **kwargs):
+            return original(*args, **kwargs) | {"default_scopes": [], "allowed_scopes": []}
+
+        with patch.object(fixture, "registration_payload", side_effect=unnamed):
+            old_payload = ceremony_payload(current=True)
+        old = OAuthCeremonyApproval(old_payload)
+        self.assertEqual(list(old.payload["parents"]["requested_scopes"]), ["offline_access"])
+        payload = to_json_compatible(old_payload)
+        payload["parents"].update(
+            scope_request_policy=REGISTRATION_SCOPE_POLICY, requested_scopes=[]
+        )
+        current = OAuthCeremonyApproval(payload)
+        self.assertNotEqual(old.digest, current.digest)
+        self.assertEqual(OAuthCeremonyApproval(old_payload), old)
+        for policy in (None, "unknown", ""):
+            altered = to_json_compatible(payload)
+            if policy is None:
+                del altered["parents"]["scope_request_policy"]
+            else:
+                altered["parents"]["scope_request_policy"] = policy
+            with self.subTest(policy=policy), self.assertRaises(ValueError):
+                OAuthCeremonyApproval(altered)
+        replayed = replay_approval_event(
+            None, APPROVAL_TRANSITIONED_EVENT, approval_event(None, current)
+        )
+        self.assertEqual(replayed, current)
+
     def test_pre_amendment_offline_server_review_replays_without_changing_scope_or_digest(self):
         payload = ceremony_payload(current=False)
         review = OAuthCeremonyApproval(payload)
@@ -170,6 +202,7 @@ class CeremonyScopeHistoryTests(unittest.TestCase):
             old_shape = to_json_compatible(review.approval.payload)
             del old_shape["parents"]["protected_resource_metadata_record"]
             del old_shape["parents"]["previously_granted_scopes"]
+            del old_shape["parents"]["scope_request_policy"]
             old_shape["parents"]["requested_scopes"] = ["read"]
             decoded = OAuthCeremonyApproval(old_shape)
             with self.assertRaises(OAuthDiscoveryReviewUnavailable):

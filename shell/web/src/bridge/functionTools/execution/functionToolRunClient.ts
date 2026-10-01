@@ -564,7 +564,8 @@ export function createFunctionToolConversationHost(
               turn.operation = null;
               return {
                 ...parsed.observation,
-                state: "outcome_unknown",
+                state: turn.decisions.get(parsed.observation.review.reviewId) === "outcome_unknown"
+                  ? "outcome_unknown" : "pending",
                 review: null,
               };
             }
@@ -590,6 +591,8 @@ export function createFunctionToolConversationHost(
             key === null ||
             descriptor === null ||
             material.unsigned.approval_id !== options.reviewId ||
+            (options.rememberScope !== undefined &&
+              (decision !== "approve" || !material.rememberScopes.includes(options.rememberScope))) ||
             Date.parse(material.unsigned.expires_at) <= Date.now()
           )
             throw unavailable();
@@ -640,9 +643,13 @@ export function createFunctionToolConversationHost(
                 material.approvalRevision
             )
               throw unavailable();
-            return oneOf(response.state, DECISION_STATES);
+            const state = oneOf(response.state, DECISION_STATES);
+            turn.decisions.set(options.reviewId, state);
+            return state;
           } catch (error) {
-            return decisionFailure(error, dispatched);
+            const state = decisionFailure(error, dispatched);
+            turn.decisions.set(options.reviewId, state);
+            return state;
           }
         },
         async retireToolPresenter(options) {

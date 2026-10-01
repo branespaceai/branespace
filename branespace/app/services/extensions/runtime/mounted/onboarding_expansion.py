@@ -4,6 +4,11 @@ from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
+from branespace.app.runtime.computer.platforms import (
+    LOCAL_COMPUTER_PLATFORM_PLUGIN_IDS,
+    UnsupportedComputerHostPlatform,
+    resolve_local_computer_platform,
+)
 from branespace.bootstrap.home.paths import resolve_home
 
 from ..loading.dtos import ActivatedPluginManifestDigest, PluginRuntimeLoadState
@@ -15,19 +20,21 @@ from .mounted_currentness import (
     _require_mounted_runtime_current,
 )
 
-ONBOARDING_RUNTIME_PLUGIN_IDS = frozenset(
-    {
-        "ai.branespace.core.agentic_engine",
-        "ai.branespace.provider.ollama",
-        "ai.branespace.provider.openai",
-        "ai.branespace.relevance.local_vector",
-        "ai.branespace.memory.local_vector",
-        "ai.branespace.provider.computer.local_macos",
-    }
+ONBOARDING_RUNTIME_PLUGIN_IDS = (
+    frozenset(
+        {
+            "ai.branespace.core.agentic_engine",
+            "ai.branespace.provider.anthropic",
+            "ai.branespace.provider.gemini",
+            "ai.branespace.provider.ollama",
+            "ai.branespace.provider.openai",
+            "ai.branespace.relevance.local_vector",
+            "ai.branespace.memory.local_vector",
+        }
+    )
+    | LOCAL_COMPUTER_PLATFORM_PLUGIN_IDS
 )
 _LOCAL_MEMORY_PLUGIN_ID = "ai.branespace.memory.local_vector"
-_LOCAL_COMPUTER_PLUGIN_ID = "ai.branespace.provider.computer.local_macos"
-_LOCAL_COMPUTER_PROVIDER_ID = "ai.branespace.provider.computer.local_macos.current_user"
 _LOCAL_MEMORY_RESOLVER_IDENTITIES = frozenset(
     {
         ("ai.branespace.memory.local_vector.observe", "memory.observe"),
@@ -251,18 +258,19 @@ def load_ephemeral_onboarding_runtime(
     try:
         roots = tuple(Path(root) for root in plugin_source_roots)
         required = _bounded_plugin_ids(required_plugin_ids)
+        host_plugin_ids = _host_onboarding_plugin_ids()
         candidate = load_plugin_runtime_providers(
             home=home,
             plugin_source_roots=roots,
-            included_plugin_ids=ONBOARDING_RUNTIME_PLUGIN_IDS,
+            included_plugin_ids=host_plugin_ids,
         )
         candidate_ids = _loaded_plugin_ids(candidate)
-        if not candidate_ids.issubset(ONBOARDING_RUNTIME_PLUGIN_IDS):
+        if not candidate_ids.issubset(host_plugin_ids):
             raise ValueError
         _require_closed_runtime(
             candidate,
             loaded_plugin_ids=candidate_ids,
-            tolerated_failed_plugin_ids=(ONBOARDING_RUNTIME_PLUGIN_IDS - required),
+            tolerated_failed_plugin_ids=(host_plugin_ids - required),
         )
         if not required.issubset(candidate_ids):
             raise ValueError
@@ -285,9 +293,17 @@ def _bounded_plugin_ids(plugin_ids: Iterable[str]) -> frozenset[str]:
     if not values or any(type(plugin_id) is not str for plugin_id in values):
         raise ValueError
     bounded = frozenset(values)
-    if len(bounded) != len(values) or not bounded.issubset(ONBOARDING_RUNTIME_PLUGIN_IDS):
+    if len(bounded) != len(values) or not bounded.issubset(_host_onboarding_plugin_ids()):
         raise ValueError
     return bounded
+
+
+def _host_onboarding_plugin_ids() -> frozenset[str]:
+    common = ONBOARDING_RUNTIME_PLUGIN_IDS - LOCAL_COMPUTER_PLATFORM_PLUGIN_IDS
+    try:
+        return common | {resolve_local_computer_platform().plugin_id}
+    except UnsupportedComputerHostPlatform:
+        return common
 
 
 def _loaded_plugin_ids(runtime: PluginRuntimeLoadingResult) -> frozenset[str]:
@@ -348,12 +364,17 @@ def _standard_foundation_contributions_are_exact(
     loaded_plugin_ids: frozenset[str],
 ) -> bool:
     computer_facets = runtime.computer_provider_runtime_facets
-    expected_computer = _LOCAL_COMPUTER_PLUGIN_ID in loaded_plugin_ids
+    expected_computer = loaded_plugin_ids & LOCAL_COMPUTER_PLATFORM_PLUGIN_IDS
     if expected_computer:
+        try:
+            computer = resolve_local_computer_platform()
+        except UnsupportedComputerHostPlatform:
+            return False
         if (
-            len(computer_facets) != 1
-            or computer_facets[0].provider_plugin_id != _LOCAL_COMPUTER_PLUGIN_ID
-            or computer_facets[0].provider_id != _LOCAL_COMPUTER_PROVIDER_ID
+            expected_computer != {computer.plugin_id}
+            or len(computer_facets) != 1
+            or computer_facets[0].provider_plugin_id != computer.plugin_id
+            or computer_facets[0].provider_id != computer.provider_id
         ):
             return False
     elif computer_facets:

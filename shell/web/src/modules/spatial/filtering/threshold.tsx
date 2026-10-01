@@ -15,7 +15,7 @@ export function mountCosineThreshold(
       getValueLabel={({ values }) => `≥ ${values[0]!.toFixed(2)}`}
       onChange={(values) => onChange(Math.round(values[0]! * 100) / 100)}>
       <div class="spatial-threshold__heading">
-        <Slider.Label>Minimum cosine</Slider.Label>
+        <Slider.Label>Minimum relevance</Slider.Label>
         <Slider.ValueLabel class="spatial-threshold__value" />
       </div>
       <Slider.Track class="br-slider__track">

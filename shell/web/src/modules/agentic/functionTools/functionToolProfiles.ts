@@ -41,7 +41,7 @@ export class FunctionToolProfileControls {
   #readyControls: string | undefined;
   #detailsSequence = 0;
   #missingCount = 0;
-  #failure: { message: string; unknown: boolean; toolsChanged?: boolean; controls: string | undefined } | undefined;
+  #failure: { message: string; unknown: boolean; toolsChanged?: boolean; catalogTarget?: FunctionToolCatalogReadinessError["target"]; controls: string | undefined } | undefined;
 
   constructor(
     readonly operations: FunctionToolConversationOperations,
@@ -112,7 +112,8 @@ export class FunctionToolProfileControls {
     try {
       const outcome = await open({ presetId: selection.presetId, expectedRevision: selection.presetRevision,
         computerAllowance: selection.computerAllowance, delegationLifetimeSeconds: selection.delegationLifetimeSeconds,
-        ...(this.#failure?.toolsChanged ? { mode: "tools" as const } : {}) });
+        ...(this.#failure?.toolsChanged ? { mode: "tools" as const }
+          : this.#failure?.catalogTarget ? { catalogTarget: this.#failure.catalogTarget } : {}) });
       if (outcome !== "closed" || sequence !== this.#detailsSequence || revision !== this.#revision ||
           this.#disposed || this.#preparing || this.#profile !== profile ||
           JSON.stringify(this.runControls) !== controls || JSON.stringify(this.limitSelection) !== captured) return;
@@ -341,12 +342,12 @@ export class FunctionToolProfileControls {
     this.elements.runDetails.classList.toggle("agentic-run-details--tool-ready", inputsOnly && !missingInputs);
     this.#settings.hidden = !settingsUnavailable || !this.options.onOpenRunControls;
     this.#review.hidden = !this.options.onOpenProfileDetails || settingsUnavailable || !(profileUnavailable || missing || failure);
-    this.#review.textContent = failure?.toolsChanged ? "Review profile tools" : "Review permissions";
+    this.#review.textContent = failure?.toolsChanged ? "Review profile tools" : failure?.catalogTarget ? "Open connection setup" : "Review permissions";
     this.#refresh.hidden = !failure || (!!failure.toolsChanged && !failure.unknown);
     this.#refresh.textContent = failure?.unknown ? "Check saved state" : "Try again";
     this.elements.runDetailsSummary.textContent = settingsUnavailable ? "Run controls unavailable"
       : profileUnavailable ? "Profile unavailable"
-      : failure?.toolsChanged ? "Tools changed"
+      : failure?.toolsChanged ? "Profile needs review"
       : failure ? "Tool access needs attention"
       : missing ? "Tool permissions need review"
       : missingInputs ? "Tool inputs needed" : inputsOnly ? "Tool inputs" : "";
@@ -454,7 +455,8 @@ export class FunctionToolProfileControls {
         else this.showFailure(error instanceof FunctionToolCatalogReadinessError ? error.message
           : request.signal.aborted ? "Tool check interrupted. Your message has not been sent. Check the connection’s Tools setup before retrying."
           : "Tools and permissions could not be checked. Try again or review access before sending.", true,
-          error instanceof FunctionToolCatalogReadinessError && error.state === "outcome_unknown");
+          error instanceof FunctionToolCatalogReadinessError && error.state === "outcome_unknown",
+          error instanceof FunctionToolCatalogReadinessError && error.state !== "catalog_caller_unavailable" ? error.target : undefined);
       }
       return;
     } finally {
@@ -486,8 +488,8 @@ export class FunctionToolProfileControls {
     this.changed();
   }
 
-  private showFailure(message: string, revealDetails: boolean, unknown = false): void {
-    this.#failure = { message, unknown, controls: JSON.stringify(this.runControls) };
+  private showFailure(message: string, revealDetails: boolean, unknown = false, catalogTarget?: FunctionToolCatalogReadinessError["target"]): void {
+    this.#failure = { message, unknown, catalogTarget, controls: JSON.stringify(this.runControls) };
     this.presentAttention();
     if (revealDetails) this.elements.runDetails.open = true;
   }

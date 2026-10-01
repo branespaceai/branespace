@@ -12,7 +12,7 @@ import { receiptPageResponse } from "../../../../test-support/functionToolReceip
 import {
   FunctionToolProfileToolsChangedError,
 } from "../../../contracts/functionTools/functionToolGrants";
-import { OPTIONAL_CONTEXT_FUNCTION_TOOLS } from "../../../contracts/functionTools/functionTools";
+import { INSTRUCTION_CONTEXT_FUNCTION_TOOLS, OPTIONAL_CONTEXT_FUNCTION_TOOLS } from "../../../contracts/functionTools/functionTools";
 import { canonicalJsonV1Bytes } from "../../../presenter/canonicalJson";
 import { TOOL_KEY_PROTOCOL, TOOL_PROOF_SCHEMA } from "../../../presenter/functionToolProof";
 import { ApiClientError } from "../../transport/apiClient";
@@ -388,16 +388,17 @@ describe("conversation-bound function-tool bridge", () => {
     } finally { f.session.invalidate(); }
   });
 
-  test.each(["whole-second", "browser v2", "browser v2 capped expiry", "optional files v2"])("signs the exact initial and tool decisions with %s parent timestamps without exposing private material or crossing views", async format => {
+  test.each(["whole-second", "browser v2", "browser v2 capped expiry", "optional files v2", "instruction-aware v3"])("signs the exact initial and tool decisions with %s parent timestamps without exposing private material or crossing views", async format => {
     const f = await fixture(format !== "whole-second" ? {
       ...meta, issuedAt: meta.issuedAt.replace("Z", ".000000Z"),
       expiresAt: (format === "browser v2 capped expiry" ? EXPIRES : meta.expiresAt).replace("Z", ".000000Z"),
     } : meta);
     try {
-      if (format === "optional files v2") {
-        f.setSubmitResponse(async () => ({ turn: { ...turnResponse(), execution_profile: OPTIONAL_CONTEXT_FUNCTION_TOOLS }, duplicate: false }));
+      if (format === "optional files v2" || format === "instruction-aware v3") {
+        const executionProfile = format === "instruction-aware v3" ? INSTRUCTION_CONTEXT_FUNCTION_TOOLS : OPTIONAL_CONTEXT_FUNCTION_TOOLS;
+        f.setSubmitResponse(async () => ({ turn: { ...turnResponse(), execution_profile: executionProfile }, duplicate: false }));
         const initial = initialResponse();
-        initial.prepare_result.plan.execution_profile = OPTIONAL_CONTEXT_FUNCTION_TOOLS;
+        initial.prepare_result.plan.execution_profile = executionProfile;
         f.setInitial(initial);
       }
       expect((await f.submit()).turn.turnId).toBe(TURN);
@@ -714,7 +715,10 @@ describe("function-tool submission receipt recovery", () => {
     expect(f.session.isActive()).toBe(false);
     await expect(f.ops.recoverSubmission({ sessionId: SESSION })).rejects.toThrow("unavailable");
     await expect(f.other.recoverSubmission({ sessionId: SESSION })).rejects.toThrow("unavailable");
-    expect(f.requests).toHaveLength(1);
+    expect(f.requests.map(request => [request.method, request.url.pathname])).toEqual([
+      ["POST", `/api/v1/agent-sessions/${SESSION}/function-tool-turns`],
+      ["GET", "/api/v1/status"],
+    ]);
   });
 
   test.each([503, 200])("a real HTTP %i unusable acknowledgment keeps the live presenter available for exact recovery", async status => {

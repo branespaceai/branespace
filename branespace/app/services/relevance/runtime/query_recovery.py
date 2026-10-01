@@ -1,4 +1,4 @@
-"""Local owner fences for publishing a completed query's availability proof."""
+"""Local owner fences for a sealed query and its completed availability proof."""
 
 from collections.abc import Callable
 
@@ -24,8 +24,8 @@ def prepare_query_recovery_revalidation(
 ) -> Callable[[], None] | None:
     """Capture local dependencies without planning or invoking a provider.
 
-    A missing observation only prevents automatic incident resolution. It does
-    not change the query's authorization, invocation, or result validation.
+    Missing dependency evidence returns no guard. Callers must not treat that
+    absence as proof of current query authority or incident recovery.
     """
     try:
         captured = _embedding_provider_state(resolver, selected.binding)

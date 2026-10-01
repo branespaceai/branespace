@@ -22,6 +22,7 @@ from branespace.app.services.extensions.runtime.mounted.mounted_currentness impo
 )
 from branespace.app.services.memory.operation_contracts.bindings import (
     MemoryDocumentEmbeddingDependency,
+    MemoryQueryEmbeddingDependency,
     MemoryRetentionInferenceDependency,
 )
 from branespace.app.services.memory.operation_contracts.dtos import MemoryScopeProfile
@@ -46,6 +47,7 @@ from branespace.app.services.memory.operation_coordination.plans.runtime_evidenc
     _source_evidence,
 )
 from branespace.app.services.models.embedding.bindings import (
+    _resolve_compatible_profile_scoped_model_embedding_operation_binding,
     _resolve_profile_scoped_model_embedding_operation_binding,
     _revalidate_profile_scoped_model_embedding_operation_binding,
     resolve_model_embedding_operation_binding,
@@ -146,6 +148,7 @@ def _prepare_child_authority(
     memory_observe_provider_id,
     memory_scope_id,
     _retained=None,
+    _operation_embedding=None,
 ):
 
     try:
@@ -290,7 +293,43 @@ def _prepare_child_authority(
                     host_revalidate=require_memory_current,
                 )
             )
+        if _operation_embedding is not None:
+            if _retained is None or type(_operation_embedding) not in (
+                MemoryDocumentEmbeddingDependency,
+                MemoryQueryEmbeddingDependency,
+            ):
+                raise ValueError
+            expected = _operation_embedding.binding
+            if (
+                expected.caller_plugin_id,
+                expected.provider_id,
+                expected.provider_plugin_id,
+                expected.model_id,
+            ) != (
+                embedding_binding.caller_plugin_id,
+                embedding_binding.provider_id,
+                embedding_binding.provider_plugin_id,
+                embedding_binding.model_id,
+            ):
+                raise ValueError
+            if embedding_binding.vector_space_digest != expected.vector_space_digest:
+                # Active Memory keeps its proven stored vector space across a
+                # compatible provider release. Review must use that same space
+                # with current executable provenance, not invent a new target.
+                embedding_binding, embedding_currentness = (
+                    _resolve_compatible_profile_scoped_model_embedding_operation_binding(
+                        plugin_source_roots=source_roots,
+                        runtime_snapshot=runtime_snapshot,
+                        binding=embedding_binding,
+                        seal=embedding_currentness,
+                        expected_vector_space_digest=expected.vector_space_digest,
+                    )
+                )
         embedding = MemoryDocumentEmbeddingDependency(embedding_binding)
+        if _operation_embedding is not None and _embedding_requirement(
+            embedding
+        ) != _embedding_requirement(_operation_embedding):
+            raise ValueError
         requirements = (
             _retention_requirement(retention),
             _embedding_requirement(embedding),
@@ -489,7 +528,7 @@ def _retention_requirement(
 
 
 def _embedding_requirement(
-    dependency: MemoryDocumentEmbeddingDependency,
+    dependency: MemoryDocumentEmbeddingDependency | MemoryQueryEmbeddingDependency,
 ) -> PreparedSequentialMemoryChildAuthorityRequirement:
     scope = ModelEmbeddingAuthorityScope.from_payload(dependency.authority_scope.payload)
     binding = dependency.binding

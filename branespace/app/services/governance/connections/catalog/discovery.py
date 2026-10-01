@@ -23,8 +23,12 @@ from branespace.app.services.governance.connections.catalog.authority import (
     CATALOG_CAPABILITY,
     RemoteCatalogAuthority,
     RemoteCatalogAuthorityOutcomeUnknown,
+    RemoteCatalogOAuthReauthorizationRequired,
 )
 from branespace.app.services.governance.connections.catalog.context import _CatalogContext
+from branespace.app.services.governance.connections.catalog.credentials import (
+    prepare_catalog_credentials,
+)
 from branespace.app.services.governance.connections.catalog.runtime_observation import (
     _CatalogRuntimeObservation,
 )
@@ -107,6 +111,10 @@ class RemoteCatalogReadinessExpired(RemoteCatalogDiscoveryUnavailable):
 
 class RemoteCatalogDiscoveryConflict(RemoteCatalogDiscoveryUnavailable):
     """The command key or exact reviewed choice/grant changed."""
+
+
+class RemoteCatalogReviewExpiredAfterRefresh(RemoteCatalogDiscoveryConflict):
+    """Confirmed renewal completed, but no catalog operation was issued before review expiry."""
 
 
 class RemoteCatalogDiscoveryOutcomeUnknown(RemoteCatalogDiscoveryUnavailable):
@@ -295,7 +303,7 @@ class RemoteCatalogDiscovery:
             if result.duplicate or result.status not in ("observed", "rejected"):
                 return result
             return self._complete_command(command, result)
-        except RemoteCatalogDiscoveryUnavailable:
+        except RemoteCatalogDiscoveryUnavailable, RemoteCatalogOAuthReauthorizationRequired:
             raise
         except Exception:
             raise RemoteCatalogDiscoveryUnavailable("remote_catalog_command_unavailable") from None
@@ -335,7 +343,7 @@ class RemoteCatalogDiscovery:
                         _command,
                     )
                 )
-        except RemoteCatalogDiscoveryUnavailable:
+        except RemoteCatalogDiscoveryUnavailable, RemoteCatalogOAuthReauthorizationRequired:
             raise
         except Exception:
             raise RemoteCatalogDiscoveryUnavailable(
@@ -400,67 +408,59 @@ class RemoteCatalogDiscovery:
             # Later failures may follow an OAuth effect and retain uncertainty.
             raise RemoteCatalogDiscoveryConflict("remote_catalog_review_unavailable") from None
         self._require_command_current(command)
-        if requirement.authority.payload["authorization_binding_digest"] is not None:
-            from branespace.app.services.governance.authorizations.lifecycle.refresh import (
-                refresh_oauth_authorization,
-            )
-            from branespace.plugin_api.contracts.connection_authorization_oauth_v1._authorization.credentials import (
-                POINTER_SCHEMA_ID,
-            )
-            from branespace.plugin_api.contracts.connection_authorization_oauth_v1._protocol.values import (
-                value_digest,
-            )
-
-            oauth = self._authority._oauth(requirement.selection, maintenance=True)
-            if oauth.snapshot.lifecycle.state == "refreshing" or (
-                oauth.metadata.payload["refresh_available"]
-                and oauth.metadata.payload["expires_at_epoch_ms"] <= refresh_deadline + 60_000
-            ):
-                self._require_command_current(command)
-                refresh_oauth_authorization(
-                    home=self._authority._home,
-                    plugin_source_roots=self._authority._roots,
-                    mounted_runtime=self._mounted,
-                    connection_id=requirement.selection.connection_id,
-                    expected_pointer_digest=value_digest(POINTER_SCHEMA_ID, oauth.snapshot.pointer),
-                    operation_deadline_epoch_ms=refresh_deadline,
+        refreshed = prepare_catalog_credentials(self, requirement, refresh_deadline, command)
+        try:
+            self._require_command_current(command)
+            if refreshed and self._authority._clock() >= requirement.deadline:
+                raise RemoteCatalogReviewExpiredAfterRefresh(
+                    "remote_catalog_review_expired_after_refresh"
                 )
-                self._require_command_current(command)
-        self._require_command_current(command)
-        with self._authority._lock:
-            self._authority._require_current(requirement, _runtime_observation=observation)
-            # Refresh is its own bounded credential mutation. Issue the catalog
-            # operation only after it settles and its authority revalidates;
-            # never spend or extend an already-issued catalog deadline on refresh.
-            issued, cutoff = time.time_ns() // 1_000_000, time.monotonic_ns() + 60_000_000_000
-            operation_fields = {
-                "schema_id": CATALOG_OPERATION_SCHEMA_ID,
-                "schema_version": 1,
-                "operation_id": str(uuid.uuid4()),
-                "authority_scope": requirement.authority.payload,
-                "risk_class": requirement.grant.risk_class.value,
-                "connection_id": requirement.selection.connection_id,
-                "connection_revision": requirement.selection.connection_revision,
-                "grant_event_revision": revision,
-                "request_commitment_digest": McpCatalogReadRequest({"schema_version": 1}).digest,
-                "issued_at_epoch_ms": issued,
-                "deadline_epoch_ms": issued + 60_000,
-                "nonce": str(uuid.uuid4()),
-            }
-            fences = (
-                dict.fromkeys(
-                    (
-                        "credential_revision",
-                        "access_token_release_seal_digest",
-                        "credential_use_fence_digest",
+            with self._authority._lock:
+                self._authority._require_current(requirement, _runtime_observation=observation)
+                # Refresh is its own bounded credential mutation. Issue the catalog
+                # operation only after it settles and its authority revalidates;
+                # never spend or extend an already-issued catalog deadline on refresh.
+                issued, cutoff = time.time_ns() // 1_000_000, time.monotonic_ns() + 60_000_000_000
+                operation_fields = {
+                    "schema_id": CATALOG_OPERATION_SCHEMA_ID,
+                    "schema_version": 1,
+                    "operation_id": str(uuid.uuid4()),
+                    "authority_scope": requirement.authority.payload,
+                    "risk_class": requirement.grant.risk_class.value,
+                    "connection_id": requirement.selection.connection_id,
+                    "connection_revision": requirement.selection.connection_revision,
+                    "grant_event_revision": revision,
+                    "request_commitment_digest": McpCatalogReadRequest(
+                        {"schema_version": 1}
+                    ).digest,
+                    "issued_at_epoch_ms": issued,
+                    "deadline_epoch_ms": issued + 60_000,
+                    "nonce": str(uuid.uuid4()),
+                }
+                fences = (
+                    dict.fromkeys(
+                        (
+                            "credential_revision",
+                            "access_token_release_seal_digest",
+                            "credential_use_fence_digest",
+                        )
+                    )
+                    if requirement.authority.payload["authorization_binding_digest"] is None
+                    else self._authority._oauth(requirement.selection).fences(
+                        operation_fields, "catalog"
                     )
                 )
-                if requirement.authority.payload["authorization_binding_digest"] is None
-                else self._authority._oauth(requirement.selection).fences(
-                    operation_fields, "catalog"
-                )
-            )
-            record = CatalogOperationRecord(operation_fields | {"credential_fences": fences})
+                record = CatalogOperationRecord(operation_fields | {"credential_fences": fences})
+        except (
+            RemoteCatalogDiscoveryConflict,
+            RemoteCatalogDiscoveryOutcomeUnknown,
+            RemoteCatalogAuthorityOutcomeUnknown,
+        ):
+            raise
+        except Exception:
+            # Credential preparation is settled, and this command has not yet
+            # entered catalog reservation. Do not relabel a stale review unknown.
+            raise RemoteCatalogDiscoveryConflict("remote_catalog_review_unavailable") from None
         operation_id = record.payload["operation_id"]
         if command is not None and command.channel_refresh is not None:
             command.channel_refresh.bind_operation(operation_id)
@@ -621,7 +621,10 @@ class RemoteCatalogDiscovery:
         runtime_observation=None,
         **fields,
     ):
-        with closing(connect_existing_database(self._path)) as database:
+        # Grant/revoke and client-selection commands take authority before the
+        # writer queue. Settlement must use that same order: owning the writer
+        # while awaiting their authority lock deadlocks both operations.
+        with self._authority._lock, closing(connect_existing_database(self._path)) as database:
             transactions = SQLiteUnitOfWork(database)
             store = SQLiteCatalogOperationStore(database, transactions=transactions)
             with transactions.transaction() as scope:
@@ -828,6 +831,19 @@ class RemoteCatalogDiscovery:
             maintenance=maintenance,
             readiness_revision=readiness_revision,
             require_readiness=True,
+        )
+
+    def _saved_run_source_observation_at(
+        self, revision, snapshot_id, *, readiness_revision, maintenance=False
+    ):
+        """Read an admitted Run's exact lineage; never renew its original lease."""
+        return saved_binding_observation(
+            self,
+            revision,
+            snapshot_id,
+            maintenance=maintenance,
+            readiness_revision=readiness_revision,
+            require_readiness=False,
         )
 
     def _saved_result_source_observation_at(self, revision, snapshot_id, *, readiness_revision):

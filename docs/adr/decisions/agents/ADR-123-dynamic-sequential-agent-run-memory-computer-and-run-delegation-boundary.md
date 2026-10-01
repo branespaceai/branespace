@@ -6,6 +6,18 @@ Date: 2026-07-26
 
 Accepted
 
+Amended by ADR-159's owner-approved 2026-09-30 temporary-debugger amendment:
+previously enabled local diagnostic copies may remain until their bounded expiry,
+independently of unchanged execution-custody erasure. They are prepared requests,
+not recovered output, durable audit, restart continuation or replay authority.
+
+Amended by ADR-159's owner-approved 2026-09-30 instruction-separation amendment:
+the additive contextual-tools v3 Agent profile exclusively uses its optional SDK
+instruction callback, with explicit separate handle selections and content-free
+selection v3. It preserves contextual-tools v2 authority, artifact custody,
+effect settlement and Run limits. Old profiles, callbacks and facts stay exact;
+no new worker transport major, provider continuation or execution lane is added.
+
 Amended by ADR-159's owner-approved 2026-09-26 exact-material acquisition
 amendment for optional contextual-tools v2 Runs. A distinct registered acquisition
 capability and separate exact read/disclosure reviews admit canonical acquired

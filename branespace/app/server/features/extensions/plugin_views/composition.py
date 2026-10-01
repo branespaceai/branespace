@@ -14,6 +14,7 @@ from branespace.app.services.extensions.views.catalog import (
     read_activated_plugin_view_asset,
 )
 from branespace.app.services.extensions.views.operations import PluginViewOperationService
+from branespace.app.services.extensions.views.tool_results import ToolViewResultService
 from branespace.surfaces.http.features.extensions.plugin_views.contracts import (
     PluginViewAssetProjection,
     PluginViewEndpointNotFound,
@@ -32,6 +33,11 @@ class AppPluginViewEndpoint:
     ) -> None:
         self._app_home = Path(app_home)
         self._plugin_source_roots = tuple(Path(root) for root in plugin_source_roots)
+        self._tool_results = ToolViewResultService(
+            home=self._app_home,
+            source_roots=self._plugin_source_roots,
+            mounted_runtime=mounted_runtime,
+        )
         self._operations = (
             None
             if mounted_runtime is None
@@ -41,6 +47,25 @@ class AppPluginViewEndpoint:
                 mounted_runtime=mounted_runtime,
             )
         )
+
+    def list_tool_results(self, *, conversation_id):
+        try:
+            return self._tool_results.list(conversation_id=conversation_id)
+        except Exception:
+            raise PluginViewEndpointUnavailable("Tool-result views are unavailable.") from None
+
+    def read_tool_result(self, *, conversation_id, result_id, source_binding_digest, view):
+        try:
+            return self._tool_results.read(
+                conversation_id=conversation_id,
+                result_id=result_id,
+                source_binding_digest=source_binding_digest,
+                view=view,
+            )
+        except Exception:
+            raise PluginViewEndpointUnavailable(
+                "This tool-result view is no longer available."
+            ) from None
 
     def invoke_operation(
         self,

@@ -1,9 +1,9 @@
 import {
-  SANDBOX_VIEW_PROTOCOL, SANDBOX_VIEW_PROTOCOL_V2, SANDBOX_VIEW_PROTOCOL_V3,
+  SANDBOX_VIEW_PROTOCOL, SANDBOX_VIEW_PROTOCOL_V2, SANDBOX_VIEW_PROTOCOL_V3, SANDBOX_VIEW_PROTOCOL_V4,
   SANDBOX_VIEW_HOST_PROTOCOL, parseRequest, safeRequestAddress, isReadyMessage,
   messageWithinBound, hostMessage, type ParsedRequest, type SandboxViewMethod,
 } from "./sandboxViewProtocol";
-export { SANDBOX_VIEW_PROTOCOL, SANDBOX_VIEW_PROTOCOL_V2, SANDBOX_VIEW_PROTOCOL_V3, SANDBOX_VIEW_HOST_PROTOCOL } from "./sandboxViewProtocol";
+export { SANDBOX_VIEW_PROTOCOL, SANDBOX_VIEW_PROTOCOL_V2, SANDBOX_VIEW_PROTOCOL_V3, SANDBOX_VIEW_PROTOCOL_V4, SANDBOX_VIEW_HOST_PROTOCOL } from "./sandboxViewProtocol";
 import type { Disposable } from "../../composition/contracts";
 import type {
   DomainRecord,
@@ -92,6 +92,11 @@ export interface SandboxedPluginViewOptions {
   };
   readonly presentations: SandboxedPluginPresentationGateway;
   readonly contextual?: SandboxedPluginContextualGateway;
+  readonly toolResult?: {
+    readonly resultId: string;
+    readonly conversationId: string;
+    read(signal: AbortSignal): Promise<Readonly<Record<string, JsonValue>>>;
+  };
   readonly onTerminated?: (message: string) => void;
   /** Test seam retained inside the trusted host; never exposed to a plugin. */
   readonly postHostChallenge?: (
@@ -133,7 +138,8 @@ export class SandboxedPluginViewController implements Disposable {
   constructor(readonly options: SandboxedPluginViewOptions) {}
 
   private get protocol(): string {
-    return this.options.view.bridgeVersion === 3 ? SANDBOX_VIEW_PROTOCOL_V3 :
+    return this.options.view.bridgeVersion === 4 ? SANDBOX_VIEW_PROTOCOL_V4 :
+      this.options.view.bridgeVersion === 3 ? SANDBOX_VIEW_PROTOCOL_V3 :
       this.options.view.bridgeVersion === 2 ? SANDBOX_VIEW_PROTOCOL_V2 : SANDBOX_VIEW_PROTOCOL;
   }
 
@@ -396,6 +402,18 @@ export class SandboxedPluginViewController implements Disposable {
         this.postResponse(request, readPluginViewAppearance());
         return;
       }
+      if (request.method === "context.read" && this.options.view.bridgeVersion === 4) {
+        const gateway = this.options.toolResult;
+        if (!gateway || !this.options.view.toolResultAccess) throw new NotCurrentError();
+        const value = await gateway.read(controller.signal);
+        await this.revalidateCurrent(controller.signal);
+        const subject = value.subject as Record<string, JsonValue> | undefined;
+        if (!subject || subject.kind !== "tool_result" || subject.result_id !== gateway.resultId ||
+            subject.conversation_id !== gateway.conversationId || !messageWithinBound(value)) throw new NotCurrentError();
+        if (timedOut) this.postError(request.requestId, "deadline_exceeded", "The view request deadline elapsed.");
+        else this.postResponse(request, value);
+        return;
+      }
       if (request.method === "context.read" || request.method === "domain_records.propose_update") {
         const gateway = this.requireContextualGateway(request.method === "domain_records.propose_update");
         if (request.method === "context.read") {
@@ -550,7 +568,10 @@ export class SandboxedPluginViewController implements Disposable {
     ) {
       throw new NotCurrentError();
     }
-    if (currentView.placement === "contextual") this.requireContextualGateway(false);
+    if (currentView.bridgeVersion === 4) {
+      if (!this.options.toolResult || !currentView.toolResultAccess || currentView.recordAccess.length || currentView.operationAccess?.length)
+        throw new NotCurrentError();
+    } else if (currentView.placement === "contextual") this.requireContextualGateway(false);
     if (currentView.recordAccess.length === 0) return new Map();
     if (!this.options.domainRecords) throw new NotCurrentError();
     const domainCatalog = await this.options.domainRecords.listDomainRecordTypes({ signal });

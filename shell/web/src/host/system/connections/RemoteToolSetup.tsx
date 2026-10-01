@@ -23,6 +23,7 @@ interface RemoteToolSetupProps {
   readonly onCatalogChange?: (operation: RemoteCatalogOperation | null | undefined) => void;
   readonly onDone?: () => void;
   readonly onOpenProfiles?: () => void;
+  readonly onOpenPlugins?: () => void;
   readonly doneLabel?: string;
   readonly preferToolsStep?: boolean;
 }
@@ -44,7 +45,7 @@ export function RemoteToolSetup(props: RemoteToolSetupProps) {
   const [loading, setLoading] = createSignal(false);
   const [busy, setBusy] = createSignal(false);
   const [oauthBusy, setOAuthBusy] = createSignal(false);
-  const [error, setError] = createSignal<string>();
+  const [error, setError] = createSignal<string | RemoteCatalogAccessReviewError>();
   const [feedback, setFeedback] = createSignal<string>();
   const [unknownAttempt, setUnknownAttempt] = createSignal<(() => Promise<void>)>();
   const [now, setNow] = createSignal(Date.now());
@@ -77,6 +78,11 @@ export function RemoteToolSetup(props: RemoteToolSetupProps) {
   const locked = createMemo(() => props.disabled === true || !enabled() || !oauthReady() || reauthorizationRequired() || busy() || oauthBusy() || loading() || unknownAttempt() !== undefined);
   const freshOptions = createMemo(() => options() !== undefined && now() < optionsDeadline());
   const freshAccess = createMemo(() => access() !== undefined && now() < accessDeadline());
+  const errorMessage = () => { const value = error(); return typeof value === "string" ? value : value?.message; };
+  const catalogCallerUnavailable = () => {
+    const value = error();
+    return value instanceof RemoteCatalogAccessReviewError && value.reason === "catalog_caller_unavailable";
+  };
   const savedGatewayName = createMemo(() => options()?.options.find((item) => item.clientId === selection()?.clientId)?.publicName ?? "Saved gateway unavailable");
   const steps = createMemo(() => [
     ...(props.source.authenticationClass === "oauth_bearer" ? [{ id: "signin" as const, title: "Sign in" }] : []),
@@ -240,9 +246,9 @@ export function RemoteToolSetup(props: RemoteToolSetupProps) {
         if (caught.reason === "client_selection_required") {
           setGatewayReviewRequired(true);
           setOptionsDeadline(0);
-        } else setRejectedAuthorization({ authorizationId: oauthStatus()?.authorizationId ?? null,
+        } else if (caught.reason === "oauth_reauthorization_required") setRejectedAuthorization({ authorizationId: oauthStatus()?.authorizationId ?? null,
           generation: oauthStatus()?.generation ?? null });
-        setError(caught.message);
+        setError(caught);
       } else setError("Catalog access cannot be reviewed for this connection right now.");
     } finally {
       window.clearTimeout(timeout);
@@ -464,7 +470,13 @@ export function RemoteToolSetup(props: RemoteToolSetupProps) {
             </Show>
           </div>
         </section>
-        <Show when={error()}>{(message) => <UiAlert severity="error">{message()}</UiAlert>}</Show>
+        <Show when={errorMessage()}>{(message) => <UiAlert severity="error">
+          {message()}
+          <Show when={catalogCallerUnavailable() && props.onOpenPlugins !== undefined}>
+            <Button variant="secondary" class="system-action" type="button" disabled={busy() || oauthBusy() || loading()}
+              onClick={() => props.onOpenPlugins?.()}>Open plugins</Button>
+          </Show>
+        </UiAlert>}</Show>
         <Show when={gatewayReviewRequired() && step() === "tools"}>
           <Button variant="secondary" class="system-action" type="button" disabled={locked()}
             onClick={() => navigate("gateway")}>Review connection method</Button>

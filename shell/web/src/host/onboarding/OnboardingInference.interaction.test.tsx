@@ -221,6 +221,48 @@ describe("inference provider table", () => {
     expect(document.body.textContent).toContain("Runtime not shipped");
   });
 
+  test.each([
+    ["google", "gemini", "Google Gemini"],
+    ["anthropic", "anthropic", "Anthropic"],
+  ])("saves supported %s inference with independent Ollama embeddings", async (key, plugin, label) => {
+    const snapshot = state();
+    const modelId = `${plugin}-fixture-model`;
+    const { host, operations, configured } = await mount({
+      ...snapshot,
+      providers: [...snapshot.providers, {
+        ...snapshot.providers[0]!, providerKey: key, label,
+        pluginId: `ai.branespace.provider.${plugin}`,
+        modelProviderId: `ai.branespace.provider.${plugin}.default`,
+        embeddingProviderId: null,
+        connectionTypeId: `ai.branespace.provider.${plugin}.connection.account`,
+        suggestedModelIds: [modelId], suggestedEmbeddingModelIds: [],
+        defaultConnectionAvailable: false, connectionConfigured: false,
+      }],
+    }, { applyOnboarding: vi.fn().mockResolvedValue(result) });
+
+    expect(choice(host, key).disabled).toBe(false);
+    choice(host, key).click(); choice(host, "openai").click();
+    setLabeledInput(row(host, label), "Inference API key", "fixture-only-key");
+    expect(document.body.querySelector<HTMLInputElement>('input[name="inference-default"]:checked')?.value).toBe(key);
+    buttonByLabel(document.body, "Next: Embeddings").click();
+    expect(embeddingChoice(host, key).disabled).toBe(true);
+    expect(embeddingChoice(host, "ollama").checked).toBe(true);
+    buttonByLabel(document.body, "Next: Review").click();
+    const defaults = document.body.querySelector('table[aria-label="Default models"]')!;
+    expect(defaults.textContent).toContain(`${label} (${modelId})Cloud egress`);
+    expect(defaults.textContent).toContain("Ollama (nomic-embed-text)Local path");
+    expect(operations.applyOnboarding).not.toHaveBeenCalled();
+    buttonByLabel(document.body, "Save and review permissions").click();
+    await waitFor(() => configured.mock.calls.length === 1);
+    expect(operations.applyOnboarding).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      inference: { providerKey: key, modelId, settings: {}, secretValues: { api_key: "fixture-only-key" } },
+      embedding: { providerKey: "ollama", modelId: "nomic-embed-text", settings: {}, secretValues: {} },
+    }));
+    expect(operations.prepareProvider).not.toHaveBeenCalled();
+    expect(operations.createEmbeddingTargetPreset).not.toHaveBeenCalled();
+    expect(document.body.textContent).not.toContain("fixture-only-key");
+  });
+
   test("preserves restart recovery guidance after preparing a provider with a secret", async () => {
     const prepareProvider = vi.fn<OnboardingOperations["prepareProvider"]>().mockResolvedValue({
       state: "prepared", providerKey: "openai", completedSteps: [], restartRequired: true,

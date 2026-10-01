@@ -44,14 +44,18 @@ function setup() {
   const authorities = { listDomainRecordAuthorities: vi.fn(), selectExternalDomainRecordAuthority: vi.fn(), selectLocalDomainRecordAuthority: vi.fn(),
     inspectDomainRecordAuthority: vi.fn(async () => selectedAuthority) };
   const owner = document.createElement("div");
+  const contextualOwner = document.createElement("section");
+  owner.append(contextualOwner);
   document.body.append(owner);
-  const host = new ContextualPluginViewHost({ overlayOwner: owner, pluginViews: () => pluginViews, domainRecords: () => domainRecords, authorities: () => authorities, onRecordsChanged: vi.fn() });
+  const host = new ContextualPluginViewHost({ overlayOwner: owner, contextualOwner,
+    pluginViews: () => pluginViews, domainRecords: () => domainRecords, authorities: () => authorities, onRecordsChanged: vi.fn() });
   host.setConversation("conversation-1");
-  return { host, owner, domainRecords, pluginViews, authorities,
+  return { host, owner, contextualOwner, domainRecords, pluginViews, authorities,
     setAuthority: (next: DomainRecordAuthority) => { selectedAuthority = next; },
     setViews: (next: readonly PluginViewTypeDescriptor[]) => { currentViews = next; },
     setRecord: (next: DomainRecord) => { currentRecord = next; },
     open: (recordId = "record-1") => host.open({ reference, recordId, versionBraneId: `version-${recordId}`, observedRevision: 1, authorityId: "example.app/local", authorityScopeDigest: digest("e"), title: recordId }),
+    offer: (recordId = "record-1", stillEligible = () => true) => host.offer({ reference, recordId, versionBraneId: `version-${recordId}`, observedRevision: 1, authorityId: "example.app/local", authorityScopeDigest: digest("e"), title: recordId }, stillEligible),
   };
 }
 function click(label: string) {
@@ -104,6 +108,77 @@ describe("contextual plugin view ownership", () => {
     for (const controller of captured.controllers) expect(controller.dispose).toHaveBeenCalled();
     await instance.open();
     expect(document.body.textContent).toContain("Allow in this conversation");
+  });
+
+  test("keeps the three-view bound and hides the stable region only after its last frame closes", async () => {
+    expect(instance.contextualOwner.hidden).toBe(true);
+    await instance.open(); click("Allow in this conversation"); await settle();
+    await instance.open("record-2"); await instance.open("record-3");
+    expect(instance.contextualOwner.hidden).toBe(false);
+    expect(await instance.open("record-4")).toBe(false);
+    expect(document.body.textContent).toContain("maximum three");
+    click("Close"); click("Close");
+    expect(instance.contextualOwner.hidden).toBe(false);
+    click("Close");
+    expect(instance.contextualOwner.hidden).toBe(true);
+    expect(instance.contextualOwner.isConnected).toBe(true);
+  });
+
+  test("automatic discovery offers only trusted consent chrome without taking focus or disclosing records", async () => {
+    const composer = document.createElement("textarea");
+    document.body.append(composer); composer.focus();
+    expect(await instance.offer()).toBe(true);
+    expect(document.activeElement).toBe(composer);
+    expect(instance.contextualOwner.hidden).toBe(false);
+    expect(document.body.textContent).toContain("Allow in this conversation");
+    expect(captured.controllers).toHaveLength(0);
+    expect(instance.pluginViews.readPluginViewAsset).not.toHaveBeenCalled();
+    expect(instance.domainRecords.readDomainRecord).not.toHaveBeenCalled();
+  });
+
+  test("closing an automatic offer neither resurrects it nor cascades through lower-ranked subjects", async () => {
+    await instance.offer(); click("Close");
+    expect(instance.host.hasAutomaticOffer).toBe(true);
+    expect(await instance.offer()).toBe(false);
+    expect(await instance.offer("record-2")).toBe(false);
+    expect(document.querySelector(".contextual-view")).toBeNull();
+    expect(await instance.open()).toBe(true);
+    expect(document.body.textContent).toContain("Allow in this conversation");
+    instance.host.setConversation("conversation-2");
+    expect(await instance.offer("record-2")).toBe(true);
+  });
+
+  test("feedback confirmed while the renderer catalog loads prevents a stale automatic offer", async () => {
+    let release!: () => void;
+    let eligible = true;
+    instance.pluginViews.listPluginViewTypes.mockImplementationOnce(() => new Promise(resolve => {
+      release = () => resolve({ schemaVersion: 1, viewTypes: [view] });
+    }));
+    const offered = instance.offer("record-1", () => eligible);
+    eligible = false;
+    release();
+    expect(await offered).toBe(false);
+    expect(document.querySelector(".contextual-view")).toBeNull();
+    expect(instance.domainRecords.readDomainRecord).not.toHaveBeenCalled();
+    expect(instance.host.hasAutomaticOffer).toBe(false);
+  });
+
+  test("an explicit dismissal made before the automatic preflight finishes also stops the offer queue", async () => {
+    await instance.open(); click("Close");
+    expect(await instance.offer()).toBe(false);
+    expect(await instance.offer("record-2")).toBe(false);
+    expect(document.querySelector(".contextual-view")).toBeNull();
+  });
+
+  test("an existing exact renderer grant permits a later eligible automatic subject without another prompt", async () => {
+    await instance.open(); click("Allow in this conversation"); await settle();
+    const composer = document.createElement("textarea");
+    document.body.append(composer); composer.focus();
+    expect(await instance.offer("record-2")).toBe(true);
+    expect(document.activeElement).toBe(composer);
+    expect(captured.controllers).toHaveLength(2);
+    expect(document.body.textContent).not.toContain("Allow in this conversation");
+    expect(captured.controllers[1]!.options.contextual!.subject.recordId).toBe("record-2");
   });
 
   test("a stale particle never mounts a different record version", async () => {

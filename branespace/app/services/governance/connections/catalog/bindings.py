@@ -238,11 +238,15 @@ class PreparedRemoteFunctionTool:
         """Share exact witness reads within one caller-owned checkpoint only."""
         self._require_source_current(observations, result_release=False)
 
+    def _require_admitted_run_current_with_observations(self, observations) -> None:
+        """Recheck frozen lineage; the admitted Run owner enforces its original lease."""
+        self._require_source_current(observations, result_release=False, admitted_run=True)
+
     def _require_result_release_with_observations(self, observations) -> None:
         """Recheck a completed result's authority, without renewing invocation."""
         self._require_source_current(observations, result_release=True)
 
-    def _require_source_current(self, observations, *, result_release):
+    def _require_source_current(self, observations, *, result_release, admitted_run=False):
         try:
             with self._catalog._mounted.open_operation_scope() as scope:
 
@@ -254,13 +258,16 @@ class PreparedRemoteFunctionTool:
                         value["remote_client_options_snapshot_id"],
                         self._readiness_revision,
                         result_release,
+                        admitted_run,
                     )
                     if key not in observations:
                         observations[key] = self._binding_observation(
-                            maintenance=True, result_release=result_release
+                            maintenance=True,
+                            result_release=result_release,
+                            admitted_run=admitted_run,
                         )
                     self._require_binding_observation_current(
-                        observations[key], result_release=result_release
+                        observations[key], result_release=result_release, admitted_run=admitted_run
                     )
                     self._require_route_current()
 
@@ -268,23 +275,31 @@ class PreparedRemoteFunctionTool:
         except Exception:
             raise RemoteFunctionToolUnavailable("remote_tool_preparation_unavailable") from None
 
-    def _binding_observation(self, *, maintenance=False, result_release=False):
+    def _binding_observation(self, *, maintenance=False, result_release=False, admitted_run=False):
         value = self.binding.payload
         arguments = (value["observed_catalog_revision"], value["remote_client_options_snapshot_id"])
         if result_release:
             item = self._catalog._saved_result_source_observation_at(
                 *arguments, readiness_revision=self._readiness_revision
             )
+        elif admitted_run:
+            item = self._catalog._saved_run_source_observation_at(
+                *arguments, maintenance=maintenance, readiness_revision=self._readiness_revision
+            )
         else:
             item = self._catalog._saved_binding_observation_at(
                 *arguments, maintenance=maintenance, readiness_revision=self._readiness_revision
             )
-        self._require_binding_observation_current(item, result_release=result_release)
+        self._require_binding_observation_current(
+            item, result_release=result_release, admitted_run=admitted_run
+        )
         return item
 
-    def _require_binding_observation_current(self, item, *, result_release=False) -> None:
+    def _require_binding_observation_current(
+        self, item, *, result_release=False, admitted_run=False
+    ) -> None:
         """Check each retained tool even when its exact witness is shared locally."""
-        if result_release:
+        if result_release or admitted_run:
             if self._catalog._closed.is_set() or self._catalog._authority._closed:
                 raise ValueError
         else:

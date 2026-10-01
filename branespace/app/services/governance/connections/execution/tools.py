@@ -15,6 +15,8 @@ from threading import Event, current_thread
 from typing import Any
 
 from branespace.app.services.agents.runs.sequential.preparation.session.diagnostics import (
+    diagnostic_elapsed,
+    diagnostic_monotonic,
     report_run_failure,
 )
 from branespace.app.services.agents.tools.authority.admission import (
@@ -285,6 +287,28 @@ class RemoteFunctionToolExecutor:
             raise RemoteToolExecutionUnavailable("remote_tool_execution_unavailable")
         self._busy = True
         invocation_id = report_home = None
+        started = phase_started = diagnostic_monotonic()
+        phase, provider_elapsed, provider_returned, reported = "preparation", 0.0, False, False
+
+        def report(error=None):
+            nonlocal reported
+            if reported:
+                return
+            reported = True
+            with suppress(BaseException):
+                now = diagnostic_monotonic()
+                report_run_failure(
+                    run_id=self._journal._run_id,
+                    invocation_id=invocation_id,
+                    stage="execution",
+                    error=error,
+                    tool_phase=phase,
+                    elapsed_seconds=diagnostic_elapsed(started, now),
+                    phase_seconds=diagnostic_elapsed(phase_started, now),
+                    provider_call_inclusive_seconds=provider_elapsed,
+                    provider_returned=provider_returned,
+                )
+
         try:
             arguments = bounded_json_value(arguments)
             binding, commitment, model_move, model_call = self._custody.require_proposal(
@@ -346,12 +370,13 @@ class RemoteFunctionToolExecutor:
             report_home = prepared._catalog._authority._home
             context, entered = None, False
             try:
+                phase, phase_started = "provider_admission", diagnostic_monotonic()
                 with prepared._catalog._mounted.open_operation_scope() as scope:
 
                     def prepare():
                         self._journal.revalidate(seal)
-                        prepared.require_current()
-                        item = prepared._binding_observation()
+                        prepared._require_admitted_run_current_with_observations({})
+                        item = prepared._binding_observation(admitted_run=True)
                         cutoff = self._deadline(seal)
                         pin = self._network.prepare(
                             item.selection.endpoint_projection, deadline_ns=cutoff
@@ -363,18 +388,23 @@ class RemoteFunctionToolExecutor:
                     envelope = self._envelope(context, request, approval)
 
                     def dispatch():
-                        nonlocal entered
+                        nonlocal entered, phase, phase_started, provider_elapsed, provider_returned
                         context._require_live()
                         prepared._require_route_current()
                         entered = True
+                        phase, phase_started = "provider_call", diagnostic_monotonic()
                         try:
-                            return prepared._route._handler_callable(envelope, context)
+                            result = prepared._route._handler_callable(envelope, context)
+                            provider_returned = True
+                            return result
                         finally:
+                            provider_elapsed = diagnostic_elapsed(phase_started)
                             # Revocation alone cannot prove that a running call ended.
                             context._provider_finished = True
                             context._provider_open = False
 
                     raw = scope._run_while_active(dispatch)
+                    phase, phase_started = "response_validation", diagnostic_monotonic()
                     # Context access ends with the selected handler's synchronous call.
                     context._provider_open = False
                     if context._poisoned:
@@ -392,16 +422,21 @@ class RemoteFunctionToolExecutor:
                         self._journal.require_not_dispatched(seal)
                         if result["status"] != "failed" or context._acknowledged:
                             raise ValueError
-                        return self._no_effect(
+                        phase, phase_started = "settlement", diagnostic_monotonic()
+                        settled = self._no_effect(
                             seal, proposal, model_call, binding, diagnostic=result["failure_code"]
                         )
+                        report()
+                        return settled
                     if (
                         not context._acknowledged
                         or result["status"] != "succeeded"
                         or self._journal.inspect(seal).dispatch is None
                     ):
                         raise ValueError
+                    phase, phase_started = "settlement_currentness", diagnostic_monotonic()
                     scope._run_while_active(lambda: self._require_current(context, settlement=True))
+                    phase, phase_started = "response_validation", diagnostic_monotonic()
                     frame = self._result_frame(
                         result, model_call, binding.definition.payload["tool_alias"]
                     )
@@ -413,6 +448,7 @@ class RemoteFunctionToolExecutor:
                     if size > result_limit_bytes:
                         raise ValueError
                     observation = self._observation(model_call, binding, succeeded=True)
+                    phase, phase_started = "settlement", diagnostic_monotonic()
                     settled = self._settle(
                         seal,
                         proposal,
@@ -423,9 +459,11 @@ class RemoteFunctionToolExecutor:
                     )
                     context._settled = True
                     return settled
-            except ToolInvocationOutcomeUnknown, RemoteToolSettlementUnavailable:
+            except (ToolInvocationOutcomeUnknown, RemoteToolSettlementUnavailable) as error:
+                report(error)
                 raise
-            except BaseException:
+            except BaseException as error:
+                report(error)
                 try:
                     self._journal.require_not_dispatched(seal)
                 except Exception:
@@ -444,7 +482,8 @@ class RemoteFunctionToolExecutor:
                 if context is not None:
                     self._finish_credential_custody(context)
                 self._live = None
-        except ToolInvocationOutcomeUnknown, RemoteToolSettlementUnavailable:
+        except (ToolInvocationOutcomeUnknown, RemoteToolSettlementUnavailable) as error:
+            report(error)
             # Reporting cannot replace the original effect uncertainty. Read only
             # this invocation; never re-enter provider or credential execution.
             if invocation_id is not None:
@@ -458,6 +497,9 @@ class RemoteFunctionToolExecutor:
                         connection=self._admission._connection,
                         invocation_id=invocation_id,
                     )
+            raise
+        except BaseException as error:
+            report(error)
             raise
         finally:
             self._busy = False
@@ -532,7 +574,7 @@ class RemoteFunctionToolExecutor:
         )
 
         catalog = prepared._catalog
-        item = prepared._binding_observation(maintenance=True)
+        item = prepared._binding_observation(maintenance=True, admitted_run=True)
         oauth = catalog._authority._oauth(item.selection, maintenance=True)
         if oauth.snapshot.lifecycle.state == "refreshing" or (
             oauth.metadata.payload["refresh_available"]
@@ -578,7 +620,7 @@ class RemoteFunctionToolExecutor:
         self._network.require_current(
             context._pin, deadline_ns=self._deadline(context._seal, context._cutoff)
         )
-        context._prepared.require_current()
+        # The sealed journal revalidates this exact selected source, leaf scope and grants.
         if settlement:
             self._journal.revalidate_settlement(context._seal)
         else:

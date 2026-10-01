@@ -123,7 +123,7 @@ def run_owner(
         ),
         patch.object(
             computer_mount_state,
-            "resolve_local_macos_computer_host_facts",
+            "resolve_local_computer_host_facts",
             return_value=fixture_host_facts,
         ),
         sequential_runtime_fixture(

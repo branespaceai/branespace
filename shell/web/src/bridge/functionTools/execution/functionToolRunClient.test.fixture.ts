@@ -79,6 +79,7 @@ export async function fixture(parentMetadata = meta) {
   let receiptResponse: () => Promise<unknown> = async () => ({ state: "pending", submission: null });
   let initialReadResponse: (() => Promise<unknown>) | undefined;
   let initialDecisionResponse: (() => Promise<unknown>) | undefined;
+  let operationDecisionResponse: (() => Promise<unknown>) | undefined;
   let retirement: unknown = {
     job_id: JOB,
     presenter_session_id: CHILD,
@@ -130,7 +131,7 @@ export async function fixture(parentMetadata = meta) {
     else if (method === "GET") value = operation;
     else {
       if (loseDecision) return new Response("unknown", { status: 503 });
-      value = {
+      value = operationDecisionResponse ? await operationDecisionResponse() : {
         state: "approved",
         approval_id: APPROVAL,
         approval_revision: 2,
@@ -176,6 +177,7 @@ export async function fixture(parentMetadata = meta) {
     setReceiptResponse(handler: typeof receiptResponse) { receiptResponse = handler; },
     setInitialReadResponse(handler: typeof initialReadResponse) { initialReadResponse = handler; },
     setInitialDecisionResponse(handler: typeof initialDecisionResponse) { initialDecisionResponse = handler; },
+    setOperationDecisionResponse(handler: typeof operationDecisionResponse) { operationDecisionResponse = handler; },
     async submit() {
       return ops.submit({
         ...selection,

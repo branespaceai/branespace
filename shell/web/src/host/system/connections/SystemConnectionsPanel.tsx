@@ -26,6 +26,12 @@ import { UiAlert, UiAsyncButton, UiKeyValueTable } from "../../ui/UiPrimitives";
 
 import { ConnectionCheckbox, ConnectionDisclosure, ConnectionIconAction, ConnectionSelect, ConnectionStatus } from "./ConnectionControls";
 
+export interface ConnectionToolsSetupRequest {
+  readonly id: number;
+  readonly sourceId: string;
+  readonly connectionId: string;
+}
+
 interface SystemConnectionsPanelProps {
   authorityAvailable: boolean;
   operations: ConnectionOperations | undefined;
@@ -34,7 +40,9 @@ interface SystemConnectionsPanelProps {
   catalogError: string | undefined;
   catalogLoading: boolean;
   refreshRevision: number;
+  setupRequest?: ConnectionToolsSetupRequest;
   onOpenProfiles?: () => void;
+  onOpenPlugins?: () => void;
 }
 
 export function SystemConnectionsPanel(props: SystemConnectionsPanelProps) {
@@ -64,6 +72,7 @@ export function SystemConnectionsPanel(props: SystemConnectionsPanelProps) {
   }>();
   const [uncertain, setUncertain] = createSignal(false);
   let generation = 0;
+  let setupRequestId: number | undefined;
   let read: AbortController | undefined;
   let command: AbortController | undefined;
   const declarations = () => props.catalog?.connectionTypes ?? [];
@@ -94,10 +103,8 @@ export function SystemConnectionsPanel(props: SystemConnectionsPanelProps) {
     const record = details();
     if (!record) return;
     const options = setupSources(record);
-    return (
-      options.find((item) => item.sourceId === sourceId()) ??
-      (options.length === 1 ? options[0] : undefined)
-    );
+    return sourceId() ? options.find((item) => item.sourceId === sourceId())
+      : options.length === 1 ? options[0] : undefined;
   });
   const canManage = () =>
     props.authorityAvailable && props.operations !== undefined;
@@ -155,6 +162,19 @@ export function SystemConnectionsPanel(props: SystemConnectionsPanelProps) {
     props.refreshRevision;
     untrack(() => void refresh());
   });
+  createEffect(() => {
+    const navigation = props.setupRequest;
+    if (!navigation || navigation.id === setupRequestId || !canManage()) return;
+    untrack(() => {
+      setupRequestId = navigation.id;
+      if (busy() || setupBusy() || uncertain() || editor() || transition()) {
+        setError("Close the current connection review before opening the requested setup.");
+        return;
+      }
+      setDetailsId(undefined);
+      void refresh(navigation);
+    });
+  });
   onCleanup(() => {
     generation += 1;
     read?.abort();
@@ -182,7 +202,7 @@ export function SystemConnectionsPanel(props: SystemConnectionsPanelProps) {
     } while (cursor);
     return rows;
   }
-  async function refresh() {
+  async function refresh(navigation?: ConnectionToolsSetupRequest) {
     const operations = props.operations;
     if (!operations || !props.authorityAvailable) return;
     const expected = generation;
@@ -198,8 +218,8 @@ export function SystemConnectionsPanel(props: SystemConnectionsPanelProps) {
         operations.listConnections({ signal: active.signal }),
         listSources(active.signal),
       ]);
-      if (expected !== generation || active.signal.aborted || read !== active)
-        return;
+      if (expected !== generation || active.signal.aborted || read !== active ||
+          (navigation && props.setupRequest !== navigation)) return;
       if (connections.status === "fulfilled") {
         setProjection(connections.value);
         setUncertain(false);
@@ -213,6 +233,24 @@ export function SystemConnectionsPanel(props: SystemConnectionsPanelProps) {
         setSourceError(
           "MCP setup details are unavailable. Refresh before editing an MCP connection.",
         );
+      }
+      if (navigation) {
+        const record = connections.status === "fulfilled" ? connections.value.connections.find(item => item.connectionId === navigation.connectionId && item.status === "active") : undefined;
+        const source = record && remote.status === "fulfilled" ? setupSources(record).find(item => item.sourceId === navigation.sourceId &&
+          (item.state === "active" || item.state === "declared") && item.connectionTypeId === record.connectionTypeId &&
+          (item.connectionId === null || item.connectionId === record.connectionId)) : undefined;
+        if (!record || !source) {
+          setError("The requested connection setup is unavailable. Review the current connections and tool sources.");
+          return;
+        }
+        read = undefined;
+        batch(() => {
+          setLoading(false);
+          setSourceId(source.sourceId);
+          setDetailsRefreshRevision(props.refreshRevision);
+          setDetailsPage("setup");
+          setDetailsId(record.connectionId);
+        });
       }
     } finally {
       window.clearTimeout(timeout);
@@ -336,7 +374,7 @@ export function SystemConnectionsPanel(props: SystemConnectionsPanelProps) {
       <Show when={sourceError()}>
         {(message) => <UiAlert severity="warning">{message()}</UiAlert>}
       </Show>
-      <Show when={error() && !transition()}>
+      <Show when={!transition() ? error() : undefined}>
         {(message) => <UiAlert severity="error">{message()}</UiAlert>}
       </Show>
       <Show when={status()}>
@@ -504,6 +542,10 @@ export function SystemConnectionsPanel(props: SystemConnectionsPanelProps) {
                         onOpenProfiles={props.onOpenProfiles === undefined ? undefined : () => {
                           setDetailsId(undefined);
                           props.onOpenProfiles?.();
+                        }}
+                        onOpenPlugins={props.onOpenPlugins === undefined ? undefined : () => {
+                          setDetailsId(undefined);
+                          props.onOpenPlugins?.();
                         }}
                       />
                     )}

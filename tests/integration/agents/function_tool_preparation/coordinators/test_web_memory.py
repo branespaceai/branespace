@@ -7,6 +7,7 @@ import unittest
 from contextlib import ExitStack, closing
 from threading import Event, Lock, Thread, get_ident, local
 from unittest.mock import Mock, patch
+from uuid import uuid4
 
 from branespace.app.runtime.plugins import snapshot_imports
 from branespace.app.runtime.plugins import sources as plugin_sources
@@ -18,6 +19,7 @@ from branespace.app.services.agents.runs.sequential.execution.currentness.contra
 )
 from branespace.app.services.agents.runs.sequential.memory.execution.observation import (
     SEQUENTIAL_OBSERVATION_TERMINAL_EVENT_TYPE,
+    SequentialMemoryObservation,
 )
 from branespace.app.services.agents.runs.sequential.memory.preparation.currentness import (
     SequentialADR121MemoryPairCurrentness,
@@ -41,6 +43,7 @@ from tests.integration.agents.function_tool_preparation.profiles import (
 from tests.integration.agents.function_tool_preparation.submissions import (
     test_web_controls as http_fixture,
 )
+from tests.integration.agents.function_tools.profiles.test_http_presets import AUTHORIZATION
 
 
 class FunctionToolWebMemoryHttpTests(unittest.TestCase):
@@ -86,6 +89,103 @@ class FunctionToolWebMemoryHttpTests(unittest.TestCase):
                 setattr(module, name, original_discover)
 
         self.addCleanup(restore_later_imports)
+
+    def test_closed_approval_channels_remain_readable_during_post_response_memory(self):
+        entered, release = Event(), Event()
+        observe = SequentialMemoryObservation.observe_known_terminal
+        tool_session = self.http.endpoint.tool_session
+        descriptors = []
+
+        def capture_session(**command):
+            result = tool_session(**command)
+            descriptors.append(result["session"])
+            return result
+
+        def delayed_observation(owner, **values):
+            entered.set()
+            self.assertTrue(release.wait(15), "HTTP inspection did not release Memory")
+            return observe(owner, **values)
+
+        def inspect_tail(turn, _challenge):
+            try:
+                self.assertTrue(entered.wait(15), "worker did not reach Memory tail")
+                canonical = self.http.f.f.sessions.get_turn(
+                    session_id=turn.session_id, turn_id=turn.turn_id
+                )
+                self.assertEqual(canonical.state, "running")
+                self.assertIsNone(canonical.output_message_id)
+                activity = self.http.activity_hub.snapshot(
+                    session_id=turn.session_id, after_by_turn={}
+                )
+                self.assertTrue(any(item.kind == "output_text_snapshot" for item in activity))
+                self.assertEqual(len(descriptors), 1)
+                child = descriptors[0]
+                headers = AUTHORIZATION | {
+                    "Branespace-Presenter-Session-Id": self.http.surface["presenter_session_id"]
+                }
+                initial_path = (
+                    f"/api/v1/agent-sessions/{turn.session_id}/function-tool-turns/"
+                    f"{turn.turn_id}/initial-consent"
+                )
+                initial = self.http.client.get(
+                    initial_path, headers=headers, params={"after_revision": 0, "wait_ms": 0}
+                )
+                self.assertEqual(initial.status_code, 200, initial.text)
+                self.assertEqual(initial.json()["state"], "running")
+                self.assertIsNone(
+                    self.http.f.registry.resolve_tool_operation_session(
+                        job_id=child["job_id"],
+                        presenter_session_id=child["presenter_session_id"],
+                    )
+                )
+                query = {
+                    "tool_presenter_session_id": child["presenter_session_id"],
+                    "after_revision": 0,
+                    "wait_ms": 0,
+                }
+                paths = tuple(
+                    f"/api/v1/agent-runs/{child['job_id']}/{channel}"
+                    for channel in (
+                        "function-tool-operation-approval",
+                        "computer-artifact-approval",
+                    )
+                )
+                responses = tuple(
+                    self.http.client.get(path, headers=headers, params=query) for path in paths
+                )
+                self.assertEqual(tuple(item.status_code for item in responses), (200, 200))
+                for path, response in zip(paths, responses, strict=True):
+                    with self.subTest(path=path):
+                        self.assertEqual(response.headers.get("cache-control"), "no-store")
+                        closed = response.json()
+                        self.assertEqual(closed["state"], "closed")
+                        self.assertEqual(closed["job_id"], child["job_id"])
+                        self.assertEqual(
+                            closed["presenter_session_id"], child["presenter_session_id"]
+                        )
+                        self.assertGreater(closed["approval_revision"], 0)
+                        self.assertIsNone(closed["approval_id"])
+                        for field in ("approval", "rendering", "review"):
+                            self.assertIsNone(closed.get(field))
+                        self.assertNotIn("hosted Web argument", response.text)
+                        self.assertNotIn("hosted Web result", response.text)
+                        wrong = self.http.client.get(
+                            path,
+                            headers=headers,
+                            params=query | {"tool_presenter_session_id": str(uuid4())},
+                        )
+                        self.assertEqual(wrong.status_code, 503)
+                self.assertFalse(self.http.h.computer_calls.exists())
+            finally:
+                release.set()
+
+        with (
+            patch.object(self.http.endpoint, "tool_session", capture_session),
+            patch.object(
+                SequentialMemoryObservation, "observe_known_terminal", delayed_observation
+            ),
+        ):
+            self.http.exercise_hosted_tool_worker(retire=False, after_tool=inspect_tail)
 
     def test_bound_memory_and_three_tools_complete_without_structural_amplification(self):
         profile = self.http.f.roles.profile

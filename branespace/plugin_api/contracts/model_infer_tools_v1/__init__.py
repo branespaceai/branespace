@@ -1,10 +1,15 @@
 """Exact tool-aware inference packages; no tool, model, or result-release authority."""
 
 from branespace.kernel.domain.models.model_inference_tools import (
+    MAX_MODEL_INSTRUCTIONS_BYTES,
     MODEL_INFER_CONTEXTUAL_TOOLS_CONTRACT_DIGEST,
     MODEL_INFER_CONTEXTUAL_TOOLS_CONTRACT_ID,
     MODEL_INFER_CONTEXTUAL_TOOLS_REQUEST_SCHEMA_ID,
     MODEL_INFER_CONTEXTUAL_TOOLS_SEMANTIC_PROFILE_ID,
+    MODEL_INFER_CONTEXTUAL_TOOLS_V3_CONTRACT_DIGEST,
+    MODEL_INFER_CONTEXTUAL_TOOLS_V3_CONTRACT_ID,
+    MODEL_INFER_CONTEXTUAL_TOOLS_V3_REQUEST_SCHEMA_ID,
+    MODEL_INFER_CONTEXTUAL_TOOLS_V3_SEMANTIC_PROFILE_ID,
     MODEL_INFER_TOOLS_CONTRACT_DIGEST,
     MODEL_INFER_TOOLS_CONTRACT_ID,
     MODEL_INFER_TOOLS_CONTRACT_STEWARD_PLUGIN_ID,
@@ -12,11 +17,13 @@ from branespace.kernel.domain.models.model_inference_tools import (
     MODEL_INFER_TOOLS_RESPONSE_SCHEMA_ID,
     MODEL_INFER_TOOLS_SEMANTIC_PROFILE_ID,
     ContextualModelInferenceToolsRequest,
+    ContextualModelInferenceToolsRequestV3,
     ModelAssistantOutput,
     ModelInferenceToolsRequest,
     ModelInferenceToolsResponse,
     ModelMalformedProposal,
     ModelToolProposal,
+    validate_contextual_model_infer_tools_v3_request_payload,
     validate_model_infer_tools_request_payload,
     validate_model_infer_tools_response_payload,
 )
@@ -31,10 +38,15 @@ from branespace.kernel.domain.tools.agent.values.primitives import (
 )
 
 __all__ = (
+    "MAX_MODEL_INSTRUCTIONS_BYTES",
     "MODEL_INFER_CONTEXTUAL_TOOLS_CONTRACT_DIGEST",
     "MODEL_INFER_CONTEXTUAL_TOOLS_CONTRACT_ID",
     "MODEL_INFER_CONTEXTUAL_TOOLS_REQUEST_SCHEMA_ID",
     "MODEL_INFER_CONTEXTUAL_TOOLS_SEMANTIC_PROFILE_ID",
+    "MODEL_INFER_CONTEXTUAL_TOOLS_V3_CONTRACT_DIGEST",
+    "MODEL_INFER_CONTEXTUAL_TOOLS_V3_CONTRACT_ID",
+    "MODEL_INFER_CONTEXTUAL_TOOLS_V3_REQUEST_SCHEMA_ID",
+    "MODEL_INFER_CONTEXTUAL_TOOLS_V3_SEMANTIC_PROFILE_ID",
     "MODEL_INFER_TOOLS_CONTRACT_DIGEST",
     "MODEL_INFER_TOOLS_CONTRACT_ID",
     "MODEL_INFER_TOOLS_CONTRACT_STEWARD_PLUGIN_ID",
@@ -43,6 +55,7 @@ __all__ = (
     "MODEL_INFER_TOOLS_SEMANTIC_PROFILE_ID",
     "AgentToolContractValidationError",
     "ContextualModelInferenceToolsRequest",
+    "ContextualModelInferenceToolsRequestV3",
     "ModelAssistantOutput",
     "ModelInferenceToolsRequest",
     "ModelInferenceToolsResponse",
@@ -50,6 +63,7 @@ __all__ = (
     "ModelToolObservationFrame",
     "ModelToolProposal",
     "ModelToolResultFrame",
+    "validate_contextual_model_infer_tools_v3_request_payload",
     "validate_model_infer_tools_request_payload",
     "validate_model_infer_tools_response_payload",
     "validate_tool_definitions",

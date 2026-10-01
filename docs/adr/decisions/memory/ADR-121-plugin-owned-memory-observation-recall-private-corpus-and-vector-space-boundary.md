@@ -8,6 +8,12 @@ Accepted
 
 Accepted on 2026-07-17.
 
+Amended by ADR-161 on 2026-09-30 only to apply the verified text-vector compatibility
+rule to completed relevance projections. Memory custody, pins, current child grants
+and revectorization remain unchanged; multimodal proof stays separate under ADR-157.
+
+Amended by ADR-159 on 2026-09-30 with owner approval only for function-tool context-disclosure v5: host-derived consent intent may use the validated Observe establishment target as prospective empty Recall, or the effective active target for an agreeing pair. Exact Memory bindings, private pins, settings fences, child grants and empty Recall's no-egress/no-semantic-call behavior remain unchanged. Explicit v5 consent survives fresh equivalent semantic preparation, never revocation or stale operation custody; historical v3/v4 grants cannot authorize it.
+
 Owner-requested in-place amendment on 2026-09-24, coordinated with ADR-071/081:
 Memory requires a complete validated structured result, not a native schema API
 or named model family. Provider adapters may convey the exact schema as an

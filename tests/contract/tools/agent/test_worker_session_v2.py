@@ -31,6 +31,7 @@ from branespace.kernel.domain.agents.sequential.contracts.sequential_session_met
     sequential_function_tool_context_egress_scope_v4,
     validate_sequential_agent_run_job_metadata,
 )
+from branespace.kernel.domain.agents.sessions import history_contracts
 from branespace.kernel.domain.agents.sessions.session_turns import (
     AGENT_SESSION_ARTIFACT_CONTEXT_SELECTION_CONTRACT_DIGEST,
     AGENT_SESSION_HISTORY_LIMIT_CONTRACT_DIGEST,
@@ -349,6 +350,13 @@ class FunctionToolSessionV2Tests(unittest.TestCase):
             old_payload = to_json_compatible(old.payload)
             del old_payload["agent_run_binding_v2_digest"]
             old_payload.update(schema_version=4, agent_run_disclosure_binding_v1_digest=digest)
+            old_payload["history_disclosure"] = {
+                "class": history_contracts.CONVERSATION_HISTORY_DISCLOSURE_CLASS
+            }
+            old_payload["selection_contract"] = {
+                "schema_id": history_contracts.AGENT_SESSION_CONTEXT_SELECTION_SCHEMA_ID,
+                "digest": history_contracts.AGENT_SESSION_HISTORY_LIMIT_CONTRACT_DIGEST,
+            }
             self.assertEqual(scope.payload, old_payload)
             self.assertEqual(
                 scope.schema_id, "agent.run.conversation_context_egress_authority_scope.v4"

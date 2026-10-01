@@ -3,14 +3,21 @@ from __future__ import annotations
 import threading
 import time
 import unittest
+from types import SimpleNamespace
 
+from branespace.app.services.relevance.maintenance.contracts import (
+    RelevanceHostProjectionMaintenanceState,
+)
+from branespace.app.services.relevance.maintenance.service import (
+    RelevanceHostProjectionMaintenanceService,
+)
 from branespace.app.services.relevance.maintenance.worker import (
     RelevanceHostProjectionMaintenanceWorker,
 )
 
 
 class RelevanceHostProjectionMaintenanceWorkerTests(unittest.TestCase):
-    def test_startup_reconciles_and_drains_only_the_bounded_attempts(self) -> None:
+    def test_progress_drains_in_bounded_cycles_without_an_idle_poll_delay(self) -> None:
         reconciled = threading.Event()
         drained = threading.Event()
         lock = threading.Lock()
@@ -23,9 +30,9 @@ class RelevanceHostProjectionMaintenanceWorkerTests(unittest.TestCase):
             nonlocal calls
             with lock:
                 calls += 1
-                if calls == 3:
+                if calls == 7:
                     drained.set()
-            return True
+            return calls < 7
 
         worker = RelevanceHostProjectionMaintenanceWorker(
             reconcile=reconcile,
@@ -36,16 +43,66 @@ class RelevanceHostProjectionMaintenanceWorkerTests(unittest.TestCase):
         try:
             worker.start()
             self.assertTrue(reconciled.wait(1))
-            self.assertTrue(drained.wait(1))
-            time.sleep(0.02)
-            self.assertEqual(calls, 3)
+            self.assertTrue(drained.wait(0.5), "progress waited for the one-second idle poll")
+            self._wait_for(lambda: worker.snapshot.cycles_completed == 3)
+            self.assertEqual(calls, 7)
         finally:
             worker.stop(timeout_seconds=1)
 
         snapshot = worker.snapshot
         self.assertFalse(snapshot.running)
-        self.assertEqual(snapshot.cycles_completed, 1)
-        self.assertEqual(snapshot.attempts_completed, 3)
+        self.assertEqual(snapshot.cycles_completed, 3)
+        self.assertEqual(snapshot.attempts_completed, 7)
+
+    def test_retry_unknown_and_idle_do_not_trigger_immediate_continuation(self) -> None:
+        for state in (
+            RelevanceHostProjectionMaintenanceState.RETRY,
+            RelevanceHostProjectionMaintenanceState.OUTCOME_UNKNOWN,
+            RelevanceHostProjectionMaintenanceState.IDLE,
+        ):
+            with self.subTest(state=state):
+                owner = SimpleNamespace(
+                    run_once=lambda state=state: SimpleNamespace(more_work=True, state=state)
+                )
+                self.assertFalse(
+                    RelevanceHostProjectionMaintenanceService.run_once_more_work(owner)
+                )
+
+    def test_no_progress_waits_and_stop_interrupts_the_wait(self) -> None:
+        calls = []
+        worker = RelevanceHostProjectionMaintenanceWorker(
+            reconcile=lambda: None,
+            run_once=lambda: calls.append(1) or False,
+            poll_interval_seconds=1,
+        )
+        try:
+            worker.start()
+            self._wait_for(lambda: worker.snapshot.cycles_completed == 1)
+            time.sleep(0.04)
+            self.assertEqual(calls, [1])
+            started = time.monotonic()
+            worker.stop(timeout_seconds=0.5)
+            self.assertLess(time.monotonic() - started, 0.5)
+        finally:
+            worker.stop(timeout_seconds=1)
+
+    def test_stop_interrupts_a_progressing_backlog(self) -> None:
+        worker = RelevanceHostProjectionMaintenanceWorker(
+            reconcile=lambda: None,
+            run_once=lambda: True,
+            poll_interval_seconds=1,
+            max_attempts_per_cycle=3,
+        )
+        try:
+            worker.start()
+            self._wait_for(lambda: worker.snapshot.cycles_completed >= 2)
+            worker.stop(timeout_seconds=0.5)
+            snapshot = worker.snapshot
+            self.assertFalse(snapshot.running)
+            time.sleep(0.02)
+            self.assertEqual(worker.snapshot, snapshot)
+        finally:
+            worker.stop(timeout_seconds=1)
 
     def test_wake_is_nonblocking_and_runs_reconciliation_again(self) -> None:
         second_cycle = threading.Event()

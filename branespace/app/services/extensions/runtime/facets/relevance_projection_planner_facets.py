@@ -18,6 +18,7 @@ from branespace.app.services.relevance.maintenance.planner_protocol import (
     RelevanceHostProjectionPlannerRequest,
     RelevanceHostProjectionPlannerResponse,
     RelevanceHostProjectionPlannerValidationError,
+    RelevanceHostProjectionRankingIncompatible,
 )
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
 from branespace.kernel.domain.extensions.relevance_declarations import RelevanceRouteKind
@@ -116,6 +117,10 @@ class RelevanceHostProjectionPlannerContext:
     @property
     def planning_key_digest(self) -> str:
         return self._require_active().planning_key_digest
+
+    @property
+    def retained_vector_space_digest(self) -> str | None:
+        return self._require_active().retained_vector_space_digest
 
     @property
     def provider_id(self) -> str:
@@ -285,16 +290,29 @@ class RelevanceHostProjectionPlannerRuntimeFacet:
             ) from exc
         finally:
             context._revoke(_guard=_RELEVANCE_HOST_PROJECTION_PLANNER_FACET_GUARD)
-        if inspect.isawaitable(raw_response):
-            if inspect.iscoroutine(raw_response):
-                raw_response.close()
+        try:
+            awaitable = inspect.isawaitable(raw_response)
+            if awaitable:
+                if inspect.iscoroutine(raw_response):
+                    raw_response.close()
+            else:
+                response = RelevanceHostProjectionPlannerResponse.from_payload(raw_response)
+        except Exception as exc:
+            # Mapping/scalar callbacks still belong to the provider. Their
+            # exceptions cannot manufacture the host's positive recipe verdict.
+            raise RelevanceHostProjectionPlannerFacetValidationError(
+                "relevance planner response is invalid."
+            ) from exc
+        if awaitable:
             raise RelevanceHostProjectionPlannerFacetValidationError(
                 "relevance planner handler must complete synchronously."
             )
         try:
-            return RelevanceHostProjectionPlannerResponse.from_payload(raw_response).validate_for(
-                request
-            )
+            return response.validate_for(request)
+        except RelevanceHostProjectionRankingIncompatible:
+            # Only this host validation result proves a changed recipe. The
+            # handler's exceptions above always remain invocation failures.
+            raise
         except (TypeError, ValueError, RelevanceHostProjectionPlannerValidationError) as exc:
             raise RelevanceHostProjectionPlannerFacetValidationError(
                 "relevance planner response is invalid."

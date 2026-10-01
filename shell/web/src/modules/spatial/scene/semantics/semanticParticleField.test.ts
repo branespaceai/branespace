@@ -1,3 +1,4 @@
+import { EDGE_ARC_SEGMENTS } from "./semanticRelationEdges";
 import * as THREE from "three";
 import {
   afterEach,
@@ -509,9 +510,12 @@ describe("semanticParticleField", () => {
 
     const colors = edges.geometry.getAttribute("color");
     expect(edges.visible).toBe(true);
-    expect(edges.geometry.drawRange.count).toBe(4);
+    expect(edges.geometry.drawRange.count).toBe(2 * EDGE_ARC_SEGMENTS * 2);
     expect(edgeColorPeak(colors, 0)).toBeGreaterThan(0.5);
-    expect(edgeColorPeak(colors, 1)).toBeGreaterThan(0.5);
+    // The second anchor sits deeper than the hovered particle, so its end
+    // keeps less light than the first, but it is lit.
+    expect(edgeColorPeak(colors, 1)).toBeGreaterThan(0.15);
+    expect(edgeColorPeak(colors, 1)).toBeLessThan(edgeColorPeak(colors, 0));
 
     field.setInteraction({
       hoveredPrimaryId: "message-b",
@@ -520,7 +524,7 @@ describe("semanticParticleField", () => {
     field.update(1 / 60, true);
     expect(shared.material.opacity).toBeGreaterThan(0.9);
     expect(other.material.opacity).toBeGreaterThan(0.9);
-    expect(edges.geometry.drawRange.count).toBe(4);
+    expect(edges.geometry.drawRange.count).toBe(2 * EDGE_ARC_SEGMENTS * 2);
     expect(edgeColorPeak(colors, 0)).toBeGreaterThan(0.5);
     expect(edgeColorPeak(colors, 1)).toBeGreaterThan(0.5);
     field.dispose();

@@ -7,7 +7,8 @@ adapters. This application boundary supplies the finite admitted service owners.
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any
 
 from branespace.app.services.extensions.domain_records.tool_service import (
@@ -19,6 +20,7 @@ from branespace.kernel.domain.tools.agent.declarations.policy import EFFECT_ORDE
 @dataclass(frozen=True, slots=True)
 class PreparedToolServices:
     services: tuple[tuple[str, Any], ...]
+    _owner: tuple = field(repr=False)
 
     @property
     def bindings(self) -> tuple[Mapping[str, str], ...]:
@@ -78,7 +80,15 @@ def prepare_tool_services(
         ):
             raise ValueError("tool_host_service_egress_unavailable")
         prepared.append((identity, service))
-    result = PreparedToolServices(tuple(prepared))
+    result = PreparedToolServices(
+        tuple(prepared),
+        (
+            Path(home),
+            tuple(plugin_source_roots),
+            mounted_runtime,
+            resolved.provider.provider_plugin_id,
+        ),
+    )
     if not result.services and resolved.effective_policy["data_egress_floor"] != "none":
         raise ValueError("tool_execution_context_unavailable")
     if binding is not None:
@@ -91,18 +101,52 @@ def prepare_tool_services(
     return result
 
 
-def require_profile_tool_services(profile, *, selected=None) -> None:
-    """Revalidate mutable service authority even when Profile metadata is cached."""
+def prepare_profile_tool_services(profile) -> tuple:
+    """Retain each exact service once for this prepared Profile, never an invocation."""
     projections = {item.projection.payload["projection_id"]: item for item in profile.projections}
+    return tuple(
+        (
+            binding.digest,
+            prepare_tool_services(
+                home=profile.home,
+                plugin_source_roots=profile.source_roots,
+                mounted_runtime=profile.mounted_runtime,
+                resolved=projections[binding.payload["projection_id"]],
+                binding=binding,
+            ),
+        )
+        for binding in profile.record.document.function_tool_bindings.bindings
+        if binding.payload["schema_version"] == 2
+    )
+
+
+def require_profile_tool_services(profile, *, selected=None) -> None:
+    """Recheck live service authority without rebuilding immutable record schemas."""
+    expected = {
+        binding.digest
+        for binding in profile.record.document.function_tool_bindings.bindings
+        if binding.payload["schema_version"] == 2
+    }
+    retained = profile._host_tool_services
+    services = dict(retained)
+    if type(retained) is not tuple or len(services) != len(retained) or set(services) != expected:
+        raise ValueError("tool_host_service_binding_changed")
     for binding in profile.record.document.function_tool_bindings.bindings:
         if binding.payload["schema_version"] != 2 or (
             selected is not None and binding.digest not in selected
         ):
             continue
-        prepare_tool_services(
-            home=profile.home,
-            plugin_source_roots=profile.source_roots,
-            mounted_runtime=profile.mounted_runtime,
-            resolved=projections[binding.payload["projection_id"]],
-            binding=binding,
-        ).require_current()
+        prepared = services[binding.digest]
+        if (
+            type(prepared) is not PreparedToolServices
+            or prepared._owner
+            != (
+                profile.home,
+                profile.source_roots,
+                profile.mounted_runtime,
+                binding.payload["provider_plugin_id"],
+            )
+            or prepared.bindings != tuple(binding.payload["host_service_bindings"])
+        ):
+            raise ValueError("tool_host_service_binding_changed")
+        prepared.require_current()

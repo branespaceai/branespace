@@ -7,6 +7,7 @@ from typing import Any
 from branespace.app.server.features.agents.agent_run_composition_presets.composition import (
     AppAgentRunCompositionPresetEndpoint,
 )
+from branespace.app.server.features.agents.agent_runs.debugger import AppAgentDebuggerEndpoint
 from branespace.app.server.features.agents.agent_runs.function_tool_inspection import (
     AppFunctionToolInspectionEndpoint,
 )
@@ -77,6 +78,7 @@ def compose_agent_run_metadata_endpoints(
     shell_origin=None,
     activity_hub=None,
     lifecycle_admission=None,
+    model_input_capture=None,
 ):
     """Assemble Profile, model-authority and durable inspection endpoints together."""
     presets, tool_presets = compose_preset_endpoints(
@@ -101,6 +103,13 @@ def compose_agent_run_metadata_endpoints(
         "function_tool_preset_endpoint": tool_presets,
         "remote_tool_endpoint": tool_presets.remote_tools,
         "function_tool_inspection_endpoint": AppFunctionToolInspectionEndpoint(app_home=app_home),
+        "agent_debugger_endpoint": AppAgentDebuggerEndpoint(
+            app_home=app_home,
+            capture_store=model_input_capture,
+            presenter_registry=presenter_registry,
+            shell_origin=shell_origin,
+            mounted_runtime=mounted_runtime,
+        ),
         "function_tool_web_endpoint": AppFunctionToolWebEndpoint(
             app_home=app_home,
             plugin_source_roots=plugin_source_roots,
@@ -113,6 +122,7 @@ def compose_agent_run_metadata_endpoints(
             computer_process_gates=computer_process_gates,
             activity_hub=activity_hub,
             lifecycle_admission=lifecycle_admission,
+            model_input_capture=model_input_capture,
         ),
     }
 

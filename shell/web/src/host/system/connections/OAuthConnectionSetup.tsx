@@ -242,6 +242,10 @@ export function OAuthConnectionSetup(props: Props) {
     (status()?.operationDeadlineEpochMs ?? 0) <= props.nowEpochMs);
   const signedIn = createMemo(() => status()?.lifecycleState === "ready" &&
     (status()?.refreshAvailable === true || (status()?.expiresAtEpochMs ?? 0) > props.nowEpochMs));
+  const scopeMismatch = createMemo(() => status()?.diagnosticCode === "scope_changed" &&
+    ["action_required", "outcome_unknown"].includes(status()?.lifecycleState ?? ""));
+  const changePermissions = createMemo(() => scopeMismatch() && setup()?.clientSetup?.state !== "ready" &&
+    (props.consumerClass ?? "remote_mcp") === "remote_mcp");
   const canStart = createMemo(() => {
     const current = status();
     return current !== undefined && !current.disconnectPending &&
@@ -273,6 +277,13 @@ export function OAuthConnectionSetup(props: Props) {
     <Show when={!props.embedded}><h4>Sign-in</h4></Show>
     <p role="status">{label()}</p>
     <Show when={error()}>{(message) => <UiAlert severity="error">{message()}</UiAlert>}</Show>
+    <Show when={scopeMismatch()}>
+      <UiAlert severity="warning" title="Sign-in permissions changed">
+        The service returned permissions that don’t match the approved sign-in. Branespace has not accepted this sign-in.
+        Review the permissions before signing in again. If the service lets you choose permissions during sign-in,
+        select “Choose permissions on the service’s sign-in page” in client setup.
+      </UiAlert>
+    </Show>
     <Show when={status()?.lifecycleState === "outcome_unknown"}>
       <UiAlert severity="warning">
         {recoveryChecked()
@@ -284,8 +295,8 @@ export function OAuthConnectionSetup(props: Props) {
       <p>Finish signing in in the browser, then return here.</p>
     </Show>
     <Show when={canStart() && (!signedIn() || props.reauthorizationRequired)}>
-      <UiAsyncButton variant="primary" class="system-action" type="button" disabled={locked()} onClick={() => prepare()}>
-        {setup()?.clientSetup?.state === "ready" ? "Continue to sign-in" : setup()?.step === "registration_required" ? "Check registration again" : status()?.lifecycleState === "absent" ? "Connect" : "Sign in again"}
+      <UiAsyncButton variant="primary" class="system-action" type="button" disabled={locked()} onClick={() => prepare(changePermissions())}>
+        {setup()?.clientSetup?.state === "ready" ? "Continue to sign-in" : changePermissions() ? "Change sign-in permissions" : setup()?.step === "registration_required" ? "Check registration again" : status()?.lifecycleState === "absent" ? "Connect" : "Sign in again"}
       </UiAsyncButton>
     </Show>
     <Show when={setup()?.step === "registration_required"}>

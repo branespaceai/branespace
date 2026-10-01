@@ -264,6 +264,8 @@ class OAuthClientSetupTests(OAuthDiscoveryScenario, unittest.TestCase):
         client_id = "https://branespace.ai/oauth/client-metadata.json"
         resource, server = self.documents()
         resource["authorization_servers"] = [server["issuer"]]
+        resource["scopes_supported"] = ["account:read", "user:read"]
+        server["scopes_supported"] = ["account:read", "offline_access", "user:read"]
         server.pop("authorization_response_iss_parameter_supported")
         server["client_id_metadata_document_supported"] = True
         reads = []
@@ -295,6 +297,9 @@ class OAuthClientSetupTests(OAuthDiscoveryScenario, unittest.TestCase):
         ):
             configured = self.decide(initial)
             self.assertEqual(
+                configured["client_setup"]["configuration"]["scopes"], ["account:read", "user:read"]
+            )
+            self.assertEqual(
                 configured["client_setup"]["configuration"]["methods"],
                 ["metadata_document", "manual"],
             )
@@ -314,6 +319,7 @@ class OAuthClientSetupTests(OAuthDiscoveryScenario, unittest.TestCase):
             documents=(resource, server),
             include_issuer=False,
             oidc_only=True,
+            token_scope="account:read extra:read offline_access user:read",
         )
 
     def test_multiple_issuers_require_selection_and_manual_client_never_posts(self):
@@ -378,6 +384,7 @@ class OAuthClientSetupTests(OAuthDiscoveryScenario, unittest.TestCase):
         documents=None,
         include_issuer=True,
         oidc_only=False,
+        token_scope=None,
     ):
         options = self.setup.select(
             **self.target,
@@ -411,6 +418,7 @@ class OAuthClientSetupTests(OAuthDiscoveryScenario, unittest.TestCase):
                         "refresh_token": "synthetic-registered-refresh",
                         "token_type": "Bearer",
                         "expires_in": 3600,
+                        **({"scope": token_scope} if token_scope is not None else {}),
                     },
                 )
             ),

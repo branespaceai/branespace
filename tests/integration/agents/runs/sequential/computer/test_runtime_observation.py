@@ -285,7 +285,7 @@ def _computer_harness():
             ),
             patch(
                 "branespace.app.services.extensions.runtime.computer.computer_mount_state."
-                "resolve_local_macos_computer_host_facts",
+                "resolve_local_computer_host_facts",
                 return_value=_host_facts(),
             ),
             patch(

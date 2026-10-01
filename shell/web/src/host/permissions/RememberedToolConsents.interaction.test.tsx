@@ -31,6 +31,25 @@ function fixture() {
   return { operations, setOperations, setProfile, busy, host, button };
 }
 
+test("lists and explicitly revokes a conversation choice for a typed tool", async () => {
+  const { operations, host, button } = fixture();
+  const remembered = { ...consent, scope: "conversation" as const, conversationId: "conversation" };
+  operations.listRememberedToolConsents.mockResolvedValue({ approvals: [remembered], nextCursor: null });
+  operations.revokeRememberedToolConsent.mockResolvedValue({ ...remembered, revision: 2, state: "revoked" });
+  expect(host.querySelector('[aria-label="Remembered tool approvals"]')).not.toBeNull();
+  expect(host.textContent).toContain("including changes or deletions the tool supports");
+  expect(host.textContent).toContain("does not undo calls already admitted");
+  button("Refresh remembered approvals").click();
+  await vi.waitFor(() => expect(host.textContent).toContain("Conversation conversation"));
+  expect(operations.revokeRememberedToolConsent).not.toHaveBeenCalled();
+  button("Revoke update_record").click();
+  await vi.waitFor(() => expect(button("Revoke update_record").disabled).toBe(true));
+  expect(operations.revokeRememberedToolConsent).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+    presetId: consent.profileId, consentId: consent.consentId, expectedRevision: 1,
+  }));
+  await vi.waitFor(() => expect(host.textContent).toContain("revoked"));
+});
+
 test.each(["active", "revoked"] as const)("an unconfirmed revocation requires a current read before another action (%s)", async (state) => {
   const { operations, host, button } = fixture();
   button("Refresh remembered approvals").click();

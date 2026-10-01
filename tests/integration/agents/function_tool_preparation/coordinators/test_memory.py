@@ -9,9 +9,13 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack, contextmanager
 from dataclasses import asdict
 from threading import Event
-from unittest.mock import patch
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
 from uuid import uuid4
 
+from branespace.app.services.agents.runs.function_tools.execution.currentness import (
+    FunctionToolRunCurrentness,
+)
 from branespace.app.services.agents.runs.function_tools.execution.host_session import (
     FunctionToolWorkerHostSession,
 )
@@ -24,9 +28,17 @@ from branespace.app.services.agents.runs.function_tools.inspection.runs import (
 from branespace.app.services.agents.runs.function_tools.preparation.owner import (
     prepare_function_tool_cli_initial_run,
 )
+from branespace.app.services.agents.runs.sequential.execution.lifecycle.lifecycle_types import (
+    SequentialMoveOutcomeUnknown,
+)
+from branespace.app.services.agents.runs.sequential.memory.execution.callback_contracts import (
+    _CALLBACK_FAILURE_REASONS,
+    SequentialMemoryRecallFailed,
+)
 from branespace.app.services.agents.runs.sequential.memory.execution.observation import (
     SequentialMemoryObservation,
 )
+from branespace.app.services.agents.runs.sequential.preparation.session import diagnostics
 from branespace.app.services.agents.sequential_presets.function_tool_authority import (
     FunctionToolProfileAuthority,
 )
@@ -50,6 +62,7 @@ from branespace.app.services.extensions.runtime import (
     load_plugin_runtime_providers,
     mount_plugin_runtime,
 )
+from branespace.app.services.memory.operation_invocations import recall_execution
 from branespace.kernel.domain.agents.presets.sequential_composition_presets import (
     SequentialAgentRunMemoryMode,
 )
@@ -272,6 +285,14 @@ def _seed_memory_generation(harness, runtime):
 
 
 class FunctionToolMemoryTests(unittest.TestCase):
+    def test_known_recall_currentness_failure_is_diagnosed_without_model_or_tool_retry(self):
+        self._exercise(recall_failure=True)
+
+    def test_failed_memory_delivery_still_rejects_wrong_move_or_prefix_ordinal(self):
+        for field in ("move_id", "callback_ordinal"):
+            with self.subTest(field=field):
+                self._exercise(recall_failure=True, delivery_mismatch=field)
+
     def test_complete_snapshot_is_visible_while_memory_observation_is_blocked(self):
         self._exercise(preview_case="blocked")
 
@@ -287,6 +308,9 @@ class FunctionToolMemoryTests(unittest.TestCase):
     def test_real_worker_recalls_into_model_then_observes_one_completed_turn(self):
         self._exercise()
 
+    def test_native_generation_and_child_models_use_reviewed_context_consent(self):
+        self._exercise(model_children=True)
+
     def test_memory_model_and_mcp_share_one_durable_move_prefix(self):
         self._exercise(with_remote=True)
 
@@ -297,7 +321,15 @@ class FunctionToolMemoryTests(unittest.TestCase):
         self._exercise(cancel=True, wait_for_cancellation=False)
 
     def _exercise(
-        self, *, with_remote=False, cancel=False, wait_for_cancellation=True, preview_case=None
+        self,
+        *,
+        with_remote=False,
+        cancel=False,
+        wait_for_cancellation=True,
+        preview_case=None,
+        model_children=False,
+        recall_failure=False,
+        delivery_mismatch=None,
     ):
         source = (
             remote_worker.WORKER_SOURCE.replace(
@@ -316,7 +348,7 @@ class FunctionToolMemoryTests(unittest.TestCase):
 
                 def memory_harness(test, **kwargs):
                     selected = create(test, **kwargs)
-                    logs.append(install_memory(selected))
+                    logs.append(install_memory(selected, model_children=model_children))
                     return selected
 
                 with patch.object(
@@ -327,7 +359,7 @@ class FunctionToolMemoryTests(unittest.TestCase):
                 memory_log = logs[0]
             else:
                 harness = profile.FunctionToolProfilePreparationTests.harness(self)
-                memory_log = install_memory(harness)
+                memory_log = install_memory(harness, model_children=model_children)
         profile.FunctionToolProfilePreparationTests.replace_profile(
             self,
             harness,
@@ -410,6 +442,41 @@ class FunctionToolMemoryTests(unittest.TestCase):
         expected_output = model.PRIVATE_OUTPUT
         with ExitStack() as effects:
             preview = None
+            if recall_failure:
+                revalidate = recall_execution._revalidate_memory_recall_profile_lane
+
+                def fail_reveal(**kwargs):
+                    state = revalidate(**kwargs)
+                    return "unavailable" if memory_log.exists() else state
+
+                effects.enter_context(
+                    patch.object(
+                        recall_execution, "_revalidate_memory_recall_profile_lane", fail_reveal
+                    )
+                )
+                diagnosed = effects.enter_context(
+                    self.assertNoLogs(diagnostics._LOGGER, "WARNING")
+                    if delivery_mismatch
+                    else self.assertLogs(diagnostics._LOGGER, "WARNING")
+                )
+                if delivery_mismatch:
+                    deliver = FunctionToolRunCurrentness.callback_delivery_is_current
+
+                    def mismatched_delivery(current, **kwargs):
+                        kwargs[delivery_mismatch] = (
+                            str(uuid4())
+                            if delivery_mismatch == "move_id"
+                            else kwargs[delivery_mismatch] + 1
+                        )
+                        return deliver(current, **kwargs)
+
+                    effects.enter_context(
+                        patch.object(
+                            FunctionToolRunCurrentness,
+                            "callback_delivery_is_current",
+                            mismatched_delivery,
+                        )
+                    )
             if preview_case is not None:
                 hub = AgentSessionActivityHub()
                 preview = hub.answer_snapshot_publisher_for(
@@ -539,6 +606,36 @@ class FunctionToolMemoryTests(unittest.TestCase):
                 cancellation = cancellations[0].result(timeout=30)
                 self.assertEqual(cancellation.state, "revoked", cancellation.reason_code)
         observed = inspect_function_tool_run(home=harness.home, job_id=terminal.job_id)
+        if recall_failure:
+            self.assertEqual(terminal.state.value, "failed", observed)
+            self.assertEqual(observed["classification"], "failed", observed)
+            self.assertEqual(
+                observed["reason_code"],
+                "worker_failed" if delivery_mismatch else "memory_recall_failed",
+                observed,
+            )
+            self.assertEqual(terminal.reason_code, "function_tool_run_failed")
+            self.assertEqual(
+                terminal.reason,
+                "The function-tool Run failed."
+                if delivery_mismatch
+                else "The Run failed while reading its selected Memory.",
+            )
+            self.assertEqual(observed["record"]["move_count"], 1)
+            self.assertEqual(harness.requests(), [])
+            self.assertEqual(
+                memory_log.read_text().splitlines(),
+                ["recall provider call sentinel", "observe provider call sentinel"],
+            )
+            if delivery_mismatch:
+                return
+            message = " ".join(diagnosed.output)
+            self.assertIn("stage=memory_recall", message)
+            self.assertIn("memory_reason=unavailable", message)
+            self.assertIn(f"run={terminal.run_id}", message)
+            self.assertIn("memory.execution.callback:", message)
+            self.assertNotIn("Synthetic remembered preference", message)
+            return
         self.assertEqual(
             terminal.state.value,
             "cancelled" if cancel or preview_case == "cancel" else "completed",
@@ -552,6 +649,7 @@ class FunctionToolMemoryTests(unittest.TestCase):
         if cancel:
             self.assertEqual(harness.requests(), [])
             self.assertIsNone(terminal.output_message_id)
+            self.assertEqual(terminal.reason, "The function-tool Run was cancelled.")
         elif preview_case == "cancel":
             self.assertIsNone(terminal.output_message_id)
             self.assertEqual(observed["record"]["run_state"], "completed")
@@ -610,3 +708,70 @@ class FunctionToolMemoryTests(unittest.TestCase):
             )
         )
         effects.callback(lambda: self.assertEqual(len(calls), 1))
+
+
+class FunctionToolMemoryFailureAdapterTests(unittest.TestCase):
+    def adapter(self, error):
+        native = object.__new__(FunctionToolNativeRoles)
+        native._closed = False
+        native.memory_callback = SimpleNamespace(recall=Mock(side_effect=error))
+        native._callbacks = SimpleNamespace(
+            require_retained_role=Mock(),
+            _begin=Mock(),
+            _record_uncertainty=Mock(),
+            _failure_kind=None,
+            _busy=True,
+            _model=SimpleNamespace(
+                _bound=SimpleNamespace(
+                    identity=SimpleNamespace(run_id=str(uuid4()), invocation_id=str(uuid4()))
+                )
+            ),
+        )
+        return native
+
+    def test_every_closed_failure_reason_is_preserved_without_exception_content(self):
+        for reason in sorted(_CALLBACK_FAILURE_REASONS):
+            with self.subTest(reason=reason):
+                error = SequentialMemoryRecallFailed(reason)
+                error.__context__ = ValueError("private credential and Memory content")
+                native = self.adapter(error)
+                with (
+                    self.assertLogs(diagnostics._LOGGER, "WARNING") as captured,
+                    self.assertRaises(SequentialMemoryRecallFailed) as raised,
+                ):
+                    native.invoke_memory(operation_ordinal=1, payload={})
+                self.assertIs(raised.exception, error)
+                self.assertEqual(native._callbacks._failure_kind, "memory_recall_failed")
+                native.memory_callback.recall.assert_called_once_with()
+                native._callbacks._record_uncertainty.assert_not_called()
+                self.assertFalse(native._callbacks._busy)
+                self.assertIn(f"memory_reason={reason}", captured.output[0])
+                self.assertNotIn("private", captured.output[0])
+
+    def test_uncertain_recall_is_not_reported_or_reclassified_as_known_failure(self):
+        error = SequentialMoveOutcomeUnknown("private uncertainty")
+        native = self.adapter(error)
+        with (
+            patch.object(diagnostics._LOGGER, "warning") as warning,
+            self.assertRaises(SequentialMoveOutcomeUnknown) as raised,
+        ):
+            native.invoke_memory(operation_ordinal=1, payload={})
+        self.assertIs(raised.exception, error)
+        self.assertIsNone(native._callbacks._failure_kind)
+        native._callbacks._record_uncertainty.assert_called_once_with(error)
+        native.memory_callback.recall.assert_called_once_with()
+        warning.assert_not_called()
+        self.assertFalse(native._callbacks._busy)
+
+    def test_diagnostic_failure_does_not_replace_known_memory_failure(self):
+        error = SequentialMemoryRecallFailed("unavailable")
+        native = self.adapter(error)
+        with (
+            patch.object(diagnostics._LOGGER, "warning", side_effect=KeyboardInterrupt),
+            self.assertRaises(SequentialMemoryRecallFailed) as raised,
+        ):
+            native.invoke_memory(operation_ordinal=1, payload={})
+        self.assertIs(raised.exception, error)
+        self.assertEqual(native._callbacks._failure_kind, "memory_recall_failed")
+        native.memory_callback.recall.assert_called_once_with()
+        self.assertFalse(native._callbacks._busy)

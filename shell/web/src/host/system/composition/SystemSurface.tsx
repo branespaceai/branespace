@@ -1,6 +1,7 @@
 import { SYSTEM_SECTIONS, SystemPanel, SystemPluginTabs, type SystemSection } from "./SystemTabs";
 export type { SystemSection } from "./SystemTabs";
 import type { NativeStatsOperations } from "../../../contracts/statistics/tokenUsage";
+import type { AgentDebuggerOperations } from "../../../contracts/agents/agentDebugger";
 import { Button, Tabs } from "@brane-uikit";
 import type { MemoryRebuildOperations } from "../../../contracts/memory/memoryRebuild";
 import {
@@ -58,7 +59,7 @@ import type {
 } from "../../../contracts/relevance/relevanceAuthorizations";
 import { RegistryManager } from "../plugins/RegistryManager";
 import { SystemBrowsersPanel } from "../browsers/SystemBrowsersPanel";
-import { SystemConnectionsPanel } from "../connections/SystemConnectionsPanel";
+import { SystemConnectionsPanel, type ConnectionToolsSetupRequest } from "../connections/SystemConnectionsPanel";
 import { SystemDomainRecordAuthoritiesPanel } from "../recordAuthorities/SystemDomainRecordAuthoritiesPanel";
 import { SystemHealthPanel } from "../status/SystemHealthPanel";
 import { SystemOverviewPanel } from "../status/SystemOverviewPanel";
@@ -73,6 +74,7 @@ import { UiCloseIcon as CloseIcon, UiRefreshIcon as RefreshIcon, UiTooltip } fro
 import {
   pluginRuntimeInventoryMatchesCandidate,
 } from "../plugins/pluginRuntimeReconciliation";
+import { pluginActivationRepair } from "../plugins/pluginLifecyclePresentation";
 
 const MANAGED_RUNTIME_GENERATION_UNCHANGED_MESSAGE =
   "No replacement runtime appeared. Branespace did not retry the command and cannot safely continue on the current runtime. Restart Branespace before continuing.";
@@ -97,6 +99,7 @@ const MANAGED_RUNTIME_VERIFICATION_DEADLINE_MS = 5_000;
 
 interface SystemSurfaceProps {
   nativeStats?: NativeStatsOperations;
+  agentDebugger?: AgentDebuggerOperations;
   visible?: boolean;
   embedded?: boolean;
   headerActionsMount?: HTMLElement;
@@ -132,6 +135,9 @@ interface SystemSurfaceProps {
 
 export function SystemSurface(props: SystemSurfaceProps) {
   const [section, setSection] = createSignal<SystemSection>("overview");
+  const [connectionSetupRequest, setConnectionSetupRequest] = createSignal<ConnectionToolsSetupRequest>();
+  let connectionSetupRequestId = 0;
+  const [consumedProfileDetailsRequest, setConsumedProfileDetailsRequest] = createSignal<number>();
   const [inventory, setInventory] = createSignal<PluginInventory>();
   const [inventoryError, setInventoryError] = createSignal<string>();
   const [settingsCatalog, setSettingsCatalog] =
@@ -181,6 +187,7 @@ export function SystemSurface(props: SystemSurfaceProps) {
     const request = props.sectionRequest;
     if (request !== undefined && request.id !== previousSectionRequest) {
       previousSectionRequest = request.id;
+      setConnectionSetupRequest(undefined);
       setSection(request.section);
       setPluginDetailsRequest(request.section === "plugins" && request.pluginId
         ? { id: ++pluginDetailsRequestId, pluginId: request.pluginId } : undefined);
@@ -433,8 +440,10 @@ export function SystemSurface(props: SystemSurfaceProps) {
       } else if (result.failureCode !== null || result.activated === false) {
         await refreshSystem();
         setLifecycleFeedbackPluginId(plugin.pluginId);
+        const repair = result.failureCode === "activation_runtime_artifact_drift"
+          ? pluginActivationRepair(result.failureCode) : undefined;
         setLifecycleError(
-          result.failureDetail ??
+          repair ? `${repair.title}. ${repair.nextStep}` : result.failureDetail ??
             `Branespace rejected activation (${result.failureCode ?? "unknown failure"}).`,
         );
       } else if (result.runtimeReconciliation === "managed_reconnect") {
@@ -686,7 +695,9 @@ export function SystemSurface(props: SystemSurfaceProps) {
           catalogError={settingsCatalogError()}
           catalogLoading={systemLoading()}
           refreshRevision={props.coreConfigurationRevision ?? 0}
+          setupRequest={section() === "connections" ? connectionSetupRequest() : undefined}
           onOpenProfiles={() => setSection("profiles")}
+          onOpenPlugins={() => setSection("plugins")}
         />
       </SystemPanel>
 
@@ -731,7 +742,12 @@ export function SystemSurface(props: SystemSurfaceProps) {
           runControlOperations={props.runControlOperations}
           capabilityContractsRequest={props.sectionRequest?.profileCategory === "contracts" ? props.sectionRequest.id : undefined}
           onOpenRunControls={props.onOpenRunControls}
-          profileDetailsRequest={props.visible !== false && section() === "profiles" && props.sectionRequest?.profileDetails
+          onOpenConnectionTools={target => {
+            setConsumedProfileDetailsRequest(props.sectionRequest?.id);
+            setConnectionSetupRequest({ id: ++connectionSetupRequestId, ...target });
+            setSection("connections");
+          }}
+          profileDetailsRequest={props.visible !== false && section() === "profiles" && props.sectionRequest?.id !== consumedProfileDetailsRequest() && props.sectionRequest?.profileDetails
             ? { id: props.sectionRequest.id, target: props.sectionRequest.profileDetails } : undefined}
           onProfileDetailsClose={props.onClose}
           memoryRebuilds={props.memoryRebuilds}
@@ -742,6 +758,7 @@ export function SystemSurface(props: SystemSurfaceProps) {
           loading={systemLoading()}
           operations={props.compositionPresets}
           functionTools={{ profiles: props.functionToolProfiles, remoteTools: props.remoteTools, connections: props.connections, grants: props.functionToolGrants }}
+          agentDebugger={props.agentDebugger}
           agenticHost={props.agenticHost}
           onRunProfilesChanged={props.onRunProfilesChanged}
         />

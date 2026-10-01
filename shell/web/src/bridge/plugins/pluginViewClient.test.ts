@@ -202,3 +202,38 @@ function assetResponse() {
     bytes_base64: "YWJj",
   };
 }
+
+describe("completed tool-result view facade", () => {
+  const conversation = "00000000-0000-4000-8000-000000000001";
+  const resultId = "00000000-0000-4000-8000-000000000002";
+  const turnId = "00000000-0000-4000-8000-000000000003";
+  function resultOffer() {
+    return { focus_version_id: `${conversation}@messages:2`, result_id: resultId, conversation_id: conversation, turn_id: turnId, captured_at: "2026-09-28T12:00:00Z", source_binding_digest: DIGEST_D,
+      view: { ...catalog().view_types[0], bridge_version: 4, placement: "contextual", record_access: [], operation_access: [],
+        tool_result_access: { provider_id: "ai.example.records.query", capability_name: "example.query", response_field: "presentation_json",
+          contract_reference: { steward_plugin_id: "ai.example.records", contract_id: "example.query.v1", contract_digest: DIGEST_D } } } };
+  }
+  test("parses the content-free offer and releases only its exact retained result", async () => {
+    const value = resultOffer();
+    const post = vi.fn().mockResolvedValue({ schema_version: 1, subject: { kind: "tool_result", result_id: resultId, conversation_id: conversation, turn_id: turnId, captured_at: value.captured_at }, data: { rows: [{ label: "actual result" }] } });
+    const operations = createPluginViewOperations({ get: vi.fn().mockResolvedValue({ schema_version: 1, items: [value] }), post } as unknown as TrustedRouteClient);
+    const [offer] = await operations.listPluginViewToolResults!({ conversationId: conversation });
+    expect(post).not.toHaveBeenCalled();
+    expect(offer?.focusVersionId).toBe(`${conversation}@messages:2`);
+    await expect(operations.readPluginViewToolResult!({ offer: offer! })).resolves.toMatchObject({ data: { rows: [{ label: "actual result" }] } });
+    expect(post).toHaveBeenCalledWith("/api/v1/plugin-view-results/read", expect.objectContaining({ body: expect.objectContaining({ source_binding_digest: DIGEST_D, conversation_id: conversation, result_id: resultId }) }));
+    post.mockResolvedValue({ schema_version: 1, subject: { kind: "tool_result", result_id: turnId, conversation_id: conversation, turn_id: turnId, captured_at: value.captured_at }, data: {} });
+    await expect(operations.readPluginViewToolResult!({ offer: offer! })).rejects.toThrow("subject changed");
+  });
+  test("rejects mixed record access, foreign conversations and undeclared offer fields", async () => {
+    for (const changed of [
+      { ...resultOffer(), conversation_id: turnId },
+      { ...resultOffer(), focus_version_id: `${turnId}@messages:2` },
+      { ...resultOffer(), data: { private: "payload" } },
+      { ...resultOffer(), view: { ...resultOffer().view, record_access: catalog().view_types[0]!.record_access } },
+    ]) {
+      const operations = createPluginViewOperations({ get: vi.fn().mockResolvedValue({ schema_version: 1, items: [changed] }) } as unknown as TrustedRouteClient);
+      await expect(operations.listPluginViewToolResults!({ conversationId: conversation })).rejects.toThrow();
+    }
+  });
+});

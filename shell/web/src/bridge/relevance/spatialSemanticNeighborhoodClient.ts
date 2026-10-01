@@ -102,11 +102,15 @@ export async function queryPagedSpatialSemanticNeighborhood(
 
   return parsePagedSpatialSemanticNeighborhood(
     await client.post(PAGED_QUERY_PATH, {
-      errorDetails: { 429: ["relevance.query_busy"], 503: ["relevance.source_unavailable"] },
+      errorDetails: { 425: ["relevance.source_refresh_pending"], 429: ["relevance.query_busy"], 503: ["relevance.source_unavailable"] },
       signal: options.signal,
       maxResponseBytes: MAX_RESPONSE_BYTES,
       body,
     }).catch((error: unknown) => {
+      if (error instanceof ApiClientError && error.status === 425 &&
+        error.detailCode === "relevance.source_refresh_pending") {
+        throw new SpatialRelevanceQueryBusy();
+      }
       if (error instanceof ApiClientError && error.status === 503 &&
         error.detailCode === "relevance.source_unavailable") {
         throw new SpatialRelevanceQueryError("source_unavailable", "The conversation source is unavailable.");

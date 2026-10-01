@@ -36,6 +36,7 @@ from branespace.plugin_api.contracts.connection_authorization_oauth_v1 import (
 from branespace.plugin_api.contracts.connection_authorization_oauth_v1._authorization.ceremony_approvals import (
     CEREMONY_APPROVAL_SCHEMA_ID,
     NETWORK_BINDING_SCHEMA_ID,
+    REGISTRATION_SCOPE_POLICY,
     OAuthCeremonyApproval,
     ceremony_requested_scopes,
     network_binding,
@@ -453,6 +454,7 @@ class OAuthCeremonyReview:
                 "protected_resource_metadata_record"
             ],
             "previously_granted_scopes": sorted(previous_scopes),
+            "scope_request_policy": REGISTRATION_SCOPE_POLICY,
             "requested_scopes": ceremony_requested_scopes(
                 registration=inputs.registration,
                 proof=proof,

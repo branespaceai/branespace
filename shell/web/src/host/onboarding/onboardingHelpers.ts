@@ -1,6 +1,7 @@
 import { createEffect, createSignal, onCleanup, untrack, type Accessor } from "solid-js";
 import type { AgenticHostOperations, ModelOnlyRunAuthority, ModelOnlyRunAuthorityInput } from "../../contracts/agents/agentic";
 import type { OnboardingProviderStatus, OnboardingSnapshot } from "../../contracts/onboarding/onboarding";
+import { OnboardingCommandRejectedError } from "../../bridge/onboarding/onboardingClient";
 import { profileSupportsSequentialRun, selectableSequentialProfiles } from "../../modules/agentic/profiles/catalog";
 import { authorityIsActiveForExecutionProfile, authoritySelection } from "../../modules/agentic/profiles/presentation";
 import type { DiscoveryRole, OnboardingActivity, OnboardingStepIndex } from "./OnboardingWizardView";
@@ -84,6 +85,10 @@ export function messageWithoutSecrets(
   caught: unknown,
   secrets: readonly string[],
 ): string {
+  if (caught instanceof OnboardingCommandRejectedError &&
+      caught.failureCode === "secret_backend_precondition_unavailable") {
+    return new OnboardingCommandRejectedError(caught.failureCode, []).message;
+  }
   if (secrets.some((secret) => secret.length > 0)) {
     if (message(caught) === "Onboarding outcome is unknown.") {
       return "Onboarding outcome is unknown.";

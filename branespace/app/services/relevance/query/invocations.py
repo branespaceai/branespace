@@ -10,7 +10,6 @@ from pathlib import Path
 from threading import Event, Lock, Thread
 from typing import Protocol
 
-from branespace.app.services.extensions.runtime.loading.dtos import ProviderHandlerReference
 from branespace.app.services.extensions.runtime.mounted.mount import MountedPluginRuntime
 from branespace.app.services.governance.capabilities.invocations.dtos import (
     CapabilityProviderInvocationResult,
@@ -18,7 +17,6 @@ from branespace.app.services.governance.capabilities.invocations.dtos import (
 from branespace.app.services.governance.capabilities.invocations.queries import (
     _invoke_provider_handler_membrane,
 )
-from branespace.app.services.governance.connection_context import ProviderInvocationContext
 from branespace.bootstrap.home.paths import resolve_home
 from branespace.kernel.domain.capabilities.capability_invocations import (
     CapabilityInvocationRequestEnvelope,
@@ -45,14 +43,15 @@ from ..runtime.context import (
     RelevanceQueryLocalExecutionBinding,
     RelevanceQueryOperationBindingContext,
     _RelevanceQueryCompletionEvidence,
-    _seal_relevance_query_provider_context,
 )
+from ..runtime.query_invocation import narrow_query_context_handler
 from ..sources.query_access import RelevanceQuerySourceAccess
 from ..sources.routes import (
     RelevanceRouteNoLongerCurrent,
     SealedRelevanceRoute,
     _relevance_provider_handler_for_invocation,
 )
+from .diagnostics import _RelevanceQueryTimings, report_query_deadline
 from .response_validation import (
     RelevanceQueryResponseRevalidator,
     RelevanceQueryResponseValidation,
@@ -110,18 +109,29 @@ class RelevanceQueryInvocationResult:
     reason: RelevanceQueryInvocationReason
     response: RelevanceQueryResponse | None = None
     completion_proven: bool = False
+    source_refresh_required: bool = False
 
     def __post_init__(self) -> None:
         if type(self.state) is not RelevanceQueryInvocationState:
             raise ValueError("state must be a relevance query invocation state.")
         if type(self.reason) is not RelevanceQueryInvocationReason:
             raise ValueError("reason must be a relevance query invocation reason.")
+        if type(self.source_refresh_required) is not bool or (
+            self.source_refresh_required
+            and (
+                self.state is not RelevanceQueryInvocationState.UNAVAILABLE
+                or self.reason is not RelevanceQueryInvocationReason.SOURCE_NO_LONGER_CURRENT
+                or self.completion_proven
+            )
+        ):
+            raise ValueError("source refresh requires an undispatched stale-source observation.")
         if type(self.completion_proven) is not bool or (
             self.completion_proven
             and self.state
             not in (
                 RelevanceQueryInvocationState.RESPONSE_ACCEPTED,
                 RelevanceQueryInvocationState.UNAVAILABLE,
+                RelevanceQueryInvocationState.DEADLINE_EXCEEDED,
             )
         ):
             raise ValueError("completion evidence requires a returned relevance response.")
@@ -275,6 +285,7 @@ def invoke_relevance_query(
             RelevanceQueryInvocationReason.REQUEST_OR_ROUTE_INVALID,
         )
     if remaining_seconds <= 0:
+        report_query_deadline(request.operation_id, stage="before_invocation")
         return _result(
             RelevanceQueryInvocationState.DEADLINE_EXCEEDED,
             RelevanceQueryInvocationReason.DEADLINE_EXCEEDED,
@@ -284,6 +295,7 @@ def invoke_relevance_query(
             RelevanceQueryInvocationState.UNAVAILABLE,
             RelevanceQueryInvocationReason.INVOCATION_AUTHORITY_UNAVAILABLE,
         )
+    timings = _RelevanceQueryTimings()
     deadline_result = invocation_lane.invoke(
         lambda: _invoke_in_mounted_scope(
             app_home=resolved_home,
@@ -298,6 +310,7 @@ def invoke_relevance_query(
             vault=vault,
             local_execution_binding=local_execution_binding,
             clock=clock,
+            timings=timings,
         ),
         deadline_seconds=remaining_seconds,
     )
@@ -307,6 +320,12 @@ def invoke_relevance_query(
             RelevanceQueryInvocationReason.PROVIDER_INVOCATION_IN_FLIGHT,
         )
     if deadline_result.state is _DeadlineState.TIMED_OUT:
+        report_query_deadline(
+            request.operation_id,
+            stage="caller_wait",
+            wait_seconds=remaining_seconds,
+            timings=timings,
+        )
         return _result(
             RelevanceQueryInvocationState.DEADLINE_EXCEEDED,
             RelevanceQueryInvocationReason.DEADLINE_EXCEEDED,
@@ -319,6 +338,8 @@ def invoke_relevance_query(
             RelevanceQueryInvocationState.UNAVAILABLE,
             RelevanceQueryInvocationReason.MOUNTED_RUNTIME_UNAVAILABLE,
         )
+    if deadline_result.invocation.state is RelevanceQueryInvocationState.DEADLINE_EXCEEDED:
+        report_query_deadline(request.operation_id, stage="provider_scope", timings=timings)
     return deadline_result.invocation
 
 
@@ -336,6 +357,7 @@ def _invoke_in_mounted_scope(
     vault: SecretVault | None,
     local_execution_binding: RelevanceQueryLocalExecutionBinding | None,
     clock: Callable[[], int],
+    timings: _RelevanceQueryTimings,
 ) -> RelevanceQueryInvocationResult:
     try:
         operation_scope = mounted_runtime.open_operation_scope()
@@ -359,6 +381,7 @@ def _invoke_in_mounted_scope(
                 vault=vault,
                 local_execution_binding=local_execution_binding,
                 clock=clock,
+                timings=timings,
             )
         )
         if type(invocation) is not RelevanceQueryInvocationResult:
@@ -388,8 +411,17 @@ def _invoke_while_mounted(
     vault: SecretVault | None,
     local_execution_binding: RelevanceQueryLocalExecutionBinding | None,
     clock: Callable[[], int],
+    timings: _RelevanceQueryTimings,
 ) -> RelevanceQueryInvocationResult:
     completion = _RelevanceQueryCompletionEvidence()
+    pre_dispatch_failure: list[RelevanceQueryInvocationReason] = []
+    nonce_consumed = False
+
+    def unavailable(reason: RelevanceQueryInvocationReason) -> bool:
+        if not nonce_consumed:
+            pre_dispatch_failure.append(reason)
+        return False
+
     try:
         handler = _relevance_provider_handler_for_invocation(
             sealed_route,
@@ -406,7 +438,7 @@ def _invoke_while_mounted(
             sealed_route=sealed_route,
         )
 
-        def operation_authority_guard() -> bool:
+        def check_operation_authority() -> bool:
             # This guard runs at every provider-mediated effect.  Full source,
             # route, and focus currentness is fenced before dispatch and again
             # before response release below; repeating that discovery work for
@@ -415,21 +447,24 @@ def _invoke_while_mounted(
             # remains bound to the deadline, mounted handler, and exact query
             # grant (plus the host-local maintenance grant in its binding).
             if _deadline_expired(request, clock=clock):
-                return False
+                return unavailable(RelevanceQueryInvocationReason.DEADLINE_EXCEEDED)
             try:
                 current_handler = _relevance_provider_handler_for_invocation(
                     sealed_route,
                     mounted_runtime=mounted_runtime,
                 )
             except BaseException:
-                return False
-            return (
-                current_handler is handler
-                and _callback_succeeds(revalidate_grant, request, sealed_route)
-                and not _deadline_expired(request, clock=clock)
-            )
+                return unavailable(RelevanceQueryInvocationReason.ROUTE_NO_LONGER_CURRENT)
+            if current_handler is not handler:
+                return unavailable(RelevanceQueryInvocationReason.ROUTE_NO_LONGER_CURRENT)
+            if not _callback_succeeds(revalidate_grant, request, sealed_route):
+                return unavailable(RelevanceQueryInvocationReason.GRANT_NO_LONGER_CURRENT)
+            return not _deadline_expired(request, clock=clock)
 
-        membrane_handler = _narrow_context_handler(
+        def operation_authority_guard() -> bool:
+            return timings.invoke("query_authority", check_operation_authority)
+
+        membrane_handler = narrow_query_context_handler(
             handler,
             operation_binding_context=operation_binding_context,
             local_execution_binding=local_execution_binding,
@@ -447,6 +482,7 @@ def _invoke_while_mounted(
                 else None
             ),
             operation_authority_guard=operation_authority_guard,
+            before_handler=lambda: pre_handler_check(),
             completion=(
                 completion
                 if sealed_route.provider.route_kind is RelevanceRouteKind.HOST_LOCAL_PROJECTION
@@ -454,15 +490,13 @@ def _invoke_while_mounted(
                 and operation_binding_context.connection_type_id is None
                 else None
             ),
+            timings=timings,
         )
     except Exception:
         return _result(
             RelevanceQueryInvocationState.UNAVAILABLE,
             RelevanceQueryInvocationReason.ROUTE_NO_LONGER_CURRENT,
         )
-
-    pre_dispatch_failure: list[RelevanceQueryInvocationReason] = []
-    nonce_consumed = False
 
     def pre_handler_check() -> str | None:
         nonlocal nonce_consumed
@@ -503,9 +537,9 @@ def _invoke_while_mounted(
         operation_binding_context=operation_binding_context,
         enforce_bound_connection_type=True,
         bound_connection_type_id=sealed_route.provider.connection_type_id,
-        pre_handler_check=pre_handler_check,
         operation_authority_guard=operation_authority_guard,
     )
+    timings.set_phase("response_validation")
     if pre_dispatch_failure:
         reason = pre_dispatch_failure[0]
         return _result(
@@ -515,6 +549,10 @@ def _invoke_while_mounted(
                 else RelevanceQueryInvocationState.UNAVAILABLE
             ),
             reason,
+            source_refresh_required=(
+                reason is RelevanceQueryInvocationReason.SOURCE_NO_LONGER_CURRENT
+                and not nonce_consumed
+            ),
         )
     if invocation.invocation_state != "succeeded":
         response_invalid = invocation.invocation_state == "response_invalid"
@@ -541,12 +579,15 @@ def _invoke_while_mounted(
             RelevanceQueryInvocationState.RESPONSE_INVALID,
             RelevanceQueryInvocationReason.PROVIDER_RESPONSE_INVALID,
         )
+    # The closed local context proves child settlement independently of whether
+    # final release still meets its deadline. Late output remains withheld.
+    completion_proven = completion._proven
     if _deadline_expired(request, clock=clock):
         return _result(
             RelevanceQueryInvocationState.DEADLINE_EXCEEDED,
             RelevanceQueryInvocationReason.DEADLINE_EXCEEDED,
+            completion_proven=completion_proven,
         )
-    completion_proven = completion._proven
     try:
         current_handler = _relevance_provider_handler_for_invocation(
             sealed_route,
@@ -582,6 +623,7 @@ def _invoke_while_mounted(
         return _result(
             RelevanceQueryInvocationState.DEADLINE_EXCEEDED,
             RelevanceQueryInvocationReason.DEADLINE_EXCEEDED,
+            completion_proven=completion_proven,
         )
     if validation is not RelevanceQueryResponseValidation.CURRENT:
         return _result(
@@ -616,6 +658,7 @@ def _invoke_while_mounted(
         return _result(
             RelevanceQueryInvocationState.DEADLINE_EXCEEDED,
             RelevanceQueryInvocationReason.DEADLINE_EXCEEDED,
+            completion_proven=completion_proven,
         )
     return _result(
         RelevanceQueryInvocationState.RESPONSE_ACCEPTED,
@@ -668,60 +711,6 @@ def _operation_binding_context(
         settings_revision=sealed_route.settings_revision,
         corpus_id=route["corpus_id"],
         corpus_revision=route["corpus_revision"],
-    )
-
-
-def _narrow_context_handler(
-    handler: ProviderHandlerReference,
-    *,
-    operation_binding_context: RelevanceQueryOperationBindingContext,
-    local_execution_binding: RelevanceQueryLocalExecutionBinding | None,
-    query_text_inputs: tuple[str, ...],
-    source_access: RelevanceQuerySourceAccess | None = None,
-    operation_authority_guard: Callable[[], bool],
-    completion: _RelevanceQueryCompletionEvidence | None = None,
-) -> ProviderHandlerReference:
-    if not handler.accepts_context or not callable(operation_authority_guard):
-        raise RelevanceRouteNoLongerCurrent
-
-    def invoke_with_relevance_context(
-        request_envelope: CapabilityInvocationRequestEnvelope,
-        generic_context: ProviderInvocationContext,
-    ) -> object:
-        if type(generic_context) is not ProviderInvocationContext:
-            raise RuntimeError("relevance query context unavailable")
-        local_execution = (
-            None
-            if local_execution_binding is None
-            else local_execution_binding._open(
-                operation_binding_context,
-                query_text_inputs=query_text_inputs,
-                operation_authority_guard=operation_authority_guard,
-                _completion=completion,
-            )
-        )
-        context = _seal_relevance_query_provider_context(
-            operation_binding_context=operation_binding_context,
-            generic_context=generic_context,
-            local_execution=local_execution,
-            source_access=source_access,
-        )
-        returned = False
-        try:
-            response = handler.handler(request_envelope, context)
-            returned = True
-            return response
-        finally:
-            context._revoke()
-            if completion is not None:
-                completion._returned = returned
-
-    return ProviderHandlerReference(
-        provider_id=handler.provider_id,
-        provider_plugin_id=handler.provider_plugin_id,
-        capability_name=handler.capability_name,
-        handler=invoke_with_relevance_context,
-        _runtime_artifact_snapshot=handler._runtime_artifact_snapshot,
     )
 
 
@@ -938,12 +927,14 @@ def _result(
     *,
     response: RelevanceQueryResponse | None = None,
     completion_proven: bool = False,
+    source_refresh_required: bool = False,
 ) -> RelevanceQueryInvocationResult:
     return RelevanceQueryInvocationResult(
         state=state,
         reason=reason,
         response=response,
         completion_proven=completion_proven,
+        source_refresh_required=source_refresh_required,
     )
 
 

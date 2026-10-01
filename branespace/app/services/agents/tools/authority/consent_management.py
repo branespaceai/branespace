@@ -1,4 +1,4 @@
-"""Inspect and withdraw remembered MCP consent without needing a live tool binding."""
+"""Inspect and withdraw remembered tool consent without needing a live tool binding."""
 
 from contextlib import closing
 from datetime import UTC, datetime

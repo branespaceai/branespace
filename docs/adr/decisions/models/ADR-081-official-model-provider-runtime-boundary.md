@@ -6,6 +6,12 @@ Date: 2026-07-04
 
 Accepted
 
+Amended by ADR-159's owner-approved 2026-09-30 instruction-separation amendment:
+providers claiming exact `model.infer.contextual_tools.v3` map its instructions
+to their native instruction channel, preserving context and tool exchange.
+Unsupported combinations reject before dispatch without flattening fallback.
+Old contracts, continuation restrictions and effect authority remain unchanged.
+
 Owner-approved in-place amendment on 2026-09-24: long embedding inputs retain
 all text through provider-owned, metadata-sized chunk preprocessing. The public
 one-vector-per-input contract and exact authority remain unchanged.

@@ -148,6 +148,50 @@ describe("SystemSurface Core projection boundary", () => {
     expect(host.textContent).not.toContain("Restart the Branespace development server to apply the runtime change");
   });
 
+  test.each(["activation_runtime_artifact_drift", "activation_failed"])(
+    "shows release repair guidance only for typed artifact drift (%s)", async (failureCode) => {
+      fetchMock.mockImplementation(async (input) => {
+        const path = String(input);
+        const projection = readProjection(path, { restartPending: true });
+        if (path === "/api/v1/plugins") {
+          (projection as { entries: Array<{ activated: boolean }> }).entries[0]!.activated = false;
+        }
+        return jsonResponse(projection);
+      });
+      const failureDetail = "runtime artifact identity changed without a new plugin release identity.";
+      const activatePlugin = vi.fn<PluginLifecycleOperations["activatePlugin"]>().mockResolvedValue({
+        operation: "activate", pluginId: PLUGIN_ID, version: "1.0.0", state: null,
+        activated: false, alreadyApplied: false, manifestDigest: DIGEST,
+        runtimeArtifactRevision: null, runtimeReconciliation: "not_required",
+        failureCode, failureDetail,
+      });
+      const operations = lifecycleOperations({ activatePlugin });
+      const { host } = renderSystem(undefined, operations);
+      await waitFor(() => host.textContent?.includes("Example plugin"));
+      clickButton(host, "Plugins");
+      clickButton(host, "Open details for Example plugin");
+      await waitFor(() => document.querySelector(".plugin-detail-dialog") !== null);
+      clickButton(document, "Activate");
+      await waitFor(() => host.textContent?.includes("Confirm activation"));
+      clickButton(document, "Confirm activation");
+      await waitFor(() => activatePlugin.mock.calls.length === 1 && host.textContent?.includes(
+        failureCode === "activation_runtime_artifact_drift" ? "Ask the plugin publisher" : failureDetail,
+      ));
+      if (failureCode === "activation_runtime_artifact_drift") {
+        expect(host.textContent).toContain("Plugin source changed without a new release version");
+        expect(host.textContent).toContain("Ask the plugin publisher for a new release version");
+        expect(host.textContent).toContain("choose Replace release, then enable and activate it");
+        expect(host.textContent).toContain("Retrying the unchanged release cannot activate the changed code");
+      } else {
+        expect(host.textContent).not.toContain("Ask the plugin publisher");
+        expect(host.textContent).toContain(failureDetail);
+      }
+      expect(host.textContent).not.toContain("Activate completed");
+      expect(activatePlugin).toHaveBeenCalledOnce();
+      expect(operations.installPlugin).not.toHaveBeenCalled();
+    },
+  );
+
   test("clears an owned generation error after a full restart restores command authority", async () => {
     fetchMock.mockImplementation(async (input) =>
       jsonResponse(readProjection(String(input), { updatePending: true })),

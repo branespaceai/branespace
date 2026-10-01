@@ -14,6 +14,7 @@ import {
 } from "../../../../test-support/functionTools";
 import {
   CONTEXTUAL_FUNCTION_TOOLS,
+  INSTRUCTION_CONTEXT_FUNCTION_TOOLS,
   OPTIONAL_CONTEXT_FUNCTION_TOOLS,
   TEXT_FUNCTION_TOOLS,
 } from "../../../contracts/functionTools/functionTools";
@@ -112,6 +113,7 @@ describe("function-tool Profile bridge", () => {
     [TEXT_FUNCTION_TOOLS, "model.infer.tools.v1"],
     [CONTEXTUAL_FUNCTION_TOOLS, "model.infer.contextual_tools.v1"],
     [OPTIONAL_CONTEXT_FUNCTION_TOOLS, "model.infer.contextual_tools.v2"],
+    [INSTRUCTION_CONTEXT_FUNCTION_TOOLS, "model.infer.contextual_tools.v3"],
   ] as const)("uses exact contract pair %s / %s and no default mutation", async (executionProfile, modelContractId) => {
     const { client, operations } = bridge();
     client.get
@@ -266,6 +268,7 @@ describe("function-tool Profile bridge", () => {
       wireOptions({ modelId: "substituted" }),
       wireOptions({ modelContractId: "model.infer.contextual_tools.v1" }),
       wireOptions({ modelContractId: "model.infer.contextual_tools.v2" }),
+      wireOptions({ modelContractId: "model.infer.contextual_tools.v3" }),
       wireOptions({ presetId: PRESET_ID, presetRevision: REVISION }),
       wireOptions({ expiresInSeconds: 61 }),
       wireOptions({ options: [OPTIONS.options[0]!, OPTIONS.options[0]!] }),
@@ -283,6 +286,8 @@ describe("function-tool Profile bridge", () => {
       [OPTIONAL_CONTEXT_FUNCTION_TOOLS, "model.infer.tools.v1"],
       [OPTIONAL_CONTEXT_FUNCTION_TOOLS, "model.infer.contextual_tools.v1"],
       [CONTEXTUAL_FUNCTION_TOOLS, "model.infer.contextual_tools.v2"],
+      [INSTRUCTION_CONTEXT_FUNCTION_TOOLS, "model.infer.contextual_tools.v2"],
+      [OPTIONAL_CONTEXT_FUNCTION_TOOLS, "model.infer.contextual_tools.v3"],
     ] as const) {
       client.get.mockResolvedValueOnce(wireOptions({ modelContractId }));
       await expect(operations.listFunctionToolOptions({

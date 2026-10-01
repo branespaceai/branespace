@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import sqlite3
 import tempfile
 import unittest
 from contextlib import contextmanager
@@ -10,6 +11,9 @@ from unittest.mock import patch
 from fastapi.testclient import TestClient
 
 from branespace.app.server.features.artifacts.composition import AppArtifactImportEndpoint
+from branespace.app.services.governance.local_access.command_idempotency import (
+    CommandIdempotencyCommandError,
+)
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.governance.http_command_authority import (
     LocalHttpCommandAuthorityDecision,
@@ -33,6 +37,67 @@ AUTHORIZATION = "Bearer artifact-test"
 
 
 class HttpArtifactImportTests(unittest.TestCase):
+    def test_completion_failure_reports_only_safe_evidence_and_never_reimports(self):
+        def fail_completion(**_kwargs):
+            error = sqlite3.OperationalError("PRIVATE_FILE_AND_AUTHORITY")
+            error.sqlite_errorcode = sqlite3.SQLITE_BUSY
+            try:
+                raise error
+            except sqlite3.Error as exc:
+                raise CommandIdempotencyCommandError("PRIVATE_WRAPPER") from exc
+
+        with tempfile.TemporaryDirectory() as directory:
+            endpoint = AppArtifactImportEndpoint(
+                app_home=initialized_home(Path(directory)),
+                plugin_source_roots=(Path(__file__).parents[4] / "plugins",),
+            )
+            client = self._client(endpoint)
+            body = _envelope("PRIVATE_FILENAME.png", "image/png", b"PRIVATE_CONTENT")
+            headers = _headers("private-import-key")
+            with (
+                patch(
+                    "branespace.app.services.artifacts.http_commands.complete_command_idempotency",
+                    side_effect=fail_completion,
+                ),
+                self.assertLogs("branespace.app.services.artifacts.http_commands") as captured,
+            ):
+                response = client.post(PATH, content=body, headers=headers)
+            self.assertEqual(response.status_code, 503, response.text)
+            self.assertIn("unknown", response.text)
+            log = "\n".join(captured.output)
+            self.assertIn("stage=completion", log)
+            self.assertIn("database_errors=SQLITE_BUSY:5", log)
+            self.assertNotIn("PRIVATE", log + response.text)
+            self.assertNotIn("private-import-key", log + response.text)
+            duplicate = client.post(PATH, content=body, headers=headers)
+            self.assertEqual(duplicate.json()["result_state"], "duplicate_in_progress")
+            self.assertIsNone(duplicate.json()["artifact_id"])
+
+    def test_broken_diagnostic_sink_preserves_uncertain_completion(self):
+        with tempfile.TemporaryDirectory() as directory:
+            endpoint = AppArtifactImportEndpoint(
+                app_home=initialized_home(Path(directory)),
+                plugin_source_roots=(Path(__file__).parents[4] / "plugins",),
+            )
+            client = self._client(endpoint)
+            body = _envelope("example.txt", "text/plain", b"exact artifact")
+            headers = _headers("uncertain-completion")
+            with (
+                patch(
+                    "branespace.app.services.artifacts.http_commands.complete_command_idempotency",
+                    side_effect=CommandIdempotencyCommandError("completion unavailable"),
+                ),
+                patch(
+                    "branespace.app.services.artifacts.http_commands._LOGGER.warning",
+                    side_effect=RuntimeError("broken diagnostic sink"),
+                ),
+            ):
+                response = client.post(PATH, content=body, headers=headers)
+            self.assertEqual(response.status_code, 503, response.text)
+            self.assertIn("unknown", response.text)
+            duplicate = client.post(PATH, content=body, headers=headers)
+            self.assertEqual(duplicate.json()["result_state"], "duplicate_in_progress")
+
     def test_real_import_with_lost_commit_acknowledgement_is_unknown_without_replay(self):
         class LostGraphAcknowledgement(SQLiteUnitOfWork):
             @contextmanager

@@ -6,6 +6,8 @@ import { setLoadingIndicator, type WorkspaceElements } from "../workspace/view";
 import { commandError, mutationOutcomeMayBeUnknown, renderNotice } from "../workspace/feedback";
 import { createAttachmentPreviewUrl, renderAttachments, revokeAttachmentPreviewUrl } from "./attachments";
 import { setMessageActionState } from "./browserActions";
+import { ShellAuthorityUnavailableError } from "../../../bridge/authority/stableShellAuthority";
+import { ApiClientError } from "../../../bridge/transport/apiClient";
 const ARTIFACT_IMPORT_DEADLINE_MS = 60_000;
 export const MAX_COMPOSED_ARTIFACTS = 8;
 const MAX_ARTIFACT_BYTES = 16 * 1024 * 1024;
@@ -274,7 +276,13 @@ export class ArtifactCompositionController {
           if (!isCurrentImport()) return;
           setAttachmentStatus(
             elements,
-            mutationOutcomeMayBeUnknown(error)
+            // This ordinary import facade resolves authority before dispatch;
+            // it never runs managed lifecycle recovery after a mutation.
+            error instanceof ShellAuthorityUnavailableError
+              ? "This file import was not sent because Branespace is not connected. Reconnect, then choose the file again."
+              : error instanceof ApiClientError && error.kind === "invalid_request"
+              ? "The file could not be prepared for import. Check its name, type and size, then choose it again. Nothing was sent."
+              : mutationOutcomeMayBeUnknown(error)
               ? "The local import response is uncertain. Branespace will not retry it automatically; inspect local artifacts before trying again."
               : commandError(error),
           );

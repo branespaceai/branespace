@@ -4,6 +4,9 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Protocol
 
+from branespace.surfaces.http.features.agents.agent_debugger.contracts import (
+    AgentDebuggerEndpoint,
+)
 from branespace.surfaces.http.features.agents.agent_run_composition_presets.contracts import (
     AgentRunCompositionPresetEndpoint,
 )
@@ -166,6 +169,7 @@ class HttpServices:
     agent_run_model_authority_endpoint: AgentRunModelAuthorityEndpoint | None = None
     agent_run_composition_preset_endpoint: AgentRunCompositionPresetEndpoint | None = None
     agent_session_endpoint: AgentSessionEndpoint | None = None
+    agent_debugger_endpoint: AgentDebuggerEndpoint | None = None
     function_tool_web_endpoint: FunctionToolWebEndpoint | None = None
     function_tool_inspection_endpoint: FunctionToolInspectionEndpoint | None = None
     artifact_import_endpoint: ArtifactImportEndpoint | None = None

@@ -250,7 +250,7 @@ class AgenticWorkspaceController implements FrontendViewController {
       presentArtifact: (item) => this.#artifactPresentation?.presentArtifact(item) ?? Promise.resolve(),
     });
     this.#spatialSurface = new SpatialSurfacePublisher({
-      viewId: context.view.id, getSession, neighborhood: this.#neighborhood,
+      viewId: context.view.id, isActive, getSession, neighborhood: this.#neighborhood,
       resolveMessagePresentation: (query) => media.resolve(query), navigateToTarget: bindings.onNavigateSemanticTarget,
       previewArtifact: (query) => media.preview(query),
       getTurnFacts: () => spatialTurnFacts(

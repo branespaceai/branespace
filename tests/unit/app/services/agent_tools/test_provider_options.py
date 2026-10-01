@@ -16,6 +16,8 @@ from branespace.app.services.agents.tools.native.provider_options import (
 from branespace.app.services.extensions.runtime.facets.agent_tool_facets import (
     AgentToolProviderAuthorityDescriptor,
     AgentToolProviderOptionsResolverReference,
+    agent_tool_provider_options_query,
+    validate_agent_tool_provider_options,
 )
 from branespace.app.services.extensions.runtime.loading.dtos import (
     ActivatedPluginManifestDigest,
@@ -50,6 +52,32 @@ MODULE = "branespace.app.services.agents.tools.native.provider_options"
 
 
 class AgentToolProviderOptionsTests(TestCase):
+    def test_unverified_is_explicit_v2_metadata_and_never_legacy_support(self):
+        payload = {
+            "schema_id": "agent.tool.provider_options.v2",
+            "schema_version": 2,
+            "provider_id": _PROVIDER_ID,
+            "provider_plugin_id": _PLUGIN_ID,
+            "capability_name": WEB_SEARCH_CAPABILITY_NAME,
+            "options": [{"model_id": "future.opaque.model", "availability": "unverified"}],
+        }
+        identity = dict(
+            provider_id=_PROVIDER_ID,
+            provider_plugin_id=_PLUGIN_ID,
+            capability_name=WEB_SEARCH_CAPABILITY_NAME,
+        )
+        result = validate_agent_tool_provider_options(payload, version=2, **identity)
+        self.assertEqual(result.options[0].availability, "unverified")
+        with self.assertRaises(ValueError):
+            validate_agent_tool_provider_options(payload, **identity)
+        payload.update(schema_id="agent.tool.provider_options.v1", schema_version=1)
+        with self.assertRaises(ValueError):
+            validate_agent_tool_provider_options(payload, **identity)
+        self.assertEqual(
+            agent_tool_provider_options_query(requested_model_id=None, version=2)["schema_id"],
+            "agent.tool.provider_options.query.v2",
+        )
+
     def test_lists_standalone_provider_target_without_leaf_model_coupling(self) -> None:
         captured_queries: list[dict[str, object]] = []
         runtime = _runtime(captured_queries)

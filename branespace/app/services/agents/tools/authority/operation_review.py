@@ -2,6 +2,9 @@
 
 import json
 
+from branespace.app.services.agents.tools.authority.remembered_consent import (
+    remembered_consent_scopes,
+)
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
 
 
@@ -11,9 +14,12 @@ def render_operation_review(owner, binding, arguments, ordinal):
     if remote is None:
         endpoint, arguments = owner._read_typed_review(binding, arguments)
     else:
-        observation = remote._binding_observation()
+        observation = remote._binding_observation(admitted_run=True)
         endpoint = observation.selection.endpoint_projection.payload["endpoint"]
     model = owner._admission.model_scope.payload
+    if owner._remote is not None:
+        return _channel_review(binding, endpoint, arguments, model, mcp=remote is not None)
+    remember_scopes = remembered_consent_scopes(owner, binding)
     # Only host-authored labels; remote identifiers and every argument are
     # quoted literal JSON, including controls, bidi marks and markup.
     text = "\n".join(
@@ -37,13 +43,20 @@ def render_operation_review(owner, binding, arguments, ordinal):
                 (
                     "Profile: " + _quoted(owner._remember_context["profile_id"]),
                     "Conversation: " + _quoted(owner._remember_context["conversation_id"]),
-                    "Allow once approves only this request. Allow for this conversation or "
+                    "Allow once approves only this request. Always allow for this conversation or "
                     "Remember for this Profile also permits future arguments to this exact "
-                    "MCP tool and connection until revoked.",
+                    "MCP tool and connection until revoked."
+                    if remote is not None
+                    else "Allow once approves only this request. Always allow for this conversation "
+                    "also permits future validated arguments to this exact typed tool until revoked, "
+                    "including updates or deletions the tool permits.",
                     "Remembered consent requires fresh approval when the tool, connection, "
-                    "authorization, provider, policy or model recipient changes.",
+                    "authorization, provider, policy or model recipient changes."
+                    if remote is not None
+                    else "Remembered consent requires fresh approval when the tool, service authority, "
+                    "provider, policy, Agent or model recipient changes.",
                 )
-                if remote is not None and owner._remember_context is not None
+                if remember_scopes
                 else ()
             ),
             "Destination: " + _quoted(endpoint),
@@ -76,6 +89,47 @@ def render_operation_review(owner, binding, arguments, ordinal):
         )
     )
     return text
+
+
+def _channel_review(binding, endpoint, arguments, model, *, mcp):
+    """The phone-sized review: every ADR-159/170 decision fact and nothing else.
+
+    Job, Run and call identities stay bound by the durable approval and its
+    one-use code; remote channels cannot remember consent, so no scope text.
+    """
+    policy = binding.payload["effective_policy"]
+    read_only = not mcp and policy["effect_floor"] == "read_only"
+    return "\n".join(
+        (
+            "Approve this external tool call?"
+            if mcp
+            else "Approve this read?"
+            if read_only
+            else "Approve this tool call?",
+            "Tool: " + _quoted(binding.payload["remote_tool_id" if mcp else "capability_name"]),
+            "Destination: " + _quoted(endpoint),
+            "Effect: "
+            + (
+                "unclassified external effects"
+                if mcp
+                else "read-only"
+                if read_only
+                else "may change data or cause other effects"
+            ),
+            "Data egress: " + _quoted(policy["data_egress_floor"]),
+            *(
+                ("Credential: this destination receives your connection's bearer credential.",)
+                if binding.payload["authentication_class"] in {"static_bearer", "oauth_bearer"}
+                else ()
+            ),
+            "Result goes to model "
+            + _quoted(model["model"]["model_id"])
+            + " via "
+            + _quoted(model["provider"]["provider_plugin_id"])
+            + ".",
+            "Arguments: " + _quoted(arguments),
+        )
+    )
 
 
 def _quoted(value):

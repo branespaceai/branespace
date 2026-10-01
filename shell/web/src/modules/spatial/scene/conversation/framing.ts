@@ -199,3 +199,34 @@ export function recordFocusDistance(
     FOCUS_MAX_DISTANCE,
   );
 }
+
+/**
+ * Extent of `bounds` mirrored around `center`, so an off-center topology
+ * pulls the camera back rather than moving the orbit pivot.
+ */
+export function symmetricExtent(
+  bounds: THREE.Box3,
+  center: THREE.Vector3,
+  target = new THREE.Vector3(),
+): THREE.Vector3 {
+  return target.set(
+    2 * Math.max(center.x - bounds.min.x, bounds.max.x - center.x),
+    2 * Math.max(center.y - bounds.min.y, bounds.max.y - center.y),
+    2 * Math.max(center.z - bounds.min.z, bounds.max.z - center.z),
+  );
+}
+
+/** Half-diagonal of the largest card as laid out, in world units. */
+export function largestCardRadius(records: Iterable<SpatialConversationRecord>): number {
+  let radius = 0;
+  for (const record of records) {
+    const rect = record.item.cardElement.getBoundingClientRect();
+    const width = record.item.cardElement.offsetWidth || rect.width || 190;
+    const height = record.item.cardElement.offsetHeight || rect.height || 100;
+    radius = Math.max(
+      radius,
+      Math.hypot(width * record.targetScale.x, height * record.targetScale.y) * 0.5,
+    );
+  }
+  return radius;
+}

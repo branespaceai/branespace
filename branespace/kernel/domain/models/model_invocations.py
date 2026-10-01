@@ -21,6 +21,7 @@ from branespace.kernel.domain.models.model_inference_contextual import (
 from branespace.kernel.domain.models.model_inference_tools import (
     MODEL_INFER_CONTEXTUAL_TOOLS_REQUEST_SCHEMA_ID,
     MODEL_INFER_CONTEXTUAL_TOOLS_V2_REQUEST_SCHEMA_ID,
+    MODEL_INFER_CONTEXTUAL_TOOLS_V3_REQUEST_SCHEMA_ID,
     MODEL_INFER_TOOLS_REQUEST_SCHEMA_ID,
     MODEL_INFER_TOOLS_RESPONSE_SCHEMA_ID,
 )
@@ -33,6 +34,7 @@ from branespace.kernel.domain.substrate.json_values import freeze_json_like
 from branespace.kernel.domain.substrate.secrets import is_raw_secret_shaped_scalar
 from branespace.kernel.domain.tools.agent.authority.scopes import (
     CONTEXTUAL_MODEL_TOOLS_SCOPE_ID,
+    INSTRUCTION_CONTEXT_MODEL_TOOLS_SCOPE_ID,
     MODEL_TOOLS_SCOPE_ID,
     OPTIONAL_CONTEXT_MODEL_TOOLS_SCOPE_ID,
 )
@@ -62,6 +64,7 @@ _TOOL_REQUEST_SCOPES = {
     MODEL_INFER_TOOLS_REQUEST_SCHEMA_ID: MODEL_TOOLS_SCOPE_ID,
     MODEL_INFER_CONTEXTUAL_TOOLS_REQUEST_SCHEMA_ID: CONTEXTUAL_MODEL_TOOLS_SCOPE_ID,
     MODEL_INFER_CONTEXTUAL_TOOLS_V2_REQUEST_SCHEMA_ID: OPTIONAL_CONTEXT_MODEL_TOOLS_SCOPE_ID,
+    MODEL_INFER_CONTEXTUAL_TOOLS_V3_REQUEST_SCHEMA_ID: INSTRUCTION_CONTEXT_MODEL_TOOLS_SCOPE_ID,
 }
 _SUPPORTED_MODEL_INFER_REQUEST_SCHEMA_IDS = frozenset(
     (

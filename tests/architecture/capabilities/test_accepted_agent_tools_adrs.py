@@ -52,7 +52,8 @@ class AcceptedAgentToolsAdrTests(unittest.TestCase):
             "permanent later catalog-mismatch quarantine",
             "never selects a newer readiness witness",
             "an unknown operation supplies no result",
-            "every new invocation keep their existing readiness limits",
+            "New preparation keeps its catalog readiness limits",
+            "A new invocation inside an admitted Run keeps that Run's original finite lifetime",
         ):
             self.assertIn(phrase, text)
         self.assertIn(
@@ -181,7 +182,13 @@ class AcceptedAgentToolsAdrTests(unittest.TestCase):
             "pending or unknown discovery prevents another dispatch",
             "stops the current preparation attempt and is never retried automatically",
             "without treating the uncertain POST result as success",
-            "Neither path renews an already prepared tool's lifetime",
+            "Neither path renews an unadmitted preparation or an admitted Run's original deadline",
+            "remote_catalog_review_expired_after_refresh",
+            "successful settled OAuth renewal and review expiry before catalog reservation",
+            "Selection revision, grant revision, authority schema and authority digest",
+            "original preparation cutoff is unchanged",
+            "A second conflict, lost response, unknown operation or ordinary unavailable response",
+            "performs no approval or effect by opening its setup",
         ):
             self.assertIn(phrase, text)
 
@@ -194,7 +201,7 @@ class AcceptedAgentToolsAdrTests(unittest.TestCase):
             "neither that revision nor any saved binding bytes are rewritten",
             "entire operation lineage, projections and conditional response-admission metadata validate",
             "permanently invalidates the original selection even if a subsequent observation changes back",
-            "retains this exact readiness event revision and cutoff",
+            "An unadmitted prepared tool retains this exact readiness event revision and cutoff",
             "new discovery requires its exact active grant",
             "Ordinary read-only inspection performs no network work",
         ):
@@ -795,7 +802,7 @@ class AcceptedAgentToolsAdrTests(unittest.TestCase):
                     self.assertNotIn(placeholder, mechanical)
 
     def test_new_packages_match_their_frozen_component_and_package_digests(self) -> None:
-        counts = {159: 8, 160: 4}
+        counts = {159: 10, 160: 4}
         identities = set()
         for number, count in counts.items():
             rows = json_section(number, "Frozen public package inventory")

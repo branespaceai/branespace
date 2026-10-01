@@ -18,6 +18,10 @@ from branespace.surfaces.http.features.onboarding.contracts import (
     OnboardingReaderUnavailable,
 )
 from branespace.surfaces.http.features.onboarding.schemas import (
+    NativeToolCandidatesResponse,
+    NativeToolCatalogRequest,
+    NativeToolCheckRequest,
+    NativeToolCheckResponse,
     NativeToolOptionsResponse,
     OnboardingApplyRequest,
     OnboardingApplyResponse,
@@ -30,6 +34,72 @@ from branespace.surfaces.http.transport.request_validation import parse_bounded_
 
 router = APIRouter(prefix="/api/v1/onboarding", tags=["onboarding"])
 MAX_ONBOARDING_REQUEST_BYTES = 65_536
+
+
+@router.post("/native-tool-options/query", response_model=NativeToolCandidatesResponse)
+async def query_native_tool_options(
+    request: Request,
+    services: Annotated[HttpServices, Depends(get_http_services)],
+    authorization: Annotated[list[str] | None, Header(alias="Authorization")] = None,
+) -> JSONResponse:
+    _require_authority(services, authorization)
+    await _native_tool_request(request, NativeToolCatalogRequest)
+    try:
+        result = await run_in_threadpool(_require_reader(services).query_native_tool_options)
+        response = NativeToolCandidatesResponse(options=[asdict(item) for item in result])
+        keys = {
+            (item.capability_name, item.provider_id, item.provider_plugin_id, item.model_id)
+            for item in response.options
+        }
+        if len(keys) != len(response.options) or any(
+            sum(item.capability_name == capability for item in response.options) > 256
+            for capability in ("image.generate", "web.search")
+        ):
+            raise ValueError
+    except Exception:
+        raise HTTPException(
+            status_code=503,
+            detail="Native tool discovery is unavailable.",
+            headers={"Cache-Control": "no-store"},
+        ) from None
+    return JSONResponse(
+        content=response.model_dump(mode="json"), headers={"Cache-Control": "no-store"}
+    )
+
+
+@router.post("/native-tool-options/check", response_model=NativeToolCheckResponse)
+async def check_native_tool_compatibility(
+    request: Request,
+    services: Annotated[HttpServices, Depends(get_http_services)],
+    authorization: Annotated[list[str] | None, Header(alias="Authorization")] = None,
+) -> JSONResponse:
+    _require_authority(services, authorization)
+    body = await _native_tool_request(request, NativeToolCheckRequest)
+    try:
+        result = await run_in_threadpool(
+            _require_reader(services).check_native_tool_compatibility, **body.model_dump()
+        )
+        response = NativeToolCheckResponse(**asdict(result))
+        if response.operation_id != body.operation_id:
+            raise ValueError
+    except Exception:
+        # The caller must not assume a transport/settlement failure means no dispatch.
+        response = NativeToolCheckResponse(operation_id=body.operation_id, state="outcome_unknown")
+    return JSONResponse(
+        content=response.model_dump(mode="json"), headers={"Cache-Control": "no-store"}
+    )
+
+
+async def _native_tool_request(request, schema):
+    if request.query_params:
+        raise HTTPException(status_code=422, detail="Native tool request is invalid.")
+    try:
+        body = await parse_bounded_json_body(
+            request, maximum_bytes=2048, reject_duplicate_keys=True
+        )
+        return schema.model_validate(body)
+    except ValidationError:
+        raise HTTPException(status_code=422, detail="Native tool request is invalid.") from None
 
 
 @router.get("/native-tool-options", response_model=NativeToolOptionsResponse)

@@ -12,6 +12,7 @@ import {
 
 const contextual = vi.hoisted(() => ({
   open: vi.fn(async (_subject: unknown) => true),
+  offer: vi.fn(async (_subject: unknown, stillEligible: () => boolean) => stillEligible()),
   hasView: vi.fn((_reference: unknown) => true),
   refreshCatalog: vi.fn(async () => {}),
   invalidate: vi.fn(),
@@ -21,6 +22,7 @@ const contextual = vi.hoisted(() => ({
 vi.mock("../../../host/contextualViews/ContextualPluginViewHost", () => ({
   ContextualPluginViewHost: class {
     open = contextual.open;
+    offer = contextual.offer;
     hasView = contextual.hasView;
     refreshCatalog = contextual.refreshCatalog;
     invalidate = contextual.invalidate;
@@ -65,6 +67,7 @@ const owners: SpatialRecordNeighborhood[] = [];
 
 function context(sessionId = "session", conversationRevision = 1) {
   return {
+    active: true,
     focus: { sessionId, conversationRevision }, neighborhood: null,
     neighborhoodFreshness: "current" as const,
     items: [{ id: "message", braneId: "message", type: "conversation.message", role: "user" as const,
@@ -73,13 +76,14 @@ function context(sessionId = "session", conversationRevision = 1) {
   };
 }
 
-function harness() {
+function harness(eligible?: (identity: string) => Promise<boolean>, stillEligible = () => true,
+  type = recordType) {
   let feedback!: () => void;
   let authorization!: () => void;
   let revision = 1;
   const unexpected = async () => { throw new Error("Unexpected record mutation"); };
   const records: DomainRecordOperations = {
-    listDomainRecordTypes: async () => ({ schemaVersion: 1, recordTypes: [recordType] }),
+    listDomainRecordTypes: async () => ({ schemaVersion: 1, recordTypes: [type] }),
     queryDomainRecords: unexpected, readDomainRecord: unexpected, createDomainRecord: unexpected,
     replaceDomainRecord: unexpected, tombstoneDomainRecord: unexpected,
   };
@@ -95,9 +99,9 @@ function harness() {
     semanticRecords: () => semantic, catalogRevision: () => revision,
     subscribeFeedbackInvalidation(listener) { feedback = listener; return { dispose() {} }; },
     subscribeRelevanceAuthorizationInvalidation(listener) { authorization = listener; return { dispose() {} }; },
-  }, (change) => { if (change === "result") owner.rebuildDomainRecordIndex(); });
+  }, (change) => { if (change === "result") owner.rebuildDomainRecordIndex(); }, eligible, stillEligible);
   owners.push(owner);
-  owner.mount(document.createElement("div"), document.createElement("section"));
+  owner.mount(document.createElement("div"), document.createElement("section"), document.createElement("section"), vi.fn());
   return { owner, query, feedback: () => feedback(), authorization: () => authorization(),
     changeCatalog: () => { revision += 1; owner.sync(context()); } };
 }
@@ -149,6 +153,54 @@ describe("contextual record particles", () => {
     expect(owner.targets.size).toBe(0);
     expect(await owner.openInteractive(identity)).toBe(false);
     expect(contextual.open).not.toHaveBeenCalled();
+  });
+
+  test("offers only the highest-ranked eligible contextual-only subject with no CRUD reader", async () => {
+    const eligible = vi.fn(async () => true);
+    const { owner, query } = harness(eligible);
+    const lower = { ...record, recordId: "lower", versionBraneId: "lower-version" };
+    query.mockResolvedValue({ ...result, records: [lower, record], edges: [
+      { ...result.edges[0]!, targetRecordId: "lower", rank: 2 }, result.edges[0]!,
+    ] });
+    owner.sync(context());
+    await vi.waitFor(() => expect(contextual.offer).toHaveBeenCalledOnce());
+    expect(contextual.offer.mock.calls[0]![0]).toMatchObject({ recordId: record.recordId, observedRevision: record.revision });
+    expect(eligible).toHaveBeenCalledWith(identity);
+    expect(contextual.open).not.toHaveBeenCalled();
+  });
+
+  test("confirmed hidden feedback prevents an automatic offer while explicit activation remains available", async () => {
+    const { owner } = harness(async () => false);
+    owner.sync(context());
+    await vi.waitFor(() => expect(owner.targets.size).toBe(1));
+    expect(contextual.offer).not.toHaveBeenCalled();
+    expect(await owner.open(identity)).toBe(true);
+    expect(contextual.open).toHaveBeenCalledOnce();
+  });
+
+  test("a record with existing CRUD read presentation keeps explicit custom-view activation", async () => {
+    const eligible = vi.fn(async () => true);
+    const { owner } = harness(eligible, () => true, { ...recordType, presentations: [{
+      id: "example.record.read.v1", operation: "read", title: "Record", description: "Read the record", fields: [],
+    }] });
+    owner.sync(context());
+    await vi.waitFor(() => expect(owner.targets.size).toBe(1));
+    expect(eligible).not.toHaveBeenCalled();
+    expect(contextual.offer).not.toHaveBeenCalled();
+    expect(await owner.openInteractive(identity)).toBe(true);
+    expect(contextual.open).toHaveBeenCalledOnce();
+  });
+
+  test("an eligibility read resolving after conversation replacement cannot offer its previous subject", async () => {
+    let resolve!: (eligible: boolean) => void;
+    const eligible = vi.fn(() => new Promise<boolean>(done => { resolve = done; }));
+    const { owner } = harness(eligible);
+    owner.sync(context());
+    await vi.waitFor(() => expect(eligible).toHaveBeenCalledOnce());
+    owner.sync(context("next-conversation"));
+    resolve(true);
+    await Promise.resolve(); await Promise.resolve();
+    expect(contextual.offer).not.toHaveBeenCalled();
   });
 
   test.each(["source plugin", "missing scope"] as const)("rejects custom-only provenance with %s mismatch", async (mismatch) => {

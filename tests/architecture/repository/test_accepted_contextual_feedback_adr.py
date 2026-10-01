@@ -13,6 +13,22 @@ from tests.support.architecture.paths import PROJECT_ROOT
 
 
 class AcceptedContextualFeedbackAdrTests(unittest.TestCase):
+    def test_strong_negative_presentation_is_reversible_and_not_ranking_authority(self):
+        record = next(ADR_DIRECTORY.rglob("ADR-166-*.md")).read_text()
+        text = " ".join(record.split())
+        for phrase in (
+            "Amended in place on 2026-09-28",
+            "negative direction and strength three",
+            "separate from provider scoring and the raw-cosine filter",
+            "current conversation identity and target version",
+            "a later conversation focus does not undo the choice",
+            "Missing, stale or uncertain feedback is not a hide instruction",
+            "hidden-items affordance",
+            "Weaker feedback, neutral feedback and withdrawal do not suppress",
+        ):
+            self.assertIn(phrase, text)
+        self.assertIn("2026-09-28 presentation amendment", (ADR_DIRECTORY / "README.md").read_text())
+
     def test_shared_fact_boundary_is_accepted_and_reciprocal(self):
         records = {number: contents for number, _, contents in adr_records()}
         self.assertEqual(adr_status(records["166"]), "Accepted")

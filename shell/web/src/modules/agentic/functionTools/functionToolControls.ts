@@ -5,6 +5,7 @@ import type {
   FunctionToolDecisionState,
   FunctionToolRetirementState,
 } from "../../../contracts/functionTools/functionToolRuns";
+import { ApprovalObservation } from "./approvalObservation";
 import { ComputerArtifactApprovalControls } from "./computerArtifactApproval";
 import type { WorkspaceElements } from "../workspace/view";
 
@@ -25,6 +26,7 @@ export class FunctionToolRunControls {
   readonly #close = document.createElement("button");
   #turnId: string | undefined;
   #abort = new AbortController();
+  readonly #observations = new ApprovalObservation();
   #initialRevision = 0;
   #initialRunning = false;
   #operationRevision = 0;
@@ -36,6 +38,7 @@ export class FunctionToolRunControls {
     | { stage: "initial" | "operation"; value: FunctionToolConsentReview }
     | undefined;
   #deciding = false;
+  #decisionReviewId: string | undefined;
   #resuming = false;
   #active = false;
   #expiry: ReturnType<typeof setTimeout> | undefined;
@@ -67,7 +70,7 @@ export class FunctionToolRunControls {
     actions.className = "agentic-tool-consent__actions";
     for (const [button, text] of [
       [this.#approve, "Approve"],
-      [this.#conversation, "Allow for this conversation"],
+      [this.#conversation, "Always allow for this conversation"],
       [this.#profile, "Remember for this Profile"],
       [this.#deny, "Deny"],
       [this.#refresh, "Refresh status"],
@@ -115,6 +118,7 @@ export class FunctionToolRunControls {
 
   setActive(active: boolean): void {
     this.#active = active;
+    this.#observations.setActive(active);
     this.#artifact.setActive(active);
     if (active && !this.root.hidden) this.focus();
   }
@@ -148,10 +152,11 @@ export class FunctionToolRunControls {
       this.clearReview();
       this.hide();
       try {
-        this.operations.forgetTurn({
+        // The stable facade returns a rejected promise if authority was retired.
+        void Promise.resolve(this.operations.forgetTurn({
           sessionId: this.sessionId,
           turnId: turn.turnId,
-        });
+        })).catch(() => undefined);
       } catch {
         /* Parent may already be retired. */
       }
@@ -187,12 +192,12 @@ export class FunctionToolRunControls {
   private async observeInitial(signal: AbortSignal): Promise<void> {
     while (!signal.aborted && this.#turnId) {
       try {
-        const observed = await this.operations.observeInitial({
+        const observed = await this.#observations.read(signal, (requestSignal, waitMilliseconds) => this.operations.observeInitial({
           ...this.coordinates(),
           afterRevision: this.#initialRevision,
-          waitMilliseconds: 20_000,
-          signal: boundedSignal(signal, 30_000),
-        });
+          waitMilliseconds,
+          signal: boundedSignal(requestSignal, 30_000),
+        }));
         if (signal.aborted) return;
         this.#initialRevision = observed.revision;
         if (observed.review) this.showReview("initial", observed.review);
@@ -225,6 +230,7 @@ export class FunctionToolRunControls {
           // The canonical session stream supplies the final outcome.
           return;
         }
+        await this.#observations.pause(signal);
       } catch {
         if (!signal.aborted)
           this.unavailable(
@@ -238,12 +244,12 @@ export class FunctionToolRunControls {
   private async observeOperation(signal: AbortSignal): Promise<void> {
     while (!signal.aborted && this.#turnId) {
       try {
-        const observed = await this.operations.observeOperation({
+        const observed = await this.#observations.read(signal, (requestSignal, waitMilliseconds) => this.operations.observeOperation({
           ...this.coordinates(),
           afterRevision: this.#operationRevision,
-          waitMilliseconds: 20_000,
-          signal: boundedSignal(signal, 30_000),
-        });
+          waitMilliseconds,
+          signal: boundedSignal(requestSignal, 30_000),
+        }));
         if (signal.aborted) return;
         this.#operationRevision = observed.revision;
         if (observed.review) this.showReview("operation", observed.review);
@@ -262,6 +268,7 @@ export class FunctionToolRunControls {
           )
             return;
         }
+        await this.#observations.pause(signal);
       } catch {
         if (!signal.aborted)
           this.unavailable(
@@ -276,8 +283,13 @@ export class FunctionToolRunControls {
     stage: "initial" | "operation",
     value: FunctionToolConsentReview,
   ): void {
-    if (this.#deciding || this.#disposed || this.#stopped) return;
+    if (this.#disposed || this.#stopped) return;
     if (this.#review?.value.reviewId === value.reviewId) return;
+    if (this.#deciding && stage !== "operation") return;
+    // A new exact tool review supersedes an older decision's delivery, not
+    // its effect receipt. Its controls cannot wait for that older HTTP reply.
+    this.#deciding = false;
+    this.#decisionReviewId = undefined;
     this.clearReview();
     this.#issue = false;
     this.#review = { stage, value };
@@ -287,7 +299,10 @@ export class FunctionToolRunControls {
       stage === "initial"
         ? "Review the selected model, tools, destinations and limits. Tools use the approval choices shown in the plan."
         : value.rememberScopes?.length
-          ? "Review the complete request. You can allow it once, or allow future arguments to this exact tool and connection. Remembered approval can be revoked."
+          ? "Review the complete request. Allow once approves only this request. Remembered approval permits future arguments to this exact tool and source, including changes or deletions the tool supports. " +
+            (value.rememberScopes.includes("conversation") ? "Conversation approval applies only here with this Profile. " : "") +
+            (value.rememberScopes.includes("profile") ? "Profile approval also applies in other conversations using this Profile. " : "") +
+            "Revoke remembered approval in this Profile’s Permissions."
           : "Review the complete request and destination. Approval applies once to these exact arguments.";
     this.#fingerprint.textContent = `Fingerprint ${value.fingerprint} · Expires ${value.expiresAt}`;
     this.#request.textContent = value.rendering;
@@ -334,6 +349,8 @@ export class FunctionToolRunControls {
     const signal = this.#abort.signal,
       turnId = this.#turnId;
     this.#deciding = true;
+    this.setToolAttention(false);
+    this.#decisionReviewId = review.value.reviewId;
     this.#approve.disabled = this.#deny.disabled = true;
     this.#conversation.disabled = this.#profile.disabled = true;
     this.#stopApproving.disabled = true;
@@ -359,18 +376,25 @@ export class FunctionToolRunControls {
     // A later canonical phase owns the UI; the old initial response must not
     // hide a tool review or release another decision's busy state.
     if (review.stage === "initial" && this.#initialRunning) return;
+    if (this.#decisionReviewId !== review.value.reviewId) return;
+    this.#decisionReviewId = undefined;
     this.#deciding = false;
     // A failed observer has stopped. Keep its recovery action instead of
     // replacing it with a waiting display that no longer has a reader.
-    if (review.stage === "initial" && this.#issue &&
+    if (this.#issue &&
       (outcome === "pending" || outcome === "initialized")) return;
+    if (this.#issue && review.stage === "operation" &&
+      (outcome === "approved" || outcome === "denied")) {
+      this.unavailable("Your decision was received, but tool approval status could not be checked. Refresh status to continue reviewing this turn.");
+      return;
+    }
     this.clearReview();
     if (["initialized", "approved", "denied"].includes(outcome)) {
       this.#issue = false;
       this.hide();
-    } else if (outcome === "pending" && review.stage === "initial") {
+    } else if (outcome === "pending") {
       this.#issue = false;
-      this.#title.textContent = decision === "approve" ? "Starting Run" : "Applying decision";
+      this.#title.textContent = review.stage === "initial" && decision === "approve" ? "Starting Run" : "Applying decision";
       this.#copy.textContent = "Your decision was received. Waiting for confirmation…";
       this.#status.textContent = "";
       this.#request.hidden = this.#fingerprint.hidden = true;
@@ -379,7 +403,7 @@ export class FunctionToolRunControls {
       this.root.hidden = false;
     } else {
       this.unavailable(
-        outcome === "outcome_unknown" || outcome === "pending"
+        outcome === "outcome_unknown"
           ? "The decision could not be confirmed. It will not be sent again. Inspect this turn for its outcome."
           : "This approval is no longer available. Refresh status to inspect the turn.",
       );
@@ -439,7 +463,7 @@ export class FunctionToolRunControls {
     if (this.#stopped) return;
     this.#issue = true;
     this.clearReview();
-    this.#title.textContent = "Approval needs attention";
+    this.#title.textContent = "Approval status unavailable";
     this.#copy.textContent = message;
     this.#status.textContent = "";
     this.#request.hidden = this.#fingerprint.hidden = true;
@@ -450,7 +474,9 @@ export class FunctionToolRunControls {
     this.#stopApproving.disabled = false;
     this.#close.hidden = true;
     this.root.hidden = false;
-    this.setToolAttention(true);
+    // A lost observation is not a current request for a decision. Keep its
+    // recovery visible without announcing that the Run is waiting for consent.
+    this.setToolAttention(false);
     this.focus();
   }
 

@@ -72,10 +72,34 @@ class RemoteChannelCatalogPreflightAdrTests(unittest.TestCase):
             "complete, exactly equivalent canonical observation",
             "fixed 300,000-millisecond observation interval",
             "permanent mismatch quarantine including change-back",
-            "already prepared tool's pinned witness and deadline remain unchanged",
+            "an admitted Run retains its pinned witness and original approved Run deadline",
+            "catalog age alone does not shorten that lifetime",
             "they cannot renew a retained Run",
             "Status, approval and cancellation messages, startup, timers and per-tool "
             "invocations never trigger catalog discovery",
         ):
             with self.subTest(phrase=phrase):
                 self.assertIn(phrase, self.amendment)
+
+    def test_catalog_age_admits_new_runs_without_shortening_original_run_authority(self):
+        text = " ".join(self.companion.split())
+        for phrase in (
+            "Freshness must pass before establishing the exact Run's retained authority",
+            "original finite approved Run/delegation deadline, checked on both clocks",
+            "No later observation replaces that witness",
+            "Skipping catalog age alone is not invocation authority",
+            "Unadmitted preparation, unrelated Runs, restart and lost custody cannot use",
+            "permanent later-mismatch quarantine",
+            "New operation approvals keep their existing maximum of 120 seconds",
+            "reserved operations keep their existing maximum of 60 seconds",
+            "No issued approval or operation is extended",
+            "Existing live/historical Runs and receipts are not migrated",
+            "an unobserved remote change to remain undetected through the original Run lifetime",
+        ):
+            self.assertIn(phrase, text)
+        for adr in (self.agent, self.channel):
+            self.assertEqual(adr_status(adr), "Accepted")
+            self.assertIn("2026-09-30", adr)
+        self.assertIn(
+            "2026-09-30 catalog-lifetime amendment", (ADR_DIRECTORY / "README.md").read_text()
+        )

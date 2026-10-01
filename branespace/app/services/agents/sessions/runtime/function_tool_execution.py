@@ -49,7 +49,13 @@ from branespace.kernel.domain.agents.sessions.session_turns import AgentSessionT
 
 
 def fail_unpublished_function_tool_turn(
-    service, claimed, *, unknown, initial_approval_expired=False
+    service,
+    claimed,
+    *,
+    unknown,
+    initial_approval_expired=False,
+    context_permission_required=False,
+    context_storage_busy=False,
 ):
     """Close a failed launch once, preserving any Run that already exists."""
     home = service._app_home
@@ -76,12 +82,26 @@ def fail_unpublished_function_tool_turn(
         if unknown or current.run_id
         else "function_tool_initial_approval_expired"
         if initial_approval_expired
+        else "function_tool_context_permission_required"
+        if context_permission_required
+        else "function_tool_context_storage_busy"
+        if context_storage_busy
         else "function_tool_initial_unavailable",
         reason=(
             "The Run outcome could not be proven. Inspect the turn before submitting another request."
             if unknown or current.run_id is not None
             else "The approval expired before the Run started. Send your message again when you’re ready to approve."
             if initial_approval_expired
+            else (
+                "The Agent did not start because this attempt requires model or "
+                "conversation-context permission. Review access for its profile."
+            )
+            if context_permission_required
+            else (
+                "The Agent could not start because local storage was busy. "
+                "Your message was saved. Send it again when you’re ready."
+            )
+            if context_storage_busy
             else "The Agent Run could not start. The cause has not been established."
         ),
         agent_run_invocation_id=current.agent_run_invocation_id,
@@ -122,6 +142,7 @@ def execute_function_tool_cli_turn(
     computer_process_gates=None,
     live_control_ready=None,
     answer_snapshot_publisher=None,
+    model_input_capture=None,
 ):
     """Return a freshly proven terminal turn, never a transient provider answer.
 
@@ -138,18 +159,20 @@ def execute_function_tool_cli_turn(
         execute_function_tool_cli_launch,
         activity_sink=activity_sink,
         answer_snapshot_publisher=answer_snapshot_publisher,
+        model_input_capture=model_input_capture,
         **options,
     )
 
 
 def execute_function_tool_remote_turn(
-    custody, *, computer_process_gates=None, live_control_ready=None
+    custody, *, computer_process_gates=None, live_control_ready=None, model_input_capture=None
 ):
     return _execute_turn(
         custody,
         execute_function_tool_remote_launch,
         computer_process_gates=computer_process_gates,
         live_control_ready=live_control_ready,
+        model_input_capture=model_input_capture,
     )
 
 
@@ -163,6 +186,7 @@ def execute_function_tool_web_turn(
     computer_presenter_factory=None,
     live_control_ready=None,
     answer_snapshot_publisher=None,
+    model_input_capture=None,
 ):
     """Use the Web presenter while preserving the same canonical output boundary."""
     options = (
@@ -182,6 +206,7 @@ def execute_function_tool_web_turn(
         artifact_presenter_ready=artifact_presenter_ready,
         activity_sink=activity_sink,
         answer_snapshot_publisher=answer_snapshot_publisher,
+        model_input_capture=model_input_capture,
         **options,
     )
 
@@ -280,6 +305,8 @@ def _execute_turn(custody, launch, *, answer_snapshot_publisher=None, **launch_o
         reason=(
             "The function-tool Run was cancelled."
             if result.state == "cancelled"
+            else "The Run failed while reading its selected Memory."
+            if inspection["reason_code"] == "memory_recall_failed"
             else "The function-tool Run failed."
         )
         if known

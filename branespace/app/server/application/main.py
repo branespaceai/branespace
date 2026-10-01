@@ -45,6 +45,7 @@ from branespace.app.server.application.shell_launch import (
 from branespace.app.server.features.governance.channel_setup.composition import (
     AppChannelSetupEndpoint,
 )
+from branespace.app.services.agents.debugging.capture import AgentModelInputCaptureStore
 from branespace.app.services.agents.runs.sequential.execution.foreground.artifact_handoff import (
     SequentialGeneratedArtifactHandoff,
 )
@@ -475,6 +476,7 @@ def create_server_app(
                     handoff_code=handoff_code,
                     presenter_handoff_code=presenter_handoff_code,
                 )
+    model_input_capture = AgentModelInputCaptureStore()
     sequential_http_metadata = SQLiteSequentialHttpDurableMetadataAdapter(
         app_home=app_home,
     )
@@ -485,6 +487,7 @@ def create_server_app(
         computer_process_gates=computer_execution_process_gates,
         metadata_classifier=sequential_http_metadata,
         generated_artifact_handoff=sequential_generated_artifact_handoff,
+        model_input_capture=model_input_capture,
     )
     sequential_http_owner_factory = ProductionSequentialHttpChallengeOwnerFactory(
         home=app_home,
@@ -505,6 +508,7 @@ def create_server_app(
             metadata_classifier=sequential_http_metadata,
             presenter_registry=web_shell_presenter_registry,
             shell_origin=trusted_shell_origin,
+            model_input_capture=model_input_capture,
         )
     )
     sequential_http_challenge_custody = SequentialHttpChallengeCustodyManager(
@@ -541,6 +545,7 @@ def create_server_app(
         shell_origin=trusted_shell_origin,
         activity_hub=agent_session_activity_hub,
         lifecycle_admission=lifecycle_admission,
+        model_input_capture=model_input_capture,
     )
     sequential_http_endpoint = AppSequentialAgentRunsHttpEndpoint(
         app_home=app_home,
@@ -638,6 +643,8 @@ def create_server_app(
         runtime_ready_reconciliation=reconcile_runtime_ready_profiles,
         function_tool_presets_close=agent_run_endpoints["function_tool_preset_endpoint"].close,
         function_tool_runs_close=agent_run_endpoints["function_tool_web_endpoint"].close,
+        agent_debugger_close=model_input_capture.close,
+        agent_debugger_prune=model_input_capture.prune,
         oauth_setup_close=oauth_endpoint.close,
     )
     services = HttpServices(
@@ -885,6 +892,7 @@ def create_server_app(
     )
     app = create_asgi_app(services=services)
     app.state.plugin_runtime = mounted_runtime
+    app.state.begin_request_drain = lifespan_service.begin_request_drain
     if shell_authority_handoff_url is not None:
         app.state.shell_authority_handoff_launch_url = shell_authority_handoff_url
     if trusted_shell_launch_issuer is not None:

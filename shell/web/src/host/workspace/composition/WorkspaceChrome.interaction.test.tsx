@@ -657,8 +657,9 @@ describe("Shell contribution workspace", () => {
     await waitFor(() => field?.querySelectorAll(".spatial-card").length === 2);
     expect(field?.querySelectorAll(".spatial-card--user")).toHaveLength(1);
     expect(field?.querySelectorAll(".spatial-card--assistant")).toHaveLength(1);
-    expect(field?.querySelectorAll(".spatial-card__header")).toHaveLength(2);
-    expect(field?.querySelectorAll(".spatial-card__footer")).toHaveLength(2);
+    // Each tile keeps exactly one facts strip and one lead after the refresh.
+    expect(field?.querySelectorAll(".spatial-card__strip")).toHaveLength(2);
+    expect(field?.querySelectorAll(".spatial-card__lead")).toHaveLength(2);
     expect(field?.querySelector(".spatial-card--user")).toBe(initialUserCard);
     expect(field?.querySelector(".spatial-card--assistant")).toBe(
       initialAssistantCard,

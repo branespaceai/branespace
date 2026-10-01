@@ -9,6 +9,9 @@ from uuid import uuid4
 from branespace.app.server.features.agents.sequential_agent_run_composition_presets.function_tools import (
     AppFunctionToolPresetEndpoint,
 )
+from branespace.app.services.governance.authorizations.custody.credentials import (
+    OAuthCredentialVault,
+)
 from branespace.app.services.governance.authorizations.lifecycle import refresh
 from branespace.app.services.governance.connections.catalog.authority import (
     RemoteCatalogAuthorityOutcomeUnknown,
@@ -18,6 +21,7 @@ from branespace.app.services.governance.connections.catalog.discovery import (
 )
 from tests.integration.extensions.authorization.catalog import test_oauth_mcp as oauth_fixture
 from tests.support.connections.fixtures import last_event_sequence
+from tests.support.extensions.mcp_gateway import fault_server, reply, tool
 
 from . import test_http_catalog_grants as grant_fixture
 from . import test_http_client_selection as http_fixture
@@ -140,6 +144,162 @@ class CatalogOAuthFailureHttpTests(unittest.TestCase):
     @classmethod
     def tearDownClass(cls):
         oauth_fixture.OAuthMcpCatalogTests.doClassCleanups()
+
+    def _refresh_handoff(self, *, expire_review=False, response=None, continue_review=False):
+        f = oauth_fixture.OAuthMcpCatalogTests()
+        self.addCleanup(f.doCleanups)
+        f.setUp()
+        f.setup_catalog(expires_in=110, allow_refresh=True)
+        profiles = AppFunctionToolPresetEndpoint(
+            app_home=f.home, plugin_source_roots=f.roots, mounted_runtime=f.commands._mounted
+        )
+        self.addCleanup(profiles.close)
+        endpoint = profiles.remote_tools
+        endpoint.catalog._vault = f.vault
+        client = http_fixture.RemoteClientHttpTests.http(self, profiles)
+        base = "/api/v1/agent-tool-remote-sources/" + f.exchange_source.source_brane_id
+        query = {"connection_id": f.connection.connection_id}
+        review_response = client.get(base + "/catalog-authority", params=query)
+        self.assertEqual(review_response.status_code, 200, review_response.text)
+        review = review_response.json()
+        command = dict(
+            query,
+            authority_requirement_id=review["authority_requirement_id"],
+            expected_selection_revision=review["selection_revision"],
+            expected_grant_revision=review["grant_revision"],
+            idempotency_key=str(uuid4()),
+        )
+        original_refresh = refresh.refresh_oauth_authorization
+        completed = []
+        clock = endpoint._authority._clock
+        deadline = endpoint._authority._requirements[review["authority_requirement_id"]].deadline
+
+        def after_refresh(**values):
+            result = original_refresh(**values)
+            completed.append(result.lifecycle.state)
+            return result
+
+        def observed_clock():
+            return deadline if expire_review and completed else clock()
+
+        with (
+            f.network(
+                (
+                    response
+                    if response is not None
+                    else {
+                        "access_token": "handoff.rotated.private.fixture",
+                        "token_type": "Bearer",
+                        "expires_in": 3600,
+                    },
+                )
+            ),
+            patch.object(
+                refresh, "OAuthCredentialVault", side_effect=lambda: OAuthCredentialVault(f.vault)
+            ),
+            patch.object(refresh, "refresh_oauth_authorization", side_effect=after_refresh),
+            patch.object(endpoint._authority, "_clock", side_effect=observed_clock),
+            patch.object(endpoint._authority._options, "_clock", side_effect=observed_clock),
+            fault_server(
+                f.http, lambda body, _: reply(body, {"tools": [tool("echo")]})
+            ) as requests,
+        ):
+            result = client.post(base + "/catalog-operations", json=command)
+            if continue_review:
+                self.assertEqual(result.status_code, 409, result.text)
+                renewed = client.get(base + "/catalog-authority", params=query)
+                self.assertEqual(renewed.status_code, 200, renewed.text)
+                current = renewed.json()
+                self.assertEqual(current["grant_revision"], review["grant_revision"])
+                self.assertEqual(current["selection_revision"], review["selection_revision"])
+                self.assertNotEqual(
+                    current["authority_requirement_id"], review["authority_requirement_id"]
+                )
+                f.continuation = client.post(
+                    base + "/catalog-operations",
+                    json=command
+                    | {
+                        "authority_requirement_id": current["authority_requirement_id"],
+                        "idempotency_key": str(uuid4()),
+                    },
+                )
+        latest = client.get(base + "/catalog-operations", params=query)
+        self.assertEqual(latest.status_code, 200, latest.text)
+        self.assertEqual(len(f.sockets), 1)
+        self.assertNotIn("private.fixture", result.text)
+        self.assertEqual(result.headers["cache-control"], "no-store")
+        return result, latest.json()["operation"], completed, len(requests), f
+
+    def test_real_oauth_refresh_then_fresh_review_reaches_catalog_once(self):
+        result, latest, completed, calls, f = self._refresh_handoff()
+        self.assertEqual(result.status_code, 200, result.text)
+        self.assertEqual(latest["status"], "observed")
+        self.assertEqual(completed, ["ready"])
+        self.assertEqual(calls, 1)
+        self.assertEqual(f.inspect().binding, f.authorization.binding)
+
+    def test_real_successful_refresh_then_expired_review_is_known_catalog_conflict(self):
+        result, latest, completed, calls, f = self._refresh_handoff(expire_review=True)
+        self.assertEqual(completed, ["ready"])
+        self.assertEqual(f.inspect().pointer["bundle_revision"], 2)
+        self.assertEqual(f.inspect().binding, f.authorization.binding)
+        self.assertIsNone(latest)
+        self.assertEqual(calls, 0)
+        self.assertEqual(result.status_code, 409, result.text)
+        self.assertEqual(result.json(), {"detail": "remote_catalog_review_expired_after_refresh"})
+
+    def test_real_uncertain_refresh_remains_unknown_without_catalog_dispatch(self):
+        result, latest, completed, calls, f = self._refresh_handoff(response={})
+        self.assertEqual(completed, ["outcome_unknown"])
+        self.assertTrue(f.inspect().lease.unresolved)
+        self.assertIsNone(latest)
+        self.assertEqual(calls, 0)
+        self.assertEqual(result.status_code, 503, result.text)
+
+    def test_new_review_after_confirmed_renewal_completes_first_catalog_without_refresh_replay(
+        self,
+    ):
+        _, latest, completed, calls, f = self._refresh_handoff(
+            expire_review=True, continue_review=True
+        )
+        self.assertEqual(f.continuation.status_code, 200, f.continuation.text)
+        self.assertEqual(latest["status"], "observed")
+        self.assertEqual(completed, ["ready"])
+        self.assertEqual(calls, 1)
+        self.assertEqual(f.inspect().pointer["bundle_revision"], 2)
+
+    def test_real_scope_change_requires_reauthorization_without_catalog_dispatch(self):
+        result, latest, completed, calls, f = self._refresh_handoff(
+            response={
+                "access_token": "handoff.reduced.private.fixture",
+                "token_type": "Bearer",
+                "expires_in": 3600,
+                "scope": "",
+            }
+        )
+        self.assertEqual(completed, ["action_required"])
+        self.assertEqual(f.inspect().pointer, f.authorization.pointer)
+        self.assertIsNone(latest)
+        self.assertEqual(calls, 0)
+        self.assertEqual(result.status_code, 409, result.text)
+        self.assertEqual(result.json(), {"detail": "remote_oauth_reauthorization_required"})
+
+    def test_real_short_renewal_is_known_unready_without_catalog_dispatch(self):
+        result, latest, completed, calls, _ = self._refresh_handoff(
+            response={
+                "access_token": "handoff.short.private.fixture",
+                "token_type": "Bearer",
+                "expires_in": 110,
+            }
+        )
+        self.assertEqual(completed, ["ready"])
+        self.assertIsNone(latest)
+        self.assertEqual(calls, 0)
+        self.assertEqual(result.status_code, 200, result.text)
+        self.assertEqual(
+            (result.json()["status"], result.json()["dispatch_status"]),
+            ("unavailable", "not_started"),
+        )
 
     def test_oauth_refresh_failure_before_catalog_reservation_remains_unavailable(self):
         f = oauth_fixture.OAuthMcpCatalogTests()

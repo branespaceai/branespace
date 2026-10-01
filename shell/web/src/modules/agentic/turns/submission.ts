@@ -358,7 +358,12 @@ export class TurnSubmissionController {
             JSON.stringify(prepared) !== JSON.stringify(toolSelection) ||
             this.options.session.selected?.summary.sessionId !== session.summary.sessionId ||
             this.options.session.selected.summary.activeTurnId !== null) {
-            renderNotice(elements.result, "Your message has not been sent.", "warning");
+            const reason = checking.signal.aborted ? "The tool check was cancelled or interrupted."
+              : !this.options.profiles.selectedProfileMatches(profile) ? "The selected profile changed during the tool check. Check the profile before sending again."
+              : this.options.session.selected?.summary.activeTurnId != null ? "This conversation is already working. Wait for its current turn to finish."
+              : this.options.profiles.toolProfiles?.requiresAttention ? "Review the tool access details before continuing."
+              : "The tool check did not complete for the selected profile. Check the profile before sending again.";
+            renderNotice(elements.result, `Your message has not been sent. ${reason}`, "warning");
             return;
           }
           toolSelection = prepared;

@@ -116,6 +116,7 @@ class _SequentialAgentForegroundExecutionOwner:
         cancellation_slot: _SequentialAgentLiveCancellationControlSlot | None,
         approval_presenter_factory: Callable[..., object] | None,
         live_control_ready: Callable[..., None] | None,
+        model_input_capture=None,
     ) -> None:
         if (
             _guard is not _FOREGROUND_EXECUTION_GUARD
@@ -136,6 +137,7 @@ class _SequentialAgentForegroundExecutionOwner:
             raise TypeError(_FOREGROUND_EXECUTION_UNAVAILABLE)
         self._coordinator = SequentialAgentRunCoordinator(
             _live_control_slot=cancellation_slot,
+            model_input_capture=model_input_capture,
             _http_hooks=(
                 None
                 if approval_presenter_factory is None or live_control_ready is None
@@ -365,6 +367,7 @@ def _open_sequential_agent_foreground_execution_owner(
     cancellation_slot: _SequentialAgentLiveCancellationControlSlot | None = None,
     approval_presenter_factory: Callable[..., object] | None = None,
     live_control_ready: Callable[..., None] | None = None,
+    model_input_capture=None,
 ) -> _SequentialAgentForegroundExecutionOwner:
     owner = None
     with suppress(Exception):
@@ -373,6 +376,7 @@ def _open_sequential_agent_foreground_execution_owner(
             cancellation_slot=cancellation_slot,
             approval_presenter_factory=approval_presenter_factory,
             live_control_ready=live_control_ready,
+            model_input_capture=model_input_capture,
         )
     cancellation_slot = None
     approval_presenter_factory = None
@@ -718,6 +722,7 @@ def _execute_consumed_sequential_agent_run_foreground(
     cancellation_slot: _SequentialAgentLiveCancellationControlSlot | None,
     approval_presenter_factory: Callable[..., object] | None = None,
     live_control_ready: Callable[..., None] | None = None,
+    model_input_capture=None,
     activity_sink: _SequentialAgentActivitySink | None = None,
     output_workspace: AgentSessionOperationWorkspace | None = None,
 ) -> SequentialAgentRunExecutionResult:
@@ -755,6 +760,7 @@ def _execute_consumed_sequential_agent_run_foreground(
             )
         executed = SequentialAgentRunCoordinator(
             _live_control_slot=cancellation_slot,
+            model_input_capture=model_input_capture,
             _output_workspace=output_workspace,
             _http_hooks=(
                 None

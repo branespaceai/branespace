@@ -10,6 +10,9 @@ from branespace.app.services.operational_failures.relevance import problem_key
 from branespace.app.services.relevance.maintenance.contracts import (
     RelevanceHostProjectionMaintenanceState as State,
 )
+from branespace.app.services.relevance.maintenance.contracts import (
+    RelevanceHostProjectionSourceAdvanced,
+)
 from branespace.app.services.relevance.maintenance.service import (
     RelevanceHostProjectionMaintenanceService,
 )
@@ -159,6 +162,85 @@ class MaintenanceDatabaseContentionTests(TestCase):
         self.assertEqual(len(self.owner.requests), 2)
         self.assertIsNone(commands.read_active_failure(self.home, problem_key(self.record)))
 
+    def test_source_growth_during_planning_yields_without_failure_and_resumes(self):
+        with (
+            patch.object(
+                self.owner,
+                "prepare_for_record",
+                side_effect=(RelevanceHostProjectionSourceAdvanced("source grew before count")),
+            ),
+            self.assertNoLogs("branespace.app.services.relevance.maintenance", level="WARNING"),
+        ):
+            attempt = self.owner.run_once()
+        self.assertEqual(attempt.state, State.RETRY)
+        self.assertEqual(attempt.reason_code, "relevance.maintenance.source_advanced_before_plan")
+        self.assertFalse(attempt.more_work)
+        current = self._record(self.record.job_id)
+        self.assertEqual(current.lifecycle_state, Lifecycle.ACTIVE)
+        self.assertIsNone(current.inflight_operation)
+        self.assertEqual(current.checkpoint, self.record.checkpoint)
+        self.assertEqual(self.owner.requests, [])
+        self.assertIsNone(commands.read_active_failure(self.home, problem_key(current)))
+        self.assertEqual(
+            [self.owner.run_once().state for _ in range(4)],
+            [State.APPLIED, State.FINALIZED, State.PROMOTION_RESERVED, State.PROMOTED],
+        )
+        self.assertEqual(len(self.owner.requests), 2)
+
+    def test_source_growth_does_not_supply_inflight_recovery_or_permission(self):
+        with patch.object(
+            self.owner,
+            "prepare_for_record",
+            side_effect=(RelevanceHostProjectionSourceAdvanced("source grew before count")),
+        ):
+            self.assertEqual(self.owner.run_once().state, State.RETRY)
+        self._revoke()
+        self.assertEqual(self.owner.run_once().state, State.INVALIDATED)
+        self.assertEqual(self.owner.requests, [])
+
+    def test_source_growth_marker_during_recovery_does_not_authorize_safe_replan(self):
+        self.owner.fail_next_execute = True
+        self.assertEqual(self.owner.run_once().state, State.RETRY)
+        before = self._record(self.record.job_id)
+        with patch.object(
+            self.owner,
+            "prepare_recovery_for_record",
+            side_effect=(RelevanceHostProjectionSourceAdvanced("not a safe pre-dispatch read")),
+        ):
+            result = self.owner.run_once()
+        self.assertNotEqual(result.reason_code, "relevance.maintenance.source_advanced_before_plan")
+        self.assertEqual(
+            self._record(self.record.job_id).inflight_operation, before.inflight_operation
+        )
+        self.assertEqual(len(self.owner.requests), 1)
+
+    def test_source_growth_after_receipt_keeps_completed_checkpoint_without_replay(self):
+        revalidate = self.owner.revalidate_prepared
+        validations = 0
+
+        def revalidate_with_late_source_growth(**values):
+            nonlocal validations
+            validations += 1
+            if validations == 2:
+                raise RelevanceHostProjectionSourceAdvanced("source grew after receipt")
+            return revalidate(**values)
+
+        with (
+            patch.object(self.owner, "revalidate_prepared", revalidate_with_late_source_growth),
+            self.assertNoLogs("branespace.app.services.relevance.maintenance", level="WARNING"),
+        ):
+            self.assertEqual(self.owner.run_once().state, State.APPLIED)
+        current = self._record(self.record.job_id)
+        self.assertIsNone(current.inflight_operation)
+        self.assertEqual(current.checkpoint.indexed_through_revision, 1)
+        self.assertIsNotNone(current.checkpoint.provider_receipt_digest)
+        self.assertIsNone(commands.read_active_failure(self.home, problem_key(current)))
+        self.assertEqual(
+            [self.owner.run_once().state for _ in range(3)],
+            [State.FINALIZED, State.PROMOTION_RESERVED, State.PROMOTED],
+        )
+        self.assertEqual(len(self.owner.requests), 2)
+
     def test_revoked_grant_after_wait_prevents_dispatch(self):
         self._assert_waiting(self._contended_attempt("operation"))
         self._revoke()
@@ -167,6 +249,59 @@ class MaintenanceDatabaseContentionTests(TestCase):
         self.assertEqual(result.reason_code, "relevance.maintenance.permission_revoked")
         self.assertEqual(self.owner.requests, [])
         self.assertEqual(self._record(self.record.job_id).lifecycle_state, Lifecycle.INVALIDATED)
+
+    def test_busy_receipt_checkpoint_recovers_exact_receipt_even_after_revocation(self):
+        logger = "branespace.app.services.relevance.maintenance.diagnostics"
+        with closing(connect_existing_database(database_path(self.home))) as blocker:
+            invoke = self.owner._invoke_worker
+
+            def finish_then_block_checkpoint(**values):
+                receipt = invoke(**values)
+                blocker.execute("BEGIN IMMEDIATE")
+                return receipt
+
+            for phase in ("execute", "recover_receipt"):
+                with (
+                    patch.object(
+                        self.owner, "_invoke_worker", side_effect=finish_then_block_checkpoint
+                    ),
+                    self.assertNoLogs(logger, level="WARNING"),
+                ):
+                    try:
+                        self._assert_waiting(self.owner.run_once())
+                    finally:
+                        blocker.execute("ROLLBACK")
+                record = self._record(self.record.job_id)
+                self.assertIsNotNone(record.inflight_operation)
+                self.assertEqual(record.checkpoint.revision, 0)
+                self.assertEqual(self.owner.requests[-1]["phase"], phase)
+                self.assertIsNone(commands.read_active_failure(self.home, problem_key(record)))
+            operation = record.inflight_operation
+        self._revoke()
+        self.assertEqual(self.owner.run_once().state, State.RECOVERED)
+        settled = self._record(self.record.job_id)
+        self.assertIsNone(settled.inflight_operation)
+        self.assertEqual(settled.checkpoint.settled_operation_id, operation.operation_id)
+        self.assertEqual(
+            [request["phase"] for request in self.owner.requests],
+            ["execute", "recover_receipt", "recover_receipt"],
+        )
+        self.assertEqual(self.owner.run_once().state, State.INVALIDATED)
+
+    def test_post_receipt_planner_marker_is_not_misreported_as_database_wait(self):
+        revalidate = self.owner.revalidate_prepared
+
+        def reject_after_checkpoint(**values):
+            if values["record"].checkpoint.provider_receipt_digest is not None:
+                raise SQLiteWriteAdmissionBusy("planner marker is not write-admission proof")
+            return revalidate(**values)
+
+        with patch.object(self.owner, "revalidate_prepared", side_effect=reject_after_checkpoint):
+            result = self.owner.run_once()
+        self.assertEqual(
+            result.reason_code, "relevance.maintenance.provider_receipt_settlement_retry"
+        )
+        self.assertIsNone(self._record(self.record.job_id).inflight_operation)
 
     def test_busy_recovery_admission_keeps_failure_and_never_redispatches(self):
         self.owner.fail_next_execute = True

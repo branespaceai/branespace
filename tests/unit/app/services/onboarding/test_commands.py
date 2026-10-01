@@ -24,6 +24,45 @@ STANDARD_MEMORY_SETTINGS = "branespace.app.services.onboarding.standard_memory_s
 
 
 class OnboardingCommandTests(unittest.TestCase):
+    def test_new_cloud_inference_keeps_an_independent_embedding_selection(self) -> None:
+        for key, plugin in (("google", "gemini"), ("anthropic", "anthropic")):
+            with self.subTest(provider=key):
+                plan = compile_onboarding_plan(
+                    inference_provider_key=key,
+                    inference_model_id="account-discovered-future-model",
+                    inference_settings={},
+                    inference_secret_values={"api_key": "fixture-only-key"},
+                    embedding_provider_key="ollama",
+                    embedding_model_id="local-embedding-model",
+                    embedding_settings={},
+                    embedding_secret_values={},
+                )
+                self.assertEqual(
+                    plan.inference_preset.model_provider_id,
+                    f"ai.branespace.provider.{plugin}.default",
+                )
+                self.assertEqual(plan.inference_preset.model_id, "account-discovered-future-model")
+                self.assertEqual(
+                    plan.embedding_preset.embedding_provider_id,
+                    "ai.branespace.provider.ollama.embedding",
+                )
+                self.assertEqual(len(plan.connections), 2)
+                self.assertNotIn("fixture-only-key", repr(plan))
+
+    def test_new_cloud_inference_does_not_advertise_embedding_support(self) -> None:
+        for key in ("google", "anthropic"):
+            with self.subTest(provider=key), self.assertRaises(OnboardingCommandError):
+                compile_onboarding_plan(
+                    inference_provider_key=key,
+                    inference_model_id="account-model",
+                    inference_settings={},
+                    inference_secret_values={"api_key": "fixture-only-key"},
+                    embedding_provider_key=key,
+                    embedding_model_id="invented-embedding-model",
+                    embedding_settings={},
+                    embedding_secret_values={"api_key": "fixture-only-key"},
+                )
+
     def test_activation_failure_identifies_exact_plugin_for_review(self) -> None:
         plugin_id = "example.semantic_source"
         entry = plugin_entry(enabled=True, lifecycle_version="0.1.7")

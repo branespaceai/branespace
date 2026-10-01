@@ -43,8 +43,15 @@ MODEL_INFER_CONTEXTUAL_TOOLS_V2_CONTRACT_DIGEST = (
 )
 MODEL_INFER_CONTEXTUAL_TOOLS_V2_SEMANTIC_PROFILE_ID = "model.infer.semantics.contextual_tools.v2"
 MODEL_INFER_CONTEXTUAL_TOOLS_V2_REQUEST_SCHEMA_ID = "model.infer.request.contextual_tools.v2"
+MODEL_INFER_CONTEXTUAL_TOOLS_V3_CONTRACT_ID = "model.infer.contextual_tools.v3"
+MODEL_INFER_CONTEXTUAL_TOOLS_V3_CONTRACT_DIGEST = (
+    "sha256:bc67f8a7cd97b373c82e499cbefd9c70ee39f04e65a74a031f0b2a16bad8687b"
+)
+MODEL_INFER_CONTEXTUAL_TOOLS_V3_SEMANTIC_PROFILE_ID = "model.infer.semantics.contextual_tools.v3"
+MODEL_INFER_CONTEXTUAL_TOOLS_V3_REQUEST_SCHEMA_ID = "model.infer.request.contextual_tools.v3"
 MODEL_INFER_TOOLS_RESPONSE_SCHEMA_ID = "model.infer.response.tools.v1"
 MODEL_INFER_TOOLS_CONTRACT_STEWARD_PLUGIN_ID = "ai.branespace.core.models"
+MAX_MODEL_INSTRUCTIONS_BYTES = 262_144
 
 _TOOL_FIELDS = frozenset({"tool_definitions", "tool_definition_set_digest", "tool_exchange"})
 _BASE_FIELDS = frozenset({"schema_version", "input", "generation", "model", "metadata"})
@@ -63,6 +70,19 @@ def validate_contextual_model_infer_tools_v2_request_payload(value: Any) -> Mapp
     return _validate_model_infer_tools_request_payload(
         value, contextual=True, schema_version=2, require_artifact=False
     )
+
+
+def validate_contextual_model_infer_tools_v3_request_payload(value: Any) -> Mapping[str, Any]:
+    if not isinstance(value, Mapping) or "instructions" not in value:
+        raise AgentToolContractValidationError("invalid_model_tools_request")
+    instructions = bounded_text(value["instructions"], MAX_MODEL_INSTRUCTIONS_BYTES, minimum=1)
+    if not instructions.strip():
+        raise AgentToolContractValidationError("invalid_model_tools_request")
+    context = {key: item for key, item in value.items() if key != "instructions"}
+    validated = _validate_model_infer_tools_request_payload(
+        context, contextual=True, schema_version=3, require_artifact=False
+    )
+    return freeze_json_like(dict(validated) | {"instructions": instructions})
 
 
 def _validate_model_infer_tools_request_payload(
@@ -163,6 +183,22 @@ class ContextualModelInferenceToolsRequestV2:
 
     @classmethod
     def from_payload(cls, value: Any) -> ContextualModelInferenceToolsRequestV2:
+        return cls(value)
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class ContextualModelInferenceToolsRequestV3:
+    """Explicit Engine instructions stay separate from optional-artifact context."""
+
+    payload: Mapping[str, Any]
+
+    def __post_init__(self) -> None:
+        object.__setattr__(
+            self, "payload", validate_contextual_model_infer_tools_v3_request_payload(self.payload)
+        )
+
+    @classmethod
+    def from_payload(cls, value: Any) -> ContextualModelInferenceToolsRequestV3:
         return cls(value)
 
 

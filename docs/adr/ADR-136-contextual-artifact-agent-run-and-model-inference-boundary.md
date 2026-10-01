@@ -6,6 +6,12 @@ Date: 2026-08-23
 
 Accepted
 
+Amended by ADR-159's owner-approved 2026-09-30 instruction-separation amendment:
+additive contextual-tools v3 separates explicit Engine instructions from context
+while retaining zero to eight optional artifacts and unchanged private custody,
+encoding and egress checks. Old packages stay exact; no placeholder, omission,
+new artifact authority or promotion of artifact content to instructions is added.
+
 Amended by ADR-159's owner-approved 2026-09-26 exact-material acquisition
 amendment for optional contextual-tools v2 Runs. A distinct registered acquisition
 capability and separate exact read/disclosure reviews admit canonical acquired

@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import {
   RelevanceAuthorizationMutationError,
   type RelevanceAuthorizationInspection,
+  type RelevanceAuthorizationFocus,
   type RelevanceMaintenanceAuthorizationInspection,
   type RelevanceAuthorizationOperations,
 } from "../../contracts/relevance/relevanceAuthorizations";
@@ -54,8 +55,13 @@ describe("System relevance permissions panel", () => {
     }] }) });
     const host = mount(api, undefined, false, { onOpenModuleSettings,
       moduleName: id => id === "example.vector" ? "Example Vector" : undefined });
-    await waitFor(() => host.textContent?.includes("Unavailable"));
+    await waitFor(() => host.textContent?.includes("Settings review needed"));
+    const tableBadge = host.querySelector<HTMLElement>("tbody .relevance-permission-state")!;
+    expect(tableBadge.textContent).toBe("Settings review needed");
+    expect(tableBadge.dataset.state).toBe("unavailable");
+    expect(tableBadge.dataset.tone).toBe("warning");
     buttonByLabel(host, "Review permission").click();
+    expect(host.querySelector('[role="dialog"] .relevance-permission-state')?.textContent).toBe("Settings review needed");
     expect(host.textContent).toContain("Example Vector has saved settings for version 1.0.0");
     expect(host.textContent).toContain("active plugin is version 1.1.0");
     expect(host.textContent).not.toContain("Check its plugin and data-location setup");
@@ -180,6 +186,69 @@ describe("System relevance permissions panel", () => {
     buttonByLabel(host, "Refresh permission details").click();
     await waitFor(() => inspectRelevanceAuthorizations.mock.calls.length === 2);
     expect(revokeRelevanceAuthorization).toHaveBeenCalledTimes(1);
+  });
+
+  test.each(["query", "maintenance"] as const)("a confirmed %s grant keeps a failed opposite-category read separate and recoverable", async (kind) => {
+    const queryBefore = inspection("permission_needed", "query_content");
+    const queryAfter = inspection("authorized", "query_content");
+    const maintenanceBefore = maintenanceInspection("permission_needed");
+    const maintenanceAfter = maintenanceInspection("authorized");
+    const queryInspect = vi.fn().mockResolvedValueOnce(queryBefore).mockResolvedValue(queryAfter);
+    const maintenanceInspect = vi.fn().mockResolvedValueOnce(maintenanceBefore).mockResolvedValue(maintenanceAfter);
+    const failedInspect = kind === "query" ? maintenanceInspect : queryInspect;
+    failedInspect.mockRejectedValueOnce(new Error("Projection temporarily unavailable"));
+    const api = operations({
+      inspectRelevanceAuthorizations: queryInspect,
+      inspectRelevanceMaintenanceAuthorizations: maintenanceInspect,
+      grantRelevanceAuthorization: vi.fn().mockResolvedValue(queryAfter),
+      grantRelevanceMaintenanceAuthorization: vi.fn().mockResolvedValue(maintenanceAfter),
+    });
+    const host = mount(api);
+    await waitFor(() => !buttonByLabel(host, "Refresh relevance permissions").disabled);
+    if (kind === "maintenance") button(host, "Semantic indexing").click();
+    buttonByLabel(host, "Review permission").click();
+    button(host, kind === "query" ? "Authorize exact route" : "Authorize host-managed indexing").click();
+    button(host, kind === "query" ? "Confirm authorization" : "Confirm indexing authority").click();
+    await waitFor(() => failedInspect.mock.calls.length === 2 && !buttonByLabel(host, "Close permission details").disabled);
+    const success = kind === "query" ? "The exact relevance route is authorized" : "Host-managed semantic indexing is authorized";
+    expect(host.textContent).toContain(success);
+    expect(host.textContent).not.toContain("Permission change needs attention");
+    buttonByLabel(host, "Close permission details").click();
+    expect(host.textContent).toContain(success);
+    button(host, kind === "query" ? "Semantic indexing" : "Conversation relevance").click();
+    expect(host.textContent).not.toContain(success);
+    expect(host.textContent).toContain(kind === "query" ? "Semantic indexing unavailable" : "Conversation relevance unavailable");
+    buttonByLabel(host, "Review permission").click();
+    const authorizeLabel = kind === "query" ? "Authorize host-managed indexing" : "Authorize exact route";
+    expect(button(host, authorizeLabel).disabled).toBe(true);
+    expect(host.textContent).toContain("Previously loaded details");
+    buttonByLabel(host, "Refresh permission details").click();
+    await waitFor(() => failedInspect.mock.calls.length === 3 && !buttonByLabel(host, "Refresh permission details").disabled);
+    expect(host.textContent).not.toContain("could not load");
+    expect(button(host, kind === "query" ? "Revoke host-managed indexing" : "Revoke exact route").disabled).toBe(false);
+    expect(api.grantRelevanceAuthorization).toHaveBeenCalledTimes(kind === "query" ? 1 : 0);
+    expect(api.grantRelevanceMaintenanceAuthorization).toHaveBeenCalledTimes(kind === "maintenance" ? 1 : 0);
+  });
+
+  test("a failed refresh of the granted category preserves confirmation and blocks stale actions", async () => {
+    const inspect = vi.fn().mockResolvedValueOnce(inspection("permission_needed", "query_content"))
+      .mockRejectedValueOnce(new Error("Projection temporarily unavailable"))
+      .mockResolvedValue(inspection("authorized", "query_content"));
+    const grant = vi.fn().mockResolvedValue(inspection("authorized", "query_content"));
+    const host = mount(operations({ inspectRelevanceAuthorizations: inspect, grantRelevanceAuthorization: grant }));
+    await waitFor(() => !buttonByLabel(host, "Refresh relevance permissions").disabled);
+    buttonByLabel(host, "Review permission").click();
+    button(host, "Authorize exact route").click();
+    button(host, "Confirm authorization").click();
+    await waitFor(() => inspect.mock.calls.length === 2 && !buttonByLabel(host, "Close permission details").disabled);
+    expect(host.textContent).toContain("The exact relevance route is authorized");
+    expect(host.textContent).toContain("Permission details could not be refreshed");
+    expect(host.textContent).not.toContain("Permission change needs attention");
+    expect(button(host, "Revoke exact route").disabled).toBe(true);
+    buttonByLabel(host, "Refresh permission details").click();
+    await waitFor(() => !button(host, "Revoke exact route").disabled);
+    expect(host.textContent).not.toContain("could not load");
+    expect(grant).toHaveBeenCalledTimes(1);
   });
 
   test("inspects host-managed indexing without an active conversation", async () => {
@@ -406,6 +475,55 @@ describe("System relevance permissions panel", () => {
     staleConfirm.click();
     expect(api.grantRelevanceAuthorization).not.toHaveBeenCalled();
     expect(buttonByLabel(host, "Refresh relevance permissions").disabled).toBe(true);
+  });
+
+  test.each(["query", "maintenance"] as const)("equivalent polled focus keeps %s actions enabled and preserves exact-scope review", async (kind) => {
+    const [focus, setFocus] = createSignal<RelevanceAuthorizationFocus>({ sessionId: SESSION_ID });
+    const api = operations({
+      inspectRelevanceAuthorizations: vi.fn().mockResolvedValue(inspection("permission_needed", "query_content")),
+      inspectRelevanceMaintenanceAuthorizations: vi.fn().mockResolvedValue(maintenanceInspection("permission_needed")),
+    });
+    const host = mount(api, undefined, true, { get focus() { return focus(); } });
+    await waitFor(() => !buttonByLabel(host, "Refresh relevance permissions").disabled);
+    if (kind === "maintenance") button(host, "Semantic indexing").click();
+    buttonByLabel(host, "Review permission").click();
+    const authorizeLabel = kind === "query" ? "Authorize exact route" : "Authorize host-managed indexing";
+    const authorize = button(host, authorizeLabel);
+    for (let tick = 0; tick < 4; tick += 1) {
+      setFocus({ sessionId: SESSION_ID });
+      expect(button(host, authorizeLabel)).toBe(authorize);
+      expect(authorize.disabled).toBe(false);
+      await Promise.resolve();
+    }
+    authorize.click();
+    const confirmLabel = kind === "query" ? "Confirm authorization" : "Confirm indexing authority";
+    const confirm = button(host, confirmLabel);
+    setFocus({ sessionId: SESSION_ID });
+    expect(button(host, confirmLabel)).toBe(confirm);
+    expect(confirm.disabled).toBe(false);
+    expect(api.inspectRelevanceAuthorizations).toHaveBeenCalledTimes(1);
+    expect(api.inspectRelevanceMaintenanceAuthorizations).toHaveBeenCalledTimes(1);
+    expect(api.grantRelevanceAuthorization).not.toHaveBeenCalled();
+    expect(api.grantRelevanceMaintenanceAuthorization).not.toHaveBeenCalled();
+  });
+
+  test("equivalent focus does not abort a pending read, but a different turn invalidates it", async () => {
+    const [focus, setFocus] = createSignal<RelevanceAuthorizationFocus>({ sessionId: SESSION_ID });
+    const read = deferred<RelevanceAuthorizationInspection>();
+    const inspect = vi.fn().mockReturnValueOnce(read.promise).mockResolvedValue({ routes: [] });
+    const api = operations({ inspectRelevanceAuthorizations: inspect });
+    const host = mount(api, undefined, true, { get focus() { return focus(); } });
+    const initialSignal = inspect.mock.calls[0]![0].signal as AbortSignal;
+    setFocus({ sessionId: SESSION_ID });
+    expect(initialSignal.aborted).toBe(false);
+    expect(inspect).toHaveBeenCalledTimes(1);
+    const nextFocus = { sessionId: SESSION_ID, turnId: "22222222-2222-4222-8222-222222222222" };
+    setFocus(nextFocus);
+    expect(initialSignal.aborted).toBe(true);
+    expect(inspect.mock.calls[1]![0].focus).toEqual(nextFocus);
+    read.resolve(inspection("permission_needed", "query_content"));
+    await waitFor(() => host.textContent?.includes("No activated source"));
+    expect(host.textContent).not.toContain("Permission needed");
   });
 
   test("closes stale details when the conversation changes and ignores the old result", async () => {

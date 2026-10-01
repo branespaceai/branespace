@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import Annotated, NoReturn
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Request
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
 from fastapi.responses import JSONResponse
 from pydantic import ValidationError
 from starlette.concurrency import run_in_threadpool
@@ -22,6 +22,7 @@ from branespace.surfaces.http.features.extensions.plugin_views.schemas import (
     PluginViewAssetReadRequest,
     PluginViewAssetResponse,
     PluginViewOperationRequest,
+    PluginViewToolResultReadRequest,
     PluginViewTypeCatalogResponse,
 )
 from branespace.surfaces.http.transport.request_validation import (
@@ -33,6 +34,49 @@ router = APIRouter(prefix="/api/v1", tags=["plugin-views"])
 
 NO_STORE_HEADERS = {"Cache-Control": "no-store"}
 MAX_PLUGIN_VIEW_ASSET_REQUEST_BYTES = 16 * 1_024
+
+
+@router.get("/plugin-view-results")
+async def get_plugin_view_results(
+    conversation_id: Annotated[
+        str, Query(pattern=r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
+    ],
+    services: Annotated[HttpServices, Depends(get_http_services)],
+    authorization: Annotated[list[str] | None, Header(alias="Authorization")] = None,
+) -> JSONResponse:
+    require_authority(services, authorization)
+    try:
+        value = await run_in_threadpool(
+            require_endpoint(services).list_tool_results, conversation_id=conversation_id
+        )
+    except PluginViewEndpointUnavailable:
+        raise_http_error(503, "Interactive query results are unavailable.")
+    return JSONResponse(content=dict(value), headers=NO_STORE_HEADERS)
+
+
+@router.post("/plugin-view-results/read")
+async def post_plugin_view_result_read(
+    request: Request,
+    services: Annotated[HttpServices, Depends(get_http_services)],
+    authorization: Annotated[list[str] | None, Header(alias="Authorization")] = None,
+) -> JSONResponse:
+    require_authority(services, authorization)
+    payload = await parse_bounded_json_body(
+        request, maximum_bytes=32 * 1024, reject_duplicate_keys=True, headers=NO_STORE_HEADERS
+    )
+    try:
+        body = PluginViewToolResultReadRequest.model_validate(payload)
+    except ValidationError:
+        raise_http_error(422, "Interactive query result request is invalid.")
+    try:
+        value = await run_in_threadpool(
+            require_endpoint(services).read_tool_result, **body.model_dump()
+        )
+    except PluginViewEndpointUnavailable:
+        raise_http_error(503, "This interactive query result is no longer available.")
+    from branespace.kernel.domain.substrate.json_values import to_json_compatible
+
+    return JSONResponse(content=to_json_compatible(value), headers=NO_STORE_HEADERS)
 
 
 @router.post("/plugin-view-operations/invoke")

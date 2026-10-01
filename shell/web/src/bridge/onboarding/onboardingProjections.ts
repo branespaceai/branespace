@@ -147,6 +147,9 @@ export function rejectOnboardingFailure(value: unknown): void {
 }
 
 function onboardingFailureMessage(failureCode: string): string {
+  if (failureCode === "secret_backend_precondition_unavailable") {
+    return "OS credential storage is unavailable. Check the native credential service on the computer running Branespace.";
+  }
   if (failureCode === "activation_manifest_invalid") {
     return "A required plugin has an invalid manifest and could not be activated. Update or repair the affected plugin before continuing setup.";
   }

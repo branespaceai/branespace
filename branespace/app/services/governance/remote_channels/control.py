@@ -51,7 +51,7 @@ class _ChannelControlAdmission:
             != self.transport.route
         ):
             raise RemoteChannelUnavailable("channel_control_unavailable")
-        return authority.record_control(
+        result = authority.record_control(
             self.binding,
             self.message,
             action=None,
@@ -60,6 +60,8 @@ class _ChannelControlAdmission:
             scope=scope,
             rejection=rejection,
         )
+        self.transport.receive_admitted(connection, authority, self.message, scope)
+        return result
 
     def require_cancel(
         self, *, home, session_id, origin, actor_id, authority_scope, idempotency_key

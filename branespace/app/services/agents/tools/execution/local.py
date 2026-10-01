@@ -117,6 +117,7 @@ class LocalFunctionToolExecutor:
         oauth_context_factory: Callable | None = None,
         oauth_preparation: Callable | None = None,
         execution_context_factory: Callable | None = None,
+        presentation_capture: Callable | None = None,
     ) -> None:
         if (
             type(bindings) is not SavedToolBindingSet
@@ -171,6 +172,7 @@ class LocalFunctionToolExecutor:
         self._oauth_context_factory = oauth_context_factory
         self._oauth_preparation = oauth_preparation
         self._execution_context_factory = execution_context_factory
+        self._presentation_capture = presentation_capture
         self._thread, self._busy, self._closed = get_ident(), False, False
 
     def invoke(
@@ -376,7 +378,13 @@ class LocalFunctionToolExecutor:
                 )
                 frame, admission = None, None
             return self._settle(
-                seal, proposal, move_id, observation, frame, response_admission_digest=admission
+                seal,
+                proposal,
+                move_id,
+                observation,
+                frame,
+                response_admission_digest=admission,
+                presentation=(binding, raw) if frame is not None else None,
             )
         finally:
             if context is not None:
@@ -388,7 +396,15 @@ class LocalFunctionToolExecutor:
             self._busy = False
 
     def _settle(
-        self, seal, proposal, move_id, observation, frame, *, response_admission_digest=None
+        self,
+        seal,
+        proposal,
+        move_id,
+        observation,
+        frame,
+        *,
+        response_admission_digest=None,
+        presentation=None,
     ):
         try:
             staged = self._custody.prepare_known_result(
@@ -397,7 +413,7 @@ class LocalFunctionToolExecutor:
                 frame=frame if frame is not None else observation.to_model_frame(),
                 response_admission_digest=response_admission_digest if frame is not None else None,
             )
-            self._journal.settle(
+            settled = self._journal.settle(
                 seal,
                 observation=observation,
                 result_bytes=0
@@ -406,6 +422,16 @@ class LocalFunctionToolExecutor:
                 response_admission_digest=response_admission_digest,
             )
             result, transcript = self._custody.publish_known_result(staged)
+            if presentation is not None and self._presentation_capture is not None:
+                try:
+                    binding, response = presentation
+                    self._presentation_capture(binding=binding, settled=settled, response=response)
+                except Exception:
+                    # A chart failure cannot erase proved tool settlement or
+                    # invite replay of a possibly effectful business operation.
+                    import logging
+
+                    logging.getLogger(__name__).warning("tool_presentation_capture_unavailable")
             return ToolInvocationResult(observation, result, transcript)
         except BaseException as error:
             report_run_failure(run_id=self._journal._run_id, stage="execution", error=error)

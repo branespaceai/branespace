@@ -13,14 +13,22 @@ In-place amended on 2026-09-22, with ADR-161, after the owner authorized explici
 retirement and rebuilding of an unfinished index while preserving failed-attempt
 history and disclosing possible repeated embedding calls.
 
-In-place amended on 2026-09-25 with owner approval for contract-owned recovery
-from proved response rejection and reconciliation of missed resolution reports.
-ADR-156 records the exact query completion boundary; historical unknown effects
-retain their original meaning.
+In-place amended with owner approval on 2026-09-25 for contract-owned recovery,
+and on 2026-09-28 to separate restored host-local read-only query availability
+from historical uncertainty. ADR-156 records the query boundary; uncertain
+operation receipts retain their original meaning and grant no replay authority.
 
 Clarified on 2026-09-27: incomplete reporting may recover from exact operation
 custody and atomic owner reconciliation; anonymous evidence of lost reporting
 cannot be cleared by an unrelated successful receipt.
+
+Clarified with ADR-161's owner-approved 2026-09-27 amendment: exact current
+non-dispatch closure may preserve proved earlier completed effects. Missing proof
+or any unresolved effect still forbids automatic successors and replay.
+
+Clarified on 2026-09-27 with owner approval: provider-independent Normal/Alternate
+status and contract-owned recovery are mandatory boundaries for the kernel,
+operational-status backend, and every presentation surface.
 
 Amends: ADR-004, ADR-156, ADR-161
 
@@ -133,6 +141,15 @@ Unknown effects permit only admitted inspection or reconciliation, never blind
 retry. Generic MCP may have no available settlement proof and remain unresolved.
 ADR-159/160's Run, Move, custody, token, and no-replay rules remain unchanged.
 
+ADR-161's exact non-dispatch proof may close an unstarted current operation only
+when all earlier dispatches have exact completed receipts, no unresolved operation
+or effect remains, and an atomic terminal tombstone excludes late entry. This
+preserves completed history and the checkpoint; it neither settles an unrelated
+failure nor authorizes a successor without current grants. Missing evidence is
+not non-dispatch proof. This owner-specific rule adds no generic retry authority.
+A fresh authorized generation may recompute confirmed embedding work; it cannot
+replay the exact closed operation or an uncertain effect.
+
 For host-local relevance only, the explicit abandonment proof defined by ADR-161
 may resolve the exact indexing-availability incident. It records the operator's
 decision and confirmed retirement of the unfinished generation; it does not
@@ -156,6 +173,27 @@ conditional resolution port. Plugins supply facts through their admitted
 contracts; they receive no ambient operational-status writer. This rule applies
 equally to unrelated owners and requires no generic dependency scanner.
 
+This is a strict dependency boundary. The operational kernel, status backend and
+dialog must not branch on concrete plugin IDs, native protocols or provider
+implementation details to observe, verify or clear failures. Identifiers may be
+opaque provenance and scope keys or presentation labels; they do not select
+provider-specific lifecycle behavior. Adding a provider for an existing contract
+must not require changes to shared operational-status code.
+
+Plugins report typed facts through their contracts. The existing contract owner
+interprets those facts, validates the affected scope and supplies admitted failure
+or recovery evidence. The shared kernel algorithm compares that evidence with the
+failure identity and captured revision and applies the generic lifecycle. It does
+not interpret arbitrary plugin events or infer provider health. Surfaces project
+the resulting state and admitted action references; they do not decide recovery.
+
+Normal owner workflows must publish available recovery proof for known failures
+without requiring a separate status-dialog action. An omitted recovery integration
+must be fixed at the contract boundary, never replaced by plugin-specific clearing,
+dismissal or retirement behavior in the shared status stack. Owner-defined recovery
+actions still require the exact proof and authority admitted by their contracts;
+an operator's wish to remove a warning is not proof.
+
 A completed operation whose result was withheld is distinct from an operation
 with an uncertain effect. Completion requires owner evidence for the invocation
 and every admitted child effect; a returned envelope alone is insufficient.
@@ -163,7 +201,13 @@ Known result-availability failures may be resolved by a later independently
 authorized, fully validated result for the same affected scope, captured before
 that execution. A different conversation, authority, release or permission scope
 cannot prove that recovery. Unknown operations retain independent evidence and cannot
-be downgraded by a later success. Missing historical proof is never inferred.
+be downgraded by a later success. The bounded query-availability exception below
+changes active availability membership only. Missing historical proof is never inferred.
+
+For continuing operations, the contract owner may prove availability from a
+completed, durably admitted unit of work under that contract. This proves only
+that unit's availability scope, not termination of the surrounding lifetime or
+success of downstream operations. Queueing or liveness alone is insufficient.
 
 Normal owner workflows may publish resolution without an additional repair
 command. If publication was interrupted after durable completion, owner startup
@@ -196,9 +240,17 @@ execution context and proved child-call completion may settle as
 `response_rejected` when release validation fails. It remains unavailable to the
 caller, with a closed host-authored diagnostic for the failed validation stage.
 Unproved child calls, opaque authority-local effects, lost responses and timeout
-remain conservative unknown outcomes. The query owner may resolve a known
-rejection only from a later complete/current accepted query for the same exact
-route, conversation and authority scope; it never reruns a query to obtain that proof.
+remain conservative unknown outcomes. The query owner may restore availability
+from a later complete/current accepted query for the same exact route,
+conversation and authority scope; it never reruns a query to obtain that proof.
+For host-local read-only queries without connection custody, that proof may
+resolve captured availability incidents even when their old attempts remain
+uncertain. Exact durable owner records must bind each incident to that same
+route, provider release, conversation, caller, purpose and permission scope.
+Capture precedes the new execution; resolution compares each captured revision.
+Old receipts and observation outcomes are unchanged; resolution evidence names
+the new query. This grants neither replay nor authority to settle a child effect.
+Authority-local or opaque routes and missing legacy scope evidence are excluded.
 The invocation retains its exact focus digest, while the continuing availability
 scope names the conversation. Current focus advancement can restore availability
 without declaring an old withheld response valid. Local source, generation and

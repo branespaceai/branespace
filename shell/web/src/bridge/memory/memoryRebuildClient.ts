@@ -42,10 +42,11 @@ export function createMemoryRebuildOperations(
   client: TrustedRouteClient,
 ): MemoryRebuildOperations {
   return Object.freeze({
-    async previewMemoryRebuild(request) {
+    async previewMemoryRebuild(request, options = {}) {
       return parsePreview(
         await client.post(`${ROOT}/preview`, {
           ...OPTIONS,
+          signal: options.signal,
           body: body(request),
         }),
         request,
@@ -66,10 +67,10 @@ export function createMemoryRebuildOperations(
         request,
       );
     },
-    async memoryRebuildStatus(jobId) {
+    async memoryRebuildStatus(jobId, options = {}) {
       const id = uuid(jobId);
       const value = record(
-        await client.get(`${ROOT}/${id}`, { maxResponseBytes: 16_384 }),
+        await client.get(`${ROOT}/${id}`, { signal: options.signal, maxResponseBytes: 16_384 }),
       );
       if (
         value.result_state !== "found" ||

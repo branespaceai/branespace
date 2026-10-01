@@ -52,6 +52,9 @@ class _ChannelRouteControls:
                 now=datetime.now(UTC),
                 scope=scope,
             )
+            self.transport.receive_admitted(
+                transactions._connection, authority, message, scope
+            )
         if not fresh:
             return False
         return self.approvals.offer(

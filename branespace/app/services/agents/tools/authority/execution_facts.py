@@ -12,10 +12,14 @@ from typing import NamedTuple
 from branespace.kernel.domain.agents.sequential.contracts.sequential_session_metadata import (
     SEQUENTIAL_COMPUTER_OUTPUT_FLOW_ID,
     SequentialAgentRunBinding,
-    sequential_function_tool_context_egress_scope_v4,
 )
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
+from branespace.kernel.domain.tools.agent.authority.disclosure import (
+    FunctionToolMemoryDisclosureEvidence,
+    sequential_function_tool_context_egress_scope_v5,
+)
 from branespace.kernel.domain.tools.agent.authority.scopes import ModelToolsAuthorityScope
+from branespace.kernel.domain.tools.agent.values.json_values import parse_bounded_json
 
 
 class FunctionToolGrantFacts(NamedTuple):
@@ -30,10 +34,26 @@ class FunctionToolExecutionFacts(NamedTuple):
     caller_plugin_id: str
     model_scope: FunctionToolGrantFacts
     context_scope: FunctionToolGrantFacts
+    memory_evidence_bytes: bytes | None = None
+
+
+def function_tool_context_scope(binding, *, memory=None):
+    """Use the admitted pair's proof, never a caller-supplied permission scope."""
+    from branespace.app.services.agents.runs.sequential.memory.preparation.bound_preparation import (
+        _SequentialBoundMemoryPreparation,
+    )
+
+    if memory is not None and type(memory) is not _SequentialBoundMemoryPreparation:
+        raise ValueError("function_tool_execution_facts_invalid")
+    return sequential_function_tool_context_egress_scope_v5(
+        binding, memory_evidence=None if memory is None else memory.disclosure_evidence()
+    )
 
 
 def admit_function_tool_execution_facts(
     binding: SequentialAgentRunBinding,
+    *,
+    memory_evidence: FunctionToolMemoryDisclosureEvidence | None = None,
 ) -> FunctionToolExecutionFacts:
     """Validate one binding and detach its fixed expected grant coordinates."""
     if type(binding) is not SequentialAgentRunBinding:
@@ -46,7 +66,17 @@ def admit_function_tool_execution_facts(
     model = ModelToolsAuthorityScope(
         payload["model_authority_scope_schema_id"], payload["model_tools_authority_scope"]
     )
-    context = sequential_function_tool_context_egress_scope_v4(detached)
+    evidence_bytes = None
+    if memory_evidence is not None:
+        if type(memory_evidence) is not FunctionToolMemoryDisclosureEvidence:
+            raise ValueError("function_tool_execution_facts_invalid")
+        evidence_bytes = canonical_json_bytes(memory_evidence.payload)
+        memory_evidence = FunctionToolMemoryDisclosureEvidence.from_payload(
+            parse_bounded_json(evidence_bytes.decode("utf-8"), require_canonical=True)
+        )
+    context = sequential_function_tool_context_egress_scope_v5(
+        detached, memory_evidence=memory_evidence
+    )
     return FunctionToolExecutionFacts(
         canonical_json_bytes(payload),
         digest,
@@ -55,6 +85,7 @@ def admit_function_tool_execution_facts(
         FunctionToolGrantFacts(
             context.schema_id, context.digest, canonical_json_bytes(context.payload)
         ),
+        evidence_bytes,
     )
 
 
@@ -67,14 +98,17 @@ def require_function_tool_execution_facts(
     A receiving owner independently joins all supplied values to its binding.
     A tuple or a matching binding digest alone cannot mint different grant facts.
     """
-    current = admit_function_tool_execution_facts(binding)
     if facts is None:
-        return current
+        return admit_function_tool_execution_facts(binding)
     if (
         type(facts) is not FunctionToolExecutionFacts
         or type(facts.binding_bytes) is not bytes
         or type(facts.binding_digest) is not str
         or type(facts.caller_plugin_id) is not str
+        or (
+            facts.memory_evidence_bytes is not None
+            and type(facts.memory_evidence_bytes) is not bytes
+        )
         or any(
             type(scope) is not FunctionToolGrantFacts
             or type(scope.schema_id) is not str
@@ -82,8 +116,22 @@ def require_function_tool_execution_facts(
             or type(scope.payload_bytes) is not bytes
             for scope in (facts.model_scope, facts.context_scope)
         )
-        or facts != current
     ):
+        raise ValueError("function_tool_execution_facts_invalid")
+    try:
+        evidence = (
+            None
+            if facts.memory_evidence_bytes is None
+            else FunctionToolMemoryDisclosureEvidence.from_payload(
+                parse_bounded_json(
+                    facts.memory_evidence_bytes.decode("utf-8"), require_canonical=True
+                )
+            )
+        )
+        current = admit_function_tool_execution_facts(binding, memory_evidence=evidence)
+    except TypeError, ValueError:
+        raise ValueError("function_tool_execution_facts_invalid") from None
+    if facts != current:
         raise ValueError("function_tool_execution_facts_invalid")
     return facts
 

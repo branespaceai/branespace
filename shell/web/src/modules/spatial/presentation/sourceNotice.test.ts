@@ -3,6 +3,8 @@ import type { SpatialRelevanceSourceDiagnostic } from "../../../contracts/releva
 import type { SpatialViewProjection } from "./projection";
 import { semanticSourceNotice } from "./sourceNotice";
 import { SpatialChrome } from "./chrome";
+import { SpatialCards } from "./cards";
+import { SpatialPresentationMedia } from "../media/presentationMedia";
 
 describe("semantic source notices", () => {
   const name = (id: string) => ({ "example.crm": "Customer records", "example.erp": "Inventory" })[id];
@@ -12,7 +14,7 @@ describe("semantic source notices", () => {
       { sourcePluginId: "example.crm", state: "failed", failureCode: "relevance.scoped_grant_unavailable" },
       { sourcePluginId: "example.erp", state: "incomplete", providerState: "ready", coverage: "lagging", freshness: "stale" },
     ]), name);
-    expect(result).toEqual({
+    expect(result).toMatchObject({
       message: "Permission to search Customer records could not be confirmed. Some related items from Inventory may be missing.",
       permissions: true, indexing: true,
     });
@@ -23,14 +25,14 @@ describe("semantic source notices", () => {
     const result = semanticSourceNotice(projection([
       { sourcePluginId: "example.crm", state: "failed", failureCode: "provider.secret_permission_failed" },
     ]), name);
-    expect(result).toEqual({ message: "Related items from Customer records could not be checked.", permissions: false, indexing: true });
+    expect(result).toMatchObject({ message: "Related items from Customer records could not be checked.", permissions: false, indexing: false, failure: true });
     expect(result.message).not.toContain("secret_permission_failed");
   });
 
   test("keeps disabled participation distinct from permission and failure", () => {
     expect(semanticSourceNotice(projection([
       { sourcePluginId: "example.erp", state: "not_participating" },
-    ]), name)).toEqual({ message: "Inventory is not included in related items.", permissions: false, indexing: true });
+    ]), name)).toMatchObject({ message: "Inventory is not included in related items.", permissions: false, indexing: false });
   });
 
   test.each(["refreshing", "degraded"] as const)("does not reuse an old source diagnosis while %s", freshness => {
@@ -40,18 +42,34 @@ describe("semantic source notices", () => {
   });
 
   test("clears recovered source notices and uses source counts when a name is unavailable", () => {
-    expect(semanticSourceNotice(projection([], "complete"), name)).toEqual({ message: "", permissions: false, indexing: false });
+    expect(semanticSourceNotice(projection([], "complete"), name)).toMatchObject({ message: "", permissions: false, indexing: false });
     const value = projection([{ sourcePluginId: "example.private_identifier", state: "failed", failureCode: "relevance.indexing_pending" }]);
     const result = semanticSourceNotice(value, id => id);
-    expect(result.message).toBe("1 source is still being indexed.");
-    expect(result.message).not.toContain("private_identifier");
+    expect(result.message).toBe("");
+    expect(result.pending).toContain("Related items from 1 source have not been checked yet.");
+    expect(result.pending).not.toContain("private_identifier");
   });
 
   test("does not hide partial coverage when canonical verification has no per-source detail", () => {
-    expect(semanticSourceNotice(projection([]), name)).toEqual({
-      message: "Some related records could not be checked.", permissions: false, indexing: true,
+    expect(semanticSourceNotice(projection([]), name)).toMatchObject({
+      message: "Some related records could not be checked.", permissions: false, indexing: false, failure: true,
     });
   });
+
+  test.each(["relevance.query_busy", "relevance.indexing_pending", "relevance.source_refresh_pending"])(
+    "keeps proved pending source %s out of errors and indexing repair",
+    failureCode => {
+      const result = semanticSourceNotice(projection([
+        { sourcePluginId: "example.crm", state: "failed", failureCode },
+        { sourcePluginId: "example.erp", state: "failed", failureCode },
+      ]), name);
+      expect(result.message).toBe("");
+      expect(result.indexing).toBe(false);
+      expect(result.permissions).toBe(false);
+      expect(result.pending).toContain("Customer records and Inventory have not been checked yet");
+      expect(result.failure).toBe(false);
+    },
+  );
 });
 
 describe("generic semantic warning stability", () => {
@@ -71,9 +89,21 @@ describe("generic semantic warning stability", () => {
     const chrome = new SpatialChrome(container, abort.signal, retry, vi.fn(), undefined, undefined,
       id => ({ "example.crm": "Customer records", "example.erp": "Inventory" })[id]);
     chrome.mount();
-    cleanups.push(() => { chrome.dispose(); abort.abort(); });
-    const update = (value: SpatialViewProjection, problem?: "unavailable" | "permission_needed" | "source_unavailable" | "indexing_needs_attention", session = "conversation") =>
-      chrome.updateStatus(value, "reader-only", false, false, problem, true, session);
+    const media = new SpatialPresentationMedia(async () => { throw new Error("Unexpected media read"); }, vi.fn());
+    const cards = new SpatialCards(chrome, media, abort.signal, {
+      isFullSpatial: () => false, isAccelerated: () => false,
+      createFeedbackControls: () => document.createElement("div"), previewSatellite: vi.fn(),
+      selectSatellite: vi.fn(async () => {}), openSatellite: vi.fn(async () => {}),
+      openPrimary: vi.fn(async () => {}), clearSelection: vi.fn(), previewArtifact: vi.fn(async () => false),
+      selectDomainRecord: vi.fn(async () => {}), supportsInteractiveRecord: () => false,
+      openInteractiveRecord: vi.fn(async () => {}), preview: vi.fn(), clearPreview: vi.fn(),
+      toggleSelection: vi.fn(), syncRendererInteraction: vi.fn(),
+    });
+    cleanups.push(() => { cards.dispose(); media.dispose(); chrome.dispose(); abort.abort(); });
+    const update = (value: SpatialViewProjection, problem?: "unavailable" | "permission_needed" | "source_unavailable" | "indexing_needs_attention", session = "conversation", canRetry = true) => {
+      cards.sync(value);
+      chrome.updateStatus(value, "reader-only", false, false, problem, canRetry, session);
+    };
     return { chrome, retry, update };
   }
 
@@ -188,6 +218,119 @@ describe("generic semantic warning stability", () => {
     expect(chrome.status.textContent).toContain("The related-item view could not be displayed");
     update(projection([], "complete"));
     expect(chrome.status.hidden).toBe(true);
+  });
+
+  test("does not turn mixed-source nondispatch into a timed failure or indexing repair", async () => {
+    const { chrome, retry, update } = fixture();
+    update(projection([
+      { sourcePluginId: "example.crm", state: "failed", failureCode: "relevance.query_busy" },
+      { sourcePluginId: "example.erp", state: "failed", failureCode: "relevance.source_refresh_pending" },
+    ]));
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(chrome.status.hidden).toBe(true);
+    expect(chrome.indexingSetup.hidden).toBe(true);
+    expect(retry).not.toHaveBeenCalled();
+  });
+
+  test("keeps zero-result pending coverage and explicit refresh in Related without opening the semantic field", async () => {
+    const { chrome, retry, update } = fixture();
+    const pending = projection([
+      { sourcePluginId: "example.crm", state: "failed", failureCode: "relevance.query_busy" },
+      { sourcePluginId: "example.erp", state: "failed", failureCode: "relevance.source_refresh_pending" },
+    ]);
+    update(pending);
+    expect(chrome.field.hidden).toBe(true);
+    expect(chrome.alternative.hidden).toBe(false);
+    expect(chrome.alternativeList.hidden).toBe(true);
+    expect(chrome.root.dataset.sourcePending).toBe("true");
+    expect(chrome.alternativeLabel.textContent).toBe("Related · incomplete");
+    expect(chrome.alternativeSourceCoverage.textContent).toContain("Customer records and Inventory have not been checked yet");
+    chrome.alternative.open = true;
+    chrome.alternativeSourceRefresh.click();
+    expect(retry).toHaveBeenCalledOnce();
+    update({ ...pending, domainRecordFreshness: "refreshing" });
+    expect(chrome.alternative.hidden).toBe(false);
+    expect(chrome.alternative.open).toBe(true);
+    expect(chrome.alternativeSourceRefresh.disabled).toBe(true);
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(chrome.status.hidden).toBe(true);
+    expect(retry).toHaveBeenCalledOnce();
+    update(projection([], "complete"));
+    expect(chrome.alternative.hidden).toBe(true);
+    expect(chrome.alternativeSourceCoverage.hidden).toBe(true);
+    expect(chrome.root.dataset.sourcePending).toBe("false");
+  });
+
+  test("pending sources do not hide a real permission problem or authorize a disabled refresh", () => {
+    const { chrome, retry, update } = fixture();
+    update(projection([
+      { sourcePluginId: "example.crm", state: "failed", failureCode: "relevance.query_busy" },
+      { sourcePluginId: "example.erp", state: "failed", failureCode: "relevance.scoped_grant_unavailable" },
+    ]), undefined, "conversation", false);
+    expect(chrome.status.textContent).toContain("Permission to search Inventory could not be confirmed.");
+    expect(chrome.status.textContent).not.toContain("Customer records could not be checked");
+    expect(chrome.alternativeSourceRefresh.disabled).toBe(true);
+    chrome.alternativeSourceRefresh.click();
+    expect(retry).not.toHaveBeenCalled();
+  });
+
+  test("keeps pending coverage reachable after earlier particles are replaced by zero results", () => {
+    const { chrome, retry, update } = fixture();
+    update({ ...projection([], "complete"), satelliteById: new Map([["related", {
+      braneId: "related", sessionId: "other", turnId: "turn", role: "user",
+      title: "Earlier result", summary: "Earlier related message", createdAt: "2026-09-28T00:00:00Z",
+      sourceEventSequence: 1, isFocus: false,
+    }]]) });
+    expect(chrome.root.dataset.readerReady).toBe("true");
+    expect(chrome.root.dataset.relatedEmpty).toBe("false");
+    expect(chrome.alternativeList.hidden).toBe(false);
+    const pending = projection([
+      { sourcePluginId: "example.crm", state: "failed", failureCode: "relevance.source_refresh_pending" },
+    ]);
+    update(pending);
+    expect(chrome.root.dataset.readerReady).toBe("true");
+    expect(chrome.root.dataset.relatedEmpty).toBe("true");
+    expect(chrome.root.dataset.sourcePending).toBe("true");
+    expect(chrome.alternative.hidden).toBe(false);
+    expect(chrome.alternativeList.hidden).toBe(true);
+    chrome.alternative.open = true;
+    chrome.alternativeSourceRefresh.click();
+    expect(retry).toHaveBeenCalledOnce();
+    update({ ...pending, domainRecordFreshness: "refreshing" });
+    expect(chrome.root.dataset.relatedEmpty).toBe("true");
+    expect(chrome.alternative.hidden).toBe(false);
+    expect(chrome.alternative.open).toBe(true);
+    expect(chrome.alternativeSourceRefresh.disabled).toBe(true);
+    update(projection([], "complete"));
+    expect(chrome.alternative.hidden).toBe(true);
+    expect(chrome.root.dataset.sourcePending).toBe("false");
+  });
+
+  test.each(["relevance.invocation.source_no_longer_current", "relevance.invocation.provider_failed", "relevance.invocation.deadline_exceeded"])(
+    "does not treat ambiguous or dispatched %s as pending",
+    async failureCode => {
+      const { chrome, retry, update } = fixture();
+      update(projection([{ sourcePluginId: "example.crm", state: "failed", failureCode }]), undefined, "conversation", false);
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(chrome.status.textContent).toContain("Related items from Customer records could not be checked.");
+      expect(chrome.alternativeSourceCoverage.hidden).toBe(true);
+      expect(chrome.status.querySelector(".spatial-retrieval-retry")).toBeNull();
+      expect(retry).not.toHaveBeenCalled();
+    },
+  );
+
+  test("offers explicit retry for a real generic partial failure without inventing an indexing cause", async () => {
+    const { chrome, retry, update } = fixture();
+    update(projection([
+      { sourcePluginId: "example.crm", state: "failed", failureCode: "relevance.invocation.provider_failed" },
+    ]));
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(chrome.status.textContent).toContain("Related items from Customer records could not be checked.");
+    expect(chrome.indexingSetup.hidden).toBe(true);
+    const action = chrome.status.querySelector<HTMLButtonElement>(".spatial-retrieval-retry");
+    expect(action).not.toBeNull();
+    action!.click();
+    expect(retry).toHaveBeenCalledOnce();
   });
 });
 

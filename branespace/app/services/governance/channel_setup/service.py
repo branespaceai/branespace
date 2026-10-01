@@ -284,7 +284,7 @@ class ChannelSetupService:
                     _exact(payload, ())
                     return {
                         "status": "ok",
-                        "message": "Mac setup checked.",
+                        "message": "Host computer setup checked.",
                         "native": self._native(calls),
                     }
                 if operation in ("pause", "revoke"):
@@ -407,7 +407,7 @@ class ChannelSetupService:
                 items.append(
                     _item(
                         "Self conversation",
-                        "Every device on this Apple Account can send !brane commands.",
+                        "Every device signed in to this account can send !brane commands.",
                     )
                 )
         elif operation in ("review_enable", "review_test"):
@@ -523,7 +523,7 @@ class ChannelSetupService:
                     "status": "failed",
                     "message": (
                         "The conversation list could not be read. No message was sent. "
-                        "Go Back to check this Mac's read access and channel helper, "
+                        "Go Back to check the host computer's read access and channel helper, "
                         "then choose a conversation again."
                     ),
                 }

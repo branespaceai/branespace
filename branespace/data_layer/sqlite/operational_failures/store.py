@@ -150,6 +150,25 @@ class SQLiteOperationalFailureStore:
         ).fetchall()
         return tuple(event_from_row(row) for row in rows)
 
+    def list_active_for_scope(
+        self, *, operation: str, scope_id: str, plugin_id: str, limit: int = 128
+    ) -> tuple[OperationalFailure, ...]:
+        """Capture a bounded owner scope; filter before limiting the active projection."""
+        self.require_ready()
+        for value in (operation, scope_id, plugin_id):
+            identity(value)
+        if type(limit) is not int or not 1 <= limit <= 256:
+            raise ValueError("operational failure page is invalid")
+        rows = self._connection.execute(
+            "SELECT payload_json FROM operational_failures WHERE active=1 "
+            "AND json_extract(payload_json,'$.observation.operation')=? "
+            "AND json_extract(payload_json,'$.observation.scope_id')=? "
+            "AND json_extract(payload_json,'$.observation.plugin_id')=? "
+            "ORDER BY failure_id LIMIT ?",
+            (operation, scope_id, plugin_id, limit),
+        ).fetchall()
+        return tuple(self._decode(row["payload_json"]) for row in rows)
+
     def put(
         self,
         failure: OperationalFailure,

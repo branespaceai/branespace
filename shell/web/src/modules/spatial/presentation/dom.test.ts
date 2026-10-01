@@ -52,6 +52,8 @@ describe("spatial plain text and headlines", () => {
       rest: "file.webp. Seasonal only.",
     });
     expect(spatialHeadline("Assistant", "Try again")).toEqual({ lead: "Try again", rest: "" });
+    expect(spatialHeadline("Related answer", "")).toEqual({ lead: "Related answer", rest: "" });
+    expect(spatialHeadline("Assistant", "")).toEqual({ lead: "", rest: "" });
     expect(spatialHeadline("Related answer", "A prior conversation about John von Neumann.")).toEqual({
       lead: "Related answer",
       rest: "A prior conversation about John von Neumann.",

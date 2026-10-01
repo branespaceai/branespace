@@ -29,9 +29,9 @@ COMPUTER_SUPERVISOR_TERMINAL_CLEANUP_CEILING_SECONDS = (
 )
 _CURRENT_PROCESS_ID = os.getpid
 _CLOSE_DESCRIPTOR = os.close
-_WAITPID = os.waitpid
+_WAITPID = getattr(os, "waitpid", None)
 _KILL_EXACT_PROCESS = os.kill
-_WAITPID_NOHANG = os.WNOHANG
+_WAITPID_NOHANG = getattr(os, "WNOHANG", None)
 _FORK_REGISTRY_LOCK = threading.Lock()
 _FORK_SENSITIVE_PROXIES: dict[int, Any] = {}
 _FORK_ENDPOINT_SNAPSHOT: tuple[Any, ...] = ()
@@ -120,6 +120,8 @@ class _ExactChildCustody:
     )
 
     def __init__(self, process: subprocess.Popen[bytes] | None = None) -> None:
+        if not callable(_WAITPID) or type(_WAITPID_NOHANG) is not int:
+            raise RuntimeError("computer supervisor exact child custody is unsupported.")
         object.__setattr__(self, "_creator_pid", _CURRENT_PROCESS_ID())
         object.__setattr__(self, "_lock", threading.RLock())
         object.__setattr__(self, "_pending_process", None)

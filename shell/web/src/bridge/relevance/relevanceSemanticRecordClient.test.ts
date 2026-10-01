@@ -66,6 +66,8 @@ describe("trusted relevance semantic-record bridge", () => {
       [429, undefined, SpatialRelevanceQueryError],
       [503, "relevance.query_busy", SpatialRelevanceQueryError],
       [425, "relevance.indexing_pending", SpatialRelevanceIndexingPending],
+      [425, "relevance.source_refresh_pending", SpatialRelevanceQueryBusy],
+      [503, "relevance.source_refresh_pending", SpatialRelevanceQueryError],
       [425, undefined, SpatialRelevanceQueryError],
       [503, "relevance.indexing_pending", SpatialRelevanceQueryError],
     ] as const) {
@@ -111,10 +113,11 @@ describe("trusted relevance semantic-record bridge", () => {
           focus_session_id: SESSION_ID,
           focus_turn_id: TURN_ID,
           max_results: 24,
+          source_plugin_ids: ["ai.example.records"],
         },
         signal: undefined,
         maxResponseBytes: 4_194_304,
-        errorDetails: { 425: ["relevance.indexing_pending"], 429: ["relevance.query_busy"] },
+        errorDetails: { 425: ["relevance.indexing_pending", "relevance.source_refresh_pending"], 429: ["relevance.query_busy"] },
       },
     );
     expect(domainRecords.listDomainRecordTypes).toHaveBeenCalledTimes(2);
@@ -159,6 +162,37 @@ describe("trusted relevance semantic-record bridge", () => {
     });
     expect(vi.mocked(authorities.listDomainRecordAuthorities).mock.invocationCallOrder[0])
       .toBeLessThan(post.mock.invocationCallOrder[0]!);
+  });
+
+  test("an empty record catalog never falls back to querying all semantic sources", async () => {
+    const post = vi.fn<TrustedRouteClient["post"]>().mockResolvedValue(federation());
+    const records = recordOperations();
+    vi.mocked(records.listDomainRecordTypes).mockResolvedValue({ schemaVersion: 1, recordTypes: [] });
+    await expect(queryRelevanceSemanticRecordNeighborhood(
+      { post } as unknown as TrustedRouteClient, records, authorityOperations(),
+      { focusSessionId: SESSION_ID },
+    )).rejects.toMatchObject({ outcome: "no_routes" });
+    expect(post).not.toHaveBeenCalled();
+    expect(records.readDomainRecord).not.toHaveBeenCalled();
+  });
+
+  test("queries each declared record source once without adding conversation sources", async () => {
+    const post = vi.fn<TrustedRouteClient["post"]>().mockResolvedValue(federation());
+    const records = recordOperations();
+    const catalog = await records.listDomainRecordTypes();
+    vi.mocked(records.listDomainRecordTypes).mockResolvedValue({ schemaVersion: 1, recordTypes: [
+      ...catalog.recordTypes,
+      { ...catalog.recordTypes[0]!, recordTypeId: "example.record.two", stableBraneType: "example.two", versionBraneType: "example.two.version" },
+      { ...catalog.recordTypes[0]!, declaringPluginId: "ai.example.other", recordTypeId: "example.record.other", stableBraneType: "example.other", versionBraneType: "example.other.version" },
+    ] });
+    await queryRelevanceSemanticRecordNeighborhood(
+      { post } as unknown as TrustedRouteClient, records, authorityOperations(),
+      { focusSessionId: SESSION_ID },
+    );
+    expect(post).toHaveBeenCalledOnce();
+    expect(post.mock.calls[0]?.[1]?.body).toMatchObject({
+      source_plugin_ids: ["ai.example.other", "ai.example.records"],
+    });
   });
 
   test.each(["federation", "canonical read"] as const)(

@@ -250,6 +250,7 @@ class RelevanceCoordinatedLane:
     request: RelevanceQueryRequest | None = field(default=None, repr=False)
     response: RelevanceQueryResponse | None = field(default=None, repr=False)
     completion_proven: bool = False
+    source_refresh_required: bool = False
 
     def __post_init__(self) -> None:
         _identifier("source_plugin_id", self.source_plugin_id)
@@ -257,6 +258,8 @@ class RelevanceCoordinatedLane:
             raise ValueError("state must be a relevance coordination lane state.")
         if type(self.completion_proven) is not bool:
             raise ValueError("completion evidence must be an exact boolean.")
+        if type(self.source_refresh_required) is not bool:
+            raise ValueError("source refresh evidence must be an exact boolean.")
         if self.state is RelevanceCoordinationLaneState.NOT_DECLARED:
             if any(
                 value is not None
@@ -314,8 +317,11 @@ class RelevanceCoordinatedLane:
 class RelevanceCoordinationResult:
     lanes: tuple[RelevanceCoordinatedLane, ...] = field(repr=False)
     federation: RelevanceFederationProjection = field(repr=False)
+    source_refresh_pending: bool = False
 
     def __post_init__(self) -> None:
+        if type(self.source_refresh_pending) is not bool:
+            raise ValueError("source admission deferral must be an exact boolean.")
         if type(self.lanes) is not tuple or not all(
             type(lane) is RelevanceCoordinatedLane for lane in self.lanes
         ):
@@ -550,6 +556,7 @@ def coordinate_relevance_query(
             reason_code=reason_code,
             request=request,
             completion_proven=invocation.completion_proven if invocation is not None else False,
+            source_refresh_required=invocation.source_refresh_required if invocation else False,
         )
 
     return RelevanceCoordinationResult(
@@ -865,6 +872,7 @@ def _failed_coordinated_lane(
     reason_code: str,
     request: RelevanceQueryRequest | None = None,
     completion_proven: bool = False,
+    source_refresh_required: bool = False,
 ) -> RelevanceCoordinatedLane:
     dataset = sealed_route.dataset
     return RelevanceCoordinatedLane(
@@ -876,6 +884,7 @@ def _failed_coordinated_lane(
         reason_code=reason_code,
         request=request,
         completion_proven=completion_proven,
+        source_refresh_required=source_refresh_required,
     )
 
 

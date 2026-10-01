@@ -105,6 +105,28 @@ def stage_plugin_runtime_artifacts(
 
     selected_home = _absolute_path(app_home)
     selected_source_root = _absolute_path(source_root)
+    if sys.platform == "win32":
+        from branespace.app.runtime.plugins.artifact_windows import stage
+
+        try:
+            staged = stage(
+                app_home=selected_home,
+                plugin_id=normalized_plugin_id,
+                source_root=selected_source_root,
+                artifact_paths=normalized_paths,
+            )
+        except OSError as exc:
+            raise PluginRuntimeArtifactError(
+                "Windows runtime artifact staging failed closed."
+            ) from exc
+        return StagedPluginRuntimeArtifact(
+            normalized_plugin_id,
+            staged.revision,
+            selected_home
+            / RUNTIME_ARTIFACT_DIRECTORY_NAME
+            / staged.revision.removeprefix("sha256:"),
+            staged.artifacts,
+        )
     with _open_runtime_root(selected_home, create=True) as runtime_root:
         temporary_name, temporary_descriptor = _create_temporary_stage(runtime_root.root_descriptor)
         temporary_exists = True
@@ -199,6 +221,28 @@ def verify_plugin_runtime_artifact_stage(
     normalized_plugin_id = validate_runtime_artifact_plugin_id(plugin_id)
     normalized_revision = validate_runtime_artifact_digest(runtime_artifact_revision)
     selected_home = _absolute_path(app_home)
+    if sys.platform == "win32":
+        from branespace.app.runtime.plugins.artifact_windows import snapshot
+
+        try:
+            verified = snapshot(
+                app_home=selected_home,
+                plugin_id=normalized_plugin_id,
+                revision=normalized_revision,
+                capture_contents=False,
+            )
+        except OSError as exc:
+            raise PluginRuntimeArtifactIntegrityError(
+                "Windows runtime artifact verification failed closed."
+            ) from exc
+        return StagedPluginRuntimeArtifact(
+            normalized_plugin_id,
+            normalized_revision,
+            selected_home
+            / RUNTIME_ARTIFACT_DIRECTORY_NAME
+            / normalized_revision.removeprefix("sha256:"),
+            verified.artifacts,
+        )
     try:
         with _open_runtime_root(selected_home, create=False) as runtime_root:
             artifacts = _verify_stage_by_name(
@@ -235,6 +279,26 @@ def snapshot_plugin_runtime_artifact_stage(
     normalized_plugin_id = validate_runtime_artifact_plugin_id(plugin_id)
     normalized_revision = validate_runtime_artifact_digest(runtime_artifact_revision)
     selected_home = _absolute_path(app_home)
+    if sys.platform == "win32":
+        from branespace.app.runtime.plugins.artifact_windows import snapshot
+
+        try:
+            captured = snapshot(
+                app_home=selected_home, plugin_id=normalized_plugin_id, revision=normalized_revision
+            )
+        except OSError as exc:
+            raise PluginRuntimeArtifactIntegrityError(
+                "Windows runtime artifact snapshot failed closed."
+            ) from exc
+        return PluginRuntimeArtifactSnapshot(
+            normalized_plugin_id,
+            normalized_revision,
+            selected_home
+            / RUNTIME_ARTIFACT_DIRECTORY_NAME
+            / normalized_revision.removeprefix("sha256:"),
+            captured.artifacts,
+            captured.contents,
+        )
     try:
         with _open_runtime_root(selected_home, create=False) as runtime_root:
             inspected = _inspect_stage_by_name(

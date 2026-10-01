@@ -18,6 +18,7 @@ from branespace.app.services.agents.tools.execution.artifact_custody import (
     RunArtifactCustodyIdentity,
 )
 from branespace.kernel.domain.tools.agent.authority.scopes import (
+    INSTRUCTION_CONTEXT_FUNCTION_TOOLS_PROFILE,
     OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE,
 )
 
@@ -30,7 +31,8 @@ def compose_computer_artifact_acquisition(
         native is None
         or process_gates is None
         or not callable(presenter_ready)
-        or live._binding.payload["execution_profile"] != OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE
+        or live._binding.payload["execution_profile"]
+        not in {OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE, INSTRUCTION_CONTEXT_FUNCTION_TOOLS_PROFILE}
         or prepared.remote is not None
     ):
         return False

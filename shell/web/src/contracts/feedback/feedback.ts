@@ -14,6 +14,8 @@ export interface FeedbackAssessment {
   readonly revision: number;
   readonly direction: -1 | 0 | 1;
   readonly strength: 0 | 1 | 2 | 3;
+  /** The target version actually observed by the stored assessment. */
+  readonly observedTargetVersionId?: string;
 }
 
 export interface FeedbackOperations {

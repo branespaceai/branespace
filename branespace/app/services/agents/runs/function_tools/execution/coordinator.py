@@ -89,6 +89,9 @@ from branespace.app.services.agents.runs.sequential.execution.terminal.terminali
 from branespace.app.services.agents.runs.sequential.memory.execution.observation import (
     SequentialMemoryObservationResult,
 )
+from branespace.app.services.agents.runs.sequential.preparation.session.diagnostics import (
+    report_run_failure,
+)
 from branespace.app.services.agents.tools.authority.admission import (
     FunctionToolLeafScope,
     FunctionToolRunAdmission,
@@ -155,6 +158,7 @@ def execute_function_tool_cli_launch(
     computer_process_gates=None,
     live_control_ready=None,
     provisional_response_ready=None,
+    model_input_capture=None,
 ):
     """Execute once on the consent owner's thread; release output only after closure."""
     return _execute_function_tool_launch(
@@ -166,6 +170,7 @@ def execute_function_tool_cli_launch(
         computer_presenter_factory=lambda *_: LocalSequentialComputerOperationApprovalPresenter(),
         live_control_ready=live_control_ready,
         provisional_response_ready=provisional_response_ready,
+        model_input_capture=model_input_capture,
     )
 
 
@@ -179,6 +184,7 @@ def execute_function_tool_web_launch(
     computer_presenter_factory=None,
     live_control_ready=None,
     provisional_response_ready=None,
+    model_input_capture=None,
 ):
     """Attach the actual Web tool presenter before the first worker model request.
 
@@ -198,6 +204,7 @@ def execute_function_tool_web_launch(
         computer_presenter_factory=computer_presenter_factory or (lambda *_: None),
         live_control_ready=live_control_ready,
         provisional_response_ready=provisional_response_ready,
+        model_input_capture=model_input_capture,
     )
 
 
@@ -208,6 +215,7 @@ def execute_function_tool_remote_launch(
     computer_process_gates=None,
     live_control_ready=None,
     provisional_response_ready=None,
+    model_input_capture=None,
 ):
     from branespace.app.services.governance.remote_channels.computer_presenter import (
         _RemoteComputerPresenter,
@@ -232,6 +240,7 @@ def execute_function_tool_remote_launch(
         ),
         live_control_ready=live_control_ready,
         provisional_response_ready=provisional_response_ready,
+        model_input_capture=model_input_capture,
     )
 
 
@@ -246,6 +255,7 @@ def _execute_function_tool_launch(
     live_control_ready,
     provisional_response_ready,
     artifact_presenter_ready=None,
+    model_input_capture=None,
 ):
     if (
         type(custody) is not FunctionToolInitialLaunchCustody
@@ -332,6 +342,7 @@ def _execute_function_tool_launch(
                 vault=vault,
                 presenter_ready=presenter_ready,
                 delegations=delegations,
+                model_input_capture=model_input_capture,
             )
             native = None
             if (
@@ -408,7 +419,11 @@ def _execute_function_tool_launch(
                 ),
             )
         return result
-    except Exception:
+    except Exception as exc:
+        with suppress(BaseException):
+            report_run_failure(
+                turn_id=turn.turn_id, run_id=turn.run_id, stage="execution", error=exc
+            )
         return SequentialAgentRunExecutionResult(
             state="outcome_unknown",
             reason_code=_UNAVAILABLE,
@@ -430,6 +445,7 @@ def _callbacks(
     vault,
     presenter_ready,
     delegations,
+    model_input_capture=None,
 ):
     profile = prepared.profile
     bindings, model_scope = (
@@ -518,6 +534,13 @@ def _callbacks(
         vault=vault,
         artifact_inputs=prepared.artifact_inputs,
         configured_profile=profile,
+        model_input_capture=model_input_capture,
+        capture_profile={
+            "preset_id": profile.record.preset_id,
+            "preset_revision": profile.record.revision,
+            "session_id": live._turn.conversation_id,
+            "turn_id": live._turn.turn_id,
+        },
     )
     model = FunctionToolModelMoves(
         connection=connection,
@@ -766,6 +789,8 @@ def _execute(
         failure = (
             "model_inference_failed"
             if callbacks.failure_kind == "model_callback_failed"
+            else "memory_recall_failed"
+            if callbacks.failure_kind == "memory_recall_failed"
             else "worker_failed"
         )
     finally:

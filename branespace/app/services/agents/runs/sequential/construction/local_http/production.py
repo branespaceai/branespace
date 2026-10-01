@@ -99,6 +99,7 @@ class ProductionSequentialHttpResponseConstructionExecutor:
         "_foreground",
         "_foreground_admission",
         "_gates",
+        "_model_input_capture",
         "_identity",
         "_launch",
         "_launch_cleanup_transferred",
@@ -142,6 +143,7 @@ class ProductionSequentialHttpResponseConstructionExecutor:
         authority_scope: str,
         gates: ComputerExecutionProcessGates,
         classifier: SQLiteSequentialHttpDurableMetadataAdapter,
+        model_input_capture=None,
     ) -> None:
         if (
             _guard is not _EXECUTOR_GUARD
@@ -164,6 +166,7 @@ class ProductionSequentialHttpResponseConstructionExecutor:
         self._authority_scope = authority_scope
         self._gates = gates
         self._classifier = classifier
+        self._model_input_capture = model_input_capture
         self._state = "new"
         self._destination = None
         self._execution = None
@@ -312,6 +315,7 @@ def _open_production_sequential_http_response_construction_executor(
     verified_authority_scope: str,
     computer_process_gates: ComputerExecutionProcessGates,
     metadata_classifier: SQLiteSequentialHttpDurableMetadataAdapter,
+    model_input_capture=None,
 ) -> ProductionSequentialHttpResponseConstructionExecutor:
     owner = None
     failed = False
@@ -322,6 +326,7 @@ def _open_production_sequential_http_response_construction_executor(
             authority_scope=verified_authority_scope,
             gates=computer_process_gates,
             classifier=metadata_classifier,
+            model_input_capture=model_input_capture,
         )
     except BaseException:
         failed = True
@@ -537,6 +542,7 @@ def _adopt_initialized_live(
             cancellation_slot=slot,
             approval_presenter_factory=hooks.approval_presenter_factory,
             live_control_ready=hooks.live_control_ready,
+            model_input_capture=owner._model_input_capture,
         )
         with owner._lock:
             owner._foreground = foreground

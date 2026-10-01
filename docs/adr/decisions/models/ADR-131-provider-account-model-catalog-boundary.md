@@ -6,6 +6,11 @@ Date: 2026-08-21
 
 Accepted
 
+Amended in place on 2026-09-29, with ADR-148 and ADR-159, to admit
+provider-declared catalog links for native tools and exact observed compatibility.
+Bounded process-local metadata caches may coalesce reads for an unchanged
+connection and runtime. They do not cache authorization or become durable catalogs.
+
 Accepted on 2026-08-21 after the owner required provider-backed model discovery
 and frequent per-operation model selection for the initial Web Shell.
 
@@ -114,6 +119,22 @@ userinfo, provider diagnostics, or local paths.
 
 ### Availability Is Not Compatibility
 
+An optional native-tool options v2 resolver may name one account-catalog provider
+from its own plugin and exact connection type. Core follows that declared link;
+it does not infer a relationship from provider names. V2 adds `unverified` to
+the existing `available`/`unavailable` observations. Only v2 declarations receive
+the v2 query; v1 remains exact. Account-visible unverified candidates remain
+visible in the selector but cannot be bound until the explicit ADR-148 check
+succeeds. An explicit provider rejection cannot be overridden by old evidence.
+The catalog itself still proves no tool compatibility and performs no inference.
+
+Catalog and local capability metadata may use bounded, process-local caches and
+coalesce concurrent identical reads. Cache identity includes the exact endpoint,
+connection configuration and credential binding where applicable; local metadata
+also includes the live model digest. Errors are not successful empty catalogs.
+No background refresh, per-turn account scan or catalog-wide paid probing is
+admitted. Discovery cache expiry does not expire grants or saved selections.
+
 Each result record has an exact model id and one closed classification:
 
 ```text
@@ -126,8 +147,9 @@ A provider account listing proves only that the provider returned an id for
 that account. It does not by itself prove compatibility with
 `model.infer.v1`, multimodal support, tools, price, context length, safety,
 locality, or availability for a later call. The Shell must present that
-distinction honestly. Static `model.provider_options.v1` remains the exact
-compatibility/target-resolution contract used by binding and admission.
+distinction honestly. `model.provider_options.v1` remains the model
+target-resolution contract. Native-tool binding additionally admits the exact
+ADR-148 check receipt; this does not widen inference or function-tool contracts.
 
 Catalog results are transient projections. They are not events, Branes,
 settings, presets, grants, bindings, defaults, or database rows. The accepted
@@ -166,9 +188,10 @@ authority for every override before execution.
 Users can discover account-visible models automatically and choose a different
 model for one run without rewriting their saved profile. The cost is one
 separate runtime facet, app-service operation, tightly bound secret context,
-and explicit external metadata read. Static provider options remain the source
-for compatibility and exact binding; account catalogs never become authority.
+and explicit external metadata read. Provider options and exact ADR-148 native
+check receipts establish compatibility; account catalogs never become authority.
 
 File/image inputs, provider file uploads, multimodal request blocks, pricing,
-capability matrices, background synchronization, pagination beyond the
-bounded first result, and persistent catalog caches remain separate decisions.
+background synchronization, pagination beyond the bounded first result, and
+persistent account-catalog caches remain separate decisions. Exact native-tool
+check receipts are durable facts under ADR-148, not account-catalog persistence.

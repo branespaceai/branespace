@@ -128,22 +128,29 @@ class RelevanceHostProjectionMaintenanceWorker:
 
     def _run(self) -> None:
         while not self._stop.is_set():
-            self._cycle()
+            progressing = self._cycle()
             if self._stop.is_set():
                 return
-            self._wake.wait(self._poll_interval_seconds)
+            # A bounded burst yields to other work, but completed transitions
+            # need no idle polling delay before their next durable unit.
+            self._wake.wait(
+                MIN_RELEVANCE_MAINTENANCE_POLL_SECONDS
+                if progressing
+                else self._poll_interval_seconds
+            )
             self._wake.clear()
 
-    def _cycle(self) -> None:
+    def _cycle(self) -> bool:
         try:
             self._reconcile()
         except Exception:
             with self._lock:
                 self._failures_observed += 1
                 self._cycles_completed += 1
-            return
+            return False
 
         attempts = 0
+        more_work = False
         try:
             while attempts < self._max_attempts_per_cycle and not self._stop.is_set():
                 more_work = self._run_once()
@@ -155,12 +162,14 @@ class RelevanceHostProjectionMaintenanceWorker:
                 if not more_work:
                     break
         except Exception:
+            more_work = False
             with self._lock:
                 self._failures_observed += 1
         finally:
             with self._lock:
                 self._attempts_completed += attempts
                 self._cycles_completed += 1
+        return attempts == self._max_attempts_per_cycle and more_work
 
 
 __all__ = (

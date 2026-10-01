@@ -35,6 +35,8 @@ from branespace.kernel.domain.tools.capabilities.web_search import (
     WEB_SEARCH_CONTRACT_ID,
 )
 from branespace.surfaces.http.features.onboarding.contracts import (
+    NativeToolCandidateProjection,
+    NativeToolCheckProjection,
     NativeToolOptionProjection,
     OnboardingApplyProjection,
     OnboardingCommandRejected,
@@ -64,6 +66,37 @@ class AppOnboardingReader:
         self._plugin_source_roots = tuple(Path(root) for root in plugin_source_roots)
         self._runtime_loaded_plugin_ids = tuple(runtime_loaded_plugin_ids)
         self._mounted_runtime = mounted_runtime
+
+    def query_native_tool_options(self) -> tuple[NativeToolCandidateProjection, ...]:
+        from branespace.app.services.agents.tools.native.discovery import (
+            discover_native_tool_options,
+        )
+
+        if self._mounted_runtime is None:
+            raise OnboardingReaderUnavailable
+        return tuple(
+            NativeToolCandidateProjection(**asdict(item))
+            for item in discover_native_tool_options(
+                app_home=self._app_home,
+                source_roots=self._plugin_source_roots,
+                mounted_runtime=self._mounted_runtime,
+            )
+        )
+
+    def check_native_tool_compatibility(self, **request) -> NativeToolCheckProjection:
+        from branespace.app.services.agents.tools.native.compatibility_checks import (
+            check_native_tool_compatibility,
+        )
+
+        if self._mounted_runtime is None:
+            raise OnboardingReaderUnavailable
+        state = check_native_tool_compatibility(
+            app_home=self._app_home,
+            source_roots=self._plugin_source_roots,
+            mounted_runtime=self._mounted_runtime,
+            **request,
+        )
+        return NativeToolCheckProjection(operation_id=request["operation_id"], state=state)
 
     def list_native_tool_options(self) -> tuple[NativeToolOptionProjection, ...]:
         """Project current provider-owned targets; listing grants no tool authority."""

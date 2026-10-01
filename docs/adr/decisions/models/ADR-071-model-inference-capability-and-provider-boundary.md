@@ -6,6 +6,16 @@ Date: 2026-07-01
 
 Accepted
 
+Amended by ADR-159's owner-approved 2026-09-30 temporary-debugger amendment:
+explicit local opt-in may copy prepared portable Agent requests into bounded,
+expiring process memory. This separate diagnostic owner changes no model contract,
+durable audit, provider protocol, content-persistence owner or effect authority.
+
+Amended by ADR-159's owner-approved 2026-09-30 instruction-separation amendment:
+additive `model.infer.contextual_tools.v3` carries bounded explicit instructions
+separately from unchanged contextual input and tool exchange. Providers own native
+translation; old packages, responses and independent authority remain exact.
+
 Owner-requested in-place amendment on 2026-09-24, coordinated with ADR-081/121:
 structured success requires complete validated JSON, not native constrained
 generation. Providers may convey the exact result schema as a generation

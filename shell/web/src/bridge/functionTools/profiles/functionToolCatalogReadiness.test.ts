@@ -6,6 +6,7 @@ import {
 import { ApiClientError } from "../../transport/apiClient";
 import { createFunctionToolCatalogReadiness } from "./functionToolCatalogReadiness";
 import { createFunctionToolGrantOperations } from "../authority/functionToolGrantClient";
+import { createFunctionToolConversationHost } from "../execution/functionToolRunClient";
 import { parseFunctionToolOptions, parseFunctionToolProfile } from "./functionToolResponses";
 import type { TrustedRouteClient, TrustedRoutePostOptions } from "../../transport/trustedRouteClient";
 
@@ -47,6 +48,95 @@ function bridge() {
 }
 
 describe("explicit saved Profile catalog preflight", () => {
+  test("settled OAuth renewal may obtain one fresh unchanged review before the first catalog discovery", async () => {
+    const { operations, client, state } = bridge();
+    client.post.mockImplementationOnce(async () => {
+      state.access = access({ authority_requirement_id: UUID("6") });
+      throw new ApiClientError("private detail", "http", 409, "remote_catalog_review_expired_after_refresh");
+    });
+    await operations.refreshFunctionToolCatalogs(request);
+    expect(client.post).toHaveBeenCalledTimes(2);
+    const commands = client.post.mock.calls.map(([, options]) => options.body as Record<string, unknown>);
+    expect(commands[0]).toMatchObject({ authority_requirement_id: UUID("5") });
+    expect(commands[1]).toMatchObject({ authority_requirement_id: UUID("6"), expected_grant_revision: 11,
+      expected_selection_revision: 7, connection_id: CONNECTION });
+    expect(commands[0]!.idempotency_key).not.toBe(commands[1]!.idempotency_key);
+    expect(client.get.mock.calls.filter(([path]) => path.includes("/catalog-authority"))).toHaveLength(2);
+    expect(client.put).not.toHaveBeenCalled(); expect(client.delete).not.toHaveBeenCalled();
+  });
+
+  test.each([
+    { selection_revision: 8 }, { grant_revision: 12 }, { authority_scope_digest: `sha256:${"e".repeat(64)}` },
+    { grant_status: "revoked" },
+  ])("fresh review cannot change authority after settled OAuth: %j", async (change) => {
+    const { operations, client, state } = bridge();
+    client.post.mockImplementationOnce(async () => {
+      state.access = access(change);
+      throw new ApiClientError("private detail", "http", 409, "remote_catalog_review_expired_after_refresh");
+    });
+    await expect(operations.refreshFunctionToolCatalogs(request)).rejects.toMatchObject({
+      state: "grant_status" in change ? "authorization_required" : "conflict",
+      target: { sourceId: SOURCE, connectionId: CONNECTION },
+    });
+    expect(client.post).toHaveBeenCalledOnce();
+  });
+
+  test("a second confirmed review expiry stops rather than creating a maintenance loop", async () => {
+    const { operations, client } = bridge();
+    client.post.mockRejectedValue(new ApiClientError("private detail", "http", 409, "remote_catalog_review_expired_after_refresh"));
+    await expect(operations.refreshFunctionToolCatalogs(request)).rejects.toMatchObject({ state: "conflict" });
+    expect(client.post).toHaveBeenCalledTimes(2);
+  });
+
+  test("a known review expiry cannot erase another pending catalog operation", async () => {
+    const { operations, client, state } = bridge();
+    client.post.mockImplementationOnce(async () => {
+      state.latest = operation({ status: "dispatch_started", dispatch_status: "unknown", expires_at_epoch_ms: null });
+      throw new ApiClientError("private detail", "http", 409, "remote_catalog_review_expired_after_refresh");
+    });
+    await expect(operations.refreshFunctionToolCatalogs(request)).rejects.toMatchObject({ state: "outcome_unknown" });
+    expect(client.post).toHaveBeenCalledOnce();
+  });
+
+  test.each([
+    new ApiClientError("private detail", "http", 503, "remote_catalog_review_expired_after_refresh"),
+    new ApiClientError("private detail", "http", 409),
+    new ApiClientError("private detail", "network"),
+  ])("only the closed confirmed pre-catalog conflict permits a fresh review", async (failure) => {
+    const { operations, client } = bridge();
+    client.post.mockRejectedValueOnce(failure);
+    await expect(operations.refreshFunctionToolCatalogs(request)).rejects.toBeDefined();
+    expect(client.post).toHaveBeenCalledOnce();
+    expect(client.get.mock.calls.filter(([path]) => path.includes("/catalog-authority"))).toHaveLength(1);
+  });
+
+  test("parallel session views share current catalog readiness without rejecting either Send", async () => {
+    const { client, state, currentPresenter } = bridge();
+    state.latest = operation({ expires_at_epoch_ms: Date.now() + 300_000 });
+    const get = client.get.getMockImplementation()!;
+    let release!: () => void;
+    const firstRead = new Promise<void>((resolve) => { release = resolve; });
+    client.get.mockImplementationOnce(async path => {
+      await firstRead;
+      return get(path);
+    });
+    const grants = createFunctionToolGrantOperations(client as unknown as TrustedRouteClient, currentPresenter);
+    const host = createFunctionToolConversationHost(client as unknown as TrustedRouteClient, {
+      current: () => ({ generation: UUID("b"), metadata: {
+        presenterSessionId: state.presenter, actorId: "local.node.operator", authorityScope: "fixture",
+        shellOrigin: "http://127.0.0.1:5173", issuedAt: "2026-09-30T00:00:00Z", expiresAt: "2026-09-30T00:10:00Z",
+      } }), signInitial: vi.fn(), deriveKey: vi.fn(),
+    }, grants);
+    const views = Array.from({ length: 3 }, (_, index) => host.bindView({ moduleId: "agentic", viewId: UUID(String(index + 1)) }));
+    const preparing = views.map(view => view.refreshFunctionToolCatalogs(request));
+    const settled = Promise.allSettled(preparing);
+    release();
+    expect((await settled).map((item) => item.status)).toEqual(["fulfilled", "fulfilled", "fulfilled"]);
+    expect(client.get.mock.calls.filter(([path]) => path === profilePath)).toHaveLength(2);
+    expect(client.post).not.toHaveBeenCalled();
+    host.clear();
+  });
+
   test("saved connection coordinates do not become catalog option handles", () => {
     const { state } = bridge();
     expect(parseFunctionToolProfile(wire(state.profile)).functionToolBindings[1]).toMatchObject({
@@ -116,10 +206,11 @@ describe("explicit saved Profile catalog preflight", () => {
     const { operations, client, state } = bridge();
     client.post.mockRejectedValueOnce(new ApiClientError("private provider detail", "network"));
     const error = await operations.refreshFunctionToolCatalogs(request).catch((failure: unknown) => failure);
-    expect(error).toMatchObject({ state: "outcome_unknown",
+    expect(error).toMatchObject({ state: "outcome_unknown", target: { sourceId: SOURCE, connectionId: CONNECTION },
       idempotencyKey: (client.post.mock.calls[0]![1].body as Record<string, unknown>).idempotency_key });
     expect(String(error)).not.toContain("private provider detail");
-    await expect(operations.refreshFunctionToolCatalogs(request)).rejects.toMatchObject({ state: "outcome_unknown" });
+    await expect(operations.refreshFunctionToolCatalogs(request)).rejects.toMatchObject({ state: "outcome_unknown",
+      target: { sourceId: SOURCE, connectionId: CONNECTION } });
     expect(client.post).toHaveBeenCalledTimes(1);
     state.latest = operation({ expires_at_epoch_ms: Date.now() + 300_000 });
     await expect(operations.refreshFunctionToolCatalogs(request)).resolves.toBeUndefined();
@@ -129,13 +220,31 @@ describe("explicit saved Profile catalog preflight", () => {
   test("failed metadata reads never trigger discovery as a generic recovery fallback", async () => {
     const { operations, client } = bridge();
     client.get.mockRejectedValueOnce(new Error("private read failure"));
-    await expect(operations.refreshFunctionToolCatalogs(request)).rejects.toMatchObject({ state: "unavailable" });
+    await expect(operations.refreshFunctionToolCatalogs(request)).rejects.toMatchObject({ state: "unavailable", target: undefined });
+    expect(client.post).not.toHaveBeenCalled();
+  });
+
+  test("connection recovery identifies the failing target when a Profile has multiple connections", async () => {
+    const { operations, client, state } = bridge();
+    const second = { sourceId: UUID("7"), connectionId: `conn_${"c".repeat(32)}` };
+    const remote = state.profile.functionToolBindings[1]!;
+    state.profile = { ...state.profile, functionToolBindings: [{ ...remote, ordinal: 1 }, { ...remote,
+      ...second, bindingId: UUID("6"), selectionKey: `sha256:${"6".repeat(64)}`, ordinal: 2 }] };
+    client.get.mockImplementation(async (path) => {
+      if (path === profilePath) return wire(state.profile);
+      if (path.includes(second.sourceId)) throw new Error("private connection detail");
+      return { ...target, operation: operation({ expires_at_epoch_ms: Date.now() + 300_000 }) };
+    });
+    const error = await operations.refreshFunctionToolCatalogs(request).catch((failure: unknown) => failure);
+    expect(error).toMatchObject({ state: "unavailable", target: second });
+    expect(String(error)).not.toContain("private connection detail");
     expect(client.post).not.toHaveBeenCalled();
   });
 
   test.each([
     ["remote_client_selection_required", "client_selection_required"],
     ["remote_oauth_reauthorization_required", "oauth_reauthorization_required"],
+    ["remote_catalog_caller_unavailable", "catalog_caller_unavailable"],
   ])("review failure %s directs explicit connection setup without discovering or granting", async (code, reason) => {
     const { operations, client } = bridge();
     const read = client.get.getMockImplementation()!;
@@ -362,9 +471,102 @@ describe("explicit saved Profile catalog preflight", () => {
     client.post.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
     const first = operations.refreshFunctionToolCatalogs(request);
     await vi.waitFor(() => expect(client.post).toHaveBeenCalledTimes(1));
-    await expect(operations.refreshFunctionToolCatalogs(request)).rejects.toMatchObject({ state: "unavailable" });
-    finish(operation({ expires_at_epoch_ms: Date.now() + 300_000 })); await first;
+    const second = operations.refreshFunctionToolCatalogs(request);
+    finish(operation({ expires_at_epoch_ms: Date.now() + 300_000 }));
+    await Promise.all([first, second]);
     expect(client.post).toHaveBeenCalledTimes(1);
+  });
+
+  test("cancelling one session leaves another session's shared discovery running", async () => {
+    const { operations, client } = bridge(); const cancel = new AbortController();
+    let finish!: (value: ReturnType<typeof operation>) => void;
+    client.post.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    const first = operations.refreshFunctionToolCatalogs({ ...request, signal: cancel.signal });
+    const stopped = expect(first).rejects.toMatchObject({ name: "AbortError" });
+    const second = operations.refreshFunctionToolCatalogs(request);
+    await vi.waitFor(() => expect(client.post).toHaveBeenCalledOnce());
+    cancel.abort(); await stopped;
+    expect(client.post.mock.calls[0]![1].signal?.aborted).toBe(false);
+    finish(operation({ expires_at_epoch_ms: Date.now() + 300_000 }));
+    await second;
+    expect(client.post).toHaveBeenCalledOnce();
+  });
+
+  test("all cancelled waiters retain an uncertain discovery and never replay it", async () => {
+    const { operations, client } = bridge();
+    const cancel = [new AbortController(), new AbortController()];
+    client.post.mockImplementationOnce(() => new Promise(() => {}));
+    const pending = cancel.map(controller => operations.refreshFunctionToolCatalogs({ ...request, signal: controller.signal }));
+    const settled = Promise.allSettled(pending);
+    await vi.waitFor(() => expect(client.post).toHaveBeenCalledOnce());
+    cancel.forEach(controller => controller.abort());
+    const results = await settled;
+    expect(results[0]).toMatchObject({ status: "rejected", reason: { name: "AbortError" } });
+    expect(results[1]).toMatchObject({ status: "rejected", reason: { state: "outcome_unknown" } });
+    await expect(operations.refreshFunctionToolCatalogs(request)).rejects.toMatchObject({ state: "outcome_unknown" });
+    expect(client.post).toHaveBeenCalledOnce();
+  });
+
+  test("different profiles queue and re-read shared target metadata after its single discovery", async () => {
+    const { operations, client, state } = bridge();
+    const otherPreset = `preset_${"e".repeat(32)}`;
+    const read = client.get.getMockImplementation()!;
+    client.get.mockImplementation(async path => path.endsWith(otherPreset)
+      ? wire({ ...state.profile, presetId: otherPreset }) : read(path));
+    let finish!: (value: ReturnType<typeof operation>) => void;
+    client.post.mockImplementationOnce(async () => {
+      state.latest = await new Promise(resolve => { finish = resolve; });
+      return state.latest;
+    });
+    const first = operations.refreshFunctionToolCatalogs(request);
+    const second = operations.refreshFunctionToolCatalogs({ ...request, presetId: otherPreset });
+    await vi.waitFor(() => expect(client.post).toHaveBeenCalledOnce());
+    expect(client.get.mock.calls.some(([path]) => path.endsWith(otherPreset))).toBe(false);
+    finish(operation({ expires_at_epoch_ms: Date.now() + 300_000 }));
+    await Promise.all([first, second]);
+    expect(client.get.mock.calls.filter(([path]) => path.endsWith(otherPreset))).toHaveLength(2);
+    expect(client.post).toHaveBeenCalledOnce();
+  });
+
+  test("a cancelled queued profile never starts reads or dispatches", async () => {
+    const { operations, client } = bridge(); const cancel = new AbortController();
+    let finish!: (value: ReturnType<typeof operation>) => void;
+    client.post.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    const first = operations.refreshFunctionToolCatalogs(request);
+    const otherPreset = `preset_${"e".repeat(32)}`;
+    const second = operations.refreshFunctionToolCatalogs({ ...request, presetId: otherPreset, signal: cancel.signal });
+    const stopped = expect(second).rejects.toMatchObject({ name: "AbortError" });
+    await vi.waitFor(() => expect(client.post).toHaveBeenCalledOnce());
+    cancel.abort(); await stopped;
+    finish(operation({ expires_at_epoch_ms: Date.now() + 300_000 }));
+    await first;
+    await Promise.resolve();
+    expect(client.get.mock.calls.some(([path]) => path.endsWith(otherPreset))).toBe(false);
+    expect(client.post).toHaveBeenCalledOnce();
+  });
+
+  test("a new explicit preparation does not join an already cancelled queued profile", async () => {
+    const { operations, client, state } = bridge(); const cancel = new AbortController();
+    const otherPreset = `preset_${"e".repeat(32)}`;
+    const read = client.get.getMockImplementation()!;
+    client.get.mockImplementation(async path => path.endsWith(otherPreset)
+      ? wire({ ...state.profile, presetId: otherPreset }) : read(path));
+    let finish!: (value: ReturnType<typeof operation>) => void;
+    client.post.mockImplementationOnce(async () => {
+      state.latest = await new Promise(resolve => { finish = resolve; });
+      return state.latest;
+    });
+    const first = operations.refreshFunctionToolCatalogs(request);
+    const cancelled = operations.refreshFunctionToolCatalogs({ ...request, presetId: otherPreset, signal: cancel.signal });
+    const stopped = expect(cancelled).rejects.toMatchObject({ name: "AbortError" });
+    await vi.waitFor(() => expect(client.post).toHaveBeenCalledOnce());
+    cancel.abort(); await stopped;
+    const next = operations.refreshFunctionToolCatalogs({ ...request, presetId: otherPreset });
+    const completed = expect(next).resolves.toBeUndefined();
+    finish(operation({ expires_at_epoch_ms: Date.now() + 300_000 }));
+    await first; await completed;
+    expect(client.get.mock.calls.filter(([path]) => path.endsWith(otherPreset))).toHaveLength(2);
+    expect(client.post).toHaveBeenCalledOnce();
   });
 
   test("the whole multisource action stops at five minutes rather than restarting its budget", async () => {

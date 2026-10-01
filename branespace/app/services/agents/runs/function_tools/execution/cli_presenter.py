@@ -83,7 +83,7 @@ def _confirm_exact_cli_review(review, *, interruption_event):
     phrase = ("APPROVE TOOL " + approval.digest).encode("ascii")
     with open_local_computer_execution_controlling_terminal() as terminal:
         if review.remember_scopes:
-            choices = ("once", "conversation", "profile", "deny")
+            choices = ("once", *review.remember_scopes, "deny")
             phrases = tuple(
                 (choice.upper() + " TOOL " + approval.digest).encode("ascii") for choice in choices
             )

@@ -1,0 +1,232 @@
+
+@layer br.layout {
+.spatial-enhancement {
+  --spatial-cyan: var(--br-accent);
+  --spatial-text: var(--br-text);
+  --spatial-muted: var(--br-text-muted);
+  --spatial-panel: var(--br-surface);
+  --spatial-reader-surface: var(--br-inset);
+  --spatial-reader-title: var(--br-text);
+  --spatial-reader-summary: var(--br-text-muted);
+  --spatial-reader-question: var(--br-accent);
+  --spatial-reader-response: var(--br-success);
+  --spatial-reader-shadow: 0 11px 28px var(--br-border);
+  --spatial-card-surface: var(--br-surface);
+  --spatial-card-text: var(--br-text);
+  --spatial-card-muted: var(--br-text-muted);
+  /* Role tints stay in the hologram's family so saturated amber is reserved
+     for attention; skins set them, and the brand roles remain the fallback. */
+  --spatial-card-user: var(--br-spatial-user, var(--br-accent));
+  --spatial-card-assistant: var(--br-spatial-assistant, var(--br-success));
+  --spatial-card-neutral: var(--br-text-muted);
+  --spatial-card-emphasis: var(--br-accent);
+  --spatial-card-edge-muted: var(--br-border);
+  /* The full scene's own light. Skins may set --br-spatial-hologram; the GPU
+     palette reads this token, so it must resolve to one concrete color. */
+  --spatial-hologram: var(--br-spatial-hologram, var(--br-accent));
+  /* The instrument voice: readout, lamps, eyebrows and tiles. A skin may set
+     a cockpit face through --br-spatial-instrument-font. */
+  --spatial-instrument-font: var(
+    --br-spatial-instrument-font,
+    ui-monospace, "SF Mono", Menlo, Consolas, monospace
+  );
+  --spatial-attention: var(--br-warning);
+  --spatial-scene-background: light-dark(
+    color-mix(in srgb, var(--br-canvas) 91%, var(--spatial-hologram)),
+    color-mix(in srgb, var(--br-canvas) 58%, #04060b)
+  );
+  --spatial-scene-vignette: light-dark(
+    color-mix(in srgb, var(--spatial-hologram) 34%, #ffffff),
+    #02030a
+  );
+  --spatial-star: light-dark(
+    color-mix(in srgb, var(--spatial-hologram) 26%, transparent),
+    color-mix(in srgb, var(--spatial-hologram) 48%, transparent)
+  );
+  --spatial-star-dim: light-dark(
+    color-mix(in srgb, var(--spatial-hologram) 14%, transparent),
+    color-mix(in srgb, var(--spatial-hologram) 24%, transparent)
+  );
+  --spatial-grid: color-mix(in srgb, var(--spatial-hologram) 9%, transparent);
+  position: absolute;
+  z-index: 1;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.spatial-atmosphere {
+  position: absolute;
+  z-index: -1;
+  inset: 0;
+  opacity: 0.3;
+  background:
+    var(--br-surface);
+}
+
+.spatial-toolbar {
+  position: absolute;
+  z-index: 130;
+  top: 92px;
+  right: 18px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  max-width: calc(100% - 36px);
+  padding: 7px;
+  border: 1px solid var(--br-border);
+  border-radius: var(--br-radius-control);
+  pointer-events: auto;
+  background: var(--br-surface);
+  box-shadow: var(--br-shadow-panel);
+}
+
+.spatial-heading {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
+.spatial-control {
+  min-height: var(--br-control-height);
+}
+
+.spatial-alternative__summary:focus-visible,
+.spatial-reader-semantic-card:focus-visible {
+  outline: 2px solid var(--br-focus);
+  outline-offset: 3px;
+}
+
+.spatial-status {
+  position: absolute;
+  z-index: 130;
+  top: 64px;
+  left: 24px;
+  right: 24px;
+  max-width: 34rem;
+  pointer-events: auto;
+}
+
+.spatial-status[hidden],
+.spatial-enhancement[hidden],
+.spatial-toolbar[hidden],
+.spatial-field[hidden],
+.spatial-atmosphere[hidden],
+.spatial-control--primary[hidden],
+.spatial-enhancement[data-reader-ready="false"] .spatial-alternative,
+.spatial-semantic-loading[hidden] {
+  display: none !important;
+}
+
+.spatial-recovery-limitation {
+  margin: 0;
+  color: var(--br-text-muted);
+  font-size: 0.76rem;
+  line-height: 1.45;
+}
+
+.spatial-semantic-loading {
+  position: absolute;
+  z-index: 3;
+  inset: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr));
+  align-content: start;
+  gap: 24px;
+  padding: 24px;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.spatial-semantic-loading__label {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* Compact readers have no separate particles panel. Never cover the
+   conversation with placeholders when only the ambient overlay is available. */
+@media (max-width: 1039px) {
+  .product-shell .spatial-enhancement:not(.spatial-enhancement--full) .spatial-semantic-loading {
+    display: none;
+  }
+}
+
+.spatial-particle-skeleton {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+  min-height: 168px;
+  padding: 18px;
+  overflow: hidden;
+  border: 1px solid var(--br-border);
+  border-radius: var(--br-radius-panel);
+  background: var(--br-inset);
+}
+
+.spatial-particle-skeleton::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(100deg, transparent 15%, color-mix(in srgb, var(--br-text) 9%, transparent) 50%, transparent 85%);
+  transform: translateX(-100%);
+  animation: spatial-particle-shimmer 1.6s ease-in-out infinite;
+}
+
+.spatial-particle-skeleton > span {
+  display: block;
+  flex-shrink: 0;
+  height: 9px;
+  border-radius: var(--br-radius-control);
+  background: color-mix(in srgb, var(--br-text) 12%, transparent);
+}
+
+.spatial-particle-skeleton > .spatial-particle-skeleton__source { width: 32%; }
+.spatial-particle-skeleton > .spatial-particle-skeleton__title { width: 76%; height: 14px; margin: 5px 0; }
+.spatial-particle-skeleton > .spatial-particle-skeleton__line--short { width: 64%; }
+.spatial-particle-skeleton > .spatial-particle-skeleton__footer { width: 42%; margin-top: auto; }
+
+@keyframes spatial-particle-shimmer {
+  to { transform: translateX(100%); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .spatial-particle-skeleton::after { animation: none; display: none; }
+}
+
+.spatial-field {
+  position: absolute;
+  z-index: 50;
+  inset: 0;
+  pointer-events: none;
+  transform: scale(var(--spatial-zoom, 1));
+  transform-origin: 50% 50%;
+  transition: transform 280ms ease;
+}
+
+
+/* Instrument readout: camera bearing and rendered counts. Full scene only;
+   it takes no pointer events and stays out of the accessibility tree. */
+.spatial-readout {
+  position: absolute;
+  z-index: 130;
+  top: 18px;
+  left: 18px;
+  display: none;
+  align-items: center;
+  gap: 10px;
+  max-width: calc(100% - 36px);
+  pointer-events: none;
+}
+
+.spatial-enhancement--full .spatial-readout:not([hidden]) {
+  display: flex;
+}
+}

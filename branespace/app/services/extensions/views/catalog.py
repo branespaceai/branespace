@@ -30,8 +30,10 @@ from branespace.kernel.domain.extensions.plugin_views import (
     MAX_ACTIVATED_PLUGIN_VIEW_TYPES,
     MAX_PLUGIN_VIEW_TYPE_CATALOG_BYTES,
     PluginViewOperationDeclaration,
+    PluginViewToolResultAccessDeclaration,
     PluginViewTypeDeclaration,
     ViewTypeValidationError,
+    tool_result_access_manifest_value,
     view_operation_manifest_value,
     view_type_declaration_digest,
 )
@@ -99,6 +101,7 @@ class ActivatedPluginViewType:
     placement: str = "workspace"
     operation_access: tuple[PluginViewOperationDeclaration, ...] = ()
     subject_access: tuple[PluginViewSubjectAccessCoordinate, ...] = ()
+    tool_result_access: PluginViewToolResultAccessDeclaration | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -334,6 +337,7 @@ def _activated_view(
         bridge_version=declaration.bridge_version,
         placement=declaration.placement,
         operation_access=declaration.operation_access,
+        tool_result_access=declaration.tool_result_access,
         subject_access=tuple(
             PluginViewSubjectAccessCoordinate(
                 kind=access.kind,
@@ -361,6 +365,11 @@ def _activated_view(
 
 def activated_plugin_view_type_value(view: ActivatedPluginViewType) -> dict[str, object]:
     return {
+        **(
+            {"tool_result_access": tool_result_access_manifest_value(view.tool_result_access)}
+            if view.bridge_version == 4
+            else {}
+        ),
         **(
             {
                 "bridge_version": view.bridge_version,

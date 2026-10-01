@@ -11,6 +11,7 @@ import {
 import { type PluginCatalogDetail, PluginDetailsDialog } from "./PluginDetailsDialog";
 import {
   InfoIcon,
+  PluginActivationBadge,
   PluginCard,
   SystemError,
   lifecycleOperationLabel,
@@ -18,6 +19,7 @@ import {
   pluginLifecycleOperationAvailable,
   pluginSummary,
   pluginLifecycleSummary,
+  pluginActivationLabel,
 } from "./pluginLifecyclePresentation";
 import type { PluginLifecycleOperation } from "../../../contracts/plugins/pluginLifecycle";
 import type { PluginRegistryOperations } from "../../../contracts/plugins/pluginRegistry";
@@ -122,6 +124,7 @@ export function SystemPluginsPanel(props: SystemPluginsPanelProps) {
         plugin.lifecycleState,
         plugin.preflightState,
         plugin.runtimeState,
+        pluginActivationLabel(plugin, props.inventory),
         pluginSummary(plugin, props.inventory),
       ]
         .filter((value): value is string => typeof value === "string")
@@ -524,6 +527,7 @@ export function SystemPluginsPanel(props: SystemPluginsPanelProps) {
                   <Show when={pluginUpdateBadgeLabel(updateFinding(plugin.pluginId))}>{(label) =>
                     <Badge class="br-badge" data-tone={updateFinding(plugin.pluginId)?.conflict ? "danger" : "accent"}>{label()}</Badge>
                   }</Show>
+                  <PluginActivationBadge plugin={plugin} inventory={props.inventory} />
                   <Show when={differingLocalSourceReleaseLabel(plugin)}>{(label) =>
                     <span class="plugin-version plugin-version--difference">{label()}</span>
                   }</Show>

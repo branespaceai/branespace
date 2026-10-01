@@ -17,9 +17,24 @@ const GRANT = { ...TARGET, requirementId: REQUIREMENT, expectedSelectionRevision
   expectedGrantRevision: null, idempotencyKey: KEY };
 
 describe("remote tool trusted routes", () => {
+  test("the settled-refresh conflict is recognized only for catalog discovery", async () => {
+    const { client, operations } = bridge();
+    const failure = new ApiClientError("private detail", "http", 409, "remote_catalog_review_expired_after_refresh");
+    client.post.mockRejectedValueOnce(failure);
+    await expect(operations.discoverRemoteCatalog({ ...GRANT, expectedGrantRevision: 1 })).rejects.toMatchObject({
+      outcome: "conflict", reason: "review_expired_after_refresh",
+    });
+    expect(client.post.mock.calls[0]![1]).toMatchObject({ errorDetails: {
+      409: ["remote_source_oauth_runtime_unavailable", "remote_catalog_review_expired_after_refresh"],
+    } });
+    client.put.mockRejectedValueOnce(failure);
+    await expect(operations.authorizeRemoteCatalog(GRANT)).rejects.toMatchObject({ outcome: "conflict", reason: undefined });
+  });
+
   test.each([
     ["remote_client_selection_required", "client_selection_required"],
     ["remote_oauth_reauthorization_required", "oauth_reauthorization_required"],
+    ["remote_catalog_caller_unavailable", "catalog_caller_unavailable"],
   ])("classifies only the exact review code %s without changing the connection", async (code, reason) => {
     const { client, operations } = bridge();
     client.get.mockRejectedValueOnce(new ApiClientError("private detail", "http", 409, code));
@@ -27,8 +42,8 @@ describe("remote tool trusted routes", () => {
       name: "RemoteCatalogAccessReviewError", reason,
     });
     expect(client.get).toHaveBeenCalledExactlyOnceWith(`${ROOT}/catalog-authority?connection_id=${CONNECTION}`,
-      expect.objectContaining({ errorDetails: { 409: ["remote_client_selection_required", "remote_oauth_reauthorization_required"] } }));
-    for (const failure of [new ApiClientError("private detail", "http", 503, "remote_client_selection_required"),
+      expect.objectContaining({ errorDetails: { 409: ["remote_client_selection_required", "remote_oauth_reauthorization_required", "remote_catalog_caller_unavailable"] } }));
+    for (const failure of [new ApiClientError("private detail", "http", 503, code),
       new ApiClientError("private detail", "http", 409), new ApiClientError("private detail", "network")]) {
       client.get.mockRejectedValueOnce(failure);
       await expect(operations.reviewRemoteCatalogAccess(TARGET)).rejects.toBe(failure);

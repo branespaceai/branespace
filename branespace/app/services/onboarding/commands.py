@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from branespace.app.runtime.computer.platforms import UnsupportedComputerHostPlatform
 from branespace.app.services.agents.composition_presets import (
     AgentRunCompositionPresetCommandError,
     AgentRunCompositionPresetCommandOutcomeUnknown,
@@ -55,7 +56,10 @@ from branespace.app.services.governance.connections.lifecycle.contract_resolutio
     ConnectionContractResolutionError,
     validate_connection_settings_non_secret_metadata,
 )
-from branespace.app.services.governance.secrets import SecretCommandError
+from branespace.app.services.governance.secrets import (
+    SecretCommandError,
+    SecretStoragePreconditionUnavailable,
+)
 from branespace.app.services.models.embedding_presets import (
     ModelEmbeddingTargetPresetCommandError,
     ModelEmbeddingTargetPresetCommandOutcomeUnknown,
@@ -107,9 +111,10 @@ from .provider_catalog import (
     AGENT_PLUGIN_ID,
     AGENT_PROVIDER_ID,
     ONBOARDING_ACTIVATION_ONLY_PLUGIN_IDS,
-    ONBOARDING_FOUNDATIONS,
+    ONBOARDING_COMMON_FOUNDATIONS,
     ONBOARDING_SOURCE_ONLY_PLUGIN_IDS,
     OnboardingProviderDefinition,
+    onboarding_foundations,
     onboarding_provider_definition,
 )
 
@@ -403,6 +408,8 @@ def apply_onboarding(
                 if isinstance(exc, OnboardingRuntimeRestartRequired)
                 else "runtime_expansion_unavailable"
                 if isinstance(exc, OnboardingRuntimeExpansionError)
+                else "secret_backend_precondition_unavailable"
+                if isinstance(exc, SecretStoragePreconditionUnavailable)
                 else "onboarding_rejected"
             ),
         ) from exc
@@ -542,6 +549,8 @@ def prepare_onboarding_provider(
                 if isinstance(exc, OnboardingRuntimeRestartRequired)
                 else "runtime_expansion_unavailable"
                 if isinstance(exc, OnboardingRuntimeExpansionError)
+                else "secret_backend_precondition_unavailable"
+                if isinstance(exc, SecretStoragePreconditionUnavailable)
                 else "onboarding_rejected"
             ),
         ) from exc
@@ -567,6 +576,7 @@ def _prepare_onboarding(
     embedding_secret_values: Mapping[str, str],
 ) -> _PreparedOnboarding:
     try:
+        foundations = onboarding_foundations()
         inference = onboarding_provider_definition(inference_provider_key)
         embedding = onboarding_provider_definition(embedding_provider_key)
         _require_role_support(inference, role="inference")
@@ -605,6 +615,8 @@ def _prepare_onboarding(
                 (embedding, embedding_settings, embedding_secrets),
             )
         )
+    except UnsupportedComputerHostPlatform as exc:
+        raise OnboardingCommandError(str(exc), failure_code="host_platform_unsupported") from None
     except (
         AgentRunCompositionPresetValidationError,
         ConnectionContractResolutionError,
@@ -616,7 +628,7 @@ def _prepare_onboarding(
     required_plugin_ids = tuple(
         dict.fromkeys(
             (
-                *(foundation.plugin_id for foundation in ONBOARDING_FOUNDATIONS),
+                *(foundation.plugin_id for foundation in foundations),
                 inference.plugin_id,
                 embedding.plugin_id,
             )
@@ -729,7 +741,7 @@ def _preflight_provider_preparation(
         plugin_ids=(
             *(
                 foundation.plugin_id
-                for foundation in ONBOARDING_FOUNDATIONS
+                for foundation in ONBOARDING_COMMON_FOUNDATIONS
                 if foundation.plugin_id in ONBOARDING_SOURCE_ONLY_PLUGIN_IDS
             ),
             provider.plugin_id,

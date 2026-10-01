@@ -37,8 +37,13 @@ from branespace.app.services.relevance.maintenance.planner_protocol import (
     RelevanceHostProjectionPlannerPhase,
     RelevanceHostProjectionPlannerRequest,
     RelevanceHostProjectionPlannerResponse,
+    RelevanceHostProjectionRankingIncompatible,
 )
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
+from branespace.kernel.domain.models.model_embedding import ModelEmbeddingVectorSpace
+from branespace.kernel.domain.relevance.host_projection_jobs import (
+    RelevanceHostProjectionRankingDescriptor,
+)
 from branespace.kernel.domain.relevance.query_v1 import (
     RELEVANCE_QUERY_CONTRACT_DIGEST,
     RELEVANCE_QUERY_CONTRACT_ID,
@@ -70,6 +75,8 @@ _CAPTURED_CONTEXTS: list[object] = []
 
 def selecting_planner(request: object, context: object) -> object:
     assert isinstance(request, Mapping)
+    assert "retained_vector_space_digest" not in request
+    assert context.retained_vector_space_digest is None
     _CAPTURED_CONTEXTS.append(context)
     target = RelevanceHostProjectionEmbeddingTarget.from_payload(
         request["eligible_embedding_targets"][0]
@@ -82,8 +89,36 @@ def selecting_planner(request: object, context: object) -> object:
     ).payload
 
 
+def revalidating_planner(request: object, context: object) -> object:
+    assert isinstance(request, Mapping)
+    assert context.retained_vector_space_digest == request["retained_vector_space_digest"]
+    _CAPTURED_CONTEXTS.append(context)
+    return RelevanceHostProjectionPlannerResponse(
+        phase=request["phase"],
+        request_digest=context.request_digest,
+        planning_key_digest=context.planning_key_digest,
+        selected_embedding_target=RelevanceHostProjectionEmbeddingTarget.from_payload(
+            request["selected_embedding_target"]
+        ),
+        ranking_descriptor=RelevanceHostProjectionRankingDescriptor.from_payload(
+            request["expected_ranking_descriptor"]
+        ),
+    ).payload
+
+
 async def async_planner(request: object, context: object) -> object:
     return request, context
+
+
+def changed_ranking_planner(request: object, context: object) -> object:
+    response = dict(revalidating_planner(request, context))
+    response["ranking_descriptor"] = dict(response["ranking_descriptor"])
+    response["ranking_descriptor"]["algorithm_digest"] = digest("e")
+    return response
+
+
+def spoofed_incompatibility_planner(request: object, context: object) -> object:
+    raise RelevanceHostProjectionRankingIncompatible("untrusted provider exception")
 
 
 async def _deferred_planner_response() -> None:
@@ -312,6 +347,10 @@ class RelevanceHostProjectionPlannerMaterializationTests(unittest.TestCase):
             "no longer active",
         ):
             _ = captured.request_digest
+        with self.assertRaisesRegex(
+            RelevanceHostProjectionPlannerInvocationError, "no longer active"
+        ):
+            _ = captured.retained_vector_space_digest
 
         escaped = replace(request, route_support_digest=digest("f"))
         with self.assertRaisesRegex(
@@ -319,6 +358,97 @@ class RelevanceHostProjectionPlannerMaterializationTests(unittest.TestCase):
             "exact provider-route custody",
         ):
             facet.invoke(escaped)
+
+    def test_retained_vector_evidence_matches_payload_and_is_revoked_after_ranking(self) -> None:
+        _context, _activated, _snapshot, _provider_facets, facets = planner_fixture(
+            handler=revalidating_planner
+        )
+        facet = facets[0]
+        selection = selection_request(facet)
+        target = selection.eligible_embedding_targets[0]
+        vector = ModelEmbeddingVectorSpace.from_parts(
+            provider_id=target.provider_id,
+            provider_plugin_id=target.provider_plugin_id,
+            provider_artifact_digest=digest("a"),
+            model_id=target.model_id,
+            revision_kind="immutable",
+            revision_id="embedding-v1",
+            dimensions=384,
+            query_preprocessing_id="query-v1",
+            document_preprocessing_id="document-v1",
+            normalization="unit_l2",
+        )
+        descriptor = RelevanceHostProjectionRankingDescriptor(
+            algorithm_id="relevance.local.exact_f32",
+            algorithm_digest=digest("a"),
+            index_kind_id="relevance.index.exact_f32",
+            index_kind_digest=digest("b"),
+            index_generation=selection.generation,
+            ranking_space_id="relevance.space.fixture",
+            ranking_space_digest=digest("c"),
+            projection_space_kind="vector",
+            vector_space_digest=vector.digest,
+            metric=vector.payload["distance_metric"],
+            normalization=vector.payload["normalization"],
+            dimensions=vector.dimensions,
+            exact_rerank_id="relevance.rerank.cosine_f32",
+            exact_rerank_version=1,
+            rerank_rule_digest=digest("d"),
+        )
+        request = replace(
+            selection,
+            phase=RelevanceHostProjectionPlannerPhase.REVALIDATE_RANKING,
+            eligible_embedding_targets=(),
+            selection_digest=digest("e"),
+            selected_embedding_target=target,
+            embedding_binding_digest=digest("f"),
+            vector_space=vector,
+            expected_ranking_descriptor=descriptor,
+            retained_vector_space_digest=vector.digest,
+        )
+        response = facet.invoke(request)
+        self.assertEqual(response.ranking_descriptor, descriptor)
+        self.assertEqual(response.selected_embedding_target, target)
+        with self.assertRaisesRegex(
+            RelevanceHostProjectionPlannerInvocationError, "no longer active"
+        ):
+            _ = _CAPTURED_CONTEXTS[-1].retained_vector_space_digest
+
+        changed = planner_fixture(handler=changed_ranking_planner)[-1][0]
+        with self.assertRaises(RelevanceHostProjectionRankingIncompatible):
+            changed.invoke(request)
+        spoofed = planner_fixture(handler=spoofed_incompatibility_planner)[-1][0]
+        with self.assertRaises(RelevanceHostProjectionPlannerInvocationError):
+            spoofed.invoke(request)
+
+        class UnreadableMapping(Mapping):
+            def __init__(self, error):
+                self.error = error
+
+            def __getitem__(self, key):
+                raise self.error
+
+            def __iter__(self):
+                raise self.error
+
+            def __len__(self):
+                return 1
+
+        for error_type in (RelevanceHostProjectionRankingIncompatible, RuntimeError):
+            for field in (None, "selected_embedding_target", "ranking_descriptor"):
+                with self.subTest(callback_error=error_type.__name__, field=field):
+
+                    def unreadable_planner(request, context, *, error_type=error_type, field=field):
+                        unreadable = UnreadableMapping(error_type("untrusted response callback"))
+                        if field is None:
+                            return unreadable
+                        response = dict(revalidating_planner(request, context))
+                        response[field] = unreadable
+                        return response
+
+                    unreadable = planner_fixture(handler=unreadable_planner)[-1][0]
+                    with self.assertRaises(RelevanceHostProjectionPlannerFacetValidationError):
+                        unreadable.invoke(request)
 
     def test_sync_handler_returning_coroutine_is_closed_and_rejected_without_warning(self) -> None:
         _context, _activated, _snapshot, _provider_facets, facets = planner_fixture(

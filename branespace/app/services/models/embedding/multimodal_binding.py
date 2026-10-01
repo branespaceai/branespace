@@ -1,9 +1,16 @@
 """Exact target evidence for multimodal children of relevance operations."""
 
 from collections.abc import Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 
+from branespace.app.services.extensions.runtime import (
+    ModelEmbeddingProviderAuthorityDescriptor,
+    PluginRuntimeLoadingResult,
+)
+from branespace.app.services.extensions.runtime.facets.model_embedding_artifact_facets import (
+    ModelEmbeddingProviderRuntimeArtifactFacet,
+)
 from branespace.app.services.governance.connections.lifecycle.queries import (
     resolve_global_default_connection,
 )
@@ -11,9 +18,12 @@ from branespace.app.services.models.provider_options import resolve_model_provid
 from branespace.app.services.models.provider_options.embedding_metadata import (
     supports_image_documents,
 )
+from branespace.bootstrap.home.paths import resolve_home
 from branespace.kernel.domain.governance.scoped_permissions import scoped_authority_scope_digest
 from branespace.kernel.domain.models.model_embedding import (
     MODEL_EMBED_CAPABILITY_NAME,
+    MODEL_EMBED_CONTRACT_DIGEST,
+    MODEL_EMBED_CONTRACT_ID,
     MODEL_EMBED_CONTRACT_STEWARD_PLUGIN_ID,
     MODEL_EMBED_REQUIRED_RISK_CLASS,
     ModelEmbeddingVectorSpace,
@@ -29,14 +39,21 @@ from branespace.kernel.domain.models.model_embedding_multimodal import (
     ModelMultimodalEmbeddingVectorSpace,
 )
 from branespace.kernel.domain.substrate.json_values import freeze_json_like
+from branespace.kernel.services.capabilities.registry import ActiveCapabilityProviderDescriptor
 
 from .binding_evidence import (
     ModelEmbeddingBindingError,
     ModelEmbeddingBindingResolution,
+    ModelEmbeddingOperationBindingContext,
+    _binding_from_evidence,
+    _exact_one,
+    _model_embedding_vector_space_from_option,
+    _ModelEmbeddingBindingEvidence,
     _require_digest,
     _require_text,
     _resolve_model_embedding_static_evidence,
 )
+from .provider_artifact_compatibility import resolve_compatible_model_embedding_vector_space
 
 MULTIMODAL_PROJECTION_BINDING_SCHEMA_ID = MODEL_EMBED_MULTIMODAL_PROJECTION_BINDING_SCHEMA_ID
 
@@ -145,36 +162,65 @@ class MultimodalEmbeddingTargetBinding:
 
 
 def resolve_projection_embedding_binding(
-    *, home, plugin_source_roots, runtime_snapshot, caller_plugin_id, provider_id, model_id
+    *,
+    home,
+    plugin_source_roots,
+    runtime_snapshot,
+    caller_plugin_id,
+    provider_id,
+    model_id,
+    _mounted_runtime=None,
 ):
     """Choose a contract using validated model evidence, never a provider name."""
-    from .bindings import resolve_model_embedding_binding
-
+    plugin_source_roots = tuple(plugin_source_roots)
     option = resolve_model_provider_option(
         home=home,
         plugin_source_roots=plugin_source_roots,
         runtime_snapshot=runtime_snapshot,
         provider_id=provider_id,
         model_id=model_id,
+        _mounted_runtime=_mounted_runtime,
     )
     if type(option.vector_space) is ModelEmbeddingVectorSpace:
-        return resolve_model_embedding_binding(
-            home=home,
-            plugin_source_roots=plugin_source_roots,
-            runtime_snapshot=runtime_snapshot,
-            caller_plugin_id=caller_plugin_id,
-            provider_id=provider_id,
-            model_id=model_id,
+        contract_id, contract_digest = MODEL_EMBED_CONTRACT_ID, MODEL_EMBED_CONTRACT_DIGEST
+    else:
+        contract_id, contract_digest = (
+            MODEL_EMBED_MULTIMODAL_CONTRACT_ID,
+            MODEL_EMBED_MULTIMODAL_CONTRACT_DIGEST,
         )
     static = _resolve_model_embedding_static_evidence(
-        plugin_source_roots=tuple(plugin_source_roots),
+        plugin_source_roots=plugin_source_roots,
         runtime_snapshot=runtime_snapshot,
         caller_plugin_id=caller_plugin_id,
         provider_id=provider_id,
         profile_scoped=False,
-        contract_id=MODEL_EMBED_MULTIMODAL_CONTRACT_ID,
-        contract_digest=MODEL_EMBED_MULTIMODAL_CONTRACT_DIGEST,
+        contract_id=contract_id,
+        contract_digest=contract_digest,
     )
+    if type(option.vector_space) is ModelEmbeddingVectorSpace:
+        # The already validated option selected this contract. Resolving it
+        # again repeats provider metadata I/O and can select a different view.
+        vector_space = _model_embedding_vector_space_from_option(
+            option=option, model_id=model_id, static=static
+        )
+        binding = _binding_from_evidence(
+            caller_plugin_id=caller_plugin_id,
+            model_id=model_id,
+            evidence=_ModelEmbeddingBindingEvidence(
+                provider_descriptor=static.provider_descriptor,
+                authority=static.authority,
+                caller_activation=static.caller_activation,
+                provider_activation=static.provider_activation,
+                package=static.package,
+                caller_reference=static.caller_reference,
+                provider_reference=static.provider_reference,
+                sidecar=static.sidecar,
+                vector_space=vector_space,
+            ),
+        )
+        return ModelEmbeddingBindingResolution(
+            static.provider_descriptor, static.authority, binding, binding.vector_space
+        )
     authority = static.authority_snapshot
     if (
         option.provider_plugin_id != static.provider_descriptor.provider_plugin_id
@@ -222,3 +268,70 @@ def resolve_projection_embedding_binding(
     return ModelEmbeddingBindingResolution(
         static.provider_descriptor, static.authority, binding, binding.vector_space
     )
+
+
+def _resolve_compatible_projection_embedding_binding(
+    *,
+    home,
+    runtime_snapshot: PluginRuntimeLoadingResult,
+    resolution: ModelEmbeddingBindingResolution,
+    expected_vector_space_digest: str,
+) -> ModelEmbeddingBindingResolution:
+    """Prove historical coordinates from fresh metadata, without resolving it again.
+
+    This preserves current executable and egress evidence. It grants no model,
+    source, generation or projection authority; each receiving owner keeps its
+    currentness and permission checks.
+    """
+    try:
+        if (
+            type(runtime_snapshot) is not PluginRuntimeLoadingResult
+            or type(resolution) is not ModelEmbeddingBindingResolution
+            or type(resolution.provider_descriptor) is not ActiveCapabilityProviderDescriptor
+            or type(resolution.authority) is not ModelEmbeddingProviderAuthorityDescriptor
+            or type(resolution.binding)
+            not in (ModelEmbeddingOperationBindingContext, MultimodalEmbeddingTargetBinding)
+        ):
+            raise ValueError
+        binding = resolution.binding
+        if (
+            resolution.vector_space != binding.vector_space
+            or any(
+                getattr(resolution.provider_descriptor, name) != getattr(binding, name)
+                for name in ("provider_id", "provider_plugin_id", "capability_name")
+            )
+            or any(
+                getattr(resolution.authority, name) != getattr(binding, name)
+                for name in (
+                    "provider_id",
+                    "provider_plugin_id",
+                    "provider_class",
+                    "data_egress_class",
+                    "connection_type_id",
+                )
+            )
+        ):
+            raise ValueError
+        facet = _exact_one(
+            candidate
+            for candidate in runtime_snapshot.model_embedding_runtime_artifact_facets
+            if type(candidate) is ModelEmbeddingProviderRuntimeArtifactFacet
+            and candidate.provider_id == binding.provider_id
+            and candidate.provider_plugin_id == binding.provider_plugin_id
+            and candidate.capability_name == MODEL_EMBED_CAPABILITY_NAME
+        )
+        if (
+            facet.activated_manifest_digest != binding.provider_activated_manifest_digest
+            or facet.runtime_artifact_revision != binding.provider_runtime_artifact_revision
+        ):
+            raise ValueError
+        vector = resolve_compatible_model_embedding_vector_space(
+            app_home=resolve_home(home),
+            current_vector_space=binding.vector_space,
+            artifact_facet=facet,
+            expected_vector_space_digest=expected_vector_space_digest,
+        )
+        compatible = replace(binding, vector_space=vector)
+        return replace(resolution, binding=compatible, vector_space=compatible.vector_space)
+    except AttributeError, OSError, RuntimeError, TypeError, ValueError:
+        raise ModelEmbeddingBindingError("projection embedding compatibility unavailable") from None

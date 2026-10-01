@@ -20,6 +20,7 @@ from branespace.kernel.domain.extensions.runtime import (
     RunState,
 )
 from branespace.kernel.domain.tools.agent.authority.scopes import (
+    INSTRUCTION_CONTEXT_FUNCTION_TOOLS_PROFILE,
     OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE,
 )
 from branespace.kernel.ports.extensions.runtime import RuntimeStore
@@ -609,11 +610,12 @@ class SequentialAgentMoveLifecycleOwner:
             # Their shared snapshot role cannot enable this legacy effect path.
             if role is SequentialMoveRole.TOOL_INVOCATION:
                 raise _unavailable()
-            if (
-                role is SequentialMoveRole.COMPUTER_ARTIFACT_ACQUISITION
-                and self._job.payload.get("execution_profile")
-                != OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE
-            ):
+            if role is SequentialMoveRole.COMPUTER_ARTIFACT_ACQUISITION and self._job.payload.get(
+                "execution_profile"
+            ) not in {
+                OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE,
+                INSTRUCTION_CONTEXT_FUNCTION_TOOLS_PROFILE,
+            }:
                 raise _unavailable()
             if not self._active:
                 raise _unavailable()

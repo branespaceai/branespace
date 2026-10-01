@@ -44,6 +44,18 @@ const mutation = (operation: string) => ({
 });
 
 describe("captured function-tool grants", () => {
+  test.each(["v4", "v5"])("reads exact context %s authority without converting historical grants", async version => {
+    const { client, operations } = bridge();
+    const review = { ...GRANT_REVIEW, requirements: GRANT_REVIEW.requirements.map(item => item.role === "conversation_context"
+      ? { ...item, grant: { ...item.grant, authorityScopeSchemaId: `agent.run.conversation_context_egress_authority_scope.${version}` } } : item) };
+    client.get.mockResolvedValue(wire(review));
+    await expect(operations.inspectFunctionToolGrants(query)).resolves.toEqual(review);
+    client.get.mockResolvedValue(wire({ ...review, requirements: review.requirements.map(item => item.role === "conversation_context"
+      ? { ...item, grant: { ...item.grant, authorityScopeSchemaId: "agent.run.conversation_context_egress_authority_scope.v6" } } : item) }));
+    await expect(operations.inspectFunctionToolGrants(query)).rejects.toThrow();
+    expect(client.post).not.toHaveBeenCalled();
+  });
+
   test("reviews the exact configurable envelope above the former hard ceilings", async () => {
     const { client, operations } = bridge();
     const limits = { computerAllowance: 42, delegationLifetimeSeconds: 7200 };
@@ -77,7 +89,7 @@ describe("captured function-tool grants", () => {
       .rejects.toMatchObject({ state: "outcome_unknown" });
     expect(client.post).toHaveBeenCalledTimes(2);
   });
-  test.each(["model.infer.tools.authority_scope.v1", "model.infer.contextual_tools.authority_scope.v1", "model.infer.contextual_tools.authority_scope.v2"])(
+  test.each(["model.infer.tools.authority_scope.v1", "model.infer.contextual_tools.authority_scope.v1", "model.infer.contextual_tools.authority_scope.v2", "model.infer.contextual_tools.authority_scope.v3"])(
     "requires current context authority alongside exact model scope %s", async (authorityScopeSchemaId) => {
     const { client, operations } = bridge();
     const review = { ...GRANT_REVIEW, requirements: GRANT_REVIEW.requirements.map(item => item.role === "model_tools"

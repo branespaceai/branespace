@@ -9,6 +9,7 @@ from branespace.kernel.domain.capabilities.contract_declarations import (
     CapabilityContractInstanceValidationBudget,
 )
 from branespace.kernel.domain.capabilities.contract_encoding import (
+    canonical_json_bytes,
     is_capability_contract_unpadded,
 )
 from branespace.kernel.domain.capabilities.contract_instances import (
@@ -16,6 +17,7 @@ from branespace.kernel.domain.capabilities.contract_instances import (
 )
 from branespace.kernel.domain.capabilities.contract_primitives import (
     MAX_CAPABILITY_CONTRACT_PROPERTY_NAME_BYTES,
+    MAX_CAPABILITY_CONTRACT_SCHEMA_BYTES,
     MAX_CAPABILITY_CONTRACT_SCHEMA_DEPTH,
     MAX_CAPABILITY_CONTRACT_SCHEMA_NODES,
     CapabilityContractDeclarationValidationError,
@@ -45,6 +47,7 @@ PLUGIN_SETTINGS_EVENT_SOURCE = "kernel.plugin_settings"
 PLUGIN_SETTINGS_REPLACED_EVENT_TYPE = "kernel.plugin_settings.replaced"
 
 PLUGIN_SETTINGS_OPTIONS_ANNOTATION = "x-branespace-options"
+PLUGIN_SETTINGS_UI_ANNOTATION = "x-branespace-ui"
 PLUGIN_SETTINGS_CAPABILITY_MODEL_OPTIONS_CONTRACT_ID = "plugin.settings.capability_model_options.v1"
 PLUGIN_SETTINGS_CAPABILITY_MODEL_SELECTOR_KIND = "capability-model-selector"
 PLUGIN_SETTINGS_CAPABILITY_MODEL_SELECTOR_CARDINALITY = "one"
@@ -227,6 +230,11 @@ def validate_plugin_settings_document(
         ) from exc
 
     schema_snapshot = _snapshot_json_object("schema", schema)
+    try:
+        if len(canonical_json_bytes(schema_snapshot)) > MAX_CAPABILITY_CONTRACT_SCHEMA_BYTES:
+            raise PluginSettingsValidationError("plugin settings schema exceeds the byte limit.")
+    except CapabilityContractDeclarationValidationError as exc:
+        raise PluginSettingsValidationError("plugin settings schema must be valid JSON.") from exc
     cleaned_schema = _clean_settings_schema(
         schema_snapshot,
         field_path=(),
@@ -253,6 +261,7 @@ def validate_plugin_settings_document(
         _extract_present_model_selectors(
             schema_snapshot,
             settings_snapshot,
+            cleaned_schema=cleaned_schema,
             field_path=(),
             is_object_field=False,
         )
@@ -310,13 +319,9 @@ def _clean_settings_schema(
         return schema
 
     cleaned = dict(schema)
-    if PLUGIN_SETTINGS_OPTIONS_ANNOTATION in cleaned:
-        _validate_model_selector_annotation(
-            cleaned.pop(PLUGIN_SETTINGS_OPTIONS_ANNOTATION),
-            cleaned_schema=cleaned,
-            field_path=field_path,
-            is_object_field=is_object_field,
-        )
+    _remove_presentation_annotations(cleaned, is_object_field=is_object_field)
+    cleaned.pop("default", None)
+    cleaned.pop(PLUGIN_SETTINGS_OPTIONS_ANNOTATION, None)
 
     properties = cleaned.get("properties")
     if isinstance(properties, Mapping):
@@ -338,7 +343,46 @@ def _clean_settings_schema(
             state=state,
             depth=depth + 1,
         )
+    if PLUGIN_SETTINGS_OPTIONS_ANNOTATION in schema:
+        _validate_model_selector_annotation(
+            schema[PLUGIN_SETTINGS_OPTIONS_ANNOTATION],
+            cleaned_schema=cleaned,
+            field_path=field_path,
+            is_object_field=is_object_field,
+        )
+    if "default" in schema:
+        try:
+            validate_no_raw_secret_values({"default": schema["default"]})
+            validate_capability_contract_instance(
+                cleaned, schema["default"], budget=PLUGIN_SETTINGS_INSTANCE_VALIDATION_BUDGET
+            )
+        except (
+            SecretValueValidationError,
+            CapabilityContractDeclarationValidationError,
+            CapabilityContractInstanceValidationError,
+            CapabilityContractInstanceBudgetExceeded,
+        ) as exc:
+            raise PluginSettingsValidationError(
+                "plugin settings default must satisfy its declared schema."
+            ) from exc
     return cleaned
+
+
+def _remove_presentation_annotations(schema: dict[str, Any], *, is_object_field: bool) -> None:
+    for key in ("title", "description"):
+        if key in schema and not isinstance(schema.pop(key), str):
+            raise PluginSettingsValidationError(f"plugin settings {key} must be a string.")
+    if PLUGIN_SETTINGS_UI_ANNOTATION in schema:
+        annotation = schema.pop(PLUGIN_SETTINGS_UI_ANNOTATION)
+        if (
+            annotation != "multiline"
+            or not is_object_field
+            or schema.get("type") != "string"
+            or "enum" in schema
+        ):
+            raise PluginSettingsValidationError(
+                "x-branespace-ui supports multiline only on a string property without an enum."
+            )
 
 
 def _validate_model_selector_annotation(
@@ -407,6 +451,7 @@ def _extract_present_model_selectors(
     schema: Any,
     value: Any,
     *,
+    cleaned_schema: Mapping[str, Any],
     field_path: tuple[str, ...],
     is_object_field: bool,
 ) -> list[PluginSettingsModelSelector]:
@@ -415,11 +460,7 @@ def _extract_present_model_selectors(
     if PLUGIN_SETTINGS_OPTIONS_ANNOTATION in schema:
         capability_name = _validate_model_selector_annotation(
             schema[PLUGIN_SETTINGS_OPTIONS_ANNOTATION],
-            cleaned_schema={
-                key: nested_value
-                for key, nested_value in schema.items()
-                if key != PLUGIN_SETTINGS_OPTIONS_ANNOTATION
-            },
+            cleaned_schema=cleaned_schema,
             field_path=field_path,
             is_object_field=is_object_field,
         )
@@ -444,6 +485,7 @@ def _extract_present_model_selectors(
                         _extract_present_model_selectors(
                             property_schema,
                             value[property_name],
+                            cleaned_schema=cleaned_schema["properties"][property_name],
                             field_path=field_path + (property_name,),
                             is_object_field=True,
                         )
@@ -455,6 +497,7 @@ def _extract_present_model_selectors(
                 _extract_present_model_selectors(
                     item_schema,
                     item,
+                    cleaned_schema=cleaned_schema["items"],
                     field_path=field_path + (f"[{index}]",),
                     is_object_field=False,
                 )

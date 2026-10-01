@@ -11,6 +11,7 @@ import argparse
 import json
 import shutil
 import tempfile
+import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from threading import Event
@@ -554,6 +555,9 @@ def rehearse(root: Path, plugin_root: Path) -> None:
         flush=True,
     )
     rehearse_query_admission(client, session_id)
+    rehearse_query_during_maintenance(client, session_id, maintenance)
+    drive(healthy=True)
+    assert all(item["state"] == "ready" for item in indexes()), indexes()
     # Match the reported installation as well as the richer CRM fixture: a
     # conversation-only node still has relevance, but no record presentation.
     disable_plugin(
@@ -583,11 +587,91 @@ def rehearse(root: Path, plugin_root: Path) -> None:
         "PASS real record-plugin disable, conversation-only catalog, pending reads without effects, and ready recovery",
         flush=True,
     )
+    session_id = sessions.create_session(
+        command_origin="local.http", authority_scope=scope, idempotency_key=str(uuid4())
+    ).session.session_id
+    submit()
+    complete()
+    maintenance.reconcile()
+    drive(healthy=True)
+    positive = request("post", API + "/query", json={"focus_session_id": session_id, "max_results": 24})
+    assert positive["state"] == "complete" and positive["results"], positive
+    print("PASS real cross-conversation relevance with validated nonempty claims", flush=True)
+    client, maintenance = rehearse_query_availability(client, session_id, fixture, mount)
     print(
         json.dumps({"embedding_calls": fixture.provider_call_count, "indexes": len(indexes())}),
         flush=True,
     )
     client.close()
+
+
+def rehearse_query_availability(client, session_id, fixture, mount):
+    """Observe real failure boundaries, restart, then independent HTTP query recovery."""
+    from branespace.app.services.relevance.query import local_execution
+    from branespace.data_layer.sqlite.database.manager import (
+        SQLiteDatabaseSessionFactory,
+        database_path,
+    )
+    from branespace.data_layer.sqlite.operational_failures.store import (
+        SQLiteOperationalFailureStore,
+    )
+    from branespace.data_layer.sqlite.relevance.projections.provider_database import (
+        RelevanceProviderDatabaseMode,
+        SQLiteRelevanceProviderDatabaseController,
+    )
+    from branespace.data_layer.sqlite.relevance.queries.store import (
+        SQLiteRelevanceQueryOperationStore,
+    )
+
+    path = "/api/v1/spatial-semantic-neighborhoods/paged-query"
+    body = {"focus_session_id": session_id, "page_size": 24}
+    before = fixture.provider_call_count
+    with patch.object(local_execution, "open_relevance_provider_database_controller",
+                      side_effect=RuntimeError("disposable database setup failure")):
+        failed = client.post(path, json=body)
+    assert failed.status_code == 503, failed.text
+    assert fixture.provider_call_count == before
+    assert client.get("/api/v1/operational-status").json()["unresolved_count"] == 0
+    transaction = SQLiteRelevanceProviderDatabaseController.with_transaction
+
+    def fail_after_dispatch(controller, work):
+        if controller.mode is RelevanceProviderDatabaseMode.READ:
+            raise RuntimeError("disposable dispatched query failure")
+        return transaction(controller, work)
+
+    with patch.object(SQLiteRelevanceProviderDatabaseController, "with_transaction", fail_after_dispatch):
+        failed = client.post(path, json=body)
+    assert failed.status_code == 503, failed.text
+    status = client.get("/api/v1/operational-status").json()
+    assert status["unresolved_count"] == 1, status
+    sessions = SQLiteDatabaseSessionFactory(database_path(fixture.app_home))
+    with sessions.readonly() as connection:
+        (incident,) = SQLiteOperationalFailureStore(connection).list_active()
+        operation_id = incident.evidence[0].target_id.removeprefix("capability-invocation:")
+        original = SQLiteRelevanceQueryOperationStore(connection).get(operation_id)
+        assert original.state.value == "outcome_unknown"
+    client.close()
+    client, maintenance = mount()
+    assert client.get("/api/v1/operational-status").json()["unresolved_count"] == 1
+    timings = []
+    for _ in range(3):
+        started = time.perf_counter()
+        recovered = client.post(path, json=body)
+        timings.append(round(time.perf_counter() - started, 4))
+        assert recovered.status_code == 200, recovered.text
+        assert recovered.json()["state"] == "ready", recovered.json()
+    assert client.get("/api/v1/operational-status").json()["mode"] == "normal"
+    with sessions.readonly() as connection:
+        assert SQLiteRelevanceQueryOperationStore(connection).get(operation_id) == original
+        resolved = SQLiteOperationalFailureStore(connection).get(incident.failure_id)
+        assert not resolved.active and resolved.observation == incident.observation
+    print(
+        "PASS database setup is not dispatch; restart preserves uncertainty; "
+        "new same-scope query restores availability",
+        flush=True,
+    )
+    print(json.dumps({"warm_query_seconds": timings, "model_provider": "deterministic local fixture"}), flush=True)
+    return client, maintenance
 
 
 def rehearse_query_admission(client, session_id: str) -> None:
@@ -636,6 +720,64 @@ def rehearse_query_admission(client, session_id: str) -> None:
     assert recovered.json()["state"] == "empty"
     assert client.get("/api/v1/operational-status").json()["unresolved_count"] == 0
     print("PASS overlapping real queries refuse before dispatch and recover without reindexing", flush=True)
+
+
+def rehearse_query_during_maintenance(client, session_id: str, maintenance) -> None:
+    """Hold a real CRM indexing write while querying the unchanged message corpus."""
+    from branespace.data_layer.sqlite.relevance.projections.provider_database import (
+        RelevanceProviderDatabaseMode,
+        SQLiteRelevanceProviderDatabaseController,
+    )
+
+    catalog = client.get("/api/v1/domain-record-types")
+    assert catalog.status_code == 200, catalog.text
+    account = next(item for item in catalog.json()["record_types"]
+                   if item["record_type_id"] == "crm.account.v1")
+    action_id = str(uuid4())
+    created = client.post("/api/v1/domain-records/create", headers={"Idempotency-Key": action_id}, json={
+        "declaring_plugin_id": CRM,
+        "record_type_id": account["record_type_id"],
+        "declaration_digest": account["declaration_digest"],
+        "action_id": action_id,
+        "document": {"name": "Concurrent indexing account", "lifecycle_stage": "prospect"},
+    })
+    assert created.status_code < 300, created.text
+    maintenance.reconcile()
+    entered, release = Event(), Event()
+    transaction = SQLiteRelevanceProviderDatabaseController.with_transaction
+
+    def hold_write(controller, work):
+        def held(database):
+            result = work(database)
+            if controller._connection.total_changes > 0 and not entered.is_set():
+                entered.set()
+                assert release.wait(4), "concurrent query did not release indexing writer"
+            return result
+
+        return transaction(controller, held if controller.mode is RelevanceProviderDatabaseMode.MAINTENANCE else work)
+
+    with (
+        patch.object(SQLiteRelevanceProviderDatabaseController, "with_transaction", hold_write),
+        ThreadPoolExecutor(1) as pool,
+    ):
+        attempt = pool.submit(maintenance.run_once)
+        try:
+            assert entered.wait(10), "maintenance did not enter a provider write"
+            response = client.post("/api/v1/spatial-semantic-neighborhoods/paged-query", json={
+                "focus_session_id": session_id, "page_size": 24,
+            })
+            assert response.status_code == 200, response.text
+            assert response.json()["state"] == "empty", response.json()
+        finally:
+            release.set()
+        result = attempt.result(timeout=10)
+        assert str(result.state) not in ("retry", "outcome_unknown"), result.reason_code
+    status = client.get("/api/v1/operational-status")
+    assert status.status_code == 200 and status.json()["unresolved_count"] == 0, status.text
+    print(
+        "PASS real message query during CRM indexing journal; committed read and zero operational failures",
+        flush=True,
+    )
 
 
 if __name__ == "__main__":

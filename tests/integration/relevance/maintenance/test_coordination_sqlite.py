@@ -26,7 +26,10 @@ from branespace.kernel.domain.relevance.host_projection_jobs import (
     RelevanceHostProjectionOperationKind,
     RelevanceHostProjectionValidationError,
 )
-from branespace.kernel.ports.substrate.transactions import TransactionScopeError
+from branespace.kernel.ports.substrate.transactions import (
+    TransactionCommitOutcomeUnknownError,
+    TransactionScopeError,
+)
 from tests.integration.relevance.maintenance._fixtures import (
     NOW,
 )
@@ -57,6 +60,23 @@ class SQLiteHostProjectionCoordinationTests(unittest.TestCase):
     def tearDown(self) -> None:
         self.connection.close()
         self.temporary_directory.cleanup()
+
+    def test_recoverable_work_rotates_to_the_least_recently_acquired_job(self):
+        self._create(_metadata(1, source_plugin_id="example.first"), target=1)
+        self._create(_metadata(1, source_plugin_id="example.second"), target=1)
+        order = [record.job_id for record in self.store.list_recoverable(limit=2)]
+        acquired = []
+        for tick in range(6):
+            record = self.store.list_recoverable(limit=1)[0]
+            acquired.append(record.job_id)
+            self.store.acquire(
+                job_id=record.job_id,
+                authorization_digest=record.authorization_digest,
+                expected_lifecycle_state=record.lifecycle_state,
+                expected_acquisition_generation=record.acquisition_generation,
+                now=f"2026-09-04T12:00:00.{tick:03d}Z",
+            )
+        self.assertEqual(acquired, order * 3)
 
     def test_create_is_atomic_and_acquisition_has_one_cas_winner(self) -> None:
         metadata = _metadata(1)
@@ -281,6 +301,67 @@ class SQLiteHostProjectionCoordinationTests(unittest.TestCase):
                 provider_receipt_digest=_digest("f"),
                 now=NOW,
             )
+
+    def test_checkpoint_and_promotion_keep_enclosing_transaction_rollback(self) -> None:
+        record = self._acquire(self._create(_metadata(1), target=0))
+        with (
+            self.assertRaisesRegex(RuntimeError, "outer rollback"),
+            self.transactions.transaction(),
+        ):
+            finalized = self._operate(
+                record,
+                operation_id="00000000-0000-4000-8000-000000000192",
+                kind=RelevanceHostProjectionOperationKind.FINALIZE,
+                start=0,
+                through=0,
+                batch=None,
+                indexed=0,
+                coverage=RelevanceHostProjectionCoverageState.COMPLETE,
+            )
+            promoted = self._promote(finalized)
+            self.assertEqual(
+                promoted.lifecycle_state, RelevanceHostProjectionLifecycleState.PROMOTED
+            )
+            raise RuntimeError("outer rollback")
+        self.assertEqual(self.store.get(record.job_id), record)
+        self.assertIsNone(self.store.get_promoted_for_route(record.maintenance_route_digest))
+
+    def test_lost_checkpoint_commit_acknowledgement_is_not_safe_write_deferral(self) -> None:
+        record = self._acquire(self._create(_metadata(1), target=0))
+
+        class LostCheckpointCommit:
+            settling = False
+
+            def __getattr__(_self, name):
+                return getattr(self.connection, name)
+
+            def execute(_self, statement, *args):
+                result = self.connection.execute(statement, *args)
+                if "provider_receipt_digest = ?" in statement:
+                    _self.settling = True
+                if statement == "COMMIT" and _self.settling:
+                    raise OSError("checkpoint commit acknowledgement lost")
+                return result
+
+        self.store._connection = LostCheckpointCommit()
+        with self.assertRaises(TransactionCommitOutcomeUnknownError):
+            self._operate(
+                record,
+                operation_id="00000000-0000-4000-8000-000000000193",
+                kind=RelevanceHostProjectionOperationKind.FINALIZE,
+                start=0,
+                through=0,
+                batch=None,
+                indexed=0,
+                coverage=RelevanceHostProjectionCoverageState.COMPLETE,
+            )
+        self.store._connection = self.connection
+        settled = self.store.get(record.job_id)
+        self.assertIsNone(settled.inflight_operation)
+        self.assertEqual(settled.checkpoint.revision, 1)
+        self.assertEqual(
+            settled.checkpoint.settled_operation_id, "00000000-0000-4000-8000-000000000193"
+        )
 
     def test_zero_target_still_requires_finalize_before_promotion(self) -> None:
         record = self._acquire(self._create(_metadata(1), target=0))
@@ -583,6 +664,57 @@ class SQLiteHostProjectionCoordinationTests(unittest.TestCase):
             ),
             invalidated,
         )
+
+    def test_nondispatch_abort_preserves_a_previously_completed_checkpoint(self) -> None:
+        completed = self._operate(
+            self._acquire(self._create(_metadata(1), target=2)),
+            operation_id="00000000-0000-4000-8000-000000000193",
+            kind=RelevanceHostProjectionOperationKind.APPLY,
+            start=1,
+            through=1,
+            batch=_digest("4"),
+            indexed=1,
+            coverage=RelevanceHostProjectionCoverageState.LAGGING,
+        )
+        opened = self.store.begin_operation(
+            job_id=completed.job_id,
+            authorization_digest=completed.authorization_digest,
+            expected_acquisition_generation=completed.acquisition_generation,
+            expected_checkpoint_revision=completed.checkpoint.revision,
+            expected_target_revision=completed.checkpoint.target_revision,
+            operation_id="00000000-0000-4000-8000-000000000194",
+            operation_kind=RelevanceHostProjectionOperationKind.APPLY,
+            from_revision=2,
+            through_revision=2,
+            batch_digest=_digest("5"),
+            now=NOW,
+        )
+        invalidated = self.store.invalidate_after_terminal_provider_outcome(
+            job_id=opened.job_id,
+            authorization_digest=opened.authorization_digest,
+            expected_lifecycle_state=opened.lifecycle_state,
+            expected_acquisition_generation=opened.acquisition_generation,
+            expected_checkpoint_revision=opened.checkpoint.revision,
+            expected_target_revision=opened.checkpoint.target_revision,
+            expected_inflight_operation=opened.inflight_operation,
+            terminal_provider_outcome="not_committed",
+            terminal_provider_outcome_digest=_digest("6"),
+            now=NOW,
+        )
+        self.assertEqual(invalidated.checkpoint, completed.checkpoint)
+        self.assertEqual(invalidated.inflight_operation, opened.inflight_operation)
+        self.assertEqual(invalidated.terminal_provider_outcome, "not_committed")
+        self.assertIs(
+            invalidated.lifecycle_state, RelevanceHostProjectionLifecycleState.INVALIDATED
+        )
+        reopened = connect_database(database_path(self.home))
+        try:
+            self.assertEqual(
+                SQLiteRelevanceHostProjectionCoordinationStore(reopened).get(opened.job_id),
+                invalidated,
+            )
+        finally:
+            reopened.close()
 
     def test_unknown_effect_freeze_blocks_successor_but_not_another_route(self) -> None:
         record = self._acquire(self._create(_metadata(1), target=1))

@@ -5,6 +5,8 @@ import shutil
 import tempfile
 import unittest
 from pathlib import Path
+from threading import Thread
+from time import monotonic
 from uuid import uuid4
 
 from branespace.app.services.extensions.runtime import load_and_mount_plugin_runtime
@@ -46,12 +48,17 @@ from tests.support.substrate.home import initialized_home
 _PLUGIN = "ai.example.channel"
 _CONTRACTS = {**CHANNEL_CONTRACT_DIGESTS, **CHANNEL_SETUP_CONTRACT_DIGESTS}
 _RUNTIME = """
+from datetime import UTC, datetime
+from pathlib import Path
+from time import sleep
+from uuid import uuid4
 from branespace.plugin_api.contracts.channels.text_v1 import (
     CHANNEL_CONTRACT_DIGESTS, CHANNEL_CONTRACT_STEWARD,
 )
 from branespace.plugin_api.contracts.channels.setup_v1 import (
     CHANNEL_SETUP_CONTRACT_DIGESTS, CHANNEL_SETUP_RISKS,
 )
+from branespace.plugin_api.runtime.channel_receive_v1 import ChannelIncomingText
 def handle(request, context):
     with open(CALL_LOG, "a") as stream:
         stream.write(request.capability_name + "\\n")
@@ -67,6 +74,15 @@ def handle(request, context):
         if request.payload["text"].endswith("uncertain"):
             return {"invalid": True}
         return {"schema_version": 1, "state": "accepted"}
+    if request.capability_name == "channel.receive_text" and Path(RECEIVE_MODE).exists():
+        route = request.payload["route"]
+        context.channel_receive.offer(ChannelIncomingText(
+            str(uuid4()), route["account_id"], route["chat_id"], route["participant_id"],
+            route["direction"], datetime.now(UTC).isoformat(), "/status",
+        ))
+        while context.channel_receive.active:
+            sleep(0.01)
+        return {"schema_version": 1, "state": "stopped"}
     return {"schema_version": 1, "destinations": []}
 def register(context):
     for name, digest in {**CHANNEL_CONTRACT_DIGESTS, **CHANNEL_SETUP_CONTRACT_DIGESTS}.items():
@@ -95,8 +111,11 @@ class ChannelRuntimeTests(unittest.TestCase):
         provider = cls.sources / "channel.fixture"
         provider.mkdir()
         cls.marker = root / "invocations.txt"
+        cls.receive_mode = root / "receive-mode"
         (provider / "fixture_channel.py").write_text(
-            _RUNTIME.replace("CALL_LOG", repr(str(cls.marker)))
+            _RUNTIME.replace("CALL_LOG", repr(str(cls.marker))).replace(
+                "RECEIVE_MODE", repr(str(cls.receive_mode))
+            )
         )
         (provider / "plugin.json").write_text(
             json.dumps(
@@ -165,6 +184,7 @@ class ChannelRuntimeTests(unittest.TestCase):
 
     def setUp(self):
         self.marker.unlink(missing_ok=True)
+        self.receive_mode.unlink(missing_ok=True)
 
     def paired(self):
         for capability in (CHANNEL_RECEIVE_CAPABILITY, CHANNEL_SEND_CAPABILITY):
@@ -323,6 +343,50 @@ class ChannelRuntimeTests(unittest.TestCase):
         with self.assertRaises(RemoteChannelUnavailable):
             transport.send(source_event_id=source.id, purpose="answer", text="[Branespace] blocked")
         self.assertEqual(self.invocations, [CHANNEL_RECEIVE_CAPABILITY])
+
+    def test_running_provider_reception_resolves_after_durable_admission_only(self):
+        from branespace.app.services.governance.remote_channels.control import record_channel_notice
+        from branespace.app.services.operational_failures.commands import read_active_failure
+
+        failed, _ = self.paired()
+        with self.assertRaises(RemoteChannelUnavailable):
+            failed.listen()
+        key = failed.receiver._observation.key
+        original = read_active_failure(self.home, key)
+        self.assertIsNotNone(original)
+        with _channel_records(self.home) as (authority, tx), tx.transaction() as scope:
+            route = authority.route(failed.binding.route_id)
+            authority.transition_route(
+                route.configuration.route_id, expected_revision=route.revision,
+                state="enabled", actor_id=CHANNEL_LOCAL_ACTOR, scope=scope,
+            )
+        recovered = _ChannelRouteTransport(self.calls, failed.binding.route_id)
+        self.addCleanup(recovered.close)
+        self.receive_mode.touch()
+        errors = []
+
+        def listen():
+            try:
+                recovered.listen()
+            except Exception as exc:
+                errors.append(type(exc).__name__)
+
+        listener = Thread(target=listen, daemon=True)
+        listener.start()
+        try:
+            message, deadline = None, monotonic() + 10
+            while message is None and monotonic() < deadline:
+                message = recovered.receiver.take(timeout=0.1)
+            self.assertIsNotNone(message)
+            self.assertEqual(read_active_failure(self.home, key), original)
+            record_channel_notice(recovered, message)
+            self.assertIsNone(read_active_failure(self.home, key))
+            self.assertTrue(listener.is_alive())
+        finally:
+            recovered.close()
+            listener.join(timeout=10)
+        self.assertFalse(listener.is_alive())
+        self.assertEqual(errors, [])
 
 
 if __name__ == "__main__":

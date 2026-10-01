@@ -22,6 +22,7 @@ from uuid import uuid4
 
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
 from branespace.kernel.domain.tools.agent.authority.scopes import (
+    INSTRUCTION_CONTEXT_FUNCTION_TOOLS_PROFILE,
     OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE,
 )
 from tests.integration.agents.function_tool_preparation.coordinators import (
@@ -69,7 +70,7 @@ def _proof(session, approval, decision):
     os.environ.get(PLUGIN_ROOT_ENV), "Explicit supported computer plugin root required"
 )
 class ComputerArtifactHostedHttpTests(unittest.TestCase):
-    def arrange(self, *, actual_engine=False):
+    def arrange(self, *, actual_engine=False, profile=OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE):
         temporary = tempfile.TemporaryDirectory(prefix="branespace-artifact-http-")
         self.addCleanup(temporary.cleanup)
         self.path = Path(temporary.name).resolve() / "synthetic.txt"
@@ -92,9 +93,7 @@ def handle(request, context):
 """
 
         def harness(owner, **options):
-            result = original(
-                owner, **(options | {"profile": OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE})
-            )
+            result = original(owner, **(options | {"profile": profile}))
             if not actual_engine:
                 return result
             from branespace.app.services.extensions.runtime import load_and_mount_plugin_runtime
@@ -149,9 +148,12 @@ def handle(request, context):
                 "output": [{"type": "text", "text": "Reviewed acquired file."}],
             }
             responses = [action, final, final]
-            composed = (
-                run_fixture.FunctionToolWorkerHostSession.invoke_bound_composed_tool_model_inference
+            callback_name = (
+                "invoke_bound_instruction_tool_model_inference"
+                if profile == INSTRUCTION_CONTEXT_FUNCTION_TOOLS_PROFILE
+                else "invoke_bound_composed_tool_model_inference"
             )
+            composed = getattr(run_fixture.FunctionToolWorkerHostSession, callback_name)
 
             def model(host, **values):
                 self.f.h.set_response(
@@ -163,7 +165,7 @@ def handle(request, context):
             self.enterContext(
                 patch.object(
                     run_fixture.FunctionToolWorkerHostSession,
-                    "invoke_bound_composed_tool_model_inference",
+                    callback_name,
                     model,
                 )
             )
@@ -220,8 +222,15 @@ def handle(request, context):
             },
         )
 
-    def exercise(self, *, read="approve", disclosure="approve", actual_engine=False):
-        fixture = self.arrange(actual_engine=actual_engine)
+    def exercise(
+        self,
+        *,
+        read="approve",
+        disclosure="approve",
+        actual_engine=False,
+        profile=OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE,
+    ):
+        fixture = self.arrange(actual_engine=actual_engine, profile=profile)
         accepted = fixture.submit()
         turn = accepted.turn
         current = fixture.initial(turn)
@@ -269,6 +278,9 @@ def handle(request, context):
         canonical = fixture.f.f.sessions.get_turn(session_id=turn.session_id, turn_id=turn.turn_id)
         self.assertEqual(canonical.state, "completed", canonical)
         requests = fixture.h.requests()
+        if profile == INSTRUCTION_CONTEXT_FUNCTION_TOOLS_PROFILE:
+            self.assertIn("computer.acquire_artifact", requests[0]["instructions"])
+            self.assertNotIn("Local file acquisition is unavailable", requests[0]["instructions"])
         self.assertEqual(len(requests), 3 if actual_engine else 2)
         self.assertFalse(any(item["type"] == "artifact" for item in requests[0]["input"]))
         sent = [item for item in requests[1]["input"] if item["type"] == "artifact"]
@@ -326,3 +338,9 @@ def handle(request, context):
     )
     def test_real_engine_and_computer_complete_normal_http_turn(self):
         self.exercise(actual_engine=True)
+
+    @unittest.skipUnless(
+        os.environ.get(ENGINE_ROOT_ENV), "Explicit supported Engine plugin root required"
+    )
+    def test_instruction_profile_advertises_and_materializes_real_computer_artifact(self):
+        self.exercise(actual_engine=True, profile=INSTRUCTION_CONTEXT_FUNCTION_TOOLS_PROFILE)

@@ -2,6 +2,7 @@ import type { RelevanceIndexOperations } from "../../contracts/relevance/reindex
 import { createIndexingController } from "../indexing/controller";
 import { IndexingDialog } from "../indexing/IndexingDialog";
 import type { NativeStatsOperations } from "../../contracts/statistics/tokenUsage";
+import type { AgentDebuggerOperations } from "../../contracts/agents/agentDebugger";
 import { BraneMark, Button, DialogWindow } from "@brane-uikit";
 import { SystemMenu } from "./SystemMenu";
 import { AboutDialog } from "./AboutDialog";
@@ -74,6 +75,7 @@ import type { NotificationUnreadState } from "../notifications/controller";
 interface SurfaceHostProps {
   relevanceIndexes?: RelevanceIndexOperations;
   nativeStats?: NativeStatsOperations;
+  agentDebugger?: AgentDebuggerOperations;
   defaultConnectionCredentials?: DefaultConnectionCredentialOperations;
   pluginSettings: PluginSettingsOperations | undefined;
   memoryRebuilds?: MemoryRebuildOperations;
@@ -160,7 +162,7 @@ export function ProductSurfaceHost(props: SurfaceHostProps) {
     memory: () => props.memoryRebuilds,
     settings: () => props.pluginSettings,
     profiles: () => props.onboarding,
-    providers: async () => (await agenticRuntimeOperations.listProviders()).memoryRevectorizeProviders ?? [],
+    providers: async signal => (await agenticRuntimeOperations.listProviders({ signal })).memoryRevectorizeProviders ?? [],
     enabled: () => props.relevanceIndexes !== undefined && props.workspaceAuthorityState !== "suspended" &&
       props.workspaceAuthorityState !== "locked" && !workspaceState().safeMode,
   });
@@ -196,6 +198,7 @@ export function ProductSurfaceHost(props: SurfaceHostProps) {
   ) => {
     setPreferredInferencePresetId(nextPreferredInferencePresetId);
     setCoreConfigurationRevision((revision) => revision + 1);
+    void indexing.refresh();
   };
 
   onMount(() => {
@@ -583,6 +586,7 @@ export function ProductSurfaceHost(props: SurfaceHostProps) {
           connections={props.connections}
           remoteTools={props.remoteTools}
           functionToolProfiles={props.functionToolProfiles}
+          agentDebugger={props.agentDebugger}
           functionToolGrants={props.functionToolGrants}
           browserBindings={props.browserBindings}
           domainRecordAuthorities={props.domainRecordAuthorities}
@@ -591,9 +595,10 @@ export function ProductSurfaceHost(props: SurfaceHostProps) {
           sectionRequest={systemSectionRequest()}
           onInventoryStateChange={setModuleInventoryState}
           onRunProfilesChanged={() => publishCoreConfigurationChange()}
-          onRelevanceAuthorizationChanged={() =>
-            setRelevanceAuthorizationRevision((revision) => revision + 1)
-          }
+          onRelevanceAuthorizationChanged={() => {
+            setRelevanceAuthorizationRevision((revision) => revision + 1);
+            void indexing.refresh();
+          }}
         />
       </DialogWindow>
       </>}

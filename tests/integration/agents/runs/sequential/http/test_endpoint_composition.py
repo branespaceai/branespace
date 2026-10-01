@@ -437,6 +437,11 @@ class SequentialHttpEndpointCompositionTests(unittest.TestCase):
 
         self.assertEqual([call["operation"] for call in commands.calls], ["start"])
 
+    @patch(
+        "branespace.app.server.features.agents.agent_runs.sequential_execution_lanes."
+        "SEQUENTIAL_HTTP_ADMISSION_TIMEOUT_SECONDS",
+        0.05,
+    )
     def test_bounded_lanes_survive_cross_surface_default_saturation_and_shutdown(
         self,
     ) -> None:

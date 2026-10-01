@@ -55,7 +55,14 @@ PLUGIN_VIEW_TYPE_REQUIRED_FIELDS = frozenset(
     }
 )
 PLUGIN_VIEW_TYPE_FIELDS = PLUGIN_VIEW_TYPE_REQUIRED_FIELDS | frozenset(
-    {"style_path", "bridge_version", "placement", "operation_access", "subject_access"}
+    {
+        "style_path",
+        "bridge_version",
+        "placement",
+        "operation_access",
+        "subject_access",
+        "tool_result_access",
+    }
 )
 PLUGIN_VIEW_RECORD_ACCESS_FIELDS = frozenset({"record_type_id", "operations"})
 PLUGIN_VIEW_SUBJECT_ACCESS_FIELDS = frozenset({"kind", "record_type_id"})
@@ -151,6 +158,38 @@ class PluginViewOperationDeclaration:
 
 
 @dataclass(frozen=True, slots=True)
+class PluginViewToolResultAccessDeclaration:
+    provider_id: str
+    capability_name: str
+    contract_reference: CapabilityContractReference
+    response_field: str
+
+    def __post_init__(self):
+        for name in ("provider_id", "capability_name", "response_field"):
+            object.__setattr__(self, name, _view_identifier(name, getattr(self, name)))
+        if type(
+            self.contract_reference
+        ) is not CapabilityContractReference or not self.contract_reference.contract_id.startswith(
+            self.capability_name + "."
+        ):
+            raise ViewTypeValidationError("tool-result view requires an exact contract.")
+
+
+def tool_result_access_manifest_value(access):
+    reference = access.contract_reference
+    return {
+        "provider_id": access.provider_id,
+        "capability_name": access.capability_name,
+        "response_field": access.response_field,
+        "contract_reference": {
+            "steward_plugin_id": reference.steward_plugin_id,
+            "contract_id": reference.contract_id,
+            "contract_digest": reference.contract_digest,
+        },
+    }
+
+
+@dataclass(frozen=True, slots=True)
 class PluginViewTypeDeclaration:
     view_type_id: str
     title: str
@@ -162,14 +201,27 @@ class PluginViewTypeDeclaration:
     placement: str = "workspace"
     operation_access: tuple[PluginViewOperationDeclaration, ...] = ()
     subject_access: tuple[PluginViewSubjectAccessDeclaration, ...] = ()
+    tool_result_access: PluginViewToolResultAccessDeclaration | None = None
 
     def __post_init__(self) -> None:
-        if type(self.bridge_version) is not int or self.bridge_version not in (1, 2, 3):
+        if type(self.bridge_version) is not int or self.bridge_version not in (1, 2, 3, 4):
             raise ViewTypeValidationError("view_types.bridge_version is unsupported.")
         if self.placement not in ("workspace", "system.module", "contextual"):
             raise ViewTypeValidationError("view_types.placement is unsupported.")
-        if (self.bridge_version == 3) != (self.placement == "contextual"):
+        if (self.bridge_version in (3, 4)) != (self.placement == "contextual"):
             raise ViewTypeValidationError("v3 views require contextual placement exclusively.")
+        if self.bridge_version == 4:
+            if (
+                type(self.tool_result_access) is not PluginViewToolResultAccessDeclaration
+                or self.record_access
+                or self.subject_access
+                or self.operation_access
+            ):
+                raise ViewTypeValidationError(
+                    "v4 permits only one tool-result subject and no effects."
+                )
+        elif self.tool_result_access is not None:
+            raise ViewTypeValidationError("tool_result_access requires v4.")
         if self.bridge_version == 1 and (self.placement != "workspace" or self.operation_access):
             raise ViewTypeValidationError("v1 views cannot declare module placement or operations.")
         subjects = _bounded_sequence(
@@ -324,6 +376,18 @@ def parse_view_type_declarations(
         raise ViewTypeValidationError(str(exc)) from exc
 
     for declaration in declarations:
+        if declaration.tool_result_access is not None:
+            access = declaration.tool_result_access
+            if (
+                plugin_id is None
+                or not access.provider_id.startswith(plugin_id + ".")
+                or access.contract_reference.steward_plugin_id != plugin_id
+                or access.contract_reference
+                not in (provided_contracts or {}).get(access.capability_name, ())
+            ):
+                raise ViewTypeValidationError(
+                    "tool-result views require a same-plugin provided contract."
+                )
         for operation in declaration.operation_access:
             if plugin_id is None or not operation.provider_id.startswith(plugin_id + "."):
                 raise ViewTypeValidationError("view operations must name same-plugin providers.")
@@ -386,6 +450,10 @@ def view_type_declaration_manifest_value(
             operation_access=[
                 view_operation_manifest_value(item) for item in declaration.operation_access
             ],
+        )
+    if declaration.bridge_version == 4:
+        value["tool_result_access"] = tool_result_access_manifest_value(
+            declaration.tool_result_access
         )
     if declaration.bridge_version == 3:
         value["subject_access"] = [
@@ -488,6 +556,11 @@ def _parse_view_type_declaration(value: Any) -> PluginViewTypeDeclaration:
         style_path=mapping.get("style_path"),
         bridge_version=mapping.get("bridge_version", 1),
         placement=mapping.get("placement", "workspace"),
+        tool_result_access=(
+            _parse_tool_result_access(mapping["tool_result_access"])
+            if "tool_result_access" in mapping
+            else None
+        ),
         subject_access=tuple(
             _parse_view_subject_access(item)
             for item in _bounded_sequence(
@@ -676,3 +749,20 @@ __all__ = [
     "view_type_declaration_digest",
     "view_type_declaration_manifest_value",
 ]
+
+
+def _parse_tool_result_access(value):
+    fields = frozenset({"provider_id", "capability_name", "contract_reference", "response_field"})
+    mapping = _closed_mapping("tool_result_access", value, required=fields, allowed=fields)
+    try:
+        references = parse_capability_contract_references(
+            [mapping["contract_reference"]], field_name="tool-result view contract"
+        )
+    except CapabilityContractDeclarationValidationError as exc:
+        raise ViewTypeValidationError(str(exc)) from exc
+    return PluginViewToolResultAccessDeclaration(
+        provider_id=mapping["provider_id"],
+        capability_name=mapping["capability_name"],
+        contract_reference=references[0],
+        response_field=mapping["response_field"],
+    )

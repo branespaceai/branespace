@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
+from branespace.app.services.agents.debugging.values import capture_model_input
 from branespace.app.services.agents.runs.core.model_child import validate_model_result
 from branespace.app.services.agents.runs.sequential.callbacks.model.contracts import (
     SequentialAgentModelCallbackIdentity,
@@ -66,9 +67,11 @@ from branespace.kernel.domain.extensions.runtime import Move
 from branespace.kernel.domain.models.model_inference_tools import (
     MODEL_INFER_CONTEXTUAL_TOOLS_REQUEST_SCHEMA_ID,
     MODEL_INFER_CONTEXTUAL_TOOLS_V2_REQUEST_SCHEMA_ID,
+    MODEL_INFER_CONTEXTUAL_TOOLS_V3_REQUEST_SCHEMA_ID,
     MODEL_INFER_TOOLS_REQUEST_SCHEMA_ID,
     ContextualModelInferenceToolsRequest,
     ContextualModelInferenceToolsRequestV2,
+    ContextualModelInferenceToolsRequestV3,
     ModelInferenceToolsRequest,
     ModelInferenceToolsResponse,
 )
@@ -76,6 +79,7 @@ from branespace.kernel.domain.models.model_invocations import MODEL_RESPONSE_CON
 from branespace.kernel.domain.tools.agent.authority.scopes import (
     CONTEXTUAL_FUNCTION_TOOLS_PROFILE,
     FUNCTION_TOOLS_PROFILE,
+    INSTRUCTION_CONTEXT_FUNCTION_TOOLS_PROFILE,
     OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE,
     function_tool_profile_accepts_artifacts,
 )
@@ -109,6 +113,8 @@ class _BoundFunctionToolModel:
         artifact_inputs: tuple[Mapping[str, Any], ...] = (),
         artifact_custody: RunArtifactCustody | None = None,
         configured_profile: PreparedFunctionToolProfile | None = None,
+        model_input_capture=None,
+        capture_profile=None,
     ):
         if (
             type(document) is not SequentialAgentRunFunctionToolPresetDocument
@@ -163,6 +169,7 @@ class _BoundFunctionToolModel:
         self.home, self.roots, self.document = home, plugin_source_roots, document
         self.prepared, self.admission, self.custody = prepared, admission, custody
         self._configured_profile = configured_profile
+        self._model_input_capture, self._capture_profile = model_input_capture, capture_profile
         if configured_profile is not None:
             self._require_configured_model()
         self.identity, self.session, self.transactions, self.vault = (
@@ -191,11 +198,22 @@ class _BoundFunctionToolModel:
                 MODEL_INFER_CONTEXTUAL_TOOLS_V2_REQUEST_SCHEMA_ID,
                 2,
             ),
+            INSTRUCTION_CONTEXT_FUNCTION_TOOLS_PROFILE: (
+                ContextualModelInferenceToolsRequestV3,
+                MODEL_INFER_CONTEXTUAL_TOOLS_V3_REQUEST_SCHEMA_ID,
+                3,
+            ),
         }[document.execution_profile]
         # Validate and freeze accepted artifact blocks before retaining them. The
         # outer session must independently prove exact artifact custody and egress.
         self.artifacts = tuple(
-            self.request(("validation",), artifact_inputs, {}, ()).payload["input"][1:]
+            self.request(
+                ("validation",),
+                artifact_inputs,
+                {},
+                (),
+                instructions="validation" if self.request_version == 3 else None,
+            ).payload["input"][1:]
         )
         self._connection = connection
         self.artifact_custody = None
@@ -207,7 +225,11 @@ class _BoundFunctionToolModel:
         if (
             type(custody) is not RunArtifactCustody
             or self.artifact_custody is not None
-            or self.document.execution_profile != OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE
+            or self.document.execution_profile
+            not in {
+                OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE,
+                INSTRUCTION_CONTEXT_FUNCTION_TOOLS_PROFILE,
+            }
         ):
             raise ValueError("function_tool_model_acquisition_unavailable")
         custody.require_model_binding(
@@ -290,13 +312,18 @@ class _BoundFunctionToolModel:
         profile._require_configuration_current()
         self.prepared._require_loaded_route(self.document)
 
-    def request(self, texts, artifacts, generation, exchange, *, text_composition=None):
+    def request(
+        self, texts, artifacts, generation, exchange, *, text_composition=None, instructions=None
+    ):
         if text_composition == "ordered_text.v1":
             texts = ("\n\n".join(texts),)
         elif text_composition is not None:
             raise ValueError("function_tool_model_composition_invalid")
+        if self.request_version != 3 and instructions is not None:
+            raise ValueError("function_tool_model_instructions_invalid")
         payload = {
             "schema_version": self.request_version,
+            **({"instructions": instructions} if self.request_version == 3 else {}),
             "input": [*({"type": "text", "text": text} for text in texts), *artifacts],
             "generation": generation,
             "model": {"requested_model_id": self.identity.model_id},
@@ -364,6 +391,9 @@ class _BoundFunctionToolModel:
             generation,
             exchange,
             text_composition=layout.text_composition,
+            instructions="\n\n".join(layout.instruction_texts)
+            if layout.instruction_texts
+            else None,
         )
         envelope = CapabilityInvocationRequestEnvelope(
             invocation_id=context.invocation_id,
@@ -405,6 +435,17 @@ class _BoundFunctionToolModel:
                 # uncertainty separately so it cannot become a known denial.
                 fence_unknown = True
                 raise
+            capture_model_input(
+                self._model_input_capture,
+                profile=self._capture_profile,
+                identity=self.identity,
+                move=move,
+                request=request.payload,
+                layout=layout,
+                request_schema_id=self.request_schema_id,
+                model_contract_id=self.prepared.provider_contract.contract_id,
+                model_contract_digest=self.prepared.provider_contract.contract_digest,
+            )
             return None
 
         def authority_guard():

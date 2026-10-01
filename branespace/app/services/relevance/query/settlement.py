@@ -91,8 +91,26 @@ def settle_query_operation(
     try:
         with owner._database_sessions.existing() as connection:
             service, transactions, _ = service_for_connection(connection)
+            store = SQLiteRelevanceQueryOperationStore(connection)
+            availability_revision = None
+            if (
+                succeeded
+                and completion_proven
+                and response is not None
+                and response.payload["state"] == "ready"
+                and response.payload["coverage"] == "complete"
+                and response.payload["freshness"] == "current"
+                and availability_is_current is not None
+            ):
+                # Discovery and owner checks may be slow. Never hold Core's
+                # writer while they inspect local state on other connections.
+                # A concurrent commit invalidates only incident-recovery proof,
+                # not the already observed query result or its terminal receipt.
+                with suppress(Exception):
+                    candidate = store.capture_availability_revision()
+                    if availability_is_current() is True:
+                        availability_revision = candidate
             with transactions.transaction() as scope:
-                store = SQLiteRelevanceQueryOperationStore(connection)
                 current = store.get(operation.operation_id)
                 _require_same_operation(operation, current)
                 if current.provider_plugin_id is not None:
@@ -101,20 +119,10 @@ def settle_query_operation(
                     provider_plugin_id = current.provider_plugin_id
                 if current.is_terminal:
                     return True
-                available = False
-                if (
-                    succeeded
-                    and completion_proven
-                    and response is not None
-                    and response.payload["state"] == "ready"
-                    and response.payload["coverage"] == "complete"
-                    and response.payload["freshness"] == "current"
-                    and availability_is_current is not None
-                ):
-                    # This callback reads local owner fences only. No model or
-                    # provider invocation may run inside the settlement transaction.
-                    with suppress(Exception):
-                        available = availability_is_current() is True
+                available = (
+                    availability_revision is not None
+                    and store.availability_revision_matches(availability_revision)
+                )
                 if current.state is RelevanceQueryOperationState.PREPARED:
                     terminal = RelevanceQueryOperationState.FAILED
                     available = False

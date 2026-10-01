@@ -199,6 +199,30 @@ class _SequentialBoundMemoryPreparation:
             "memory_observe_dependency_id": observe.selection.dependency.dependency_id,
         }
 
+    def disclosure_evidence(self):
+        """Detach semantic disclosure proof from the exact admitted Memory pair.
+
+        This contains no private generation pin or execution authority. Kernel
+        derivation independently joins every digest to the exact Run binding.
+        """
+        from branespace.kernel.domain.tools.agent.authority.disclosure import (
+            FunctionToolMemoryDisclosureEvidence,
+        )
+
+        self.binding_fields()
+        recall = self._recall_admitted.plan.participants[0]
+        observe = self._observe_admitted.plan.participants[0]
+        query = recall.selection.dependency.query_embedding
+        document = observe.selection.dependency.document_embedding
+        return FunctionToolMemoryDisclosureEvidence(
+            recall_binding=recall.binding,
+            observe_binding=observe.binding,
+            recall_dependency=recall.selection.dependency.payload,
+            observe_dependency=observe.selection.dependency.payload,
+            query_embedding_dependency=None if query is None else query.payload,
+            document_embedding_dependency=None if document is None else document.payload,
+        )
+
     def finalize_initial_owner(
         self,
         *,

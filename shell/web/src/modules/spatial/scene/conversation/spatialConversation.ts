@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
+import type { SceneFocusRegion } from "../renderer/optics/sceneFocus";
 import { CSS3DRenderer } from "three/addons/renderers/CSS3DRenderer.js";
 import type {
   DomAnchorProvider,
@@ -7,7 +8,11 @@ import type {
   SpatialPrimarySeed,
 } from "../geometry/domAnchorProvider";
 import type { SpatialPrimaryDepthSurface } from "../geometry/primaryCardDepthField";
-import { SpatialConversationCards, type SpatialConversationRecord } from "./cards";
+import { SpatialConversationCards } from "./cards";
+import { CameraSpring } from "./cameraSpring";
+import { CardFocusBlur } from "./focusBlur";
+import { IdleOrbit } from "./idleOrbit";
+import { finishTileReveal, revealCameraStart, startTileReveal, tileMayMove } from "./reveal";
 import type {
   SpatialConversationCallbacks,
   SpatialConversationInteraction,
@@ -25,16 +30,19 @@ import {
   CONTROL_MAX_TARGET_RADIUS,
   FOCUS_MIN_DISTANCE,
   FOCUS_MAX_DISTANCE,
+  largestCardRadius,
+  symmetricExtent,
 } from "./framing";
 import {
   helixTarget,
   sphereTarget,
-  outwardFacingQuaternion,
   stepCriticalScalar,
   stepCriticalVector,
   stepDampedQuaternion,
   LAYOUT_CENTER_Z,
-  POSITION_EPSILON,
+  cardTargetOpacity,
+  cardTargetQuaternion,
+  updateTangentFace,
 } from "./motion";
 
 const CARD_SPRING_FREQUENCY = 8.5;
@@ -48,21 +56,16 @@ const CONTROL_MIN_POLAR_ANGLE = 0.24;
 const CONTROL_MAX_POLAR_ANGLE = Math.PI - CONTROL_MIN_POLAR_ANGLE;
 const CONTROL_SETTLE_QUIET_FRAMES = 4;
 const IDLE_ORBIT_DELAY_MS = 10_000;
+/** The table view looks down at this elevation above the pivot. */
+const TABLE_ELEVATION_DEGREES = 58;
 const IDLE_ORBIT_SPEED = 0.5;
 // The home view looks slightly down onto the topology: rings read in
 // perspective and the read conversation's console sits below the globe.
 const HOME_VIEW_ELEVATION = 0.18;
 const OPACITY_EPSILON = 0.001;
-const RELATION_FOCUS_DIMMED_OPACITY = 0.16;
 // The entry shot: the camera starts high and far and dollies into the home
 // frame while tiles bloom outward from the topology's core, one after the
 // other, each with a brief flash as it materializes.
-const REVEAL_CAMERA_PULLBACK = 0.9;
-const REVEAL_CAMERA_LIFT = 0.35;
-const REVEAL_STAGGER_SECONDS = 0.045;
-const REVEAL_FLASH_SECONDS = 0.32;
-const REVEAL_START_SCALE = 0.2;
-const REVEAL_START_TOWARD = 0.15;
 
 /**
  * Full-spatial CSS3D projection. It deliberately shares the exact camera used
@@ -83,15 +86,7 @@ export class SpatialConversation {
   readonly #homeCameraPosition = new THREE.Vector3();
   readonly #homeTarget = new THREE.Vector3();
   #homeCameraZoom: number;
-  readonly #cameraTarget = new THREE.Vector3();
-  readonly #cameraTargetVelocity = new THREE.Vector3();
-  readonly #cameraPositionTarget = new THREE.Vector3();
-  readonly #cameraPositionVelocity = new THREE.Vector3();
-  #cameraZoomTarget: number;
-  #cameraZoomVelocity = 0;
-  readonly #scratchCameraPosition = new THREE.Vector3();
-  readonly #scratchToCamera = new THREE.Vector3();
-  readonly #scratchFacingNormal = new THREE.Vector3();
+  readonly #cameraSpring: CameraSpring;
   readonly #reducedMotion: MediaQueryList | undefined;
   readonly #lifecycle = new AbortController();
   #externalSpatialLayout = new Map<string | symbol, THREE.Vector3>();
@@ -105,12 +100,12 @@ export class SpatialConversation {
   #cameraIntent: "home" | "focus" | "manual" = "home";
   #focusTransition = false;
   #controlsSettling = false;
+  readonly #focusBlur = new CardFocusBlur();
   #readerEntryTransition = false;
   #entryElapsed = 0;
   #revealPosePending = false;
   #controlsQuietFrames = 0;
-  #idleOrbitTimer: number | undefined;
-  #idleOrbitSuppressed = false;
+  readonly #idleOrbit: IdleOrbit;
   #disposed = false;
   #viewportWidth = 1;
   #viewportHeight = 1;
@@ -145,8 +140,6 @@ export class SpatialConversation {
     this.controls.screenSpacePanning = true;
     this.controls.enableRotate = true;
     this.controls.enableZoom = true;
-    this.controls.autoRotate = false;
-    this.controls.autoRotateSpeed = IDLE_ORBIT_SPEED;
     this.controls.rotateSpeed = 0.72;
     this.controls.panSpeed = 0.84;
     this.controls.zoomSpeed = 0.9;
@@ -173,7 +166,6 @@ export class SpatialConversation {
     this.#defaultCameraPosition.copy(this.camera.position);
     this.#defaultCameraQuaternion.copy(this.camera.quaternion);
     this.#defaultCameraZoom = this.camera.zoom;
-    this.#cameraZoomTarget = this.camera.zoom;
     this.#defaultTarget.copy(this.controls.target);
     this.#defaultViewDirection
       .copy(this.#defaultCameraPosition)
@@ -182,13 +174,19 @@ export class SpatialConversation {
     this.#homeCameraPosition.copy(this.#defaultCameraPosition);
     this.#homeTarget.copy(this.#defaultTarget);
     this.#homeCameraZoom = this.#defaultCameraZoom;
-    this.#cameraPositionTarget.copy(this.camera.position);
-    this.#cameraTarget.copy(this.controls.target);
+    this.#cameraSpring = new CameraSpring(this.camera, this.controls.target);
 
     this.#reducedMotion = typeof window === "undefined"
       ? undefined
       : window.matchMedia?.("(prefers-reduced-motion: reduce)");
     this.#applyMotionPreference();
+    this.#idleOrbit = new IdleOrbit(this.controls, {
+      delayMs: IDLE_ORBIT_DELAY_MS,
+      speed: IDLE_ORBIT_SPEED,
+      reducedMotion: this.#reducedMotion,
+      allowed: () => !this.#disposed && this.#mode !== "reader",
+      onInvalidate: this.callbacks.onInvalidate,
+    });
 
     this.controls.addEventListener("change", this.callbacks.onInvalidate);
     this.controls.addEventListener("start", this.#onControlsStart);
@@ -310,24 +308,10 @@ export class SpatialConversation {
           record.positionVelocity.set(0, 0, 0);
           record.scaleVelocity.set(0, 0, 0);
           record.opacityVelocity = 0;
-          record.revealFlashUntil = 0;
-          delete record.item.cardElement.dataset.spatialReveal;
-          if (core === undefined) {
-            record.object.position.copy(start.position);
-            record.object.scale.copy(start.scale);
-            record.opacity = start.visible ? 1 : 0;
-            record.revealDelay = 0;
-          } else {
-            // Materialize from the core, in reading order.
-            const target = this.#externalSpatialLayout.get(record.key);
-            record.object.position.copy(core);
-            if (target !== undefined) record.object.position.lerp(target, REVEAL_START_TOWARD);
-            record.object.scale.copy(start.scale).multiplyScalar(REVEAL_START_SCALE);
-            record.opacity = 0;
-            record.revealDelay = index * REVEAL_STAGGER_SECONDS;
-            record.revealFlashUntil = -1;
-          }
-          record.item.cardElement.style.opacity = String(record.opacity);
+          // Materialize from the core, in reading order.
+          startTileReveal(
+            record, start, core, this.#externalSpatialLayout.get(record.key), index,
+          );
         }
         index += 1;
       }
@@ -339,15 +323,13 @@ export class SpatialConversation {
       this.#cameraIntent = "home";
       this.#fitScene(false);
     }
-    this.#restartIdleOrbit();
+    this.#idleOrbit.restart();
     this.callbacks.onInvalidate();
   }
 
   /** Prevents ambient orbit while a selected source and its outer cluster are framed. */
   setIdleOrbitSuppressed(suppressed: boolean): void {
-    if (this.#idleOrbitSuppressed === suppressed) return;
-    this.#idleOrbitSuppressed = suppressed;
-    this.#restartIdleOrbit();
+    this.#idleOrbit.setSuppressed(suppressed);
   }
 
   #setPointerEvents(value: "none" | "auto"): void {
@@ -378,7 +360,7 @@ export class SpatialConversation {
         "spatial-card--selected",
         isPrimary && primaryId === selectedId,
       );
-      record.targetOpacity = this.#targetOpacityFor(record);
+      record.targetOpacity = cardTargetOpacity(record, this.#interaction);
     }
     this.callbacks.onInvalidate();
   }
@@ -439,7 +421,7 @@ export class SpatialConversation {
       "focus",
       false,
     );
-    this.#restartIdleOrbit();
+    this.#idleOrbit.restart();
     this.callbacks.onInvalidate();
     return true;
   }
@@ -465,7 +447,7 @@ export class SpatialConversation {
       "focus",
       false,
     );
-    this.#restartIdleOrbit();
+    this.#idleOrbit.restart();
     this.callbacks.onInvalidate();
     return true;
   }
@@ -508,7 +490,7 @@ export class SpatialConversation {
       false,
       zoom,
     );
-    this.#restartIdleOrbit();
+    this.#idleOrbit.restart();
     this.callbacks.onInvalidate();
     return true;
   }
@@ -518,7 +500,7 @@ export class SpatialConversation {
     this.#clearFocusedPoints();
     this.#settleControlMomentum();
     this.#fitScene(false);
-    this.#restartIdleOrbit();
+    this.#idleOrbit.restart();
     this.callbacks.onInvalidate();
   }
 
@@ -538,7 +520,7 @@ export class SpatialConversation {
       "manual",
       false,
     );
-    this.#restartIdleOrbit();
+    this.#idleOrbit.restart();
     this.callbacks.onInvalidate();
   }
 
@@ -556,37 +538,9 @@ export class SpatialConversation {
       : CARD_ORIENTATION_FREQUENCY;
 
     if (this.#focusTransition) {
-      moving = stepCriticalVector(
-        this.controls.target,
-        this.#cameraTargetVelocity,
-        this.#cameraTarget,
-        cameraFrequency,
-        dt,
-        immediate,
+      moving = this.#cameraSpring.step(
+        this.camera, this.controls.target, cameraFrequency, dt, immediate,
       ) || moving;
-      moving = stepCriticalVector(
-        this.camera.position,
-        this.#cameraPositionVelocity,
-        this.#cameraPositionTarget,
-        cameraFrequency,
-        dt,
-        immediate,
-      ) || moving;
-      const zoom = stepCriticalScalar(
-        this.camera.zoom,
-        this.#cameraZoomVelocity,
-        this.#cameraZoomTarget,
-        cameraFrequency,
-        dt,
-        immediate,
-        POSITION_EPSILON,
-      );
-      this.#cameraZoomVelocity = zoom.velocity;
-      if (zoom.value !== this.camera.zoom) {
-        this.camera.zoom = zoom.value;
-        this.camera.updateProjectionMatrix();
-      }
-      moving = zoom.moving || moving;
       if (!moving) this.#focusTransition = false;
     }
 
@@ -615,23 +569,14 @@ export class SpatialConversation {
     this.camera.updateWorldMatrix(true, false);
     if (this.#readerEntryTransition && !immediate) this.#entryElapsed += dt;
     for (const record of this.#cards.records.values()) {
-      if (this.#readerEntryTransition && !immediate) {
-        // A tile waits its turn at the core, then flashes as it starts out.
-        if (record.revealDelay > this.#entryElapsed) {
-          moving = true;
-          this.#updateTangentFace(record, record.object.position);
-          continue;
-        }
-        if (record.revealFlashUntil < 0) {
-          record.revealFlashUntil = this.#entryElapsed + REVEAL_FLASH_SECONDS;
-          record.item.cardElement.dataset.spatialReveal = "flash";
-        } else if (
-          record.revealFlashUntil > 0 &&
-          this.#entryElapsed >= record.revealFlashUntil
-        ) {
-          record.revealFlashUntil = 0;
-          delete record.item.cardElement.dataset.spatialReveal;
-        }
+      // A tile waits its turn at the core, then flashes as it starts out.
+      if (
+        this.#readerEntryTransition && !immediate &&
+        !tileMayMove(record, this.#entryElapsed)
+      ) {
+        moving = true;
+        updateTangentFace(record, record.object.position, this.#externalOutwardNormals, this.camera);
+        continue;
       }
       moving = stepCriticalVector(
         record.object.position,
@@ -665,7 +610,7 @@ export class SpatialConversation {
       );
       moving = opacity.moving || moving;
       record.targetQuaternion.copy(
-        this.#targetQuaternionFor(record.key, record.object.position),
+        cardTargetQuaternion(record.key, record.object.position, this.#externalOutwardNormals, this.camera),
       );
       moving = stepDampedQuaternion(
         record.object.quaternion,
@@ -674,16 +619,20 @@ export class SpatialConversation {
         dt,
         immediate,
       ) || moving;
-      this.#updateTangentFace(record, record.object.position);
+      updateTangentFace(record, record.object.position, this.#externalOutwardNormals, this.camera);
     }
     if (this.#readerEntryTransition && (immediate || !moving)) {
       this.#readerEntryTransition = false;
-      for (const record of this.#cards.records.values()) {
-        record.revealFlashUntil = 0;
-        delete record.item.cardElement.dataset.spatialReveal;
-      }
+      finishTileReveal(this.#cards.records.values());
     }
     return moving;
+  }
+
+  /** Rack focus for the CSS3D cards, matching the GPU frame's soft periphery. */
+  applyFocusBlur(regions: readonly SceneFocusRegion[], strength: number): void {
+    this.#focusBlur.apply(
+      this.#cards.records.values(), this.camera, regions, strength, this.#mode !== "reader",
+    );
   }
 
   render(): void {
@@ -747,7 +696,7 @@ export class SpatialConversation {
   dispose(): void {
     this.#disposed = true;
     this.#lifecycle.abort();
-    this.#clearIdleOrbit();
+    this.#idleOrbit.clear();
     this.controls.removeEventListener("change", this.callbacks.onInvalidate);
     this.controls.removeEventListener("start", this.#onControlsStart);
     this.controls.removeEventListener("end", this.#onControlsEnd);
@@ -762,32 +711,29 @@ export class SpatialConversation {
   }
 
   #onControlsStart = (): void => {
-    this.#restartIdleOrbit();
+    this.#idleOrbit.restart();
     this.#clearFocusedPoints();
     this.#cameraIntent = "manual";
     this.#focusTransition = false;
     this.#controlsSettling = false;
     this.#controlsQuietFrames = 0;
-    this.#cameraTargetVelocity.set(0, 0, 0);
-    this.#cameraPositionVelocity.set(0, 0, 0);
-    this.#cameraZoomTarget = this.camera.zoom;
-    this.#cameraZoomVelocity = 0;
+    this.#cameraSpring.release(this.camera);
   };
 
   #onControlsEnd = (): void => {
     this.#controlsSettling = this.controls.enableDamping;
     this.#controlsQuietFrames = 0;
     if (this.#controlsSettling) this.callbacks.onInvalidate();
-    this.#restartIdleOrbit();
+    this.#idleOrbit.restart();
   };
 
   #onUserActivity = (): void => {
-    this.#restartIdleOrbit();
+    this.#idleOrbit.restart();
   };
 
   #onMotionPreferenceChange = (): void => {
     this.#applyMotionPreference();
-    this.#restartIdleOrbit();
+    this.#idleOrbit.restart();
     if (!this.controls.enableDamping) this.controls.update();
     this.#controlsSettling = false;
     this.#controlsQuietFrames = 0;
@@ -810,98 +756,15 @@ export class SpatialConversation {
       );
       record.targetPosition.copy(target);
       record.targetQuaternion.copy(
-        this.#targetQuaternionFor(record.key, target),
+        cardTargetQuaternion(record.key, target, this.#externalOutwardNormals, this.camera),
       );
       record.targetScale.setScalar(cardScale * (record.item.spatialScale ?? 1));
-      record.targetOpacity = this.#targetOpacityFor(record);
+      record.targetOpacity = cardTargetOpacity(record, this.#interaction);
     });
-  }
-
-  #targetOpacityFor(record: SpatialConversationRecord): number {
-    if (record.item.semanticAnchor === false) return 1;
-    const primaryId = record.item.id;
-    if (this.#interaction.focusActive === true) {
-      return this.#interaction.emphasizedPrimaryIds?.has(primaryId) === true
-        ? 1
-        : RELATION_FOCUS_DIMMED_OPACITY;
-    }
-    const selectedId = this.#interaction.selectedPrimaryId;
-    return selectedId === undefined || selectedId === primaryId ? 1 : 0.34;
-  }
-
-  #targetQuaternionFor(
-    itemId: string | symbol,
-    position: THREE.Vector3,
-  ): THREE.Quaternion {
-    const outwardNormal = this.#externalOutwardNormals.get(itemId);
-    return outwardNormal === undefined
-      // A billboard shares the camera's orientation. Pointing every card at
-      // the camera position independently introduces toe-in/roll across a
-      // wide cluster and can rotate measured rectangles into one another.
-      ? this.camera.getWorldQuaternion(new THREE.Quaternion())
-      : outwardFacingQuaternion(position, outwardNormal, this.camera);
-  }
-
-  #updateTangentFace(
-    record: SpatialConversationRecord,
-    position: THREE.Vector3,
-  ): void {
-    const outwardNormal = this.#externalOutwardNormals.get(record.key);
-    if (outwardNormal === undefined) {
-      if (record.item.cardElement.dataset.spatialFace !== undefined) {
-        delete record.item.cardElement.dataset.spatialFace;
-      }
-      return;
-    }
-    this.#scratchCameraPosition.setFromMatrixPosition(this.camera.matrixWorld);
-    this.#scratchToCamera.copy(this.#scratchCameraPosition).sub(position);
-    this.#scratchFacingNormal.set(0, 0, 1).applyQuaternion(
-      record.object.quaternion,
-    );
-    const face = this.#scratchFacingNormal.dot(this.#scratchToCamera) >= 0
-      ? "front"
-      : "back";
-    if (record.item.cardElement.dataset.spatialFace !== face) {
-      record.item.cardElement.dataset.spatialFace = face;
-    }
   }
 
   #applyMotionPreference(): void {
     this.controls.enableDamping = this.#reducedMotion?.matches !== true;
-  }
-
-  #clearIdleOrbit(): void {
-    if (this.#idleOrbitTimer !== undefined) {
-      window.clearTimeout(this.#idleOrbitTimer);
-      this.#idleOrbitTimer = undefined;
-    }
-    this.controls.autoRotate = false;
-  }
-
-  #restartIdleOrbit(): void {
-    const wasRotating = this.controls.autoRotate;
-    this.#clearIdleOrbit();
-    if (
-      this.#disposed ||
-      this.#mode === "reader" ||
-      this.#idleOrbitSuppressed ||
-      this.#reducedMotion?.matches === true
-    ) {
-      if (wasRotating) this.callbacks.onInvalidate();
-      return;
-    }
-    this.#idleOrbitTimer = window.setTimeout(() => {
-      this.#idleOrbitTimer = undefined;
-      if (
-        this.#disposed ||
-        this.#mode === "reader" ||
-        this.#idleOrbitSuppressed ||
-        this.#reducedMotion?.matches === true
-      ) return;
-      this.controls.autoRotate = true;
-      this.callbacks.onInvalidate();
-    }, IDLE_ORBIT_DELAY_MS);
-    if (wasRotating) this.callbacks.onInvalidate();
   }
 
   #beginCameraTransition(
@@ -912,12 +775,7 @@ export class SpatialConversation {
     zoom = this.#defaultCameraZoom,
   ): void {
     this.#cameraIntent = intent;
-    this.#cameraTarget.copy(target);
-    this.#cameraPositionTarget.copy(position);
-    this.#cameraTargetVelocity.set(0, 0, 0);
-    this.#cameraPositionVelocity.set(0, 0, 0);
-    this.#cameraZoomTarget = zoom;
-    this.#cameraZoomVelocity = 0;
+    this.#cameraSpring.aim(target, position, zoom);
     this.#controlsSettling = false;
     this.#controlsQuietFrames = 0;
     if (immediate) {
@@ -930,6 +788,28 @@ export class SpatialConversation {
     } else {
       this.#focusTransition = true;
     }
+  }
+
+  /**
+   * The table framing: high above the pivot looking down over the grid, at
+   * the home distance, keeping the current bearing so the globe rises from
+   * the console the way a war table does.
+   */
+  frameTable(immediate = false): void {
+    if (this.#mode === "reader") return;
+    const target = this.#homeTarget;
+    const offset = this.camera.position.clone().sub(target);
+    const azimuth = Math.atan2(offset.x, offset.z);
+    const distance = Math.max(this.#homeCameraPosition.distanceTo(target), 1);
+    const elevation = THREE.MathUtils.degToRad(TABLE_ELEVATION_DEGREES);
+    const position = new THREE.Vector3(
+      Math.sin(azimuth) * Math.cos(elevation),
+      Math.sin(elevation),
+      Math.cos(azimuth) * Math.cos(elevation),
+    ).multiplyScalar(distance).add(target);
+    this.#clearFocusedPoints();
+    this.#beginCameraTransition(target, position, "manual", immediate, this.#homeCameraZoom);
+    this.#idleOrbit.restart();
   }
 
   #fitScene(immediate: boolean): void {
@@ -966,24 +846,8 @@ export class SpatialConversation {
       : this.#homeTarget.copy(this.#externalHomeTarget);
     const size = this.#externalHomeTarget === undefined
       ? bounds.getSize(new THREE.Vector3())
-      : new THREE.Vector3(
-        2 * Math.max(center.x - bounds.min.x, bounds.max.x - center.x),
-        2 * Math.max(center.y - bounds.min.y, bounds.max.y - center.y),
-        2 * Math.max(center.z - bounds.min.z, bounds.max.z - center.z),
-      );
-    let cardRadius = 0;
-    for (const record of records) {
-      const rect = record.item.cardElement.getBoundingClientRect();
-      const width = record.item.cardElement.offsetWidth || rect.width || 190;
-      const height = record.item.cardElement.offsetHeight || rect.height || 100;
-      cardRadius = Math.max(
-        cardRadius,
-        Math.hypot(
-          width * record.targetScale.x,
-          height * record.targetScale.y,
-        ) * 0.5,
-      );
-    }
+      : symmetricExtent(bounds, center);
+    const cardRadius = largestCardRadius(records);
 
     const { distance, zoom } = homeFrame(
       size, cardRadius, this.camera, this.#defaultCameraZoom,
@@ -1001,11 +865,7 @@ export class SpatialConversation {
     if (!immediate && this.#revealPosePending) {
       // The entry shot starts high and far; the spring below dollies it in.
       this.#revealPosePending = false;
-      const direction = this.#homeCameraPosition.clone().sub(center).normalize();
-      this.camera.position
-        .copy(this.#homeCameraPosition)
-        .addScaledVector(direction, distance * REVEAL_CAMERA_PULLBACK)
-        .add(new THREE.Vector3(0, distance * REVEAL_CAMERA_LIFT, 0));
+      revealCameraStart(this.camera, this.#homeCameraPosition, center, distance);
       this.controls.target.copy(center);
     }
     const layoutRadius = Math.max(size.length() * 0.5 + cardRadius, 1);
@@ -1025,12 +885,9 @@ export class SpatialConversation {
   }
 
   #restoreReaderCamera(immediate: boolean): void {
-    this.#cameraTarget.copy(this.#defaultTarget);
-    this.#cameraPositionTarget.copy(this.#defaultCameraPosition);
-    this.#cameraTargetVelocity.set(0, 0, 0);
-    this.#cameraPositionVelocity.set(0, 0, 0);
-    this.#cameraZoomTarget = this.#defaultCameraZoom;
-    this.#cameraZoomVelocity = 0;
+    this.#cameraSpring.aim(
+      this.#defaultTarget, this.#defaultCameraPosition, this.#defaultCameraZoom,
+    );
     this.#controlsSettling = false;
     this.#controlsQuietFrames = 0;
     if (immediate) {

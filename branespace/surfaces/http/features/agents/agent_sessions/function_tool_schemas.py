@@ -111,7 +111,7 @@ class RememberedToolConsentResponse(StrictSchema):
     tool_name: str = Field(min_length=1, max_length=1024)
     source_id: str = Field(min_length=1, max_length=1024)
     provider_plugin_id: Identifier
-    connection_binding_digest: CanonicalSha256
+    connection_binding_digest: CanonicalSha256 | None
     issued_at: CanonicalTimestamp
 
 

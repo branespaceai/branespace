@@ -12,6 +12,7 @@ import type { AgenticProviderCatalog } from "../../../../contracts/agents/agenti
 import {
   CONTEXTUAL_FUNCTION_TOOLS,
   OPTIONAL_CONTEXT_FUNCTION_TOOLS,
+  INSTRUCTION_CONTEXT_FUNCTION_TOOLS,
   TEXT_FUNCTION_TOOLS,
   FunctionToolProfileMutationError,
   type FunctionToolCompositionOptions,
@@ -49,7 +50,7 @@ import type { OnboardingOperations } from "../../../../contracts/onboarding/onbo
 export function FunctionToolProfileEditor(props: {
   readonly preset?: FunctionToolProfile;
   readonly services: FunctionToolProfileServices | undefined;
-  readonly nativeToolOperations?: Pick<OnboardingOperations, "listNativeToolOptions">;
+  readonly nativeToolOperations?: Pick<OnboardingOperations, "listNativeToolOptions" | "checkNativeToolCompatibility">;
   readonly providers: AgenticProviderCatalog | undefined;
   readonly onSaved: (profile: FunctionToolProfile) => void;
   readonly onInspectSaved: () => void;
@@ -67,10 +68,10 @@ export function FunctionToolProfileEditor(props: {
   const [step, setStep] = createSignal<string>(props.initialStep ?? "basics");
   const [nativeTools, setNativeTools] = createSignal(nativeToolBindings(props.preset));
   const [nativeBusy, setNativeBusy] = createSignal(false);
+  const [nativeWorking, setNativeWorking] = createSignal(false);
+  const nativeRequestBusy = () => props.initialStep === "tools" ? nativeWorking() : nativeBusy();
   const [profile, setProfile] = createSignal<FunctionToolExecutionProfile | "">(
-    props.preset?.executionProfile === CONTEXTUAL_FUNCTION_TOOLS
-      ? OPTIONAL_CONTEXT_FUNCTION_TOOLS
-      : props.preset?.executionProfile ?? "",
+    props.preset?.executionProfile ?? "",
   );
   const [agentId, setAgentId] = createSignal(
     props.preset?.agentProviderId ?? "",
@@ -175,7 +176,7 @@ export function FunctionToolProfileEditor(props: {
       memoryReady() &&
       selected().every((item) => item.current),
   );
-  createEffect(() => props.onBusyChange?.(busy() || catalogBusy() || nativeBusy()));
+  createEffect(() => props.onBusyChange?.(busy() || catalogBusy() || nativeRequestBusy()));
   createEffect(() => {
     if (!catalogBusy()) return;
     toolsRead?.abort();
@@ -461,6 +462,8 @@ export function FunctionToolProfileEditor(props: {
       issue:
         selected().some((item) => !item.current)
           ? "Load and review your selected tools, or remove tools you no longer need."
+          : props.initialStep === "tools" && nativeBusy()
+          ? "Click “Fetch image and Web tools”, then click “Check compatibility” for each unchecked tool. Turn off any tools you don’t want to check before saving."
           : undefined,
     },
     {
@@ -477,7 +480,7 @@ export function FunctionToolProfileEditor(props: {
       step={step()}
       onStep={(value) => { setStep(value); if (value === "tools" && !options()) void loadTools(); }}
       editing={!!props.preset}
-      busy={busy() || catalogBusy() || nativeBusy() || choicesLoading() || toolsLoading()}
+      busy={busy() || catalogBusy() || nativeRequestBusy() || choicesLoading() || toolsLoading()}
       canFinish={canSave()}
       onFinish={() => void save()}
       onCancel={props.onCancel}
@@ -522,10 +525,14 @@ export function FunctionToolProfileEditor(props: {
       <section hidden={step() !== "model"}>
         <div class="profile-editor-fields">
           <ProfileSelect label="Input support" ariaLabel="Function-tool input support" required value={profile()} disabled={disabled() || catalogBusy()}
-            options={[{ value: TEXT_FUNCTION_TOOLS, label: "Text conversation" }, { value: OPTIONAL_CONTEXT_FUNCTION_TOOLS, label: "Text and files" }]}
+            options={[{ value: INSTRUCTION_CONTEXT_FUNCTION_TOOLS, label: "Text and files (recommended)" },
+              { value: TEXT_FUNCTION_TOOLS, label: "Text conversation" },
+              { value: OPTIONAL_CONTEXT_FUNCTION_TOOLS, label: "Text and files" },
+              ...(props.preset?.executionProfile === CONTEXTUAL_FUNCTION_TOOLS
+                ? [{ value: CONTEXTUAL_FUNCTION_TOOLS, label: "Files required" }] : [])]}
             onChange={value => setProfile(value as FunctionToolExecutionProfile | "")} />
-          <Show when={props.preset?.executionProfile === CONTEXTUAL_FUNCTION_TOOLS && profile() === OPTIONAL_CONTEXT_FUNCTION_TOOLS}>
-            <p class="system-muted">Saving this profile upgrades file support so attachments are optional.</p>
+          <Show when={props.preset && profile() !== props.preset.executionProfile}>
+            <p class="system-muted">Saving changes this profile’s input support. Review its permissions before your next Run.</p>
           </Show>
           <ProfileSelect label="Agent engine" ariaLabel="Agent provider" required value={agentId()} disabled={disabled() || catalogBusy() || choicesLoading()}
             options={[...(agentId() && !agent() ? [{ value: agentId(), label: `Unavailable · ${agentId()}`, disabled: true }] : []),
@@ -589,6 +596,7 @@ export function FunctionToolProfileEditor(props: {
       </section>
       <section hidden={step() !== "tools"}>
         <NativeToolFields operations={props.nativeToolOperations} value={nativeTools()} disabled={disabled() || catalogBusy()}
+          requireCurrentOptions={props.initialStep === "tools"} onWorking={setNativeWorking}
           onChange={setNativeTools} onBusy={setNativeBusy} />
         <FunctionToolCatalogPicker
           services={props.services}

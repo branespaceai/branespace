@@ -364,9 +364,12 @@ class FunctionToolRunAdmission:
             or not set(source_binding_digests) <= {item.digest for item in self._bindings.bindings}
         ):
             raise FunctionToolAdmissionError("tool_result_source_binding_invalid")
-        self._check(scope=scope, selected=None, model_only=True)
-        for binding_digest in source_binding_digests:
-            self._check(scope=scope, selected=binding_digest, result_release=True)
+        if not source_binding_digests:
+            self._check(scope=scope, selected=None, model_only=True)
+            return
+        # One conjunctive boundary checks the common Run/model once and every
+        # exact source below. Nothing is retained across calls or transactions.
+        self._check(scope=scope, selected=source_binding_digests, result_release=True)
 
     def require_rejection_record_current(self, *, scope: TransactionScope) -> None:
         """Admit content-free refusal metadata after a known no-Move decision.
@@ -383,7 +386,7 @@ class FunctionToolRunAdmission:
         self,
         *,
         scope: TransactionScope,
-        selected: str | None,
+        selected: str | tuple[str, ...] | None,
         model_only: bool = False,
         settlement: bool = False,
         result_release: bool = False,
@@ -402,15 +405,14 @@ class FunctionToolRunAdmission:
                 raise FunctionToolAdmissionError("tool_remote_presenter_unavailable") from None
         self._checking = True
         try:
-            selected_bindings = (
-                ()
-                if model_only
-                else (
-                    tuple(item.digest for item in self._bindings.bindings)
-                    if selected is None
-                    else (selected,)
-                )
-            )
+            if model_only:
+                selected_bindings = ()
+            elif selected is None:
+                selected_bindings = tuple(item.digest for item in self._bindings.bindings)
+            elif type(selected) is tuple:
+                selected_bindings = selected
+            else:
+                selected_bindings = (selected,)
             boundary = (
                 self._read_result_release_boundary
                 if result_release
@@ -436,13 +438,11 @@ class FunctionToolRunAdmission:
             self._require_model(runtime, evidence.activated_manifests)
             requirements = []
             remote_observations = {}
-            found = selected is None
             for binding, use, leaf in zip(
                 self._bindings.bindings, self._use_scopes, self._leaf_scopes, strict=True
             ):
-                if model_only or (selected is not None and binding.digest != selected):
+                if binding.digest not in selected_bindings:
                     continue
-                found = True
                 risk = self._require_leaf(
                     evidence, binding, leaf, remote_observations, result_release=result_release
                 )
@@ -487,7 +487,7 @@ class FunctionToolRunAdmission:
                         agent_release=release,
                     )
                 )
-            if not found:
+            if len(requirements) != len(selected_bindings):
                 raise FunctionToolAdmissionError("tool_selection_unavailable")
             if self._requirements is not None:
                 pinned = {
@@ -513,7 +513,10 @@ class FunctionToolRunAdmission:
             prepared = self._remote_tools[binding.digest]
             if result_release:
                 prepared._require_result_release_with_observations(remote_observations)
+            elif self._requirements is not None:
+                prepared._require_admitted_run_current_with_observations(remote_observations)
             else:
+                # Only successful fresh initial admission establishes the Run path.
                 prepared._require_current_with_observations(remote_observations)
             expected = prepared.authority_scope
             if prepared._route._runtime_snapshot is not evidence.runtime or (

@@ -150,6 +150,42 @@ class DatabaseInitializationTests(unittest.TestCase):
 
             self.assertEqual(busy_timeout, DATABASE_BUSY_TIMEOUT_MS)
 
+    def test_default_busy_timeout_uses_current_configuration_for_every_writable_opener(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "configured-timeout.sqlite3"
+            with patch.object(manager, "DATABASE_BUSY_TIMEOUT_MS", 20):
+                with closing(connect_database(path)) as created:
+                    self.assertEqual(created.execute("PRAGMA busy_timeout").fetchone()[0], 20)
+                with closing(connect_existing_database(path)) as existing:
+                    self.assertEqual(existing.execute("PRAGMA busy_timeout").fetchone()[0], 20)
+                    existing.execute("PRAGMA busy_timeout = 0")
+                    configure_writable_database_connection(existing)
+                    self.assertEqual(existing.execute("PRAGMA busy_timeout").fetchone()[0], 20)
+
+    def test_readonly_busy_timeout_preserves_default_and_accepts_nonwaiting_reads(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "read-timeout.sqlite3"
+            with closing(connect_database(path)) as connection:
+                connection.execute("CREATE TABLE records (value TEXT)")
+            with patch.object(manager, "DATABASE_BUSY_TIMEOUT_MS", 20):
+                for options, expected in (({}, 20), ({"busy_timeout_ms": 0}, 0)):
+                    with (
+                        self.subTest(options=options),
+                        closing(connect_readonly_database(path, **options)) as readonly,
+                    ):
+                        self.assertEqual(
+                            readonly.execute("PRAGMA busy_timeout").fetchone()[0], expected
+                        )
+                        self.assertEqual(readonly.execute("SELECT * FROM records").fetchall(), [])
+                        with self.assertRaises(sqlite3.OperationalError):
+                            readonly.execute("INSERT INTO records VALUES ('forbidden')")
+                for invalid in (-1, 21, True, 1.0, "0"):
+                    with (
+                        self.subTest(invalid=invalid),
+                        self.assertRaisesRegex(ValueError, "database busy timeout is invalid"),
+                    ):
+                        connect_readonly_database(path, busy_timeout_ms=invalid)
+
     def test_connect_existing_database_does_not_create_missing_database(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             db_path = Path(tmpdir) / "missing.sqlite3"

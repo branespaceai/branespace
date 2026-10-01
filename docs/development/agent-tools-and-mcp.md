@@ -48,6 +48,32 @@ Compatible Profiles can also use Memory, computer actions, native image
 generation and Web search. Contextual Profiles retain explicit artifact inputs
 and generated-artifact publication.
 
+### Image and Web model discovery
+
+In the Profile's **Tools & connections** step, **Fetch image and Web tools**
+reads configured providers' catalogs. OpenAI choices come from the account's
+live model list, with a short process-local cache; they are not a maintained
+native-tool model-name list. Account visibility alone does not prove tool support.
+
+Choose a model marked **Compatibility not checked**, then explicitly choose
+**Check compatibility**. This sends one potentially billable request with fixed
+test content, never your Profile or conversation. Image and Web support are
+checked separately. A validated result enables that exact selection; saving and
+authorizing the Profile remain separate steps. A successful check survives Core
+restart for the same connection, plugin release and contract. Changing those
+dependencies requires a new check, but catalog refresh does not revoke grants.
+
+An unknown check outcome is not retried automatically. Fetch choices later to
+see whether the original check completed. Connection, quota and transport
+failures do not establish that a model is unsupported. The image check discards
+its generated output; it does not add an artifact to your conversation.
+
+Ollama discovers local model capabilities from live model metadata. Repeated
+discovery reuses unchanged digest-scoped metadata; actual invocation still
+checks the local runtime. Its vision capability describes image input, not
+image generation. Anthropic and Gemini connection scaffolds currently have no
+execution/discovery runtime and therefore supply no executable native choices.
+
 ### OAuth client setup
 
 For a new custom MCP URL, choose **OAuth → Connect → Read sign-in settings**.
@@ -103,7 +129,7 @@ After updating the gateway, use **Connection method → Connection options →
 Confirm gateway choice**, then review catalog access again. This updates the
 gateway selection without clearing the connection or repeating a ready sign-in.
 
-## Remember an MCP approval
+## Remember a tool approval
 
 For ordinary messages, select the Profile and press **Send**. Branespace uses
 its saved permissions without a separate **Allow this Run?** dialog. Each tool
@@ -115,19 +141,23 @@ The first tool-operation review offers:
 | Choice | What later calls may do |
 | --- | --- |
 | Allow once | Execute this exact reviewed call. |
-| Allow for this conversation | Use this exact MCP tool and connection again in this conversation and Profile. |
+| Always allow for this conversation | Use this exact eligible tool again in this conversation and Profile. |
 | Remember for this Profile | Use this exact MCP tool and connection in other conversations that select this Profile. |
 | Deny | Refuse this call without dispatching it. |
 
-The two remembered choices cover future arguments to that tool. For example,
-five updates through the same selected MCP tool can run after one remembered
-approval. A different tool or connection needs its own approval. Required
+MCP tools offer both remembered choices. SDK execution-context typed tools with
+v2 bindings and no connection authentication offer the conversation choice only.
+Other typed tools retain individual approval or their finite read allowance.
+Remembered choices cover future validated arguments, including updates or
+deletions the tool permits. For example, five updates through the same CRM tool
+can run after one conversation approval. A different tool, conversation or
+Profile needs its own approval unless MCP Profile consent applies. Required
 grants, argument validation, Run limits, OAuth readiness, and current provider
 checks still apply. A changed tool definition, authority,
-connection, model, or provider identity requires fresh consent.
+connection, host-service authority, model, or provider identity requires fresh consent.
 
 Remembered choices are durable local records. Open the Profile's **Details** in
-**Settings → Profiles**, then **Remembered MCP approvals**, to inspect or revoke
+**Settings → Profiles**, then **Remembered tool approvals**, to inspect or revoke
 them, including approvals for bindings that are no longer available. Revocation
 prevents new admission; it does not undo a call already admitted or rewrite
 past Run evidence.
@@ -371,6 +401,34 @@ the plugin settings; a record's presence in CRUD does not prove it was embedded
 or admitted to the conversation's relevance query. Conversation notices now
 identify unavailable sources and link to existing permissions/indexing recovery.
 They do not grant access or hide particles from other working sources.
+
+A successful local `crm_dml` SELECT now returns a separate bounded
+`presentation_json` field under the new `crm.records.dml.v3` contract. Its
+installed v4 view offers an interactive chart and sortable table in Related.
+The source snapshot is capped at 50 returned rows, 12 scalar columns and 24 KiB,
+with omitted columns and partial coverage shown. SELECT still creates no CRM
+report record. Explicit `report` operations and their existing v3 views remain
+available. Earlier SELECT turns cannot acquire a chart retroactively: their
+raw results were ephemeral. Run a fresh selection after updating the plugin
+and refreshing its exact saved Agent tool binding.
+
+The mechanism is generic: an installed contextual view declares
+`bridge_version: 4`, empty record/operation access, and `tool_result_access`
+with its own provider, capability, exact contract reference and top-level
+response field. The field is empty to decline a view, or a JSON object string
+of at most 32 KiB. Core retains only that admitted field after proved successful
+settlement from a secretless local typed execution-context tool. It offers
+content-free metadata in the same conversation; consent and current renderer,
+source and conversation checks precede `context.read`. V4 permits no selectors,
+record browsing, writes or remote-result retention. No chart vocabulary enters
+Core, and a presentation failure never changes tool settlement or retries a call.
+
+The local-vector provider's new recipe blends 70% word/bigram TF-IDF cosine and
+30% embedding cosine in separately normalized blocks. Literal phrase windows
+can nominate candidates missed by ANN. Its new immutable ranking identity
+requires a fresh projection generation; lowering a slider cannot upgrade an old
+index. This R&D change does not alter model input preprocessing or indexing
+scheduling. The Shell labels the existing cosine cutoff “Minimum relevance”.
 
 The new workspace and contextual views use plugin-owned Solid/Kobalte builds
 with a pinned copy of `brane_uikit`. They follow effective Shell appearance

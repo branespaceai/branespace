@@ -47,6 +47,7 @@ from branespace.kernel.domain.substrate.json_values import (
     to_json_compatible,
 )
 from branespace.kernel.domain.tools.agent.authority.scopes import (
+    INSTRUCTION_CONTEXT_FUNCTION_TOOLS_PROFILE,
     OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE,
 )
 from branespace.kernel.domain.tools.agent.declarations.definitions import (
@@ -178,6 +179,12 @@ _COMPUTER_PLAN_FIELDS = frozenset(
         "schema_version",
     )
 )
+_TOOL_MODEL_OPERATIONS = (
+    "tool_model_inference",
+    "tool_model_composed_inference",
+    "tool_model_instruction_inference",
+)
+_FUNCTION_TOOL_OPERATIONS = ("tool_use", *_TOOL_MODEL_OPERATIONS)
 _OPERATIONS = frozenset(
     (
         "computer_execution",
@@ -189,9 +196,7 @@ _OPERATIONS = frozenset(
         "seal_base",
         "seal_transient",
         "web_search",
-        "tool_model_inference",
-        "tool_model_composed_inference",
-        "tool_use",
+        *_FUNCTION_TOOL_OPERATIONS,
         "skill_catalog",
         "skill_read",
     )
@@ -396,6 +401,7 @@ class _AgentRunSequentialWorkerOperationResult:
                 "web_search": _MAX_NATIVE_TOOL_RESULT_CANONICAL_BYTES,
                 "tool_model_inference": 524_288,
                 "tool_model_composed_inference": 524_288,
+                "tool_model_instruction_inference": 524_288,
                 "tool_use": 8192,
                 "skill_catalog": 524288,
                 "skill_read": 524288,
@@ -764,7 +770,12 @@ def _validate_provider_context(value: Any) -> Mapping[str, Any]:
     if function_tools:
         available = context["computer_artifact_acquisition_available"]
         if type(available) is not bool or (
-            available and context["execution_profile"] != OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE
+            available
+            and context["execution_profile"]
+            not in (
+                OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE,
+                INSTRUCTION_CONTEXT_FUNCTION_TOOLS_PROFILE,
+            )
         ):
             raise ValueError("computer artifact acquisition is unavailable.")
         AgentRunPolicy(maximum_model_rounds=context["maximum_model_rounds"])
@@ -840,6 +851,7 @@ def _validate_callback_error(value: Mapping[str, Any], *, operation: str) -> Non
     expected_role = {
         "tool_model_inference": "tool_model_inference",
         "tool_model_composed_inference": "tool_model_composed_inference",
+        "tool_model_instruction_inference": "tool_model_instruction_inference",
         "tool_use": "tool_use",
         "computer_execution": "computer_execution",
         "image_generation": "image_generation",
@@ -855,16 +867,11 @@ def _validate_callback_error(value: Mapping[str, Any], *, operation: str) -> Non
         value["schema_id"]
         != (
             "agent.run.sequential.callback_error.v2"
-            if operation in ("tool_use", "tool_model_inference", "tool_model_composed_inference")
+            if operation in _FUNCTION_TOOL_OPERATIONS
             else "agent.run.sequential.callback_error.v1"
         )
         or type(value["schema_version"]) is not int
-        or value["schema_version"]
-        != (
-            2
-            if operation in ("tool_use", "tool_model_inference", "tool_model_composed_inference")
-            else 1
-        )
+        or value["schema_version"] != (2 if operation in _FUNCTION_TOOL_OPERATIONS else 1)
         or value["role"] != expected_role
         or value["reason"] not in _CALLBACK_ERROR_REASONS
     ):

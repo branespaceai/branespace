@@ -48,6 +48,12 @@ interface SystemRelevancePermissionsPanelProps {
 export function SystemRelevancePermissionsPanel(
   props: SystemRelevancePermissionsPanelProps,
 ) {
+  // Workspace polling replaces snapshots even when the authorization focus is
+  // unchanged. Only a different session or turn requires a new inspection.
+  const authorizationFocus = createMemo(() => props.focus, undefined, {
+    equals: (previous, next) => previous?.sessionId === next?.sessionId
+      && previous?.turnId === next?.turnId,
+  });
   const [routes, setRoutes] = createSignal<
     readonly RelevanceAuthorizationRoute[]
   >([]);
@@ -131,7 +137,7 @@ export function SystemRelevancePermissionsPanel(
   let previousFocusKey = "";
 
   createEffect(() => {
-    const focus = props.focus;
+    const focus = authorizationFocus();
     const focusKey = focus === undefined
       ? ""
       : `${focus.sessionId}/${focus.turnId ?? ""}`;
@@ -209,8 +215,8 @@ export function SystemRelevancePermissionsPanel(
     const [queryCurrent, maintenanceCurrent] = await Promise.all([
       focus === undefined
         ? Promise.resolve(true)
-        : refreshQuery(operations, focus, preserveMutationFeedback),
-      refreshMaintenance(operations, preserveMutationFeedback),
+        : refreshQuery(operations, focus),
+      refreshMaintenance(operations),
     ]);
     if (queryCurrent && maintenanceCurrent) setNeedsRefresh(false);
     return queryCurrent && maintenanceCurrent;
@@ -219,7 +225,6 @@ export function SystemRelevancePermissionsPanel(
   async function refreshQuery(
     operations: RelevanceAuthorizationOperations,
     focus: RelevanceAuthorizationFocus,
-    preserveMutationFeedback: boolean,
   ): Promise<boolean> {
     const sequence = querySequence + 1;
     querySequence = sequence;
@@ -245,11 +250,6 @@ export function SystemRelevancePermissionsPanel(
       // Keep the inspected item open. A failed read is not evidence that the
       // route disappeared; queryError/needsRefresh fence its former actions.
       setQueryError("Branespace could not load permissions for this conversation. Refresh permissions to try again. Indexing permissions can still be managed separately.");
-      if (preserveMutationFeedback) {
-        setError(
-          "The command completed, but the current route projection could not be refreshed. Refresh before making another change.",
-        );
-      }
       return false;
     } finally {
       window.clearTimeout(timeout);
@@ -260,7 +260,6 @@ export function SystemRelevancePermissionsPanel(
 
   async function refreshMaintenance(
     operations: RelevanceAuthorizationOperations,
-    preserveMutationFeedback: boolean,
   ): Promise<boolean> {
     const sequence = maintenanceSequence + 1;
     maintenanceSequence = sequence;
@@ -284,11 +283,6 @@ export function SystemRelevancePermissionsPanel(
     } catch {
       if (sequence !== maintenanceSequence) return false;
       setMaintenanceError("Branespace could not load indexing permissions. Refresh permissions to try again. Conversation permissions can still be managed separately.");
-      if (preserveMutationFeedback) {
-        setError(
-          "The command completed, but host-managed indexing authority could not be refreshed. Refresh before making another change.",
-        );
-      }
       return false;
     } finally {
       window.clearTimeout(timeout);
@@ -536,7 +530,7 @@ export function SystemRelevancePermissionsPanel(
       </div>
       <Show when={!canManage()}><UiAlert severity="warning" title="Browser access unavailable">Reconnect this browser to Branespace before changing permissions.</UiAlert></Show>
       <Show when={!dialogOwnsFeedback() && error()}>{message => <UiAlert severity="error" title="Permission change needs attention">{message()}</UiAlert>}</Show>
-      <Show when={!dialogOwnsFeedback() && status()}>{message => <UiAlert severity="success" role="status">{message()}</UiAlert>}</Show>
+      <Show when={!dialogOwnsFeedback() && feedbackOwner()?.kind === section() && status()}>{message => <UiAlert severity="success" role="status">{message()}</UiAlert>}</Show>
       <For each={["query", "maintenance"] as const}>{kind =>
         <Tabs.Content class="relevance-permissions__panel" value={kind}>
           <Show when={kind === "query" ? queryError() : maintenanceError()}>{message =>
@@ -554,7 +548,8 @@ export function SystemRelevancePermissionsPanel(
                 <tbody><For each={visibleRoutes()}>{selection => <tr data-source-plugin-id={selection.route.sourcePluginId} data-state={selection.route.state}>
                   <td>{moduleLabel(selection.route.sourcePluginId)}</td>
                   <td><PermissionSharing selection={selection} /></td>
-                  <td><PermissionState state={selection.route.state} embeddingNeeded={selection.kind === "maintenance" && !!selection.route.embeddingPermission} /></td>
+                  <td><PermissionState state={selection.route.state} embeddingNeeded={selection.kind === "maintenance" && !!selection.route.embeddingPermission}
+                    settingsReviewNeeded={selection.kind === "maintenance" && !!selection.route.settingsReview} /></td>
                   <td><div class="relevance-permissions__row-actions"><PermissionIconAction label="Review permission" tooltip={`Review ${moduleLabel(selection.route.sourcePluginId)} ${permissionKindLabel(kind).toLowerCase()} permission`}
                     icon="edit" primary disabled={!canManage() || busy()} onClick={() => { setSelected({ kind, sourcePluginId: selection.route.sourcePluginId }); setPendingAction(undefined); }} /></div></td>
                 </tr>}</For></tbody>

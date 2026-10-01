@@ -13,6 +13,12 @@ from branespace.app.server.application.main import (
     SERVER_GRACEFUL_REQUEST_DRAIN_TIMEOUT_SECONDS,
 )
 
+# A planned runtime change lets finite requests finish before lifespan teardown.
+# Registry reads and relevance queries have normal budgets longer than the short
+# transport drain used for an externally requested stop. This is a ceiling, not
+# a delay or a guarantee that every dependency will settle within it.
+MANAGED_RUNTIME_REQUEST_DRAIN_TIMEOUT_SECONDS = 30
+
 
 class WebShellCoreChildError(RuntimeError):
     """The private supervised Core child could not start safely."""
@@ -49,6 +55,7 @@ def serve_web_shell_core_child(
     request_drain_signal: asyncio.Event,
     publish_ready: Callable[[], None],
     runtime_rollover_requested: Callable[[], bool] | None = None,
+    begin_request_drain: Callable[[], None] | None = None,
 ) -> bool:
     """Serve one already-bound loopback listener and publish readiness once started."""
 
@@ -88,6 +95,15 @@ def serve_web_shell_core_child(
 
         async def shutdown(self, sockets: list[socket.socket] | None = None) -> None:
             nonlocal graceful_shutdown_completed
+            if runtime_rollover_started and not external_shutdown_requested:
+                # Fence new host work without cancelling or tearing down the
+                # owners of requests that are still completing. Settlement stays
+                # in the existing lifespan, after Uvicorn's bounded drain.
+                if begin_request_drain is not None:
+                    begin_request_drain()
+                self.config.timeout_graceful_shutdown = (
+                    MANAGED_RUNTIME_REQUEST_DRAIN_TIMEOUT_SECONDS
+                )
             await super().shutdown(sockets=sockets)
             lifespan = getattr(self, "lifespan", None)
             graceful_shutdown_completed = (

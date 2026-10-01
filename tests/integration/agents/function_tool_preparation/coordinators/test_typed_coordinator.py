@@ -77,6 +77,15 @@ class TypedFunctionToolCoordinatorTests(unittest.TestCase):
             return original(host, **values)
 
         class Terminal:
+            def present_and_select_exact(self, **values):
+                displays.append(values["display_bytes"])
+                prefix = b"APPROVE TOOL " if decision else b"DENY TOOL "
+                return next(
+                    index
+                    for index, phrase in enumerate(values["accepted_phrases"])
+                    if phrase.startswith(prefix)
+                )
+
             def present_and_confirm_prepared(self, **values):
                 displays.append(values["display_bytes"])
                 return decision

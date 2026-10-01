@@ -16,6 +16,9 @@ from branespace.data_layer.sqlite.database.manager import (
     DatabaseSessionFactory,
 )
 from branespace.data_layer.sqlite.extensions.runtime.store import SQLiteRuntimeStore
+from branespace.data_layer.sqlite.governance.permissions.scoped_store import (
+    SQLiteScopedPermissionGrantStore,
+)
 from branespace.data_layer.sqlite.relevance.projections.abandonments import read_abandonment
 from branespace.data_layer.sqlite.relevance.projections.provider_database import (
     RelevanceProviderDatabaseMode,
@@ -23,15 +26,24 @@ from branespace.data_layer.sqlite.relevance.projections.provider_database import
 from branespace.data_layer.sqlite.relevance.projections.store import (
     SQLiteRelevanceHostProjectionCoordinationStore,
 )
+from branespace.data_layer.sqlite.transactions.snapshots import sqlite_read_snapshot
 from branespace.kernel.domain.extensions.runtime import JobState
 from branespace.kernel.domain.governance.commands import (
     INTERNAL_RELEVANCE_PROJECTION_MAINTENANCE_COMMAND_ORIGIN,
 )
 from branespace.kernel.domain.relevance.host_projection_jobs import (
+    RELEVANCE_HOST_PROJECTION_JOB_TYPE,
+    RelevanceHostProjectionBaseGeneration,
     RelevanceHostProjectionCoverageState,
+    RelevanceHostProjectionJobAuthorization,
+    RelevanceHostProjectionJobMetadata,
     RelevanceHostProjectionLifecycleState,
     RelevanceHostProjectionOperation,
     RelevanceHostProjectionOperationKind,
+)
+from branespace.kernel.domain.relevance.host_projection_maintenance_authority import (
+    RelevanceHostProjectionMaintenanceAuthorityScope,
+    relevance_host_projection_maintenance_grant,
 )
 from branespace.kernel.domain.substrate.json_values import freeze_json_like
 from branespace.kernel.ports.relevance.relevance_projections import (
@@ -43,6 +55,7 @@ from ..runtime.context import (
     RELEVANCE_HOST_PROJECTION_WORKER_OPERATION_BINDING_SCHEMA_ID,
     RelevanceHostProjectionWorkerOperationBindingContext,
     _seal_relevance_host_projection_worker_context,
+    _validated_base_generation_handoff,
 )
 from ..runtime.database import (
     open_relevance_provider_database_controller,
@@ -181,6 +194,15 @@ class RelevanceHostProjectionWorkerInvoker:
             require_exact_target=require_exact_target,
             retirement=retirement,
         )
+        handoff = _base_generation_handoff(
+            record=record,
+            prepared=prepared,
+            operation=operation,
+            phase=request.payload["phase"],
+            database_sessions=self._database_sessions,
+        )
+        if request.payload.get("base_generation_handoff") != handoff:
+            raise RelevanceHostProjectionMaintenanceUnavailable("base-generation handoff changed")
         activated_provider = (
             prepared.activated_provider if recovery else prepared.provider_plan.activated_provider
         )
@@ -262,6 +284,7 @@ class RelevanceHostProjectionWorkerInvoker:
             from_revision=operation.from_revision,
             through_revision=operation.through_revision,
             batch_digest=operation.batch_digest,
+            base_generation_handoff=handoff,
         )
 
         def embed_documents(
@@ -298,6 +321,7 @@ class RelevanceHostProjectionWorkerInvoker:
 
             result = _invoke_presealed_model_embedding(
                 app_home=self._app_home,
+                _mounted_runtime=self._mounted_runtime,
                 plugin_source_roots=self._plugin_source_roots,
                 child=prepared.provider_plan.document_embedding_child,
                 text_inputs=text_inputs,
@@ -498,6 +522,23 @@ class RelevanceHostProjectionWorkerRequest:
                 or frozen["operation_kind"] not in {"seed", "apply", "finalize"}
             ):
                 raise ValueError
+            if frozen.get("base_generation_handoff") is not None:
+                base = RelevanceHostProjectionBaseGeneration.from_payload(frozen["base_generation"])
+                if base.digest != frozen["base_generation_digest"]:
+                    raise ValueError
+                _validated_base_generation_handoff(
+                    frozen["base_generation_handoff"],
+                    base_generation=base,
+                    operation_kind=frozen["operation_kind"],
+                )
+            elif "base_generation_handoff" in frozen:
+                frozen = freeze_json_like(
+                    {
+                        key: value
+                        for key, value in frozen.items()
+                        if key != "base_generation_handoff"
+                    }
+                )
         except Exception:
             raise ValueError("relevance projection worker request is invalid") from None
         object.__setattr__(self, "payload", frozen)
@@ -541,6 +582,7 @@ def build_relevance_host_projection_worker_request(
     operation: RelevanceHostProjectionOperation,
     phase: str,
     batch: RelevanceHostProjectionBatch | None,
+    database_sessions: DatabaseSessionFactory | None = None,
 ) -> RelevanceHostProjectionWorkerRequest:
     payload: dict[str, Any] = {
         "schema_id": RELEVANCE_HOST_PROJECTION_WORKER_REQUEST_SCHEMA_ID,
@@ -586,6 +628,16 @@ def build_relevance_host_projection_worker_request(
             payload["items"] = [dict(item) for item in batch.items]
             payload["tombstones"] = [dict(item) for item in batch.tombstones]
     fields = _REQUEST_COMMON_FIELDS
+    handoff = _base_generation_handoff(
+        record=record,
+        prepared=prepared,
+        operation=operation,
+        phase=phase,
+        database_sessions=database_sessions,
+    )
+    if handoff is not None:
+        payload["base_generation_handoff"] = handoff
+        fields |= frozenset({"base_generation_handoff"})
     if operation.operation_kind is RelevanceHostProjectionOperationKind.APPLY:
         fields |= frozenset({"batch_digest", "indexed_through_revision"})
         if phase == "execute":
@@ -598,6 +650,118 @@ def build_relevance_host_projection_worker_request(
             "relevance projection worker request is unavailable"
         )
     return RelevanceHostProjectionWorkerRequest(payload)
+
+
+def _base_generation_handoff(*, record, prepared, operation, phase, database_sessions):
+    """Reconstruct prior custody; the historical grant supplies facts, never authority."""
+    base = record.base_generation
+    if (
+        operation.operation_kind is not RelevanceHostProjectionOperationKind.SEED
+        or base is None
+        or base.maintenance_route_digest == record.maintenance_route_digest
+    ):
+        return None
+    if database_sessions is None:
+        raise RelevanceHostProjectionMaintenanceUnavailable("base-generation custody unavailable")
+    with database_sessions.readonly() as connection, sqlite_read_snapshot(connection):
+        store = SQLiteRelevanceHostProjectionCoordinationStore(connection)
+        previous = store.get(base.job_id)
+        job = SQLiteRuntimeStore(connection).get_job(base.job_id)
+        if (
+            previous is None
+            or previous.as_promoted_base_generation() != base
+            or store.get_promoted_for_route(base.maintenance_route_digest) != previous
+            or job is None
+            or job.job_type != RELEVANCE_HOST_PROJECTION_JOB_TYPE
+            or RelevanceHostProjectionJobAuthorization.from_metadata(
+                job_id=job.id, metadata=RelevanceHostProjectionJobMetadata.from_payload(job.payload)
+            )
+            != previous.authorization
+        ):
+            raise RelevanceHostProjectionMaintenanceUnavailable("base-generation custody changed")
+        digest = previous.authorization.payload["maintenance_authority_scope_digest"]
+        grant = relevance_host_projection_maintenance_grant(authority_scope_digest=digest)
+        retained, _revision = SQLiteScopedPermissionGrantStore(
+            connection
+        ).get_current_with_event_revision(
+            caller_plugin_id=grant.caller_plugin_id,
+            capability_name=grant.capability_name,
+            risk_class=grant.risk_class,
+            authority_scope_schema_id=grant.authority_scope_schema_id,
+            authority_scope_digest=digest,
+        )
+        if retained is None:
+            raise RelevanceHostProjectionMaintenanceUnavailable("base-generation scope unavailable")
+        scope = RelevanceHostProjectionMaintenanceAuthorityScope.from_payload(
+            retained.authority_scope
+        )
+        if (
+            scope.digest != digest
+            or scope.payload != retained.authority_scope
+            or scope.facet_set != previous.facet_set
+            or scope.embedding_vector_space_digest
+            != previous.ranking_descriptor.vector_space_digest
+            or any(
+                getattr(scope, name) != previous.authorization.payload[name]
+                for name in (
+                    "operation_route_digest",
+                    "source_authority_id",
+                    "source_corpus_id",
+                    "privacy_scope_digest",
+                    "tenant_scope_digest",
+                    "source_plugin_id",
+                    "provider_id",
+                    "provider_plugin_id",
+                    "provider_runtime_artifact_digest",
+                    "embedding_target_digest",
+                    "embedding_binding_digest",
+                )
+            )
+            or scope.embedding_vector_space_digest != record.ranking_descriptor.vector_space_digest
+            or any(
+                getattr(scope, name) != record.authorization.payload[name]
+                for name in (
+                    "source_authority_id",
+                    "source_corpus_id",
+                    "source_plugin_id",
+                    "provider_id",
+                    "provider_plugin_id",
+                )
+            )
+        ):
+            raise RelevanceHostProjectionMaintenanceUnavailable("base-generation scope changed")
+        if phase == "execute":
+            plan = prepared.provider_plan
+            proof = plan.promoted_source_compatibility
+            if (
+                plan.compatible_promoted_generation != base
+                or proof is None
+                or proof.previous_scope != scope
+                or not proof.matches(
+                    sealed_route=prepared.sealed_route,
+                    source_coordinate=prepared.source_coordinate,
+                    promoted_record=previous,
+                )
+            ):
+                raise RelevanceHostProjectionMaintenanceUnavailable(
+                    "base-generation source proof changed"
+                )
+        return _validated_base_generation_handoff(
+            {
+                "base_generation_digest": base.digest,
+                **{
+                    name: getattr(scope, name)
+                    for name in (
+                        "authority_binding_digest",
+                        "privacy_scope_digest",
+                        "tenant_scope_digest",
+                        "provider_runtime_artifact_digest",
+                    )
+                },
+            },
+            base_generation=base,
+            operation_kind="seed",
+        )
 
 
 def validate_retirement_receipt(value, *, request, record):

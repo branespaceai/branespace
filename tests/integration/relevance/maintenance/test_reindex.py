@@ -14,12 +14,17 @@ from fastapi.testclient import TestClient
 from branespace.app.server.features.relevance_federation.composition import (
     AppRelevanceFederationEndpoint,
 )
-from branespace.app.services.relevance.maintenance.contracts import RelevanceReindexConflict
+from branespace.app.services.relevance.maintenance.contracts import (
+    RelevanceEmbeddingPermission,
+    RelevanceEmbeddingPermissionNeeded,
+    RelevanceReindexConflict,
+)
 from branespace.data_layer.sqlite.database.manager import database_path, initialize_database
 from branespace.data_layer.sqlite.relevance.projections.store import (
     SQLiteRelevanceHostProjectionCoordinationStore,
 )
 from branespace.kernel.domain.extensions.relevance_declarations import RelevanceRouteKind
+from branespace.kernel.domain.models.model_embedding_authority import ModelEmbeddingAuthorityScope
 from tests.integration.relevance.federation.test_http import AUTHORIZATION, _route_app
 from tests.integration.relevance.maintenance import test_authorization as authority_fixture
 from tests.integration.relevance.maintenance._fixtures import metadata
@@ -60,7 +65,10 @@ class ReindexTests(unittest.TestCase):
         self.source = SimpleNamespace(
             source_plugin_id=self.scope.source_plugin_id,
             relevance_routes=(SimpleNamespace(kind=RelevanceRouteKind.HOST_LOCAL_PROJECTION),),
+            semantic_facets=("fixture",),
         )
+        self.current_revision = 1
+        self.compatible_promoted_generation = None
         self.service._planner = SimpleNamespace(
             source_catalogs=lambda: ((self.source,), {}),
             prepare_authorization_route=self.prepare,
@@ -107,7 +115,7 @@ class ReindexTests(unittest.TestCase):
                 )
             },
             facet_set=meta.facet_set,
-            corpus_revision=1,
+            corpus_revision=self.current_revision,
             maintenance_authority_scope_digest=self.scope.digest,
             maintenance_route_digest=lambda _: p["maintenance_route_digest"],
         )
@@ -119,8 +127,12 @@ class ReindexTests(unittest.TestCase):
                 provider_id=self.scope.embedding_provider_id, model_id=self.scope.embedding_model_id
             ),
             document_embedding_child=SimpleNamespace(
-                binding=SimpleNamespace(data_egress_class="local_process")
+                binding=SimpleNamespace(
+                    data_egress_class="local_process",
+                    vector_space_digest=meta.ranking_descriptor.vector_space_digest,
+                )
             ),
+            compatible_promoted_generation=self.compatible_promoted_generation,
         )
         return SimpleNamespace(
             source=self.source,
@@ -130,6 +142,7 @@ class ReindexTests(unittest.TestCase):
             embedding_preplan=plan,
             provider_plan=plan,
             sealed_route=SimpleNamespace(
+                dataset=SimpleNamespace(source_plugin_id=self.source.source_plugin_id),
                 operation_route_digest=p["operation_route_digest"],
                 provider=SimpleNamespace(
                     provider_id=self.scope.provider_id,
@@ -217,6 +230,106 @@ class ReindexTests(unittest.TestCase):
         with self.assertRaises(RelevanceReindexConflict):
             self.service.start_reindex(**body)
         self.assertIsNone(self.inspect()["job_id"])
+
+    def test_compatible_upgrade_requires_current_permission_without_reindexing(self):
+        promoted = self._promote()
+        self._compatible_upgrade(promoted)
+        current = self.inspect()
+        self.assertEqual(current["state"], "permission_needed")
+        self.assertFalse(current["needs_reindex"])
+        self.assertFalse(current["can_reindex"])
+        self.grant()
+        current = self.inspect()
+        self.assertEqual(current["state"], "ready")
+        self.assertFalse(current["needs_reindex"])
+        self.assertEqual(current["job_id"], promoted.job_id)
+        self.assertEqual(self._record(promoted.job_id), promoted)
+
+    def test_compatible_upgrade_skips_unchanged_corpus_and_seeds_only_new_work(self):
+        promoted = self._promote()
+        self._compatible_upgrade(promoted)
+        # Existing permission never authorizes the new runtime binding.
+        self.assertEqual(self.service.reconcile().created, 0)
+        self.grant()
+        self.assertEqual(self.service.reconcile().created, 0)
+        self.current_revision = 2
+        result = self.service.reconcile()
+        self.assertEqual((result.created, result.unavailable), (1, 0))
+        with self.service._database_sessions.readonly() as connection:
+            successor = SQLiteRelevanceHostProjectionCoordinationStore(
+                connection
+            ).get_latest_for_source(source_plugin_id=self.source.source_plugin_id)
+        self.assertEqual(successor.base_generation, promoted.as_promoted_base_generation())
+        self.assertEqual(successor.checkpoint.target_corpus_revision, 2)
+        self.assertEqual(
+            successor.authorization.payload["embedding_binding_digest"],
+            self.scope.embedding_binding_digest,
+        )
+        self.assertEqual(
+            successor.authorization.payload["maintenance_authority_scope_digest"], self.scope.digest
+        )
+        self.assertEqual(self._record(promoted.job_id), promoted)
+
+    def test_compatibility_marker_cannot_admit_a_different_generation(self):
+        promoted = self._promote()
+        self._compatible_upgrade(promoted)
+        self.compatible_promoted_generation = replace(
+            self.compatible_promoted_generation, checkpoint_digest="sha256:" + "1" * 64
+        )
+        self.grant()
+        self.assertTrue(self.inspect()["needs_reindex"])
+        self.assertEqual(self.service.reconcile().created, 0)
+        self.assertEqual(self._record(promoted.job_id), promoted)
+
+    def test_compatible_index_with_revoked_embedding_grant_requests_permission_only(self):
+        promoted = self._promote()
+        self._compatible_upgrade(promoted)
+        permission = RelevanceEmbeddingPermission(
+            caller_plugin_id=self.scope.provider_plugin_id,
+            binding_digest=self.scope.embedding_binding_digest,
+            authority_scope=ModelEmbeddingAuthorityScope.from_parts(
+                provider_id=self.scope.embedding_provider_id,
+                provider_plugin_id=self.scope.embedding_provider_plugin_id,
+                provider_class="local_runtime",
+                model_id=self.scope.embedding_model_id,
+                vector_space_digest=promoted.ranking_descriptor.vector_space_digest,
+                data_egress_class="local_process",
+                connection_type_id=None,
+            ),
+            compatible_promoted_generation=promoted.as_promoted_base_generation(),
+        )
+        self.service._planner.prepare_authorization_route = MagicMock(
+            side_effect=RelevanceEmbeddingPermissionNeeded(permission)
+        )
+        current = self.inspect()
+        self.assertEqual(current["state"], "permission_needed")
+        self.assertFalse(current["needs_reindex"])
+        self.assertFalse(current["can_reindex"])
+        self.assertEqual(self._record(promoted.job_id), promoted)
+
+    def _promote(self):
+        self.grant()
+        created = self.client.post(
+            ROOT + "/reindex", headers=AUTHORIZATION, json=self.request(self.inspect())
+        ).json()
+        worker = _MaintenanceHarness(home=self.home, current_revision=1)
+        for _ in range(4):
+            worker.run_once()
+        record = self._record(created["job_id"])
+        self.assertEqual(record.lifecycle_state.value, "promoted")
+        return record
+
+    def _compatible_upgrade(self, promoted):
+        self.compatible_promoted_generation = promoted.as_promoted_base_generation()
+        self.scope = replace(
+            self.scope,
+            embedding_target_digest="sha256:" + "6" * 64,
+            embedding_binding_digest="sha256:" + "1" * 64,
+        )
+
+    def _record(self, job_id):
+        with self.service._database_sessions.readonly() as connection:
+            return SQLiteRelevanceHostProjectionCoordinationStore(connection).get(job_id)
 
     def test_changed_target_waits_for_the_previous_job_to_settle(self):
         self.grant()

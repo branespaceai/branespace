@@ -131,6 +131,7 @@ export function ProfileDialog(props: {
   readonly locked?: boolean;
   readonly onClose: () => void;
   readonly children: JSX.Element;
+  readonly footer?: JSX.Element;
 }) {
   const [closeRequested, setCloseRequested] = createSignal(false);
   const requestClose = () => {
@@ -143,7 +144,7 @@ export function ProfileDialog(props: {
       description={props.wizard ? undefined : props.description} closeLabel={props.closeLabel}
       titleAccessory={props.wizard && props.description ? <ProfileHelpTip ariaLabel="About profile setup" label={props.description} /> : undefined}
       closeDisabled={props.locked} dismissOnOutside={!props.wizard}
-      size={props.wizard ? "wide" : "medium"} fill={props.wizard} onClose={requestClose}>
+      size={props.wizard ? "wide" : "medium"} fill={props.wizard} footer={props.footer} onClose={requestClose}>
       <Show when={!props.wizard && props.alertMessage}>{message => <ProfileError message={message()} />}</Show>
       {props.children}
     </DialogWindow>

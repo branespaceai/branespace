@@ -26,6 +26,7 @@ from branespace.kernel.domain.governance.agent_run_policy import (
 )
 from branespace.kernel.domain.models.model_inference_tools import ModelAssistantOutput
 from branespace.kernel.domain.tools.agent.authority.scopes import (
+    INSTRUCTION_CONTEXT_FUNCTION_TOOLS_PROFILE,
     OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE,
 )
 from branespace.kernel.domain.tools.agent.declarations.arguments import AgentToolArgumentsSchema
@@ -147,7 +148,11 @@ class _AgentRunFunctionToolWorkerContext(_AgentRunSequentialWorkerContext):
     ) -> None:
         if type(computer_artifact_acquisition_available) is not bool or (
             computer_artifact_acquisition_available
-            and values.get("execution_profile") != OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE
+            and values.get("execution_profile")
+            not in (
+                OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE,
+                INSTRUCTION_CONTEXT_FUNCTION_TOOLS_PROFILE,
+            )
         ):
             raise _ContextProtocolViolation("computer artifact acquisition is unavailable.")
         maximum_model_rounds = AgentRunPolicy(
@@ -246,8 +251,26 @@ class _AgentRunFunctionToolWorkerContext(_AgentRunSequentialWorkerContext):
             transcript=transcript,
         )
 
-    def _invoke_tool_model(self, operation_name, *, layout, generation, transcript):
+    def invoke_bound_instruction_tool_model_inference(
+        self, *, instructions, layout, generation, transcript=None
+    ):
+        return self._invoke_tool_model(
+            "tool_model_instruction_inference",
+            instructions=instructions,
+            layout=layout,
+            generation=generation,
+            transcript=transcript,
+        )
+
+    def _invoke_tool_model(
+        self, operation_name, *, layout, generation, transcript, instructions=None
+    ):
         def operation():
+            instruction_call = operation_name == "tool_model_instruction_inference"
+            if instruction_call != (
+                self.execution_profile == INSTRUCTION_CONTEXT_FUNCTION_TOOLS_PROFILE
+            ):
+                raise _ContextProtocolViolation("function tool model profile is invalid.")
             if (
                 self._pending_tool is not None
                 or self._model_call_count >= self._maximum_model_rounds
@@ -258,14 +281,19 @@ class _AgentRunFunctionToolWorkerContext(_AgentRunSequentialWorkerContext):
             ):
                 raise _ContextProtocolViolation("function tool transcript is invalid.")
             selected = self._validate_layout(layout)
-            result = self._exchange_once(
-                operation_name,
-                {
-                    "layout": selected,
-                    "generation": _freeze_generation(generation),
-                    "transcript_ordinal": None if transcript is None else 1,
-                },
-            )
+            payload = {
+                "layout": selected,
+                "generation": _freeze_generation(generation),
+                "transcript_ordinal": None if transcript is None else 1,
+            }
+            if instruction_call:
+                instruction_refs = self._validate_layout(instructions)
+                if any(item["kind"] != "transient" for item in instruction_refs) or any(
+                    handle in layout for handle in instructions
+                ):
+                    raise _ContextProtocolViolation("model instruction handles are invalid.")
+                payload["instructions"] = instruction_refs
+            result = self._exchange_once(operation_name, payload)
             self._raise_for_function_callback_error(result, operation_name)
             decoded = self._model_result(result)
             object.__setattr__(self, "_model_call_count", self._model_call_count + 1)

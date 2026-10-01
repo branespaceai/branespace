@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import unittest
+from contextlib import nullcontext
+from dataclasses import replace
+from types import SimpleNamespace
 from unittest.mock import patch
 from uuid import uuid4
 
@@ -10,12 +13,19 @@ from branespace.app.services.agents.sequential_presets.function_tool_authority i
     FunctionToolProfileAuthority,
 )
 from branespace.app.services.agents.sessions.context import function_tool_context as context
+from branespace.app.services.agents.sessions.runtime import function_tool_execution as execution
+from branespace.app.services.agents.sessions.runtime import function_tool_web as web
+from branespace.app.services.agents.sessions.runtime.function_tool_execution import (
+    fail_unpublished_function_tool_turn,
+)
 from branespace.app.services.agents.sessions.runtime.function_tool_preparation import (
     PreparedFunctionToolRunRoles,
 )
 from branespace.app.services.agents.tools.preparation.profile import (
     PreparedFunctionToolProfile,
 )
+from branespace.data_layer.sqlite.transactions.write_queue import SQLiteWriterAdmissionTimeout
+from branespace.kernel.ports.substrate.transactions import TransactionOutcomeUnknownError
 from tests.integration.agents.function_tool_preparation.submissions import (
     test_submission as fixture,
 )
@@ -32,6 +42,7 @@ class FunctionToolContextCurrentnessTests(unittest.TestCase):
         authority = FunctionToolProfileAuthority(
             profile=self.roles.profile, computer=self.roles.computer
         )
+        self.authority = authority
         self.addCleanup(authority.close)
         review = authority.inspect()
         authority.authorize_all(
@@ -49,6 +60,68 @@ class FunctionToolContextCurrentnessTests(unittest.TestCase):
         return context.prepare_function_tool_web_turn(
             roles=self.roles, claimed=self.turn, computer_predicates=self.predicates
         )
+
+    def test_missing_context_grant_retains_known_pre_run_failure_without_effects(self):
+        requirement = next(
+            item
+            for item in self.authority.inspect().requirements
+            if item.role == "conversation_context"
+        )
+        self.authority.revoke(
+            requirement_id=requirement.requirement_id,
+            expected_preset_revision=self.roles.profile.record.revision,
+            expected_grant_revision=requirement.grant_revision,
+            idempotency_key=str(uuid4()),
+            command_origin="local.http",
+        )
+        before_events = self.h.events.list_events()
+        with self.assertRaises(context.FunctionToolTurnContextPermissionRequired):
+            self.prepare()
+        self.assertEqual(self.h.events.list_events(), before_events)
+        terminal = fail_unpublished_function_tool_turn(
+            self.f.sessions, self.turn, unknown=False, context_permission_required=True
+        )
+        self.assertEqual(terminal.reason_code, "function_tool_context_permission_required")
+        self.assertEqual(terminal.state.value, "failed")
+        self.assertIsNone(terminal.run_id)
+        self.assertEqual(self.h.store.list_jobs(), self.before_jobs)
+        self.assertEqual(self.h.requests(), [])
+        self.assertFalse(self.h.computer_calls.exists())
+
+    def test_permission_detail_never_overrides_unknown_outcome(self):
+        terminal = fail_unpublished_function_tool_turn(
+            self.f.sessions, self.turn, unknown=True, context_permission_required=True
+        )
+        self.assertEqual(terminal.reason_code, "function_tool_turn_outcome_unknown")
+        self.assertEqual(terminal.state.value, "outcome_unknown")
+        self.assertNotIn("did not start", terminal.reason)
+
+    def test_storage_detail_never_overrides_unknown_or_existing_run(self):
+        for unknown, bound_run in ((True, False), (False, True)):
+            retained = (
+                replace(
+                    self.turn,
+                    agent_run_invocation_id=str(uuid4()),
+                    job_id=str(uuid4()),
+                    run_id=str(uuid4()),
+                )
+                if bound_run
+                else self.turn
+            )
+            with (
+                self.subTest(unknown=unknown, bound_run=bound_run),
+                patch.object(execution, "require_function_tool_turn", return_value=retained),
+                patch.object(execution, "_inspect_bound_run", return_value=None),
+                patch.object(self.f.sessions, "fail_turn") as fail,
+            ):
+                fail_unpublished_function_tool_turn(
+                    self.f.sessions, self.turn, unknown=unknown, context_storage_busy=True
+                )
+            self.assertTrue(fail.call_args.kwargs["outcome_unknown"])
+            self.assertEqual(
+                fail.call_args.kwargs["reason_code"], "function_tool_turn_outcome_unknown"
+            )
+            self.assertNotIn("storage was busy", fail.call_args.kwargs["reason"])
 
     def test_context_writer_checks_the_full_profile_once_through_its_web_roles(self):
         append = context.SQLiteEventStore.append
@@ -116,3 +189,107 @@ class FunctionToolContextCurrentnessTests(unittest.TestCase):
         self.assertEqual(self.h.requests(), [])
         self.assertFalse(self.h.computer_calls.exists())
         self.assertFalse((self.h.home / "agent-session-workspaces").exists())
+
+
+class FunctionToolWebPermissionFailureTests(unittest.TestCase):
+    def test_hosted_owner_retains_storage_contention_after_acceptance(self):
+        host = fixture.FunctionToolHostedWebTurnTests()
+        self.addCleanup(host.doCleanups)
+        host.setUp()
+        with patch.object(
+            web,
+            "prepare_function_tool_web_turn",
+            side_effect=context.FunctionToolTurnContextStorageBusy(),
+        ):
+            submitted = host.hosted.submit(**host.surface)
+            current = host.hosted.wait_for_initial(wait_ms=30_000, **host.surface)
+            while current.state == "preparing":
+                current = host.hosted.wait_for_initial(
+                    after_revision=current.revision, wait_ms=30_000, **host.surface
+                )
+        turn = host.f.sessions.get_session(session_id=host.f.session_id).turns[-1]
+        self.assertEqual(turn.turn_id, submitted.turn.turn_id)
+        self.assertEqual(turn.reason_code, "function_tool_context_storage_busy")
+        self.assertEqual(turn.state, "failed")
+        self.assertIsNone(turn.run_id)
+        self.assertIn("local storage was busy", turn.reason)
+        self.assertNotIn("permission", turn.reason)
+        self.assertEqual(host.h.requests(), [])
+        self.assertEqual(host.h.store.list_jobs(), host.before_jobs)
+        self.assertFalse(host.h.computer_calls.exists())
+
+    def test_hosted_owner_retains_permission_failure_after_acceptance(self):
+        host = fixture.FunctionToolHostedWebTurnTests()
+        self.addCleanup(host.doCleanups)
+        host.setUp()
+        with patch.object(
+            web,
+            "prepare_function_tool_web_turn",
+            side_effect=context.FunctionToolTurnContextPermissionRequired(),
+        ):
+            submitted = host.hosted.submit(**host.surface)
+            current = host.hosted.wait_for_initial(wait_ms=30_000, **host.surface)
+            while current.state == "preparing":
+                current = host.hosted.wait_for_initial(
+                    after_revision=current.revision, wait_ms=30_000, **host.surface
+                )
+        self.assertEqual(current.state, "unavailable")
+        turn = host.f.sessions.get_session(session_id=host.f.session_id).turns[-1]
+        self.assertEqual(turn.turn_id, submitted.turn.turn_id)
+        self.assertEqual(turn.reason_code, "function_tool_context_permission_required")
+        self.assertEqual(turn.state, "failed")
+        self.assertIsNone(turn.run_id)
+        self.assertEqual(host.h.requests(), [])
+        self.assertEqual(host.h.store.list_jobs(), host.before_jobs)
+        self.assertFalse(host.h.computer_calls.exists())
+
+
+class FunctionToolContextFailureClassificationTests(unittest.TestCase):
+    def classify(self, error):
+        operation = SimpleNamespace(_run_while_active=lambda work: work())
+        profile = SimpleNamespace(
+            mounted_runtime=SimpleNamespace(open_operation_scope=lambda: nullcontext(operation))
+        )
+        with patch.object(context, "_prepare", side_effect=error):
+            try:
+                context.prepare_function_tool_cli_turn(
+                    profile=profile, computer=None, claimed=None, computer_predicates=()
+                )
+            except RuntimeError as classified:
+                return classified
+        self.fail("preparation unexpectedly succeeded")
+
+    def test_exact_host_writer_timeout_survives_wrapper_without_exception_prose(self):
+        timeout = SQLiteWriterAdmissionTimeout("private database path")
+        wrapper = RuntimeError("private context")
+        wrapper.__context__ = timeout
+        for error in (timeout, wrapper):
+            with self.subTest(wrapped=error is wrapper):
+                classified = self.classify(error)
+                self.assertIs(type(classified), context.FunctionToolTurnContextStorageBusy)
+                self.assertNotIn("private", str(classified))
+
+    def test_unknown_transaction_wins_over_writer_timeout_inside_wrapper(self):
+        unknown = TransactionOutcomeUnknownError("private rollback")
+        unknown.__cause__ = SQLiteWriterAdmissionTimeout("private queue")
+        wrapper = RuntimeError("private context")
+        wrapper.__context__ = unknown
+        self.assertIs(type(self.classify(wrapper)), context.FunctionToolTurnContextOutcomeUnknown)
+
+    def test_lookalike_subclass_generic_and_cyclic_errors_are_not_known_contention(self):
+        class ForeignTimeout(SQLiteWriterAdmissionTimeout):
+            pass
+
+        lookalike = type("SQLiteWriterAdmissionTimeout", (RuntimeError,), {})
+        cyclic = RuntimeError("private context")
+        cyclic.__context__ = cyclic
+        for error in (
+            lookalike("private provider"),
+            ForeignTimeout("private provider"),
+            RuntimeError("SQLite writer admission timed out."),
+            cyclic,
+        ):
+            with self.subTest(error_type=type(error)):
+                self.assertIs(
+                    type(self.classify(error)), context.FunctionToolTurnContextUnavailable
+                )

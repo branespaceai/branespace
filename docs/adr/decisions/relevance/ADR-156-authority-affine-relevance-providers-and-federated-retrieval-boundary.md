@@ -7,13 +7,15 @@ Date: 2026-09-04
 Accepted
 
 Accepted on 2026-09-04 for local/LAN/remote conversation relevance without mandatory host indexes or embeddings.
-Amended by ADR-167 on 2026-09-25: proved completion rejection differs from uncertainty;
-later same-scope availability settles neither unknown effects nor replay authority.
+Amended by ADR-167 on 2026-09-25/28: proved rejection differs from uncertainty;
+same-scope host-local read-only recovery restores availability, never old outcomes or replay authority.
 Amended by ADR-166 on 2026-09-10 for shared feedback and provider-owned interpretation.
 Amended by ADR-158 on 2026-09-04: prepublication v1 adds authority kind and conditional
 connection presence for plugin-local host-local or connectionless authority-local routes.
 Amended by ADR-161 on 2026-09-04: Core owns host-local Jobs; authority-local providers
 own their equivalent, including bounded plugin-local maintenance workers and databases.
+Amended by ADR-161 on 2026-09-30: proved completed projection compatibility permits
+release changes under current authority; missing proof never establishes a need to rebuild.
 
 Amends: ADR-004, ADR-064, ADR-140, ADR-151, ADR-154, ADR-155
 Builds on ADR-010, ADR-013, ADR-023, ADR-028, ADR-034, ADR-040, ADR-065, ADR-074,
@@ -24,11 +26,10 @@ and lexical message-lane replacement; ADR-140/155 record precedence.
 Clarified on 2026-09-25: ADR-153 authorized contextual views may consume validated
 hits without changing contracts or granting view assets, content/vector release or effects.
 In-place amended with owner approval on 2026-09-27 for optional cosine presentation metadata (scope below).
-
+Clarified on the owner's 2026-09-28 hybrid-ranking instruction: separately normalized lexical and embedding blocks may form a versioned provider-owned cosine space.
 ## Context
 
-Bounded lexical scans cannot cover all eligible branes. Spatial consumers need relevance
-across independent authorities without duplicated corpora or client re-embedding.
+Bounded scans cannot cover all branes; independent authorities need relevance without duplicated corpora or client re-embedding.
 
 ## Decision
 
@@ -52,8 +53,7 @@ features, embeddings, scores, ranks, indexes, and federation output are derived
 and replaceable; they never become branes, relations, events, canonical record
 truth, or universal confidence.
 
-Embeddings are one default. Providers may use lexical, graph, temporal, symbolic,
-domain-specific or hybrid evidence without inventing vectors or cosine scores.
+Providers may use embeddings, lexical, graph, temporal, symbolic, domain-specific or hybrid evidence without inventing vectors or cosine scores.
 
 ### Generic Relevance Grammar
 
@@ -136,17 +136,16 @@ host_local_projection
 authority_local_provider
 ```
 
-Core-local material normally uses a host-local projection. A plugin-private
-local database, LAN service, or cloud database may use an authority-local
-provider. External material is indexed beside its authority, not mirrored into
-a host corpus. A mode may decline semantics without disabling ordinary CRUD.
+Core-local material normally uses host-local projection; private, LAN or cloud
+databases may use authority-local providers. External material stays beside its
+authority, without a host mirror. Declining semantics never disables ordinary CRUD.
 
 The effective route seals the exact plugin release, facet declaration, selected
 authority mode and settings selection, authority and connection-or-absence binding,
 provider runtime and contract, grants, corpus, algorithm or vector space, and
-index generation. Drift makes the route ineligible. The plugin may implement
-mode-specific storage and computation but cannot secretly branch, substitute a
-provider, or change placement after dispatch.
+index generation. Drift makes retained operation custody ineligible. ADR-161 alone
+admits proved completed-base reuse with fresh current authority; neither rule allows
+hidden branching, provider substitution or placement changes after dispatch.
 
 Changing authority mode selects another dataset, not synchronization. Old
 routes and jobs are fenced; a dormant projection cannot answer. The new route
@@ -195,14 +194,14 @@ or another declared algorithm while retaining each original provider rank and
 evidence coordinate. Core and the Shell never normalize unrelated cosine,
 lexical, graph, or proprietary scores onto a fabricated universal scale.
 
-Provider/facet quotas, target grouping, and bounded diversification prevent
-flooding. Output records participating, nonparticipating, failed, and incomplete
+Provider/facet quotas, target grouping, and bounded diversification prevent flooding. Output records participating, nonparticipating, failed, and incomplete
 routes; it never hides an absent corpus.
 
 ### Optional Cosine Score Disclosure For Presentation
 
 Providers may add `metric: cosine_similarity` only for unchanged canonical-decimal raw
 cosine in `[-1, 1]`, retaining exact ranking-space and score-semantics identities.
+A provider may compute cosine over a declared concatenation of separately normalized lexical and embedding blocks. The weights, tokenization, IDF corpus, query passage selection and zero-block handling belong to its versioned ranking recipe. This is a different ranking space from raw model embeddings; neither feedback-adjusted priority nor an arbitrary blended scalar may claim cosine.
 Absent metric is unqualified. Core validates metric/range without recomputing features or inferring cosine.
 Federated and message `score_details` preserve the original provider contribution, never the fused rank.
 A disposable Shell visibility threshold applies independently to declared cosine,
@@ -221,6 +220,8 @@ Embeddings and indexes are rebuildable projections bound to source versions,
 facets, production recipes, ranking/vector space, privacy scope, and immutable
 generation. Persistent providers expose restart-safe progress and may atomically
 promote a caught-up shadow generation; incompatible spaces are never mixed.
+Release-byte changes alone do not change vector meaning: ADR-161 governs verified
+semantic reuse, immutable history and model-free transfer into a fresh current route.
 
 Every response reports canonical corpus and `indexed-through` revisions.
 `complete` means every eligible mutation through that revision is indexed or
@@ -296,5 +297,4 @@ tenancy, billing, and Agent disclosure remain separate boundaries.
 
 ## Consequences
 
-Explicit contracts, routes, egress, lifecycle, coverage and partial failures add conformance work.
-Actual ANN and model implementations still require performance measurement.
+Exact contracts, authority and coverage add conformance work; ANN and model performance require measurement.

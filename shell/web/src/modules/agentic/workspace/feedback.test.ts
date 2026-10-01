@@ -329,12 +329,44 @@ describe("agentic conversation feedback", () => {
 
     renderAgentSession(elements, {
       ...session,
+      turns: [{ ...initialExpiry, reasonCode: "function_tool_context_storage_busy", reason: "private database path" }],
+    });
+    expect(elements.history.textContent).toContain("The Agent could not start because local storage was busy.");
+    expect(elements.history.textContent).toContain("Your message was saved. Send it again when you’re ready.");
+    expect(elements.history.textContent).not.toContain("private database path");
+    expect(elements.history.textContent).not.toContain("Review the profile");
+    expect(elements.history.querySelector('[data-message-action="review-profile"]')).toBeNull();
+    expect(elements.history.querySelector(".agentic-notice--error button")).toBeNull();
+    renderAgentSession(elements, {
+      ...session,
+      turns: [{ ...initialExpiry, state: "outcome_unknown", reasonCode: "function_tool_context_storage_busy", reason: "The Run outcome could not be proven." }],
+    });
+    expect(elements.history.textContent).toContain("The Run outcome could not be proven.");
+    expect(elements.history.textContent).not.toContain("storage was busy");
+    expect(elements.history.textContent).not.toContain("Send it again");
+
+    renderAgentSession(elements, {
+      ...session,
       turns: [{ ...initialExpiry, reasonCode: "function_tool_initial_unavailable" }],
     });
     expect(elements.history.textContent).toContain("Core couldn’t start the Agent, and the cause has not been established.");
     expect(elements.history.textContent).not.toContain("Review its Profile and permissions");
     expect(elements.history.textContent).not.toContain("approval expired");
     expect(elements.history.querySelector('[data-message-action="review-profile"]')?.textContent).toBe("Review profile");
+
+    renderAgentSession(elements, {
+      ...session,
+      turns: [{ ...initialExpiry, reasonCode: "function_tool_context_permission_required" }],
+    });
+    expect(elements.history.textContent).toContain("needed model or conversation-context permission");
+    expect(elements.history.textContent).not.toContain("cause has not been established");
+    expect(elements.history.querySelector('[data-message-action="review-profile"]')?.textContent).toBe("Review permissions");
+    renderAgentSession(elements, {
+      ...session,
+      turns: [{ ...initialExpiry, state: "outcome_unknown", reasonCode: "function_tool_context_permission_required", reason: "The Run outcome could not be proven." }],
+    });
+    expect(elements.history.textContent).not.toContain("needed model or conversation-context permission");
+    expect(elements.history.querySelector('[data-message-action="review-profile"]')).toBeNull();
 
     renderAgentSession(elements, {
       ...session,

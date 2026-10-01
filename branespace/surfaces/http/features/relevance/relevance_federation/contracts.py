@@ -33,6 +33,10 @@ class RelevanceFederationEndpointPending(RelevanceFederationEndpointError):
     """No query dispatched; at least one route is waiting for its active index build."""
 
 
+class RelevanceFederationEndpointSourceRefreshPending(RelevanceFederationEndpointError):
+    """Every query is proved undispatched after its source snapshot changed."""
+
+
 class RelevanceAuthorizationEndpointNotFound(RelevanceFederationEndpointError):
     """Raised when an explicitly selected relevance source does not exist."""
 
@@ -122,6 +126,7 @@ class RelevanceFederationEndpoint(Protocol):
         focus_turn_id: str | None,
         max_results: int,
         caller_coordinate: str,
+        source_plugin_ids: tuple[str, ...] | None = None,
     ) -> RelevanceFederationEndpointProjection: ...
 
     def inspect_authorizations(
@@ -204,6 +209,7 @@ __all__ = (
     "RelevanceFederationEndpointPending",
     "RelevanceFederationEndpointPermissionNeeded",
     "RelevanceFederationEndpointProjection",
+    "RelevanceFederationEndpointSourceRefreshPending",
     "RelevanceFederationEndpointUnavailable",
     "RelevanceMaintenanceAuthorizationListProjection",
     "RelevanceMaintenanceAuthorizationRouteProjection",

@@ -160,6 +160,7 @@ class _ProfileScopedModelEmbeddingRouteCurrentness:
 class _ProfileScopedModelEmbeddingBindingCurrentness:
     binding: ModelEmbeddingOperationBindingContext = field(repr=False)
     _route: _ProfileScopedModelEmbeddingRouteCurrentness = field(repr=False)
+    _verified_binding_digest: str = field(repr=False)
 
     def __repr__(self) -> str:
         return "<profile-scoped model embedding binding currentness>"
@@ -444,6 +445,7 @@ def _seal_profile_scoped_model_embedding_operation_binding(
         return _ProfileScopedModelEmbeddingBindingCurrentness(
             binding=binding,
             _route=route,
+            _verified_binding_digest=binding.digest,
         )
     except ModelEmbeddingBindingError:
         raise
@@ -466,6 +468,7 @@ def _revalidate_profile_scoped_model_embedding_operation_binding(
         if (
             type(route) is not _ProfileScopedModelEmbeddingRouteCurrentness
             or type(seal.binding) is not ModelEmbeddingOperationBindingContext
+            or type(seal._verified_binding_digest) is not str
         ):
             raise ValueError
         _revalidate_profile_scoped_model_embedding_route_currentness(
@@ -476,6 +479,9 @@ def _revalidate_profile_scoped_model_embedding_operation_binding(
         _require_profile_scoped_model_embedding_binding_matches_route(
             binding=seal.binding,
             route=route,
+            verified_binding_digest=(
+                seal._verified_binding_digest if route._publication is not None else None
+            ),
         )
     except ModelEmbeddingBindingError:
         raise
@@ -906,6 +912,7 @@ def _require_profile_scoped_model_embedding_binding_matches_route(
     *,
     binding: ModelEmbeddingOperationBindingContext,
     route: _ProfileScopedModelEmbeddingRouteCurrentness,
+    verified_binding_digest: str | None = None,
 ) -> None:
     if (
         type(binding) is not ModelEmbeddingOperationBindingContext
@@ -935,6 +942,14 @@ def _require_profile_scoped_model_embedding_binding_matches_route(
         or binding.model_id != route.model_id
     ):
         raise ModelEmbeddingBindingError(MODEL_EMBED_BINDING_UNAVAILABLE_REASON)
+    if verified_binding_digest is not None:
+        # Published release facts include the historical compatibility proof
+        # admitted when this exact binding was sealed. Live route/publication
+        # checks above still invalidate selected lifecycle changes; authority
+        # remains with the operation's independent current grant checks.
+        if type(verified_binding_digest) is not str or exact.digest != verified_binding_digest:
+            raise ModelEmbeddingBindingError(MODEL_EMBED_BINDING_UNAVAILABLE_REASON)
+        return
     current_payload = dict(binding.vector_space.payload)
     current_payload["provider_artifact_digest"] = (
         static.provider_artifact_facet.provider_artifact_digest

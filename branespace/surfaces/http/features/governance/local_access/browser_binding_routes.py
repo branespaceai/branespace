@@ -6,6 +6,7 @@ import json
 from typing import Annotated, NoReturn
 
 from fastapi import APIRouter, Depends, Header, Request
+from starlette.concurrency import run_in_threadpool
 from starlette.requests import Request as StarletteRequest
 from starlette.responses import JSONResponse
 
@@ -78,7 +79,7 @@ async def create_registration_challenge(
     endpoint = _require_endpoint(services)
     _require_context(endpoint, origin=origin, shell_host=shell_host)
     _require_authority(services, authorization)
-    return _invoke(endpoint.create_registration_challenge, await _parse_body(request))
+    return await _invoke(endpoint.create_registration_challenge, await _parse_body(request))
 
 
 @router.post("/api/v2/shell/browser-bindings/registrations")
@@ -92,7 +93,7 @@ async def complete_registration(
     endpoint = _require_endpoint(services)
     _require_context(endpoint, origin=origin, shell_host=shell_host)
     _require_authority(services, authorization)
-    return _invoke(endpoint.complete_registration, await _parse_body(request))
+    return await _invoke(endpoint.complete_registration, await _parse_body(request))
 
 
 @router.post("/api/v2/shell/browser-bindings/{binding_id}/renewal-challenges")
@@ -107,7 +108,7 @@ async def create_renewal_challenge(
     endpoint = _require_endpoint(services)
     _require_context(endpoint, origin=origin, shell_host=shell_host)
     _forbid_authority(authorization)
-    return _invoke(
+    return await _invoke(
         endpoint.create_renewal_challenge,
         binding_id=binding_id,
         payload=await _parse_body(request),
@@ -126,7 +127,7 @@ async def complete_renewal(
     endpoint = _require_endpoint(services)
     _require_context(endpoint, origin=origin, shell_host=shell_host)
     _forbid_authority(authorization)
-    return _invoke(
+    return await _invoke(
         endpoint.complete_renewal,
         binding_id=binding_id,
         payload=await _parse_body(request),
@@ -145,7 +146,7 @@ async def create_pairing_challenge(
     endpoint = _require_endpoint(services)
     _require_context(endpoint, origin=origin, shell_host=shell_host)
     _require_authority(services, authorization)
-    return _invoke(
+    return await _invoke(
         endpoint.create_pairing_challenge,
         binding_id=binding_id,
         payload=await _parse_body(request),
@@ -164,7 +165,7 @@ async def complete_pairing(
     endpoint = _require_endpoint(services)
     _require_context(endpoint, origin=origin, shell_host=shell_host)
     _require_authority(services, authorization)
-    return _invoke(
+    return await _invoke(
         endpoint.complete_pairing,
         binding_id=binding_id,
         payload=await _parse_body(request),
@@ -183,7 +184,7 @@ async def create_management_challenge(
     endpoint = _require_endpoint(services)
     _require_context(endpoint, origin=origin, shell_host=shell_host)
     _require_authority(services, authorization)
-    return _invoke(
+    return await _invoke(
         endpoint.create_management_challenge,
         binding_id=binding_id,
         payload=await _parse_body(request),
@@ -202,7 +203,7 @@ async def complete_inventory(
     endpoint = _require_endpoint(services)
     _require_context(endpoint, origin=origin, shell_host=shell_host)
     _require_authority(services, authorization)
-    return _invoke(
+    return await _invoke(
         endpoint.complete_inventory,
         binding_id=binding_id,
         payload=await _parse_body(request),
@@ -221,7 +222,7 @@ async def complete_revocation(
     endpoint = _require_endpoint(services)
     _require_context(endpoint, origin=origin, shell_host=shell_host)
     _require_authority(services, authorization)
-    return _invoke(
+    return await _invoke(
         endpoint.complete_revocation,
         binding_id=binding_id,
         payload=await _parse_body(request),
@@ -330,9 +331,11 @@ async def _parse_body(request: Request) -> dict[str, object]:
         body.clear()
 
 
-def _invoke(operation, *args, **kwargs) -> JSONResponse:
+async def _invoke(operation, *args, **kwargs) -> JSONResponse:
     try:
-        projection = operation(*args, **kwargs)
+        # Coordinators perform SQLite I/O and take authority locks. Neither may
+        # hold the HTTP event loop while other sessions need service.
+        projection = await run_in_threadpool(operation, *args, **kwargs)
     except Exception:
         _raise_error("coordinator_unavailable")
     if type(projection) is not BrowserBindingHttpProjection:

@@ -6,6 +6,7 @@ import unittest
 import uuid
 
 from branespace.data_layer.sqlite.extensions.domain_records.store import (
+    DomainRecordCorpusAdvanced,
     DomainRecordProjectionConflict,
     SQLiteDomainRecordProjectionStore,
 )
@@ -244,14 +245,29 @@ class DomainRecordRelevanceChangeStoreTests(unittest.TestCase):
             (3000, 0),
         )
         with self.assertRaisesRegex(
-            DomainRecordProjectionConflict,
-            "corpus revision changed",
+            DomainRecordCorpusAdvanced,
+            "corpus advanced",
         ):
             store.count_active_records_for_declarations(
                 declaring_plugin_id="crm.records",
                 declaration_identities=(("crm.contact", current_digest),),
                 expected_corpus_revision=11,
             )
+        with self.assertRaises(DomainRecordProjectionConflict) as raised:
+            store.count_active_records_for_declarations(
+                declaring_plugin_id="crm.records",
+                declaration_identities=(("crm.contact", current_digest),),
+                expected_corpus_revision=13,
+            )
+        self.assertNotIsInstance(raised.exception, DomainRecordCorpusAdvanced)
+        self.connection.execute("DELETE FROM plugin_domain_record_corpus_revision")
+        with self.assertRaises(DomainRecordProjectionConflict) as raised:
+            store.count_active_records_for_declarations(
+                declaring_plugin_id="crm.records",
+                declaration_identities=(("crm.contact", current_digest),),
+                expected_corpus_revision=11,
+            )
+        self.assertNotIsInstance(raised.exception, DomainRecordCorpusAdvanced)
 
     def _append(self, *, source: str, event_type: str) -> int:
         cursor = self.connection.execute(

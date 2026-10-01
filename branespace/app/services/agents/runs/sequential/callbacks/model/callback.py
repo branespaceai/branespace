@@ -58,6 +58,8 @@ class SequentialAgentModelCallback:
         "_poisoned",
         "_session",
         "_terminal_move",
+        "_model_input_capture",
+        "_capture_profile",
     )
 
     def __init__(
@@ -68,6 +70,8 @@ class SequentialAgentModelCallback:
         session: SequentialBoundModelSessionCustody,
         ledger: SequentialAgentModelFactsLedger,
         lifecycle: SequentialAgentModelMoveLifecycle,
+        model_input_capture=None,
+        capture_profile=None,
     ) -> None:
         if type(identity) is not SequentialAgentModelCallbackIdentity:
             raise TypeError("identity must be exact sequential model callback identity.")
@@ -81,6 +85,7 @@ class SequentialAgentModelCallback:
         self._session = session
         self._ledger = ledger
         self._lifecycle = lifecycle
+        self._model_input_capture, self._capture_profile = model_input_capture, capture_profile
         self._owner_thread_id = get_ident()
         self._frozen = False
         self._poisoned = False
@@ -126,6 +131,8 @@ class SequentialAgentModelCallback:
                 ledger=self._ledger,
                 layout=validate_layout_for_identity(layout, identity),
                 generation=validate_generation(generation),
+                model_input_capture=self._model_input_capture,
+                capture_profile=self._capture_profile,
             )
             result = self._lifecycle.invoke_model_move(
                 move_metadata=model_move_metadata(identity),

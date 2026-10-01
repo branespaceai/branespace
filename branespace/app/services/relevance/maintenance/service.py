@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Callable, Iterable
+from contextlib import AbstractContextManager
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -19,6 +20,7 @@ from branespace.data_layer.sqlite.relevance.projections.domain_record_changes im
 from branespace.data_layer.sqlite.relevance.projections.store import (
     SQLiteRelevanceHostProjectionCoordinationStore,
 )
+from branespace.data_layer.sqlite.transactions.admission import SQLiteWriteAdmissionBusy
 from branespace.kernel.domain.extensions.runtime import JobState
 from branespace.kernel.domain.relevance.host_projection_jobs import (
     RelevanceHostProjectionCoverageState,
@@ -39,7 +41,6 @@ from ..sources.canonical import canonical_source_changes
 from .authorization import (
     active_relevance_host_projection_maintenance_scope_for_digest,
     list_active_relevance_host_projection_maintenance_scopes,
-    relevance_host_projection_maintenance_scope_matches_route,
     require_relevance_host_projection_maintenance_authorization,
 )
 from .contracts import (
@@ -62,21 +63,20 @@ from .contracts import (
     RelevanceHostProjectionProviderPlanCompleter,
     RelevanceHostProjectionReconciliation,
     RelevanceHostProjectionRouteDrifted,
+    RelevanceHostProjectionSourceAdvanced,
     _attempt,
 )
-from .custody import RelevanceHostProjectionJobCustody, execute_after_operation_admission
+from .custody import (
+    RelevanceHostProjectionJobCustody,
+    database_admission_wait,
+    execute_after_operation_admission,
+)
 from .diagnostics import report_maintenance_failure, report_worker_failure
 from .materialization import (
     materialize_relevance_host_projection_batch,
 )
 from .planning import (
     RelevanceHostProjectionPlanner,
-)
-from .planning import (
-    record_matches_prepared as _record_matches_prepared,
-)
-from .planning import (
-    same_relevance_host_projection_ranking_recipe as _same_ranking_recipe,
 )
 from .worker_protocol import (
     RelevanceHostProjectionWorkerInvoker,
@@ -116,6 +116,7 @@ class RelevanceHostProjectionMaintenanceService:
         vault: SecretVault | None = None,
         clock: Callable[[], datetime] = lambda: datetime.now(UTC),
         new_operation_id: Callable[[], str] = lambda: str(uuid.uuid4()),
+        provider_planning_scope: Callable[[], AbstractContextManager] | None = None,
     ) -> None:
         self._app_home = resolve_home(app_home)
         self._plugin_source_roots = tuple(
@@ -132,6 +133,7 @@ class RelevanceHostProjectionMaintenanceService:
             or not callable(complete_provider_plan)
             or not callable(clock)
             or not callable(new_operation_id)
+            or (provider_planning_scope is not None and not callable(provider_planning_scope))
         ):
             raise ValueError("relevance maintenance composition is unavailable")
         self._mounted_runtime = mounted_runtime
@@ -159,6 +161,7 @@ class RelevanceHostProjectionMaintenanceService:
         self._vault = vault
         self._clock = clock
         self._new_operation_id = new_operation_id
+        self._provider_planning_scope = provider_planning_scope
 
     def _require_authorization(
         self,
@@ -192,128 +195,9 @@ class RelevanceHostProjectionMaintenanceService:
 
     def reconcile(self) -> RelevanceHostProjectionReconciliation:
         """Create or coalesce exact current Jobs; never execute projection work."""
-        created = 0
-        coalesced = 0
-        unavailable = 0
-        try:
-            active_scopes = self._active_authority_scopes()
-            if not active_scopes:
-                return RelevanceHostProjectionReconciliation(0, 0, 0)
-            sources, records_by_plugin = self._planner.source_catalogs()
-        except RelevanceHostProjectionMaintenanceUnavailable:
-            return RelevanceHostProjectionReconciliation(0, 0, 1)
+        from .runtime import reconcile_maintenance
 
-        def admit_route(sealed_route, source_coordinate) -> None:
-            if not any(
-                relevance_host_projection_maintenance_scope_matches_route(
-                    authority_scope=scope,
-                    sealed_route=sealed_route,
-                    source_coordinate=source_coordinate,
-                )
-                for scope in active_scopes
-            ):
-                raise RelevanceHostProjectionMaintenanceUnavailable(
-                    "relevance maintenance permission is needed"
-                )
-
-        for source in sources:
-            if not source.semantic_facets:
-                continue
-            try:
-                authorization = self._planner.prepare_authorization_route(
-                    source=source,
-                    records=records_by_plugin.get(source.source_plugin_id, ()),
-                    generation=None,
-                    admit_route=admit_route,
-                )
-                self._require_authorization(authorization.maintenance_authority_scope)
-                maintenance_route_digest = authorization.source_coordinate.maintenance_route_digest(
-                    authorization.sealed_route
-                )
-                with self._database_sessions.existing() as connection:
-                    store = SQLiteRelevanceHostProjectionCoordinationStore(connection)
-                    coordinate = authorization.source_coordinate
-                    build = store.get_build_for_source(
-                        source_authority_id=coordinate.source_authority_id,
-                        source_corpus_id=coordinate.source_corpus_id,
-                        source_plugin_id=source.source_plugin_id,
-                    )
-                    if build is not None and build.lifecycle_state is (
-                        RelevanceHostProjectionLifecycleState.OUTCOME_UNKNOWN
-                    ):
-                        unavailable += 1
-                        continue
-                    if build is not None:
-                        build_authorization = self._planner.prepare_authorization_route(
-                            source=source,
-                            records=records_by_plugin.get(source.source_plugin_id, ()),
-                            generation=(build.authorization.target_generation.generation),
-                            admit_route=admit_route,
-                        )
-                        build_route = self._planner.complete_authorization_route(
-                            authorization=build_authorization,
-                            require_maintenance_authorization=self._require_authorization,
-                        )
-                        if not _record_matches_prepared(build, build_route):
-                            raise RelevanceHostProjectionRouteDrifted(
-                                "live relevance projection no longer matches its route"
-                            )
-                        if (
-                            build.lifecycle_state is RelevanceHostProjectionLifecycleState.ACTIVE
-                            and build_route.source_coordinate.corpus_revision
-                            > build.checkpoint.target_corpus_revision
-                        ):
-                            self._require_authorization(build_route.maintenance_authority_scope)
-                            store.coalesce_target(
-                                job_id=build.job_id,
-                                authorization_digest=build.authorization_digest,
-                                expected_target_revision=(build.checkpoint.target_revision),
-                                target_corpus_revision=(
-                                    build_route.source_coordinate.corpus_revision
-                                ),
-                                now=self._now(),
-                            )
-                            coalesced += 1
-                        continue
-                    next_route = self._planner.complete_authorization_route(
-                        authorization=authorization,
-                        require_maintenance_authorization=self._require_authorization,
-                    )
-                    promoted = store.get_promoted_for_route(maintenance_route_digest)
-                    from .operator import changed_embedding_target
-
-                    previous = store.get_latest_for_source(
-                        source_plugin_id=source.source_plugin_id,
-                        source_authority_id=coordinate.source_authority_id,
-                        source_corpus_id=coordinate.source_corpus_id,
-                    )
-                    if previous is not None and changed_embedding_target(previous, authorization):
-                        # A saved setting and an existing permission are not rebuild consent.
-                        continue
-                    if promoted is not None and (
-                        promoted.checkpoint.indexed_through_revision
-                        == next_route.source_coordinate.corpus_revision
-                        and _same_ranking_recipe(
-                            promoted.ranking_descriptor,
-                            next_route.provider_plan.ranking_descriptor,
-                        )
-                        and promoted.authorization.payload["embedding_target_digest"]
-                        == next_route.provider_plan.embedding_target_digest
-                        and promoted.authorization.payload["embedding_binding_digest"]
-                        == next_route.provider_plan.embedding_binding_digest
-                    ):
-                        continue
-                self._job_custody.create_job(
-                    route=next_route,
-                    promoted=promoted,
-                    now=self._now(),
-                )
-                created += 1
-            except RelevanceHostProjectionMaintenanceUnavailable:
-                unavailable += 1
-            except Exception:
-                unavailable += 1
-        return RelevanceHostProjectionReconciliation(created, coalesced, unavailable)
+        return reconcile_maintenance(self)
 
     def inspect_indexes(self) -> tuple[RelevanceIndexInspection, ...]:
         from .operator import inspect_indexes
@@ -355,8 +239,13 @@ class RelevanceHostProjectionMaintenanceService:
         )
 
     def run_once_more_work(self) -> bool:
-        """Boolean adapter for :class:`RelevanceHostProjectionMaintenanceWorker`."""
-        return self.run_once().more_work
+        """Continue promptly only after a completed durable transition."""
+        attempt = self.run_once()
+        return attempt.more_work and attempt.state not in {
+            RelevanceHostProjectionMaintenanceState.IDLE,
+            RelevanceHostProjectionMaintenanceState.RETRY,
+            RelevanceHostProjectionMaintenanceState.OUTCOME_UNKNOWN,
+        }
 
     @property
     def app_home(self) -> Path:
@@ -575,6 +464,7 @@ class RelevanceHostProjectionMaintenanceService:
             operation=operation,
             phase="execute",
             batch=batch,
+            database_sessions=self._database_sessions,
         )
         try:
             receipt = self._invoke_worker(
@@ -618,6 +508,7 @@ class RelevanceHostProjectionMaintenanceService:
             operation=operation,
             phase="recover_receipt",
             batch=None,
+            database_sessions=self._database_sessions,
         )
         try:
             result = self._invoke_worker(
@@ -731,21 +622,25 @@ class RelevanceHostProjectionMaintenanceService:
                 else RelevanceHostProjectionCoverageState.LAGGING
             )
         )
-        settled = store.advance_checkpoint(
-            job_id=record.job_id,
-            authorization_digest=record.authorization_digest,
-            expected_acquisition_generation=record.acquisition_generation,
-            expected_checkpoint_revision=record.checkpoint.revision,
-            expected_target_revision=record.checkpoint.target_revision,
-            operation_id=operation.operation_id,
-            operation_kind=operation.operation_kind,
-            batch_digest=operation.batch_digest,
-            indexed_through_revision=receipt.indexed_through_revision,
-            coverage=effective_coverage,
-            ranking_descriptor=record.ranking_descriptor,
-            provider_receipt_digest=receipt.digest,
-            now=self._now(),
-        )
+        try:
+            settled = store.advance_checkpoint(
+                job_id=record.job_id,
+                authorization_digest=record.authorization_digest,
+                expected_acquisition_generation=record.acquisition_generation,
+                expected_checkpoint_revision=record.checkpoint.revision,
+                expected_target_revision=record.checkpoint.target_revision,
+                operation_id=operation.operation_id,
+                operation_kind=operation.operation_kind,
+                batch_digest=operation.batch_digest,
+                indexed_through_revision=receipt.indexed_through_revision,
+                coverage=effective_coverage,
+                ranking_descriptor=record.ranking_descriptor,
+                provider_receipt_digest=receipt.digest,
+                now=self._now(),
+            )
+        except SQLiteWriteAdmissionBusy:
+            # Keep the exact operation for receipt recovery; never redispatch.
+            return database_admission_wait(record)
         if operation.operation_kind is RelevanceHostProjectionOperationKind.FINALIZE and (
             receipt.provider_coverage is not RelevanceHostProjectionCoverageState.COMPLETE
             or receipt.readiness != "ready"
@@ -778,6 +673,10 @@ class RelevanceHostProjectionMaintenanceService:
                 prepared=prepared,
                 require_maintenance_authorization=self._require_authorization,
             )
+        except RelevanceHostProjectionSourceAdvanced:
+            # The exact receipt is already durable. Defer only the new source
+            # plan; the next poll observes growth without replaying this effect.
+            current = None
         except RelevanceHostProjectionRouteDrifted:
             invalidated = store.invalidate(
                 job_id=settled.job_id,
@@ -794,7 +693,9 @@ class RelevanceHostProjectionMaintenanceService:
                 "relevance.maintenance.route_drifted_after_receipt",
                 invalidated,
             )
-        if current.source_coordinate.corpus_revision > settled.checkpoint.target_corpus_revision:
+        if current is not None and (
+            current.source_coordinate.corpus_revision > settled.checkpoint.target_corpus_revision
+        ):
             self._require_authorization(current.maintenance_authority_scope)
             settled = store.coalesce_target(
                 job_id=settled.job_id,

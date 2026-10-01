@@ -57,6 +57,34 @@ describe("MCP Settings interactions", () => {
     expect(operations.saveRemoteClientSelection).not.toHaveBeenCalled();
   });
 
+  test("an unavailable catalog caller offers plugin recovery and a fresh review clears it without granting access", async () => {
+    const operations = remoteOperations(true);
+    operations.reviewRemoteCatalogAccess.mockRejectedValueOnce(new RemoteCatalogAccessReviewError("catalog_caller_unavailable"));
+    const onOpenPlugins = vi.fn();
+    const host = mount(() => <RemoteToolSetup source={customSource()} connections={[connection()]}
+      operations={operations} refreshRevision={0} onOpenPlugins={onOpenPlugins} />);
+    await vi.waitFor(() => expect(button(host, "Next").disabled).toBe(false));
+    button(host, "Next").click();
+    await vi.waitFor(() => expect(host.textContent).toContain("Core Remote Tool Catalog Caller"));
+    expect(host.textContent).toContain("System → Settings → Plugins");
+    expect(host.textContent).not.toContain("Review sign-in");
+    expect(host.textContent).not.toContain("Review connection method");
+    const repair = button(host, "Open plugins");
+    expect(repair.closest('[role="alert"]')).not.toBeNull();
+    expect(onOpenPlugins).not.toHaveBeenCalled();
+    repair.click();
+    expect(onOpenPlugins).toHaveBeenCalledTimes(1);
+    expect(operations.reviewRemoteCatalogAccess).toHaveBeenCalledTimes(1);
+    button(host, "Review catalog access").click();
+    await vi.waitFor(() => expect(host.querySelector('[aria-label="Catalog access review"]')).not.toBeNull());
+    expect(host.textContent).not.toContain("Core Remote Tool Catalog Caller");
+    expect(host.textContent).not.toContain("Open plugins");
+    expect(operations.reviewRemoteCatalogAccess).toHaveBeenCalledTimes(2);
+    expect(operations.saveRemoteClientSelection).not.toHaveBeenCalled();
+    expect(operations.authorizeRemoteCatalog).not.toHaveBeenCalled();
+    expect(operations.discoverRemoteCatalog).not.toHaveBeenCalled();
+  });
+
   test("stale OAuth binding offers explicit sign-in and stays latched until a new authorization generation", async () => {
     const operations = remoteOperations(true);
     operations.reviewRemoteCatalogAccess.mockRejectedValueOnce(new RemoteCatalogAccessReviewError("oauth_reauthorization_required"));
@@ -98,7 +126,7 @@ describe("MCP Settings interactions", () => {
     expect(operations.discoverRemoteCatalog).not.toHaveBeenCalled();
   });
 
-  test("a previous connection's late review failure cannot request gateway reconfirmation", async () => {
+  test.each(["client_selection_required", "catalog_caller_unavailable"] as const)("a previous connection's late %s review failure cannot request repair", async (reason) => {
     const operations = remoteOperations(true);
     let reject!: (error: Error) => void;
     operations.reviewRemoteCatalogAccess.mockImplementationOnce(() => new Promise((_resolve, fail) => { reject = fail; }));
@@ -109,10 +137,11 @@ describe("MCP Settings interactions", () => {
     button(host, "Next").click();
     await vi.waitFor(() => expect(operations.reviewRemoteCatalogAccess).toHaveBeenCalledOnce());
     setRevision(1);
-    reject(new RemoteCatalogAccessReviewError("client_selection_required"));
+    reject(new RemoteCatalogAccessReviewError(reason));
     await vi.waitFor(() => expect(button(host, "Next").disabled).toBe(false));
     expect(host.textContent).not.toContain("The connection changed");
     expect(host.textContent).not.toContain("Review connection method");
+    expect(host.textContent).not.toContain("Core Remote Tool Catalog Caller");
     expect(operations.saveRemoteClientSelection).not.toHaveBeenCalled();
   });
 

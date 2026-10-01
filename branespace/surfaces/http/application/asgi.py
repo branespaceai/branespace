@@ -13,6 +13,12 @@ from branespace.surfaces.http.application.services import (
     HttpServices,
     LifespanStartupService,
 )
+from branespace.surfaces.http.application.shutdown_diagnostics import (
+    HttpShutdownDiagnosticsMiddleware,
+)
+from branespace.surfaces.http.features.agents.agent_debugger.routes import (
+    router as agent_debugger_router,
+)
 from branespace.surfaces.http.features.agents.agent_run_composition_presets.routes import (
     router as agent_run_composition_presets_router,
 )
@@ -186,7 +192,13 @@ def create_asgi_app(*, services: HttpServices) -> FastAPI:
         try:
             response = await call_next(request)
         except asyncio.CancelledError:
-            if not requires_no_store:
+            task = asyncio.current_task()
+            # An abandoned read is transport cancellation, not an unavailable
+            # projection. Mutations keep their conservative acknowledgement
+            # handling because the underlying effect may already have occurred.
+            if not requires_no_store or (
+                request.method in {"GET", "HEAD"} and task is not None and task.cancelling()
+            ):
                 raise
             return JSONResponse(
                 status_code=503,
@@ -224,6 +236,7 @@ def create_asgi_app(*, services: HttpServices) -> FastAPI:
     app.include_router(agent_run_composition_presets_router)
     app.include_router(agent_runs_router)
     app.include_router(agent_sessions_router)
+    app.include_router(agent_debugger_router)
     app.include_router(conversation_construction_router)
     app.include_router(function_tool_inspection_router)
     app.include_router(agent_run_policy_router)
@@ -283,6 +296,10 @@ def create_asgi_app(*, services: HttpServices) -> FastAPI:
     app.include_router(spatial_semantic_record_neighborhoods_router)
     app.include_router(status_router)
     app.include_router(web_shell_presenter_router)
+    app.add_middleware(
+        HttpShutdownDiagnosticsMiddleware,
+        request_drain_signal=services.request_drain_signal,
+    )
     # This pure-ASGI finalizer must remain outside the decorator-backed
     # BaseHTTPMiddleware above so rollover begins only after outer response
     # handling returns or fails, including response-construction/send failure.

@@ -517,6 +517,8 @@ export interface SpatialProviderBody {
 export interface AgenticSpatialSurfaceV3 {
   readonly apiVersion: 3;
   readonly viewId: string;
+  /** Owning view activity; optional background reads must wait while inactive. */
+  isActive(): boolean;
   readonly readerRoot: HTMLElement;
   readonly composerRoot: HTMLElement;
   readonly recoveryNotice?: ConversationRecoveryOutlet;

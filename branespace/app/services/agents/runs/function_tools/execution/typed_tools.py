@@ -10,6 +10,7 @@ from branespace.app.services.agents.tools.execution.local import (
 )
 from branespace.app.services.agents.tools.execution.oauth_context import TypedToolOAuthContext
 from branespace.app.services.agents.tools.preparation.services import prepare_tool_services
+from branespace.app.services.extensions.views.tool_results import ToolViewResultService
 from branespace.app.services.governance.authorizations.lifecycle.readiness import (
     resolve_oauth_typed_binding_authorization,
 )
@@ -160,6 +161,11 @@ def prepare_typed_tool_executor(*, resources, profile, journal, custody, vault):
         oauth_context_factory=context,
         oauth_preparation=prepare,
         execution_context_factory=execution_context,
+        presentation_capture=ToolViewResultService(
+            home=profile.home,
+            source_roots=profile.source_roots,
+            mounted_runtime=profile.mounted_runtime,
+        ).capture,
     )
     resources.callback(executor.close)
     return executor

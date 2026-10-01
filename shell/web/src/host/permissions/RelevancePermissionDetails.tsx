@@ -21,7 +21,7 @@ export function RelevancePermissionDetails(props: {
     <UiKeyValueTable label="Permission details" compact>
       <tr><th scope="row">Module</th><td>{props.moduleName}</td></tr>
       <tr><th scope="row">Permission</th><td>{permissionKindLabel(props.selection.kind)}</td></tr>
-      <tr><th scope="row">Status</th><td><PermissionState state={route().state} embeddingNeeded={!!maintenance()?.embeddingPermission} /></td></tr>
+      <tr><th scope="row">Status</th><td><PermissionState state={route().state} embeddingNeeded={!!maintenance()?.embeddingPermission} settingsReviewNeeded={!!maintenance()?.settingsReview} /></td></tr>
       <Show when={maintenance()?.embeddingPermission}>{permission => <>
         <Fact label="Relevance module" value={permission().callerPluginId} code />
         <Fact label="Embedding provider" value={permission().providerId} code />

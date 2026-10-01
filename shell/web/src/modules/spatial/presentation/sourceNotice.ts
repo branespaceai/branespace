@@ -4,14 +4,14 @@ import {
 } from "../../../contracts/relevance/spatial";
 import type { SpatialViewProjection } from "./projection";
 
-type NoticeKind = "permission" | "indexing" | "index_attention" | "incomplete" | "unavailable" | "not_included";
+type NoticeKind = "permission" | "pending" | "index_attention" | "incomplete" | "unavailable" | "not_included";
 
 /** Only current source observations may explain the conversation's coverage. */
 export function semanticSourceNotice(
   projection: SpatialViewProjection,
   sourceName?: (pluginId: string) => string | undefined,
   showGenericNotice?: (identity: string) => boolean,
-): { message: string; permissions: boolean; indexing: boolean } {
+): { message: string; pending: string; failure: boolean; permissions: boolean; indexing: boolean } {
   const current = projection.domainRecordNeighborhood;
   const isCurrent = current?.schemaId === SPATIAL_RELEVANCE_RECORD_NEIGHBORHOOD_SCHEMA_ID &&
     (projection.domainRecordFreshness === "current" || projection.domainRecordFreshness === "unavailable") &&
@@ -25,24 +25,26 @@ export function semanticSourceNotice(
   const observations = isCurrent || retainedRefresh ? current.sourceDiagnostics ?? [] : [];
   if ((isCurrent || retainedRefresh) && current.federationState === "partial" && observations.length === 0) {
     const visible = showGenericNotice?.("canonical-records") ?? true;
-    return { message: visible ? "Some related records could not be checked." : "", permissions: false, indexing: visible };
+    return { message: visible ? "Some related records could not be checked." : "", pending: "", failure: visible,
+      permissions: false, indexing: false };
   }
   const groups = new Map<NoticeKind, string[]>();
   for (const observation of observations) {
     const kind = noticeKind(observation);
-    if (retainedRefresh && kind !== "unavailable") continue;
+    if (retainedRefresh && kind !== "unavailable" && kind !== "pending") continue;
     if (kind === "unavailable" && showGenericNotice?.(`source:${observation.sourcePluginId}`) === false) continue;
     const sources = groups.get(kind) ?? [];
     if (!sources.includes(observation.sourcePluginId)) sources.push(observation.sourcePluginId);
     groups.set(kind, sources);
   }
   const messages: string[] = [];
+  let pending = "";
   for (const [kind, sources] of groups) {
     const label = sourceLabels(sources, sourceName);
     const plural = sources.length > 1;
     switch (kind) {
       case "permission": messages.push(`Permission to search ${label} could not be confirmed.`); break;
-      case "indexing": messages.push(`${label} ${plural ? "are" : "is"} still being indexed.`); break;
+      case "pending": pending = `Related items from ${label} have not been checked yet. Results may be incomplete.`; break;
       case "index_attention": messages.push(`Indexing needs attention for ${label}.`); break;
       case "incomplete": messages.push(`Some related items from ${label} may be missing.`); break;
       case "unavailable": messages.push(`Related items from ${label} could not be checked.`); break;
@@ -51,15 +53,17 @@ export function semanticSourceNotice(
   }
   return {
     message: messages.join(" "),
+    pending,
+    failure: groups.has("unavailable"),
     permissions: groups.has("permission"),
-    indexing: [...groups.keys()].some(kind => kind !== "permission"),
+    indexing: groups.has("index_attention") || groups.has("incomplete"),
   };
 }
 
 function noticeKind(observation: SpatialRelevanceSourceDiagnostic): NoticeKind {
   if (observation.state === "not_participating") return "not_included";
   if (observation.state === "incomplete") {
-    if (observation.providerState === "indexing") return "indexing";
+    if (observation.providerState === "indexing") return "pending";
     if (observation.providerState === "unavailable") return "unavailable";
     return "incomplete";
   }
@@ -69,7 +73,9 @@ function noticeKind(observation: SpatialRelevanceSourceDiagnostic): NoticeKind {
     case "relevance.scoped_grant_unavailable":
     case "relevance.invocation.grant_no_longer_current":
     case "relevance.readiness.grant_no_longer_current": return "permission";
-    case "relevance.indexing_pending": return "indexing";
+    case "relevance.query_busy":
+    case "relevance.source_refresh_pending":
+    case "relevance.indexing_pending": return "pending";
     case "relevance.indexing_needs_attention":
     case "relevance.ranking_unavailable": return "index_attention";
     default: return "unavailable";

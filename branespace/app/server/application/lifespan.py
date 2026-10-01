@@ -4,6 +4,7 @@ import asyncio
 import math
 from collections.abc import Awaitable, Callable
 from concurrent.futures import Executor, ThreadPoolExecutor
+from contextlib import suppress
 from functools import partial
 from typing import Protocol
 
@@ -125,6 +126,8 @@ class AppServerLifespan:
         runtime_ready_reconciliation: Callable[[], None] | None = None,
         function_tool_presets_close: Callable[[], None] | None = None,
         function_tool_runs_close: Callable[[], None] | None = None,
+        agent_debugger_close: Callable[[], None] | None = None,
+        agent_debugger_prune: Callable[[], None] | None = None,
         oauth_setup_close: Callable[[], None] | None = None,
         computer_shutdown_timeout_seconds: float = (
             COMPUTER_EXECUTION_SERVER_SHUTDOWN_TIMEOUT_SECONDS
@@ -160,6 +163,9 @@ class AppServerLifespan:
         self._runtime_ready_reconciliation = runtime_ready_reconciliation
         self._function_tool_presets_close = function_tool_presets_close
         self._function_tool_runs_close = function_tool_runs_close
+        self._agent_debugger_close = agent_debugger_close
+        self._agent_debugger_prune = agent_debugger_prune
+        self._agent_debugger_expiry_handle: asyncio.TimerHandle | None = None
         self._oauth_setup_close = oauth_setup_close
         self._computer_shutdown_timeout_seconds = computer_shutdown_timeout_seconds
 
@@ -167,8 +173,10 @@ class AppServerLifespan:
         self._shutdown_completed = False
         self._function_tool_presets_closed = function_tool_presets_close is None
         self._function_tool_runs_closed = function_tool_runs_close is None
+        self._agent_debugger_closed = agent_debugger_close is None
         self._oauth_setup_closed = oauth_setup_close is None
         self._sequential_admission_fenced = sequential_http_challenge_custody is None
+        self._sequential_execution_admission_fenced = sequential_http_execution_lanes is None
         self._reattachment_registry_closed = web_shell_reattachment_registry is None
         self._presenter_registry_closed = web_shell_presenter_registry is None
         self._sequential_custody_settled = sequential_http_challenge_custody is None
@@ -202,6 +210,8 @@ class AppServerLifespan:
                 await asyncio.to_thread(self._channel_hosts.start)
             if self._memory_wake_worker is not None:
                 await self._memory_wake_worker.start()
+            if self._agent_debugger_prune is not None:
+                self._schedule_debugger_expiry()
         except BaseException:
             await self._rollback_start()
             raise
@@ -216,9 +226,34 @@ class AppServerLifespan:
         self._shutdown_started = True
         await self._stop_to_settlement(task_context="server-start-rollback")
 
-    async def _stop_to_settlement(self, *, task_context: str) -> None:
-        cancellation: asyncio.CancelledError | None = None
+    def begin_request_drain(self) -> None:
+        """Fence new managed-generation work without cancelling retained custody."""
+        self._shutdown_started = True
+        self._fence_admission(request_custody_shutdown=False)
+
+    def _schedule_debugger_expiry(self) -> None:
+        self._agent_debugger_expiry_handle = asyncio.get_running_loop().call_later(
+            1.0, self._prune_debugger_captures
+        )
+
+    def _prune_debugger_captures(self) -> None:
+        if self._shutdown_started:
+            return
+        # Reads enforce exact expiry independently of idle-memory reclamation.
+        with suppress(Exception):
+            self._agent_debugger_prune()
+        self._schedule_debugger_expiry()
+
+    def _fence_admission(self, *, request_custody_shutdown: bool) -> None:
         admission_fence_error: BaseException | None = None
+
+        if self._agent_debugger_expiry_handle is not None:
+            self._agent_debugger_expiry_handle.cancel()
+            self._agent_debugger_expiry_handle = None
+
+        if not self._agent_debugger_closed:
+            self._agent_debugger_close()
+            self._agent_debugger_closed = True
 
         if not self._channel_admission_fenced:
             try:
@@ -228,13 +263,28 @@ class AppServerLifespan:
             else:
                 self._channel_admission_fenced = True
 
-        if not self._sequential_admission_fenced:
+        if not self._sequential_execution_admission_fenced:
+            try:
+                lanes = self._sequential_http_execution_lanes
+                if lanes is None:
+                    raise RuntimeError(_SEQUENTIAL_HTTP_SHUTDOWN_INCOMPLETE)
+                lanes.begin_shutdown()
+            except BaseException as error:
+                admission_fence_error = error
+            else:
+                self._sequential_execution_admission_fenced = True
+
+        if (
+            request_custody_shutdown
+            and self._sequential_execution_admission_fenced
+            and not self._sequential_admission_fenced
+        ):
             try:
                 custody = self._sequential_http_challenge_custody
                 if custody is None:
                     raise RuntimeError(_SEQUENTIAL_HTTP_SHUTDOWN_INCOMPLETE)
-                if self._sequential_http_execution_lanes is not None:
-                    self._sequential_http_execution_lanes.begin_shutdown()
+                # Unlike the execution-lane fence, this requests destructive
+                # owner settlement and remains after HTTP request draining.
                 custody.begin_shutdown()
             except BaseException as error:
                 admission_fence_error = error
@@ -251,7 +301,11 @@ class AppServerLifespan:
                 self._computer_admission_fenced = True
 
         if admission_fence_error is not None:
-            _raise_stage_error(error=admission_fence_error, cancellation=cancellation)
+            _raise_stage_error(error=admission_fence_error, cancellation=None)
+
+    async def _stop_to_settlement(self, *, task_context: str) -> None:
+        cancellation: asyncio.CancelledError | None = None
+        self._fence_admission(request_custody_shutdown=True)
 
         if not self._channel_hosts_stopped:
             try:

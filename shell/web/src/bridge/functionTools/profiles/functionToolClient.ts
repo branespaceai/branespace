@@ -2,6 +2,7 @@ import {
   FunctionToolProfileMutationError,
   TEXT_FUNCTION_TOOLS,
   CONTEXTUAL_FUNCTION_TOOLS,
+  INSTRUCTION_CONTEXT_FUNCTION_TOOLS,
   type FunctionToolProfileOperations,
   type FunctionToolProfileWrite,
 } from "../../../contracts/functionTools/functionTools";
@@ -289,7 +290,9 @@ export function createFunctionToolProfileOperations(
                 ? "model.infer.tools.v1"
                 : options.executionProfile === CONTEXTUAL_FUNCTION_TOOLS
                   ? "model.infer.contextual_tools.v1"
-                  : "model.infer.contextual_tools.v2")
+                  : options.executionProfile === INSTRUCTION_CONTEXT_FUNCTION_TOOLS
+                    ? "model.infer.contextual_tools.v3"
+                    : "model.infer.contextual_tools.v2")
           )
             return invalidFunctionToolResponse();
           return result;

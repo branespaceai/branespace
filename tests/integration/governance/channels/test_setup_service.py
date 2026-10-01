@@ -530,6 +530,7 @@ class SetupServiceTests(unittest.TestCase):
         self.assertIsInstance(frozen_native["actions"], FrozenJsonArray)
         self.calls.invoke = Mock(return_value=frozen_native)
         inspected = self._command("inspect_native", {})
+        self.assertEqual(inspected["message"], "Host computer setup checked.")
         self.assertEqual(json.loads(json.dumps(inspected))["native"], self.native)
         destinations = [
             {
@@ -567,6 +568,7 @@ class SetupServiceTests(unittest.TestCase):
         self.assertEqual(result["status"], "failed")
         self.assertIn("conversation list", result["message"])
         self.assertIn("No message was sent", result["message"])
+        self.assertIn("host computer's read access and channel helper", result["message"])
         self.assertNotIn("private-diagnostic-sentinel", json.dumps(result))
         self.assertNotIn("destinations", result)
         self.assertNotEqual(self._confirm(token)["status"], "outcome_unknown")

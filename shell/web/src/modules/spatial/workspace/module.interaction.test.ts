@@ -64,6 +64,7 @@ describe("Spatial semantic surface interaction", () => {
     let notifySpatialChange: (() => void) | undefined;
     const surface: AgenticSpatialSurfaceV3 = {
       apiVersion: 3,
+      isActive: () => true,
       viewId: "view-current",
       readerRoot,
       composerRoot,
@@ -155,7 +156,8 @@ describe("Spatial semantic surface interaction", () => {
     expect(relatedSummary?.getAttribute("aria-label")).toBe(
       "Related semantic conversation, 1",
     );
-    expect(relatedControl?.querySelectorAll("button")).toHaveLength(1);
+    // The item itself is the navigation; its feedback control is not.
+    expect(relatedControl?.querySelectorAll("button.spatial-alternative__item")).toHaveLength(1);
     expect(
       relatedControl?.querySelector('[data-spatial-brane-id="brane-current"]'),
     ).toBeNull();
@@ -235,6 +237,7 @@ describe("Spatial semantic surface interaction", () => {
     const navigateToTarget = vi.fn(async () => false);
     const surface: AgenticSpatialSurfaceV3 = {
       apiVersion: 3,
+      isActive: () => true,
       viewId: "view-current",
       readerRoot,
       composerRoot,

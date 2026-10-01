@@ -13,6 +13,9 @@ from branespace.app.services.agents.conversations.messages.message_graph import 
     record_message_graph_in_current_transaction,
     store_text_blocks_content,
 )
+from branespace.app.services.agents.runs.sequential.execution.currentness.transactions import (
+    runtime_currentness_transaction,
+)
 from branespace.app.services.agents.sessions.context.artifact_graph import (
     _require_current_attachment_graph,
 )
@@ -505,7 +508,7 @@ def _submit_turn(
             registry = _brane_registry(connection, transactions=transactions, events=events)
             idempotency = SQLiteCommandIdempotencyRegistry(connection)
             turns = SQLiteAgentSessionTurnStore(connection)
-            with transactions.transaction() as transaction_scope:
+            with runtime_currentness_transaction(transactions) as transaction_scope:
                 remote_authority = None
                 if remote:
                     remote_authority = _remote_admission.require_in_transaction(
@@ -527,13 +530,10 @@ def _submit_turn(
                             or duplicate.conversation_id != session_id
                         ):
                             raise AgentSessionConflict("remote input identity is already in use.")
-                        remote_authority.record_admission(
-                            _remote_admission.binding,
-                            _remote_admission.message,
-                            not_before=_remote_admission.transport.receiver._enabled_at,
+                        _remote_admission.record(
+                            connection, transactions, transaction_scope,
                             now=now_value,
                             result_event_id=original.id,
-                            scope=transaction_scope,
                         )
                         return AgentSessionTurnSubmissionResult(
                             turn=service._turn_view(duplicate),
@@ -802,13 +802,10 @@ def _submit_turn(
                     attachment_relation_ids=attachment_relation_ids,
                 )
                 if remote:
-                    remote_authority.record_admission(
-                        _remote_admission.binding,
-                        _remote_admission.message,
-                        not_before=_remote_admission.transport.receiver._enabled_at,
+                    _remote_admission.record(
+                        connection, transactions, transaction_scope,
                         now=now_value,
                         result_event_id=accepted_event.id,
-                        scope=transaction_scope,
                     )
                 idempotency.complete(
                     expected_reservation=reservation.record,

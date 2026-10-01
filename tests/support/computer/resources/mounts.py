@@ -404,11 +404,12 @@ def _declaration(
 def _host_facts(
     *,
     host_principal_revision: str = HOST_PRINCIPAL_REVISION,
+    platform_family: str = "macos",
 ) -> ComputerHostFacts:
     return ComputerHostFacts(
-        platform_family="macos",
-        platform_release="15.5",
-        platform_build="24F74",
+        platform_family=platform_family,
+        platform_release="15.5" if platform_family == "macos" else "6.12",
+        platform_build="24F74" if platform_family == "macos" else "fixture-linux",
         architecture="arm64",
         host_principal_revision=host_principal_revision,
     )
@@ -417,7 +418,7 @@ def _host_facts(
 def _patched_host_facts():
     return patch(
         "branespace.app.services.extensions.runtime.computer.computer_mount_state."
-        "resolve_local_macos_computer_host_facts",
+        "resolve_local_computer_host_facts",
         return_value=_host_facts(),
     )
 

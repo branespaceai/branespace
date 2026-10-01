@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { EDGE_ARC_SEGMENTS } from "./semanticRelationEdges";
 import {
   vi,
 } from "vitest";
@@ -136,7 +137,8 @@ export function edgeColorPeak(
   colors: THREE.BufferAttribute | THREE.InterleavedBufferAttribute,
   edgeIndex: number,
 ): number {
-  const vertexIndex = edgeIndex * 2;
+  // The anchor end of an arc: its first vertex.
+  const vertexIndex = edgeIndex * EDGE_ARC_SEGMENTS * 2;
   return Math.max(
     colors.getX(vertexIndex),
     colors.getY(vertexIndex),

@@ -76,6 +76,24 @@ def inspect_function_tool_run(*, home, job_id, after_sequence=0, page_limit=256)
         return _response("structural_invalid", "function_tool_inspection_structural_invalid", None)
 
 
+def inspect_function_tool_run_in_transaction(
+    connection, *, home, job_id, after_sequence=0, page_limit=256
+):
+    """Apply the same inspection proof within a caller-owned read snapshot."""
+    require_correlation_id(job_id)
+    rows = SQLiteFunctionToolRunReader(
+        database_path=database_path(resolve_home(home)),
+        vocabulary=SEQUENTIAL_SQLITE_INSPECTION_VOCABULARY,
+    ).read_in_transaction(
+        connection,
+        job_id=job_id,
+        after_sequence=after_sequence,
+        page_limit=page_limit,
+        validate_move=_validate_move,
+    )
+    return None if rows is None else _inspect_rows(rows)
+
+
 def _inspect_rows(rows):
     root = rows.receipts
     metadata, job, run, delegation = root.job.payload, root.job, root.run, root.delegation

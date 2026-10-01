@@ -37,6 +37,9 @@ from branespace.surfaces.http.features.relevance.relevance_federation.contracts 
     RelevanceMaintenanceAuthorizationListProjection,
     RelevanceMaintenanceAuthorizationRouteProjection,
 )
+from branespace.surfaces.http.features.relevance.relevance_federation.routes import (
+    MAX_RELEVANCE_FEDERATION_QUERY_REQUEST_BYTES,
+)
 from tests.contract.relevance._query_v1_test_support import _response
 from tests.support.http.fakes import StaticStatusService
 
@@ -53,6 +56,30 @@ FOCUS_TURN_ID = "00000000-0000-4000-8000-000000000002"
 
 
 class HttpRelevanceFederationTests(unittest.TestCase):
+    def test_source_subset_is_bounded_unique_and_forwarded_without_expanding_authority(self):
+        endpoint = _Endpoint(_projection())
+        client = TestClient(_route_app(endpoint))
+        sources = ["ai.example.records", "ai.example.other_records"]
+        response = client.post(PATH, headers=AUTHORIZATION, json={
+            "focus_session_id": FOCUS_SESSION_ID, "source_plugin_ids": sources,
+        })
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(endpoint.calls[-1]["source_plugin_ids"], tuple(sources))
+        response = client.post(PATH, headers=AUTHORIZATION, json={
+            "focus_session_id": FOCUS_SESSION_ID,
+            "source_plugin_ids": [f"example.source_{index:02d}" + "a" * 238 for index in range(64)],
+        })
+        self.assertEqual(response.status_code, 200, response.text)
+        count = len(endpoint.calls)
+        for invalid in ([], None, [sources[0], sources[0]], ["INVALID"],
+                        [f"example.source_{index}" for index in range(65)], "example.source"):
+            with self.subTest(invalid=invalid):
+                response = client.post(PATH, headers=AUTHORIZATION, json={
+                    "focus_session_id": FOCUS_SESSION_ID, "source_plugin_ids": invalid,
+                })
+                self.assertEqual(response.status_code, 422, response.text)
+        self.assertEqual(len(endpoint.calls), count)
+
     def test_query_returns_closed_no_store_federation_without_merged_scores(self) -> None:
         endpoint = _Endpoint(_projection())
         response = TestClient(_route_app(endpoint)).post(
@@ -254,7 +281,7 @@ class HttpRelevanceFederationTests(unittest.TestCase):
         oversized = client.post(
             PATH,
             headers=AUTHORIZATION,
-            content="{" + " " * 2_000,
+            content="{" + " " * MAX_RELEVANCE_FEDERATION_QUERY_REQUEST_BYTES,
         )
 
         self.assertEqual(duplicate.status_code, 400, duplicate.text)

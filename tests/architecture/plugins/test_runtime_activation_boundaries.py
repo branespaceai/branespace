@@ -307,6 +307,44 @@ class ArchitectureBoundaryTests(unittest.TestCase):
 
         self.assertEqual(offenders, [])
 
+    def test_windows_artifact_staging_preserves_closed_native_custody(self) -> None:
+        adr = (
+            ADR_DIRECTORY
+            / "decisions/extensions"
+            / "ADR-118-activated-runtime-artifact-revision-and-provider-contract-sidecar-boundary.md"
+        ).read_text(encoding="utf-8")
+        companion = (
+            ADR_DIRECTORY
+            / "companions/2026-07-11-runtime-artifact-revision-and-provider-contract-sidecar.md"
+        ).read_text(encoding="utf-8")
+        self.assertLessEqual(len(adr.splitlines()), 400)
+        self.assertIn("In-place amended on 2026-09-30 with owner approval", adr)
+        normalized = " ".join(companion.split())
+        for clause in (
+            "Windows does not reinterpret an existing POSIX revision",
+            "a drive letter is not sufficient evidence",
+            "do not case-fold, trim, or rewrite the artifact identity",
+            "named streams are not admitted",
+            "`NtCreateFile` relative to the retained parent directory handle",
+            "Reject every reparse attribute",
+            "Sharing is not proof against ACL mutation",
+            "case-insensitive `.exe`, `.com`, `.bat`, or `.cmd` suffix",
+            "non-impersonating process user SID as owner",
+            "an impersonating thread",
+            "exactly two non-inherited allow ACEs",
+            "Acquire required write/security/delete handles before sealing",
+            "close its child creation handles",
+            "must not trigger deletion through the former temporary handle",
+            "`FlushFileBuffers`",
+            "`FileRenameInfo`, replacement disabled",
+            "no missing stage is reconstructed from mutable source",
+            "does not claim directory-fsync or power-loss durability",
+            "mocks cannot establish these properties",
+        ):
+            self.assertIn(clause, normalized)
+        register = (ADR_DIRECTORY / "README.md").read_text(encoding="utf-8")
+        self.assertIn("2026-09-30 Windows amendment", register)
+
     def test_private_snapshot_imports_preserve_exact_authority_and_worker_provenance(self) -> None:
         from tools.repository.repository_paths import REPOSITORY_ROOT
 

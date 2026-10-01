@@ -6,6 +6,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from typing import Any
 
+from branespace.app.services.agents.debugging.values import capture_model_input
 from branespace.app.services.agents.runs.core.model_child import validate_model_result
 from branespace.app.services.agents.runs.sequential.execution.lifecycle.lifecycle_types import (
     SequentialMoveEffect,
@@ -135,6 +136,8 @@ class SequentialModelMoveFacts:
         "_prepared",
         "_request",
         "_session",
+        "_model_input_capture",
+        "_capture_profile",
     )
 
     def __init__(
@@ -146,6 +149,8 @@ class SequentialModelMoveFacts:
         ledger: SequentialAgentModelFactsLedger,
         layout: SequentialAgentResolvedModelLayout,
         generation: Mapping[str, Any],
+        model_input_capture=None,
+        capture_profile=None,
     ) -> None:
         current = _inspect_current_inference_child(
             app_home=custody.app_home,
@@ -179,6 +184,7 @@ class SequentialModelMoveFacts:
         self._ledger = ledger
         self._layout = layout
         self._generation = generation
+        self._model_input_capture, self._capture_profile = model_input_capture, capture_profile
         self._prepared = prepared
         self._request = request
         self._event_context = _event_context(
@@ -364,6 +370,17 @@ class SequentialModelMoveFacts:
                 _replace_runtime(self._prepared, runtime=current.runtime),
                 expected_command_origin=self._identity.command_origin,
                 expected_authority_scope=self._custody.child.authority_scope,
+                before_provider_dispatch=lambda: capture_model_input(
+                    self._model_input_capture,
+                    profile=self._capture_profile,
+                    identity=self._identity,
+                    move=move,
+                    request=self._request.payload,
+                    layout=self._layout,
+                    request_schema_id=self._event_context.request_schema_id,
+                    model_contract_id=self._custody.child.provider_contract.contract_id,
+                    model_contract_digest=self._custody.child.provider_contract.contract_digest,
+                ),
             )
         except Exception as exc:
             raise SequentialMoveOutcomeUnknown(

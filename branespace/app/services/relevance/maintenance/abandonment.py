@@ -52,6 +52,7 @@ def abandon_frozen_index(owner, record, *, failure, lookup_only=False):
         operation=operation,
         phase="abandon_generation",
         batch=None,
+        database_sessions=owner._database_sessions,
     )
     receipt = owner._worker_invoker.invoke(
         record=record,

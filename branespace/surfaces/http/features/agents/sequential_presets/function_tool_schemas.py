@@ -29,6 +29,7 @@ FunctionToolExecutionProfile = Literal[
     "agent.run.sequential.conversation_function_tools_trusted_host.v1",
     "agent.run.sequential.conversation_contextual_function_tools_trusted_host.v1",
     "agent.run.sequential.conversation_contextual_function_tools_trusted_host.v2",
+    "agent.run.sequential.conversation_contextual_function_tools_trusted_host.v3",
 ]
 
 
@@ -263,7 +264,10 @@ class FunctionToolOptionsResponse(BaseModel):
     model_provider_id: str
     model_id: str
     model_contract_id: Literal[
-        "model.infer.tools.v1", "model.infer.contextual_tools.v1", "model.infer.contextual_tools.v2"
+        "model.infer.tools.v1",
+        "model.infer.contextual_tools.v1",
+        "model.infer.contextual_tools.v2",
+        "model.infer.contextual_tools.v3",
     ]
     preset_id: PresetId | None
     preset_revision: PresetRevision | None

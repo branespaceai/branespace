@@ -6,9 +6,10 @@ from contextlib import closing
 from datetime import UTC, datetime
 from pathlib import Path
 from threading import Event as ThreadEvent
-from threading import Lock, RLock, Thread
+from threading import Lock, RLock, Thread, current_thread
 from unittest.mock import patch
 
+from branespace.app.runtime.plugins import snapshot_imports
 from branespace.app.services.agents.runs.sequential.callbacks.computer.approval.approval import (
     SequentialComputerOperationApprovalCancelled,
     SequentialComputerOperationApprovalCeremony,
@@ -241,6 +242,58 @@ class SequentialWebComputerOperationApprovalTests(unittest.TestCase):
             self.delegations.get(self.delegation.delegation_id).allowance_reserved,
             1,
         )
+
+    def test_decision_waiting_for_currentness_keeps_presenter_registry_available(self) -> None:
+        presenter = self._presenter()
+        gate_held, gate_requested = ThreadEvent(), ThreadEvent()
+        observed = {}
+        real_gate = snapshot_imports._PLUGIN_RUNTIME_IMPORT_LOCK
+
+        class ObservedGate:
+            def __enter__(self):
+                if current_thread() is decision_thread:
+                    gate_requested.set()
+                real_gate.acquire()
+
+            def __exit__(self, *_args):
+                real_gate.release()
+
+        def other_run_currentness():
+            with snapshot_imports.plugin_runtime_callback_gate():
+                gate_held.set()
+                observed["requested"] = gate_requested.wait(2)
+                # A currentness transaction must be able to inspect its page
+                # authority while another decision waits for the runtime gate.
+                acquired = self.registry._lock.acquire(timeout=0.25)
+                observed["registry_available"] = acquired
+                if acquired:
+                    self.registry._lock.release()
+
+        def decide():
+            packet = self._wait_for_packet(presenter)
+            holder = Thread(target=other_run_currentness)
+            holder.start()
+            self.assertTrue(gate_held.wait(2))
+            observed["decision"] = presenter.decide_computer_operation_approval(
+                self._command(packet, SequentialRunApprovalDecisionValue.APPROVE)
+            ).state
+            self._join(holder)
+
+        decision_thread = Thread(target=decide)
+        with patch.object(snapshot_imports, "_PLUGIN_RUNTIME_IMPORT_LOCK", ObservedGate()):
+            decision_thread.start()
+            custody = self._ceremony(presenter).approve_operation(
+                delegation=self.delegation,
+                preparation=self._preparation(_id(118)),
+                request=_request(),
+                callback_ordinal=1,
+                predicate_ordinal=1,
+            )
+            self._join(decision_thread)
+        self.assertTrue(observed["requested"])
+        self.assertTrue(observed["registry_available"])
+        self.assertIs(observed["decision"], SequentialHttpOperationApprovalDecisionState.APPROVED)
+        self.assertEqual(custody.operation_id, _id(118))
 
     def test_presenter_refresh_preserves_one_pending_operation_for_the_successor(self) -> None:
         presenter = self._presenter()

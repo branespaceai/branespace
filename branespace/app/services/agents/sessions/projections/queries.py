@@ -77,6 +77,7 @@ from branespace.kernel.domain.substrate.objects import (
     ObjectStoreIntegrityError,
 )
 from branespace.kernel.domain.tools.agent.authority.scopes import (
+    INSTRUCTION_CONTEXT_FUNCTION_TOOLS_PROFILE,
     OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE,
 )
 from branespace.kernel.ports.substrate.transactions import TransactionError
@@ -404,7 +405,11 @@ def _turn_view(app_home: Path, record: AgentSessionTurnRecord) -> AgentSessionTu
 
 def _read_acquired_artifacts(app_home, record):
     if (
-        record.execution_profile != OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE
+        record.execution_profile
+        not in {
+            OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE,
+            INSTRUCTION_CONTEXT_FUNCTION_TOOLS_PROFILE,
+        }
         or record.job_id is None
         or record.run_id is None
     ):

@@ -28,6 +28,14 @@ Further amended on 2026-09-11 for the owner's live MCP sign-in repair: when the 
 names no scopes, permission selection occurs at the provider's consent page. The returned set binds the new
 generation; named requests and all refreshes retain their existing scope fences.
 
+Bounded amendment on 2026-09-29 for the recurring MCP sign-in repair: an explicitly empty registration
+scope choice with no previously granted scopes stays unnamed in a fresh browser review. Previously,
+discovery requirements and refresh opt-in could turn that choice into a named ceiling, contradicting the
+provider-consent choice above. The new review records its scope-selection rule; historical approvals keep
+their exact original interpretation. Named defaults and reauthorization retaining previous grants still
+combine current requirements under fresh consent. Refresh never changes its saved scope set. The Shell
+offers an explicit provider-consent choice and exposes a closed scope-mismatch reason instead of a blind retry.
+
 Further amended on 2026-09-11 for the owner's recurring MCP discovery failure: a host-terminal catalog
 rejection releases ordinary credential use after context closure. Unfinished dispatch and credential
 reflection retain their fences. This corrects the earlier rule that held every dispatched rejection forever.
@@ -36,6 +44,11 @@ Further amended on 2026-09-16 on the owner's explicit recovery instruction: cano
 OAuth MCP tool request's host credential custody has ended may release its ordinary use fence without
 settling its unknown external outcome. Active custody, credential reflection and unknown token mutation retain
 their independent fences. Historical recovery requires proved owner quiescence, never elapsed-time inference.
+
+Further amended on 2026-09-28 with the owner's approval for HubSpot's MCP server, whose CDN edge sets two
+cookies on every POST: Core's OAuth HTTP readers discard `Set-Cookie` response fields unread instead of
+rejecting their repetition. Every other repeated or folded field still rejects. No cookie is kept, returned or
+sent, and the pinned policy values and digests are unchanged. The companion records the exact rule.
 
 ## Context
 

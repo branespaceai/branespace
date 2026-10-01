@@ -3,7 +3,9 @@ from __future__ import annotations
 import copy
 import tempfile
 import unittest
+from contextlib import closing
 from pathlib import Path
+from time import perf_counter
 from unittest.mock import patch
 
 from branespace.app.services.governance.capabilities.invocations import (
@@ -14,7 +16,7 @@ from branespace.app.services.models.embedding.invocation_events import (
     record_model_embedding_started_event,
     record_model_embedding_terminal_event,
 )
-from branespace.data_layer.sqlite.database.manager import database_path
+from branespace.data_layer.sqlite.database.manager import connect_existing_database, database_path
 from branespace.data_layer.sqlite.substrate.events.store import (
     SQLiteEventStore,
     read_events_by_type,
@@ -419,6 +421,75 @@ class ModelEmbeddingInvocationEventRecorderTests(unittest.TestCase):
 
 
 class ModelEmbeddingInvocationEventIntegrationTests(unittest.TestCase):
+    def test_bound_child_optional_trace_does_not_wait_for_sqlite_contention(self) -> None:
+        from branespace.app.services.models.embedding import bound_invocations
+        from branespace.kernel.domain.models.model_embedding import MODEL_EMBED_QUERY_PURPOSE
+        from tests.integration.models.embedding.test_bound_model_embedding_invocations import (
+            _child,
+            _invoke,
+        )
+        from tests.support.models.embedding_invocations import (
+            all_events,
+            grant_embedding_authority,
+        )
+
+        for lock, expected_trace in (("IMMEDIATE", "failed"), ("EXCLUSIVE", "skipped")):
+            with self.subTest(lock=lock), tempfile.TemporaryDirectory() as tmpdir:
+                fixture = build_model_embedding_fixture(Path(tmpdir))
+                grant_embedding_authority(fixture)
+                trace = bound_invocations.trace_capability_provider_invocation_result
+                attempts = []
+
+                def contend(
+                    invocation_result,
+                    *,
+                    fixture=fixture,
+                    lock=lock,
+                    trace=trace,
+                    attempts=attempts,
+                    **kwargs,
+                ):
+                    with closing(
+                        connect_existing_database(database_path(fixture.app_home))
+                    ) as holder:
+                        holder.execute(f"BEGIN {lock}")
+                        try:
+                            started = perf_counter()
+                            traced = trace(invocation_result, **kwargs)
+                            elapsed = perf_counter() - started
+                        finally:
+                            holder.rollback()
+                    attempts.append((traced, elapsed, invocation_result))
+                    return traced
+
+                with patch.object(
+                    bound_invocations, "trace_capability_provider_invocation_result", contend
+                ):
+                    result = _invoke(
+                        fixture,
+                        child=_child(fixture, purpose=MODEL_EMBED_QUERY_PURPOSE),
+                        text_inputs=(_CONTENT_SENTINEL,),
+                    )
+
+                self.assertEqual(len(attempts), 1)
+                traced, elapsed, original = attempts[0]
+                self.assertLess(elapsed, 0.5)
+                self.assertEqual(traced.trace_state, expected_trace)
+                self.assertIs(traced.invocation_result, original)
+                self.assertEqual(result.invocation_state, "succeeded")
+                self.assertIsNotNone(result.response)
+                self.assertEqual(fixture.provider_call_count, 1)
+                self.assert_embedding_event_types(
+                    fixture.app_home,
+                    [MODEL_EMBEDDING_STARTED_EVENT_TYPE, MODEL_EMBEDDING_COMPLETED_EVENT_TYPE],
+                )
+                self.assertFalse(
+                    any(
+                        event.event_type == "kernel.capability.invocation.traced"
+                        for event in all_events(fixture)
+                    )
+                )
+
     def test_committed_started_fact_with_lost_readback_suppresses_provider(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             fixture = model_embedding_fixture(Path(tmpdir))

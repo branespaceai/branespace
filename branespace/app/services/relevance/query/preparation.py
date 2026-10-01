@@ -16,14 +16,12 @@ from branespace.app.services.relevance.query.preparation_values import (
     _canonical_digest,
     _include_discovery_failures,
     _LaneUnavailable,
-    _timestamp,
     _uuid,
     _wall_clock_unix_ms,
     _with_query_deadline,
 )
 from branespace.bootstrap.home.paths import resolve_home
 from branespace.data_layer.sqlite.database.manager import (
-    DatabaseSessionError,
     DatabaseSessionFactory,
     database_path,
 )
@@ -34,9 +32,7 @@ from branespace.data_layer.sqlite.relevance.projections.store import (
     SQLiteRelevanceHostProjectionCoordinationStore,
 )
 from branespace.data_layer.sqlite.relevance.queries.store import (
-    RelevanceQueryOperationConflict,
     RelevanceQueryRouteBusy,
-    SQLiteRelevanceQueryOperationStore,
 )
 from branespace.kernel.domain.extensions.domain_record_authorities import (
     DomainRecordAuthorityKind,
@@ -56,7 +52,6 @@ from branespace.kernel.domain.relevance.query_operations import (
 )
 from branespace.kernel.domain.relevance.query_v1 import (
     MAX_RELEVANCE_QUERY_RESULTS,
-    RelevanceQueryAuthorityScope,
     RelevanceQueryRequest,
     RelevanceQueryResponse,
 )
@@ -80,6 +75,10 @@ from ..sources.domain_records import revalidate_domain_record_relevance_route
 from ..sources.routes import (
     RelevanceRouteResolutionState,
     SealedRelevanceRoute,
+)
+from .admission import (
+    RELEVANCE_QUERY_ROUTE_KEY_DIGEST_PROTOCOL,
+    _ProductionRelevanceQueryAdmissionMixin,
 )
 from .authorization import (
     SPATIAL_RELEVANCE_CALLER_PLUGIN_ID,
@@ -117,19 +116,20 @@ from .local_execution import (
     resolve_host_local_query_projection,
 )
 from .settlement import settle_query_operation_with_recovery as settle_query_operation
-from .settlement_recovery import QuerySettlementRecovery, QuerySettlementRecoveryUnavailable
+from .settlement_recovery import QuerySettlementRecovery
 from .startup_recovery import (
     reconcile_before_queries,
     recover_prior_runtime,
     require_reporting_complete,
 )
 
-RELEVANCE_QUERY_ROUTE_KEY_DIGEST_PROTOCOL = "branespace.relevance_query.route_key_digest.v1"
 DEFAULT_RELEVANCE_QUERY_DEADLINE_SECONDS = 15
 DEFAULT_RELEVANCE_READINESS_DEADLINE_SECONDS = 5
 
 
-class ProductionRelevanceQueryService(_ProductionRelevanceRouteDiscoveryMixin):
+class ProductionRelevanceQueryService(
+    _ProductionRelevanceQueryAdmissionMixin, _ProductionRelevanceRouteDiscoveryMixin
+):
     """Application-owned production join; transport cannot choose caller authority."""
 
     def __init__(
@@ -249,7 +249,7 @@ class ProductionRelevanceQueryService(_ProductionRelevanceRouteDiscoveryMixin):
             }
         )
 
-    def query(
+    def _query_once(
         self,
         *,
         focus_session_id: str,
@@ -257,6 +257,7 @@ class ProductionRelevanceQueryService(_ProductionRelevanceRouteDiscoveryMixin):
         max_results: int,
         caller_coordinate: str,
         source_plugin_ids: tuple[str, ...] | None = None,
+        deadline_ceiling_unix_ms: int | None = None,
     ) -> RelevanceCoordinationResult:
         """Prepare, invoke, and federate exact current relevance routes."""
 
@@ -312,14 +313,20 @@ class ProductionRelevanceQueryService(_ProductionRelevanceRouteDiscoveryMixin):
                     )
                 )
                 continue
-            preparation, operation = self._prepare_query_lane(route, focus=focus)
+            preparation, operation = self._prepare_query_lane(
+                route, focus=focus, deadline_ceiling_unix_ms=deadline_ceiling_unix_ms
+            )
             if operation is not None:
                 operations[operation.operation_id] = operation
                 providers[operation.operation_id] = (
                     resolution.sealed_route.provider.provider_plugin_id
                 )
                 recovery[operation.operation_id] = (
-                    capture_query_failure(self._app_home, operation),
+                    capture_query_failure(
+                        self._app_home,
+                        operation,
+                        route=resolution.sealed_route,
+                    ),
                     preparation.facts,
                     resolution.sealed_route,
                     route.active_grant,
@@ -336,6 +343,8 @@ class ProductionRelevanceQueryService(_ProductionRelevanceRouteDiscoveryMixin):
         # Readiness has its own bounded operations. Seal query deadlines only
         # after readiness finishes, before any query request is built or dispatched.
         query_deadline = self._clock() + DEFAULT_RELEVANCE_QUERY_DEADLINE_SECONDS * 1000
+        if deadline_ceiling_unix_ms is not None:
+            query_deadline = min(query_deadline, deadline_ceiling_unix_ms)
         try:
             result = coordinate_relevance_query(
                 app_home=self._app_home,
@@ -399,6 +408,7 @@ class ProductionRelevanceQueryService(_ProductionRelevanceRouteDiscoveryMixin):
         discovered: _DiscoveredRoute,
         *,
         focus: RelevanceCompletedFocus,
+        deadline_ceiling_unix_ms: int | None = None,
     ) -> tuple[RelevanceLanePreparation, RelevanceQueryOperationRecord | None]:
         sealed = None if discovered.resolution is None else discovered.resolution.sealed_route
         scope = discovered.authority_scope
@@ -436,6 +446,7 @@ class ProductionRelevanceQueryService(_ProductionRelevanceRouteDiscoveryMixin):
                     discovered,
                     sealed_route=sealed,
                     focus_digest=focus.focus_digest,
+                    deadline_ceiling_unix_ms=deadline_ceiling_unix_ms,
                 )
                 if not authority_readiness.query_ready:
                     raise _LaneUnavailable(RelevanceLanePreparationState.RANKING_UNAVAILABLE)
@@ -664,88 +675,6 @@ class ProductionRelevanceQueryService(_ProductionRelevanceRouteDiscoveryMixin):
         ):
             raise _LaneUnavailable(RelevanceLanePreparationState.RANKING_UNAVAILABLE)
         return result.response
-
-    def _create_operation(
-        self,
-        *,
-        kind: RelevanceQueryOperationKind,
-        sealed_route: SealedRelevanceRoute,
-        focus_digest: str,
-        focus_session_id: str | None = None,
-    ) -> RelevanceQueryOperationRecord:
-        authority_id = (
-            f"{sealed_route.dataset.source_plugin_id}/{sealed_route.dataset.authority_mode.id}"
-        )
-        route_key = _canonical_digest(
-            {
-                "protocol": RELEVANCE_QUERY_ROUTE_KEY_DIGEST_PROTOCOL,
-                "operation_kind": kind.value,
-                "operation_route_digest": sealed_route.operation_route_digest,
-                "authority_id": authority_id,
-                "caller_plugin_id": SPATIAL_RELEVANCE_CALLER_PLUGIN_ID,
-                "purpose_id": SPATIAL_RELEVANCE_PURPOSE_ID,
-            }
-        )
-        operation_id = str(uuid.uuid4())
-        try:
-            with (
-                self._settlement_recovery.reserve(operation_id),
-                self._database_sessions.existing() as connection,
-            ):
-                return SQLiteRelevanceQueryOperationStore(connection).create(
-                    operation_id=operation_id,
-                    operation_nonce=str(uuid.uuid4()),
-                    operation_kind=kind,
-                    runtime_generation=self._runtime_generation,
-                    route_key_digest=route_key,
-                    operation_route_digest=sealed_route.operation_route_digest,
-                    source_plugin_id=sealed_route.dataset.source_plugin_id,
-                    provider_plugin_id=sealed_route.provider.provider_plugin_id,
-                    authority_id=authority_id,
-                    caller_plugin_id=SPATIAL_RELEVANCE_CALLER_PLUGIN_ID,
-                    purpose_id=SPATIAL_RELEVANCE_PURPOSE_ID,
-                    focus_digest=focus_digest,
-                    focus_session_id=focus_session_id,
-                    now=_timestamp(self._clock()),
-                )
-        except QuerySettlementRecoveryUnavailable as error:
-            raise RelevanceQueryRouteBusy("Query receipt custody is unavailable.") from error
-
-    def _bind_operation_scope(
-        self,
-        operation: RelevanceQueryOperationRecord,
-        *,
-        authority_scope: RelevanceQueryAuthorityScope,
-    ) -> RelevanceQueryOperationRecord:
-        with self._database_sessions.existing() as connection:
-            return SQLiteRelevanceQueryOperationStore(connection).bind_authority_scope(
-                operation_id=operation.operation_id,
-                operation_nonce=operation.operation_nonce,
-                authority_scope_digest=authority_scope.digest,
-                now=_timestamp(self._clock()),
-            )
-
-    def _consume_operation_nonce(
-        self,
-        operation: RelevanceQueryOperationRecord,
-        *,
-        nonce: str,
-        authority_scope: RelevanceQueryAuthorityScope,
-    ) -> bool:
-        if nonce != operation.operation_nonce:
-            return False
-        try:
-            with self._database_sessions.existing() as connection:
-                SQLiteRelevanceQueryOperationStore(connection).consume_nonce(
-                    operation_id=operation.operation_id,
-                    operation_nonce=nonce,
-                    operation_kind=operation.operation_kind,
-                    authority_scope_digest=authority_scope.digest,
-                    now=_timestamp(self._clock()),
-                )
-            return True
-        except DatabaseSessionError, RelevanceQueryOperationConflict:
-            return False
 
     def _grant_is_current(
         self,

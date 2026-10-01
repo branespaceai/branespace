@@ -17,6 +17,7 @@ from branespace.app.server.application.main import (
     SERVER_GRACEFUL_REQUEST_DRAIN_TIMEOUT_SECONDS,
 )
 from branespace.app.server.application.web_shell_core_child import (
+    MANAGED_RUNTIME_REQUEST_DRAIN_TIMEOUT_SECONDS,
     SupervisedRuntimeRolloverLatch,
     WebShellCoreChildError,
     serve_web_shell_core_child,
@@ -152,18 +153,26 @@ class WebShellCoreChildServerTests(unittest.TestCase):
 
     def test_reserved_rollover_result_requires_internal_clean_shutdown(self) -> None:
         cases = (
-            (_InternalRolloverServer, True),
-            (_ExternalShutdownServer, False),
-            (_ForcedRolloverServer, False),
-            (_FailedLifespanRolloverServer, False),
+            (_InternalRolloverServer, True, True),
+            (_ExternalShutdownServer, False, False),
+            (_ExternalDuringDrainServer, False, True),
+            (_ForcedRolloverServer, False, False),
+            (_FailedLifespanRolloverServer, False, True),
         )
-        for server_type, expected in cases:
+        for server_type, expected, managed_drain in cases:
             with self.subTest(server_type=server_type.__name__):
                 _BaseServer.last_instance = None
                 uvicorn = _fake_uvicorn_module(server_type=server_type)
                 listener = Mock()
                 listener.getsockname.return_value = ("127.0.0.1", 49153)
                 request_drain_signal = asyncio.Event()
+
+                def fence_admission(drain=request_drain_signal):
+                    server = _BaseServer.last_instance
+                    self.assertTrue(drain.is_set())
+                    self.assertIsNone(server.shutdown_timeout)
+
+                begin_drain = Mock(side_effect=fence_admission)
 
                 with patch.dict(sys.modules, {"uvicorn": uvicorn}):
                     completed = serve_web_shell_core_child(
@@ -172,10 +181,36 @@ class WebShellCoreChildServerTests(unittest.TestCase):
                         request_drain_signal=request_drain_signal,
                         publish_ready=Mock(),
                         runtime_rollover_requested=lambda: True,
+                        begin_request_drain=begin_drain,
                     )
 
                 self.assertIs(completed, expected)
                 self.assertTrue(request_drain_signal.is_set())
+                self.assertEqual(begin_drain.call_count, int(managed_drain))
+                self.assertEqual(
+                    _BaseServer.last_instance.shutdown_timeout,
+                    MANAGED_RUNTIME_REQUEST_DRAIN_TIMEOUT_SECONDS
+                    if managed_drain
+                    else SERVER_GRACEFUL_REQUEST_DRAIN_TIMEOUT_SECONDS,
+                )
+
+    def test_failed_admission_fence_does_not_start_managed_drain(self) -> None:
+        uvicorn = _fake_uvicorn_module(server_type=_InternalRolloverServer)
+        listener = Mock()
+        listener.getsockname.return_value = ("127.0.0.1", 49153)
+        with (
+            patch.dict(sys.modules, {"uvicorn": uvicorn}),
+            self.assertRaisesRegex(RuntimeError, "fence unavailable"),
+        ):
+            serve_web_shell_core_child(
+                app=object(),
+                listener=listener,
+                request_drain_signal=asyncio.Event(),
+                publish_ready=Mock(),
+                runtime_rollover_requested=lambda: True,
+                begin_request_drain=Mock(side_effect=RuntimeError("fence unavailable")),
+            )
+        self.assertIsNone(_BaseServer.last_instance.shutdown_timeout)
 
     def test_rejects_server_that_never_started_without_publishing_ready(self) -> None:
         uvicorn = _fake_uvicorn_module(server_type=_NotStartedServer)
@@ -217,6 +252,7 @@ class _Config:
     def __init__(self, app: object, **values: object) -> None:
         self.app = app
         self.values = values
+        self.timeout_graceful_shutdown = values["timeout_graceful_shutdown"]
 
 
 class _BaseServer:
@@ -230,6 +266,7 @@ class _BaseServer:
         self.exit_signal: int | None = None
         self.should_exit = False
         self.force_exit = False
+        self.shutdown_timeout = None
         self.lifespan = SimpleNamespace(
             error_occurred=False,
             startup_failed=False,
@@ -252,6 +289,7 @@ class _BaseServer:
 
     async def shutdown(self, sockets: list[object] | None = None) -> None:
         del sockets
+        self.shutdown_timeout = self.config.timeout_graceful_shutdown
 
 
 class _StartedServer(_BaseServer):
@@ -276,6 +314,12 @@ class _InternalRolloverServer(_BaseServer):
 
 class _ExternalShutdownServer(_StartedServer):
     pass
+
+
+class _ExternalDuringDrainServer(_InternalRolloverServer):
+    async def shutdown(self, sockets: list[object] | None = None) -> None:
+        await super().shutdown(sockets=sockets)
+        self.handle_exit(signal.SIGTERM, None)
 
 
 class _ForcedRolloverServer(_BaseServer):

@@ -20,6 +20,21 @@ function fixture() {
 }
 
 describe("remembered approval presenter fence", () => {
+  test("reads and revokes typed conversation consent without a connection digest", async () => {
+    const { client, operations } = fixture();
+    const typed = { ...consent, scope: "conversation", conversation_id: UUID("4"),
+      source_id: "fixture.records", connection_binding_digest: null };
+    client.get.mockResolvedValue({ ...page, approvals: [typed] });
+    client.post.mockResolvedValue({ ...typed, state: "revoked", revision: 2 });
+    await expect(operations.listRememberedToolConsents({ presetId: PRESET_ID })).resolves.toMatchObject({
+      approvals: [{ scope: "conversation", conversationId: UUID("4"), sourceId: "fixture.records" }],
+    });
+    expect(client.post).not.toHaveBeenCalled();
+    await expect(operations.revokeRememberedToolConsent({ presetId: PRESET_ID, consentId: typed.consent_id, expectedRevision: 1 }))
+      .resolves.toMatchObject({ consentId: typed.consent_id, scope: "conversation", state: "revoked" });
+    expect(client.post).toHaveBeenCalledOnce();
+  });
+
   test("reads saved approval state and revokes only the explicitly selected record", async () => {
     const { client, operations } = fixture();
     await expect(operations.listRememberedToolConsents({ presetId: PRESET_ID })).resolves.toMatchObject({

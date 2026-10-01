@@ -167,6 +167,26 @@ class OAuthStandardsTests(unittest.TestCase):
                     allow_refresh=False,
                     previous_scopes=previous,
                 )
+        registration.payload["default_scopes"] = []
+        self.assertEqual(
+            ceremony_requested_scopes(
+                registration=registration,
+                proof=proof,
+                resource=resource.payload,
+                allow_refresh=True,
+            ),
+            [],
+        )
+        self.assertEqual(
+            ceremony_requested_scopes(
+                registration=registration,
+                proof=proof,
+                resource=resource.payload,
+                allow_refresh=True,
+                previous_scopes=["earlier.write"],
+            ),
+            ["earlier.write", "offline_access", "operation.write"],
+        )
         proof.payload["protected_resource_metadata_digest"] = "sha256:" + "0" * 64
         with self.assertRaises(ValueError):
             ceremony_requested_scopes(
@@ -224,3 +244,49 @@ class OAuthStandardsTests(unittest.TestCase):
         self.assertTrue(raw.endswith(MCP_DISCOVERY_BODY))
         self.assertNotIn(b"Authorization:", raw)
         self.assertNotIn(b"Cookie:", raw)
+
+    def test_resource_probe_discards_repeated_edge_cookies_unread(self):
+        # Shaped like HubSpot's CDN edge, which sets two cookies on every POST.
+        import time
+        from unittest.mock import patch
+
+        from branespace.app.runtime.oauth.discovery_http import _ProbeTransport
+        from branespace.app.runtime.oauth.metadata_http import OAuthPublicDnsResolver
+        from branespace.plugin_api.contracts.connection_authorization_oauth_v1 import (
+            OAuthMetadataReadRequest,
+        )
+        from branespace.plugin_api.runtime.connection_authorization_v1.discovery import (
+            parse_bearer_challenge,
+        )
+        from tests.contract.authorization.protocol.test_oauth_contracts import request
+        from tests.support.extensions.mcp_gateway import public_dns
+        from tests.unit.connections.test_oauth_metadata_http import FakeTlsSocket, response
+
+        metadata = "https://mcp.example/.well-known/oauth-protected-resource"
+        wire = FakeTlsSocket(
+            response(
+                b"",
+                status=401,
+                fields=(
+                    (b"set-cookie", b"__cf_bm=edge; path=/; HttpOnly; Secure"),
+                    (b"set-cookie", b"_cfuvid=edge; path=/; HttpOnly; Secure"),
+                    (b"WWW-Authenticate", b'Bearer resource_metadata="' + metadata.encode() + b'"'),
+                ),
+            )
+        )
+        transport = _ProbeTransport(
+            request=OAuthMetadataReadRequest(
+                request() | {"deadline_epoch_ms": time.time_ns() // 1000000 + 30000}
+            ),
+            source_uri="https://mcp.example",
+            resolver=OAuthPublicDnsResolver(),
+            require_authorized_dispatch=lambda *_: None,
+        )
+        with (
+            patch("socket.getaddrinfo", side_effect=public_dns),
+            patch.object(transport, "_open_connection", return_value=wire),
+        ):
+            status, body, header = transport.probe_once()
+        self.assertEqual((status, body), (401, b""))
+        self.assertEqual(parse_bearer_challenge(header), {"resource_metadata": metadata})
+        self.assertNotIn(b"Cookie:", b"".join(wire.sent))

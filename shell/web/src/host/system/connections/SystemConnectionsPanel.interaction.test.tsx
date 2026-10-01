@@ -10,11 +10,12 @@ import {
 } from "../../../contracts/connections/connections";
 import type { ActivatedSettingsCatalog } from "../../../contracts/plugins/pluginSystem";
 import {
+  RemoteCatalogAccessReviewError,
   RemoteToolMutationError,
   type RemoteSource,
   type RemoteToolOperations,
 } from "../../../contracts/connections/remoteTools";
-import { SystemConnectionsPanel } from "./SystemConnectionsPanel";
+import { SystemConnectionsPanel, type ConnectionToolsSetupRequest } from "./SystemConnectionsPanel";
 
 const TYPE_ID = "ai.branespace.example.connection.account";
 const CONNECTION_ID = `conn_${"1".repeat(32)}`;
@@ -32,6 +33,8 @@ function mount(
   mcp = false,
   revision = () => 0,
   onOpenProfiles?: () => void,
+  onOpenPlugins?: () => void,
+  setupRequest?: () => ConnectionToolsSetupRequest | undefined,
 ) {
   const host = document.createElement("div");
   document.body.append(host);
@@ -58,6 +61,8 @@ function mount(
           catalogLoading={false}
           refreshRevision={revision()}
           onOpenProfiles={onOpenProfiles}
+          onOpenPlugins={onOpenPlugins}
+          setupRequest={setupRequest?.()}
         />
       ),
       host,
@@ -134,6 +139,31 @@ function remoteOperations() {
 }
 
 describe("Unified Connections", () => {
+  test("catalog caller recovery opens Plugins and closes saved connection details without changing it", async () => {
+    const remote = remoteOperations();
+    remote.listRemoteSources.mockResolvedValue({ sources: [{ ...source(), authenticationClass: "none" }], nextAfterSourceId: null });
+    remote.inspectRemoteClientSelection.mockResolvedValue({ state: "selected", clientId: "fixture.gateway", revision: 1 });
+    remote.listRemoteClientOptions.mockResolvedValue({ options: [{ optionId: "option", clientId: "fixture.gateway", publicName: "Fixture gateway" }], expiresInSeconds: 60 });
+    remote.reviewRemoteCatalogAccess.mockRejectedValue(new RemoteCatalogAccessReviewError("catalog_caller_unavailable"));
+    const operations = connectionOperations({ listConnections: vi.fn().mockResolvedValue(connectionList([connectionRecord()])) });
+    const onOpenPlugins = vi.fn();
+    const host = mount(operations, remote, true, () => 0, undefined, onOpenPlugins);
+    await waitFor(() => host.querySelectorAll("tbody tr").length === 1);
+    ariaButton(host, "Set up Configured account").click();
+    await waitFor(() => !button(host, "Next").disabled);
+    button(host, "Next").click();
+    await waitFor(() => findButton(host, "Open plugins")?.disabled === false);
+    expect(host.querySelector('[role="dialog"]')).not.toBeNull();
+    expect(onOpenPlugins).not.toHaveBeenCalled();
+    button(host, "Open plugins").click();
+    expect(onOpenPlugins).toHaveBeenCalledTimes(1);
+    expect(host.querySelector('[role="dialog"]')).toBeNull();
+    expect(operations.updateConnection).not.toHaveBeenCalled();
+    expect(remote.saveRemoteClientSelection).not.toHaveBeenCalled();
+    expect(remote.authorizeRemoteCatalog).not.toHaveBeenCalled();
+    expect(remote.discoverRemoteCatalog).not.toHaveBeenCalled();
+  });
+
   test("discovered tools open Profiles and close connection details without adding or authorizing a tool", async () => {
     const remote = remoteOperations();
     remote.listRemoteSources.mockResolvedValue({ sources: [{ ...source(), authenticationClass: "none" }], nextAfterSourceId: null });
@@ -852,3 +882,62 @@ function deferred<T>() {
   });
   return { promise, resolve };
 }
+
+
+test.each(["exact", "missing", "wrong-account", "wrong-type", "disabled", "inventory-failure"])("setup navigation %s never substitutes another connection or source", async (kind) => {
+  const remote = remoteOperations();
+  const exact = { ...source(), authenticationClass: "none" as const };
+  const otherId = `conn_${"2".repeat(32)}`;
+  remote.listRemoteSources.mockResolvedValue({ sources: [kind === "missing" ? { ...exact, sourceId: "other-source" }
+    : kind === "wrong-account" ? { ...exact, connectionId: otherId }
+    : kind === "wrong-type" ? { ...exact, connectionTypeId: "other-type" } : exact], nextAfterSourceId: null });
+  const operations = connectionOperations({ listConnections: vi.fn().mockResolvedValue(connectionList([
+    connectionRecord({ connectionId: otherId, displayName: "Other account" }),
+    connectionRecord({ status: kind === "disabled" ? "disabled" : "active" }),
+  ])) });
+  if (kind === "inventory-failure") remote.listRemoteSources.mockRejectedValue(new Error("Unavailable fixture"));
+  const request = { id: 1, sourceId: exact.sourceId, connectionId: CONNECTION_ID };
+  const host = mount(operations, remote, true, () => 0, undefined, undefined, () => request);
+  if (kind === "exact") {
+    await waitFor(() => remote.inspectRemoteClientSelection.mock.calls.length === 1);
+    expect(remote.inspectRemoteClientSelection).toHaveBeenCalledWith(expect.objectContaining({ sourceId: exact.sourceId, connectionId: CONNECTION_ID }));
+    expect(host.querySelector('[role="dialog"]')?.textContent).toContain("Configured account");
+    ariaButton(host, "Close connection details").click();
+    await Promise.resolve();
+    expect(host.querySelector('[role="dialog"]')).toBeNull();
+  } else {
+    await vi.waitFor(() => expect(host.textContent).toContain("The requested connection setup is unavailable"));
+    expect(host.querySelector('[role="dialog"]')).toBeNull();
+    expect(remote.inspectRemoteClientSelection).not.toHaveBeenCalled();
+  }
+  expect(remote.reviewRemoteCatalogAccess).not.toHaveBeenCalled();
+  expect(remote.authorizeRemoteCatalog).not.toHaveBeenCalled();
+  expect(remote.discoverRemoteCatalog).not.toHaveBeenCalled();
+  expect(remote.saveRemoteClientSelection).not.toHaveBeenCalled();
+  expect(operations.updateConnection).not.toHaveBeenCalled();
+});
+
+
+test("superseded setup inventory cannot open its old target or reopen a closed setup", async () => {
+  const remote = remoteOperations();
+  const exact = { ...source(), authenticationClass: "none" as const };
+  remote.listRemoteSources.mockResolvedValue({ sources: [exact], nextAfterSourceId: null });
+  const delayed = deferred<ConnectionList>();
+  const records = connectionList([connectionRecord()]);
+  const list = vi.fn().mockResolvedValue(records).mockReturnValueOnce(delayed.promise).mockReturnValueOnce(delayed.promise);
+  const [request, setRequest] = createSignal<ConnectionToolsSetupRequest>({ id: 1, sourceId: exact.sourceId, connectionId: CONNECTION_ID });
+  const [revision, setRevision] = createSignal(0);
+  const host = mount(connectionOperations({ listConnections: list }), remote, true, revision, undefined, undefined, request);
+  setRequest({ id: 2, sourceId: "missing-source", connectionId: CONNECTION_ID });
+  await vi.waitFor(() => expect(host.textContent).toContain("The requested connection setup is unavailable"));
+  delayed.resolve(records);
+  await Promise.resolve();
+  expect(remote.inspectRemoteClientSelection).not.toHaveBeenCalled();
+  setRequest({ id: 3, sourceId: exact.sourceId, connectionId: CONNECTION_ID });
+  await waitFor(() => remote.inspectRemoteClientSelection.mock.calls.length === 1);
+  ariaButton(host, "Close connection details").click();
+  setRevision(1);
+  await Promise.resolve();
+  expect(host.querySelector('[role="dialog"]')).toBeNull();
+  expect(remote.inspectRemoteClientSelection).toHaveBeenCalledOnce();
+});

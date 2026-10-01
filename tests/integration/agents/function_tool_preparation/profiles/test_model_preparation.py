@@ -12,10 +12,19 @@ from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 from branespace.app.services.agents.tools.preparation.model import (
+    FunctionToolModelToolsChanged,
     FunctionToolModelUnavailable,
     prepare_function_tool_model,
 )
-from branespace.app.services.extensions.runtime import mount_plugin_runtime
+from branespace.app.services.extensions.management.lifecycle.commands import (
+    activate_plugin,
+    enable_plugin,
+    install_plugin,
+)
+from branespace.app.services.extensions.runtime import (
+    load_plugin_runtime_providers,
+    mount_plugin_runtime,
+)
 from branespace.app.services.models.inference.invocation_events import (
     ModelInvocationEventContext,
     record_model_invocation_started_event,
@@ -44,6 +53,37 @@ from branespace.kernel.domain.tools.agent.declarations.bindings import (
 from tests.integration.agents.function_tools.profiles import test_preset_commands as fixture
 from tests.integration.agents.function_tools.profiles.test_saved_presets import ORIGIN
 from tests.integration.models.inference.test_model_invocations_domain import started_kwargs
+
+
+def upgrade_model_runtime(harness):
+    """Activate changed provider bytes through the ordinary local lifecycle."""
+    source = harness.root / fixture.MODEL_PLUGIN / "runtime.py"
+    source.write_text(source.read_text() + "\n# New provider release, same model declarations.\n")
+    manifest = source.parent / "plugin.json"
+    manifest.write_text(json.dumps(json.loads(manifest.read_text()) | {"version": "0.2.0"}))
+    asyncio.run(harness.mounted.stop())
+    install_plugin(
+        home=harness.home,
+        plugin_id=fixture.MODEL_PLUGIN,
+        plugin_source_roots=(harness.root,),
+        command_origin="local.cli",
+    )
+    enable_plugin(home=harness.home, plugin_id=fixture.MODEL_PLUGIN, command_origin="local.cli")
+    activation = activate_plugin(
+        home=harness.home,
+        plugin_id=fixture.MODEL_PLUGIN,
+        plugin_source_roots=(harness.root,),
+        command_origin="local.cli",
+    )
+    if not activation.activated:
+        raise AssertionError(activation.failure_code)
+    harness.mounted = mount_plugin_runtime(
+        home=harness.home,
+        source_roots=(harness.root,),
+        loading_result=load_plugin_runtime_providers(
+            home=harness.home, plugin_source_roots=(harness.root,)
+        ),
+    )
 
 
 class FunctionToolModelPreparationTests(unittest.TestCase):
@@ -117,20 +157,9 @@ class FunctionToolModelPreparationTests(unittest.TestCase):
     def test_model_mode_identity_compatibility_and_options_substitution_never_prepare(self):
         document = self.saved()
         bad = [
-            replace(document, execution_profile=CONTEXTUAL_FUNCTION_TOOLS_PROFILE),
             replace(document, model_id="unclaimed-model"),
             replace(document, model_provider_plugin_id="ai.branespace.foreign"),
         ]
-        for field in ("model_tool_compatibility_digest", "model_options_observation_digest"):
-            binding = document.function_tool_bindings.bindings[0]
-            bad.append(
-                replace(
-                    document,
-                    function_tool_bindings=SavedToolBindingSet(
-                        (SavedToolBinding(dict(binding.payload) | {field: "sha256:" + "e" * 64}),)
-                    ),
-                )
-            )
         before = self.fixture.events()
         for value in bad:
             with (
@@ -140,6 +169,35 @@ class FunctionToolModelPreparationTests(unittest.TestCase):
                 ),
             ):
                 prepare_function_tool_model(**self.arguments(value))
+        self.assertEqual(self.fixture.events(), before)
+
+    def test_saved_model_evidence_mismatch_is_typed_only_when_current_model_is_available(self):
+        document = self.saved()
+        binding = document.function_tool_bindings.bindings[0]
+        before = self.fixture.events()
+        for field in ("model_tool_compatibility_digest", "model_options_observation_digest"):
+            changed = replace(
+                document,
+                function_tool_bindings=SavedToolBindingSet(
+                    (SavedToolBinding(dict(binding.payload) | {field: "sha256:" + "e" * 64}),)
+                ),
+            )
+            with (
+                self.subTest(field=field),
+                self.assertRaisesRegex(FunctionToolModelToolsChanged, "^profile_tools_changed$"),
+            ):
+                prepare_function_tool_model(**self.arguments(changed))
+        with self.assertRaisesRegex(FunctionToolModelToolsChanged, "^profile_tools_changed$"):
+            prepare_function_tool_model(
+                **self.arguments(
+                    replace(document, execution_profile=CONTEXTUAL_FUNCTION_TOOLS_PROFILE)
+                )
+            )
+        self.fixture.unavailable.touch()
+        with self.assertRaisesRegex(
+            FunctionToolModelUnavailable, "^function_tool_model_unavailable$"
+        ):
+            prepare_function_tool_model(**self.arguments(changed))
         self.assertEqual(self.fixture.events(), before)
 
     def test_empty_selection_still_requires_exact_compatible_available_model(self):
@@ -152,15 +210,34 @@ class FunctionToolModelPreparationTests(unittest.TestCase):
         with self.assertRaises(FunctionToolModelUnavailable):
             prepare_function_tool_model(**self.arguments(replace(document, model_id="unclaimed")))
 
-    def test_source_drift_stop_and_replacement_mount_invalidate_prepared_model(self):
+    def test_activated_model_upgrade_reports_changed_saved_observation_without_effects(self):
+        document = self.saved()
+        original = prepare_function_tool_model(**self.arguments(document))
+        upgrade_model_runtime(self.fixture)
+        before = self.fixture.events()
+        # The same model and tool contract remain available on the new artifact.
+        current = prepare_function_tool_model(
+            **self.arguments(replace(document, function_tool_bindings=SavedToolBindingSet(())))
+        )
+        self.assertEqual(current.model_compatibility_digest, original.model_compatibility_digest)
+        self.assertNotEqual(
+            current.model_options_observation_digest, original.model_options_observation_digest
+        )
+        self.assertNotEqual(current.provider_activation, original.provider_activation)
+        with self.assertRaisesRegex(FunctionToolModelToolsChanged, "^profile_tools_changed$"):
+            prepare_function_tool_model(**self.arguments(document))
+        self.assertEqual(self.fixture.events(), before)
+        self.assertFalse(self.fixture.computer_calls.exists())
+
+    def test_source_edit_preserves_published_model_but_stop_and_remount_invalidate_it(self):
         document = self.saved()
         prepared = prepare_function_tool_model(**self.arguments(document))
         manifest_path = self.fixture.root / fixture.MODEL_PLUGIN / "plugin.json"
         source = manifest_path.read_text()
         raw = json.loads(source)
         manifest_path.write_text(json.dumps(raw | {"name": "Changed model source"}))
-        with self.assertRaises(FunctionToolModelUnavailable):
-            prepared.require_current(**self.arguments(document))
+        # Source discovery is not publication of a different running release.
+        prepared.require_current(**self.arguments(document))
         manifest_path.write_text(source)
         asyncio.run(self.fixture.mounted.stop())
         with self.assertRaises(FunctionToolModelUnavailable):

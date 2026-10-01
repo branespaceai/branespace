@@ -19,9 +19,12 @@ function assessment(value: unknown, expected: FeedbackSubject): FeedbackAssessme
   if (response.assessment === null) return null;
   const item = requireRecord(response.assessment, "Feedback assessment");
   const command = requireRecord(item.command, "Feedback command");
+  let observedTargetVersionId = "";
   for (const key of ["context", "target"] as const) {
     const actual = requireExactRecord(command[key], ["authority_id", "brane_id", "version_id"]);
     const wanted = reference(expected[key]);
+    const observedVersionId = requireString(actual.version_id, 1, 512, "Feedback observed version");
+    if (key === "target") observedTargetVersionId = observedVersionId;
     // Previous observations may have a different version; the voting identity
     // belongs to the same actor, context, target, and assessment kind.
     if (actual.authority_id !== wanted.authority_id || actual.brane_id !== wanted.brane_id) {
@@ -35,7 +38,7 @@ function assessment(value: unknown, expected: FeedbackSubject): FeedbackAssessme
     throw new TypeError("Feedback assessment is invalid.");
   }
   return { revision: item.revision as number, direction: command.direction as -1 | 0 | 1,
-    strength: command.strength as 0 | 1 | 2 | 3 };
+    strength: command.strength as 0 | 1 | 2 | 3, observedTargetVersionId };
 }
 
 export function createFeedbackOperations(client: TrustedRouteClient): FeedbackOperations {
@@ -53,6 +56,7 @@ export function createFeedbackOperations(client: TrustedRouteClient): FeedbackOp
         signal, maxResponseBytes: 8192,
       }), value);
       if (result === null || result.revision !== value.revision + 1 ||
+        result.observedTargetVersionId !== value.target.versionId ||
         result.direction !== value.direction || result.strength !== value.strength) {
         throw new TypeError("Feedback result could not be confirmed.");
       }

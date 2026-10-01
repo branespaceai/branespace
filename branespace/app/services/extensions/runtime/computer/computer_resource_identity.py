@@ -14,7 +14,7 @@ from branespace.kernel.domain.computer.resources.resource_descriptors import (
     ComputerResourceMountedSeal,
 )
 from branespace.kernel.domain.computer.resources.resource_primitives import (
-    COMPUTER_RESOURCE_ARGUMENT_TRANSPORT_POSIX_ARGV,
+    _platform_contract,
 )
 from branespace.kernel.domain.computer.resources.resource_sealing import (
     seal_mounted_computer_resource,
@@ -53,7 +53,7 @@ def _seal_resource(
         runtime_sidecar_steward_plugin_id=sidecar.steward_plugin_id,
         runtime_sidecar_contract_id=sidecar.contract_id,
         runtime_sidecar_contract_digest=sidecar.contract_digest,
-        argument_transport_id=COMPUTER_RESOURCE_ARGUMENT_TRANSPORT_POSIX_ARGV,
+        argument_transport_id=_platform_contract(host_facts.platform_family)[2],
         host_platform_family=host_facts.platform_family,
         host_platform_release=host_facts.platform_release,
         host_platform_build=host_facts.platform_build,

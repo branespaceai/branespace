@@ -33,6 +33,9 @@ from branespace.data_layer.sqlite.governance.agent_run_policy.run_captures impor
 )
 from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
 from branespace.data_layer.sqlite.transactions.snapshots import sqlite_read_snapshot
+from branespace.kernel.domain.agents.sequential.contracts.sequential_requirements import (
+    AGENT_RUN_FUNCTION_TOOL_EXECUTION_PROFILES,
+)
 from branespace.kernel.domain.extensions.runtime import (
     JOB_STATE_CHANGED_EVENT_TYPE,
     MOVE_CREATED_EVENT_TYPE,
@@ -44,11 +47,6 @@ from branespace.kernel.domain.extensions.runtime import (
     Run,
 )
 from branespace.kernel.domain.substrate.events import Event
-from branespace.kernel.domain.tools.agent.authority.scopes import (
-    CONTEXTUAL_FUNCTION_TOOLS_PROFILE,
-    FUNCTION_TOOLS_PROFILE,
-    OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE,
-)
 from branespace.kernel.domain.tools.agent.execution.artifact_acquisition_facts import (
     ACQUISITION_INTENT_EVENT_TYPE,
     ACQUISITION_TERMINAL_EVENT_TYPE,
@@ -173,12 +171,7 @@ class SQLiteFunctionToolRunReader:
                     return None
                 run = None
                 if (
-                    turn.turn.execution_profile
-                    in {
-                        FUNCTION_TOOLS_PROFILE,
-                        CONTEXTUAL_FUNCTION_TOOLS_PROFILE,
-                        OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE,
-                    }
+                    turn.turn.execution_profile in AGENT_RUN_FUNCTION_TOOL_EXECUTION_PROFILES
                     and turn.turn.job_id is not None
                 ):
                     run = self._read(
@@ -197,6 +190,25 @@ class SQLiteFunctionToolRunReader:
             if _caused_by_read_failure(exc):
                 raise FunctionToolRunReadError("function_tool_turn_read_unavailable") from None
             raise FunctionToolRunStructureError("function_tool_turn_structure_invalid") from None
+
+    def read_in_transaction(self, connection, *, job_id, after_sequence, page_limit, validate_move):
+        """Read in a caller-owned snapshot; the caller translates failures."""
+        if not isinstance(connection, sqlite3.Connection) or not connection.in_transaction:
+            raise FunctionToolRunReadError("function_tool_inspection_snapshot_required")
+        if (
+            type(after_sequence) is not int
+            or not 0 <= after_sequence <= (1 << 63) - 1
+            or type(page_limit) is not int
+            or not 1 <= page_limit <= 256
+        ):
+            raise ValueError("function_tool_inspection_page_invalid")
+        return self._read(
+            connection,
+            job_id=job_id,
+            after_sequence=after_sequence,
+            page_limit=page_limit,
+            validate_move=validate_move,
+        )
 
     def _read(self, connection, *, job_id, after_sequence, page_limit, validate_move):
         receipts = self._receipts._read(connection, job_id)

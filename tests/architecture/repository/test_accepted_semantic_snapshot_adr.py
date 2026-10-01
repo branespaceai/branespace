@@ -27,7 +27,7 @@ RELEVANCE_ADR_FILES = {
 RELEVANCE_AMENDMENT_TARGETS = {
     "156": {"004", "064", "140", "151", "154", "155"},
     "157": {"004", "079", "121", "140", "155"},
-    "161": {"013", "156", "158"},
+    "161": {"013", "118", "121", "156", "157", "158"},
 }
 
 
@@ -44,10 +44,13 @@ class AcceptedSemanticSnapshotAdrTests(unittest.TestCase):
     def test_cosine_presentation_amendment_retains_owner_and_ranking_boundaries(self) -> None:
         decision = _normalized_relevance_decision("156")
         for clause in (
-            "metric: cosine_similarity", "`[-1, 1]`", "score_details",
+            "metric: cosine_similarity",
+            "`[-1, 1]`",
+            "score_details",
             "original provider contribution, never the fused rank",
             "preserving provider and federation order",
-            "any contribution is unqualified", "not cross-provider normalization",
+            "any contribution is unqualified",
+            "not cross-provider normalization",
             "does not imply latest-prompt-only relevance",
         ):
             self.assertIn(clause, decision)
@@ -144,8 +147,13 @@ class AcceptedRelevanceAdrTests(unittest.TestCase):
 
             for target in targets:
                 with self.subTest(number=number, reciprocal_target=target):
+                    date = (
+                        "2026-09-30"
+                        if number == "161" and target in {"118", "121", "157"}
+                        else "2026-09-04"
+                    )
                     self.assertIn(
-                        f"Amended by ADR-{number} on 2026-09-04",
+                        f"Amended by ADR-{number} on {date}",
                         markdown_section(records[target], "Status"),
                     )
 
@@ -267,6 +275,73 @@ class AcceptedRelevanceAdrTests(unittest.TestCase):
         self.assertNotIn("Core selects HNSW", decision)
         self.assertNotIn("remote corpus mirror", decision)
 
+    def test_completed_projection_reuse_preserves_authority_and_history(self) -> None:
+        decision = _normalized_relevance_decision("161")
+        for clause in (
+            "Release or business-logic byte changes alone do not require re-embedding",
+            "exact promoted, ready, complete base with no in-flight operation",
+            "same source authority, corpus, provider identities, privacy and tenant semantics",
+            "ordered facets, materialization recipe, vector semantics and ranking recipe",
+            "Canonical Job authorization and the promoted record prove historical source "
+            "and relevance-owner coordinates",
+            "Current runtime integrity remains verified",
+            "verify successful embedding activation provenance and current/historical stages",
+            "unchanged non-release authority facts",
+            "dropping privacy or tenant commitments is forbidden",
+            "Model identity or dimensions alone is insufficient",
+            "all other semantic leaves must agree",
+            "Current pure recipe revalidation must accept the exact retained ranking descriptor",
+            "without corpus scans or model calls",
+            "typed incompatibility only after response, target, space and generation validation",
+            "exceptions or malformed responses prove no recipe change",
+            "Same-route queries may use that exact promoted generation",
+            "fresh current-route Job and generation, seeded model-free",
+            "provider must validate the sealed handoff and its stored format",
+            "only unchanged exact material vectors are reused",
+            "Later source revisions are applied before normal coverage and promotion checks",
+            "Historical Jobs, authorizations, receipts, descriptors and generation coordinates remain immutable",
+            "no vector or old runtime is relabeled or revived",
+            "Compatibility supplies no authority",
+            "current source, query, maintenance and model grants",
+            "New Jobs snapshot current authority; revoked grants never revive",
+            "Inspection and queries start no maintenance",
+            "Unfinished or uncertain work retains exact recovery custody",
+            "cannot become a reuse base or escape quarantine through a release change",
+            "Proved semantic, facet, materialization, dataset or ranking changes require the existing rebuild path",
+            "unavailable proof means unavailable, not proof that rebuilding is necessary",
+            "Authority-local owners retain their own maintenance",
+        ):
+            with self.subTest(clause=clause):
+                self.assertIn(clause, decision)
+
+    def test_reuse_amendment_keeps_contracts_and_precedence_distinct(self) -> None:
+        records = {number: contents for number, _, contents in adr_records()}
+        for number in ("118", "121", "156", "157"):
+            with self.subTest(number=number):
+                self.assertIn(
+                    "Amended by ADR-161 on 2026-09-30",
+                    markdown_section(records[number], "Status"),
+                )
+        self.assertIn(
+            "In-place amended on 2026-09-30 with owner approval",
+            markdown_section(records["161"], "Status"),
+        )
+        multimodal = _normalized_relevance_decision("157")
+        for clause in (
+            "substituting only its verified artifact leaf",
+            "Every other leaf, including modalities, alignment and purpose-specific preprocessing, must agree",
+            "Text proof never authorizes multimodal use",
+            "Current bindings and grants remain separate",
+            "Vectors are never relabeled",
+        ):
+            self.assertIn(clause, multimodal)
+        register = (ADR_DIRECTORY / "README.md").read_text(encoding="utf-8")
+        spine = " ".join(markdown_section(register, "Current Decision Spine").split())
+        self.assertIn("ADR-161's owner-approved 2026-09-30 amendment", spine)
+        self.assertIn("coordinated with ADR-118/121/156/157", spine)
+        self.assertIn("unavailable proof is not evidence of required reindexing", spine)
+        self.assertIn("No new ADR, companion, vector relabeling", spine)
+
     def test_facade_register_and_numbering_are_current(self) -> None:
         facade = (
             ADR_DIRECTORY / "decisions/substrate/ADR-004-plugin-communication-is-kernel-mediated.md"
@@ -291,6 +366,41 @@ class AcceptedRelevanceAdrTests(unittest.TestCase):
         next_number = max(int(number) for number, _, _ in adr_records()) + 1
         self.assertIn(f"The next eligible number is `{next_number}`", " ".join(register.split()))
         self.assertIn(f"The next eligible number is `{next_number}`", " ".join(legacy.split()))
+
+    def test_unstarted_operation_closure_requires_complete_history_and_late_entry_fence(
+        self,
+    ) -> None:
+        adr = RELEVANCE_ADR_FILES["161"].read_text(encoding="utf-8")
+        decision = _normalized_relevance_decision("161")
+        self.assertIn("2026-09-27 with owner approval", markdown_section(adr, "Status"))
+        for clause in (
+            "exact current operation never crossed model dispatch",
+            "every earlier dispatch in the building generation has an exact completed receipt",
+            "no unresolved operation or effect remains",
+            "atomically persists a terminal tombstone",
+            "excludes late execution or model entry for that exact operation",
+            "absence of an operation row alone is not proof",
+            "preserves earlier completed receipts, history, and checkpoint",
+            "never advances the checkpoint for the unstarted operation",
+            "never redispatches that operation",
+            "Successors require fresh identities and current maintenance and model grants",
+            "a fresh authorized generation may recompute previously confirmed embedding work",
+            "permits no replay of the closed operation or an uncertain effect",
+            "revives no revoked grant",
+            "missing or inconsistent dispatch or receipt evidence fails closed",
+        ):
+            with self.subTest(clause=clause):
+                self.assertIn(clause, decision)
+        self.assertNotIn("entire building generation never crossed model dispatch", decision)
+        register = (ADR_DIRECTORY / "README.md").read_text(encoding="utf-8")
+        spine = " ".join(markdown_section(register, "Current Decision Spine").split())
+        self.assertIn("ADR-161's owner-approved 2026-09-27 amendment", spine)
+        self.assertIn(
+            "An atomic terminal tombstone excludes late entry before proof is returned", spine
+        )
+        security = " ".join((ADR_DIRECTORY.parents[1] / ".github/SECURITY.md").read_text().split())
+        self.assertIn("Missing durable evidence is not proof of absence", security)
+        self.assertIn("never replay the closed operation or revive a revoked grant", security)
 
 
 if __name__ == "__main__":

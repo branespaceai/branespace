@@ -5,10 +5,12 @@ import type {
 } from "../../../contracts/functionTools/functionToolRuns";
 import {
   functionToolOperations,
+  untilAborted,
   toolReview,
 } from "../../../../test-support/functionToolConversation";
 import { FunctionToolRunControls } from "./functionToolControls";
 import { buildWorkspace } from "../workspace/view";
+import { completedSessionTurn, completedSubmission, emptySession, sessionWithTurn } from "../interactionFixtures/sessions.test.fixture";
 
 const mounted: FunctionToolRunControls[] = [];
 afterEach(() => {
@@ -65,9 +67,22 @@ function deferred<T>() {
   return { promise, resolve, reject };
 }
 
+test("a failed approval observation offers recovery without claiming a pending decision", async () => {
+  const { operations, controls, attention, button } = render();
+  operations.observeInitial.mockResolvedValueOnce(running());
+  operations.observeOperation.mockRejectedValueOnce(new Error("read unavailable"));
+  controls.start("turn");
+  await vi.waitFor(() => expect(controls.root.textContent).toContain("status could not be confirmed"));
+  expect(controls.root.hidden).toBe(false);
+  expect(button("Refresh status").hidden).toBe(false);
+  expect(button("Approve").hidden).toBe(true);
+  expect(attention).not.toHaveBeenCalledWith(true);
+  expect(operations.decideOperation).not.toHaveBeenCalled();
+});
+
 test.each([
   ["Allow once", undefined],
-  ["Allow for this conversation", "conversation"],
+  ["Always allow for this conversation", "conversation"],
   ["Remember for this Profile", "profile"],
 ] as const)("%s sends only the explicitly selected consent scope", async (label, scope) => {
   const { operations, controls, button } = render();
@@ -81,6 +96,105 @@ test.each([
   const request = operations.decideOperation.mock.calls[0][0];
   expect(request.decision).toBe("approve");
   expect(request.rememberScope).toBe(scope);
+});
+
+test("conversation consent explains future writes and exposes only the advertised explicit choice", async () => {
+  const { operations, controls, button } = render();
+  operations.observeInitial.mockResolvedValueOnce(running());
+  operations.observeOperation.mockResolvedValueOnce({ revision: 1, state: "pending", review: {
+    ...toolReview("typed-review"), rememberScopes: ["conversation"],
+  } });
+  controls.start("turn");
+  await vi.waitFor(() => expect(button("Always allow for this conversation").hidden).toBe(false));
+  expect(button("Allow once").hidden).toBe(false);
+  expect(button("Remember for this Profile").hidden).toBe(true);
+  expect(controls.root.textContent).toContain("future arguments to this exact tool and source");
+  expect(controls.root.textContent).toContain("including changes or deletions the tool supports");
+  expect(controls.root.textContent).toContain("only here with this Profile");
+  expect(controls.root.textContent).toContain("Revoke remembered approval in this Profile’s Permissions");
+  expect(controls.root.textContent).not.toContain("other conversations using this Profile");
+  expect(operations.decideOperation).not.toHaveBeenCalled();
+  button("Remember for this Profile").click();
+  expect(operations.decideOperation).not.toHaveBeenCalled();
+  button("Always allow for this conversation").click();
+  expect(operations.decideOperation).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+    reviewId: "typed-review", decision: "approve", rememberScope: "conversation",
+  }));
+});
+
+test("a queued conversation decision stays in progress without an approval warning or replay", async () => {
+  const { operations, controls, attention, button } = render();
+  operations.observeInitial.mockResolvedValueOnce(running());
+  operations.observeOperation.mockResolvedValueOnce({ revision: 1, state: "pending", review: {
+    ...toolReview("typed-review"), rememberScopes: ["conversation"],
+  } });
+  operations.decideOperation.mockResolvedValueOnce("pending");
+  controls.start("turn");
+  await vi.waitFor(() => expect(button("Always allow for this conversation").hidden).toBe(false));
+  button("Always allow for this conversation").click();
+  await vi.waitFor(() => expect(controls.root.textContent).toContain("Waiting for confirmation"));
+  expect(controls.root.textContent).not.toContain("could not be confirmed");
+  expect(controls.root.textContent).not.toContain("needs attention");
+  expect(attention).toHaveBeenLastCalledWith(false);
+  expect(button("Always allow for this conversation").hidden).toBe(true);
+  button("Always allow for this conversation").click();
+  expect(operations.decideOperation).toHaveBeenCalledTimes(1);
+});
+
+test("the next exact tool review survives a late reply to the previous decision", async () => {
+  const { operations, controls, button } = render();
+  const next = deferred<{ state: "pending"; revision: number; review: ReturnType<typeof toolReview> }>();
+  const decision = deferred<FunctionToolDecisionState>();
+  operations.observeInitial.mockResolvedValueOnce(running());
+  operations.observeOperation.mockResolvedValueOnce({ revision: 1, state: "pending", review: toolReview("first") })
+    .mockReturnValueOnce(next.promise);
+  operations.decideOperation.mockReturnValueOnce(decision.promise);
+  controls.start("turn");
+  await vi.waitFor(() => expect(button("Allow once").hidden).toBe(false));
+  button("Allow once").click();
+  next.resolve({ revision: 3, state: "pending", review: { ...toolReview("second"), rendering: "The second exact tool request" } });
+  await vi.waitFor(() => expect(controls.root.textContent).toContain("The second exact tool request"));
+  decision.resolve("outcome_unknown");
+  await Promise.resolve(); await Promise.resolve();
+  expect(controls.root.textContent).toContain("The second exact tool request");
+  expect(controls.root.textContent).not.toContain("could not be confirmed");
+  expect(button("Allow once").disabled).toBe(false);
+  button("Allow once").click();
+  expect(operations.decideOperation).toHaveBeenCalledTimes(2);
+  expect(operations.decideOperation).toHaveBeenLastCalledWith(expect.objectContaining({ reviewId: "second" }));
+});
+
+test("an acknowledged tool decision preserves recovery when its observer stopped", async () => {
+  const { operations, controls, button } = render();
+  const read = deferred<never>(), decision = deferred<FunctionToolDecisionState>();
+  operations.observeInitial.mockResolvedValueOnce(running());
+  operations.observeOperation.mockResolvedValueOnce({ revision: 1, state: "pending", review: toolReview("first") })
+    .mockReturnValueOnce(read.promise);
+  operations.decideOperation.mockReturnValueOnce(decision.promise);
+  controls.start("turn");
+  await vi.waitFor(() => expect(button("Allow once").hidden).toBe(false));
+  button("Allow once").click();
+  read.reject(new Error("status read lost"));
+  await vi.waitFor(() => expect(controls.root.textContent).toContain("status could not be confirmed"));
+  decision.resolve("approved");
+  await vi.waitFor(() => expect(controls.root.textContent).toContain("Your decision was received"));
+  expect(controls.root.hidden).toBe(false);
+  expect(button("Refresh status").hidden).toBe(false);
+  expect(button("Allow once").hidden).toBe(true);
+  expect(operations.decideOperation).toHaveBeenCalledTimes(1);
+});
+
+test("a request without remembered scopes remains one-time only", async () => {
+  const { operations, controls, button } = render();
+  operations.observeInitial.mockResolvedValueOnce(running());
+  operations.observeOperation.mockResolvedValueOnce({ revision: 1, state: "pending", review: toolReview("once") });
+  controls.start("turn");
+  await vi.waitFor(() => expect(button("Allow once").hidden).toBe(false));
+  expect(button("Always allow for this conversation").hidden).toBe(true);
+  expect(button("Remember for this Profile").hidden).toBe(true);
+  expect(controls.root.textContent).toContain("Approval applies once to these exact arguments");
+  button("Always allow for this conversation").click();
+  expect(operations.decideOperation).not.toHaveBeenCalled();
 });
 
 test("renders each complete Core request as text and sends exactly one explicit decision", async () => {
@@ -261,7 +375,7 @@ test("an actual unknown initial decision remains visible and is never submitted 
   controls.start("turn");
   await vi.waitFor(() => expect(controls.root.hidden).toBe(false));
   button("Approve").click();
-  await vi.waitFor(() => expect(controls.root.querySelector("h3")?.textContent).toBe("Approval needs attention"));
+  await vi.waitFor(() => expect(controls.root.querySelector("h3")?.textContent).toBe("Approval status unavailable"));
   expect(controls.root.textContent).toContain("The decision could not be confirmed. It will not be sent again.");
   expect(button("Approve").hidden).toBe(true);
   button("Approve").click();
@@ -399,4 +513,87 @@ test("expiry clears the rendered request and prevents a late decision", async ()
   expect(button("Approve").hidden).toBe(true);
   button("Approve").click();
   expect(operations.decideInitial).not.toHaveBeenCalled();
+});
+
+
+test.each(["synchronous", "rejected promise"] as const)("terminal reconciliation tolerates %s cleanup after authority retirement", async (failure) => {
+  const { operations, controls, button } = render();
+  operations.observeInitial.mockResolvedValueOnce(prepared());
+  controls.start("retired-turn");
+  await vi.waitFor(() => expect(controls.root.hidden).toBe(false));
+  const forgotten = vi.fn();
+  Object.defineProperty(operations, "forgetTurn", { value: (options: unknown) => {
+    forgotten(options);
+    const error = new Error("Function-tool conversation control is unavailable");
+    if (failure === "synchronous") throw error;
+    return Promise.reject(error);
+  } });
+  const terminal = { ...completedSessionTurn(["Done"], completedSubmission()), turnId: "retired-turn" };
+  controls.reconcile(sessionWithTurn(emptySession(), terminal));
+  await new Promise(resolve => setTimeout(resolve, 0));
+  expect(controls.owns("retired-turn")).toBe(false);
+  expect(controls.root.hidden).toBe(true);
+  expect(forgotten).toHaveBeenCalledExactlyOnceWith({ sessionId: "session", turnId: "retired-turn" });
+  operations.observeInitial.mockResolvedValueOnce(prepared(toolReview("next-review")));
+  controls.start("next-turn");
+  await vi.waitFor(() => expect(button("Approve").hidden).toBe(false));
+  expect(controls.owns("next-turn")).toBe(true);
+  expect(operations.decideInitial).not.toHaveBeenCalled();
+});
+
+
+test("three background Runs release holding reads and pace current approval snapshots", async () => {
+  vi.useFakeTimers();
+  const flush = async () => { for (let i = 0; i < 12; i++) await Promise.resolve(); };
+  try {
+    const views = Array.from({ length: 3 }, () => render());
+    for (const { operations, controls } of views) {
+      operations.observeInitial.mockResolvedValueOnce(running()).mockImplementation(options =>
+        options.waitMilliseconds === 0 ? Promise.resolve(running()) : untilAborted(options.signal));
+      operations.observeOperation.mockImplementation(options => options.waitMilliseconds === 0
+        ? Promise.resolve({ state: "idle", revision: 1, review: null }) : untilAborted(options.signal));
+      controls.start("turn");
+    }
+    await flush();
+    const held = views.flatMap(({ operations }) => [
+      operations.observeInitial.mock.calls.at(-1)![0].signal!, operations.observeOperation.mock.calls.at(-1)![0].signal!,
+    ]);
+    expect(held).toHaveLength(6);
+    expect(held.every(signal => !signal.aborted)).toBe(true);
+    views.forEach(({ controls }) => controls.setActive(false));
+    expect(held.every(signal => signal.aborted)).toBe(true);
+    await flush();
+    for (const { operations, controls } of views) {
+      expect(operations.observeInitial).toHaveBeenCalledTimes(3);
+      expect(operations.observeOperation).toHaveBeenCalledTimes(2);
+      expect(operations.observeInitial.mock.calls.at(-1)![0].waitMilliseconds).toBe(0);
+      expect(operations.observeOperation.mock.calls.at(-1)![0].waitMilliseconds).toBe(0);
+      expect(controls.root.textContent).not.toContain("status could not be confirmed");
+    }
+    await vi.advanceTimersByTimeAsync(4_999);
+    views.forEach(({ operations }) => expect(operations.observeInitial).toHaveBeenCalledTimes(3));
+    await vi.advanceTimersByTimeAsync(1);
+    views.forEach(({ operations }) => expect(operations.observeInitial).toHaveBeenCalledTimes(4));
+    views[0]!.controls.setActive(true);
+    await flush();
+    expect(views[0]!.operations.observeInitial.mock.calls.at(-1)![0].waitMilliseconds).toBe(20_000);
+    views.forEach(({ operations }) => expect(operations.decideOperation).not.toHaveBeenCalled());
+  } finally { vi.useRealTimers(); }
+});
+
+test("switching away only cancels observations, never a submitted tool decision", async () => {
+  const { operations, controls, button } = render();
+  const decision = deferred<FunctionToolDecisionState>();
+  operations.observeInitial.mockResolvedValueOnce(running());
+  operations.observeOperation.mockResolvedValueOnce({ state: "pending", revision: 1, review: toolReview("decision") });
+  operations.decideOperation.mockReturnValueOnce(decision.promise);
+  controls.start("turn");
+  await vi.waitFor(() => expect(button("Allow once").hidden).toBe(false));
+  button("Allow once").click();
+  controls.setActive(false);
+  expect(operations.decideOperation.mock.calls[0]![0].signal!.aborted).toBe(false);
+  decision.resolve("outcome_unknown");
+  await vi.waitFor(() => expect(controls.root.textContent).toContain("will not be sent again"));
+  controls.setActive(true);
+  expect(operations.decideOperation).toHaveBeenCalledTimes(1);
 });

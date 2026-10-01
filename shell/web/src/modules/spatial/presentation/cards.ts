@@ -5,8 +5,9 @@ import type {
 } from "../../../contracts/relevance/spatial";
 import { setUiTooltip } from "../../../host/ui/tooltipOverlay";
 import { SpatialPresentationMedia } from "../media/presentationMedia";
-import type { SpatialRendererInteraction } from "../scene/renderer/contracts";
+import type { SpatialRendererInteraction } from "../scene/renderer/host/contracts";
 import { SpatialChrome } from "./chrome";
+import { semanticSourceNotice } from "./sourceNotice";
 import { SpatialInspector } from "./inspector";
 import {
   button,
@@ -30,6 +31,9 @@ import {
   readerSemanticFallbackVisible,
   type SpatialViewProjection
 } from "./projection";
+
+/** Longer than the refresh animation, so the mark outlives it. */
+const REFRESH_FLASH_MS = 600;
 interface CardInteractions {
   readonly isFullSpatial: () => boolean;
   readonly isAccelerated: () => boolean;
@@ -94,6 +98,14 @@ export class SpatialCards {
       map.clear();
   }
 
+  /** A tile flickers once as a projection update rebuilds its words; the mark clears itself. */
+  private flashRefresh(card: HTMLElement): void {
+    card.dataset.spatialRefresh = "flash";
+    window.setTimeout(() => {
+      if (card.dataset.spatialRefresh === "flash") delete card.dataset.spatialRefresh;
+    }, REFRESH_FLASH_MS);
+  }
+
   sync(projection: SpatialViewProjection): void {
     this.#projection = projection;
     const retainedIds = new Set(this.#projection.items.map((item) => item.id));
@@ -111,6 +123,7 @@ export class SpatialCards {
     const pairRoleByBrane = pairRolesByBrane(this.#projection);
     this.#projection.items.forEach((item, index) => {
       let card = this.#cardById.get(item.id);
+      const rebuilt = card !== undefined;
       if (card === undefined) {
         card = this.createCard(item.id);
         this.#cardById.set(item.id, card);
@@ -150,12 +163,15 @@ export class SpatialCards {
       const pairRole = item.braneId === undefined ? undefined : pairRoleByBrane.get(item.braneId);
       if (pairRole === undefined) delete card.dataset.spatialPair;
       else card.dataset.spatialPair = pairRole;
-      requireCardPart(card, ".spatial-card__lead").textContent = shape === "strip"
-        ? item.summary.replace(/\s+/gu, " ").trim()
-        : split.lead;
-      requireCardPart(card, ".spatial-card__summary").textContent = shape === "strip"
-        ? ""
-        : split.rest;
+      const lead = shape === "strip" ? item.summary.replace(/\s+/gu, " ").trim() : split.lead;
+      const summary = shape === "strip" ? "" : split.rest;
+      const leadPart = requireCardPart(card, ".spatial-card__lead");
+      const summaryPart = requireCardPart(card, ".spatial-card__summary");
+      if (rebuilt && (leadPart.textContent !== lead || summaryPart.textContent !== summary)) {
+        this.flashRefresh(card);
+      }
+      leadPart.textContent = lead;
+      summaryPart.textContent = summary;
       renderSpatialMediaStrip(
         requireCardPart(
           card,
@@ -521,8 +537,13 @@ export class SpatialCards {
 
   private updateRelatedControl(): void {
     const relatedCount = this.#projection.satelliteById.size + this.#projection.domainRecordTargetById.size;
-    this.chrome.alternative.hidden = relatedCount === 0;
-    if (relatedCount === 0) {
+    this.chrome.root.dataset.relatedEmpty = String(relatedCount === 0);
+    this.chrome.alternativeList.hidden = relatedCount === 0;
+    // Retain pending coverage during its explicit refresh without announcing
+    // an old generic failure from this disclosure owner.
+    const pending = semanticSourceNotice(this.#projection, undefined, () => false).pending !== "";
+    this.chrome.alternative.hidden = relatedCount === 0 && !pending;
+    if (this.chrome.alternative.hidden) {
       this.chrome.alternative.open = false;
     }
     this.chrome.alternativeCount.textContent = String(relatedCount);
@@ -536,12 +557,12 @@ export class SpatialCards {
     this.chrome.alternative.dataset.projectionState = freshness;
     this.chrome.alternativeLabel.textContent =
       freshness === "current"
-        ? "Related"
+        ? pending ? "Related · incomplete" : "Related"
         : freshness === "refreshing"
           ? "Related · updating"
           : "Related · stale";
     this.chrome.alternativeSummary.setAttribute("aria-label", freshness === "current"
-      ? `Related ${relatedKind}${relatedCount === 1 ? "" : "s"}, ${relatedCount}`
+      ? `Related ${relatedKind}${relatedCount === 1 ? "" : "s"}, ${relatedCount}${pending ? "; some sources not checked yet" : ""}`
       : freshness === "refreshing"
         ? `Related ${relatedKind}s updating, ${relatedCount} stale result${relatedCount === 1 ? "" : "s"}; ${pausedAction}`
         : `Related ${relatedKind}s stale, ${relatedCount} result${relatedCount === 1 ? "" : "s"}; ${pausedAction}`);

@@ -10,8 +10,11 @@ import { defaultSequentialCatalog, SEQUENTIAL_PRESET_ID } from "../interactionFi
 describe("Agentic workspace interaction boundary", () => {
   const { renderAgentic, disposeRenderedAgenticViews } = createWorkspaceFixture();
 
-  test("reviews the failed turn's exact profile after switching the composer without sending again", async () => {
-    const failed = functionToolSessionTurn("failed");
+  test.each([
+    ["function_tool_initial_unavailable", "Review profile", "Core couldn’t start the Agent, and the cause has not been established."],
+    ["function_tool_context_permission_required", "Review permissions", "This earlier attempt did not start because it needed model or conversation-context permission."],
+  ])("reviews the failed turn's exact profile for %s without sending again", async (reasonCode, label, message) => {
+    const failed = { ...functionToolSessionTurn("failed"), reasonCode };
     const tools = functionToolOperations();
     const review = deferred<"closed" | "cancelled">();
     const open = vi.fn<NonNullable<AgenticModuleBindings["onOpenFunctionToolProfileDetails"]>>(() => review.promise);
@@ -21,7 +24,7 @@ describe("Agentic workspace interaction boundary", () => {
       sequentialCatalog: { ...defaultSequentialCatalog(), defaultPresetId: CONVERSATION_TOOL_PROFILE.presetId },
       onOpenFunctionToolProfileDetails: open,
     });
-    expect(host.textContent).toContain("Core couldn’t start the Agent, and the cause has not been established.");
+    expect(host.textContent).toContain(message);
     expect(host.querySelector(".agentic-history")?.textContent).not.toContain("Review its Profile and permissions");
     expect(open).not.toHaveBeenCalled();
     selectComposerProfile(host, SEQUENTIAL_PRESET_ID);
@@ -29,7 +32,7 @@ describe("Agentic workspace interaction boundary", () => {
     const goal = host.querySelector<HTMLTextAreaElement>("textarea")!;
     goal.value = "Keep this new draft.";
     goal.dispatchEvent(new Event("input", { bubbles: true }));
-    const action = queryButton(host, "Review profile")!;
+    const action = queryButton(host, label)!;
     action.click();
     action.click();
     expect(open).toHaveBeenCalledExactlyOnceWith({
@@ -43,6 +46,10 @@ describe("Agentic workspace interaction boundary", () => {
     await waitFor(() => !action.disabled);
     expect(host.querySelector<HTMLButtonElement>(".agentic-profile-trigger")?.value).toBe(SEQUENTIAL_PRESET_ID);
     expect(goal.value).toBe("Keep this new draft.");
+    if (reasonCode === "function_tool_context_permission_required") {
+      expect(host.textContent).toContain("send your message again to start a new attempt");
+      expect(host.textContent).toContain("This notice remains a record of the earlier failure.");
+    }
     expect(tools.submit).not.toHaveBeenCalled();
     expect(tools.decideInitial).not.toHaveBeenCalled();
     expect(tools.refreshFunctionToolCatalogs).not.toHaveBeenCalled();

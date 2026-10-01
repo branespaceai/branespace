@@ -15,6 +15,7 @@ import {
 import {
   compareOpaqueSpatialIds,
 } from "../geometry/spatialIdentityOrder";
+import type { SpatialSourceKind } from "../geometry/spatialClusterLayout";
 import {
   type SemanticRelationInput,
   type SemanticFieldInteraction,
@@ -39,7 +40,8 @@ import {
   createCardTexture,
   sameTextureData,
 } from "./semanticCardTexture";
-import { HOT_LIGHT } from "../renderer/sceneGeometry";
+import { SemanticReactiveOverlay } from "./reactiveOverlay";
+import { type RelationEdgeEnds, SemanticRelationEdges } from "./semanticRelationEdges";
 
 export type SemanticFieldMode = "reader" | "helix" | "sphere";
 
@@ -51,6 +53,8 @@ export interface SemanticSatelliteInput {
   readonly role?: "user" | "assistant" | "neutral";
   readonly accent?: string;
   readonly sessionId?: string;
+  /** Where the brane comes from; a module's record opens a native dialog. */
+  readonly sourceKind?: SpatialSourceKind;
   /** Already-decoded, Shell-custodied image used only by this projection. */
   readonly thumbnail?: HTMLImageElement;
   /** Stable exact-content identity used to invalidate the disposable texture. */
@@ -82,6 +86,8 @@ interface SatelliteRecord {
   opacity: number;
   opacityVelocity: number;
   targetOpacity: number;
+  /** Seconds of refresh flash left after the content was rebuilt. */
+  flash: number;
   anchorId?: string;
 }
 
@@ -105,23 +111,10 @@ const FULL_SPATIAL_SCORE_DEPTH = 3.65;
 
 const GOLDEN_ANGLE = Math.PI * (3 - Math.sqrt(5));
 
-const EDGE_END_DIM = 0.7;
+/** A particle whose content is rebuilt flickers once, then settles. */
+const REFRESH_FLASH_SECONDS = 0.4;
+const REFRESH_FLASH_BOOST = 1.6;
 
-/** Scan pulse: edge lengths per second, and its length as a fraction of the edge. */
-const PULSE_SPEED = 0.6;
-
-const PULSE_LENGTH = 0.16;
-
-const PULSE_TAIL_DIM = 0.25;
-
-/** The reticle lands on its particle from slightly outside, then holds. */
-const RETICLE_SNAP_SECONDS = 0.18;
-
-const RETICLE_START_SCALE = 1.45;
-
-const RETICLE_MARGIN = 1.16;
-
-const RETICLE_ARM = 0.22;
 
 /**
  * Sparse semantic neighborhood projection. Every card and every edge must be
@@ -137,51 +130,21 @@ export class SemanticParticleField {
     BASE_CARD_WIDTH_WORLD,
     BASE_CARD_WIDTH_WORLD / BASE_CARD_ASPECT,
   );
-  readonly #edgeGeometry = new THREE.BufferGeometry();
-  readonly #edgeMaterial = new THREE.LineBasicMaterial({
-    color: 0xffffff,
-    // Relation wiring exists only as a transient hover highlight. Keeping it
-    // above card depth prevents the selected connection appearing severed.
-    depthTest: false,
-    depthWrite: false,
-    opacity: 0.72,
-    transparent: true,
-    vertexColors: true,
-    blending: THREE.AdditiveBlending,
+  // Scan pulses and the bracket reticle answer the pointer; they only ever
+  // ride an existing edge or particle.
+  readonly #overlay = new SemanticReactiveOverlay(this.#group, {
+    width: BASE_CARD_WIDTH_WORLD,
+    height: BASE_CARD_WIDTH_WORLD / BASE_CARD_ASPECT,
   });
-  readonly #edges = new THREE.LineSegments(
-    this.#edgeGeometry,
-    this.#edgeMaterial,
-  );
-  // A scan pulse travels each lit edge away from the hovered end; it is hot
-  // so the bloom pass reads it as light. It only ever rides an existing edge.
-  readonly #pulseGeometry = new THREE.BufferGeometry();
-  readonly #pulseMaterial = new THREE.LineBasicMaterial({
-    color: 0xffffff,
-    depthTest: false,
-    depthWrite: false,
-    opacity: 0.95,
-    transparent: true,
-    vertexColors: true,
-    blending: THREE.AdditiveBlending,
-  });
-  readonly #pulses = new THREE.LineSegments(this.#pulseGeometry, this.#pulseMaterial);
-  #pulsePositions = new Float32Array(0);
-  #pulseColors = new Float32Array(0);
-  #pulsePhase = 0;
-  #pulseFocusKey = "";
-  // A bracket reticle snaps onto the hovered, else selected, particle.
-  readonly #reticleMaterial = new THREE.LineBasicMaterial({
-    color: 0xffffff,
-    depthTest: false,
-    depthWrite: false,
-    opacity: 0.9,
-    transparent: true,
-    blending: THREE.AdditiveBlending,
-  });
-  readonly #reticle = new THREE.LineSegments(createBracketGeometry(RETICLE_ARM), this.#reticleMaterial);
-  #reticleTargetId: string | undefined;
-  #reticleSnapRemaining = 0;
+  // Relation wiring lights the hovered brane's links; the pulses ride them.
+  readonly #edges = new SemanticRelationEdges(this.#group, this.#overlay);
+  readonly #edgeEnds: RelationEdgeEnds = {
+    anchorPosition: (anchorId) => this.#anchors.get(anchorId)?.world,
+    satellitePosition: (satelliteId) => {
+      const record = this.#records.get(satelliteId);
+      return record !== undefined && record.mesh.visible ? record.mesh.position : undefined;
+    },
+  };
   #relations: readonly SemanticRelationInput[] = [];
   #anchors: ReadonlyMap<string, SpatialMessageAnchor> = new Map();
   #spatialLayout: ReadonlyMap<string, THREE.Vector3> = new Map();
@@ -192,8 +155,6 @@ export class SemanticParticleField {
   #interaction: SemanticFieldInteraction = {};
   #mode: SemanticFieldMode = "reader";
   #readerProjectionEnabled = true;
-  #edgePositions = new Float32Array(0);
-  #edgeColors = new Float32Array(0);
   #palette = DARK_SPATIAL_PALETTE;
   #dirty = true;
 
@@ -204,19 +165,6 @@ export class SemanticParticleField {
     readonly coordinates: DomAnchorProvider,
   ) {
     this.#group.name = "semantic-particle-field";
-    this.#edges.name = "semantic-relation-edges";
-    // Positions are rewritten for each hovered relation subset. Do not let a
-    // cached bound from an earlier hover cull the next connection.
-    this.#edges.frustumCulled = false;
-    this.#pulses.name = "semantic-relation-pulses";
-    this.#pulses.frustumCulled = false;
-    this.#pulses.renderOrder = 20;
-    this.#pulses.visible = false;
-    this.#reticle.name = "semantic-satellite-reticle";
-    this.#reticle.frustumCulled = false;
-    this.#reticle.renderOrder = 21;
-    this.#reticle.visible = false;
-    this.#group.add(this.#edges, this.#pulses, this.#reticle);
     this.scene.add(this.#group);
   }
 
@@ -285,6 +233,7 @@ export class SemanticParticleField {
           existing.texture = texture;
           existing.material.map = texture;
           existing.material.needsUpdate = true;
+          existing.flash = REFRESH_FLASH_SECONDS;
         }
         existing.data = data;
         renderableIds.add(id);
@@ -322,6 +271,7 @@ export class SemanticParticleField {
         opacity: 0,
         opacityVelocity: 0,
         targetOpacity: 0,
+        flash: 0,
       });
       renderableIds.add(id);
     }
@@ -343,7 +293,7 @@ export class SemanticParticleField {
     this.#relations = validRelations.filter((relation) =>
       renderableIds.has(relation.satelliteId)
     );
-    this.#allocateEdges(this.#relations.length);
+    this.#edges.allocate(this.#relations.length);
     this.#resolveTargets();
     this.#dirty = true;
     return {
@@ -482,6 +432,14 @@ export class SemanticParticleField {
       record.opacity = opacity.value;
       record.opacityVelocity = opacity.velocity;
       record.material.opacity = THREE.MathUtils.clamp(record.opacity, 0, 1);
+      if (record.flash > 0) {
+        // Hot for a moment past white, so the bloom reads it as a flicker.
+        record.flash = settleImmediately ? 0 : Math.max(0, record.flash - Math.max(dt, 0));
+        record.material.color.setScalar(1 + REFRESH_FLASH_BOOST * (record.flash / REFRESH_FLASH_SECONDS));
+        moving = moving || record.flash > 0;
+      } else if (record.material.color.r !== 1) {
+        record.material.color.setScalar(1);
+      }
       record.mesh.visible = record.material.opacity > 0.005;
       moving = opacity.moving || moving;
       if (this.#mode !== "reader") {
@@ -497,7 +455,14 @@ export class SemanticParticleField {
         settleImmediately,
       ) || moving;
     }
-    this.#updateEdges(dt, immediate);
+    this.#edges.update({
+      reader: this.#mode === "reader",
+      relations: this.#relations,
+      interaction: this.#interaction,
+      hologram: this.#palette.hologram,
+      camera: this.camera,
+      ends: this.#edgeEnds,
+    }, dt, immediate);
     moving = this.#updateReticle(dt, immediate) || moving;
     const wasDirty = this.#dirty;
     this.#dirty = false;
@@ -556,16 +521,24 @@ export class SemanticParticleField {
     return this.#records.has(satelliteId);
   }
 
+  /** Current plane footprint in world units, for callouts that frame a particle. */
+  liveFootprint(
+    satelliteId: string,
+  ): { readonly width: number; readonly height: number } | undefined {
+    const record = this.#records.get(satelliteId);
+    if (record === undefined || !record.mesh.visible) return undefined;
+    return {
+      width: record.mesh.scale.x * BASE_CARD_WIDTH_WORLD,
+      height: record.mesh.scale.y * (BASE_CARD_WIDTH_WORLD / BASE_CARD_ASPECT),
+    };
+  }
+
   dispose(): void {
     for (const record of this.#records.values()) this.#disposeRecord(record);
     this.#records.clear();
     this.#cardGeometry.dispose();
-    this.#edgeGeometry.dispose();
-    this.#edgeMaterial.dispose();
-    this.#pulseGeometry.dispose();
-    this.#pulseMaterial.dispose();
-    this.#reticle.geometry.dispose();
-    this.#reticleMaterial.dispose();
+    this.#edges.dispose();
+    this.#overlay.dispose();
     this.#group.removeFromParent();
   }
 
@@ -837,175 +810,22 @@ export class SemanticParticleField {
     this.#readerEntrySeedById.clear();
   }
 
-  #allocateEdges(edgeCount: number): void {
-    this.#edgePositions = new Float32Array(edgeCount * 6);
-    this.#edgeColors = new Float32Array(edgeCount * 6);
-    this.#edgeGeometry.setAttribute(
-      "position",
-      new THREE.BufferAttribute(this.#edgePositions, 3),
-    );
-    this.#edgeGeometry.setAttribute(
-      "color",
-      new THREE.BufferAttribute(this.#edgeColors, 3),
-    );
-    this.#edgeGeometry.setDrawRange(0, 0);
-    this.#pulsePositions = new Float32Array(edgeCount * 6);
-    this.#pulseColors = new Float32Array(edgeCount * 6);
-    this.#pulseGeometry.setAttribute(
-      "position",
-      new THREE.BufferAttribute(this.#pulsePositions, 3),
-    );
-    this.#pulseGeometry.setAttribute(
-      "color",
-      new THREE.BufferAttribute(this.#pulseColors, 3),
-    );
-    this.#pulseGeometry.setDrawRange(0, 0);
-  }
-
-  #hideEdges(): void {
-    this.#edgeGeometry.setDrawRange(0, 0);
-    this.#edges.visible = false;
-    this.#pulseGeometry.setDrawRange(0, 0);
-    this.#pulses.visible = false;
-    this.#pulseFocusKey = "";
-  }
-
-  #updateEdges(dt: number, immediate: boolean): void {
-    if (this.#mode === "reader") {
-      this.#hideEdges();
-      return;
-    }
-    const relationFocus = resolveSemanticRelationFocus(
-      this.#relations,
-      this.#interaction,
-    );
-    const hoverFocus = relationFocus.source === "hovered-primary" ||
-      relationFocus.source === "hovered-satellite";
-    if (this.#interaction.sourceFocusActive === true || !hoverFocus) {
-      this.#hideEdges();
-      return;
-    }
-    // The pulse leaves the hovered end the moment a new target is hovered.
-    const fromSatellite = relationFocus.source === "hovered-satellite";
-    const focusKey = `${relationFocus.source}:${fromSatellite
-      ? this.#interaction.hoveredSatelliteId
-      : this.#interaction.hoveredPrimaryId}`;
-    if (focusKey !== this.#pulseFocusKey) {
-      this.#pulseFocusKey = focusKey;
-      this.#pulsePhase = 0;
-    } else if (!immediate) {
-      this.#pulsePhase = (this.#pulsePhase + Math.max(0, dt) * PULSE_SPEED) % 1;
-    }
-    const pulseHead = this.#pulsePhase;
-    const pulseTail = Math.max(0, pulseHead - PULSE_LENGTH);
-    const color = colorFromCss(this.#palette.hologram);
-    let edgeIndex = 0;
-    for (const relation of this.#relations) {
-      if (!relationFocus.relationKeys.has(semanticRelationKey(relation))) {
-        continue;
-      }
-      const anchor = this.#anchors.get(relation.anchorId);
-      const record = this.#records.get(relation.satelliteId);
-      if (anchor === undefined || record === undefined || !record.mesh.visible) continue;
-      const offset = edgeIndex * 6;
-      this.#edgePositions.set(
-        [
-          anchor.world.x,
-          anchor.world.y,
-          anchor.world.z,
-          record.mesh.position.x,
-          record.mesh.position.y,
-          record.mesh.position.z,
-        ],
-        offset,
-      );
-      // The link is lit from the hovered end and fades toward the other,
-      // matching the scene's other hologram links.
-      const anchorDim = fromSatellite ? EDGE_END_DIM : 1;
-      const satelliteDim = fromSatellite ? 1 : EDGE_END_DIM;
-      this.#edgeColors.set(
-        [
-          color.r * anchorDim,
-          color.g * anchorDim,
-          color.b * anchorDim,
-          color.r * satelliteDim,
-          color.g * satelliteDim,
-          color.b * satelliteDim,
-        ],
-        offset,
-      );
-      const start = fromSatellite ? record.mesh.position : anchor.world;
-      const end = fromSatellite ? anchor.world : record.mesh.position;
-      this.#pulsePositions.set(
-        [
-          THREE.MathUtils.lerp(start.x, end.x, pulseTail),
-          THREE.MathUtils.lerp(start.y, end.y, pulseTail),
-          THREE.MathUtils.lerp(start.z, end.z, pulseTail),
-          THREE.MathUtils.lerp(start.x, end.x, pulseHead),
-          THREE.MathUtils.lerp(start.y, end.y, pulseHead),
-          THREE.MathUtils.lerp(start.z, end.z, pulseHead),
-        ],
-        offset,
-      );
-      const hot = HOT_LIGHT;
-      this.#pulseColors.set(
-        [
-          color.r * hot * PULSE_TAIL_DIM,
-          color.g * hot * PULSE_TAIL_DIM,
-          color.b * hot * PULSE_TAIL_DIM,
-          color.r * hot,
-          color.g * hot,
-          color.b * hot,
-        ],
-        offset,
-      );
-      edgeIndex += 1;
-    }
-    const positions = this.#edgeGeometry.getAttribute("position");
-    const colors = this.#edgeGeometry.getAttribute("color");
-    positions.needsUpdate = true;
-    colors.needsUpdate = true;
-    this.#edgeGeometry.setDrawRange(0, edgeIndex * 2);
-    this.#edges.visible = edgeIndex > 0;
-    this.#pulseGeometry.getAttribute("position").needsUpdate = true;
-    this.#pulseGeometry.getAttribute("color").needsUpdate = true;
-    // Still frames (reduced motion) show the lit edge without a scan pulse.
-    this.#pulseGeometry.setDrawRange(0, immediate ? 0 : edgeIndex * 2);
-    this.#pulses.visible = !immediate && edgeIndex > 0;
-  }
-
-  /** Snaps the bracket onto the hovered, else selected, visible particle. */
+  /** The bracket follows the hovered, else selected, visible particle. */
   #updateReticle(dt: number, immediate: boolean): boolean {
     const targetId = this.#mode === "reader"
       ? undefined
-      : this.#interaction.hoveredSatelliteId ?? this.#interaction.selectedSatelliteId;
+      : this.#interaction.hoveredSatelliteId ??
+        this.#interaction.instrumentSatelliteId ??
+        this.#interaction.selectedSatelliteId;
     const record = targetId === undefined ? undefined : this.#records.get(targetId);
-    if (record === undefined || !record.mesh.visible) {
-      this.#reticle.visible = false;
-      this.#reticleTargetId = undefined;
-      this.#reticleSnapRemaining = 0;
-      return false;
-    }
-    if (targetId !== this.#reticleTargetId) {
-      this.#reticleTargetId = targetId;
-      this.#reticleSnapRemaining = immediate ? 0 : RETICLE_SNAP_SECONDS;
-    } else if (this.#reticleSnapRemaining > 0) {
-      this.#reticleSnapRemaining = immediate
-        ? 0
-        : Math.max(0, this.#reticleSnapRemaining - Math.max(0, dt));
-    }
-    const snap = this.#reticleSnapRemaining / RETICLE_SNAP_SECONDS;
-    const spread = 1 + (RETICLE_START_SCALE - 1) * snap * snap;
-    this.#reticle.position.copy(record.mesh.position);
-    this.#reticle.quaternion.copy(record.mesh.quaternion);
-    this.#reticle.scale.set(
-      record.mesh.scale.x * BASE_CARD_WIDTH_WORLD * RETICLE_MARGIN * spread,
-      record.mesh.scale.y * (BASE_CARD_WIDTH_WORLD / BASE_CARD_ASPECT) * RETICLE_MARGIN * spread,
-      1,
+    return this.#overlay.updateReticle(
+      targetId,
+      record !== undefined && record.mesh.visible ? record.mesh : undefined,
+      colorFromCss(this.#palette.hologram),
+      dt,
+      immediate,
+      record?.data.sourceKind === "module",
     );
-    this.#reticleMaterial.color.set(colorFromCss(this.#palette.hologram)).multiplyScalar(HOT_LIGHT);
-    this.#reticle.visible = true;
-    return this.#reticleSnapRemaining > 0;
   }
 
   #disposeRecord(record: SatelliteRecord): void {
@@ -1017,21 +837,6 @@ export class SemanticParticleField {
 
 function colorFromCss(value: string): THREE.Color {
   return new THREE.Color().setStyle(value);
-}
-
-/** Four corner brackets of a unit square, scaled to the particle it marks. */
-function createBracketGeometry(arm: number): THREE.BufferGeometry {
-  const points: number[] = [];
-  for (const sx of [-1, 1]) {
-    for (const sy of [-1, 1]) {
-      const x = sx * 0.5;
-      const y = sy * 0.5;
-      points.push(x, y, 0, x - sx * arm, y, 0, x, y, 0, x, y - sy * arm, 0);
-    }
-  }
-  const geometry = new THREE.BufferGeometry();
-  geometry.setAttribute("position", new THREE.Float32BufferAttribute(points, 3));
-  return geometry;
 }
 
 function stableSignedUnit(value: string): number {

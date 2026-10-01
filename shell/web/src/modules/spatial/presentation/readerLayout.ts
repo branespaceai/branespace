@@ -87,13 +87,20 @@ export class SpatialReaderLayout {
     this.#disposeThreshold = undefined;
   }
 
+  allowsContextualOffer(edge: Parameters<typeof meetsCosineThreshold>[0], fullSpatial: boolean): boolean {
+    const field = this.chrome.field.getBoundingClientRect();
+    const reader = this.surface.readerRoot.getBoundingClientRect();
+    const dedicatedGrid = !fullSpatial && field.width > 0 && reader.width > 0 && field.right <= reader.left + 1;
+    return !dedicatedGrid || meetsCosineThreshold(edge, this.#minimumCosine);
+  }
+
   private readerSemanticFallbackEligible(): boolean {
     return readerSemanticFallbackVisible(this.#projection, this.#fullSpatial);
   }
 
   hideReaderSemanticFallback(): void {
     this.cards.setReaderClusterExpanded();
-    this.chrome.readerSemanticLayer.hidden = true;
+    this.chrome.readerSemanticLayer.hidden = this.chrome.readerContextualLayer.hidden;
     this.chrome.readerSemanticFooter.hidden = true;
     for (const card of this.cards.messages.values()) {
       card.hidden = true;
@@ -122,6 +129,11 @@ export class SpatialReaderLayout {
     const dedicatedGrid = !this.#fullSpatial &&
       fieldRect.right <= readerRect.left + 1;
     this.chrome.root.dataset.readerLayout = dedicatedGrid ? "grid" : "ambient";
+    if (dedicatedGrid) this.layoutContextualCards();
+    else {
+      this.chrome.readerContextualLayer.style.gridColumn = "";
+      this.chrome.readerContextualLayer.style.gridRow = "";
+    }
     this.chrome.semanticLoading.style.gridTemplateColumns =
       `repeat(${fieldRect.width >= 552 ? 2 : 1}, minmax(0, 1fr))`;
     if (!this.readerSemanticFallbackEligible()) {
@@ -342,7 +354,7 @@ export class SpatialReaderLayout {
       });
     }
     this.hideUnplacedCards(visibleCards);
-    this.chrome.readerSemanticLayer.hidden = placedCardCount === 0;
+    this.chrome.readerSemanticLayer.hidden = placedCardCount === 0 && this.chrome.readerContextualLayer.hidden;
   }
 
   private layoutDedicatedReaderSemanticGrid(
@@ -430,8 +442,9 @@ export class SpatialReaderLayout {
       card.style.setProperty("--spatial-reader-expanded-rotation", "0deg");
       card.hidden = false;
     });
-    const rowEnds = Array.from({ length: columnCount }, () => 1);
-    const visibleRowEnds = Array.from({ length: columnCount }, () => 1);
+    const firstRankedRow = 1 + this.layoutContextualCards();
+    const rowEnds = Array.from({ length: columnCount }, () => firstRankedRow);
+    const visibleRowEnds = Array.from({ length: columnCount }, () => firstRankedRow);
     const viewportHeight = Math.max(
       READER_MASONRY_CARD_MIN_HEIGHT_PX,
       fieldRect.height - READER_MASONRY_PADDING_PX * 2
@@ -541,6 +554,16 @@ export class SpatialReaderLayout {
     for (const card of [...this.cards.messages.values(), ...this.cards.records.values()]) {
       if (!visible.has(card)) card.hidden = true;
     }
+  }
+
+  private layoutContextualCards(): number {
+    const region = this.chrome.readerContextualLayer;
+    if (region.hidden) return 0;
+    const rows = readerMasonryRowSpan(region.scrollHeight, READER_MASONRY_ROW_PX,
+      READER_MASONRY_ROW_GAP_PX);
+    region.style.gridColumn = "1 / -1";
+    region.style.gridRow = `1 / span ${rows}`;
+    return rows;
   }
 
   private async loadMoreReaderSemantics(): Promise<void> {

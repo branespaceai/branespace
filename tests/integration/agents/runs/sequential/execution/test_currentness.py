@@ -708,7 +708,7 @@ def _currentness_harness(*, computer_allowance: int = 1) -> Iterator[_Harness]:
             ),
             patch(
                 "branespace.app.services.extensions.runtime.computer.computer_mount_state."
-                "resolve_local_macos_computer_host_facts",
+                "resolve_local_computer_host_facts",
                 return_value=_host_facts(),
             ),
             patch.object(

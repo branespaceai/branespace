@@ -1,5 +1,5 @@
-import { For, Show, createSignal, onCleanup } from "solid-js";
-import type { NativeToolOption, OnboardingOperations, SequentialCompositionPreset } from "../../../../contracts/onboarding/onboarding";
+import { For, Show, batch, createEffect, createSignal, onCleanup } from "solid-js";
+import type { NativeToolCompatibilityState, NativeToolOption, OnboardingOperations, SequentialCompositionPreset } from "../../../../contracts/onboarding/onboarding";
 import { providerDisplayName } from "../catalog/SystemProfilePresentation";
 import { ProfileFetchButton, ProfileSelect } from "./ProfileControls";
 
@@ -30,44 +30,119 @@ const roles = [
   { capability: "web.search", label: "Web search", provider: "webSearchProviderId", plugin: "webSearchProviderPluginId", model: "webSearchModelId" },
 ] as const;
 const key = (provider: string, plugin: string, model: string) => JSON.stringify([provider, plugin, model]);
+const optionKey = (option: NativeToolOption) => `${option.capabilityName}:${key(option.providerId, option.providerPluginId, option.modelId)}:${option.checkScopeDigest ?? ""}`;
+const checkable = (option: NativeToolOption) => typeof option.checkScopeDigest === "string" && /^sha256:[0-9a-f]{64}$/.test(option.checkScopeDigest);
+type NativeRole = (typeof roles)[number];
+const checkMessages: Record<Exclude<NativeToolCompatibilityState, "supported">, string> = {
+  not_confirmed: "This model did not confirm support for the tool. Your current selection has been kept.",
+  unavailable: "The compatibility check is unavailable. Your current selection has been kept.",
+  access_denied: "The provider did not allow this check. Review its connection and permissions; your current selection has been kept.",
+  outcome_unknown: "The check's outcome is unknown. It will not be repeated. Fetch choices later to inspect compatibility, or choose another model.",
+};
 
 export function NativeToolFields(props: {
-  operations?: Pick<OnboardingOperations, "listNativeToolOptions">;
+  operations?: Pick<OnboardingOperations, "listNativeToolOptions" | "checkNativeToolCompatibility">;
   value: NativeToolBindings;
   disabled: boolean;
   onChange: (value: NativeToolBindings) => void;
   onBusy?: (busy: boolean) => void;
+  onWorking?: (working: boolean) => void;
+  requireCurrentOptions?: boolean;
 }) {
   const [options, setOptions] = createSignal<readonly NativeToolOption[]>([]);
   const [loading, setLoading] = createSignal(false);
   const [fetched, setFetched] = createSignal(false);
+  const [optionsOperations, setOptionsOperations] = createSignal<typeof props.operations>();
   const [error, setError] = createSignal<string>();
+  const [pending, setPending] = createSignal<Partial<Record<NativeRole["capability"], NativeToolOption>>>({});
+  const [outcomes, setOutcomes] = createSignal<Record<string, NativeToolCompatibilityState>>({});
+  const [checking, setChecking] = createSignal(false);
   let request: AbortController | undefined;
-  onCleanup(() => { request?.abort(); request = undefined; props.onBusy?.(false); });
+  let disposed = false;
+  const hasSelection = (role: NativeRole) => Boolean(props.value[role.provider] || props.value[role.plugin] || props.value[role.model]);
+  const currentChoice = (role: NativeRole) => options().find(item => item.capabilityName === role.capability &&
+    item.providerId === props.value[role.provider] && item.providerPluginId === props.value[role.plugin] && item.modelId === props.value[role.model]);
+  const currentCatalog = () => fetched() && optionsOperations() === props.operations;
+  const reviewRequired = () => props.requireCurrentOptions && roles.some(role => hasSelection(role) &&
+    (!currentCatalog() || !currentChoice(role) || currentChoice(role)?.compatibility === "unverified"));
+  createEffect(() => props.onBusy?.(loading() || checking() || Object.values(pending()).some(Boolean) || Boolean(reviewRequired())));
+  createEffect(() => props.onWorking?.(loading() || checking()));
+  onCleanup(() => { disposed = true; request?.abort(); request = undefined; props.onBusy?.(false); props.onWorking?.(false); });
+  function select(role: NativeRole, candidate?: NativeToolOption) {
+    setPending(values => ({ ...values, [role.capability]: undefined }));
+    props.onChange({ ...props.value, [role.provider]: candidate?.providerId ?? null,
+      [role.plugin]: candidate?.providerPluginId ?? null, [role.model]: candidate?.modelId ?? null });
+  }
+  async function check(role: NativeRole) {
+    const candidate = pending()[role.capability], operations = props.operations;
+    const operation = operations?.checkNativeToolCompatibility;
+    if (!candidate || !checkable(candidate) || !operation || request || disposed || props.disabled || outcomes()[optionKey(candidate)] === "outcome_unknown") return;
+    const selectedBefore = JSON.stringify(nativeToolBindings(props.value));
+    const operationId = crypto.randomUUID();
+    const active = new AbortController(); request = active;
+    // Waiting expires locally; a lost response never authorizes another billable check.
+    const timeout = window.setTimeout(() => active.abort(), 330_000);
+    setChecking(true); setError(undefined);
+    let state: NativeToolCompatibilityState = "outcome_unknown";
+    try {
+      const result = await operation({ capabilityName: candidate.capabilityName, providerId: candidate.providerId,
+        providerPluginId: candidate.providerPluginId, modelId: candidate.modelId, operationId,
+        expectedScopeDigest: candidate.checkScopeDigest!, allowBillableCheck: true, signal: active.signal });
+      if (result.operationId === operationId && !active.signal.aborted) state = result.state;
+    } catch { /* Delivery may have produced a billable effect; never repeat it automatically. */ }
+    finally {
+      window.clearTimeout(timeout);
+      if (request === active) { request = undefined; setChecking(false); }
+    }
+    if (disposed) return;
+    setOutcomes(values => ({ ...values, [optionKey(candidate)]: state }));
+    if (props.operations !== operations || pending()[role.capability] !== candidate ||
+      JSON.stringify(nativeToolBindings(props.value)) !== selectedBefore) return;
+    if (state === "supported") {
+      batch(() => {
+        select(role, { ...candidate, compatibility: "supported" });
+        setOptions(values => values.map(item => optionKey(item) === optionKey(candidate) ? { ...item, compatibility: "supported" } : item));
+      });
+    }
+  }
   async function fetchOptions() {
-    const operation = props.operations?.listNativeToolOptions;
-    if (!operation || loading()) return;
+    const operations = props.operations;
+    const operation = operations?.listNativeToolOptions;
+    if (!operation || request || disposed || props.disabled) return;
     const active = new AbortController();
     request = active;
-    const timeout = window.setTimeout(() => active.abort(), 8_000);
-    setLoading(true); props.onBusy?.(true); setError(undefined);
+    const timeout = window.setTimeout(() => active.abort(), 30_000);
+    setLoading(true); setError(undefined);
+    if (props.requireCurrentOptions) setFetched(false);
     try {
       const result = await operation({ signal: active.signal });
-      if (request !== active || active.signal.aborted) return;
-      setOptions(result); setFetched(true);
+      if (request !== active || active.signal.aborted || props.operations !== operations) return;
+      const unverified: Partial<Record<NativeRole["capability"], NativeToolOption>> = {};
+      for (const role of roles) {
+        const current = result.find(item => item.capabilityName === role.capability &&
+          item.providerId === props.value[role.provider] && item.providerPluginId === props.value[role.plugin] &&
+          item.modelId === props.value[role.model]);
+        if (current?.compatibility === "unverified") unverified[role.capability] = current;
+      }
+      // A saved tuple is not compatibility evidence. Surface a fresh check for
+      // that exact selection without requiring an Off/On detour or changing it.
+      batch(() => { setOptions(result); setOptionsOperations(operations); setFetched(true); setPending(unverified); });
     } catch {
       if (request === active) setError("Tool choices could not be fetched. Your selected image and Web providers have been kept.");
     } finally {
       window.clearTimeout(timeout);
       if (request === active) {
-        request = undefined; setLoading(false); props.onBusy?.(false);
+        request = undefined; setLoading(false);
       }
     }
   }
   return <section class="profile-editor-fields" aria-label="Image and Web tools">
     <div class="profile-editor-fields__wide">
       <p class="profile-wizard__hint">Image generation and Web search are separate tools. Choose their provider and model explicitly; access is reviewed when you authorize the saved profile.</p>
-      <ProfileFetchButton label="Fetch image and Web tools" busy={loading()} disabled={props.disabled || !props.operations?.listNativeToolOptions} onClick={() => void fetchOptions()} />
+      <Show when={reviewRequired() && !currentCatalog()}>
+        <p class="profile-wizard__hint">Click “Fetch image and Web tools”, then click “Check compatibility” for each unchecked tool. Turn off any tools you don’t want to check before saving.</p>
+      </Show>
+      <ProfileFetchButton label="Fetch image and Web tools" busy={loading()} disabled={props.disabled || checking() || !props.operations?.listNativeToolOptions} onClick={() => void fetchOptions()} />
     </div>
     <For each={roles}>{role => {
       const currentKey = () => props.value[role.provider] && props.value[role.plugin] && props.value[role.model]
@@ -76,7 +151,7 @@ export function NativeToolFields(props: {
       const choices = () => {
         const entries = [{ value: "", label: "Off" }, ...candidates().map(item => ({
           value: key(item.providerId, item.providerPluginId, item.modelId),
-          label: `${providerDisplayName(item.providerId, item.providerPluginId)} · ${item.modelId}`,
+          label: `${providerDisplayName(item.providerId, item.providerPluginId)} · ${item.modelId}${item.compatibility === "unverified" ? " · Compatibility not checked" : ""}`,
         }))];
         if (currentKey() && !entries.some(item => item.value === currentKey())) entries.push({
           value: currentKey(), label: `${providerDisplayName(props.value[role.provider]!, props.value[role.plugin]!)} · ${props.value[role.model]} · saved selection`,
@@ -84,14 +159,34 @@ export function NativeToolFields(props: {
         return entries;
       };
       return <div>
-        <ProfileSelect label={role.label} value={currentKey()} options={choices()} disabled={props.disabled || loading()}
+        <ProfileSelect label={role.label} value={pending()[role.capability] ? key(pending()[role.capability]!.providerId, pending()[role.capability]!.providerPluginId, pending()[role.capability]!.modelId) : currentKey()} options={choices()} disabled={props.disabled || loading() || checking()}
           onChange={value => {
-            if (value === currentKey()) return;
+            if (checking() || loading() || props.disabled) return;
             const candidate = candidates().find(item => key(item.providerId, item.providerPluginId, item.modelId) === value);
-            if (value && !candidate) return;
-            props.onChange({ ...props.value, [role.provider]: candidate?.providerId ?? null, [role.plugin]: candidate?.providerPluginId ?? null, [role.model]: candidate?.modelId ?? null });
+            if (value && !candidate && value !== currentKey()) return;
+            if (candidate?.compatibility === "unverified") setPending(values => ({ ...values, [role.capability]: candidate }));
+            else if (value === currentKey()) setPending(values => ({ ...values, [role.capability]: undefined }));
+            else select(role, candidate);
           }} />
-        <Show when={fetched() && candidates().length === 0}>
+        <Show when={pending()[role.capability]}>{candidate => <div aria-label={`${role.label} compatibility`}>
+          <p class="profile-wizard__hint">Compatibility not checked. Checking sends one real, potentially billable request with synthetic content to this provider. It does not send your profile or conversation content.</p>
+          <Show when={!checkable(candidate())}><p role="status">A current provider scope is unavailable. Fetch choices again before checking compatibility.</p></Show>
+          <Show when={outcomes()[optionKey(candidate())] && outcomes()[optionKey(candidate())] !== "supported"}>
+            <p role="status">{checkMessages[outcomes()[optionKey(candidate())] as Exclude<NativeToolCompatibilityState, "supported">]}</p>
+          </Show>
+          <ProfileFetchButton label="Check compatibility" busy={checking()} disabled={props.disabled || loading() || !checkable(candidate()) || !props.operations?.checkNativeToolCompatibility || outcomes()[optionKey(candidate())] === "outcome_unknown"} onClick={() => void check(role)} />
+          <Show when={key(candidate().providerId, candidate().providerPluginId, candidate().modelId) === currentKey()}
+            fallback={<ProfileFetchButton label="Keep current selection" disabled={props.disabled || loading() || checking()} onClick={() => {
+              const current = candidates().find(item => key(item.providerId, item.providerPluginId, item.modelId) === currentKey());
+              setPending(values => ({ ...values, [role.capability]: current?.compatibility === "unverified" ? current : undefined }));
+            }} />}>
+            <ProfileFetchButton label="Turn this tool off" disabled={props.disabled || loading() || checking()} onClick={() => select(role)} />
+          </Show>
+        </div>}</Show>
+        <Show when={props.requireCurrentOptions && currentCatalog() && hasSelection(role) && !currentChoice(role)}>
+          <p role="status" class="profile-wizard__hint">The saved selection is not in the current choices. Compatibility cannot be confirmed. Fetch again, choose another model, or turn this tool off before saving.</p>
+        </Show>
+        <Show when={fetched() && candidates().length === 0 && !(props.requireCurrentOptions && hasSelection(role))}>
           <p class="profile-wizard__hint">No ready provider is available. Install a plugin that supplies this tool and configure its connection in System settings, then fetch again.</p>
         </Show>
       </div>;

@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
 const rendererState = vi.hoisted(() => ({
   projections: [] as Array<{
@@ -16,7 +16,7 @@ const rendererState = vi.hoisted(() => ({
   }>,
 }));
 
-vi.mock("../scene/renderer/threeRenderer", () => ({
+vi.mock("../scene/renderer/host/threeRenderer", () => ({
   mountThreeSpatialRenderer: vi.fn(async () => ({
     backend: "webgl" as const,
     syncProjection(projection: (typeof rendererState.projections)[number]) {
@@ -25,6 +25,8 @@ vi.mock("../scene/renderer/threeRenderer", () => ({
     captureReaderTransition() {},
     setMode() {},
     setInteraction() {},
+    setInstrument() {},
+    frameTable() {},
     focus: () => true,
     clearFocus() {
       return false;
@@ -55,6 +57,17 @@ const disposables: Disposable[] = [];
 const RECORD_ID = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
 
 describe("generic record spatial projection", () => {
+  beforeEach(() => {
+    const setProperty = CSSStyleDeclaration.prototype.setProperty;
+    // Match the shared spatial DOM fixture: browsers ignore this transient
+    // Kobalte thumb length; jsdom 29's CSS parser throws before registration.
+    vi.spyOn(CSSStyleDeclaration.prototype, "setProperty").mockImplementation(function (
+      this: CSSStyleDeclaration, property, value, priority,
+    ) {
+      if (value !== "calc(NaN%)") setProperty.call(this, property, value, priority);
+    });
+  });
+
   afterEach(async () => {
     for (const disposable of disposables.splice(0).reverse()) {
       await disposable.dispose();
@@ -138,6 +151,7 @@ describe("generic record spatial projection", () => {
     });
     const surface: AgenticSpatialSurfaceV3 = {
       apiVersion: 3,
+      isActive: () => true,
       viewId: "view-1",
       readerRoot,
       composerRoot,

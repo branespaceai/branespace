@@ -99,10 +99,37 @@ class NativeToolOptionProjection:
     model_id: str
 
 
+@dataclass(frozen=True, slots=True)
+class NativeToolCandidateProjection(NativeToolOptionProjection):
+    compatibility: str
+    check_scope_digest: str | None
+
+
+@dataclass(frozen=True, slots=True)
+class NativeToolCheckProjection:
+    operation_id: str
+    state: str
+    schema_version: int = 1
+
+
 class OnboardingReader(Protocol):
     def inspect(self) -> OnboardingProjection: ...
 
     def list_native_tool_options(self) -> tuple[NativeToolOptionProjection, ...]: ...
+
+    def query_native_tool_options(self) -> tuple[NativeToolCandidateProjection, ...]: ...
+
+    def check_native_tool_compatibility(
+        self,
+        *,
+        operation_id: str,
+        capability_name: str,
+        provider_id: str,
+        provider_plugin_id: str,
+        model_id: str,
+        expected_scope_digest: str,
+        allow_billable_check: bool,
+    ) -> NativeToolCheckProjection: ...
 
 
 @dataclass(frozen=True, slots=True)

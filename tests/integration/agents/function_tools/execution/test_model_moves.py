@@ -698,6 +698,7 @@ def register(context):
         binding = self.bindings.bindings[0]
         raw = approval_payload()
         raw.update(
+            execution_profile=self.profile,
             approval_id=str(uuid4()),
             challenge_id=str(uuid4()),
             nonce=str(uuid4()),

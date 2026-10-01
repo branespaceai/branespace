@@ -72,6 +72,32 @@ test("validation respects declared scalar types, required values, numeric bounds
     .toBe("Check the length of display name.");
 });
 
+test("string length counts Unicode scalar values at exact and exceeded schema bounds", () => {
+  const schema: JsonValue = { properties: { notes: { type: "string", minLength: 2, maxLength: 8192 } } };
+  expect(schemaValuesIssue(schema, { notes: "😀".repeat(8192) })).toBeUndefined();
+  expect(schemaValuesIssue(schema, { notes: "😀".repeat(8193) })).toBe("Check the length of notes.");
+  expect(schemaValuesIssue(schema, { notes: "😀" })).toBe("Check the length of notes.");
+  expect(schemaValuesIssue(schema, { notes: "😀a" })).toBeUndefined();
+  for (const notes of ["x\ud800", "\udfffy"]) {
+    expect(schemaValuesIssue(schema, { notes })).toBe("Notes contains an invalid character.");
+  }
+});
+
+test("multiline emoji input is valid at the character limit and invalid only after exceeding it", () => {
+  const { host, values } = mount({ properties: { notes: { type: "string", maxLength: 8192,
+    "x-branespace-ui": "multiline" } } });
+  const notes = host.querySelector<HTMLTextAreaElement>('textarea[aria-label="Notes"]')!;
+  expect(notes.hasAttribute("maxlength")).toBe(false);
+  notes.value = "😀".repeat(8192);
+  notes.dispatchEvent(new Event("input", { bubbles: true }));
+  expect(values().notes).toBe(notes.value);
+  expect(notes.getAttribute("aria-invalid")).not.toBe("true");
+  notes.value += "😀";
+  notes.dispatchEvent(new Event("input", { bubbles: true }));
+  expect(notes.getAttribute("aria-invalid")).toBe("true");
+  expect(associatedText(notes)).toContain("Check the length of notes.");
+});
+
 test("rendering uses caller values without applying schema defaults or interpreting a field name", () => {
   const { host, values, changed } = mount({ properties: {
     endpoint: { type: "string", default: "Declared recommendation" },
@@ -85,6 +111,58 @@ test("rendering uses caller values without applying schema defaults or interpret
   endpoint.dispatchEvent(new Event("input", { bubbles: true }));
   expect(values()).toEqual({ endpoint: "Chosen value", display_name: "Saved value", retained: "unrelated value" });
   expect(host.textContent).not.toContain("Server URL");
+});
+
+test("declared multiline defaults stay inherited until edited and reset removes only the override", () => {
+  const schema: JsonValue = { properties: {
+    notes: { type: "string", title: "Notes", description: "Guidance for this module.", default: "Default\ntext",
+      minLength: 1, maxLength: 40, "x-branespace-ui": "multiline" },
+    label: { type: "string", default: "Ordinary default" },
+  } };
+  expect(schemaDefaults(schema)).toEqual({ label: "Ordinary default" });
+  const { host, values, changed } = mount(schema, { retained: "Keep this" });
+  const notes = host.querySelector<HTMLTextAreaElement>('textarea[aria-label="Notes"]')!;
+  const reset = host.querySelector<HTMLButtonElement>('[aria-label="Use plugin default for notes"]')!;
+  expect(notes.value).toBe("Default\ntext");
+  expect(associatedText(notes)).toContain("Guidance for this module.");
+  expect(host.textContent).toContain("Plugin default");
+  expect(reset.disabled).toBe(true);
+  expect(changed).not.toHaveBeenCalled();
+  notes.value = "Chosen\ntext";
+  notes.dispatchEvent(new Event("input", { bubbles: true }));
+  expect(values()).toEqual({ notes: "Chosen\ntext", retained: "Keep this" });
+  expect(host.textContent).toContain("Custom");
+  expect(reset.disabled).toBe(false);
+  notes.value = "";
+  notes.dispatchEvent(new Event("input", { bubbles: true }));
+  expect(values()).toEqual({ notes: "", retained: "Keep this" });
+  expect(notes.getAttribute("aria-invalid")).toBe("true");
+  reset.click();
+  expect(values()).toEqual({ retained: "Keep this" });
+  expect(notes.value).toBe("Default\ntext");
+  expect(notes.getAttribute("aria-invalid")).not.toBe("true");
+});
+
+test("required multiline fields use explicit defaults and never offer an unset reset", () => {
+  const schema: JsonValue = { properties: { notes: {
+    type: "string", title: "Notes", default: "Required\ndefault", "x-branespace-ui": "multiline",
+  } }, required: ["notes"] };
+  expect(schemaDefaults(schema)).toEqual({ notes: "Required\ndefault" });
+  const { host } = mount(schema, schemaDefaults(schema));
+  const notes = host.querySelector<HTMLTextAreaElement>('textarea[aria-label="Notes"]')!;
+  expect(notes.value).toBe("Required\ndefault");
+  expect(notes.getAttribute("aria-required")).toBe("true");
+  expect(host.querySelector('[aria-label="Use plugin default for notes"]')).toBeNull();
+});
+
+test("an explicit override equal to the default still remains custom", () => {
+  const { host, values, changed } = mount({ properties: { notes: {
+    type: "string", default: "Same text", "x-branespace-ui": "multiline",
+  } } }, { notes: "Same text" });
+  expect(host.textContent).toContain("Custom");
+  expect(host.querySelector<HTMLButtonElement>('[aria-label="Use plugin default for notes"]')!.disabled).toBe(false);
+  expect(values()).toEqual({ notes: "Same text" });
+  expect(changed).not.toHaveBeenCalled();
 });
 
 test("numeric fields associate descriptions and required errors while increment controls enforce bounds", () => {

@@ -5,6 +5,7 @@ export interface FunctionToolProfileDetailsRequest {
   readonly computerAllowance: number;
   readonly delegationLifetimeSeconds: number;
   readonly mode?: "tools";
+  readonly catalogTarget?: { readonly sourceId: string; readonly connectionId: string };
 }
 
 /** Closing this exact review lets its origin reread permissions; no grant is implied. */

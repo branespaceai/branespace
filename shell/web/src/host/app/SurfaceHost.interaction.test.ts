@@ -537,6 +537,18 @@ describe("Shell application surface composition", () => {
     expect((captured.workspaceProps?.indexingNotice as IndexingNoticeSource).neededCount()).toBe(0);
   });
 
+  test("local profile and permission changes immediately reconcile index inventory", async () => {
+    const relevanceIndexes = { inspectRelevanceIndexes: vi.fn(async () => []), startRelevanceReindex: vi.fn() };
+    const host = document.createElement("div"); document.body.append(host);
+    activeDisposers.push(render(() => ProductSurfaceHost({ ...emptyOperations, relevanceIndexes }), host));
+    await waitFor(() => relevanceIndexes.inspectRelevanceIndexes.mock.calls.length === 1);
+    (captured.systemProps?.onRunProfilesChanged as () => void)();
+    await waitFor(() => relevanceIndexes.inspectRelevanceIndexes.mock.calls.length === 2);
+    (captured.systemProps?.onRelevanceAuthorizationChanged as () => void)();
+    await waitFor(() => relevanceIndexes.inspectRelevanceIndexes.mock.calls.length === 3);
+    expect(relevanceIndexes.startRelevanceReindex).not.toHaveBeenCalled();
+  });
+
   test("light-dismisses System, restores keyboard focus, and closes other shell popups", async () => {
     const host = document.createElement("div");
     document.body.append(host);

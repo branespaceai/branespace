@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import sqlite3
+from dataclasses import dataclass
 
 from branespace.kernel.domain.relevance.query_operations import (
     RelevanceQueryOperationKind,
@@ -26,9 +27,52 @@ class RelevanceQueryRouteBusy(RelevanceQueryOperationConflict):
     """Another active operation owns this route; this insert did not occur."""
 
 
+@dataclass(frozen=True, slots=True)
+class _AvailabilityRevision:
+    owner: SQLiteRelevanceQueryOperationStore
+    data_version: int
+    total_changes: int
+
+
 class SQLiteRelevanceQueryOperationStore:
     def __init__(self, connection: sqlite3.Connection) -> None:
         self._connection = connection
+
+    def capture_availability_revision(self) -> _AvailabilityRevision:
+        """Fence local availability reads without retaining the SQLite writer.
+
+        data_version is connection-local and detects other connections' commits,
+        including change-back. total_changes additionally detects this
+        connection's writes. Neither value is durable identity or authority.
+        """
+        if self._connection.in_transaction:
+            raise RelevanceQueryOperationConflict(
+                "Query availability capture requires no active transaction."
+            )
+        return _AvailabilityRevision(self, self._data_version(), self._connection.total_changes)
+
+    def availability_revision_matches(self, revision: object) -> bool:
+        """Check under the settlement owner's BEGIN IMMEDIATE, before any write."""
+        if not self._connection.in_transaction:
+            raise RelevanceQueryOperationConflict(
+                "Query availability comparison requires the settlement transaction."
+            )
+        return (
+            type(revision) is _AvailabilityRevision
+            and revision.owner is self
+            and revision.data_version == self._data_version()
+            and revision.total_changes == self._connection.total_changes
+        )
+
+    def _data_version(self) -> int:
+        cursor = self._connection.execute("PRAGMA main.data_version")
+        try:
+            row = cursor.fetchone()
+        finally:
+            cursor.close()
+        if row is None or type(row[0]) is not int:
+            raise RelevanceQueryOperationConflict("Query availability revision is unavailable.")
+        return row[0]
 
     def create(
         self,

@@ -423,7 +423,7 @@ class AppSequentialAgentRunsHttpEndpoint:
                 state=SequentialComputerOperationApprovalQueryState.UNAVAILABLE
             )
         try:
-            return await self._execution_lanes.run_control(
+            return await self._execution_lanes.run_query(
                 self._pending_computer_operation_approval_sync,
                 challenge_id=challenge_id,
                 presenter_session_id=presenter_session_id,

@@ -25,6 +25,10 @@ from branespace.data_layer.sqlite.agents.sequential_presets.store import (
 )
 from branespace.data_layer.sqlite.database.manager import connect_database, database_path
 from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
+from branespace.kernel.domain.tools.agent.authority.scopes import (
+    INSTRUCTION_CONTEXT_FUNCTION_TOOLS_PROFILE,
+    OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE,
+)
 from tests.integration.agents.function_tools.profiles import test_tool_options as options_fixture
 from tests.integration.agents.function_tools.profiles.test_saved_presets import (
     FUNCTION_TOOLS_PROFILE,
@@ -120,6 +124,47 @@ class FunctionToolPresetCommandTests(unittest.TestCase):
     def events(self):
         with closing(connect_database(database_path(self.home))) as connection:
             return SQLiteEventStore(connection).list_events()
+
+    def test_instruction_profile_replacement_requires_its_own_exact_snapshot(self):
+        legacy = OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE
+        current = INSTRUCTION_CONTEXT_FUNCTION_TOOLS_PROFILE
+        options = self.options(execution_profile=legacy)
+        created = self.service.create(
+            document=self.body() | {"execution_profile": legacy},
+            tool_options_snapshot_id=options.tool_options_snapshot_id,
+            tool_binding_ids=[options.options[0].binding_id],
+            **ORIGIN,
+        ).preset
+        self.assertEqual(self.service.get(created.preset_id).execution_profile, legacy)
+        before = self.events()
+        old_options = self.options(created, execution_profile=legacy)
+        with self.assertRaises(FunctionToolPresetError):
+            self.service.replace(
+                preset_id=created.preset_id,
+                expected_revision=created.revision,
+                document=self.body() | {"execution_profile": current},
+                tool_options_snapshot_id=old_options.tool_options_snapshot_id,
+                tool_binding_ids=[old_options.options[0].binding_id],
+                **ORIGIN,
+            )
+        self.assertEqual(self.service.get(created.preset_id), created)
+        self.assertEqual(self.events(), before)
+        new_options = self.options(created, execution_profile=current)
+        self.assertEqual(new_options.model_contract_id, "model.infer.contextual_tools.v3")
+        replaced = self.service.replace(
+            preset_id=created.preset_id,
+            expected_revision=created.revision,
+            document=self.body() | {"execution_profile": current},
+            tool_options_snapshot_id=new_options.tool_options_snapshot_id,
+            tool_binding_ids=[new_options.options[0].binding_id],
+            **ORIGIN,
+        ).preset
+        self.assertEqual(replaced.preset_id, created.preset_id)
+        self.assertNotEqual(replaced.revision, created.revision)
+        self.assertEqual(replaced.execution_profile, current)
+        self.assertEqual(self.service.get(created.preset_id), replaced)
+        self.assertEqual(len(self.events()), len(before) + 1)
+        self.assertFalse(self.computer_calls.exists())
 
     def test_warming_observes_committed_revision_and_failure_preserves_saved_success(self):
         observed = []

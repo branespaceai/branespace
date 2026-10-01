@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import asyncio
 import re
+import time
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Header, Request
@@ -193,10 +195,17 @@ async def initial_function_tool_consent(
     _id(turn_id)
     await _no_body(request)
     query = _query(request, FunctionToolInitialQuery)
-    projection = await _call(
-        endpoint.initial, **surface, session_id=session_id, turn_id=turn_id, **query.model_dump()
+    response = await _observe(
+        request,
+        endpoint.initial,
+        schema=FunctionToolInitialResponse,
+        revision_field="revision",
+        terminal_states=("finished", "unavailable", "outcome_unknown"),
+        **surface,
+        session_id=session_id,
+        turn_id=turn_id,
+        **query.model_dump(),
     )
-    response = _response(FunctionToolInitialResponse, projection)
     if response.session_id != session_id or response.turn_id != turn_id:
         _response_unavailable()
     return _json(response)
@@ -291,8 +300,14 @@ async def function_tool_operation_approval(job_id: str, request: Request, contro
     _id(job_id)
     await _no_body(request)
     query = _query(request, FunctionToolApprovalQuery)
-    projection = await _call(endpoint.tool_approval, **surface, job_id=job_id, **query.model_dump())
-    response = _response(FunctionToolApprovalResponse, projection)
+    response = await _observe(
+        request,
+        endpoint.tool_approval,
+        schema=FunctionToolApprovalResponse,
+        **surface,
+        job_id=job_id,
+        **query.model_dump(),
+    )
     if (
         response.job_id != job_id
         or response.presenter_session_id != query.tool_presenter_session_id
@@ -340,8 +355,14 @@ async def computer_artifact_approval(job_id: str, request: Request, controls: Co
     _id(job_id)
     await _no_body(request)
     query = _query(request, FunctionToolApprovalQuery)
-    result = await _call(endpoint.artifact_approval, **surface, job_id=job_id, **query.model_dump())
-    response = _response(ComputerArtifactApprovalResponse, result)
+    response = await _observe(
+        request,
+        endpoint.artifact_approval,
+        schema=ComputerArtifactApprovalResponse,
+        **surface,
+        job_id=job_id,
+        **query.model_dump(),
+    )
     if (
         response.job_id != job_id
         or response.presenter_session_id != query.tool_presenter_session_id
@@ -376,6 +397,53 @@ async def decide_computer_artifact(
     if response.approval_id != approval_id or response.job_id != job_id:
         _response_unavailable()
     return _json(response)
+
+
+async def _observe(
+    request,
+    operation,
+    *,
+    schema,
+    after_revision,
+    wait_ms,
+    revision_field="approval_revision",
+    terminal_states=("closed",),
+    **inputs,
+):
+    """Wait only in the HTTP task; each snapshot retains exact owner authority.
+
+    These GET bodies have already been consumed. Disconnect or cancellation
+    ends observation, never an approval decision or the underlying Run.
+    """
+    deadline = time.monotonic() + wait_ms / 1000
+    disconnected = asyncio.create_task(_wait_for_disconnect(request))
+    try:
+        while True:
+            value = _response(
+                schema,
+                await _call(operation, after_revision=after_revision, wait_ms=0, **inputs),
+            )
+            remaining = deadline - time.monotonic()
+            if (
+                getattr(value, revision_field) > after_revision
+                or value.state in terminal_states
+                or remaining <= 0
+                or disconnected.done()
+            ):
+                return value
+            done, _ = await asyncio.wait((disconnected,), timeout=min(1.0, remaining))
+            if done:
+                return value
+    finally:
+        disconnected.cancel()
+        await asyncio.gather(disconnected, return_exceptions=True)
+
+
+async def _wait_for_disconnect(request):
+    # Await the consumed GET's receive channel directly: is_disconnected()'s
+    # cancelled nonblocking read cannot observe all middleware receive streams.
+    while (await request.receive())["type"] != "http.disconnect":
+        pass
 
 
 async def _call(operation, **inputs):

@@ -13,12 +13,14 @@ from branespace.data_layer.sqlite.database.manager import (
 from branespace.data_layer.sqlite.governance.command_idempotency import (
     SQLiteCommandIdempotencyRegistry,
 )
+from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.governance.command_idempotency import (
     CommandIdempotencyRecord,
     CommandIdempotencyReservationResult,
     CommandIdempotencyScope,
     CommandIdempotencyValidationError,
 )
+from branespace.kernel.ports.substrate.transactions import TransactionError
 
 
 class CommandIdempotencyCommandError(RuntimeError):
@@ -40,8 +42,14 @@ def _with_registry[T](
 
     try:
         with closing(connect_existing_database(db_path)) as connection:
-            return callback(SQLiteCommandIdempotencyRegistry(connection))
-    except (*DATABASE_OPERATION_ERRORS, CommandIdempotencyValidationError) as exc:
+            registry = SQLiteCommandIdempotencyRegistry(connection)
+            if operation == "read":
+                return callback(registry)
+            # Receipt mutations share FIFO admission with the commands whose
+            # outcomes they record. A returned receipt also requires COMMIT.
+            with SQLiteUnitOfWork(connection).transaction():
+                return callback(registry)
+    except (*DATABASE_OPERATION_ERRORS, CommandIdempotencyValidationError, TransactionError) as exc:
         raise CommandIdempotencyCommandError(
             f"Command idempotency {operation} failed: {exc}"
         ) from exc

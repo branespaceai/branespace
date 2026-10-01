@@ -26,6 +26,7 @@ from branespace.kernel.domain.computer.resources.artifact_acquisition import (
 )
 from branespace.kernel.domain.substrate.branes import RelationParticipant, RelationTargetType
 from branespace.kernel.domain.tools.agent.authority.scopes import (
+    INSTRUCTION_CONTEXT_FUNCTION_TOOLS_PROFILE,
     OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE,
 )
 
@@ -103,8 +104,10 @@ def validate_acquisition_move_metadata(payload: Any) -> Mapping[str, Any]:
     value = exact_object(payload, _METADATA_FIELDS, "computer artifact Move metadata")
     schema(value, ACQUISITION_MOVE_METADATA_SCHEMA_ID)
     common_durable_identity(value)
-    literal(
-        "execution_profile", value["execution_profile"], OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE
+    enum(
+        "execution_profile",
+        value["execution_profile"],
+        {OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE, INSTRUCTION_CONTEXT_FUNCTION_TOOLS_PROFILE},
     )
     literal("move_role", value["move_role"], "computer_artifact_acquisition")
     for key in ("authority_scope_schema_id", "computer_provider_id", "computer_provider_plugin_id"):
@@ -174,8 +177,10 @@ class ComputerArtifactAcquisitionTerminal:
     def __post_init__(self) -> None:
         value = exact_object(self.payload, _TERMINAL_FIELDS, "computer artifact terminal")
         schema(value, ACQUISITION_TERMINAL_SCHEMA_ID)
-        literal(
-            "execution_profile", value["execution_profile"], OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE
+        enum(
+            "execution_profile",
+            value["execution_profile"],
+            {OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE, INSTRUCTION_CONTEXT_FUNCTION_TOOLS_PROFILE},
         )
         for key in (
             "invocation_id",

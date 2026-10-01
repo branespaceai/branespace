@@ -119,14 +119,23 @@ export async function queryRelevanceSemanticRecordNeighborhood(
     domainRecordAuthorities,
     options.signal,
   );
+  // The conversation lane already queries message relevance. Narrow this
+  // independent presentation read before provider dispatch, so message hits
+  // neither repeat that work nor consume the bounded record result space.
+  const sourcePluginIds = [...new Set(initialCatalog.recordTypes.map(type => type.declaringPluginId))].sort();
+  if (sourcePluginIds.length === 0) {
+    throw new SpatialRelevanceQueryError("no_routes", "No record relevance sources are available.");
+  }
+  if (sourcePluginIds.length > 64) throw new TypeError("Record relevance source bound is invalid.");
   let response: unknown;
   try {
     response = await client.post("/api/v1/relevance-federations/query", {
-      errorDetails: { 425: ["relevance.indexing_pending"], 429: ["relevance.query_busy"] },
+      errorDetails: { 425: ["relevance.indexing_pending", "relevance.source_refresh_pending"], 429: ["relevance.query_busy"] },
       body: {
         focus_session_id: focusSessionId,
         ...(focusTurnId === null ? {} : { focus_turn_id: focusTurnId }),
         max_results: resultLimit,
+        source_plugin_ids: sourcePluginIds,
       },
       signal: options.signal,
       maxResponseBytes: MAX_RESPONSE_BYTES,
@@ -455,6 +464,8 @@ function lineageAdmitsRecord(
 
 function classifyQueryFailure(error: unknown): SpatialRelevanceQueryError | SpatialRelevanceQueryBusy | SpatialRelevanceIndexingPending {
   if (error instanceof SpatialRelevanceQueryError) return error;
+  if (error instanceof ApiClientError && error.status === 425 &&
+    error.detailCode === "relevance.source_refresh_pending") return new SpatialRelevanceQueryBusy();
   if (error instanceof ApiClientError && error.status === 425 &&
     error.detailCode === "relevance.indexing_pending") return new SpatialRelevanceIndexingPending();
   if (error instanceof ApiClientError && error.status === 429 &&

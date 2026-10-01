@@ -178,10 +178,10 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         self.assertEqual(plugin_files, ["catalog.json", "plugin.json"])
         self.assertEqual(manifest["id"], "ai.branespace.core.models")
         self.assertEqual(manifest["entrypoints"], {})
-        self.assertEqual(manifest["version"], "0.1.5")
+        self.assertEqual(manifest["version"], "0.1.6")
         self.assertEqual(manifest["capabilities"]["provides"], [])
         self.assertEqual(manifest["capabilities"]["requires"], [])
-        self.assertEqual(len(manifest["capabilities"]["contracts"]), 8)
+        self.assertEqual(len(manifest["capabilities"]["contracts"]), 9)
         contracts = {
             contract["contract_id"]: contract for contract in manifest["capabilities"]["contracts"]
         }
@@ -196,6 +196,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 "model.infer.contextual_tools.v1",
                 "model.infer.structured.v1",
                 "model.infer.contextual_tools.v2",
+                "model.infer.contextual_tools.v3",
             },
         )
         model_contract = contracts["model.infer.v1"]
@@ -278,6 +279,12 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 "model.infer.contextual_tools.v2",
                 "model.infer.semantics.contextual_tools.v2",
                 "model.infer.request.contextual_tools.v2",
+                "model.infer.response.tools.v1",
+            ),
+            (
+                "model.infer.contextual_tools.v3",
+                "model.infer.semantics.contextual_tools.v3",
+                "model.infer.request.contextual_tools.v3",
                 "model.infer.response.tools.v1",
             ),
         ):

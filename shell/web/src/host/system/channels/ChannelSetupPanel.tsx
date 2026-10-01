@@ -145,7 +145,7 @@ export function ChannelSetupPanel(props: { module: ChannelModule; operations: Ch
     } catch {
       if (!props.signal.aborted) {
         if (pending.operation === "review_inspect") {
-          setNotice({ tone: "error", text: "Could not load conversations. Use Back to check this Mac's Messages read access, then choose a conversation again. This step does not send messages or pair a conversation." });
+          setNotice({ tone: "error", text: "Could not load conversations. Use Back to check the host computer's channel setup, then choose a conversation again. This step does not send messages or pair a conversation." });
         } else {
           setUncertain({ message: "The action's outcome is uncertain. It will not be retried. Check connection status and the destination before starting new work." });
         }
@@ -198,7 +198,7 @@ export function ChannelSetupPanel(props: { module: ChannelModule; operations: Ch
 
   return <section class="channel-setup" aria-label="Message channel setup">
     <div class="channel-setup__intro">
-      <p>Talk with your Agent from your phone. This Mac runs the connection while Branespace is running.</p>
+      <p>Talk with your Agent from your phone. The computer running Branespace hosts the connection.</p>
       <UiAsyncButton variant="secondary" disabled={blocked()} onClick={refresh}>Refresh connection</UiAsyncButton>
     </div>
     <Show when={uncertain()}>{message => <UiAlert severity="warning" title="An earlier action has an uncertain outcome">
@@ -217,7 +217,7 @@ export function ChannelSetupPanel(props: { module: ChannelModule; operations: Ch
         ].join(" · ")}</td></tr>
       </UiKeyValueTable>
       <Show when={route.state === "enabled"}>
-        <p class="channel-setup__hint">You can close this window. Listening continues while Branespace runs; keep this Mac awake.</p>
+        <p class="channel-setup__hint">You can close this window. Listening continues while Branespace runs; keep the host computer awake.</p>
         <Show when={route.direction === "self"} fallback={<p>Send <code>Hello</code> from your phone, or <code>/status</code> to check current work.</p>}>
           <p>In self-chat, start every message with <code>!brane </code>. Send <code>!brane Hello</code> from your phone, or <code>!brane /status</code> to check current work.</p>
         </Show>
@@ -265,7 +265,7 @@ export function ChannelSetupPanel(props: { module: ChannelModule; operations: Ch
       <Button variant="secondary" disabled={blocked()} onClick={() => { setPairing(true); setStep("native"); }}>Pair another conversation</Button>
     }>
       <Show when={!review()}><section ref={pairingElement} tabindex="-1" class="channel-setup__section" aria-label="Pair a conversation">
-        <h3>{step() === "native" ? "1. Prepare this Mac" : "2. Choose your conversation and Agent"}</h3>
+        <h3>{step() === "native" ? "1. Prepare the host computer" : "2. Choose your conversation and Agent"}</h3>
         <Show when={step() === "native"} fallback={<>
           <ChannelSelect label="Conversation type" value={direction()} disabled={blocked()}
             options={[{ value: "self", label: "My own account (chat with myself)" }, { value: "incoming", label: "Another account" }]}
@@ -282,16 +282,16 @@ export function ChannelSetupPanel(props: { module: ChannelModule; operations: Ch
           <Show when={catalog() && profiles().length === 0}><UiAlert severity="info">Create a working Agent Profile in System → Profiles, then refresh this connection.</UiAlert></Show>
           <fieldset class="channel-setup__consents" disabled={blocked()}><legend>Allow this conversation to</legend>
             <ChannelConsent label="Send requests to my Agent" description="Messages start work with the selected Profile and its model and context permissions." checked={submit()} onChange={setSubmit} disabled={blocked()} />
-            <ChannelConsent label="Receive replies and status" description="Final responses and status leave this Mac through the messaging service." checked={reply()} onChange={setReply} disabled={blocked()} />
-            <ChannelConsent label="Receive action details and approve" description="Complete action details leave this Mac. Each approval applies once and cannot expand existing permissions." checked={approval()} onChange={setApproval} disabled={blocked()} />
+            <ChannelConsent label="Receive replies and status" description="Final responses and status leave the host computer through the messaging service." checked={reply()} onChange={setReply} disabled={blocked()} />
+            <ChannelConsent label="Receive action details and approve" description="Complete action details leave the host computer. Each approval applies once and cannot expand existing permissions." checked={approval()} onChange={setApproval} disabled={blocked()} />
           </fieldset>
           <p class="channel-setup__hint">Requests and replies are required to connect; phone approvals are optional. With phone approvals enabled, computer actions ask each time. The next review shows the exact local limits.</p>
           <div class="channel-setup__actions"><Button variant="secondary" disabled={blocked()} onClick={() => setStep("native")}>Back</Button>
             <UiAsyncButton variant="primary" disabled={blocked() || destinationIndex() === "" || !selectedDestination() || !selectedProfile() || !submit() || !reply()} onClick={pair}>Review pairing</UiAsyncButton></div>
         </>}>
-          <Show when={native()} fallback={<p>Checking this Mac…</p>}>{status => <>
+          <Show when={native()} fallback={<p>Checking the host computer…</p>}>{status => <>
             <p>{status().message}</p>
-            <UiKeyValueTable label="Mac readiness" compact><For each={status().checks}>{check => <tr>
+            <UiKeyValueTable label="Host computer readiness" compact><For each={status().checks}>{check => <tr>
               <th scope="row">{check.title}</th><td><span>{check.state.replaceAll("_", " ")}</span><Show when={check.detail}><p class="channel-setup__hint">{check.detail}</p></Show></td>
             </tr>}</For></UiKeyValueTable>
             <For each={status().actions}>{action => <div class="channel-setup__native-action"><UiAsyncButton variant="secondary"

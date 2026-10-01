@@ -1,0 +1,19 @@
+/* The instrument face: B612, the open cockpit-screen typeface, self-hosted
+   from the public folder with its licence beside it (B612-OFL.txt). Text
+   falls back to the system mono stack until the face has loaded. */
+
+@font-face {
+  font-family: "B612";
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url("/B612-Regular.ttf") format("truetype");
+}
+
+@font-face {
+  font-family: "B612";
+  font-style: normal;
+  font-weight: 700;
+  font-display: swap;
+  src: url("/B612-Bold.ttf") format("truetype");
+}

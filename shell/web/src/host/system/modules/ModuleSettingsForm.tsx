@@ -16,6 +16,7 @@ export function ModuleSettingsForm(props: ModuleActionTargets & {
   operations: PluginSettingsOperations;
   modelOptions?: CapabilityModelOptionsOperations;
   signal: AbortSignal;
+  onSaved?(): void;
 }) {
   const [snapshot, setSnapshot] = createSignal<PluginSettingsSnapshot>();
   const [draft, setDraft] = createSignal("{}");
@@ -74,6 +75,7 @@ export function ModuleSettingsForm(props: ModuleActionTargets & {
       setSnapshot(result);
       setDraft(formatSettings(result.settings));
       setMessage("Settings saved.");
+      props.onSaved?.();
     } catch (error) {
       if (props.signal.aborted) return;
       await refresh(true);
@@ -99,6 +101,7 @@ export function ModuleSettingsForm(props: ModuleActionTargets & {
           if (!typedEditsDisabled() && !props.signal.aborted) setDraft(formatSettings(value));
         }} />
     </div>
+    <p class="schema-field__description">Saving settings can interrupt active work using this module.</p>
     <Accordion class="br-accordion" collapsible>
       <Accordion.Item class="br-accordion__item" value="document">
         <Accordion.Header class="br-accordion__heading">

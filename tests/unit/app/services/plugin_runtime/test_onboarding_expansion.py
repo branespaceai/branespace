@@ -12,7 +12,6 @@ from unittest.mock import patch
 
 from branespace.app.services.extensions.runtime import (
     APP_LIFECYCLE_READY_SIGNAL,
-    ONBOARDING_RUNTIME_PLUGIN_IDS,
     ActivatedPluginManifestDigest,
     AppLifecycleHookDescriptor,
     OnboardingRuntimeExpansionError,
@@ -35,6 +34,7 @@ from branespace.app.services.extensions.runtime.mounted.mounted_currentness impo
 )
 from branespace.app.services.extensions.runtime.mounted.onboarding_expansion import (
     OnboardingRuntimeRestartRequired,
+    _host_onboarding_plugin_ids,
     current_onboarding_runtime_plugin_ids,
 )
 from branespace.kernel.domain.governance.permissions import RiskClass
@@ -212,7 +212,7 @@ class OnboardingRuntimeExpansionTests(unittest.TestCase):
             load.assert_called_once_with(
                 home=home,
                 plugin_source_roots=roots,
-                included_plugin_ids=ONBOARDING_RUNTIME_PLUGIN_IDS,
+                included_plugin_ids=_host_onboarding_plugin_ids(),
             )
 
     def test_ephemeral_load_rejects_failure_of_required_plugin(self) -> None:

@@ -17,6 +17,11 @@ def read_plugin_catalog_metadata(manifest_path: str | Path, plugin_id: str) -> d
     prose in its existing registry directory instead. Never follow a sidecar
     symlink or block on a pipe/device, and never include arbitrary files.
     """
+    if any(
+        type(getattr(os, name, None)) is not int or getattr(os, name) == 0
+        for name in ("O_DIRECTORY", "O_NOFOLLOW", "O_NONBLOCK")
+    ):
+        return {}
     try:
         parent = os.open(Path(manifest_path).parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
         try:
@@ -59,5 +64,5 @@ def read_plugin_catalog_metadata(manifest_path: str | Path, plugin_id: str) -> d
             if any(ord(char) < 32 and char not in "\n\t" for char in text):
                 return {}
         return {field: value[field].strip() for field in ("summary", "description")}
-    except OSError, ValueError, UnicodeError, RecursionError:
+    except OSError, ValueError, UnicodeError, RecursionError, NotImplementedError:
         return {}

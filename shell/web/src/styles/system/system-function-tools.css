@@ -131,13 +131,19 @@
   font-size: 0.8rem;
   line-height: 1.55;
 }
+.function-tool-grants[data-dialog-review] { padding: 0; border: 0; }
+.function-tool-grants__steps { display: flex; flex-wrap: wrap; gap: 10px 24px; list-style: none; padding: 0 0 14px; margin: 0; border-bottom: 1px solid var(--br-border); }
+.function-tool-grants__steps li { display: flex; align-items: center; gap: 7px; color: var(--br-text-muted); font-size: .74rem; }
+.function-tool-grants__steps li[aria-current="step"] { color: var(--br-text); font-weight: 600; }
+.function-tool-grants__steps li > span { display: grid; place-items: center; width: 24px; height: 24px; border: 1px solid var(--br-border); border-radius: 50%; }
+.function-tool-grants__steps li[aria-current="step"] > span { color: var(--br-accent); border-color: var(--br-accent); }
+.function-tool-grants__steps .br-icon { width: 18px; height: 18px; }
 .function-tool-grants p,
 .function-tool-grants h5 {
   margin: 0;
 }
 .function-tool-grants h5 { font-size: 0.95rem; }
 .function-tool-grants__heading,
-.function-tool-grants__limits,
 .function-tool-grants__requirement-heading {
   display: flex;
   align-items: center;
@@ -146,7 +152,10 @@
   gap: 8px 16px;
 }
 .function-tool-grants__limits {
-  justify-content: flex-start;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 12px;
   color: var(--br-text-muted);
   font-size: 0.75rem;
 }
@@ -175,19 +184,31 @@
 .function-tool-grants__requirements > li + li { border-top: 1px solid var(--br-border); }
 .function-tool-grants__requirements .system-action { justify-self: start; }
 .function-tool-grants__destination { color: var(--br-text-muted); font-size: 0.74rem; }
-.function-tool-grants__status { color: var(--br-text-muted); font-size: 0.74rem; white-space: nowrap; }
 .function-tool-grants__permission-details { font-size: 0.75rem; }
-.function-tool-grants__permission-details > :not(summary) { margin-top: 8px; }
+.function-tool-grants .br-collapsible { margin-top: 0; min-width: 0; }
+.function-tool-grants .br-collapsible__content[data-closed] { display: none; }
+.function-tool-grants__detail-body { display: grid; gap: 10px; padding: 8px 0; }
 .function-tool-grants__requirements dl { margin-block: 8px 0; }
 .function-tool-grants__requirements dt { color: var(--br-text-muted); }
 .function-tool-grants__requirements dd { margin: 0 0 8px; font-family: var(--br-font-mono); font-size: 0.7rem; }
-.function-tool-grants__allow { justify-self: start; }
+.function-tool-grants__actions { display: grid; gap: 12px; font-size: .8rem; line-height: 1.55; }
+.function-tool-grants__actions p { margin: 0; }
+.function-tool-grants > .function-tool-grants__actions { padding-block: 14px; border-top: 1px solid var(--br-border); }
+.function-tool-grants__action-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.function-tool-grants__action-row > :only-child { margin-left: auto; }
+.function-tool-grants__confirm { display: flex; align-items: center; justify-content: flex-end; gap: 12px; flex: 1; }
+.function-tool-grants__confirm > span { max-width: 22ch; color: var(--br-text-muted); font-size: .72rem; }
+.function-tool-grants__allow { flex-shrink: 0; }
+.profile-access-footer > .br-button { display: block; margin-left: auto; }
 .function-tool-grants__disclosure { font-size: 0.75rem; }
 .function-tool-grants__secondary { padding-top: 12px; border-top: 1px solid var(--br-border); }
-.function-tool-grants__secondary > :not(summary) { margin-top: 12px; }
-.function-tool-grants summary { cursor: pointer; }
-.function-tool-grants__secondary > summary { font-weight: 550; }
+.function-tool-grants__secondary > .br-collapsible__trigger { font-weight: 550; color: var(--br-text); }
 .function-tool-grants__remembered h5 { display: none; }
 .function-tool-grants__ready { font-weight: 550; }
+@media (max-width: 540px) {
+  .function-tool-grants__confirm { flex-wrap: wrap; justify-content: flex-end; }
+  .function-tool-grants__confirm > span { max-width: none; flex-basis: 100%; text-align: right; }
+  .function-tool-grants__action-row > .br-button { align-self: flex-end; }
+}
 
 }

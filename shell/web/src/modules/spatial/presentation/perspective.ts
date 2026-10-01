@@ -1,6 +1,8 @@
 import { type AgenticSpatialSurfaceV3, type SpatialSemanticItem } from "../../../contracts/relevance/spatial";
-import { mountThreeSpatialRenderer } from "../scene/renderer/threeRenderer";
-import type { SpatialRendererInteraction, SpatialRendererProjection, ThreeSpatialRenderer } from "../scene/renderer/contracts";
+import { mountThreeSpatialRenderer } from "../scene/renderer/host/threeRenderer";
+import type { SpatialRendererInteraction, SpatialRendererProjection, ThreeSpatialRenderer,
+  SpatialRendererInstrument,
+} from "../scene/renderer/host/contracts";
 import { SpatialChrome } from "./chrome";
 import { clamp, restoreAttribute } from "./dom";
 interface PerspectiveInteractions {
@@ -47,6 +49,7 @@ export class SpatialPerspective {
   #gpuOmittedSemanticIds = new Set<string>();
   #projection: SpatialRendererProjection | undefined;
   #interaction: SpatialRendererInteraction = {};
+  #instrument: SpatialRendererInstrument | undefined;
   readonly #reducedMotion = typeof window === "undefined" ? undefined : window.matchMedia?.(
     "(prefers-reduced-motion: reduce)"
   );
@@ -122,6 +125,7 @@ export class SpatialPerspective {
         this.syncProjection(this.#projection);
       renderer?.setMode(this.#fullSpatial ? this.#layoutMode : "reader");
       this.#threeRenderer?.setInteraction(this.#interaction);
+      if (this.#instrument !== undefined) this.#threeRenderer?.setInstrument(this.#instrument);
       this.updateFieldTransform();
       if (renderer !== undefined && this.#fullSpatial) {
         this.chrome.rotateLeft.hidden = true;
@@ -147,6 +151,7 @@ export class SpatialPerspective {
     });
     this.chrome.mode.addEventListener("click", () => this.toggleMode(), { signal });
     this.chrome.layout.addEventListener("click", () => this.toggleLayout(), { signal });
+    this.chrome.table.addEventListener("click", () => this.frameTable(), { signal });
     this.chrome.rotateLeft.addEventListener("click", () => this.rotateBy(-18), { signal });
     this.chrome.rotateRight.addEventListener("click", () => this.rotateBy(18), { signal });
     this.chrome.zoomOut.addEventListener("click", () => this.zoomBy(-0.1), { signal });
@@ -183,6 +188,12 @@ export class SpatialPerspective {
   syncInteraction(interaction: SpatialRendererInteraction): void {
     this.#interaction = interaction;
     this.#threeRenderer?.setInteraction(interaction);
+  }
+
+  /** The interactive view in hand, so the scene attaches to its particle. */
+  setInstrument(instrument: SpatialRendererInstrument | undefined): void {
+    this.#instrument = instrument;
+    this.#threeRenderer?.setInstrument(instrument);
   }
 
   focus(id: string): void { this.#threeRenderer?.focus(id); }
@@ -273,11 +284,16 @@ export class SpatialPerspective {
     this.surface.composerRoot.hidden = true;
     this.surface.composerRoot.inert = true;
     this.surface.composerRoot.setAttribute("aria-hidden", "true");
+    // The scene opens with nothing lit: a preview the reader still held
+    // under the pointer must not arrive as a hovered particle. A selection
+    // is a deliberate act and stays.
+    this.callbacks.clearHover();
     renderer.setMode(this.#layoutMode);
     this.callbacks.setCardsHidden(false);
     this.callbacks.renderInspector();
     this.updateModeControl(true);
     this.chrome.layout.hidden = false;
+    this.chrome.table.hidden = false;
     this.chrome.rotateLeft.hidden = true;
     this.chrome.rotateRight.hidden = true;
     this.chrome.zoomOut.hidden = true;
@@ -310,6 +326,7 @@ export class SpatialPerspective {
     this.callbacks.renderInspector();
     this.updateModeControl(false);
     this.chrome.layout.hidden = true;
+    this.chrome.table.hidden = true;
     this.chrome.rotateLeft.hidden = true;
     this.chrome.rotateRight.hidden = true;
     this.chrome.zoomOut.hidden = true;
@@ -522,7 +539,13 @@ export class SpatialPerspective {
   }
 
   private onWindowKeyDown(event: KeyboardEvent): void {
-    if (event.key !== "Escape" || !this.isVisible()) {
+    if (!this.isVisible()) {
+      return;
+    }
+    if (this.#fullSpatial && this.onTargetingKey(event)) {
+      return;
+    }
+    if (event.key !== "Escape") {
       return;
     }
     if (!this.#fullSpatial && this.chrome.alternative.open) {
@@ -546,10 +569,66 @@ export class SpatialPerspective {
     }
   }
 
+  /**
+   * Targeting keys in the full scene: the arrows walk the bracket reticle
+   * across the related particles in their ranked order, Enter opens the
+   * targeted one and Escape lets it go. Typing fields and modifier chords
+   * are left alone, and the walk previews exactly as a hover would.
+   */
+  private onTargetingKey(event: KeyboardEvent): boolean {
+    if (event.altKey || event.ctrlKey || event.metaKey || isEditable(event.target)) {
+      return false;
+    }
+    const satellites = this.#projection?.satellites ?? [];
+    const targeted = this.#interaction.hoveredSatelliteId;
+    if (event.key === "ArrowRight" || event.key === "ArrowLeft") {
+      if (satellites.length === 0) {
+        return false;
+      }
+      const step = event.key === "ArrowRight" ? 1 : -1;
+      const current = targeted ?? this.#interaction.selectedSatelliteId;
+      const index = current === undefined ? -1 : satellites.findIndex((satellite) => satellite.id === current);
+      const nextIndex = (index + step + satellites.length * 2) % satellites.length;
+      const next = satellites[nextIndex]!;
+      event.preventDefault();
+      this.callbacks.previewSatellite(next.id);
+      this.chrome.announce(`Target ${nextIndex + 1} of ${satellites.length}: ${next.title}.`);
+      return true;
+    }
+    if (event.key === "t" || event.key === "T") {
+      event.preventDefault();
+      this.frameTable();
+      return true;
+    }
+    if (event.key === "Enter" && targeted !== undefined) {
+      event.preventDefault();
+      void this.callbacks.selectSatellite(targeted);
+      return true;
+    }
+    if (event.key === "Escape" && targeted !== undefined) {
+      event.preventDefault();
+      this.callbacks.previewSatellite(undefined);
+      this.chrome.announce("Target released.");
+      return true;
+    }
+    return false;
+  }
+
+  private frameTable(): void {
+    if (!this.#fullSpatial) return;
+    this.#threeRenderer?.frameTable();
+    this.chrome.announce("Table view.");
+  }
+
   private isVisible(): boolean {
     const pane = this.chrome.root.closest<HTMLElement>(".workspace-pane");
     return pane?.hidden !== true && this.chrome.root.isConnected;
   }
+}
+
+function isEditable(target: EventTarget | null): boolean {
+  return target instanceof HTMLElement &&
+    (target.isContentEditable || /^(?:INPUT|TEXTAREA|SELECT)$/u.test(target.tagName));
 }
 function helixPosition(index: number, count: number, rotationDegrees: number) {
   const angle = index * 0.82 + Math.PI / 2 + degreesToRadians(rotationDegrees);

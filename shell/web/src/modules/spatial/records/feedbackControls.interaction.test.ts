@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { FeedbackAssessment, FeedbackOperations, FeedbackSubject } from "../../../contracts/feedback/feedback";
 import { feedbackControls } from "./feedbackControls";
+import { FeedbackVisibility } from "../filtering/feedbackVisibility";
 
 const subject: FeedbackSubject = { kind: "context_usefulness",
   context: { authorityId: "messages/local", braneId: "conversation", versionId: "revision-1" },
@@ -150,5 +151,33 @@ describe("contextual feedback", () => {
     resolve(null);
     await vi.waitFor(() => expect(root.textContent).toContain("Could not confirm"));
     expect(setFeedback).not.toHaveBeenCalled();
+  });
+
+  it("ignores a secondary control's old inspection after an uncertain clear", async () => {
+    const strong: FeedbackAssessment = { direction: -1, strength: 3, revision: 1,
+      observedTargetVersionId: subject.target.versionId };
+    let finishSecondary!: (value: FeedbackAssessment) => void;
+    let rejectClear!: (error: Error) => void;
+    const visibility = new FeedbackVisibility(vi.fn(), new AbortController().signal);
+    const inspectFeedback = vi.fn<FeedbackOperations["inspectFeedback"]>()
+      .mockResolvedValueOnce(strong)
+      .mockImplementationOnce(() => new Promise(resolve => { finishSecondary = resolve; }));
+    const setFeedback = vi.fn<FeedbackOperations["setFeedback"]>(() => new Promise((_resolve, reject) => { rejectClear = reject; }));
+    const operations = { inspectFeedback, setFeedback };
+    const primary = feedbackControls({ operations: () => operations, subject: () => subject,
+      visibility, signal: new AbortController().signal });
+    const secondary = feedbackControls({ operations: () => operations, subject: () => subject,
+      visibility, signal: new AbortController().signal });
+    document.body.append(primary, secondary);
+    await vi.waitFor(() => expect(visibility.suppresses(subject)).toBe(true));
+    primary.querySelector<HTMLButtonElement>('[aria-label="Clear feedback"]')!.click();
+    await vi.waitFor(() => expect(setFeedback).toHaveBeenCalledOnce());
+    rejectClear(new Error("lost write response"));
+    await vi.waitFor(() => expect(visibility.suppresses(subject)).toBe(false));
+    finishSecondary(strong);
+    await vi.waitFor(() => expect(secondary.querySelector('[aria-label="Less useful in this conversation"]')
+      ?.getAttribute("aria-pressed")).toBe("true"));
+    expect(visibility.suppresses(subject)).toBe(false);
+    expect(setFeedback).toHaveBeenCalledOnce();
   });
 });

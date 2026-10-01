@@ -68,7 +68,8 @@ export class MessageActions {
     const open = this.options.onOpenProfileDetails;
     const controls = this.options.getRunControls?.();
     if (turn.sessionId !== this.options.sessionId || turn.state !== "failed" ||
-        turn.reasonCode !== "function_tool_initial_unavailable" || !open || !controls ||
+        (turn.reasonCode !== "function_tool_initial_unavailable" &&
+          turn.reasonCode !== "function_tool_context_permission_required") || !open || !controls ||
         !Number.isSafeInteger(controls.computerAllowance) || controls.computerAllowance < 1 ||
         !Number.isSafeInteger(controls.delegationLifetimeSeconds) || controls.delegationLifetimeSeconds < 1) {
       setMessageActionState(button, "error");

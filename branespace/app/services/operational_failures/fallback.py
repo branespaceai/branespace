@@ -203,16 +203,27 @@ def observe_provider_invocation(invoke: Callable[..., Any]) -> Callable[..., Any
     @wraps(invoke)
     def observed(*args: Any, **kwargs: Any) -> Any:
         request = kwargs["request_envelope"]
-        if request.selected_capability_name in ("model.infer", "model.embed", "relevance.query"):
+        # Host contract owners may consume the normalized result themselves.
+        # This private hook supplies no plugin writer or authority to resolve.
+        report = kwargs.pop("_operational_result_reporter", None)
+        if report is not None and not callable(report):
+            raise TypeError("invalid operational result reporter")
+        if report is None and request.selected_capability_name in (
+            "model.infer", "model.embed", "relevance.query"
+        ):
             return invoke(*args, **kwargs)
-        report = _capture_invocation(
-            kwargs["preparation"].app_home,
-            request,
-            kwargs.get("bound_connection_type_id"),
-            invalid_response_is_unknown=kwargs.get("provider_exception_is_outcome_unknown", False),
-        )
+        if report is None:
+            report = _capture_invocation(
+                kwargs["preparation"].app_home,
+                request,
+                kwargs.get("bound_connection_type_id"),
+                invalid_response_is_unknown=kwargs.get("provider_exception_is_outcome_unknown", False),
+            )
         result = invoke(*args, **kwargs)
-        report(result.invocation_state, result.provider_error_reason)
+        try:
+            report(result.invocation_state, result.provider_error_reason)
+        except Exception:
+            _unavailable(kwargs["preparation"].app_home)
         return result
 
     return observed

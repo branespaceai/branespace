@@ -1,4 +1,4 @@
-"""Run-bound MCP review in private custody, with durable consent metadata.
+"""Run-bound tool review in private custody, with durable consent metadata.
 
 The trusted host authors the entire rendering. A Web decision requires the
 separate Job/page presenter key and an acknowledged canonical approval CAS.
@@ -10,7 +10,6 @@ accept an approval Boolean from the caller. Credential-bearing lanes are separat
 from __future__ import annotations
 
 import hashlib
-import time
 from dataclasses import dataclass, field, replace
 from datetime import timedelta
 from threading import Event, RLock, current_thread
@@ -30,6 +29,7 @@ from branespace.app.services.agents.tools.authority.operation_review import rend
 from branespace.app.services.agents.tools.authority.remembered_consent import (
     find_remembered_consent,
     publish_remembered_consent,
+    remembered_consent_scopes,
     require_remembered_consent,
 )
 from branespace.app.services.agents.tools.execution.custody import RunToolCustody
@@ -55,7 +55,6 @@ from branespace.kernel.domain.capabilities.contract_encoding import canonical_js
 from branespace.kernel.domain.tools.agent.authority.approvals import (
     TOOL_DELEGATED_OPERATION_APPROVAL_SCHEMA_ID,
     TOOL_OPERATION_APPROVAL_SCHEMA_ID,
-    TOOL_REMEMBERED_OPERATION_APPROVAL_SCHEMA_ID,
     TOOL_REMOTE_OPERATION_APPROVAL_SCHEMA_ID,
     ToolOperationApproval,
 )
@@ -331,7 +330,8 @@ class FunctionToolOperationApprovals:
                     return self._refuse(proposal, binding, model_call, reason)
             remote = self._admission._remote_tools.get(binding.digest)
             try:
-                observation = None if remote is None else remote._binding_observation()
+                if remote is not None:
+                    remote._binding_observation(admitted_run=True)
                 rendering = self._render(binding, arguments, ordinal)
             except RemoteCatalogDiscoveryUnavailable:
                 self._history(binding, model_move, model_call, arguments, result_limit_bytes)
@@ -339,9 +339,6 @@ class FunctionToolOperationApprovals:
             remaining = min(
                 MAX_OPERATION_APPROVAL_SECONDS,
                 int(journal._run_deadline_monotonic - started),
-                MAX_OPERATION_APPROVAL_SECONDS
-                if observation is None
-                else int((observation.cutoff_ns - time.monotonic_ns()) / 1_000_000_000),
             )
             deadline = min(
                 now + timedelta(seconds=remaining),
@@ -356,7 +353,7 @@ class FunctionToolOperationApprovals:
             value, model = binding.payload, self._admission.model_scope
             approval = ToolOperationApproval(
                 {
-                    "schema_id": TOOL_REMEMBERED_OPERATION_APPROVAL_SCHEMA_ID
+                    "schema_id": remembered.operation_schema_id
                     if remembered is not None
                     else TOOL_DELEGATED_OPERATION_APPROVAL_SCHEMA_ID
                     if delegated is not None
@@ -451,9 +448,7 @@ class FunctionToolOperationApprovals:
                 FunctionToolOperationReview(
                     approval,
                     rendering,
-                    ("conversation", "profile")
-                    if remote is not None and self._remember_context is not None
-                    else (),
+                    remembered_consent_scopes(self, binding),
                 ),
                 proposal,
                 tool,
@@ -621,6 +616,8 @@ class FunctionToolOperationApprovals:
         pending = self._pending
         if pending is None or expected != pending.review.approval:
             raise FunctionToolOperationApprovalUnavailable("tool_operation_review_changed")
+        if remember_scope != "once" and remember_scope not in pending.review.remember_scopes:
+            raise FunctionToolAdmissionError("remembered_consent_unavailable")
         attempted = False
         try:
             with runtime_currentness_transaction(self._admission._transactions) as scope:

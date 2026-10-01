@@ -7,6 +7,7 @@ import {
   TEXT_FUNCTION_TOOLS,
   CONTEXTUAL_FUNCTION_TOOLS,
   OPTIONAL_CONTEXT_FUNCTION_TOOLS,
+  INSTRUCTION_CONTEXT_FUNCTION_TOOLS,
 } from "../../../contracts/functionTools/functionTools";
 import type { WebShellPresenterSessionMetadata } from "../../../contracts/authority/shellAuthority";
 import {
@@ -32,6 +33,7 @@ export interface InitialConsentMaterial {
 }
 export interface OperationConsentMaterial {
   readonly approvalRevision: number;
+  readonly rememberScopes: readonly ("conversation" | "profile")[];
   readonly runId: string;
   readonly workerGeneration: string;
   readonly unsigned: Omit<UnsignedToolOperationProof, "decision">;
@@ -153,7 +155,7 @@ export function parseFunctionToolInitial(
     turn.preset_id !== selection.presetId ||
     turn.preset_revision !== selection.presetRevision ||
     !["disabled", "bound"].includes(plan.memory_mode as string) ||
-    ![TEXT_FUNCTION_TOOLS, CONTEXTUAL_FUNCTION_TOOLS, OPTIONAL_CONTEXT_FUNCTION_TOOLS].includes(
+    ![TEXT_FUNCTION_TOOLS, CONTEXTUAL_FUNCTION_TOOLS, OPTIONAL_CONTEXT_FUNCTION_TOOLS, INSTRUCTION_CONTEXT_FUNCTION_TOOLS].includes(
       plan.execution_profile as never,
     ) ||
     fingerprint !==
@@ -262,10 +264,15 @@ export async function parseFunctionToolOperation(
     return { observation: { state, revision, review: null }, material: null };
   const approval = requireRecord(root.approval, "Tool approval");
   const rememberScopes = root.remember_scopes ?? [];
+  const typedConversation = approval.source_class === "typed_capability" &&
+    approval.authentication_class === "none" &&
+    approval.leaf_scope_schema_id === "agent.tool.execution.authority_scope.v1";
   if (!Array.isArray(rememberScopes) || rememberScopes.length > 2 ||
       new Set(rememberScopes).size !== rememberScopes.length ||
       rememberScopes.some((scope) => !["conversation", "profile"].includes(scope)) ||
-      (rememberScopes.length > 0 && approval.source_class !== "remote_mcp")) throw invalid();
+      (rememberScopes.length > 0 && approval.source_class !== "remote_mcp" &&
+        (!typedConversation || rememberScopes.some(scope => scope !== "conversation")))) throw invalid();
+  const admittedScopes = Object.freeze(rememberScopes) as readonly ("conversation" | "profile")[];
   const approvalId = uuid(approval.approval_id);
   const rendering = trustedRendering(root.rendering, 393_216);
   const renderingDigest = await sha256(new TextEncoder().encode(rendering));
@@ -309,7 +316,7 @@ export async function parseFunctionToolOperation(
       revision,
       review: Object.freeze({
         reviewId: approvalId,
-        rememberScopes: Object.freeze(rememberScopes) as readonly ("conversation" | "profile")[],
+        rememberScopes: admittedScopes,
         fingerprint,
         rendering,
         expiresAt,
@@ -317,6 +324,7 @@ export async function parseFunctionToolOperation(
     },
     material: {
       approvalRevision: revision,
+      rememberScopes: admittedScopes,
       runId,
       workerGeneration: uuid(approval.worker_generation),
       unsigned: {

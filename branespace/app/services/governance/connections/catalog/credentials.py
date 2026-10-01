@@ -1,4 +1,4 @@
-"""Static credential custody for one durably dispatched catalog operation."""
+"""Credential preparation and custody for one explicit catalog operation."""
 
 from __future__ import annotations
 
@@ -12,6 +12,7 @@ from branespace.app.services.extensions.runtime.mounted.mounted_currentness impo
 )
 from branespace.app.services.governance.connections.catalog.authority import (
     RemoteCatalogAuthorityUnavailable,
+    RemoteCatalogOAuthReauthorizationRequired,
 )
 from branespace.app.services.governance.secrets.mcp_bearer_response import (
     MCP_NORMALIZED_RESPONSE_LIMIT,
@@ -37,6 +38,55 @@ from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfW
 from branespace.kernel.domain.substrate.connections import connection_binding_digest
 from branespace.kernel.domain.substrate.secrets import SecretRef
 from branespace.kernel.domain.tools.remote.client_selections import remote_client_selection_id
+
+
+def prepare_catalog_credentials(owner, requirement, deadline, command):
+    """Return whether this attempt confirmed renewal; never infer success from return alone."""
+    if requirement.authority.payload["authorization_binding_digest"] is None:
+        return False
+    from branespace.app.services.governance.authorizations.lifecycle.refresh import (
+        OAuthRefreshUnavailable,
+        refresh_oauth_authorization,
+    )
+    from branespace.plugin_api.contracts.connection_authorization_oauth_v1._authorization.credentials import (
+        POINTER_SCHEMA_ID,
+    )
+    from branespace.plugin_api.contracts.connection_authorization_oauth_v1._protocol.values import (
+        value_digest,
+    )
+
+    authority = owner._authority
+    oauth = authority._oauth(requirement.selection, maintenance=True)
+    if oauth.snapshot.lifecycle.state != "refreshing" and not (
+        oauth.metadata.payload["refresh_available"]
+        and oauth.metadata.payload["expires_at_epoch_ms"] <= deadline + 60_000
+    ):
+        return False
+    owner._require_command_current(command)
+    result = refresh_oauth_authorization(
+        home=authority._home,
+        plugin_source_roots=authority._roots,
+        mounted_runtime=authority._mounted,
+        connection_id=requirement.selection.connection_id,
+        expected_pointer_digest=value_digest(POINTER_SCHEMA_ID, oauth.snapshot.pointer),
+        operation_deadline_epoch_ms=deadline,
+    )
+    if result.lifecycle.state == "action_required":
+        raise RemoteCatalogOAuthReauthorizationRequired("remote_oauth_reauthorization_required")
+    if (
+        result.lifecycle.state != "ready"
+        or result.pointer is None
+        or result.lease.operation_id is not None
+        or result.lease.unresolved
+    ):
+        raise OAuthRefreshUnavailable
+    return (
+        result.operations[-1].state.outcome == "succeeded"
+        and result.binding == oauth.snapshot.binding
+        and all(
+            requirement.authority.payload[key] == value for key, value in oauth.commitments.items()
+        )
+    )
 
 
 def create_catalog_bearer_custody(context):

@@ -37,6 +37,7 @@ from .._protocol.values import (
 CEREMONY_APPROVAL_SCHEMA_ID = "connection.authorization.oauth.ceremony_approval.v1"
 NETWORK_BINDING_SCHEMA_ID = "connection.authorization.oauth.network_binding.v1"
 CEREMONY_MAX_BYTES = 262144
+REGISTRATION_SCOPE_POLICY = "registration_choice_v1"
 CEREMONY_PARENT_FIELDS = DISCOVERY_PARENT_FIELDS | {
     "discovery_approval_digest",
     "registration_record",
@@ -54,20 +55,35 @@ def _invalid():
     raise OAuthContractValidationError("oauth_ceremony_approval_invalid")
 
 
-def ceremony_requested_scopes(*, registration, proof, resource, allow_refresh, previous_scopes=()):
-    """Reviewed defaults plus current server requirements; advertised scopes are not a ceiling."""
+def ceremony_requested_scopes(
+    *,
+    registration,
+    proof,
+    resource,
+    allow_refresh,
+    previous_scopes=(),
+    scope_request_policy=REGISTRATION_SCOPE_POLICY,
+):
+    """Preserve provider choice; named requests retain current and previous requirements."""
+    if scope_request_policy not in (None, REGISTRATION_SCOPE_POLICY):
+        _invalid()
     scopes = set(registration.payload["default_scopes"])
     if type(previous_scopes) is tuple:
         previous_scopes = list(previous_scopes)
     scopes.update(_scopes(bounded_value({"scopes": previous_scopes})["scopes"]))
+    provider_choice = not scopes and scope_request_policy == REGISTRATION_SCOPE_POLICY
     if resource is not None:
         document = OAuthPublicMetadataDocument(resource)
         if document.digest != proof.payload["protected_resource_metadata_digest"]:
             _invalid()
+        if provider_choice:
+            return []
         challenge = document.payload.get("discovery", {}).get("challenge") or {}
         scopes.update(
             challenge.get("scopes", document.payload["public_document"].get("scopes_supported", ()))
         )
+    if provider_choice:
+        return []
     server = proof.payload["authorization_server_metadata_record"]["public_document"]
     if allow_refresh and "offline_access" in server.get("scopes_supported", ()):
         scopes.add("offline_access")
@@ -175,7 +191,13 @@ class OAuthCeremonyApproval:
         recorded_scope_fields = scope_fields & v["parents"].keys()
         if recorded_scope_fields and recorded_scope_fields != scope_fields:
             _invalid()
-        p = record(v["parents"], CEREMONY_PARENT_FIELDS | recorded_scope_fields)
+        policy_fields = {"scope_request_policy"} & v["parents"].keys()
+        if policy_fields and (
+            not recorded_scope_fields
+            or v["parents"]["scope_request_policy"] != REGISTRATION_SCOPE_POLICY
+        ):
+            _invalid()
+        p = record(v["parents"], CEREMONY_PARENT_FIELDS | recorded_scope_fields | policy_fields)
         _parents({k: p[k] for k in DISCOVERY_PARENT_FIELDS})
         for k in CEREMONY_PARENT_FIELDS:
             if k.endswith("_digest"):
@@ -217,6 +239,7 @@ class OAuthCeremonyApproval:
                     resource=p["protected_resource_metadata_record"],
                     allow_refresh=p["allow_refresh"],
                     previous_scopes=p["previously_granted_scopes"],
+                    scope_request_policy=p.get("scope_request_policy"),
                 )
                 if recorded_scope_fields
                 # Earlier canonical reviews requested only the registered defaults.

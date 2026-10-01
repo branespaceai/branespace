@@ -425,7 +425,7 @@ describe("stable Shell authority controller", () => {
         runtimeGenerationId: "runtime-a",
         lifecycleMutation: mutate,
       });
-      const sameGenerationSessions = Array.from({ length: 5 }, (_, index) =>
+      const sameGenerationSessions = Array.from({ length: 18 }, (_, index) =>
         fakeSession(`same-${index}`, { runtimeGenerationId: "runtime-a" }),
       );
       const recovery = fakeRecovery(
@@ -454,13 +454,13 @@ describe("stable Shell authority controller", () => {
         ManagedRuntimeGenerationUnchangedError,
       );
 
-      await vi.advanceTimersByTimeAsync(9_000);
+      await vi.advanceTimersByTimeAsync(75_000);
       await rejected;
       expect(mutate).toHaveBeenCalledOnce();
-      expect(recovery.renew).toHaveBeenCalledTimes(5);
+      expect(recovery.renew).toHaveBeenCalledTimes(18);
       expect(verify).not.toHaveBeenCalled();
       expect(controller.snapshot()).toEqual({
-        generation: 6,
+        generation: 19,
         state: "reconnecting",
       });
     } finally {
@@ -537,9 +537,9 @@ describe("stable Shell authority controller", () => {
         ManagedRuntimeReconciliationPendingError,
       );
 
-      await vi.advanceTimersByTimeAsync(10_000);
+      await vi.advanceTimersByTimeAsync(75_000);
       await rejected;
-      expect(recovery.renew).toHaveBeenCalledTimes(5);
+      expect(recovery.renew).toHaveBeenCalledTimes(18);
       expect(controller.snapshot().state).toBe("reconnecting");
       expect(first.activatePlugin).toHaveBeenCalledOnce();
 

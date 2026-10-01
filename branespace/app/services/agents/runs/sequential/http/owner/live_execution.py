@@ -650,6 +650,7 @@ class ProductionSequentialHttpConsumedRunExecutor:
         "_classifier",
         "_computer_process_gates",
         "_generated_artifact_handoff",
+        "_model_input_capture",
     )
 
     def __init__(
@@ -660,6 +661,7 @@ class ProductionSequentialHttpConsumedRunExecutor:
         computer_process_gates: ComputerExecutionProcessGates,
         metadata_classifier: SequentialHttpDurableMetadataClassifier,
         generated_artifact_handoff: SequentialGeneratedArtifactHandoff,
+        model_input_capture=None,
     ) -> None:
         if (
             not isinstance(app_home, Path)
@@ -677,6 +679,7 @@ class ProductionSequentialHttpConsumedRunExecutor:
         self._computer_process_gates = computer_process_gates
         self._classifier = metadata_classifier
         self._generated_artifact_handoff = generated_artifact_handoff
+        self._model_input_capture = model_input_capture
 
     def execute_consumed_run(
         self,
@@ -747,6 +750,7 @@ class ProductionSequentialHttpConsumedRunExecutor:
                     live_control_ready=publish_live_control,
                     activity_sink=exact_activity_sink,
                     output_workspace=operation_workspace,
+                    model_input_capture=self._model_input_capture,
                 )
             if execution.job_id != identity.job_id or execution.run_id != identity.run_id:
                 raise RuntimeError(HTTP_OWNER_UNAVAILABLE)

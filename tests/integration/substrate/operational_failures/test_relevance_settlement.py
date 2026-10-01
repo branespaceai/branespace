@@ -37,6 +37,26 @@ class IndexingSettlementTests(TestCase):
         operational_fixtures.RelevanceOperationalFailureTests._fail_before_dispatch
     )
 
+    def test_raw_database_failure_diagnostic_before_session_exit_is_content_free(self):
+        native = sqlite3.OperationalError("private SQL, account, path and credential")
+        native.sqlite_errorcode = sqlite3.SQLITE_BUSY
+        native.sqlite_errorname = "private forged error name"
+        with self.assertLogs(diagnostics._LOGGER, level="WARNING") as captured:
+            diagnostics.report_maintenance_failure(None, native, stage="settle_receipt")
+        self.assertIn("database_errors=SQLITE_BUSY:5", captured.output[0])
+        self.assertNotIn("private", captured.output[0])
+        self.assertIsNone(captured.records[0].exc_info)
+
+    def test_raw_database_lookalikes_are_not_trusted_for_diagnostics(self):
+        custom = type("private_sqlite_error", (sqlite3.OperationalError,), {})
+        for error in (RuntimeError("private text"), custom("private text")):
+            error.sqlite_errorcode = sqlite3.SQLITE_BUSY
+            error.sqlite_errorname = "SQLITE_BUSY"
+            with self.assertLogs(diagnostics._LOGGER, level="WARNING") as captured:
+                diagnostics.report_maintenance_failure(None, error, stage="settle_receipt")
+            self.assertIn("database_errors=unavailable", captured.output[0])
+            self.assertNotIn("private", captured.output[0])
+
     def test_database_diagnostic_prints_only_validated_backend_codes(self):
         native = sqlite3.OperationalError("private SQL, account, path and credential")
         native.sqlite_errorcode = sqlite3.SQLITE_BUSY
@@ -204,7 +224,7 @@ class IndexingSettlementTests(TestCase):
                 diagnostics.report_maintenance_failure(None, error, stage="drive")
         message = captured.records[0].getMessage()
         self.assertIn("exception_families=Exception,ValueError", message)
-        self.assertIn("host_sites=app.services.relevance.example:2", message)
+        self.assertIn("host_sites=unavailable", message)
         self.assertNotIn("private", message)
         self.assertNotIn(diagnostics._CORE_PREFIX, message)
         self.assertIsNone(captured.records[0].exc_info)

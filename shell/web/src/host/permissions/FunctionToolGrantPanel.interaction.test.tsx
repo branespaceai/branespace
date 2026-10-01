@@ -69,6 +69,7 @@ function fixture() {
   };
   const openSettings = vi.fn();
   const reviewTools = vi.fn();
+  const openConnectionTools = vi.fn();
   const busy = vi.fn();
   const host = document.createElement("div");
   document.body.append(host);
@@ -82,12 +83,13 @@ function fixture() {
           runControls={runControls}
           onOpenRunControls={openSettings}
           onReviewTools={reviewTools}
+          onOpenConnectionTools={openConnectionTools}
         />
       ),
       host,
     ),
   );
-  return { host, operations, setOperations, setProfile, busy, runControls, setRunControls, openSettings, reviewTools };
+  return { host, operations, setOperations, setProfile, busy, runControls, setRunControls, openSettings, reviewTools, openConnectionTools };
 }
 function button(host: HTMLElement, name: string) {
   const result = [...host.querySelectorAll<HTMLButtonElement>("button")].find(
@@ -97,13 +99,93 @@ function button(host: HTMLElement, name: string) {
   if (!result) throw new Error(`Button missing: ${name}`);
   return result;
 }
-const reviewButton = (host: HTMLElement) => host.querySelector<HTMLButtonElement>(".function-tool-grants__heading button")!;
+const reviewButton = (host: HTMLElement) => host.querySelector<HTMLButtonElement>(".function-tool-grants__review")!;
 const authorizeButton = (host: HTMLElement) => host.querySelector<HTMLButtonElement>(".function-tool-grants__allow")!;
 const flush = async () => {
   for (let step = 0; step < 12; step += 1) await Promise.resolve();
 };
 
+function memoryReview(version: "v4" | "v5", egress: "none" | "external_provider"): FunctionToolGrantReview {
+  const base = ACTIVE_GRANT_REVIEW.requirements[0]!;
+  return { ...ACTIVE_GRANT_REVIEW, requirements: [
+    ...ACTIVE_GRANT_REVIEW.requirements.map(item => item.role === "conversation_context" ? {
+      ...item, grantStatus: "missing" as const, grantRevision: null,
+      grant: { ...item.grant, authorityScopeSchemaId: `agent.run.conversation_context_egress_authority_scope.${version}` },
+    } : item),
+    ...(["memory_retention", "memory_embedding"] as const).map((role, index) => ({
+      ...base, role, requirementId: UUID(String(index + 8)), effectClass: role,
+      destination: index ? "fixture.memory.embedding:embedding-model" : "fixture.memory.retention:retention-model",
+      dataEgressClass: egress,
+      grant: { ...base.grant, callerPluginId: "fixture.memory", capabilityName: index ? "model.embed" : "model.infer",
+        authorityScopeSchemaId: index ? "model.embed.authority_scope.v1" : "model.infer.authority_scope.v1",
+        riskClass: "high" as const },
+    })),
+  ] };
+}
+
 describe("Profile permission review", () => {
+  test.each(["none", "external_provider"] as const)("v5 explicitly discloses future Memory flows with %s sharing before the single new permission", async egress => {
+    const { host, operations, setProfile } = fixture();
+    setProfile({ ...GRANT_PROFILE, memoryMode: "bound", memoryPluginId: "fixture.memory",
+      memoryRecallProviderId: "fixture.memory.recall", memoryObserveProviderId: "fixture.memory.observe", memoryScopeId: "scope.future" });
+    operations.inspectFunctionToolGrants.mockResolvedValue(memoryReview("v5", egress));
+    await flush(); reviewButton(host).click(); await flush();
+    const pending = host.querySelector('[aria-label="Permissions needing approval"]')!;
+    expect(pending.children).toHaveLength(1);
+    expect(pending.textContent).toContain("Recall from Memory scope scope.future");
+    expect(pending.textContent).toContain("including memories retained after this review");
+    expect(pending.textContent).toContain("Fixture local model");
+    expect(pending.textContent).toContain("fixture.memory.retention:retention-model");
+    expect(pending.textContent).toContain("fixture.memory.embedding:embedding-model");
+    expect(pending.textContent).toContain("future recall queries");
+    expect(pending.textContent).toContain("even if this Memory scope has no retained memories yet");
+    const disclosure = pending.querySelector(".function-tool-grants__memory-disclosure")!;
+    expect(disclosure.closest(".br-collapsible")).toBeNull();
+    expect(disclosure.textContent).toContain("Each Memory flow requires a matching Profile context permission");
+    expect(disclosure.textContent).toContain("Configured retention model:");
+    expect(disclosure.textContent).toContain("Configured embedding model:");
+    expect(disclosure.textContent).toContain("These configured model permissions alone do not authorize that future flow");
+    expect(disclosure.textContent).not.toContain("Future query embedding is included");
+    expect(disclosure.textContent).toContain(`Data sharing: ${egress.replaceAll("_", " ")}`);
+    if (egress === "none") expect(disclosure.textContent).not.toContain("external");
+    expect(button(host, "Allowed permissions (5)").getAttribute("aria-expanded")).toBe("false");
+    expect(authorizeButton(host).textContent).toBe("Allow permission");
+    expect(operations.authorizeFunctionToolGrants).not.toHaveBeenCalled();
+    authorizeButton(host).click(); await flush();
+    expect(operations.authorizeFunctionToolGrants).toHaveBeenCalledOnce();
+  });
+
+  test("historical v4 Memory review does not claim consent to future v5 recall", async () => {
+    const { host, operations, setProfile } = fixture();
+    setProfile({ ...GRANT_PROFILE, memoryMode: "bound", memoryPluginId: "fixture.memory",
+      memoryRecallProviderId: "fixture.memory.recall", memoryObserveProviderId: "fixture.memory.observe", memoryScopeId: "scope.future" });
+    operations.inspectFunctionToolGrants.mockResolvedValue(memoryReview("v4", "external_provider"));
+    await flush(); reviewButton(host).click(); await flush();
+    expect(authorizeButton(host).textContent).toBe("Allow permission");
+    expect(host.querySelector(".function-tool-grants__memory-disclosure")).toBeNull();
+    expect(operations.authorizeFunctionToolGrants).not.toHaveBeenCalled();
+  });
+
+  test("existing v4 access requires a new explicit choice when v5 Memory consent appears", async () => {
+    const { host, operations, setProfile } = fixture();
+    setProfile({ ...GRANT_PROFILE, memoryMode: "bound", memoryPluginId: "fixture.memory",
+      memoryRecallProviderId: "fixture.memory.recall", memoryObserveProviderId: "fixture.memory.observe", memoryScopeId: "scope.future" });
+    const old = memoryReview("v4", "external_provider");
+    operations.inspectFunctionToolGrants.mockResolvedValue({ ...old, requirements: old.requirements.map(item => ({
+      ...item, grantStatus: "active", grantRevision: 3,
+    })) });
+    await flush(); reviewButton(host).click(); await flush();
+    expect(host.textContent).toContain("All 6 permissions are allowed");
+    expect(authorizeButton(host)).toBeNull();
+    operations.inspectFunctionToolGrants.mockResolvedValue(memoryReview("v5", "external_provider"));
+    reviewButton(host).click(); await flush();
+    expect(authorizeButton(host).textContent).toBe("Allow permission");
+    expect(host.querySelector('[aria-label="Permissions needing approval"]')!.textContent).toContain("future recall queries");
+    expect(operations.authorizeFunctionToolGrants).not.toHaveBeenCalled();
+    authorizeButton(host).click(); await flush();
+    expect(operations.authorizeFunctionToolGrants).toHaveBeenCalledOnce();
+  });
+
   test("a known tool change clears old grants and offers explicit profile tool review", async () => {
     const { host, operations, reviewTools, setProfile } = fixture();
     reviewButton(host).click();
@@ -112,21 +194,24 @@ describe("Profile permission review", () => {
     operations.inspectFunctionToolGrants.mockRejectedValueOnce(new FunctionToolProfileToolsChangedError());
     reviewButton(host).click();
     await flush();
-    expect(host.textContent).toContain("Tools changed. Review this profile’s tools before sending.");
+    expect(host.textContent).toContain("Tools or their model provider changed. Review and save this profile’s tools before continuing.");
     expect(authorizeButton(host)).toBeNull();
     expect(reviewTools).not.toHaveBeenCalled();
+    expect(button(host, "Review profile tools").closest(".function-tool-grants__actions")).not.toBeNull();
+    expect(button(host, "Review profile tools").dataset.variant).toBe("primary");
+    expect(reviewButton(host).dataset.variant).toBe("quiet");
     button(host, "Review profile tools").click();
     expect(reviewTools).toHaveBeenCalledOnce();
     expect(operations.authorizeFunctionToolGrants).not.toHaveBeenCalled();
     expect(operations.revokeFunctionToolGrant).not.toHaveBeenCalled();
     setProfile({ ...GRANT_PROFILE, revision: `rev_${"e".repeat(32)}` });
-    expect(host.textContent).not.toContain("Tools changed.");
+    expect(host.textContent).not.toContain("Tools or their model provider changed.");
     expect(host.textContent).not.toContain("Review profile tools");
   });
 
   test("unknown or lookalike failures do not claim that tool definitions changed", async () => {
     const { host, operations, reviewTools } = fixture();
-    operations.inspectFunctionToolGrants.mockRejectedValueOnce(new Error("Tools changed. Review this profile’s tools before sending."));
+    operations.inspectFunctionToolGrants.mockRejectedValueOnce(new Error("Tools or their model provider changed. Review and save this profile’s tools before continuing."));
     reviewButton(host).click();
     await flush();
     expect(host.textContent).toContain("Permissions could not be reviewed");
@@ -158,7 +243,7 @@ describe("Profile permission review", () => {
     operations.inspectFunctionToolGrants.mockRejectedValueOnce(new FunctionToolProfileToolsChangedError());
     authorizeButton(host).click();
     await flush();
-    expect(host.textContent).toContain("Tools changed.");
+    expect(host.textContent).toContain("Tools or their model provider changed.");
     expect(button(host, "Review profile tools").disabled).toBe(false);
     expect(operations.authorizeFunctionToolGrants).not.toHaveBeenCalled();
     expect(authorizeButton(host)).toBeNull();
@@ -188,19 +273,22 @@ describe("Profile permission review", () => {
     expect(pending.textContent).toContain("Share conversation context");
     expect(pending.textContent).toContain("Send prior requests (including failed or cancelled turns), completed replies, and selected artifacts to the saved model.");
     expect(pending.textContent).not.toContain("context with the selected model and tools");
-    const allowed = [...host.querySelectorAll<HTMLDetailsElement>("details")].find((item) => item.firstElementChild?.textContent === "Allowed permissions (11)")!;
+    const allowed = button(host, "Allowed permissions (11)").closest(".br-collapsible")!;
     expect(allowed).toBeDefined();
-    expect(allowed.open).toBe(false);
+    expect(button(host, "Allowed permissions (11)").getAttribute("aria-expanded")).toBe("false");
     expect(pending.compareDocumentPosition(allowed) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(host.querySelector<HTMLDetailsElement>(".function-tool-grants__remembered")!.open).toBe(false);
-    expect([...host.querySelectorAll<HTMLDetailsElement>(".function-tool-grants__permission-details")].every((item) => !item.open)).toBe(true);
+    expect(button(host, "Remembered approvals").getAttribute("aria-expanded")).toBe("false");
+    const detailTriggers = [...host.querySelectorAll<HTMLButtonElement>(".function-tool-grants__permission-details > button")];
+    expect(detailTriggers.length).toBeGreaterThan(0);
+    expect(detailTriggers.every((item) => item.getAttribute("aria-expanded") === "false")).toBe(true);
     expect(authorizeButton(host).textContent).toBe("Allow permission");
     expect(authorizeButton(host).disabled).toBe(false);
     expect(reviewButton(host).textContent).toBe("Refresh status");
     expect(host.textContent).not.toContain("captured");
     expect(operations.authorizeFunctionToolGrants).not.toHaveBeenCalled();
-    allowed.open = true;
-    expect(allowed.querySelectorAll("button")).toHaveLength(11);
+    button(host, "Allowed permissions (11)").click();
+    expect(button(host, "Allowed permissions (11)").getAttribute("aria-expanded")).toBe("true");
+    expect(allowed.querySelectorAll('button[aria-label^="Revoke "]')).toHaveLength(11);
   });
 
   test("an unavailable saved snapshot can be reloaded without editing duplicate limit inputs", async () => {
@@ -229,9 +317,9 @@ describe("Profile permission review", () => {
     operations.refreshFunctionToolCatalogs.mockReturnValueOnce(new Promise<void>((resolve) => { finish = resolve; }));
     expect(operations.refreshFunctionToolCatalogs).not.toHaveBeenCalled();
     reviewButton(host).click();
-    expect(host.textContent).toContain("Checking run controls…");
+    expect(host.textContent).toContain("Checking settings…");
     await flush();
-    expect(host.textContent).toContain("Checking and refreshing tools…");
+    expect(host.textContent).toContain("Checking tools…");
     expect(operations.inspectFunctionToolGrants).not.toHaveBeenCalled();
     await vi.advanceTimersByTimeAsync(65_000);
     finish();
@@ -251,6 +339,7 @@ describe("Profile permission review", () => {
     ["authorization_required", "Catalog access is required"],
     ["client_selection_required", "Open its Tools setup and confirm the connection method"],
     ["oauth_reauthorization_required", "Open its Tools setup and sign in again"],
+    ["catalog_caller_unavailable", "Core Remote Tool Catalog Caller plugin. Open System → Settings → Plugins"],
   ] as const)("catalog refresh failure %s shows its bounded recovery and never grants or begins permission inspection", async (state, message) => {
     const { host, operations } = fixture();
     operations.refreshFunctionToolCatalogs.mockRejectedValueOnce(new FunctionToolCatalogReadinessError(state));
@@ -283,7 +372,7 @@ describe("Profile permission review", () => {
     reviewButton(host).click();
     await vi.advanceTimersByTimeAsync(25_000);
     expect(operations.inspectFunctionToolGrants.mock.calls[0]![0].signal?.aborted).toBe(false);
-    expect(host.textContent).toContain("Reviewing permissions…");
+    expect(host.textContent).toContain("Checking permissions…");
     expect(host.textContent).not.toContain("Permissions could not be reviewed");
     finish(GRANT_REVIEW);
     await flush();
@@ -351,7 +440,7 @@ describe("Profile permission review", () => {
     expect(host.textContent).toContain("may contain prompt injection");
     expect(host.textContent).toContain("this Profile's selected model");
     const disclosure = host.querySelector(".function-tool-grants__disclosure")!;
-    expect(disclosure.closest("details")).toBeNull();
+    expect(disclosure.closest(".br-collapsible__content")).toBeNull();
     expect(host.querySelectorAll(".function-tool-grants__disclosure")).toHaveLength(1);
     expect(disclosure.textContent).toContain("Trust them to keep it private; response checks cannot guarantee this");
     expect(disclosure.textContent).toContain("Tool descriptions may appear here and, with results, go to the selected model");
@@ -384,7 +473,7 @@ describe("Profile permission review", () => {
 
     expect(host.textContent).toContain("critical risk");
     expect(host.textContent).toContain(
-      "MCP calls still use your explicit operation or remembered approval choices.",
+      "Tool calls still use your explicit operation or remembered approval choices.",
     );
     const refreshed = { ...GRANT_REVIEW, grantRequirementsSnapshotId: UUID("f") };
     let finishReview!: (review: FunctionToolGrantReview) => void;
@@ -427,12 +516,12 @@ describe("Profile permission review", () => {
     reviewButton(host).click();
     await flush();
     expect(authorizeButton(host)).toBeNull();
-    const allowed = host.querySelector<HTMLDetailsElement>(".function-tool-grants__secondary")!;
-    expect(allowed.open).toBe(false);
-    allowed.open = true;
+    const allowed = host.querySelector(".function-tool-grants__secondary > button") as HTMLButtonElement;
+    expect(allowed.getAttribute("aria-expanded")).toBe("false");
+    allowed.click();
     button(
       host,
-      "Revoke Remote lookup · MCP invocation for all exact grant dependents",
+      "Revoke Remote lookup · Tool invocation for all exact grant dependents",
     ).click();
     await flush();
     expect(operations.revokeFunctionToolGrant).toHaveBeenCalledWith(
@@ -598,4 +687,24 @@ describe("Profile permission review", () => {
     expect(host.textContent).toContain("Permissions could not be reviewed");
     expect(authorizeButton(host)).toBeNull();
   });
+});
+
+
+test.each(["authorization_required", "catalog_caller_unavailable"] as const)("catalog setup recovery %s retains only the current error target", async (state) => {
+  const { host, operations, setProfile, openConnectionTools } = fixture();
+  const target = { sourceId: "exact-source", connectionId: "exact-connection" };
+  operations.refreshFunctionToolCatalogs.mockRejectedValueOnce(new FunctionToolCatalogReadinessError(state, undefined, target));
+  reviewButton(host).click();
+  await flush();
+  if (state === "catalog_caller_unavailable") {
+    expect(host.textContent).not.toContain("Open connection setup");
+  } else {
+    button(host, "Open connection setup").click();
+    expect(openConnectionTools).toHaveBeenCalledExactlyOnceWith(target);
+    expect(operations.refreshFunctionToolCatalogs).toHaveBeenCalledOnce();
+    setProfile({ ...GRANT_PROFILE, revision: "rev_" + "b".repeat(32) });
+    expect(host.textContent).not.toContain("Open connection setup");
+  }
+  expect(operations.inspectFunctionToolGrants).not.toHaveBeenCalled();
+  expect(operations.authorizeFunctionToolGrants).not.toHaveBeenCalled();
 });

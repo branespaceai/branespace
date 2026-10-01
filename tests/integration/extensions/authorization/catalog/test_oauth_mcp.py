@@ -1,5 +1,6 @@
 """The real OAuth coordinator and MCP gateway share one canonical resource-use fence."""
 
+import asyncio
 import json
 import shutil
 import time
@@ -9,11 +10,21 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from branespace.app.runtime.plugins.artifacts import stage_plugin_runtime_artifacts
-from branespace.app.services.extensions.runtime import load_plugin_runtime_providers
+from branespace.app.services.extensions.management.lifecycle.commands import (
+    activate_plugin,
+    disable_plugin,
+    enable_plugin,
+)
+from branespace.app.services.extensions.runtime import (
+    load_plugin_runtime_providers,
+    mount_plugin_runtime,
+)
 from branespace.app.services.governance.connections import update_connection
 from branespace.app.services.governance.connections.catalog.authority import (
+    CATALOG_CALLER,
     RemoteCatalogAuthority,
     RemoteCatalogAuthorityUnavailable,
+    RemoteCatalogCallerUnavailable,
     RemoteCatalogClientSelectionRequired,
     RemoteCatalogOAuthReauthorizationRequired,
 )
@@ -443,6 +454,59 @@ class OAuthMcpCatalogTests(unittest.TestCase):
 
     def test_source_change_requires_new_oauth_review_after_explicit_gateway_reselection(self):
         self._assert_edited_binding_requires_new_oauth_review(source_changed=True)
+
+    def test_catalog_caller_reactivation_preserves_ready_oauth_and_saved_gateway(self):
+        authority = self.setup_catalog()
+        query = {
+            "source_id": self.exchange_source.source_brane_id,
+            "connection_id": self.connection.connection_id,
+        }
+        original_choice = authority.read_client_selection(**query)
+        original_authorization = self.inspect()
+        original_review = authority.inspect_saved(**query)
+        lifecycle = {
+            "home": self.home,
+            "plugin_source_roots": self.roots,
+            "plugin_id": CATALOG_CALLER,
+            "command_origin": "local.cli",
+        }
+
+        def remount():
+            runtime = load_plugin_runtime_providers(home=self.home, plugin_source_roots=self.roots)
+            mounted = mount_plugin_runtime(
+                home=self.home, source_roots=self.roots, loading_result=runtime
+            )
+            self.addCleanup(lambda: asyncio.run(mounted.stop()))
+            reopened = RemoteCatalogAuthority(
+                home=self.home, plugin_source_roots=self.roots, mounted_runtime=mounted
+            )
+            self.addCleanup(reopened.close)
+            return reopened
+
+        with (
+            patch("socket.getaddrinfo", side_effect=AssertionError("review did DNS")),
+            patch.object(
+                self.vault, "read_secret", side_effect=AssertionError("review read token")
+            ),
+        ):
+            disable_plugin(**lifecycle)
+            unavailable = remount()
+            before = last_event_sequence(self.home)
+            with self.assertRaisesRegex(
+                RemoteCatalogCallerUnavailable, "^remote_catalog_caller_unavailable$"
+            ):
+                unavailable.inspect_saved(**query)
+            self.assertEqual(last_event_sequence(self.home), before)
+            enable_plugin(**lifecycle)
+            self.assertTrue(activate_plugin(**lifecycle).activated)
+            recovered = remount()
+            before = last_event_sequence(self.home)
+            review = recovered.inspect_saved(**query)
+            self.assertEqual(review.grant_status, "active")
+            self.assertEqual(review.grant, original_review.grant)
+            self.assertEqual(recovered.read_client_selection(**query), original_choice)
+            self.assertEqual(self.inspect(), original_authorization)
+            self.assertEqual(last_event_sequence(self.home), before)
 
     def _assert_edited_binding_requires_new_oauth_review(self, *, source_changed):
         authority = self.setup_catalog()

@@ -6,6 +6,7 @@ from pathlib import Path
 
 from branespace.bootstrap.adapters.secrets.dotenv import DotenvSecretVault
 from branespace.bootstrap.adapters.secrets.env import EnvironmentSecretVault
+from branespace.bootstrap.adapters.secrets.linux_secret_service import LinuxSecretServiceVault
 from branespace.bootstrap.adapters.secrets.macos_keychain import MacOSKeychainSecretVault
 from branespace.kernel.domain.substrate.secrets import (
     SecretRef,
@@ -108,6 +109,8 @@ def default_secret_vault_registry(
 ) -> NamespaceSecretVaultRegistry:
     if sys.platform == "darwin":
         os_vault: SecretVault = MacOSKeychainSecretVault()
+    elif sys.platform.startswith("linux"):
+        os_vault = LinuxSecretServiceVault()
     else:
         os_vault = UnavailableSecretVault(namespace="os")
 

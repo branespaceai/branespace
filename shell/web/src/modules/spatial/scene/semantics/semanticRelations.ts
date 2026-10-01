@@ -39,6 +39,8 @@ export interface SemanticFieldInteraction {
   /** Shell-derived source focus; never inferred from semantic scores. */
   readonly sourceFocusActive?: boolean;
   readonly emphasizedSatelliteIds?: ReadonlySet<string>;
+  /** The particle whose interactive view is in hand; the reticle rests on it. */
+  readonly instrumentSatelliteId?: string;
 }
 
 export function semanticRelationKey(

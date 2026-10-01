@@ -5,9 +5,12 @@ import os
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
 
 from fastapi.testclient import TestClient
 
+from branespace.app.runtime.plugins import catalog_metadata
 from branespace.app.runtime.plugins.catalog_metadata import read_plugin_catalog_metadata
 from branespace.app.server.features.extensions.plugin_management.composition import (
     AppPluginListReader,
@@ -54,6 +57,38 @@ class PluginCatalogMetadataTests(unittest.TestCase):
             self.assertIsNone(before.pop("description"))
             self.assertEqual(after, before)
         self.assertFalse((self.root / "home").exists())
+
+    def test_missing_native_flags_omit_optional_prose_without_reading_files(self):
+        self.write()
+        for field in ("O_DIRECTORY", "O_NOFOLLOW", "O_NONBLOCK"):
+            native = SimpleNamespace(
+                **{name: 1 for name in ("O_DIRECTORY", "O_NOFOLLOW", "O_NONBLOCK")},
+                O_RDONLY=os.O_RDONLY,
+                open=Mock(),
+            )
+            delattr(native, field)
+            with self.subTest(field=field), patch.object(catalog_metadata, "os", native):
+                self.assertEqual(self.read(), {})
+                native.open.assert_not_called()
+        reader = AppPluginListReader(
+            app_home=self.root / "home", plugin_source_roots=(self.root / "plugins",)
+        )
+        with (
+            patch.object(catalog_metadata, "os", native),
+            TestClient(route_app(command=object(), reader=reader)) as client,
+        ):
+            response = client.get("/api/v1/plugins")
+            self.assertEqual(response.status_code, 200, response.text)
+            entry = response.json()["entries"][0]
+            self.assertEqual(entry["plugin_id"], self.plugin_id)
+            self.assertIsNone(entry["summary"])
+            self.assertIsNone(entry["description"])
+        self.assertFalse((self.root / "home").exists())
+
+    def test_unsupported_directory_descriptor_access_omits_optional_prose(self):
+        self.write()
+        with patch.object(catalog_metadata.os, "open", side_effect=NotImplementedError):
+            self.assertEqual(self.read(), {})
 
     def test_rejects_missing_malformed_wrong_identity_duplicate_keys_and_unbounded_prose(self):
         self.assertEqual(self.read(), {})

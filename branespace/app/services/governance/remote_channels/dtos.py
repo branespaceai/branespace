@@ -87,6 +87,14 @@ class _ChannelTurnAdmission:
             raise RemoteChannelUnavailable("channel_turn_unavailable")
         return authority
 
+    def record(self, connection, transactions, scope, *, now, result_event_id):
+        authority = self.require_in_transaction(connection, transactions, scope)
+        authority.record_admission(
+            self.binding, self.message, not_before=self.transport.receiver._enabled_at,
+            now=now, result_event_id=result_event_id, scope=scope,
+        )
+        self.transport.receive_admitted(connection, authority, self.message, scope)
+
     def __repr__(self):
         return "<private remote turn intake>"
 

@@ -55,6 +55,16 @@ def list_activated_domain_record_types(
 ) -> tuple[ActivatedDomainRecordType, ...]:
     source_roots = tuple(Path(root) for root in plugin_source_roots)
     discovery = discover_source_plugins(source_roots)
+    return _list_activated_domain_record_types_from_sources(
+        app_home=app_home,
+        activation_candidates=discover_activation_manifest_candidates(discovery),
+    )
+
+
+def _list_activated_domain_record_types_from_sources(
+    *, app_home: Path, activation_candidates
+) -> tuple[ActivatedDomainRecordType, ...]:
+    """Join checked host-owned inert inputs to fresh lifecycle observations."""
     lifecycle_records, lifecycle_error = lifecycle_records_for_home(app_home)
     activation_statuses, activation_error = activation_statuses_for_home(app_home)
     if lifecycle_error is not None or activation_error is not None:
@@ -63,7 +73,7 @@ def list_activated_domain_record_types(
         )
     activated = currently_activated_plugin_manifests(
         lifecycle_records=lifecycle_records,
-        activation_candidates=discover_activation_manifest_candidates(discovery),
+        activation_candidates=activation_candidates,
         activation_statuses=activation_statuses,
     )
     records: list[ActivatedDomainRecordType] = []

@@ -29,7 +29,7 @@ export function SystemRunProfileEditor(props: {
   readonly createMode: boolean;
   readonly makeDefault: boolean;
   readonly operationsAvailable: boolean;
-  readonly nativeToolOperations?: Pick<OnboardingOperations, "listNativeToolOptions">;
+  readonly nativeToolOperations?: Pick<OnboardingOperations, "listNativeToolOptions" | "checkNativeToolCompatibility">;
   readonly agenticHostAvailable: boolean;
   readonly controller: SystemProfilesController;
   readonly memoryManagement?: ProfileMemoryManagement;

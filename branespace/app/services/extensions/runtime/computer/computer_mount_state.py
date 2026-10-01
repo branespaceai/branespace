@@ -12,7 +12,7 @@ from uuid import uuid4
 from branespace.app.runtime.computer.host import (
     ComputerHostFacts,
     ComputerHostFactsUnavailable,
-    resolve_local_macos_computer_host_facts,
+    resolve_local_computer_host_facts,
 )
 from branespace.app.runtime.computer.supervisor import (
     ComputerProviderSupervisorManager,
@@ -635,7 +635,7 @@ class _ComputerMountCatalogState:
         self, resource: _MountedComputerResource
     ) -> ComputerResourceDescriptorDeclaration:
         try:
-            before_host_facts = resolve_local_macos_computer_host_facts()
+            before_host_facts = resolve_local_computer_host_facts()
         except BaseException:
             self._supervisor_tainted = True
             raise MountedComputerResourcesUnavailable(
@@ -666,7 +666,7 @@ class _ComputerMountCatalogState:
         except BaseException:
             resolver_failed = True
         try:
-            after_host_facts = resolve_local_macos_computer_host_facts()
+            after_host_facts = resolve_local_computer_host_facts()
         except BaseException:
             self._supervisor_tainted = True
             raise MountedComputerResourcesUnavailable(
@@ -757,7 +757,7 @@ class _ComputerMountCatalogState:
             if not self._recognizes_ready_proxy_locked(resource):
                 raise ComputerProviderSupervisorUnavailableError
             return True
-        except (ComputerProviderSupervisorUnavailableError, MountedComputerResourcesUnavailable):
+        except ComputerProviderSupervisorUnavailableError, MountedComputerResourcesUnavailable:
             return False
         except BaseException:
             self._supervisor_tainted = True
@@ -912,7 +912,7 @@ def _materialize_initial_resources(
     if not facets:
         return {}
     try:
-        initial_host_facts = resolve_local_macos_computer_host_facts()
+        initial_host_facts = resolve_local_computer_host_facts()
     except ComputerHostFactsUnavailable:
         return {}
     if type(initial_host_facts) is not ComputerHostFacts:
@@ -963,7 +963,7 @@ def _materialize_initial_resources(
         except Exception:
             continue
     try:
-        final_host_facts = resolve_local_macos_computer_host_facts()
+        final_host_facts = resolve_local_computer_host_facts()
     except ComputerHostFactsUnavailable:
         return {}
     if type(final_host_facts) is not ComputerHostFacts or _host_facts_tuple(

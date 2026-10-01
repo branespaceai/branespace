@@ -35,16 +35,20 @@ export function createRemoteToolOperations(client: TrustedRouteClient, recipient
     method: "post" | "put" | "delete", options: Request,
     prepare: () => { path: string; body: Record<string, unknown> },
     parse: (value: unknown) => T,
+    catalogDiscovery = false,
   ): Promise<T> {
     let request: ReturnType<typeof prepare>;
     try { request = prepare(); } catch { throw new RemoteToolMutationError("refused"); }
     try {
       return parse(await client[method](request.path, {
         body: request.body, signal: options.signal, maxResponseBytes: MAX_RESPONSE_BYTES,
-        errorDetails: { 409: ["remote_source_oauth_runtime_unavailable"] },
+        errorDetails: { 409: ["remote_source_oauth_runtime_unavailable",
+          ...(catalogDiscovery ? ["remote_catalog_review_expired_after_refresh"] : [])] },
       }));
     } catch (error) {
       if (error instanceof ApiClientError && error.kind === "http") {
+        if (catalogDiscovery && error.status === 409 && error.detailCode === "remote_catalog_review_expired_after_refresh")
+          throw new RemoteToolMutationError("conflict", "review_expired_after_refresh");
         if (error.status === 409 && error.detailCode === "remote_source_oauth_runtime_unavailable") {
           throw new RemoteToolMutationError("refused", "oauth_runtime_unavailable");
         }
@@ -169,7 +173,7 @@ export function createRemoteToolOperations(client: TrustedRouteClient, recipient
       try {
         value = await client.get(targetPath(options, `catalog-authority${suffix}`), {
           signal: options.signal, maxResponseBytes: MAX_RESPONSE_BYTES,
-          errorDetails: { 409: ["remote_client_selection_required", "remote_oauth_reauthorization_required"] },
+          errorDetails: { 409: ["remote_client_selection_required", "remote_oauth_reauthorization_required", "remote_catalog_caller_unavailable"] },
         });
       } catch (error) {
         if (error instanceof ApiClientError && error.kind === "http" && error.status === 409) {
@@ -177,6 +181,8 @@ export function createRemoteToolOperations(client: TrustedRouteClient, recipient
             throw new RemoteCatalogAccessReviewError("client_selection_required");
           if (error.detailCode === "remote_oauth_reauthorization_required")
             throw new RemoteCatalogAccessReviewError("oauth_reauthorization_required");
+          if (error.detailCode === "remote_catalog_caller_unavailable")
+            throw new RemoteCatalogAccessReviewError("catalog_caller_unavailable");
         }
         throw error;
       }
@@ -196,7 +202,7 @@ export function createRemoteToolOperations(client: TrustedRouteClient, recipient
     discoverRemoteCatalog(options: Options<"discoverRemoteCatalog">) {
       return command("post", options, () => ({ path: `${sourcePath(options.sourceId)}/catalog-operations`,
         body: { ...grantBody(options), expected_grant_revision: remoteInteger(options.expectedGrantRevision, 1) },
-      }), (value) => matchRemoteTarget(parseRemoteCatalogOperation(value), options));
+      }), (value) => matchRemoteTarget(parseRemoteCatalogOperation(value), options), true);
     },
     inspectLatestRemoteCatalog(options: RemoteTargetRequest) {
       return get(targetPath(options, "catalog-operations"), options, (value) => matchRemoteTarget(parseRemoteCatalogLatest(value), options));

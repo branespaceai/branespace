@@ -79,6 +79,8 @@ from branespace.kernel.domain.tools.agent.authority.scopes import (
     CONTEXTUAL_FUNCTION_TOOLS_PROFILE,
     CONTEXTUAL_MODEL_TOOLS_SCOPE_ID,
     FUNCTION_TOOLS_PROFILE,
+    INSTRUCTION_CONTEXT_FUNCTION_TOOLS_PROFILE,
+    INSTRUCTION_CONTEXT_MODEL_TOOLS_SCOPE_ID,
     MODEL_TOOLS_SCOPE_ID,
     OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE,
     OPTIONAL_CONTEXT_MODEL_TOOLS_SCOPE_ID,
@@ -150,6 +152,7 @@ _FUNCTION_TOOL_PROFILES = frozenset(
     {
         FUNCTION_TOOLS_PROFILE,
         CONTEXTUAL_FUNCTION_TOOLS_PROFILE,
+        INSTRUCTION_CONTEXT_FUNCTION_TOOLS_PROFILE,
         OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE,
     }
 )
@@ -312,6 +315,12 @@ _RECORDED_PROFILES = frozenset(
 # remain dynamic, content-addressed pins; only the kernel-owned contract package
 # and its host-fixed runtime requirement are frozen per retained profile.
 _RECORDED_PROFILE_PACKAGES = {
+    INSTRUCTION_CONTEXT_FUNCTION_TOOLS_PROFILE: (
+        "sha256:b0674ce7bc57e2819e693d73493199dd8db38030076a64c677e78e826975c7fc",
+        "model.infer.contextual_tools.v3",
+        "sha256:bc67f8a7cd97b373c82e499cbefd9c70ee39f04e65a74a031f0b2a16bad8687b",
+        "sha256:971f8292c9d3595e99d8de169bac584e80a7f23a1c730db13114c2a24b72307b",
+    ),
     FUNCTION_TOOLS_PROFILE: (
         "sha256:42d82807e8dec6946f7c96a89fde15ffd1a3251f959eb8d4b746cda820d896e5",
         "model.infer.tools.v1",
@@ -576,6 +585,7 @@ def _validate_recorded_binding(payload: Any, *, profile: str) -> Mapping[str, An
             FUNCTION_TOOLS_PROFILE: MODEL_TOOLS_SCOPE_ID,
             CONTEXTUAL_FUNCTION_TOOLS_PROFILE: CONTEXTUAL_MODEL_TOOLS_SCOPE_ID,
             OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE: OPTIONAL_CONTEXT_MODEL_TOOLS_SCOPE_ID,
+            INSTRUCTION_CONTEXT_FUNCTION_TOOLS_PROFILE: INSTRUCTION_CONTEXT_MODEL_TOOLS_SCOPE_ID,
         }[profile]
         _validate_recorded_function_tools(exact, model_scope_id=model_scope_id)
     _require_literal(

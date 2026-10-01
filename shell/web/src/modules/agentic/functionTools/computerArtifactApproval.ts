@@ -1,3 +1,4 @@
+import { ApprovalObservation } from "./approvalObservation";
 import { createComponent } from "solid-js";
 import { render } from "solid-js/web";
 import type { ComputerArtifactConsentReview, FunctionToolConversationOperations } from "../../../contracts/functionTools/functionToolRuns";
@@ -17,6 +18,7 @@ export class ComputerArtifactApprovalControls {
   readonly #refresh = document.createElement("button");
   readonly #disposeAlert: () => void;
   #abort = new AbortController();
+  readonly #observations = new ApprovalObservation();
   #turnId: string | undefined;
   #revision = 0;
   #review: ComputerArtifactConsentReview | undefined;
@@ -69,7 +71,7 @@ export class ComputerArtifactApprovalControls {
     elements.operationApprovalDock.append(this.root);
   }
 
-  setActive(active: boolean): void { this.#active = active; }
+  setActive(active: boolean): void { this.#active = active; this.#observations.setActive(active); }
 
   start(turnId: string): void {
     if (this.#disposed || this.#turnId === turnId || !this.operations.observeComputerArtifact || !this.operations.decideComputerArtifact) return;
@@ -105,13 +107,16 @@ export class ComputerArtifactApprovalControls {
   }
 
   private async observe(signal: AbortSignal): Promise<void> {
+    let failedSince: number | undefined;
     while (!signal.aborted && this.#turnId) {
+      const turnId = this.#turnId;
       try {
-        const observed = await this.operations.observeComputerArtifact!({
-          sessionId: this.sessionId, turnId: this.#turnId, afterRevision: this.#revision,
-          waitMilliseconds: 20_000, signal: AbortSignal.any([signal, AbortSignal.timeout(30_000)]),
-        });
+        const observed = await this.#observations.read(signal, (requestSignal, waitMilliseconds) => this.operations.observeComputerArtifact!({
+          sessionId: this.sessionId, turnId, afterRevision: this.#revision,
+          waitMilliseconds, signal: AbortSignal.any([requestSignal, AbortSignal.timeout(30_000)]),
+        }));
         if (signal.aborted) return;
+        failedSince = undefined;
         this.#revision = observed.revision;
         if (observed.review) this.show(observed.review);
         else if (observed.state === "outcome_unknown") {
@@ -125,8 +130,16 @@ export class ComputerArtifactApprovalControls {
         }
         // A Run with no acquisition owner proves absence immediately. Pace
         // those content-free reads while allowing a later owner to appear.
-        if (observed.state === "idle" && observed.revision === 0) await pauseAbsentOwner(signal);
+        await this.#observations.pause(signal, observed.state === "idle" && observed.revision === 0 ? 1_000 : 0);
       } catch {
+        if (signal.aborted) return;
+        failedSince ??= Date.now();
+        // An absent review is not evidence that approval is needed. Confirm
+        // background read failures briefly; never retry a decision here.
+        if (this.root.hidden && !this.#review && !this.#decidingId && Date.now() - failedSince < 5_000) {
+          await this.#observations.pause(signal, 1_000);
+          continue;
+        }
         if (!signal.aborted) this.#observationStopped = true;
         if (!signal.aborted) this.issue("File approval status could not be confirmed. No new decision was submitted. Refresh status to inspect this request.");
         return;
@@ -163,6 +176,7 @@ export class ComputerArtifactApprovalControls {
     const review = this.#review, turnId = this.#turnId, signal = this.#abort.signal;
     if (!review || !turnId || this.#decidingId || this.#disposed || !this.#active || Date.parse(review.expiresAt) <= Date.now()) return;
     this.#decidingId = review.reviewId;
+    this.attention(false);
     clearTimeout(this.#expiry);
     this.#approve.disabled = this.#deny.disabled = true;
     this.#status.textContent = "Submitting your decision…";
@@ -184,14 +198,15 @@ export class ComputerArtifactApprovalControls {
 
   private issue(message: string): void {
     this.clearReview();
-    this.#title.textContent = "File approval needs attention";
+    this.#title.textContent = "File approval status unavailable";
     this.#copy.textContent = message;
     this.#status.textContent = "";
     this.#request.hidden = this.#fingerprint.hidden = this.#approve.hidden = this.#deny.hidden = true;
     this.#refresh.hidden = false;
     this.#refresh.disabled = !!this.#decidingId;
     this.root.hidden = false;
-    this.attention(true);
+    // Only a current exact review can report that approval is waiting.
+    this.attention(false);
   }
 
   private clearReview(): void {
@@ -212,14 +227,4 @@ export class ComputerArtifactApprovalControls {
     this.#disposeAlert();
     this.root.remove();
   }
-}
-
-
-function pauseAbsentOwner(signal: AbortSignal): Promise<void> {
-  return new Promise(resolve => {
-    const finish = () => { clearTimeout(timer); signal.removeEventListener("abort", finish); resolve(); };
-    const timer = setTimeout(finish, 1_000);
-    if (signal.aborted) finish();
-    else signal.addEventListener("abort", finish, { once: true });
-  });
 }

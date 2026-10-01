@@ -14,6 +14,7 @@ from branespace.data_layer.sqlite.serialization.json_codec import (
     decode_json,
     encode_canonical_json,
 )
+from branespace.kernel.domain.extensions.runtime_artifacts import validate_runtime_artifact_digest
 from branespace.kernel.domain.substrate.events import (
     Event,
     EventValidationError,
@@ -488,9 +489,14 @@ def read_distinct_plugin_runtime_fallback_events(
     current_manifest_digest: str,
     limit: int,
     include_scoped: bool = False,
+    current_fallback_runtime_artifact_revision: str | None = None,
     connection: sqlite3.Connection | None = None,
 ) -> tuple[Event, ...]:
-    """Read bounded distinct fallback candidates and reject malformed history."""
+    """Read bounded provenance, allowing only an explicitly proved current fallback.
+
+    Without that exact current revision, same-manifest empty declarations remain
+    malformed. A scoped provider cannot reinterpret them as whole-runtime proof.
+    """
 
     if not event_types:
         return ()
@@ -505,6 +511,13 @@ def read_distinct_plugin_runtime_fallback_events(
     )
     if type(limit) is not int or limit <= 0 or type(include_scoped) is not bool:
         raise ValueError("limit must be a positive integer.")
+    if current_fallback_runtime_artifact_revision is not None:
+        if not include_scoped:
+            raise ValueError("current fallback evidence requires semantic history inspection.")
+        current_fallback_runtime_artifact_revision = validate_runtime_artifact_digest(
+            current_fallback_runtime_artifact_revision,
+            field_name="current_fallback_runtime_artifact_revision",
+        )
     placeholders = ", ".join("?" for _ in normalized_event_types)
     try:
         with (
@@ -671,6 +684,8 @@ def read_distinct_plugin_runtime_fallback_events(
                                         OR (
                                             provider_runtime_artifacts_type = 'array'
                                             AND provider_runtime_artifacts_count = 0
+                                            AND NOT (? IS NOT NULL
+                                                AND runtime_artifact_revision = ?)
                                         )
                                     )
                                 )
@@ -726,6 +741,8 @@ def read_distinct_plugin_runtime_fallback_events(
                     int(include_scoped),
                     int(include_scoped),
                     normalized_current_manifest_digest,
+                    current_fallback_runtime_artifact_revision,
+                    current_fallback_runtime_artifact_revision,
                     limit,
                 ),
             ).fetchall()

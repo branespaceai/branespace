@@ -58,6 +58,46 @@ class TypedExecutionContextAdrTests(unittest.TestCase):
         ):
             self.assertIn(phrase, self.text)
 
+    def test_remembered_typed_consent_preserves_mcp_and_conversation_authority(self):
+        from branespace.kernel.domain.tools.agent.authority.approvals import (
+            TYPED_TOOL_REMEMBERED_OPERATION_APPROVAL_SCHEMA_ID,
+        )
+        from branespace.kernel.domain.tools.agent.authority.remembered_approvals import (
+            TYPED_REMEMBERED_TOOL_APPROVAL_SCHEMA,
+        )
+
+        companion = (
+            ADR_DIRECTORY / "companions/2026-09-06-profile-bound-agent-tools-v1-contract.md"
+        ).read_text()
+        text = " ".join(
+            companion.split("#### Explicit remembered typed-tool consent", 1)[1]
+            .split("The plan envelope", 1)[0]
+            .split()
+        )
+        for identity in (
+            TYPED_REMEMBERED_TOOL_APPROVAL_SCHEMA,
+            "agent.tool.typed_remembered_identity.v1",
+            TYPED_TOOL_REMEMBERED_OPERATION_APPROVAL_SCHEMA_ID,
+        ):
+            self.assertIn(identity, text)
+        for phrase in (
+            "a validated saved binding v2",
+            "`source_class=typed_capability`",
+            "`authentication_class=none`",
+            "`agent.tool.execution.authority_scope.v1`",
+            "never offers or accepts typed Profile-wide consent",
+            "do not widen the existing MCP record validator",
+            "future validated arguments may include updates or deletions",
+            "host rejects an unsupported scope before recording approval",
+            "Only the matching typed consent variant may authorize it",
+            "checked again at creation and atomic invocation reservation",
+            "uncertain effect into success, failure or replay authority",
+        ):
+            self.assertIn(phrase, text)
+        register = (ADR_DIRECTORY / "README.md").read_text()
+        self.assertIn("owner-approved 2026-09-28 amendment", register)
+        self.assertIn("2026-09-28", markdown_section(self.owner, "Status"))
+
     def test_receipt_lifetime_and_uncertainty_are_independent_of_business_result(self):
         for phrase in (
             "The Engine remains caller and grant holder",

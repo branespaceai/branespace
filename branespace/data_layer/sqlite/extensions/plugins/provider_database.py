@@ -164,7 +164,9 @@ def seal_existing_memory_provider_database(
             database_identity=identity,
             seal_digest=_sqlite_binding_digest(unsealed),
         )
-        _revalidate_sqlite_binding(sealed, allow_rollback_journal=False)
+        _revalidate_sqlite_binding(
+            sealed, allow_rollback_journal=binding.mode is MemoryProviderDatabaseMode.READ
+        )
         connection = _open_unmanaged_existing_database(
             sealed,
             mode=MemoryProviderDatabaseMode.READ,
@@ -208,7 +210,7 @@ def seal_existing_memory_active_generation_pin_database(
             database_identity=identity,
             seal_digest=_sqlite_binding_digest(unsealed),
         )
-        _revalidate_sqlite_binding(sealed, allow_rollback_journal=False)
+        _revalidate_sqlite_binding(sealed, allow_rollback_journal=True)
         connection = _open_unmanaged_existing_database(
             sealed,
             mode=MemoryProviderDatabaseMode.READ,
@@ -253,7 +255,11 @@ class SQLiteMemoryProviderDatabaseController:
         fault_hook: MemoryProviderDatabaseFaultHook | None = None,
     ) -> None:
         try:
-            _revalidate_sqlite_binding(binding, allow_rollback_journal=False)
+            _revalidate_sqlite_binding(
+                binding,
+                allow_rollback_journal=_sqlite_binding_mode(binding)
+                is MemoryProviderDatabaseMode.READ,
+            )
         except Exception:
             valid_binding = False
         else:
@@ -562,7 +568,7 @@ def _run_database_transaction(
             connection,
             binding=context._binding,
             mode=context.mode,
-            allow_rollback_journal=context.mode is not MemoryProviderDatabaseMode.READ,
+            allow_rollback_journal=True,
         )
         access.require_live()
         final_pages = _pragma_integer(connection, "page_count")
@@ -586,7 +592,7 @@ def _run_database_transaction(
                 connection,
                 binding=context._binding,
                 mode=context.mode,
-                allow_rollback_journal=False,
+                allow_rollback_journal=True,
             )
             access.require_live()
             _close_managed_connection(context, connection)
@@ -670,7 +676,10 @@ def _open_managed_existing_database(
     mode: MemoryProviderDatabaseMode,
 ) -> sqlite3.Connection:
     context._require_live()
-    _revalidate_sqlite_binding(context._binding, allow_rollback_journal=False)
+    allow_rollback_journal = (
+        mode is MemoryProviderDatabaseMode.READ and context.mode is MemoryProviderDatabaseMode.READ
+    )
+    _revalidate_sqlite_binding(context._binding, allow_rollback_journal=allow_rollback_journal)
     connection = _connect_existing_database(context._binding.database_path, mode=mode)
     try:
         context._register_connection(connection)
@@ -679,7 +688,7 @@ def _open_managed_existing_database(
             connection,
             binding=context._binding,
             mode=mode,
-            allow_rollback_journal=False,
+            allow_rollback_journal=allow_rollback_journal,
         )
         context._require_live()
         return connection

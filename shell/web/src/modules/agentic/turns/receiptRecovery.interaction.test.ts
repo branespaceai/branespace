@@ -57,7 +57,7 @@ describe("Agentic workspace interaction boundary", () => {
     expect(goal.value).toBe("Try again");
     expect(goal.disabled).toBe(false);
     expect(queryButton(host, "Locked pending reconciliation")).toBeUndefined();
-    expect(host.textContent).toContain("Tools changed. Review this profile’s tools before sending.");
+    expect(host.textContent).toContain("Tools or their model provider changed. Review and save this profile’s tools before continuing.");
     const stoppedReads = getAgentSession.mock.calls.length;
     const stoppedReceipts = tools.recoverSubmission.mock.calls.length;
     await vi.advanceTimersByTimeAsync(10_000);

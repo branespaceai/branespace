@@ -6,6 +6,16 @@ Date: 2026-07-11
 
 Accepted
 
+In-place amended on 2026-09-30 with owner approval: Windows staging may use the
+companion's closed local-NTFS handle and protected-DACL protocol instead of POSIX
+descriptors and modes. Its platform-local executable rule and narrower directory
+durability guarantee are explicit; revision v1, current verification, activation
+authority, and the existing POSIX protocol remain unchanged.
+
+Amended by ADR-161 on 2026-09-30: verified historical/current artifacts may prove
+completed relevance projection reuse. Current executable identity stays exact;
+compatibility supplies no authority and never relabels historical provenance.
+
 Clarified on 2026-09-25 with ADR-016: private loaded-release module namespaces
 permit independent verified callbacks without process-wide import swapping.
 Code still compiles only from the exact captured artifact; logical module
@@ -184,6 +194,27 @@ after that marker, duplicate top-level keys, or malformed selected-plugin
 compatibility provenance makes the legacy proof unavailable. This content-free
 evidence does not make the declaration an authority or semantic-conformance
 claim.
+
+### Windows Native Staging
+
+Windows admission is limited to a fixed local NTFS volume with persistent ACLs,
+proved from retained handles. Every child opens relative to its retained parent
+without following reparses; unrepresentable names, aliases, hard links, mutation,
+or incomplete custody fail closed. Canonical paths are never normalized for the
+OS. The executable boolean is derived from the closed native suffix rule and
+round-tripped through exact DACL execute rights, not POSIX mode emulation.
+Revisions are platform-local; equal source bytes do not prove cross-OS identity.
+
+Private creation and sealed readback require the current user's ownership and
+exact protected current-user/Administrators DACLs. Missing rights or native
+primitives reject admission; readonly attributes are not an ACL replacement.
+Retained directory handles preserve custody across sealing and no-replace publication.
+Mandatory file flushing and exact post-publication verification precede activation.
+Windows supplies no directory-fsync or power-loss durability guarantee here;
+missing or damaged stages after restart are unavailable, never silently rebuilt.
+Current users and administrators remain trusted and can change owner-controlled
+ACLs; this is no secrecy, immutability, or containment claim against them.
+Native conformance must be demonstrated separately from mock tests or OS selection.
 
 ## Revision-Pinned Runtime Loading
 

@@ -49,6 +49,7 @@ from branespace.kernel.domain.models.model_inference_contextual import (
 from branespace.kernel.domain.models.model_inference_tools import (
     MODEL_INFER_CONTEXTUAL_TOOLS_REQUEST_SCHEMA_ID,
     MODEL_INFER_CONTEXTUAL_TOOLS_V2_REQUEST_SCHEMA_ID,
+    MODEL_INFER_CONTEXTUAL_TOOLS_V3_REQUEST_SCHEMA_ID,
     MODEL_INFER_TOOLS_REQUEST_SCHEMA_ID,
     MODEL_INFER_TOOLS_RESPONSE_SCHEMA_ID,
 )
@@ -56,6 +57,8 @@ from branespace.kernel.domain.tools.agent.authority.scopes import (
     CONTEXTUAL_FUNCTION_TOOLS_PROFILE,
     CONTEXTUAL_MODEL_TOOLS_SCOPE_ID,
     FUNCTION_TOOLS_PROFILE,
+    INSTRUCTION_CONTEXT_FUNCTION_TOOLS_PROFILE,
+    INSTRUCTION_CONTEXT_MODEL_TOOLS_SCOPE_ID,
     MODEL_TOOLS_SCOPE_ID,
     OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE,
     OPTIONAL_CONTEXT_MODEL_TOOLS_SCOPE_ID,
@@ -395,20 +398,33 @@ def validate_agent_run_sequential_move_metadata_payload(payload: Any) -> Mapping
 
 
 def validate_agent_run_sequential_model_input_selection_payload(payload: Any) -> Mapping[str, Any]:
-    composed = (
+    instructed = (
         isinstance(payload, Mapping)
-        and payload.get("schema_id") == "agent.run.sequential.model_input_selection.v2"
+        and payload.get("schema_id") == "agent.run.sequential.model_input_selection.v3"
     )
+    composed = isinstance(payload, Mapping) and payload.get("schema_id") in {
+        "agent.run.sequential.model_input_selection.v2",
+        "agent.run.sequential.model_input_selection.v3",
+    }
     fields = _MODEL_INPUT_SELECTION_FIELDS | ({"text_composition"} if composed else set())
+    if instructed:
+        fields |= {"instruction_entries"}
     value = exact_object(payload, fields, "model-input selection")
     if composed:
-        literal("schema_id", value["schema_id"], "agent.run.sequential.model_input_selection.v2")
-        literal("schema_version", value["schema_version"], 2)
+        version = 3 if instructed else 2
+        literal(
+            "schema_id",
+            value["schema_id"],
+            f"agent.run.sequential.model_input_selection.v{version}",
+        )
+        literal("schema_version", value["schema_version"], version)
         literal("text_composition", value["text_composition"], "ordered_text.v1")
         enum(
             "execution_profile",
             value["execution_profile"],
-            {
+            {INSTRUCTION_CONTEXT_FUNCTION_TOOLS_PROFILE}
+            if instructed
+            else {
                 FUNCTION_TOOLS_PROFILE,
                 CONTEXTUAL_FUNCTION_TOOLS_PROFILE,
                 OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE,
@@ -417,6 +433,10 @@ def validate_agent_run_sequential_model_input_selection_payload(payload: Any) ->
     else:
         schema(value, AGENT_RUN_SEQUENTIAL_MODEL_INPUT_SELECTION_SCHEMA_ID)
     common_durable_identity(value)
+    if not instructed and value["execution_profile"] == INSTRUCTION_CONTEXT_FUNCTION_TOOLS_PROFILE:
+        raise AgentRunSequentialContractValidationError(
+            "instruction profile requires selection v3."
+        )
     for field_name in ("job_id", "run_id", "move_id"):
         uuid(field_name, value[field_name])
     mode = enum("memory_mode", value["memory_mode"], {"disabled", "bound"})
@@ -426,6 +446,26 @@ def validate_agent_run_sequential_model_input_selection_payload(payload: Any) ->
         raise AgentRunSequentialContractValidationError("layout_entries must not be empty.")
     normalized: list[dict[str, Any]] = []
     seen: set[tuple[str, int]] = set()
+    if instructed:
+        instruction_entries = exact_array(value["instruction_entries"], "instruction_entries")
+        if not instruction_entries:
+            raise AgentRunSequentialContractValidationError(
+                "instruction_entries must not be empty."
+            )
+        normalized_instructions = []
+        for position, item in enumerate(instruction_entries, start=1):
+            entry = exact_object(item, _MODEL_INPUT_LAYOUT_ENTRY_FIELDS, "instruction entry")
+            literal("position", entry["position"], position)
+            literal("kind", entry["kind"], "transient")
+            ordinal = integer("handle_ordinal", entry["handle_ordinal"], minimum=0)
+            key = ("transient", ordinal)
+            if key in seen:
+                raise AgentRunSequentialContractValidationError(
+                    "instruction_entries repeat a handle."
+                )
+            seen.add(key)
+            normalized_instructions.append(entry)
+        value["instruction_entries"] = normalized_instructions
     memory_present = False
     for expected_position, item in enumerate(entries, start=1):
         entry = exact_object(item, _MODEL_INPUT_LAYOUT_ENTRY_FIELDS, "layout entry")
@@ -464,7 +504,8 @@ def validate_agent_run_sequential_model_inference_intent_payload(payload: Any) -
     ):
         uuid(field_name, value[field_name])
     value["initiator"] = local_initiator(
-        value["initiator"], remote=isinstance(value["initiator"], Mapping)
+        value["initiator"],
+        remote=isinstance(value["initiator"], Mapping)
         and value["initiator"].get("kind") == "remote_channel",
     )
     for field_name in (
@@ -485,6 +526,10 @@ def validate_agent_run_sequential_model_inference_intent_payload(payload: Any) -
         OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE: (
             MODEL_INFER_CONTEXTUAL_TOOLS_V2_REQUEST_SCHEMA_ID,
             OPTIONAL_CONTEXT_MODEL_TOOLS_SCOPE_ID,
+        ),
+        INSTRUCTION_CONTEXT_FUNCTION_TOOLS_PROFILE: (
+            MODEL_INFER_CONTEXTUAL_TOOLS_V3_REQUEST_SCHEMA_ID,
+            INSTRUCTION_CONTEXT_MODEL_TOOLS_SCOPE_ID,
         ),
     }.get(value["execution_profile"])
     if tool_contract is not None:
@@ -514,7 +559,8 @@ def validate_agent_run_sequential_terminal_closure_payload(payload: Any) -> Mapp
     for field_name in ("job_id", "run_id", "delegation_id"):
         uuid(field_name, value[field_name])
     value["initiator"] = local_initiator(
-        value["initiator"], remote=isinstance(value["initiator"], Mapping)
+        value["initiator"],
+        remote=isinstance(value["initiator"], Mapping)
         and value["initiator"].get("kind") == "remote_channel",
     )
     sha256("delegation_scope_digest", value["delegation_scope_digest"])

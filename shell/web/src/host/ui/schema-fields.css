@@ -1,5 +1,7 @@
 @layer br.layout {
   .schema-field__description { margin: 0; color: var(--br-text-muted); font-size: .75rem; line-height: 1.5; }
+  .schema-field__multiline { width: 100%; min-height: 8rem; resize: vertical; }
+  .schema-field__default-actions { display: flex; align-items: center; flex-wrap: wrap; gap: .5rem; }
   .schema-model-selector { display: grid; gap: .75rem; min-width: 0; margin: 0; padding: 0; border: 0; }
   .schema-model-selector > legend { margin-bottom: .5rem; }
   .schema-model-selector__fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .75rem; }

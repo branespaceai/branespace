@@ -43,6 +43,17 @@ class AcceptedOperationalFailureAdrTests(unittest.TestCase):
             self.assertIn("Amended by ADR-167", markdown_section(records[number], "Status"))
         register = (ADR_DIRECTORY / "README.md").read_text()
         self.assertIn("ADR-167", markdown_section(register, "Current Decision Spine"))
+        self.assertIn(
+            "provider independence mandatory",
+            " ".join(markdown_section(register, "Current Decision Spine").split()),
+        )
+        instructions = (ADR_DIRECTORY.parents[1] / "AGENTS.md").read_text()
+        self.assertIn("Operational status is provider-independent", instructions)
+        self.assertIn(
+            "docs/adr/decisions/substrate/"
+            "ADR-167-kernel-owned-operational-failures-and-capability-mediated-recovery.md",
+            instructions,
+        )
         self.assertNotIn("ADR-167", markdown_section(register, "Proposed Decisions"))
         next_number = max(int(number) for number in records) + 1
         self.assertIn(f"The next eligible number is `{next_number}`", register)
@@ -63,12 +74,34 @@ class AcceptedOperationalFailureAdrTests(unittest.TestCase):
             "Status unavailable",
             "introduces no process sandbox or general availability guarantee",
             "Existing contract owners validate completion",
+            "This is a strict dependency boundary",
+            "must not branch on concrete plugin IDs, native protocols or provider implementation details",
+            "Adding a provider for an existing contract must not require changes to shared operational-status code",
+            "The shared kernel algorithm compares that evidence",
+            "does not interpret arbitrary plugin events or infer provider health",
+            "Surfaces project the resulting state and admitted action references",
+            "Normal owner workflows must publish available recovery proof",
+            "never replaced by plugin-specific clearing, dismissal or retirement behavior in the shared status stack",
             "Missing historical proof is never inferred",
+            "completed, durably admitted unit of work under that contract",
+            "Queueing or liveness alone is insufficient",
             "it never reruns a query to obtain that proof",
             "retry only its local atomic receipt and observation write",
             "Pending settlement withholds complete reporting",
             "A status snapshot spanning a reporting transition",
             "Anonymous evidence of missing reports remains incomplete",
+            "all earlier dispatches have exact completed receipts",
+            "no unresolved operation or effect remains",
+            "an atomic terminal tombstone excludes late entry",
+            "neither settles an unrelated failure nor authorizes a successor without current grants",
+            "Missing evidence is not non-dispatch proof",
+            "This owner-specific rule adds no generic retry authority",
+            "A fresh authorized generation may recompute confirmed embedding work",
+            "cannot replay the exact closed operation or an uncertain effect",
+            "For host-local read-only queries without connection custody",
+            "Old receipts and observation outcomes are unchanged",
+            "Capture precedes the new execution",
+            "Authority-local or opaque routes and missing legacy scope evidence are excluded",
         ):
             with self.subTest(boundary=boundary):
                 self.assertIn(boundary, decision)

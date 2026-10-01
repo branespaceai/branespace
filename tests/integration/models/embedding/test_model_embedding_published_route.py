@@ -11,9 +11,11 @@ import sys
 import tempfile
 import unittest
 from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing, contextmanager
 from dataclasses import replace
 from pathlib import Path
+from threading import Barrier, Event
 from unittest.mock import patch
 
 from branespace.app.runtime.plugins.artifact_filesystem import PluginRuntimeArtifactError
@@ -41,11 +43,14 @@ from branespace.data_layer.sqlite.database.manager import (
 )
 from branespace.data_layer.sqlite.substrate.events import profile_preparation_changes as changes
 from branespace.data_layer.sqlite.substrate.events import store as event_store
+from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
+from branespace.data_layer.sqlite.transactions.write_queue import SQLiteWriterAdmissionTimeout
 from branespace.kernel.domain.extensions.plugins import PLUGIN_ACTIVATION_SUCCEEDED_EVENT_TYPE
 from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
 from branespace.kernel.domain.models.model_embedding import (
     MODEL_EMBED_DOCUMENT_PURPOSE,
     MODEL_EMBED_QUERY_PURPOSE,
+    ModelEmbeddingVectorSpace,
 )
 from branespace.kernel.domain.models.model_embedding_authority import ModelEmbeddingAuthorityScope
 from branespace.kernel.domain.models.model_embedding_invocations import (
@@ -454,7 +459,7 @@ class PublishedEmbeddingRouteTests(unittest.TestCase):
             self.revalidate(second)
         self.assert_no_effect(before)
 
-    def test_historical_checks_reuse_transport_but_reread_rows_and_stage_bytes(self):
+    def test_new_seals_reuse_transport_but_verify_history_and_stage_bytes(self):
         old_binding, _ = self.resolve()
         asyncio.run(self.mounted.stop())
         _replace_provider_release(self.fixture, change_included_artifact=False)
@@ -470,6 +475,15 @@ class PublishedEmbeddingRouteTests(unittest.TestCase):
             )
         )
         self.assertEqual(compatible.vector_space, old_binding.vector_space)
+
+        def reverify():
+            return bindings._seal_profile_scoped_model_embedding_operation_binding(
+                plugin_source_roots=self.roots,
+                runtime_snapshot=self.runtime,
+                binding=compatible,
+                route=seal._route,
+            )
+
         before = self.event_head()
         proof = seal._route._publication
         reader = proof._state.reader
@@ -487,8 +501,8 @@ class PublishedEmbeddingRouteTests(unittest.TestCase):
                 changes, "sqlite_read_snapshot", wraps=changes.sqlite_read_snapshot
             ) as snapshots,
         ):
-            self.revalidate(seal)
-            self.revalidate(seal)
+            reverify()
+            reverify()
         self.assertEqual(opens.call_count, 0)
         self.assertEqual(histories.call_count, 2)
         self.assertEqual(snapshots.call_count, 6)
@@ -525,8 +539,9 @@ class PublishedEmbeddingRouteTests(unittest.TestCase):
             database.commit()
             try:
                 self.assertEqual(self.event_head(), before)
+                self.revalidate(seal)
                 with self.assertRaises(bindings.ModelEmbeddingBindingError):
-                    self.revalidate(seal)
+                    reverify()
                 self.assertIsNone(reader._connection)
             finally:
                 database.execute(
@@ -535,7 +550,7 @@ class PublishedEmbeddingRouteTests(unittest.TestCase):
                 )
                 database.execute(trigger)
                 database.commit()
-        self.revalidate(seal)
+        reverify()
         stage = verify_plugin_runtime_artifact_stage(
             app_home=self.fixture.app_home,
             plugin_id=FIXTURE_PROVIDER_PLUGIN_ID,
@@ -546,12 +561,13 @@ class PublishedEmbeddingRouteTests(unittest.TestCase):
         try:
             staged_file.chmod(mode | stat.S_IWUSR)
             staged_file.write_bytes(raw + b"\n# historical corruption\n")
+            self.revalidate(seal)
             with self.assertRaises(bindings.ModelEmbeddingBindingError):
-                self.revalidate(seal)
+                reverify()
         finally:
             staged_file.write_bytes(raw)
             staged_file.chmod(mode)
-        self.revalidate(seal)
+        reverify()
         with (
             patch.object(
                 changes,
@@ -560,9 +576,9 @@ class PublishedEmbeddingRouteTests(unittest.TestCase):
             ),
             self.assertRaises(bindings.ModelEmbeddingBindingError),
         ):
-            self.revalidate(seal)
+            reverify()
         self.assertIsNone(reader._connection)
-        self.revalidate(seal)
+        reverify()
         selectors = dict(histories.call_args.kwargs)
         selectors.pop("connection")
         cursor = proof._state.cursor
@@ -571,7 +587,7 @@ class PublishedEmbeddingRouteTests(unittest.TestCase):
                 path, cursor=replace(cursor, database_inode=cursor.database_inode + 1), **selectors
             )
         self.assertIsNone(reader._connection)
-        self.revalidate(seal)
+        reverify()
         connection = reader._connection
         connection.set_authorizer(
             lambda operation, argument, *_: (
@@ -585,7 +601,7 @@ class PublishedEmbeddingRouteTests(unittest.TestCase):
         self.assertIsNone(reader._connection)
         with self.assertRaises(sqlite3.ProgrammingError):
             connection.execute("SELECT 1")
-        self.revalidate(seal)
+        reverify()
         publication = self.runtime._publication_metadata
         read_history = changes.read_distinct_plugin_runtime_fallback_events
 
@@ -606,7 +622,7 @@ class PublishedEmbeddingRouteTests(unittest.TestCase):
             object.__setattr__(self.runtime, "_publication_metadata", publication)
         self.assertTrue(proof._state.invalidate_all)
         with self.assertRaises(bindings.ModelEmbeddingBindingError):
-            self.revalidate(seal)
+            reverify()
         proof._state.close()
         with self.assertRaises(ValueError):
             proof._read_runtime_history(path, plugin_id=FIXTURE_PROVIDER_PLUGIN_ID)
@@ -614,6 +630,184 @@ class PublishedEmbeddingRouteTests(unittest.TestCase):
         asyncio.run(self.mounted.stop())
         self.assertTrue(reader._closed)
         self.assert_no_effect(before)
+
+    def test_retained_compatibility_does_not_hold_writer_for_stage_verification(self):
+        old_binding, _ = self.resolve()
+        asyncio.run(self.mounted.stop())
+        _replace_provider_release(self.fixture, change_included_artifact=False)
+        self.use_runtime(_runtime(self.fixture))
+        current, current_seal = self.resolve()
+        _, seal = bindings._resolve_compatible_profile_scoped_model_embedding_operation_binding(
+            plugin_source_roots=self.roots,
+            runtime_snapshot=self.runtime,
+            binding=current,
+            seal=current_seal,
+            expected_vector_space_digest=old_binding.vector_space_digest,
+        )
+        before = self.event_head()
+        path = database_path(self.fixture.app_home)
+        entered, release = Event(), Event()
+        compatibility = bindings.resolve_compatible_model_embedding_vector_space
+        calls = []
+
+        def slow_stage_proof(**kwargs):
+            calls.append(True)
+            entered.set()
+            if not release.wait(3):
+                raise AssertionError("fixture proof was not released")
+            return compatibility(**kwargs)
+
+        def currentness_writer():
+            with (
+                closing(connect_existing_database(path)) as connection,
+                SQLiteUnitOfWork(connection).transaction(),
+            ):
+                self.revalidate(seal)
+            entered.set()
+
+        with (
+            patch.object(
+                bindings, "resolve_compatible_model_embedding_vector_space", slow_stage_proof
+            ),
+            ThreadPoolExecutor(max_workers=1) as pool,
+        ):
+            pending = pool.submit(currentness_writer)
+            try:
+                self.assertTrue(entered.wait(3))
+                with (
+                    closing(connect_existing_database(path, busy_timeout_ms=50)) as connection,
+                    SQLiteUnitOfWork(connection).transaction(),
+                ):
+                    self.assertTrue(connection.in_transaction)
+            except SQLiteWriterAdmissionTimeout:
+                self.fail("retained compatibility proof blocked an unrelated writer")
+            finally:
+                release.set()
+                pending.result(timeout=3)
+        self.assertEqual(calls, [])
+        self.assert_no_effect(before)
+
+    def test_compatible_currentness_concurrent_with_durable_writes_and_reads(self):
+        old_binding, _ = self.resolve()
+        asyncio.run(self.mounted.stop())
+        _replace_provider_release(self.fixture, change_included_artifact=False)
+        self.use_runtime(_runtime(self.fixture))
+        seals = []
+        for _ in range(3):
+            current, seal = self.resolve()
+            _, seal = bindings._resolve_compatible_profile_scoped_model_embedding_operation_binding(
+                plugin_source_roots=self.roots,
+                runtime_snapshot=self.runtime,
+                binding=current,
+                seal=seal,
+                expected_vector_space_digest=old_binding.vector_space_digest,
+            )
+            seals.append(seal)
+        path = database_path(self.fixture.app_home)
+        start = Barrier(5)
+
+        def check_currentness(seal):
+            with closing(connect_existing_database(path, busy_timeout_ms=1000)) as connection:
+                start.wait(3)
+                for _ in range(3):
+                    with SQLiteUnitOfWork(connection).transaction():
+                        self.revalidate(seal)
+            return 3
+
+        def write_events():
+            with closing(connect_existing_database(path, busy_timeout_ms=1000)) as connection:
+                start.wait(3)
+                for ordinal in range(5):
+                    with SQLiteUnitOfWork(connection).transaction():
+                        event_store.SQLiteEventStore(connection).append(
+                            event_type="fixture.currentness_probe",
+                            actor_id=None,
+                            source="fixture",
+                            payload={"ordinal": ordinal},
+                        )
+
+        def read_events():
+            with closing(connect_readonly_database(path)) as connection:
+                start.wait(3)
+                return tuple(
+                    len(
+                        event_store.SQLiteEventStore(connection).list_events_by_type(
+                            event_types=("fixture.currentness_probe",),
+                        )
+                    )
+                    for _ in range(5)
+                )
+
+        with (
+            patch.object(
+                bindings,
+                "resolve_compatible_model_embedding_vector_space",
+                side_effect=AssertionError("cold compatibility proof during currentness"),
+            ),
+            ThreadPoolExecutor(max_workers=5) as pool,
+        ):
+            checks = [pool.submit(check_currentness, seal) for seal in seals]
+            writer = pool.submit(write_events)
+            reader = pool.submit(read_events)
+            self.assertEqual(sum(task.result(timeout=5) for task in checks), 9)
+            self.assertIsNone(writer.result(timeout=5))
+            self.assertTrue(all(0 <= count <= 5 for count in reader.result(timeout=5)))
+        with closing(connect_readonly_database(path)) as connection:
+            recorded = event_store.SQLiteEventStore(connection).list_events_by_type(
+                event_types=("fixture.currentness_probe",),
+            )
+        self.assertEqual([event.payload["ordinal"] for event in recorded], list(range(5)))
+        self.assertEqual(self.fixture.provider_call_count, 0)
+
+    def test_retained_compatibility_rejects_changed_binding_and_lifecycle_changeback(self):
+        old_binding, _ = self.resolve()
+        asyncio.run(self.mounted.stop())
+        _replace_provider_release(self.fixture, change_included_artifact=False)
+        self.use_runtime(_runtime(self.fixture))
+        current, seal = self.resolve()
+        compatible, seal = (
+            bindings._resolve_compatible_profile_scoped_model_embedding_operation_binding(
+                plugin_source_roots=self.roots,
+                runtime_snapshot=self.runtime,
+                binding=current,
+                seal=seal,
+                expected_vector_space_digest=old_binding.vector_space_digest,
+            )
+        )
+        payload = dict(compatible.vector_space.payload)
+        payload["revision_id"] += "-changed"
+        substitute = replace(
+            compatible, vector_space=ModelEmbeddingVectorSpace.from_payload(payload)
+        )
+        for field, value in (
+            ("binding", substitute),
+            ("_verified_binding_digest", None),
+            ("_verified_binding_digest", substitute.digest),
+        ):
+            original = getattr(seal, field)
+            try:
+                object.__setattr__(seal, field, value)
+                with (
+                    self.subTest(field=field),
+                    self.assertRaises(bindings.ModelEmbeddingBindingError),
+                ):
+                    self.revalidate(seal)
+            finally:
+                object.__setattr__(seal, field, original)
+            self.revalidate(seal)
+        arguments = dict(
+            home=self.fixture.app_home,
+            plugin_source_roots=self.roots,
+            plugin_id=FIXTURE_PROVIDER_PLUGIN_ID,
+            command_origin="local.cli",
+        )
+        disable_plugin(**arguments)
+        enable_plugin(**arguments)
+        self.assertTrue(activate_plugin(**arguments).activated)
+        for _ in range(2):
+            with self.assertRaises(bindings.ModelEmbeddingBindingError):
+                self.revalidate(seal)
+        self.assertEqual(self.fixture.provider_call_count, 0)
 
     def test_mounted_reader_owner_generation_and_database_identity_fail_closed(self):
         before = self.event_head()

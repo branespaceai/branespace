@@ -53,10 +53,11 @@ export interface PluginViewSubjectAccess {
  * catalog data only; it carries neither executable bytes nor browser authority.
  */
 export interface PluginViewTypeDescriptor {
-  readonly bridgeVersion?: 2 | 3;
+  readonly bridgeVersion?: 2 | 3 | 4;
   readonly placement?: "workspace" | "system.module" | "contextual";
   readonly operationAccess?: readonly PluginViewOperation[];
   readonly subjectAccess?: readonly PluginViewSubjectAccess[];
+  readonly toolResultAccess?: Omit<PluginViewOperation, "operationId"> & { readonly responseField: string };
   readonly declaringPluginId: string;
   readonly pluginName: string;
   readonly pluginVersion: string;
@@ -88,8 +89,21 @@ export interface PluginViewAssetBytes {
   readonly bytesBase64: string;
 }
 
+export interface PluginToolResultOffer {
+  /** Canonical conversation revision for ordinary contextual feedback. */
+  readonly focusVersionId?: string;
+  readonly sourceBindingDigest: string;
+  readonly resultId: string;
+  readonly conversationId: string;
+  readonly turnId: string;
+  readonly capturedAt: string;
+  readonly view: PluginViewTypeDescriptor;
+}
+
 /** Narrow trusted-host facade for the ADR-153 catalog and exact asset read. */
 export interface PluginViewOperations {
+  listPluginViewToolResults?(options: { readonly conversationId: string; readonly signal?: AbortSignal }): Promise<readonly PluginToolResultOffer[]>;
+  readPluginViewToolResult?(options: { readonly offer: PluginToolResultOffer; readonly signal?: AbortSignal }): Promise<Readonly<Record<string, JsonValue>>>;
   invokePluginViewOperation?(options: {
     readonly view: PluginViewTypeDescriptor;
     readonly operationId: string;

@@ -164,10 +164,12 @@ export interface RemoteCatalogDiscover extends RemoteCatalogCommand {
 }
 
 export class RemoteCatalogAccessReviewError extends Error {
-  constructor(readonly reason: "client_selection_required" | "oauth_reauthorization_required") {
+  constructor(readonly reason: "client_selection_required" | "oauth_reauthorization_required" | "catalog_caller_unavailable") {
     super(reason === "client_selection_required"
       ? "The connection changed. Review and confirm its connection method before reviewing catalog access."
-      : "The connection changed since this account was authorized. Review sign-in and sign in again for the current connection.");
+      : reason === "oauth_reauthorization_required"
+        ? "The connection changed since this account was authorized. Review sign-in and sign in again for the current connection."
+        : "Catalog access needs an active, current Core Remote Tool Catalog Caller plugin. Open System → Settings → Plugins to review its installation, enable it, and activate its release. Then return here and review catalog access again. Your saved connection and sign-in are kept.");
     this.name = "RemoteCatalogAccessReviewError";
   }
 }
@@ -175,7 +177,7 @@ export class RemoteCatalogAccessReviewError extends Error {
 export class RemoteToolMutationError extends Error {
   constructor(
     readonly outcome: "refused" | "conflict" | "outcome_unknown",
-    readonly reason?: "oauth_runtime_unavailable",
+    readonly reason?: "oauth_runtime_unavailable" | "review_expired_after_refresh",
   ) {
     super(outcome === "refused" && reason === "oauth_runtime_unavailable"
       ? "OAuth sign-in support is not loaded or current in this Core process. Review its plugin in Settings → Plugins. If a development-server restart is pending, restart Core before retrying MCP setup. Your saved connection will be reused."

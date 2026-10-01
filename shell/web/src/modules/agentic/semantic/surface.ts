@@ -9,6 +9,7 @@ import type { SpatialNeighborhoodController } from "./neighborhood";
 
 interface SpatialSurfaceOptions {
   readonly viewId: string;
+  readonly isActive: () => boolean;
   readonly getSession: () => AgentSessionView | undefined;
   readonly neighborhood: Pick<
     SpatialNeighborhoodController,
@@ -42,6 +43,7 @@ export class SpatialSurfacePublisher {
     return {
       apiVersion: 3,
       viewId: this.options.viewId,
+      isActive: this.options.isActive,
       readerRoot: source.readerRoot,
       composerRoot: source.composerRoot,
       recoveryNotice: source.recoveryNotice,

@@ -7,7 +7,7 @@ import uuid
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from fastapi.testclient import TestClient
 from httpx import ASGITransport, AsyncClient
@@ -45,6 +45,9 @@ from branespace.kernel.domain.substrate.feedback import (
     FeedbackReference,
 )
 from branespace.kernel.services.feedback import FeedbackService
+from branespace.surfaces.http.features.agents.agent_sessions.contracts import (
+    AgentSessionEndpointUnavailable,
+)
 from branespace.surfaces.http.features.agents.agent_sessions.routes import (
     _projection_with_latest_turn,
     _session_stream,
@@ -694,6 +697,156 @@ class HttpDurableAgentSessionTests(unittest.TestCase):
 
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.body, b'{"revision":0,"changed":false,"feedback_only":false}')
+
+
+class SessionStreamRequestDrainTests(unittest.TestCase):
+    def setUp(self) -> None:
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        service, preset_id, preset_revision = configured_service(Path(directory.name))
+        endpoint = AppAgentSessionEndpoint(service=service, worker=None)
+        created = endpoint.create(
+            authority_scope="test:agent-sessions", idempotency_key="drain-create"
+        )
+        self.session_id = created.session.session_id
+        endpoint.submit_turn(
+            session_id=self.session_id,
+            preset_id=preset_id,
+            preset_revision=preset_revision,
+            model_id=None,
+            text_blocks=("Wait for an authoritative lifecycle result.",),
+            authority_scope="test:agent-sessions",
+            idempotency_key="drain-submit",
+        )
+        self.initial = endpoint.get(session_id=self.session_id, limit=100, after_sequence=None)
+        self.endpoint = SimpleNamespace(
+            get=Mock(return_value=self.initial), activity_snapshot=Mock(return_value=())
+        )
+
+    def stream(self, drain):
+        return _session_stream(
+            request=_NeverDisconnectedRequest(),
+            endpoint=self.endpoint,
+            session_id=self.session_id,
+            limit=100,
+            initial=self.initial,
+            request_drain_signal=drain,
+        )
+
+    def test_http_stream_finishes_when_request_drain_starts_during_poll_wait(self) -> None:
+        async def exercise():
+            drain = asyncio.Event()
+            transport = ASGITransport(app=route_app(self.endpoint, request_drain_signal=drain))
+            async with AsyncClient(transport=transport, base_url="http://test") as client:
+                request = asyncio.create_task(
+                    client.get(f"{PATH}/{self.session_id}/stream", headers=AUTHORIZATION)
+                )
+                while not self.endpoint.activity_snapshot.called:
+                    await asyncio.sleep(0)
+                await asyncio.sleep(0.01)
+                drain.set()
+                return await asyncio.wait_for(request, timeout=0.5)
+
+        with patch(
+            "branespace.surfaces.http.features.agents.agent_sessions.routes."
+            "SESSION_STREAM_POLL_SECONDS",
+            5.0,
+        ):
+            response = asyncio.run(exercise())
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.text.count("event: session\n"), 1)
+        self.assertIn('"active_turn_state":"queued"', response.text)
+        self.assertNotIn("event: unavailable", response.text)
+        self.endpoint.get.assert_called_once()
+        self.endpoint.activity_snapshot.assert_called_once()
+
+    def test_drain_before_or_after_initial_snapshot_stops_without_endpoint_reads(self) -> None:
+        async def exercise(after_snapshot: bool) -> None:
+            drain = asyncio.Event()
+            stream = self.stream(drain)
+            try:
+                if after_snapshot:
+                    self.assertIn(b"event: session\n", await anext(stream))
+                drain.set()
+                with self.assertRaises(StopAsyncIteration):
+                    await anext(stream)
+            finally:
+                await stream.aclose()
+
+        for after_snapshot in (False, True):
+            with self.subTest(after_snapshot=after_snapshot):
+                asyncio.run(exercise(after_snapshot))
+        self.endpoint.get.assert_not_called()
+        self.endpoint.activity_snapshot.assert_not_called()
+
+    def test_stream_task_cancellation_propagates_during_poll_wait(self) -> None:
+        async def exercise() -> None:
+            stream = self.stream(asyncio.Event())
+            try:
+                self.assertIn(b"event: session\n", await anext(stream))
+                request = asyncio.create_task(anext(stream))
+                while not self.endpoint.activity_snapshot.called:
+                    await asyncio.sleep(0)
+                await asyncio.sleep(0.01)
+                request.cancel()
+                with self.assertRaises(asyncio.CancelledError):
+                    await request
+            finally:
+                await stream.aclose()
+
+        asyncio.run(exercise())
+        self.endpoint.get.assert_not_called()
+        self.endpoint.activity_snapshot.assert_called_once()
+
+    def test_drain_during_activity_read_does_not_publish_unavailable(self) -> None:
+        async def exercise() -> None:
+            drain = asyncio.Event()
+            loop = asyncio.get_running_loop()
+
+            def read(*args, **kwargs):
+                loop.call_soon_threadsafe(drain.set)
+                raise AgentSessionEndpointUnavailable("The old runtime is draining.")
+
+            self.endpoint.activity_snapshot.side_effect = read
+            stream = self.stream(drain)
+            try:
+                await anext(stream)
+                with self.assertRaises(StopAsyncIteration):
+                    await anext(stream)
+            finally:
+                await stream.aclose()
+
+        asyncio.run(exercise())
+        self.endpoint.get.assert_not_called()
+        self.endpoint.activity_snapshot.assert_called_once()
+
+    def test_drain_during_projection_read_does_not_start_latest_turn_read(self) -> None:
+        async def exercise() -> None:
+            drain = asyncio.Event()
+            loop = asyncio.get_running_loop()
+
+            def read(*args, **kwargs):
+                loop.call_soon_threadsafe(drain.set)
+                return replace(self.initial, turns=())
+
+            self.endpoint.get.side_effect = read
+            self.endpoint.get_turn = Mock(side_effect=AssertionError("Read after drain"))
+            stream = self.stream(drain)
+            try:
+                await anext(stream)
+                with self.assertRaises(StopAsyncIteration):
+                    await asyncio.wait_for(anext(stream), timeout=1.0)
+            finally:
+                await stream.aclose()
+
+        with patch(
+            "branespace.surfaces.http.features.agents.agent_sessions.routes."
+            "SESSION_STREAM_PROJECTION_POLL_SECONDS",
+            0.0,
+        ):
+            asyncio.run(exercise())
+        self.endpoint.get.assert_called_once()
+        self.endpoint.get_turn.assert_not_called()
 
 
 class CorpusRevisionFeedbackTests(unittest.TestCase):

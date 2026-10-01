@@ -184,3 +184,78 @@ export function stepDampedQuaternion(
   value.slerp(target, 1 - Math.exp(-angularFrequency * boundedDt));
   return true;
 }
+
+/** A card that is not the focus dims to this while a relation focus is active. */
+export const RELATION_FOCUS_DIMMED_OPACITY = 0.16;
+
+/**
+ * How bright a card rests: full for its own focus or emphasis, dimmed while
+ * another relation focus is active, faded while another card is selected.
+ */
+export function cardTargetOpacity(
+  record: { readonly item: { readonly id: string; readonly semanticAnchor?: boolean } },
+  interaction: {
+    readonly focusActive?: boolean;
+    readonly emphasizedPrimaryIds?: ReadonlySet<string>;
+    readonly selectedPrimaryId?: string;
+  },
+): number {
+  if (record.item.semanticAnchor === false) return 1;
+  const primaryId = record.item.id;
+  if (interaction.focusActive === true) {
+    return interaction.emphasizedPrimaryIds?.has(primaryId) === true
+      ? 1
+      : RELATION_FOCUS_DIMMED_OPACITY;
+  }
+  const selectedId = interaction.selectedPrimaryId;
+  return selectedId === undefined || selectedId === primaryId ? 1 : 0.34;
+}
+
+/**
+ * How a card faces: a billboard shares the camera's orientation, because
+ * pointing every card at the camera position independently introduces
+ * toe-in and roll across a wide cluster; a card with an outward normal
+ * faces along it.
+ */
+export function cardTargetQuaternion(
+  itemId: string | symbol,
+  position: THREE.Vector3,
+  outwardNormals: ReadonlyMap<string | symbol, THREE.Vector3>,
+  camera: THREE.PerspectiveCamera,
+): THREE.Quaternion {
+  const outwardNormal = outwardNormals.get(itemId);
+  return outwardNormal === undefined
+    ? camera.getWorldQuaternion(new THREE.Quaternion())
+    : outwardFacingQuaternion(position, outwardNormal, camera);
+}
+
+const TANGENT_CAMERA_POSITION = new THREE.Vector3();
+const TANGENT_TO_CAMERA = new THREE.Vector3();
+const TANGENT_FACING_NORMAL = new THREE.Vector3();
+
+/** Marks which face of an outward-facing card the camera sees, for its styling. */
+export function updateTangentFace(
+  record: {
+    readonly key: string | symbol;
+    readonly item: { readonly cardElement: HTMLElement };
+    readonly object: { readonly quaternion: THREE.Quaternion };
+  },
+  position: THREE.Vector3,
+  outwardNormals: ReadonlyMap<string | symbol, THREE.Vector3>,
+  camera: THREE.Camera,
+): void {
+  const outwardNormal = outwardNormals.get(record.key);
+  if (outwardNormal === undefined) {
+    if (record.item.cardElement.dataset.spatialFace !== undefined) {
+      delete record.item.cardElement.dataset.spatialFace;
+    }
+    return;
+  }
+  TANGENT_CAMERA_POSITION.setFromMatrixPosition(camera.matrixWorld);
+  TANGENT_TO_CAMERA.copy(TANGENT_CAMERA_POSITION).sub(position);
+  TANGENT_FACING_NORMAL.set(0, 0, 1).applyQuaternion(record.object.quaternion);
+  const face = TANGENT_FACING_NORMAL.dot(TANGENT_TO_CAMERA) >= 0 ? "front" : "back";
+  if (record.item.cardElement.dataset.spatialFace !== face) {
+    record.item.cardElement.dataset.spatialFace = face;
+  }
+}

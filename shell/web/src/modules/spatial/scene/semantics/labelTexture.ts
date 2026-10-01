@@ -118,7 +118,7 @@ function drawBrackets(context: CanvasRenderingContext2D, color: string): void {
   context.globalAlpha = 1;
 }
 
-function roundedRect(
+export function roundedRect(
   context: CanvasRenderingContext2D,
   x: number,
   y: number,
@@ -139,7 +139,7 @@ function roundedRect(
   context.closePath();
 }
 
-function truncate(value: string, maximum: number): string {
+export function truncate(value: string, maximum: number): string {
   const plain = value.replace(/\s+/gu, " ").trim();
   return plain.length <= maximum
     ? plain

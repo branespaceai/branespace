@@ -170,7 +170,7 @@ describe("explicit channel Profile review catalog readiness", () => {
     const result = await operations.channelSetupCommand(enableRequest());
     expect(result).toMatchObject({ status: "failed", message: expect.stringContaining("Pair again") });
     expect(result.message).toContain("new conversation");
-    expect(result.message).toContain("previous conversation stays available");
+    expect(result.message).toContain("previous conversation stays available in Branespace");
     expect(client.get.mock.calls.map(([path]) => path)).toEqual([channelCatalogPath]);
     expect(client.post).not.toHaveBeenCalled();
     expect(client.put).not.toHaveBeenCalled();

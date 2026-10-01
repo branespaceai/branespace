@@ -11,6 +11,7 @@ export interface OAuthAuthorizationStatus {
   readonly operationDeadlineEpochMs: number | null;
   readonly operationStage: string | null;
   readonly outcome: "no_effect" | "succeeded" | "action_required" | "outcome_unknown" | null;
+  readonly diagnosticCode?: "scope_changed" | "token_rejected" | "exchange_outcome_unknown" | "refresh_outcome_unknown" | null;
   readonly disconnectPending: boolean;
   readonly generation: number | null;
   readonly credentialRevision: number | null;

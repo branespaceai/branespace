@@ -7,6 +7,7 @@ import uuid
 from contextlib import closing
 from datetime import UTC, date, datetime
 from pathlib import Path
+from time import monotonic
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
@@ -301,6 +302,98 @@ class NativeStatisticsTests(unittest.TestCase):
         )
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json()["total_tokens"], 15)
+
+    def test_optional_recording_does_not_wait_for_sqlite_or_change_model_result(self):
+        for capability in ("model.infer", "model.embed"):
+            for transaction in (None, "BEGIN IMMEDIATE", "BEGIN EXCLUSIVE", "BEGIN"):
+                with self.subTest(capability=capability, transaction=transaction):
+                    invocation = str(uuid.uuid4())
+                    calls = []
+                    statements = []
+
+                    def open_stats(*args, _statements=statements, **kwargs):
+                        connection = connect_existing_database(*args, **kwargs)
+                        connection.set_trace_callback(_statements.append)
+                        return connection
+
+                    def handler(request, context, _calls=calls):
+                        _calls.append(request.invocation_id)
+                        context.record_native_stats({INPUT_TOKENS: 19, OUTPUT_TOKENS: 0})
+                        return {"output": "fixture result"}
+
+                    request = CapabilityInvocationRequestEnvelope(
+                        invocation,
+                        capability,
+                        "local.cli",
+                        "caller.plugin",
+                        capability,
+                        None,
+                        "provider.first",
+                        "provider.first.plugin",
+                        capability,
+                        "high",
+                        {},
+                    )
+                    preparation = SimpleNamespace(
+                        app_home=self.home,
+                        command_name=capability,
+                        command_origin="local.cli",
+                        command_allowed=True,
+                        command_reason="allowed",
+                        caller_plugin_id="caller.plugin",
+                        capability_name=capability,
+                        requested_provider_id=None,
+                    )
+                    with closing(connect_existing_database(self.path)) as contender:
+                        if transaction is not None:
+                            contender.execute(transaction)
+                        if transaction == "BEGIN":
+                            contender.execute("SELECT COUNT(*) FROM events").fetchone()
+                        try:
+                            started = monotonic()
+                            with patch(
+                                "branespace.data_layer.sqlite.substrate.statistics.repository."
+                                "connect_existing_database",
+                                side_effect=open_stats,
+                            ) as opened:
+                                result = _invoke_provider_handler_membrane(
+                                    preparation=preparation,
+                                    request_envelope=request,
+                                    handler_ref=ProviderHandlerReference(
+                                        "provider.first",
+                                        "provider.first.plugin",
+                                        capability,
+                                        handler,
+                                        True,
+                                    ),
+                                    plugin_source_roots=(),
+                                    vault=None,
+                                )
+                            elapsed = monotonic() - started
+                        finally:
+                            contender.rollback()
+                    self.assertLess(elapsed, 0.5)
+                    opened.assert_called_once_with(self.path.resolve(), busy_timeout_ms=0)
+                    if transaction == "BEGIN":
+                        self.assertIn("COMMIT", statements)
+                        self.assertIn("ROLLBACK", statements)
+                    self.assertEqual(calls, [invocation])
+                    self.assertEqual(result.invocation_state, "succeeded")
+                    self.assertEqual(
+                        dict(result.response_envelope.data), {"output": "fixture result"}
+                    )
+                    with closing(connect_existing_database(self.path)) as connection:
+                        recorded = connection.execute(
+                            "SELECT COUNT(*) FROM native_stat_observations WHERE invocation_id=?",
+                            (invocation,),
+                        ).fetchone()[0]
+                        events = connection.execute(
+                            "SELECT COUNT(*) FROM events WHERE event_type=? "
+                            "AND json_extract(payload_json,'$.invocation_id')=?",
+                            (NATIVE_STATS_EVENT_TYPE, invocation),
+                        ).fetchone()[0]
+                    self.assertEqual(recorded, 1 if transaction is None else 0)
+                    self.assertEqual(events, recorded)
 
     def client(self, reader=None):
         return TestClient(

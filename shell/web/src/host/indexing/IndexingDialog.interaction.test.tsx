@@ -14,7 +14,7 @@ const ready: RelevanceIndex = { sourcePluginId: "example.conversations", ownerPl
 const changed: RelevanceIndex = { ...ready, state: "needs_reindex", needsReindex: true,
   targetKey: D("c"), confirmationDigest: D("d"), embeddingModelId: "model-b", externalEgress: true };
 let dispose: (() => void) | undefined;
-afterEach(() => { dispose?.(); document.body.replaceChildren(); vi.restoreAllMocks(); });
+afterEach(() => { dispose?.(); document.body.replaceChildren(); vi.restoreAllMocks(); vi.useRealTimers(); });
 
 async function mount(initial = ready) {
   let reply = initial;
@@ -122,6 +122,24 @@ test("readiness changes invalidate relevance reads but unchanged status and prog
   state.reply({ ...ready, jobId: "new-job" });
   await state.controller.refresh();
   expect(state.controller.relevanceRevision()).toBeGreaterThan(running);
+});
+
+test("known relevance jobs retain four-second progress reads after the dialog closes", async () => {
+  vi.useFakeTimers();
+  const state = await mount({ ...ready, state: "indexing", completedRevisions: 1, totalRevisions: 10 });
+  state.controller.openRelevance();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(state.ops.inspectRelevanceIndexes).toHaveBeenCalledTimes(2);
+  state.controller.close();
+  state.reply({ ...ready, state: "indexing", completedRevisions: 7, totalRevisions: 10 });
+  await vi.advanceTimersByTimeAsync(4_000);
+  expect(state.ops.inspectRelevanceIndexes).toHaveBeenCalledTimes(3);
+  expect(state.controller.entries()[0]!.completed).toBe(7);
+  expect(state.controller.opened()).toBe(false);
+  state.setEnabled(false);
+  await vi.advanceTimersByTimeAsync(30_000);
+  expect(state.ops.inspectRelevanceIndexes).toHaveBeenCalledTimes(3);
+  expect(state.controller.entries()).toEqual([]);
 });
 
 test("a changed target waits for the previous job with indeterminate progress", async () => {

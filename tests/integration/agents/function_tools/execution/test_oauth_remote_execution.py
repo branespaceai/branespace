@@ -31,6 +31,9 @@ from branespace.app.services.governance.authorizations.custody.credentials impor
 )
 from branespace.app.services.governance.authorizations.lifecycle import readiness
 from branespace.app.services.governance.authorizations.lifecycle import refresh as refresh_attempt
+from branespace.app.services.governance.connections.catalog.bindings import (
+    PreparedRemoteFunctionTool,
+)
 from branespace.app.services.governance.connections.catalog.sources import (
     CustomRemoteSourceCommands,
 )
@@ -207,6 +210,97 @@ class OAuthRemoteToolExecutionTests(unittest.TestCase):
             "RuntimeError",
         ):
             self.assertNotIn(private, message)
+
+    def test_each_execution_checkpoint_renews_its_selected_source_once(self):
+        self.prepare()
+        command = self.f.proposal(index=0)
+        current = self.f.executor._require_current
+        source = PreparedRemoteFunctionTool._require_admitted_run_current_with_observations
+        checks, active = [], []
+
+        def checkpoint(context, *, settlement=False):
+            active.append((len(checks), context._prepared))
+            checks.append(0)
+            try:
+                return current(context, settlement=settlement)
+            finally:
+                active.pop()
+
+        def renew(prepared, observations):
+            if active:
+                index, expected = active[-1]
+                self.assertIs(prepared, expected)
+                checks[index] += 1
+            return source(prepared, observations)
+
+        with (
+            patch.object(self.f.executor, "_require_current", side_effect=checkpoint),
+            patch.object(
+                PreparedRemoteFunctionTool,
+                "_require_admitted_run_current_with_observations",
+                renew,
+            ),
+            fault_server(self.base.http, lambda body, _: reply(body, {"content": []})) as seen,
+        ):
+            result = self.f.executor.invoke(**command)
+        self.assertEqual(result.observation.payload["settlement"], "succeeded")
+        self.assertEqual(len(seen), 1)
+        self.assertEqual(checks, [1] * 12)
+
+    def test_expiry_after_bearer_currentness_withholds_token_and_preserves_unknown(self):
+        self.prepare()
+        command = self.f.proposal(index=0)
+        current = self.f.executor._require_current
+        expired = []
+
+        def expire_after_checkpoint(context, *, settlement=False):
+            result = current(context, settlement=settlement)
+            if context._acknowledged and context._bearer is None:
+                context._cutoff = 0
+                expired.append(True)
+            return result
+
+        with (
+            patch.object(self.f.executor, "_require_current", side_effect=expire_after_checkpoint),
+            patch.object(self.base.vault, "read_secret") as secret,
+            fault_server(self.base.http, lambda body, _: reply(body, {"content": []})) as seen,
+            self.assertLogs(diagnostics._LOGGER, level="WARNING") as captured,
+            self.assertRaises(ToolInvocationOutcomeUnknown),
+        ):
+            self.f.executor.invoke(**command)
+        self.assertEqual(expired, [True])
+        secret.assert_not_called()
+        self.assertEqual(seen, [])
+        self.f.assert_unknown_prefix(command)
+        message = " ".join(captured.output)
+        self.assertIn("tool_phase=provider_call", message)
+        self.assertIn("provider_returned=false", message)
+        self.assertIn("governance.connections.execution.credentials:", message)
+        self.assertNotIn(TOKEN, message)
+
+    def test_revocation_before_bearer_release_remains_a_fresh_checkpoint(self):
+        self.prepare()
+        command = self.f.proposal(index=0)
+        current = self.f.executor._require_current
+        revoked = []
+
+        def revoke_before_checkpoint(context, *, settlement=False):
+            if context._acknowledged and not revoked:
+                self.f.revoke(authority=self.f.leaves[0])
+                revoked.append(True)
+            return current(context, settlement=settlement)
+
+        with (
+            patch.object(self.f.executor, "_require_current", side_effect=revoke_before_checkpoint),
+            patch.object(self.base.vault, "read_secret") as secret,
+            fault_server(self.base.http, lambda body, _: reply(body, {"content": []})) as seen,
+            self.assertRaises(ToolInvocationOutcomeUnknown),
+        ):
+            self.f.executor.invoke(**command)
+        self.assertEqual(revoked, [True])
+        secret.assert_not_called()
+        self.assertEqual(seen, [])
+        self.f.assert_unknown_prefix(command)
 
     def test_oauth_preparation_releases_its_reader_before_rechecking_runtime_frontier(self):
         self.prepare()

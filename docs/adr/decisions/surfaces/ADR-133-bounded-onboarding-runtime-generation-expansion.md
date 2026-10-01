@@ -23,6 +23,18 @@ resource-bearing standard-foundation expansion for the exact local Memory and
 local macOS computer runtimes. ADR-133's registration-only path remains
 unchanged for every earlier eligible runtime.
 
+Amended by ADR-146 on 2026-09-30: its resource-bearing exception selects exactly
+one local computer plugin from Core's closed macOS, Windows, or Linux host
+mapping. Both mounted and ephemeral pre-import sets exclude other OS computer
+additions. An unknown OS or missing exact source blocks setup without fallback;
+the mapping grants no native readiness, conformance, permission, or effect.
+
+Amended with ADR-146 on 2026-09-30 with owner approval to add only the exact
+Gemini and Anthropic inference runtimes to the registration-only addition set.
+Their ordinary text-model and account-catalog contributions retain every exact
+activation, pre-import, monotonicity, connection and authority check. This adds
+no model list, function-tool compatibility, native-tool claim, or effect grant.
+
 In-place amended on 2026-08-29 after independent Agent-tool provider testing
 exposed that whole-generation closure incorrectly rejected an unrelated
 registration-only plugin that Core had already mounted before onboarding. The
@@ -84,6 +96,8 @@ The operation may add only these first-party onboarding runtimes:
 ai.branespace.core.agentic_engine
 ai.branespace.provider.openai
 ai.branespace.provider.ollama
+ai.branespace.provider.gemini
+ai.branespace.provider.anthropic
 ai.branespace.relevance.local_vector
 ```
 
@@ -192,7 +206,7 @@ install and enable exact provider
 -> query the exact active provider's model catalog
 ```
 
-Final apply expands the Agentic Engine, the local lexical spatial-semantics
+Final apply expands the Agentic Engine, the local vector relevance
 runtime, and both selected provider runtimes before compiling defaults that
 depend on them. Runtime inspection, onboarding readiness, model catalog
 operations, and Agentic surfaces capture the currently published mounted
@@ -240,7 +254,7 @@ boundary.
 
 ## Consequences
 
-A blank local node can prepare OpenAI or Ollama, discover available models, and
+A blank local node can prepare an eligible model provider, discover available models, and
 finish the Agentic defaults plus the first local spatial-neighborhood provider
 in one Shell session. Activation remains inert; only the host-owned onboarding
 command can request the separately validated process-local expansion. The cost

@@ -54,6 +54,7 @@ from branespace.data_layer.sqlite.governance.connections.remote_catalog import (
 from branespace.kernel.domain.substrate.secrets import SecretRef, SecretValue
 from branespace.kernel.domain.tools.agent.authority.scopes import (
     CONTEXTUAL_FUNCTION_TOOLS_PROFILE,
+    INSTRUCTION_CONTEXT_FUNCTION_TOOLS_PROFILE,
     OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE,
 )
 from branespace.kernel.domain.tools.agent.declarations.bindings import (
@@ -208,7 +209,10 @@ class RemoteFunctionToolPreparationTests(unittest.TestCase):
         )
         self.addCleanup(options.close)
         model_query = QUERY | {
-            "model_contract_id": "model.infer.contextual_tools.v2"
+            "model_contract_id": "model.infer.contextual_tools.v3"
+            if harness.preset.document.execution_profile
+            == INSTRUCTION_CONTEXT_FUNCTION_TOOLS_PROFILE
+            else "model.infer.contextual_tools.v2"
             if harness.preset.document.execution_profile == OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE
             else "model.infer.contextual_tools.v1"
             if harness.preset.document.execution_profile == CONTEXTUAL_FUNCTION_TOOLS_PROFILE

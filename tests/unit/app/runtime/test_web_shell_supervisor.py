@@ -92,7 +92,7 @@ class WebShellSupervisorTests(unittest.TestCase):
         listener.getsockname.return_value = ("127.0.0.1", 49153)
         control = Mock()
         control_thread = Mock()
-        app = SimpleNamespace(state=SimpleNamespace())
+        app = SimpleNamespace(state=SimpleNamespace(begin_request_drain=Mock()))
         request_runtime_rollover = None
 
         def create_app(**kwargs):
@@ -106,6 +106,7 @@ class WebShellSupervisorTests(unittest.TestCase):
 
         def serve_core(**kwargs):
             assert request_runtime_rollover is not None
+            self.assertIs(kwargs["begin_request_drain"], app.state.begin_request_drain)
             self.assertFalse(kwargs["runtime_rollover_requested"]())
             self.assertTrue(request_runtime_rollover())
             self.assertTrue(kwargs["runtime_rollover_requested"]())
@@ -167,7 +168,7 @@ class WebShellSupervisorTests(unittest.TestCase):
         listener.getsockname.return_value = ("127.0.0.1", 49153)
         control = Mock()
         control_thread = Mock()
-        app = SimpleNamespace(state=SimpleNamespace())
+        app = SimpleNamespace(state=SimpleNamespace(begin_request_drain=Mock()))
         request_runtime_rollover = None
 
         def create_app(**kwargs):

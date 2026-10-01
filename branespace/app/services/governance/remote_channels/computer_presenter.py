@@ -10,18 +10,26 @@ from branespace.app.services.agents.runs.sequential.callbacks.computer.approval.
     SequentialComputerOperationApprovalOutcomeUnknown,
     SequentialComputerOperationApprovalUnavailable,
 )
-from branespace.app.services.agents.runs.sequential.callbacks.computer.approval.presenter import (
-    render_sequential_computer_operation_approval,
+from branespace.app.services.computer_executions.approvals.rendering import (
+    quote_trusted_presenter_value,
 )
 from branespace.data_layer.sqlite.agents.delegations.computer_operation_approvals import (
     SQLiteSequentialComputerOperationApprovalStore,
 )
 from branespace.data_layer.sqlite.database.manager import connect_existing_database, database_path
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
+from branespace.kernel.domain.agents.sequential.admission.sequential_run_delegations import (
+    SEQUENTIAL_RUN_COMPUTER_OUTPUT_FLOW_ID,
+)
 from branespace.kernel.domain.agents.sequential.computer.sequential_computer_operation_approvals import (
+    SequentialComputerOperationApprovalPacket,
     approve_sequential_computer_operation_approval,
     deny_sequential_computer_operation_approval,
     validate_sequential_computer_operation_approval_packet_record,
+)
+from branespace.kernel.domain.computer.resources.computer_resources import (
+    COMPUTER_EXECUTE_TRUSTED_HOST_POSIX_ARGV_CONTRACT_ID,
+    COMPUTER_EXECUTE_TRUSTED_HOST_WINDOWS_CREATE_PROCESS_CONTRACT_ID,
 )
 from branespace.kernel.domain.governance.remote_channels import (
     RemoteActionBinding,
@@ -161,8 +169,46 @@ class _RemoteComputerPresenter:
 
 
 def _computer_review(packet):
-    return render_sequential_computer_operation_approval(packet, include_phrase=False)[0].decode(
-        "ascii"
+    """The phone-sized review of the exact request (ADR-123/170), ASCII-escaped.
+
+    Identities, nonces and commitments stay bound by the validated packet, the
+    durable approval and the one-use code. The fixed text describes only the
+    trusted-host contracts running as the current user, with output returned to
+    the Agent's model; anything else is refused.
+    """
+    if (
+        type(packet) is not SequentialComputerOperationApprovalPacket
+        or SequentialComputerOperationApprovalPacket.from_payload(
+            packet.payload, contract_id=packet.plan.contract_id
+        )
+        != packet
+    ):
+        raise SequentialComputerOperationApprovalUnavailable("remote computer review changed")
+    plan, request = packet.plan.payload, packet.plan.request
+    if (
+        plan["principal_class"] != "current_user"
+        or plan["computer_output_flow_id"] != SEQUENTIAL_RUN_COMPUTER_OUTPUT_FLOW_ID
+        or request.contract_id
+        not in (
+            COMPUTER_EXECUTE_TRUSTED_HOST_POSIX_ARGV_CONTRACT_ID,
+            COMPUTER_EXECUTE_TRUSTED_HOST_WINDOWS_CREATE_PROCESS_CONTRACT_ID,
+        )
+    ):
+        raise SequentialComputerOperationApprovalUnavailable("remote computer review unavailable")
+
+    def quoted(value):
+        return quote_trusted_presenter_value(value).decode("ascii")
+
+    return "\n".join(
+        (
+            "Approve this command?",
+            "It runs as you on this computer without a sandbox. It can read, change or delete "
+            "files and use the network, and its effects may not stop. Its output goes to the "
+            "Agent's model.",
+            "Command: " + quoted(request.executable),
+            "Arguments: [" + ", ".join(quoted(item) for item in request.arguments) + "]",
+            "Folder: " + quoted(request.cwd),
+        )
     )
 
 

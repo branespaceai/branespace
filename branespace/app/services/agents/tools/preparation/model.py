@@ -54,6 +54,10 @@ class FunctionToolModelUnavailable(RuntimeError):
     """Content-free failed preparation, never evidence about a dispatched effect."""
 
 
+class FunctionToolModelToolsChanged(FunctionToolModelUnavailable):
+    """Current model evidence no longer matches the Profile's saved selections."""
+
+
 @dataclass(frozen=True, slots=True, repr=False)
 class _ResolvedFunctionToolModel:
     provider: ActiveCapabilityProviderDescriptor
@@ -176,6 +180,8 @@ def prepare_function_tool_model(
                     _activation_candidates,
                 )
             )
+    except FunctionToolModelToolsChanged:
+        raise
     except Exception:
         raise FunctionToolModelUnavailable("function_tool_model_unavailable") from None
 
@@ -234,13 +240,14 @@ def _prepare_current(
     ):
         raise ValueError
     observation = tool_value_digest("model.provider_options.observation.v1", asdict(option))
-    if any(
-        binding.payload["model_options_observation_digest"] != observation
-        for binding in document.function_tool_bindings.bindings
-    ):
-        raise ValueError
     if mounted.loading_result_for_host(app_home=home, source_roots=roots) is not generation:
         raise ValueError
+    if any(
+        binding.payload["model_options_observation_digest"] != observation
+        or binding.payload["model_tool_compatibility_digest"] != fresh.model_compatibility_digest
+        for binding in document.function_tool_bindings.bindings
+    ):
+        raise FunctionToolModelToolsChanged("profile_tools_changed")
     # Keep the actual mounted handler and detached current role evidence.
     return PreparedFunctionToolModel(
         current.provider,
@@ -263,10 +270,7 @@ def _resolve(runtime, document, contract):
         model_id=document.model_id,
         contract_id=contract,
     )
-    if owner.plugin_id != document.model_provider_plugin_id or any(
-        binding.payload["model_tool_compatibility_digest"] != compatibility.digest
-        for binding in document.function_tool_bindings.bindings
-    ):
+    if owner.plugin_id != document.model_provider_plugin_id:
         raise ValueError
     provider = _one(
         item

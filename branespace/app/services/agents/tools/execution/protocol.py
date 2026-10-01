@@ -39,9 +39,16 @@ class FunctionToolProtocolState:
         return self._maximum_model_rounds
 
     def admit(self, operation: str, payload: Mapping[str, Any]) -> None:
-        if operation in ("tool_model_inference", "tool_model_composed_inference"):
+        if operation in (
+            "tool_model_inference",
+            "tool_model_composed_inference",
+            "tool_model_instruction_inference",
+        ):
+            fields = {"layout", "generation", "transcript_ordinal"}
+            if operation == "tool_model_instruction_inference":
+                fields.add("instructions")
             if (
-                set(payload) != {"layout", "generation", "transcript_ordinal"}
+                set(payload) != fields
                 or self.pending is not None
                 or self.model_calls >= self._maximum_model_rounds
             ):
@@ -76,7 +83,11 @@ class FunctionToolProtocolState:
             raise ValueError("function tool continuation is unavailable.")
 
     def observe(self, operation: str, payload: Mapping[str, Any]) -> None:
-        if operation in ("tool_model_inference", "tool_model_composed_inference"):
+        if operation in (
+            "tool_model_inference",
+            "tool_model_composed_inference",
+            "tool_model_instruction_inference",
+        ):
             frame = validate_worker_tool_model_response(payload, self.definitions)
             if frame["response_kind"] != "assistant":
                 if self.stopped or frame["proposal_ordinal"] != self.proposals + 1:

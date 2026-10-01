@@ -220,7 +220,7 @@ def _history_item(event):
     if kind == "observed":
         detail = _DETAILS[payload["observation"]["diagnostic_code"]]
     elif kind == "resolved" or (request is not None and request["resolution_applied"]):
-        detail = "The problem was resolved with evidence from the affected operation."
+        detail = "The issue was resolved with recovery evidence. Original operation outcomes remain in history."
     elif kind == "recovery_requested":
         detail = _LABELS[request["action"]["label_key"]] + " requested."
     elif kind == "recovery_options_updated":

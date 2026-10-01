@@ -75,10 +75,10 @@ export class FunctionToolGrantMutationError extends Error {
   }
 }
 
-/** Core proved the saved tools changed before accepting a Run or granting access. */
+/** Core requires review of saved tools or their model provider before access. */
 export class FunctionToolProfileToolsChangedError extends Error {
   constructor() {
-    super("Tools changed. Review this profile’s tools before sending.");
+    super("Tools or their model provider changed. Review and save this profile’s tools before continuing.");
     this.name = "FunctionToolProfileToolsChangedError";
   }
 }
@@ -86,14 +86,16 @@ export class FunctionToolProfileToolsChangedError extends Error {
 type Request = { readonly signal?: AbortSignal; readonly presetId: string };
 export class FunctionToolCatalogReadinessError extends Error {
   constructor(
-    readonly state: "unavailable" | "authorization_required" | "client_selection_required" | "oauth_reauthorization_required" | "conflict" | "outcome_unknown",
+    readonly state: "unavailable" | "authorization_required" | "client_selection_required" | "oauth_reauthorization_required" | "catalog_caller_unavailable" | "conflict" | "outcome_unknown",
     readonly idempotencyKey?: string,
+    readonly target?: { readonly sourceId: string; readonly connectionId: string },
   ) {
     super({
       unavailable: "Tool options could not be refreshed. Check the connection's Tools setup before continuing.",
       authorization_required: "Catalog access is required. Review access in the connection's Tools setup before continuing.",
       client_selection_required: "The connection changed. Open its Tools setup and confirm the connection method, then review profile permissions again.",
       oauth_reauthorization_required: "The connection changed since this account was authorized. Open its Tools setup and sign in again, then review profile permissions again.",
+      catalog_caller_unavailable: "Catalog access needs an active, current Core Remote Tool Catalog Caller plugin. Open System → Settings → Plugins to review its installation, enable it, and activate its release. Then review profile permissions again.",
       conflict: "The profile or connection changed. Review the current selection before continuing.",
       outcome_unknown: "The tool refresh result is unknown. Inspect the connection's Tools setup before continuing.",
     }[state]);

@@ -37,6 +37,7 @@ from branespace.kernel.domain.capabilities.provider_failures import (
     CapabilityProviderFailure,
     CapabilityProviderFailureCode,
 )
+from branespace.kernel.domain.substrate.operational_failures import OperationalStatusUnavailable
 from tests.support.extensions.runtime_loading import (
     append_activation_success,
     install_enabled,
@@ -68,7 +69,7 @@ class OperationalFallbackTests(unittest.TestCase):
         with operational_connection(self.home, readonly=True) as connection:
             return SQLiteOperationalFailureStore(connection).list_active()
 
-    def invoke(self, handler, *, unknown=False, invocation_id=None):
+    def invoke(self, handler, *, unknown=False, invocation_id=None, reporter=None):
         request = CapabilityInvocationRequestEnvelope(
             invocation_id=invocation_id or uuid4().hex,
             command_name="capability.invoke",
@@ -99,7 +100,28 @@ class OperationalFallbackTests(unittest.TestCase):
             plugin_source_roots=(),
             vault=None,
             provider_exception_is_outcome_unknown=unknown,
+            _operational_result_reporter=reporter,
         )
+
+    def test_contract_owner_reports_once_after_normalization(self):
+        seen = []
+        result = self.invoke(
+            lambda request: CapabilityProviderFailure(CapabilityProviderFailureCode.TIMEOUT),
+            reporter=lambda state, code: seen.append((state, code)),
+        )
+        self.assertEqual(result.invocation_state, "provider_failed")
+        self.assertEqual(seen, [("provider_failed", "timeout")])
+        self.assertEqual(self.active(), ())
+        require_reporting_complete(self.home)
+
+    def test_broken_contract_reporter_preserves_unknown_provider_outcome(self):
+        def thrown(request):
+            raise RuntimeError("private reporter or provider details")
+
+        result = self.invoke(thrown, unknown=True, reporter=lambda state, code: thrown(None))
+        self.assertEqual(result.invocation_state, "outcome_unknown")
+        with self.assertRaises(OperationalStatusUnavailable):
+            require_reporting_complete(self.home)
 
     def test_declared_thrown_and_invalid_results_share_safe_envelope(self) -> None:
         def thrown(request):

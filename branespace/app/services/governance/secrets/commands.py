@@ -49,6 +49,13 @@ class SecretCommandError(RuntimeError):
     """Raised when a trusted local secret command cannot be applied."""
 
 
+class SecretStoragePreconditionUnavailable(SecretCommandError):
+    """Credential storage failed before any write in this secret sequence."""
+
+    def __init__(self) -> None:
+        super().__init__("OS credential storage is unavailable. Check the native credential service.")
+
+
 SECRET_STORE_COMMAND = "kernel.secrets.store"
 SECRET_UPDATE_COMMAND = "kernel.secrets.update"
 SECRET_DELETE_COMMAND = "kernel.secrets.delete"

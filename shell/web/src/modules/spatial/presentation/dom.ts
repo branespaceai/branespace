@@ -22,8 +22,8 @@ export {
   spatialHeadline,
   splitSpatialLead,
   type SpatialLeadSplit,
-} from "../text";
-import { plainSpatialText as plainText } from "../text";
+} from "../text/spatialText";
+import { plainSpatialText as plainText } from "../text/spatialText";
 
 const STRIP_MAX_CHARS = 96;
 

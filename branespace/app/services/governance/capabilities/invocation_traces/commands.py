@@ -146,7 +146,12 @@ def invoke_capability_provider_with_trace(
 
 def trace_capability_provider_invocation_result(
     invocation_result: CapabilityProviderInvocationResult,
+    *,
+    busy_timeout_ms: int | None = None,
 ) -> CapabilityProviderTracedInvocationResult:
+    # Optional typed callers can decline SQLite waiting without changing the
+    # default or the outcome/custody semantics of any other trace consumer.
+    database_options = {} if busy_timeout_ms is None else {"busy_timeout_ms": busy_timeout_ms}
     unsupported_capability_name = _dedicated_non_generic_trace_capability_name(invocation_result)
     if unsupported_capability_name is not None:
         denied = generic_capability_denied_invocation_result(
@@ -164,7 +169,7 @@ def trace_capability_provider_invocation_result(
             trace_event_sequence=None,
         )
 
-    if not is_trace_eligible(invocation_result):
+    if not is_trace_eligible(invocation_result, **database_options):
         return CapabilityProviderTracedInvocationResult(
             invocation_result=invocation_result,
             trace_state=TRACE_SKIPPED_STATE,
@@ -174,7 +179,7 @@ def trace_capability_provider_invocation_result(
         )
 
     try:
-        trace_event = record_trace_event(invocation_result)
+        trace_event = record_trace_event(invocation_result, **database_options)
     except Exception:
         return CapabilityProviderTracedInvocationResult(
             invocation_result=invocation_result,
@@ -193,7 +198,9 @@ def trace_capability_provider_invocation_result(
     )
 
 
-def is_trace_eligible(result: CapabilityProviderInvocationResult) -> bool:
+def is_trace_eligible(
+    result: CapabilityProviderInvocationResult, *, busy_timeout_ms: int | None = None
+) -> bool:
     if _dedicated_non_generic_trace_capability_name(result) is not None:
         return False
     # The typed embedding service only attaches a request envelope after exact
@@ -209,7 +216,7 @@ def is_trace_eligible(result: CapabilityProviderInvocationResult) -> bool:
     if result.app_home is None:
         return False
 
-    inspection = inspect_database(database_path(result.app_home))
+    inspection = inspect_database(database_path(result.app_home), busy_timeout_ms=busy_timeout_ms)
     return (
         inspection.exists
         and inspection.reachable
@@ -218,14 +225,18 @@ def is_trace_eligible(result: CapabilityProviderInvocationResult) -> bool:
     )
 
 
-def record_trace_event(result: CapabilityProviderInvocationResult) -> Event:
+def record_trace_event(
+    result: CapabilityProviderInvocationResult, *, busy_timeout_ms: int | None = None
+) -> Event:
     unsupported_capability_name = _dedicated_non_generic_trace_capability_name(result)
     if unsupported_capability_name is not None:
         raise ValueError(f"{unsupported_capability_name} requires its dedicated atomic trace path.")
     if result.app_home is None:
         raise ValueError("trace-eligible invocation result must include app_home.")
 
-    with closing(connect_existing_database(database_path(result.app_home))) as connection:
+    with closing(
+        connect_existing_database(database_path(result.app_home), busy_timeout_ms=busy_timeout_ms)
+    ) as connection:
         from branespace.data_layer.sqlite.governance.authorizations.direct_invocations import (
             SQLiteDirectResourceInvocationStore,
         )

@@ -373,7 +373,7 @@ class RelevanceCoordinatorTests(unittest.TestCase):
         )
         operation = SimpleNamespace(operation_id=_id(101))
 
-        def prepare(route, *, focus):
+        def prepare(route, *, focus, deadline_ceiling_unix_ms=None):
             if route.source.source_plugin_id == source.source_plugin_id:
                 return RelevanceLanePreparation.ready(
                     replace(

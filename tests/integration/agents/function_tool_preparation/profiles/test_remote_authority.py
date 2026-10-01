@@ -52,6 +52,9 @@ from branespace.kernel.domain.agents.sequential.contracts.sequential_session_met
     sequential_function_tool_context_egress_scope_v4,
 )
 from branespace.kernel.domain.governance.permissions import RiskClass
+from branespace.kernel.domain.tools.agent.authority.disclosure import (
+    sequential_function_tool_context_egress_scope_v5,
+)
 from branespace.kernel.domain.tools.agent.declarations.bindings import SavedToolBindingSet
 from branespace.kernel.services.permissions.scoped_grants import ScopedPermissionGrantService
 from tests.integration.agents.function_tool_preparation.profiles import (
@@ -257,14 +260,50 @@ class RemoteFunctionToolAuthorityTests(unittest.TestCase):
         self.assertEqual(self.harness.requests(), [])
         self.assertFalse(self.harness.computer_calls.exists())
 
-    def test_historical_v3_grant_never_substitutes_and_exact_revoke_preserves_v4(self):
+    def test_historical_v3_grant_never_substitutes_and_exact_revoke_preserves_v5(self):
         current = self.grants.inspect()
         self.assertEqual(current.requirements[1].role, "conversation_context")
         self.assertEqual(
             current.requirements[1].grant.authority_scope_schema_id,
-            "agent.run.conversation_context_egress_authority_scope.v4",
+            "agent.run.conversation_context_egress_authority_scope.v5",
         )
         historical_scope = sequential_function_tool_context_egress_scope(self.grants._binding)
+        historical_grant = replace(
+            current.requirements[1].grant,
+            authority_scope_schema_id=historical_scope.schema_id,
+            authority_scope_digest=historical_scope.digest,
+        )
+        store = scoped.SQLiteScopedPermissionGrantStore(self.harness.connection)
+        service = ScopedPermissionGrantService(
+            grants=store, events=self.harness.events, transactions=self.harness.transactions
+        )
+        service.grant(
+            **asdict(historical_grant),
+            authority_scope=historical_scope.payload,
+            actor_id="local.node.operator",
+        )
+        before = self.harness.events.list_events()
+        fresh = self.grants.inspect()
+        self.assertEqual(fresh.requirements[1].grant_status, "missing")
+        self.assertEqual(self.harness.events.list_events(), before)
+        self.authorize(fresh)
+        service.revoke(**asdict(historical_grant), actor_id="local.node.operator")
+        self.assertEqual(
+            store.get_current_with_event_revision(**asdict(historical_grant))[0].status.value,
+            "revoked",
+        )
+        self.assertEqual(self.grants.inspect().requirements[1].grant_status, "active")
+        self.assertEqual(self.harness.requests(), [])
+        self.assertFalse(self.harness.computer_calls.exists())
+
+    def test_historical_v4_grant_never_substitutes_and_exact_revoke_preserves_v5(self):
+        current = self.grants.inspect()
+        self.assertEqual(current.requirements[1].role, "conversation_context")
+        self.assertEqual(
+            current.requirements[1].grant.authority_scope_schema_id,
+            "agent.run.conversation_context_egress_authority_scope.v5",
+        )
+        historical_scope = sequential_function_tool_context_egress_scope_v4(self.grants._binding)
         historical_grant = replace(
             current.requirements[1].grant,
             authority_scope_schema_id=historical_scope.schema_id,
@@ -562,7 +601,7 @@ class RemoteFunctionToolAuthorityTests(unittest.TestCase):
             self.assertEqual(inspected.binding_digest, binding.digest)
             self.assertEqual(
                 inspected.requirements[1].grant.authority_scope_digest,
-                sequential_function_tool_context_egress_scope_v4(binding).digest,
+                sequential_function_tool_context_egress_scope_v5(binding).digest,
             )
             self.assertEqual(
                 [item.grant_status for item in inspected.requirements], ["missing"] * 6

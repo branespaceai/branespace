@@ -6,7 +6,10 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
 
-from branespace.app.services.governance.secrets import SecretCommandError
+from branespace.app.services.governance.secrets import (
+    SecretCommandError,
+    SecretStoragePreconditionUnavailable,
+)
 from branespace.bootstrap.adapters.secrets.registry import default_secret_vault_registry
 from branespace.bootstrap.home.paths import resolve_home
 from branespace.data_layer.sqlite.database.manager import connect_database, database_path
@@ -41,7 +44,11 @@ from branespace.kernel.domain.substrate.secrets import (
     secret_stored_payload,
     secret_updated_payload,
 )
-from branespace.kernel.ports.substrate.secrets import SecretVault, SecretVaultError
+from branespace.kernel.ports.substrate.secrets import (
+    SecretBackendPreconditionUnavailable,
+    SecretVault,
+    SecretVaultError,
+)
 from branespace.kernel.services.commands import CommandPolicy, CommandPolicyDenied
 from branespace.kernel.services.connections.service import ConnectionLifecycleService
 from branespace.kernel.services.secrets.service import SecretService
@@ -342,6 +349,8 @@ def _prepare_secret_requirement(
 def _require_existing_secret_ref(service: SecretService, secret_ref: SecretRef) -> None:
     try:
         exists = service.has_secret(secret_ref)
+    except SecretBackendPreconditionUnavailable:
+        raise SecretStoragePreconditionUnavailable() from None
     except SecretVaultError:
         raise SecretCommandError("secret vault operation failed.") from None
     if not exists:
@@ -354,6 +363,8 @@ def _explicit_write_operation(
 ) -> tuple[SecretOperation, str]:
     try:
         exists = service.has_secret(secret_ref)
+    except SecretBackendPreconditionUnavailable:
+        raise SecretStoragePreconditionUnavailable() from None
     except SecretVaultError:
         raise SecretCommandError("secret vault operation failed.") from None
     if exists:
@@ -366,6 +377,7 @@ def _write_secret_values(
     plans: tuple[SecretOnboardingPlan, ...],
 ) -> tuple[SecretRef, ...]:
     generated_written_refs: list[SecretRef] = []
+    completed_mutations = 0
     try:
         for plan in plans:
             if plan.operation is None:
@@ -376,10 +388,13 @@ def _write_secret_values(
                 service.store_secret(plan.secret_ref, plan.secret_value)
             else:
                 service.update_secret(plan.secret_ref, plan.secret_value)
+            completed_mutations += 1
             if plan.generated:
                 generated_written_refs.append(plan.secret_ref)
-    except SecretVaultError:
+    except SecretVaultError as error:
         _cleanup_generated_refs(service, tuple(generated_written_refs))
+        if isinstance(error, SecretBackendPreconditionUnavailable) and completed_mutations == 0:
+            raise SecretStoragePreconditionUnavailable() from None
         raise SecretCommandError("secret vault operation failed.") from None
     return tuple(generated_written_refs)
 

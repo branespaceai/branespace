@@ -5,13 +5,17 @@ import sqlite3
 import tempfile
 import unittest
 import uuid
-from contextlib import closing
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing, contextmanager
 from dataclasses import asdict, replace
 from pathlib import Path
+from threading import Event
+from unittest.mock import patch
 
 from branespace.data_layer.sqlite.database.manager import (
     connect_database,
     connect_existing_database,
+    database_path,
     initialize_database,
     load_migrations,
     run_migrations,
@@ -21,11 +25,14 @@ from branespace.data_layer.sqlite.relevance.queries import (
     SQLiteRelevanceQueryOperationStore,
 )
 from branespace.data_layer.sqlite.relevance.queries.store import RelevanceQueryRouteBusy
+from branespace.data_layer.sqlite.transactions import write_queue
+from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.relevance.query_operations import (
     RelevanceQueryOperationKind,
     RelevanceQueryOperationState,
     RelevanceQueryOperationValidationError,
 )
+from tests.integration.relevance.federation import test_stale_query_admission as fixture
 
 
 def _uuid() -> str:
@@ -94,6 +101,40 @@ class SQLiteRelevanceQueryOperationStoreTests(unittest.TestCase):
             authority_scope_digest=_sha("d"),
             now="2026-09-04T10:00:02.000Z",
         )
+
+    def test_availability_revision_requires_same_store_and_current_writer_transaction(self):
+        revision = self._store.capture_availability_revision()
+        with self.assertRaises(RelevanceQueryOperationConflict):
+            self._store.availability_revision_matches(revision)
+        with SQLiteUnitOfWork(self._connection).transaction():
+            self.assertTrue(self._store.availability_revision_matches(revision))
+            self.assertFalse(self._store.availability_revision_matches(object()))
+            self.assertFalse(
+                SQLiteRelevanceQueryOperationStore(self._connection).availability_revision_matches(
+                    revision
+                )
+            )
+            with self.assertRaises(RelevanceQueryOperationConflict):
+                self._store.capture_availability_revision()
+
+    def test_availability_revision_rejects_intervening_foreign_commit_and_change_back(self):
+        revision = self._store.capture_availability_revision()
+        with closing(connect_existing_database(self._database_path)) as writer:
+            with SQLiteUnitOfWork(writer).transaction():
+                writer.execute("CREATE TABLE availability_probe (value TEXT)")
+                writer.execute("INSERT INTO availability_probe VALUES ('before')")
+            revision = self._store.capture_availability_revision()
+            for value in ("changed", "before"):
+                with SQLiteUnitOfWork(writer).transaction():
+                    writer.execute("UPDATE availability_probe SET value = ?", (value,))
+            with SQLiteUnitOfWork(self._connection).transaction():
+                self.assertFalse(self._store.availability_revision_matches(revision))
+
+    def test_availability_revision_rejects_same_connection_changes(self):
+        revision = self._store.capture_availability_revision()
+        with SQLiteUnitOfWork(self._connection).transaction():
+            self._create()
+            self.assertFalse(self._store.availability_revision_matches(revision))
 
     def test_known_query_rejection_and_focus_survive_reopen_and_restart(self) -> None:
         focus = _uuid()
@@ -711,6 +752,130 @@ class SQLiteRelevanceQueryOperationStoreTests(unittest.TestCase):
             self._store.get(query.operation_id).state,
             RelevanceQueryOperationState.PREPARED,
         )
+
+
+class QueryWriteAdmissionTests(unittest.TestCase):
+    # Reuse real service/SQLite fixture setup without inheriting its other tests.
+    setUpClass = classmethod(fixture.StaleQueryAdmissionTests.setUpClass.__func__)
+    tearDownClass = classmethod(fixture.StaleQueryAdmissionTests.tearDownClass.__func__)
+    setUp = fixture.StaleQueryAdmissionTests.setUp
+    event = fixture.StaleQueryAdmissionTests.event
+    message = fixture.StaleQueryAdmissionTests.message
+    discover = fixture.StaleQueryAdmissionTests.discover
+    prepare = fixture.StaleQueryAdmissionTests.prepare
+
+    _create = fixture.StaleQueryAdmissionTests._create
+    _scope = fixture.StaleQueryAdmissionTests._scope
+
+    def _before_later_writer(self, callback, *, statement_prefix):
+        db_path = database_path(self.home)
+        key = str(db_path.resolve())
+        registry = write_queue._registry
+        raw_started, later_entered, finished = Event(), Event(), Event()
+        sessions = self.service._database_sessions
+
+        def wait_for_tickets(count, *, raw_is_ready=False):
+            with registry.condition:
+                self.assertTrue(
+                    registry.condition.wait_for(
+                        lambda: (
+                            (
+                                key in registry.entries
+                                and len(registry.entries[key].tickets) >= count
+                            )
+                            or (raw_is_ready and raw_started.is_set())
+                        ),
+                        timeout=1,
+                    ),
+                    "query writer did not reach its controlled handoff",
+                )
+
+        class TracedSessions:
+            @contextmanager
+            def existing(self):
+                with sessions.existing() as connection:
+                    connection.execute("PRAGMA busy_timeout = 500")
+
+                    def before_statement(statement):
+                        if not connection.in_transaction and statement.strip().startswith(
+                            statement_prefix
+                        ):
+                            # Model preemption before an unadmitted write. The
+                            # competing writer and SQLite failure are both real.
+                            raw_started.set()
+                            with registry.condition:
+                                registry.condition.notify_all()
+                            later_entered.wait(2)
+
+                    connection.set_trace_callback(before_statement)
+                    yield connection
+
+            def readonly(self):
+                return sessions.readonly()
+
+        def write():
+            try:
+                return callback()
+            finally:
+                finished.set()
+
+        def later_writer():
+            with (
+                closing(connect_existing_database(db_path)) as connection,
+                SQLiteUnitOfWork(connection).transaction(),
+            ):
+                row = connection.execute(
+                    "SELECT state, authority_scope_digest, nonce_consumed_at "
+                    "FROM relevance_query_operations"
+                ).fetchone()
+                observed = None if row is None else tuple(row)
+                later_entered.set()
+                self.assertTrue(finished.wait(2))
+                return observed
+
+        with (
+            closing(connect_existing_database(db_path)) as holder,
+            ThreadPoolExecutor(max_workers=2) as executor,
+            patch.object(self.service, "_database_sessions", TracedSessions()),
+        ):
+            with SQLiteUnitOfWork(holder).transaction():
+                mutation = executor.submit(write)
+                wait_for_tickets(2, raw_is_ready=True)
+                later = executor.submit(later_writer)
+                wait_for_tickets(2 if raw_started.is_set() else 3)
+            result = mutation.result(timeout=2)
+            observed = later.result(timeout=2)
+        self.assertEqual(self.dispatched, [])
+        return result, observed
+
+    def test_create_commits_before_a_later_writer(self):
+        operation, observed = self._before_later_writer(
+            self._create, statement_prefix="INSERT INTO relevance_query_operations"
+        )
+        self.assertEqual(observed, ("prepared", None, None))
+        self.assertTrue(self.service._settlement_recovery.has_custody(operation.operation_id))
+
+    def test_scope_binding_commits_before_a_later_writer(self):
+        operation, scope = self._create(), self._scope()
+        bound, observed = self._before_later_writer(
+            lambda: self.service._bind_operation_scope(operation, authority_scope=scope),
+            statement_prefix="UPDATE relevance_query_operations",
+        )
+        self.assertEqual(bound.authority_scope_digest, scope.digest)
+        self.assertEqual(observed, ("prepared", scope.digest, None))
+
+    def test_nonce_consumption_commits_before_a_later_writer(self):
+        operation, scope = self._create(), self._scope()
+        operation = self.service._bind_operation_scope(operation, authority_scope=scope)
+        consumed, observed = self._before_later_writer(
+            lambda: self.service._consume_operation_nonce(
+                operation, nonce=operation.operation_nonce, authority_scope=scope
+            ),
+            statement_prefix="UPDATE relevance_query_operations",
+        )
+        self.assertTrue(consumed)
+        self.assertEqual(observed[:2], ("in_flight", scope.digest))
+        self.assertIsNotNone(observed[2])
 
 
 if __name__ == "__main__":

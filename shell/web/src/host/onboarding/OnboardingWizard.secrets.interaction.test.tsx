@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
 import type { OnboardingOperations, OnboardingSnapshot } from "../../contracts/onboarding/onboarding";
 import type { PluginRegistryOperations } from "../../contracts/plugins/pluginRegistry";
+import { OnboardingCommandRejectedError } from "../../bridge/onboarding/onboardingClient";
 import { OnboardingWizard } from "./OnboardingWizard";
 
 const SECRET = "qualification-secret-canary";
@@ -82,7 +83,11 @@ describe("OnboardingWizard transient secret custody", () => {
     dispose();
   });
 
-  test("clears the reactive field before provider preparation settles", async () => {
+  test.each([
+    ["untrusted error", () => new Error(`Provider reflected ${SECRET}.`), "Onboarding operation failed without disclosing provider details."],
+    ["definite vault precondition", () => Object.assign(new OnboardingCommandRejectedError("secret_backend_precondition_unavailable", []), { message: `Native diagnostic reflected ${SECRET}.` }), "OS credential storage is unavailable. Check the native credential service on the computer running Branespace."],
+    ["generic vault failure", () => new OnboardingCommandRejectedError("onboarding_rejected", []), "Onboarding operation failed without disclosing provider details."],
+  ])("clears the reactive field before %s settles", async (_kind, failure, explanation) => {
     let rejectPreparation: ((reason: Error) => void) | undefined;
     const pending = new Promise<never>((_resolve, reject) => {
       rejectPreparation = reject;
@@ -116,10 +121,10 @@ describe("OnboardingWizard transient secret custody", () => {
     expect(prepareProvider.mock.calls[0]?.[0].secretValues).toEqual({
       api_key: SECRET,
     });
-    rejectPreparation?.(new Error(`Provider reflected ${SECRET}.`));
+    rejectPreparation?.(failure());
     await waitFor(() =>
       document.body.textContent?.includes(
-        "Onboarding operation failed without disclosing provider details.",
+        explanation,
       ),
     );
     expect(password(document.body).value).toBe("");
@@ -127,7 +132,7 @@ describe("OnboardingWizard transient secret custody", () => {
     expect(prepareProvider).toHaveBeenCalledTimes(1);
     expect(document.body.textContent).not.toContain(SECRET);
     expect(document.body.querySelector(".br-dialog-window__footer")?.textContent)
-      .toContain("Onboarding operation failed without disclosing provider details.");
+      .toContain(explanation);
     const currentPrepareButton = () => document.body.querySelector<HTMLButtonElement>(
       'button[aria-label="Fetch inference models from OpenAI"]',
     )!;

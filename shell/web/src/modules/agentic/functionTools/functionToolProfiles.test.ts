@@ -37,9 +37,9 @@ test("known tool change reveals exact tools edit without refresh or losing unrel
   const controls = createProfileControls(operations, elements, vi.fn(), { onOpenProfileDetails: open });
   mounted.push(controls);
   await controls.select(CONVERSATION_TOOL_PROFILE);
-  expect(elements.runDetailsSummary.textContent).toBe("Tools changed");
+  expect(elements.runDetailsSummary.textContent).toBe("Profile needs review");
   expect(elements.runDetails.hidden).toBe(false);
-  expect(controls.root.textContent).toContain("Tools changed. Review this profile’s tools before sending.");
+  expect(controls.root.textContent).toContain("Tools or their model provider changed. Review and save this profile’s tools before continuing.");
   expect(controls.canPrepareForRun).toBe(false);
   expect(visibleActions(controls)).toEqual(["Review profile tools"]);
   (controls.root.querySelector(".agentic-function-profile__review") as HTMLButtonElement).click();
@@ -955,4 +955,27 @@ test("retains Core's grant review for the exact bound profile and forgets it onc
   expect(controls.grantReview).toBe(ACTIVE_GRANT_REVIEW);
   controls.dispose();
   expect(controls.grantReview).toBeUndefined();
+});
+
+
+test.each(["authorization_required", "outcome_unknown", "catalog_caller_unavailable"] as const)("catalog blocker %s opens only the named setup target", async (state) => {
+  const operations = functionToolOperations();
+  const target = { sourceId: "source-exact", connectionId: "connection-exact" };
+  const open = vi.fn(async () => "cancelled" as const);
+  const controls = createProfileControls(operations, buildWorkspace("catalog-setup"), vi.fn(), { onOpenProfileDetails: open });
+  mounted.push(controls);
+  await controls.select(CONVERSATION_TOOL_PROFILE);
+  operations.refreshFunctionToolCatalogs.mockRejectedValueOnce(new FunctionToolCatalogReadinessError(state, undefined, target));
+  await controls.refreshTools();
+  const setup = state !== "catalog_caller_unavailable";
+  expect(visibleActions(controls)[0]).toBe(setup ? "Open connection setup" : "Review permissions");
+  expect(visibleActions(controls)[1]).toBe(state === "outcome_unknown" ? "Check saved state" : "Try again");
+  (controls.root.querySelector(".agentic-function-profile__review") as HTMLButtonElement).click();
+  expect(open).toHaveBeenCalledExactlyOnceWith({ presetId: CONVERSATION_TOOL_PROFILE.presetId,
+    expectedRevision: CONVERSATION_TOOL_PROFILE.revision, computerAllowance: 16,
+    delegationLifetimeSeconds: 1800, ...(setup ? { catalogTarget: target } : {}) });
+  expect(operations.refreshFunctionToolCatalogs).toHaveBeenCalledOnce();
+  expect(operations.submit).not.toHaveBeenCalled();
+  await controls.select({ ...CONVERSATION_TOOL_PROFILE, revision: "rev_" + "c".repeat(32) });
+  expect(visibleActions(controls)).not.toContain("Open connection setup");
 });

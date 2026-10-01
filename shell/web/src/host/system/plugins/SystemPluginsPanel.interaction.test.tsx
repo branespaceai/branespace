@@ -22,6 +22,31 @@ describe("SystemPluginsPanel dense inventory projection", () => {
     document.body.replaceChildren();
   });
 
+  test.each([
+    ["enabled", { installed: true, enabled: true }, null, "Not activated", "warning"],
+    ["disabled", { installed: true, enabled: false }, null, "Not activated", "warning"],
+    ["blocked", { installed: true, enabled: true, preflightState: "blocked" }, null, "Not activated", "warning"],
+    ["activated without runtime", { installed: true, activated: true }, null, "Activated", "success"],
+    ["unreadable activation", { installed: true }, "Unavailable", "Activation unknown", null],
+    ["unknown installation", { installed: null }, null, "Status unknown", null],
+    ["source definitions", { installed: true, sourceOnly: true }, null, null, null],
+    ["not installed", { installed: false }, null, null, null],
+  ] as const)("shows truthful activation badges for %s without running actions", (_name, changes, activationError, label, tone) => {
+    const host = document.createElement("div");
+    document.body.append(host);
+    const onAction = vi.fn();
+    const entry = { ...plugin(0, changes), ...changes };
+    renderPanel(host, { ...inventory([entry]), activationError }, onAction);
+    const badge = host.querySelector(".plugin-activation-badge");
+    expect(badge?.textContent ?? null).toBe(label);
+    expect(badge?.getAttribute("data-tone") ?? null).toBe(tone);
+    const open = buttonByAriaLabel(host, "Open details for Plugin 0");
+    expect(open.getAttribute("aria-describedby")?.split(" ").some((id) => document.getElementById(id)?.contains(badge ?? null))).toBe(label !== null);
+    open.click();
+    expect(document.body.querySelector(".plugin-detail-dialog .plugin-activation-badge")?.textContent ?? null).toBe(label);
+    expect(onAction).not.toHaveBeenCalled();
+  });
+
   test("opens the exact requested plugin lifecycle details without disabling it", async () => {
     const host = document.createElement("div");
     document.body.append(host);
@@ -40,6 +65,10 @@ describe("SystemPluginsPanel dense inventory projection", () => {
     expect(onAction).not.toHaveBeenCalled();
     expect(document.body.querySelector("[role=\"dialog\"][data-expanded]")?.textContent).toContain("Disable");
     expect(document.body.querySelector("[role=\"dialog\"][data-expanded]")?.textContent).not.toContain("Plugin 0");
+    setCurrent(inventory([plugin(1, { installed: true, enabled: true })]));
+    await vi.waitFor(() => expect(document.body.querySelector(".plugin-detail-dialog .plugin-activation-badge")?.textContent).toBe("Not activated"));
+    expect(host.querySelector(".plugin-activation-badge")?.textContent).toBe("Not activated");
+    expect(onAction).not.toHaveBeenCalled();
   });
 
   test("renders the shared loading indicator for a pending Core inventory", () => {

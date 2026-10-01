@@ -1,4 +1,4 @@
-"""Explicit MCP consent to future arguments, scoped independently of catalog freshness."""
+"""Explicit consent to future arguments, retaining distinct MCP and typed identities."""
 
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -6,7 +6,12 @@ from dataclasses import dataclass
 from branespace.kernel.domain.agents.presets.composition_presets import validate_preset_id
 from branespace.kernel.domain.tools.agent.authority.approvals import (
     TOOL_OPERATION_APPROVAL_SCHEMA_ID,
+    TOOL_REMEMBERED_OPERATION_APPROVAL_SCHEMA_ID,
+    TYPED_TOOL_REMEMBERED_OPERATION_APPROVAL_SCHEMA_ID,
     ToolOperationApproval,
+)
+from branespace.kernel.domain.tools.agent.authority.execution_authority import (
+    TypedToolExecutionAuthorityScope,
 )
 from branespace.kernel.domain.tools.agent.values.json_values import (
     bounded_json_value,
@@ -21,6 +26,7 @@ from branespace.kernel.domain.tools.agent.values.primitives import (
 )
 
 REMEMBERED_TOOL_APPROVAL_SCHEMA = "agent.tool.remembered_approval.v1"
+TYPED_REMEMBERED_TOOL_APPROVAL_SCHEMA = "agent.tool.typed_remembered_approval.v1"
 REMEMBERED_TOOL_APPROVAL_EVENT = "kernel.agent_tool.remembered_approval.transitioned"
 _FIELDS = {
     "schema_id",
@@ -55,26 +61,36 @@ def remembered_tool_identity(binding, model, agent_binding):
         raise AgentToolContractValidationError("remembered_tool_requires_mcp")
     return tool_value_digest(
         "agent.tool.remembered_identity.v1",
-        {
-            "tool": {
-                key: value for key, value in binding.payload.items() if key not in _OBSERVATIONS
-            },
-            "model": {
-                key: model.payload[key]
-                for key in ("provider", "model", "data_egress", "connection")
-            },
-            "model_scope_schema_id": model.schema_id,
-            "agent": {
-                key: agent_binding[key]
-                for key in (
-                    "execution_profile",
-                    "agent_provider_id",
-                    "agent_provider_plugin_id",
-                    "agent_runtime_artifact_revision",
-                )
-            },
-        },
+        _identity_payload(binding, model, agent_binding),
     )
+
+
+def typed_remembered_tool_identity(binding, model, agent_binding):
+    """Only SDK execution-context bindings can acquire typed conversation consent."""
+    TypedToolExecutionAuthorityScope(binding)
+    return tool_value_digest(
+        "agent.tool.typed_remembered_identity.v1",
+        _identity_payload(binding, model, agent_binding),
+    )
+
+
+def _identity_payload(binding, model, agent_binding):
+    return {
+        "tool": {key: value for key, value in binding.payload.items() if key not in _OBSERVATIONS},
+        "model": {
+            key: model.payload[key] for key in ("provider", "model", "data_egress", "connection")
+        },
+        "model_scope_schema_id": model.schema_id,
+        "agent": {
+            key: agent_binding[key]
+            for key in (
+                "execution_profile",
+                "agent_provider_id",
+                "agent_provider_plugin_id",
+                "agent_runtime_artifact_revision",
+            )
+        },
+    }
 
 
 @dataclass(frozen=True, slots=True, repr=False)
@@ -87,7 +103,8 @@ class RememberedToolApproval:
             if (
                 not isinstance(value, Mapping)
                 or set(value) != _FIELDS
-                or value["schema_id"] != REMEMBERED_TOOL_APPROVAL_SCHEMA
+                or value["schema_id"]
+                not in {REMEMBERED_TOOL_APPROVAL_SCHEMA, TYPED_REMEMBERED_TOOL_APPROVAL_SCHEMA}
                 or type(value["schema_version"]) is not int
                 or value["schema_version"] != 1
                 or value["scope"] not in {"conversation", "profile"}
@@ -95,6 +112,8 @@ class RememberedToolApproval:
                 or type(value["revision"]) is not int
                 or value["revision"] != (1 if value["state"] == "active" else 2)
                 or (value["conversation_id"] is None) != (value["scope"] == "profile")
+                or value["schema_id"] == TYPED_REMEMBERED_TOOL_APPROVAL_SCHEMA
+                and value["scope"] != "conversation"
             ):
                 raise ValueError
             require_correlation_id(value["consent_id"])
@@ -108,7 +127,14 @@ class RememberedToolApproval:
             if (
                 source.payload["schema_id"] != TOOL_OPERATION_APPROVAL_SCHEMA_ID
                 or source.payload["state"] != "approved"
-                or source.payload["source_class"] != "remote_mcp"
+                or (
+                    source.payload["source_class"] != "typed_capability"
+                    or source.payload["authentication_class"] != "none"
+                    or source.payload["leaf_scope_schema_id"]
+                    != TypedToolExecutionAuthorityScope.schema_id
+                    if value["schema_id"] == TYPED_REMEMBERED_TOOL_APPROVAL_SCHEMA
+                    else source.payload["source_class"] != "remote_mcp"
+                )
                 or not (
                     tool_timestamp(source.payload["issued_at"])
                     <= tool_timestamp(value["issued_at"])
@@ -125,7 +151,15 @@ class RememberedToolApproval:
 
     @property
     def digest(self):
-        return tool_value_digest(REMEMBERED_TOOL_APPROVAL_SCHEMA, self.payload)
+        return tool_value_digest(self.payload["schema_id"], self.payload)
+
+    @property
+    def operation_schema_id(self):
+        return (
+            TYPED_TOOL_REMEMBERED_OPERATION_APPROVAL_SCHEMA_ID
+            if self.payload["schema_id"] == TYPED_REMEMBERED_TOOL_APPROVAL_SCHEMA
+            else TOOL_REMEMBERED_OPERATION_APPROVAL_SCHEMA_ID
+        )
 
     def revoke(self, *, now):
         if self.payload["state"] != "active":
@@ -138,6 +172,7 @@ class RememberedToolApproval:
         value = approval.payload
         if (
             not approval.remembered
+            or value["schema_id"] != self.operation_schema_id
             or value["remembered_approval_id"] != self.payload["consent_id"]
             or value["remembered_approval_revision"] != self.payload["revision"]
             or value["remembered_approval_digest"] != self.digest

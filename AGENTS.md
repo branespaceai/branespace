@@ -54,6 +54,13 @@ work being done:
 - **Agentic state is explicit and durable.** Jobs, Runs, Moves, plugin lifecycle,
   and permissions use explicit state machines and remain inspectable across UI
   refreshes and process restarts where the governing profile requires it.
+- **Operational status is provider-independent.** Under [ADR-167](docs/adr/decisions/substrate/ADR-167-kernel-owned-operational-failures-and-capability-mediated-recovery.md),
+  plugins supply typed contract facts; contract owners validate scoped failure
+  and recovery evidence; the kernel applies generic identity, revision, and
+  lifecycle rules. The status backend and dialog only project that state and
+  admitted actions. Never branch on concrete plugin identities or native details
+  to clear issues, or replace missing owner recovery reporting with a special
+  dismissal. Normal owner workflows publish available recovery proof automatically.
 - **Keep entropy near zero.** Implement the smallest correct slice. Do not add a
   speculative abstraction, dependency, service, or boundary for a hypothetical
   future consumer.

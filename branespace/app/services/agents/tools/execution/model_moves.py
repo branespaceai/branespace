@@ -95,6 +95,7 @@ from branespace.kernel.domain.models.model_invocations import (
     MODEL_INVOCATION_STARTED_EVENT_TYPE,
 )
 from branespace.kernel.domain.tools.agent.authority.scopes import (
+    INSTRUCTION_CONTEXT_FUNCTION_TOOLS_PROFILE,
     OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE,
 )
 from branespace.kernel.domain.tools.agent.execution.artifact_acquisition_facts import (
@@ -234,6 +235,9 @@ class FunctionToolModelMoves:
                 generation,
                 (),
                 text_composition=layout.text_composition,
+                instructions="\n\n".join(layout.instruction_texts)
+                if layout.instruction_texts
+                else None,
             )
             context = self._bound.context()
             move, prefix, parents, intent = self._start(layout, context)
@@ -416,7 +420,10 @@ class FunctionToolModelMoves:
 
     def _completed_prefix(self):
         move_types = MOVE_TYPES
-        if self._bound.identity.execution_profile == OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE:
+        if self._bound.identity.execution_profile in {
+            OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE,
+            INSTRUCTION_CONTEXT_FUNCTION_TOOLS_PROFILE,
+        }:
             move_types = (*move_types, COMPUTER_ARTIFACT_ACQUISITION_MOVE_TYPE)
         moves = tuple(self._store.list_moves_for_run(self._bound.identity.run_id))
         if moves[: len(self._prefix)] != self._prefix:

@@ -5,6 +5,7 @@ from collections.abc import Callable, Iterable
 from pathlib import Path
 from typing import Literal
 
+from branespace.app.runtime.computer.platforms import UnsupportedComputerHostPlatform
 from branespace.app.services.agents.composition_presets import (
     AgentRunCompositionPresetQueryError,
     AgentRunCompositionPresetResult,
@@ -49,11 +50,13 @@ from .dtos import (
 from .provider_catalog import (
     AGENT_PLUGIN_ID,
     AGENT_PROVIDER_ID,
+    COMPUTER_RESOURCES_STEWARD_PLUGIN_ID,
     LOCAL_MEMORY_PLUGIN_ID,
-    ONBOARDING_FOUNDATIONS,
+    ONBOARDING_COMMON_FOUNDATIONS,
     ONBOARDING_PROVIDERS,
     RUNTIME_READINESS,
     OnboardingFoundationDefinition,
+    onboarding_foundations,
 )
 from .standard_memory_settings import (
     StandardMemorySettingsState,
@@ -176,9 +179,15 @@ def inspect_onboarding(
             )
         )
 
+    try:
+        foundation_definitions = onboarding_foundations()
+        platform_supported = True
+    except UnsupportedComputerHostPlatform:
+        foundation_definitions = ONBOARDING_COMMON_FOUNDATIONS
+        platform_supported = False
     foundations = tuple(
         _plugin_result(by_plugin_id.get(foundation.plugin_id), foundation)
-        for foundation in ONBOARDING_FOUNDATIONS
+        for foundation in foundation_definitions
     )
     has_default = presets.default is not None
     has_embedding_default = embedding_presets.default is not None
@@ -191,6 +200,8 @@ def inspect_onboarding(
         default_embedding=default_embedding,
         memory_settings_state=memory_settings_state,
         has_default_sequential=sequential_presets.default is not None,
+        foundations=foundation_definitions,
+        platform_supported=platform_supported,
     )
     return OnboardingResult(
         schema_version=6,
@@ -222,19 +233,32 @@ def _onboarding_readiness(
     default_embedding: OnboardingDefaultSelectionResult | None,
     memory_settings_state: StandardMemorySettingsState,
     has_default_sequential: bool,
+    foundations: tuple[OnboardingFoundationDefinition, ...],
+    platform_supported: bool,
 ) -> tuple[
     Literal["ready", "repair_required", "indeterminate"],
     tuple[OnboardingReadinessBlockerResult, ...],
     bool,
 ]:
+    if not platform_supported:
+        return (
+            "repair_required",
+            (
+                OnboardingReadinessBlockerResult(
+                    plugin_id=COMPUTER_RESOURCES_STEWARD_PLUGIN_ID,
+                    phase="runtime",
+                    code="host_platform_unsupported",
+                ),
+            ),
+            False,
+        )
     if not configured:
         return "indeterminate", (), False
     if not lifecycle_available or not activation_available:
         return "indeterminate", (), False
 
     requirements = {
-        foundation.plugin_id: foundation.readiness_requirement
-        for foundation in ONBOARDING_FOUNDATIONS
+        foundation.plugin_id: foundation.readiness_requirement for foundation in foundations
     }
     for default in (default_inference, default_embedding):
         if default is not None:
@@ -274,7 +298,7 @@ def _onboarding_readiness(
             )
     standard_runtime_plugin_ids = {
         foundation.plugin_id
-        for foundation in ONBOARDING_FOUNDATIONS
+        for foundation in foundations
         if foundation.readiness_requirement == RUNTIME_READINESS
     }
     if (

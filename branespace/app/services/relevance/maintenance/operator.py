@@ -27,6 +27,8 @@ from .contracts import (
     RelevanceHostProjectionMaintenanceUnavailable,
     RelevanceReindexConflict,
     _canonical_digest,
+    embedding_plan_reuses_promoted_generation,
+    matches_promoted_vector_generation,
 )
 
 if TYPE_CHECKING:
@@ -55,13 +57,19 @@ def changed_embedding_target(
     current: PreparedRelevanceHostProjectionAuthorization,
 ) -> bool:
     """Compare sealed facts, not provider-specific settings or equal dimensions."""
-    return (
+    exact = (
         previous.maintenance_route_digest
-        != current.source_coordinate.maintenance_route_digest(current.sealed_route)
-        or previous.authorization.payload["embedding_target_digest"]
-        != current.embedding_preplan.embedding_target_digest
-        or previous.authorization.payload["embedding_binding_digest"]
-        != current.embedding_preplan.embedding_binding_digest
+        == current.source_coordinate.maintenance_route_digest(current.sealed_route)
+        and previous.authorization.payload["embedding_target_digest"]
+        == current.embedding_preplan.embedding_target_digest
+        and previous.authorization.payload["embedding_binding_digest"]
+        == current.embedding_preplan.embedding_binding_digest
+    )
+    return not exact and not embedding_plan_reuses_promoted_generation(
+        previous,
+        current.embedding_preplan,
+        sealed_route=current.sealed_route,
+        source_coordinate=current.source_coordinate,
     )
 
 
@@ -106,6 +114,11 @@ def _inspect_source(service, source, records):
             )
             latest = store.get_latest_for_source(**identity)
             build = store.get_build_for_source(**identity)
+            promoted = store.get_promoted_for_source(
+                **identity,
+                provider_id=authorization.sealed_route.provider.provider_id,
+                provider_plugin_id=authorization.sealed_route.provider.provider_plugin_id,
+            )
         preplan = authorization.embedding_preplan
         target = preplan.selected_embedding_target
         binding = preplan.document_embedding_child.binding
@@ -117,7 +130,9 @@ def _inspect_source(service, source, records):
                 "binding": preplan.embedding_binding_digest,
             }
         )
-        needs_reindex = latest is not None and changed_embedding_target(latest, authorization)
+        needs_reindex = latest is not None and changed_embedding_target(
+            promoted or latest, authorization
+        )
         value = replace(
             value,
             owner_plugin_id=authorization.sealed_route.provider.provider_plugin_id,
@@ -138,7 +153,9 @@ def _inspect_source(service, source, records):
                 "needs_reindex"
                 if needs_reindex
                 else "ready"
-                if latest and latest.lifecycle_state is Lifecycle.PROMOTED
+                if promoted is not None
+                and promoted.maintenance_route_digest
+                == coordinate.maintenance_route_digest(authorization.sealed_route)
                 else "not_indexed"
             ),
         )
@@ -167,6 +184,21 @@ def _inspect_source(service, source, records):
     except RelevanceEmbeddingPermissionNeeded as exc:
         permission = exc.permission
         scope = permission.authority_scope.payload
+        retained = permission.compatible_promoted_generation
+        compatible_index = False
+        if retained is not None:
+            with service._database_sessions.readonly() as connection:
+                previous = SQLiteRelevanceHostProjectionCoordinationStore(connection).get(
+                    retained.job_id
+                )
+            compatible_index = (
+                matches_promoted_vector_generation(
+                    previous,
+                    base_generation=retained,
+                    vector_space_digest=scope["vector_space"]["digest"],
+                )
+                and previous.authorization.payload["source_plugin_id"] == source.source_plugin_id
+            )
         value = replace(
             value,
             owner_plugin_id=permission.caller_plugin_id,
@@ -175,7 +207,8 @@ def _inspect_source(service, source, records):
             external_egress=scope["data_egress"]["class"] not in {"none", "local_process"},
             state="permission_needed",
             target_key=permission.binding_digest,
-            needs_reindex=latest is not None
+            needs_reindex=not compatible_index
+            and latest is not None
             and (
                 latest.authorization.payload["embedding_binding_digest"]
                 != permission.binding_digest

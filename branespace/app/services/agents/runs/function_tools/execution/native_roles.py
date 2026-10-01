@@ -1,5 +1,6 @@
 """Retain the existing native-tool callbacks inside a serial function-tool Run."""
 
+from contextlib import suppress
 from dataclasses import dataclass
 
 from branespace.app.services.agents.runs.sequential.callbacks.native.callback import (
@@ -26,6 +27,12 @@ from branespace.app.services.agents.runs.sequential.execution.lifecycle.lifecycl
 from branespace.app.services.agents.runs.sequential.execution.lifecycle.lifecycle_types import (
     SequentialMoveOutcomeUnknown,
     SequentialMoveRole,
+)
+from branespace.app.services.agents.runs.sequential.memory.execution.callback_contracts import (
+    SequentialMemoryRecallFailed,
+)
+from branespace.app.services.agents.runs.sequential.preparation.session.diagnostics import (
+    report_run_failure,
 )
 from branespace.app.services.computer_executions.custody.gates import (
     ComputerExecutionProcessGates,
@@ -181,6 +188,18 @@ class FunctionToolNativeRoles:
             return self.memory_callback.recall()
         except SequentialMoveOutcomeUnknown as exc:
             self._callbacks._record_uncertainty(exc)
+            raise
+        except SequentialMemoryRecallFailed as exc:
+            self._callbacks._failure_kind = "memory_recall_failed"
+            with suppress(BaseException):
+                identity = self._callbacks._model._bound.identity
+                report_run_failure(
+                    run_id=identity.run_id,
+                    invocation_id=identity.invocation_id,
+                    stage="memory_recall",
+                    memory_failure_reason=exc.reason,
+                    error=exc,
+                )
             raise
         finally:
             self._callbacks._busy = False

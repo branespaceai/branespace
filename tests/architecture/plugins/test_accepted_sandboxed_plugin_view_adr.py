@@ -16,7 +16,7 @@ ADR_FILE = (
     ADR_DIRECTORY
     / "decisions/surfaces/ADR-153-installed-plugin-sandboxed-view-application-boundary.md"
 )
-AMENDMENT_TARGETS = {"006", "064", "117", "118", "126", "149", "151", "152", "154"}
+AMENDMENT_TARGETS = {"006", "064", "117", "118", "126", "149", "151", "152", "154", "159"}
 
 
 def _decision() -> str:
@@ -35,6 +35,7 @@ class AcceptedSandboxedPluginViewAdrTests(unittest.TestCase):
             "118": "2026-09-19",
             "151": "2026-09-25",
             "154": "2026-09-25",
+            "159": "2026-09-28",
         }
         for target in AMENDMENT_TARGETS:
             with self.subTest(target=target):
@@ -134,6 +135,20 @@ class AcceptedSandboxedPluginViewAdrTests(unittest.TestCase):
         ):
             with self.subTest(clause=clause):
                 self.assertIn(clause.lower(), decision.lower())
+
+    def test_v4_retains_only_declared_successful_local_results_without_effect_authority(self):
+        decision = _decision()
+        for clause in (
+            "`tool_result_access`",
+            "maximum 32 KiB",
+            "Raw tool results and transcripts remain ephemeral",
+            "Capture failure never changes tool settlement or permits replay",
+            "local-only services",
+            "content-free offers",
+            "source-binding and conversation consent",
+            "Existing v1/v2/v3 and CRUD remain unchanged",
+        ):
+            self.assertIn(clause, decision)
 
     def test_frame_and_mutation_authority_remain_host_bounded(self) -> None:
         decision = _decision()

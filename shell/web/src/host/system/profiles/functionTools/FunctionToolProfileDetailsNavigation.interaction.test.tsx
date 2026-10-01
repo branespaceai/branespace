@@ -3,11 +3,12 @@ import { createSignal } from "solid-js";
 import { render } from "solid-js/web";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { GRANT_PROFILE, GRANT_REVIEW } from "../../../../../test-support/functionToolGrants";
-import { CHOICES, OPTIONS, PRESET_ID, REVISION, TOOL_OPTIONS, fixtureProfile } from "../../../../../test-support/functionTools";
-import { FunctionToolProfileToolsChangedError, type FunctionToolGrantOperations } from "../../../../contracts/functionTools/functionToolGrants";
+import { CHOICES, OPTIONS, PRESET_ID, REVISION, TOOL_OPTIONS, UUID, fixtureProfile } from "../../../../../test-support/functionTools";
+import { FunctionToolCatalogReadinessError, FunctionToolProfileToolsChangedError, type FunctionToolGrantOperations } from "../../../../contracts/functionTools/functionToolGrants";
 import type { FunctionToolProfile, FunctionToolProfileOperations } from "../../../../contracts/functionTools/functionTools";
 import type { FunctionToolProfileDetailsNavigationRequest } from "../../../../contracts/functionTools/profileNavigation";
 import type { RunRequestControlsSource } from "../../../../contracts/agents/runRequestControls";
+import type { NativeToolOption, OnboardingOperations } from "../../../../contracts/onboarding/onboarding";
 import { FunctionToolProfileDetailsNavigation } from "./FunctionToolProfileDetailsNavigation";
 
 const REQUEST: FunctionToolProfileDetailsNavigationRequest = {
@@ -61,6 +62,11 @@ function fixture(options: {
     listRememberedToolConsents: vi.fn().mockResolvedValue({ approvals: [], nextCursor: null }),
     revokeRememberedToolConsent: vi.fn(),
   } satisfies FunctionToolGrantOperations;
+  const nativeToolOperations = {
+    listNativeToolOptions: vi.fn().mockResolvedValue([]),
+    checkNativeToolCompatibility: vi.fn<NonNullable<OnboardingOperations["checkNativeToolCompatibility"]>>()
+      .mockImplementation(async input => ({ operationId: input.operationId, state: "supported" })),
+  };
   const [request, setRequest] = createSignal<FunctionToolProfileDetailsNavigationRequest | undefined>(
     options.request === null ? undefined : options.request ?? REQUEST,
   );
@@ -79,19 +85,21 @@ function fixture(options: {
     subscribe: () => ({ dispose() {} }),
   } satisfies RunRequestControlsSource;
   const openSettings = vi.fn();
+  const openConnectionTools = vi.fn();
   const parentEscape = vi.fn();
   const mount = document.createElement("div");
   document.body.append(mount);
   const content = () => (
     <FunctionToolProfileDetailsNavigation request={request()} operations={currentOperations()}
       grants={grants} defaultPresetId={PRESET_ID} onClose={onClose}
+      nativeToolOperations={nativeToolOperations}
       onSaved={onSaved} onInspectSaved={onInspectSaved}
-      runControls={runControls} onOpenRunControls={openSettings} />
+      runControls={runControls} onOpenRunControls={openSettings} onOpenConnectionTools={openConnectionTools} />
   );
   disposers.push(render(() => options.modalParent ? (
     <DialogWindow title="Settings fixture" onClose={parentEscape}>{content()}</DialogWindow>
   ) : content(), mount));
-  return { host: document.body, mount, operations, grants, onClose, onSaved, onInspectSaved, parentEscape, setRequest, setOperations, runControls, openSettings };
+  return { host: document.body, mount, operations, grants, nativeToolOperations, onClose, onSaved, onInspectSaved, parentEscape, setRequest, setOperations, runControls, openSettings, openConnectionTools };
 }
 
 function button(host: HTMLElement, name: string) {
@@ -116,6 +124,53 @@ const flush = async () => {
 };
 
 describe("conversation navigation to exact tool profile details", () => {
+  test("keeps review and allow in the fixed dialog footer, then emphasizes return after confirmation", async () => {
+    const current = fixture();
+    await vi.waitFor(() => expect(current.host.querySelector(".profile-details")).not.toBeNull());
+    const review = button(current.host, "Review current permissions");
+    expect(review.closest(".br-dialog-window__footer")).not.toBeNull();
+    expect(review.closest(".br-dialog-window__body")).toBeNull();
+    expect(review.dataset.variant).toBe("primary");
+    expect(button(current.host, "Profile details").getAttribute("aria-expanded")).toBe("false");
+    expect(current.grants.authorizeFunctionToolGrants).not.toHaveBeenCalled();
+    review.click();
+    await vi.waitFor(() => expect(current.host.querySelector(".function-tool-grants__allow")).not.toBeNull());
+    const allow = button(current.host, "Allow 4 permissions");
+    expect(allow.closest(".br-dialog-window__footer")).not.toBeNull();
+    expect(allow.dataset.variant).toBe("primary");
+    expect(document.activeElement?.textContent).toBe("Confirm this profile’s access");
+    expect(current.host.querySelector('li[aria-current="step"]')?.textContent).toContain("Allow permissions");
+    const receipt = deferred<unknown>();
+    current.grants.authorizeFunctionToolGrants.mockReturnValueOnce(receipt.promise);
+    allow.click();
+    await vi.waitFor(() => expect(current.grants.authorizeFunctionToolGrants).toHaveBeenCalledOnce());
+    expect(allow.disabled).toBe(true);
+    expect(allow.getAttribute("aria-busy")).toBe("true");
+    expect(allow.querySelector<HTMLElement>(".ui-async-button__spinner")!.hidden).toBe(false);
+    expect(button(current.host, "Back to conversation").disabled).toBe(true);
+    receipt.resolve({ presetId: PRESET_ID, presetRevision: REVISION, operation: "authorize_all", duplicate: false });
+    await vi.waitFor(() => expect(button(current.host, "Back to conversation").dataset.variant).toBe("primary"));
+    expect(current.host.querySelector('li[aria-current="step"]')?.textContent).toContain("Done");
+    expect(current.host.querySelector(".function-tool-grants__allow")).toBeNull();
+    expect(document.activeElement).toBe(button(current.host, "Back to conversation"));
+    expect(current.onClose).not.toHaveBeenCalled();
+    button(current.host, "Back to conversation").click();
+    expect(current.onClose).toHaveBeenCalledOnce();
+  });
+
+  test("keeps an uncertain grant outcome and its recovery in the footer without claiming completion", async () => {
+    const current = fixture();
+    await vi.waitFor(() => expect(current.host.querySelector(".profile-details")).not.toBeNull());
+    button(current.host, "Review current permissions").click();
+    await vi.waitFor(() => expect(current.host.querySelector(".function-tool-grants__allow")).not.toBeNull());
+    current.grants.authorizeFunctionToolGrants.mockRejectedValueOnce(new Error("lost response"));
+    button(current.host, "Allow 4 permissions").click();
+    await vi.waitFor(() => expect(current.host.querySelector(".br-dialog-window__footer")?.textContent).toContain("could not be confirmed"));
+    expect(current.host.querySelector('li[aria-current="step"]')?.textContent).not.toContain("Done");
+    expect(button(current.host, "Review current permissions").dataset.variant).toBe("primary");
+    expect(current.grants.authorizeFunctionToolGrants).toHaveBeenCalledOnce();
+  });
+
   test("opens exact profile details with configured limits above the former hard ceilings", async () => {
     const current = fixture({ request: { ...REQUEST, target: {
       ...REQUEST.target, computerAllowance: 42, delegationLifetimeSeconds: 7200,
@@ -159,7 +214,7 @@ describe("conversation navigation to exact tool profile details", () => {
     await vi.waitFor(() => expect(current.host.textContent).toContain("Selected tools · 1"));
     current.grants.inspectFunctionToolGrants.mockRejectedValueOnce(new FunctionToolProfileToolsChangedError());
     button(current.host, "Review current permissions").click();
-    await vi.waitFor(() => expect(current.host.textContent).toContain("Tools changed."));
+    await vi.waitFor(() => expect(current.host.textContent).toContain("Tools or their model provider changed."));
     button(current.host, "Review profile tools").click();
     await vi.waitFor(() => expect(current.host.querySelector('.profile-wizard__progress')?.textContent).toContain("Tools & connections"));
     expect(current.operations.inspectFunctionToolProfile).toHaveBeenCalledTimes(2);
@@ -169,21 +224,107 @@ describe("conversation navigation to exact tool profile details", () => {
     expect(current.grants.authorizeFunctionToolGrants).not.toHaveBeenCalled();
   });
 
-  test("an explicit recovery save returns the same updated profile through the existing callback", async () => {
+  test("an explicit recovery save refreshes the model observation while preserving unchanged selections", async () => {
     const profile = fixtureProfile({ functionToolBindings: [{ ...TOOL_OPTIONS[0]!, ordinal: 1 }] });
     const saved = { ...profile, revision: `rev_${"f".repeat(32)}` };
     const current = fixture({ request: { ...REQUEST, target: { ...REQUEST.target, mode: "tools" } }, inspection: Promise.resolve(profile) });
+    const snapshotId = UUID("e");
+    const bindingId = UUID("d");
+    current.operations.listFunctionToolOptions.mockResolvedValue({ ...OPTIONS, snapshotId,
+      presetId: profile.presetId, presetRevision: profile.revision, options: [{ ...TOOL_OPTIONS[0]!, bindingId }] });
     current.operations.replaceFunctionToolProfile.mockResolvedValue({ preset: saved, changed: true });
     await vi.waitFor(() => expect(current.operations.listFunctionToolOptions).toHaveBeenCalledOnce());
     await vi.waitFor(() => expect(button(current.host, "Next").disabled).toBe(false));
     button(current.host, "Next").click();
     button(current.host, "Finish").click();
     await vi.waitFor(() => expect(current.onSaved).toHaveBeenCalledExactlyOnceWith(saved));
-    expect(current.operations.replaceFunctionToolProfile).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ presetId: profile.presetId, expectedRevision: profile.revision, bindingIds: [TOOL_OPTIONS[0]!.bindingId] }));
+    expect(current.operations.listFunctionToolOptions).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      modelProviderId: profile.modelProviderId, modelId: profile.modelId, presetId: profile.presetId, presetRevision: profile.revision,
+    }));
+    expect(current.operations.replaceFunctionToolProfile).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      presetId: profile.presetId, expectedRevision: profile.revision, snapshotId, bindingIds: [bindingId],
+      modelProviderId: profile.modelProviderId, modelProviderPluginId: profile.modelProviderPluginId, modelId: profile.modelId,
+    }));
     expect(current.operations.createFunctionToolProfile).not.toHaveBeenCalled();
     expect(current.onClose).toHaveBeenCalledOnce();
     expect(current.grants.authorizeFunctionToolGrants).not.toHaveBeenCalled();
     expect(current.grants.refreshFunctionToolCatalogs).not.toHaveBeenCalled();
+  });
+
+  test("provider-change recovery explicitly fetches and checks both saved native roles before saving", async () => {
+    const profile = fixtureProfile({ functionToolBindings: [{ ...TOOL_OPTIONS[0]!, ordinal: 1 }],
+      imageGenerationProviderId: "image-provider", imageGenerationProviderPluginId: "image-plugin", imageGenerationModelId: "image-model",
+      webSearchProviderId: "search-provider", webSearchProviderPluginId: "search-plugin", webSearchModelId: "search-model" });
+    const current = fixture({ inspection: Promise.resolve(profile) });
+    const choices: NativeToolOption[] = [
+      { capabilityName: "image.generate", providerId: "image-provider", providerPluginId: "image-plugin", modelId: "image-model", compatibility: "unverified", checkScopeDigest: `sha256:${"a".repeat(64)}` },
+      { capabilityName: "web.search", providerId: "search-provider", providerPluginId: "search-plugin", modelId: "search-model", compatibility: "unverified", checkScopeDigest: `sha256:${"b".repeat(64)}` },
+    ];
+    current.nativeToolOperations.listNativeToolOptions.mockResolvedValue(choices);
+    const saved = { ...profile, revision: `rev_${"f".repeat(32)}` };
+    current.operations.replaceFunctionToolProfile.mockResolvedValue({ preset: saved, changed: true });
+    await vi.waitFor(() => expect(current.host.querySelector(".profile-details")).not.toBeNull());
+    current.grants.inspectFunctionToolGrants.mockRejectedValueOnce(new FunctionToolProfileToolsChangedError());
+    button(current.host, "Review current permissions").click();
+    await vi.waitFor(() => expect(current.host.textContent).toContain("Tools or their model provider changed."));
+    button(current.host, "Review profile tools").click();
+    await vi.waitFor(() => expect(current.operations.listFunctionToolOptions).toHaveBeenCalledOnce());
+    expect(current.nativeToolOperations.listNativeToolOptions).not.toHaveBeenCalled();
+    expect(current.nativeToolOperations.checkNativeToolCompatibility).not.toHaveBeenCalled();
+    expect(button(current.host, "Cancel").disabled).toBe(false);
+    button(current.host, "Next").click();
+    expect(current.host.querySelector('.profile-wizard__progress')?.textContent).toContain("Tools & connections");
+    expect(current.host.textContent).toContain("Fetch image and Web tools");
+    expect(current.operations.replaceFunctionToolProfile).not.toHaveBeenCalled();
+    button(current.host, "Fetch image and Web tools").click();
+    await vi.waitFor(() => expect(current.host.querySelectorAll('[aria-label$=" compatibility"]')).toHaveLength(2));
+    expect(current.nativeToolOperations.listNativeToolOptions).toHaveBeenCalledOnce();
+    expect(current.nativeToolOperations.checkNativeToolCompatibility).not.toHaveBeenCalled();
+    for (const label of ["Image generation compatibility", "Web search compatibility"]) {
+      expect(button(current.host, "Cancel").disabled).toBe(false);
+      button(current.host, "Next").click();
+      expect(current.host.querySelector('.profile-wizard__progress')?.textContent).toContain("Tools & connections");
+      const panel = current.host.querySelector<HTMLElement>(`[aria-label="${label}"]`)!;
+      button(panel, "Check compatibility").click();
+      await vi.waitFor(() => expect(current.host.querySelector(`[aria-label="${label}"]`)).toBeNull());
+    }
+    expect(current.nativeToolOperations.checkNativeToolCompatibility).toHaveBeenCalledTimes(2);
+    for (const [index, choice] of choices.entries()) {
+      expect(current.nativeToolOperations.checkNativeToolCompatibility.mock.calls[index]![0]).toEqual(expect.objectContaining({
+        capabilityName: choice.capabilityName, providerId: choice.providerId, providerPluginId: choice.providerPluginId,
+        modelId: choice.modelId, expectedScopeDigest: choice.checkScopeDigest, allowBillableCheck: true,
+      }));
+    }
+    button(current.host, "Next").click();
+    button(current.host, "Finish").click();
+    await vi.waitFor(() => expect(current.onSaved).toHaveBeenCalledExactlyOnceWith(saved));
+    expect(current.operations.replaceFunctionToolProfile).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      presetId: profile.presetId, expectedRevision: profile.revision, snapshotId: OPTIONS.snapshotId,
+      imageGenerationProviderId: profile.imageGenerationProviderId, imageGenerationProviderPluginId: profile.imageGenerationProviderPluginId,
+      imageGenerationModelId: profile.imageGenerationModelId, webSearchProviderId: profile.webSearchProviderId,
+      webSearchProviderPluginId: profile.webSearchProviderPluginId, webSearchModelId: profile.webSearchModelId,
+    }));
+    expect(current.grants.authorizeFunctionToolGrants).not.toHaveBeenCalled();
+  });
+
+  test("failed native discovery leaves recovery cancellable without changing or saving the profile", async () => {
+    const profile = fixtureProfile({ functionToolBindings: [{ ...TOOL_OPTIONS[0]!, ordinal: 1 }],
+      imageGenerationProviderId: "image-provider", imageGenerationProviderPluginId: "image-plugin", imageGenerationModelId: "image-model" });
+    const current = fixture({ request: { ...REQUEST, target: { ...REQUEST.target, mode: "tools" } }, inspection: Promise.resolve(profile) });
+    current.nativeToolOperations.listNativeToolOptions.mockRejectedValue(new Error("discovery unavailable"));
+    await vi.waitFor(() => expect(current.operations.listFunctionToolOptions).toHaveBeenCalledOnce());
+    button(current.host, "Fetch image and Web tools").click();
+    await vi.waitFor(() => expect(current.host.textContent).toContain("Tool choices could not be fetched"));
+    expect(button(current.host, "Previous").disabled).toBe(false);
+    expect(button(current.host, "Cancel").disabled).toBe(false);
+    button(current.host, "Next").click();
+    expect(current.host.querySelector('.profile-wizard__progress')?.textContent).toContain("Tools & connections");
+    button(current.host, "Cancel").click();
+    button(document.body, "Close setup").click();
+    expect(current.onClose).toHaveBeenCalledOnce();
+    expect(current.operations.replaceFunctionToolProfile).not.toHaveBeenCalled();
+    expect(current.nativeToolOperations.checkNativeToolCompatibility).not.toHaveBeenCalled();
+    expect(current.grants.authorizeFunctionToolGrants).not.toHaveBeenCalled();
   });
 
   test("a changed definition keeps three selections and leaves only that tool for explicit review", async () => {
@@ -381,4 +522,41 @@ describe("conversation navigation to exact tool profile details", () => {
     expect(current.host.querySelector('[role="alert"]')).toBeNull();
     expectNavigationOnly(current);
   });
+});
+
+
+test.each(["exact", "stale-profile", "wrong-source", "stale-read", "wrong-account", "null-binding"])("catalog navigation %s preserves exact profile and connection identity", async (kind) => {
+  const target = { sourceId: GRANT_PROFILE.functionToolBindings[0]!.sourceId, connectionId: "conn_" + "a".repeat(32) };
+  const profile = { ...GRANT_PROFILE, functionToolBindings: GRANT_PROFILE.functionToolBindings.map(tool => ({ ...tool, connectionId: target.connectionId })) };
+  const pending = deferred<FunctionToolProfile>();
+  const current = fixture({ request: { ...REQUEST, target: { ...REQUEST.target, catalogTarget: kind === "wrong-source" ? { ...target, sourceId: "different-source" } : target } }, inspection: pending.promise });
+  if (kind === "stale-read") current.setRequest(undefined);
+  pending.resolve(kind === "stale-profile" ? { ...profile, revision: "rev_" + "b".repeat(32) }
+    : kind === "wrong-account" || kind === "null-binding" ? { ...profile, functionToolBindings: profile.functionToolBindings.map(tool => ({ ...tool,
+      connectionId: kind === "null-binding" ? null : "conn_" + "b".repeat(32) })) } : profile);
+  await flush();
+  if (kind === "exact") expect(current.openConnectionTools).toHaveBeenCalledExactlyOnceWith(target);
+  else expect(current.openConnectionTools).not.toHaveBeenCalled();
+  expectNavigationOnly(current);
+});
+
+test.each([false, true])("permission dialog rereads the exact profile before connection setup, changed=%s", async (changed) => {
+  const target = { sourceId: GRANT_PROFILE.functionToolBindings[0]!.sourceId, connectionId: "conn_" + "a".repeat(32) };
+  const profile = { ...GRANT_PROFILE, functionToolBindings: GRANT_PROFILE.functionToolBindings.map(tool => ({ ...tool, connectionId: target.connectionId })) };
+  const current = fixture({ inspection: Promise.resolve(profile) });
+  await vi.waitFor(() => expect(current.host.querySelector(".profile-details")).not.toBeNull());
+  current.grants.refreshFunctionToolCatalogs.mockRejectedValueOnce(new FunctionToolCatalogReadinessError("authorization_required", undefined, target));
+  button(current.host, "Review current permissions").click();
+  await vi.waitFor(() => expect(current.host.textContent).toContain("Open connection setup"));
+  if (changed) current.operations.inspectFunctionToolProfile.mockResolvedValueOnce({ ...GRANT_PROFILE, revision: "rev_" + "b".repeat(32) });
+  button(current.host, "Open connection setup").click();
+  await flush();
+  expect(current.operations.inspectFunctionToolProfile).toHaveBeenCalledTimes(2);
+  if (changed) {
+    expect(current.openConnectionTools).not.toHaveBeenCalled();
+    expect(current.host.textContent).toContain("This profile changed.");
+  } else expect(current.openConnectionTools).toHaveBeenCalledExactlyOnceWith(target);
+  expect(current.grants.refreshFunctionToolCatalogs).toHaveBeenCalledOnce();
+  expect(current.grants.inspectFunctionToolGrants).not.toHaveBeenCalled();
+  expect(current.grants.authorizeFunctionToolGrants).not.toHaveBeenCalled();
 });

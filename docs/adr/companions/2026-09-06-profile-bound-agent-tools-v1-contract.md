@@ -10,6 +10,187 @@ require separate conformance evidence. Existing published packages remain exact.
 
 ## Contract rules
 
+### Editable guidance and temporary debugger capture (amended 2026-09-30)
+
+Engine guidance is ordinary plugin-declared settings, with optional planning and
+response guidance bounded to 8,192 Unicode scalar characters each. Field names
+belong to the plugin; for example, `planning_guidance` and `response_guidance`
+are not Core dispatch keys. Absent overrides use the declared defaults; explicit
+custom values and reset-to-default follow the existing settings/CAS path.
+The inert settings presentation annotation `x-branespace-ui: "multiline"` admits
+generic multiline editing, not a capability-schema extension or runtime authority.
+The whole declared settings schema, including presentation annotations, retains
+the existing 65,536-byte canonical limit. `title`/`description` are Unicode scalar
+strings; `default` must validate against its cleaned node schema but is never
+inserted into the saved settings value. Only an object-property string schema
+without an enum may declare `multiline`; other values/locations reject. Admitted
+presentation metadata is validated then stripped before existing closed schema
+validation; unsupported keywords still reject. Existing model-selector annotations
+keep their exact meaning. Optional inherited guidance remains absent until edited;
+default inspection is not an implicit settings write.
+The complete effective instruction remains inspectable through captured requests;
+fixed protocol instructions remain Engine-authored. Current settings-revision and
+prepared/current authority fences remain unchanged, including active work. No
+next-Runs-only exemption, Profile rewrite, new prompt registry, automatic grant,
+or shared instruction change for compatibility passthrough handlers is admitted.
+
+The authenticated local operator may enable capture for exactly one
+`(preset_id, preset_revision)` pair for a 15-minute process-owned lease. It is
+disabled by default. Only future model callbacks matching that exact pair are
+eligible, including callbacks in an already active matching Run. Enabling does
+not recover prior calls, re-prepare a Profile or invoke a provider. Distinct
+revisions and concurrent sessions never substitute for one another.
+
+Each immutable snapshot expires 15 minutes after capture. The whole process
+retains at most 64 entries and 16 MiB of captured material; one snapshot is at
+most 1 MiB, excluding artifact bytes because artifact bytes are never copied.
+Admission evicts oldest entries as needed. An oversized request yields only
+identity/omission metadata, never truncated text presented as exact. Expiry uses
+elapsed time and reads cannot extend leases or retention. Access rejects expired
+copies immediately; a server-lifespan timer also prunes idle expired copies on a
+best-effort basis. Event-loop scheduling and memory reclamation are not secure
+erasure or an exact physical-removal deadline. Disable removes the
+matching lease and its entries. Clear removes buffered entries while leaving
+capture enabled, so subsequent callbacks may create new entries. Recording,
+clear and disable are synchronous and linearized under bounded process-local
+locking; no asynchronous queue, pending capture or per-Run sink can repopulate
+cleared data. Shutdown/restart drops every lease and snapshot. Capture errors,
+capacity pressure, reads and clearing never change execution or settlement.
+
+A snapshot carries exact scalar identities for Profile revision, Job, Run,
+session, turn, model Move/call ordinal, model contract, provider/plugin and model.
+It may copy only already validated portable instructions, input text, generation,
+tool definitions, tool exchange, actual instruction/context layout references
+and completed Memory Move linkage. Artifact contributions contain only admitted
+immutable metadata/references. Missing identifiers or fine-grained contributor
+origins are explicitly unavailable, never inferred from text markers, current
+source, skill availability or a different Run. Capture is labelled
+`prepared_not_sent`: it proves neither transmission, provider acceptance nor
+success. It contains no settings snapshots, credential-context values,
+authentication headers, provider-native wire payloads, artifact data or live
+opaque handles. Ordinary request text may contain private user content; this
+boundary makes no semantic secret-redaction or malicious-plugin-containment claim.
+
+Execution custody still erases at its existing terminal/cancellation/loss
+boundaries; only this separately enabled diagnostic copy has the finite lifetime
+above. Durable selections and receipts remain content-free with their existing
+false payload-persistence flags. No database, content object, log, telemetry,
+snapshot export, new service, worker protocol, replay or provider effect is added.
+An authenticated owner-validated graph query may project canonical execution
+metadata and these optional observations through generic typed facts. Profile
+configuration, actual Run/model-call contributions and architectural ownership
+are distinct graph meanings. Shell renders them without concrete-plugin branches;
+missing capture remains unavailable rather than reconstructed or dispatched.
+History inspection is bounded to 20 recent Runs and the first 256 Moves per Run,
+with an explicit limited-history flag. Request detail outside that Move prefix
+is unavailable even if its independent capture has not expired; the snapshot
+capacity does not enlarge the canonical history window.
+
+### Explicit instruction selection (amended 2026-09-30)
+
+Only additive `model.infer.contextual_tools.v3`, semantic profile
+`model.infer.semantics.contextual_tools.v3`, uses request schema
+`model.infer.request.contextual_tools.v3` with integer `schema_version=3`.
+It adds required `instructions` to the exact contextual-tools v2 request fields.
+Instructions contain Unicode scalar values, are not whitespace-only, and occupy
+1 through 262,144 UTF-8 bytes. No stripping, normalization or truncation occurs.
+The byte bound is semantic validation in addition to the closed schema's string
+length bound. Input retains nonempty text and zero to eight genuine artifacts,
+at most sixteen blocks, with unchanged artifact bounds and custody. Definitions,
+exchange, generation, model and metadata keep their existing validation. The
+response remains exact `model.infer.response.tools.v1`; no role array, native
+payload, reasoning token or provider continuation field is added.
+
+The matching new Agent package and execution profile is
+`agent.run.sequential.conversation_contextual_function_tools_trusted_host.v3`,
+with semantic profile
+`agent.run.semantics.sequential.conversation_contextual_function_tools_trusted_host.v3`.
+It reuses exact `agent.run.request.sequential_conversation_contextual.v4` and
+`agent.run.provider_result.v1`. Its model binding is exclusively the new v3
+model contract. All contextual-tools v2 retained roles, permission requirements,
+approved acquired-artifact custody and result settlement apply unchanged.
+
+The optional SDK module
+`branespace.plugin_api.runtime.agent_model_input_v2` exports only
+`AgentModelInputContextV2`. Its keyword-only operation is
+`invoke_bound_instruction_tool_model_inference(instructions, layout, generation, transcript=None)`.
+`instructions` is a nonempty tuple of explicitly selected, current-worker
+transient handles; `layout` retains the existing ordered context-handle tuple.
+Instruction handles are unique and disjoint from context handles. Base and
+Memory handles cannot appear in instructions. A transient handle alone confers
+no instruction status; the trusted installed Engine must author and explicitly
+select the instruction text. Core validates custody and selection, not semantic
+authorship or containment of malicious plugin code. Current goal, history,
+Memory, skills, workspace, draft answers and tool evidence remain context.
+
+The IPC operation is `tool_model_instruction_inference`. Its closed payload
+fields are exactly `instructions`, `layout`, `generation`, and
+`transcript_ordinal`. Instruction and layout references use the existing exact
+handle-reference shape; original ownership, frame limits and transcript ordering
+apply. It shares the existing model-call/proposal/result counters, pending-proposal
+gate, callback result v2, callback error v2 and worker transport v2. Its callback
+error role and IPC response operation are exactly `tool_model_instruction_inference`.
+The v3 profile exclusively uses this operation; old profiles reject it and v3
+rejects the flat/composed operations before any model effect. No second budget,
+continuation lane, retry or fallback exists.
+
+Core independently resolves both original selections and joins each with exactly
+`"\n\n"`. The instruction join becomes only `instructions`; the context join
+becomes one text input followed by unchanged admitted artifacts in their existing
+order. Both pre-Move validation and dispatch use this exact materialization.
+Completed Recall lineage, fresh transcript disclosure seals, current authority,
+deadlines, deferred result custody and uncertain-outcome rules remain mandatory.
+Planning and finalization both use the split: finalizer strategy is instruction
+text, while a draft answer and execution dossier remain contextual input.
+Providers map instructions to their native instruction channel on every call;
+unsupported exact combinations reject before dispatch without flattening them
+into ordinary input. Instruction text authorizes no routing, grant or effect.
+
+The existing `kernel.agent.move.sequential_model_input_selection.recorded` event
+admits only this profile's additive payload version below:
+
+```json
+{
+  "schema_id": "agent.run.sequential.model_input_selection.v3",
+  "schema_version": 3,
+  "text_composition": "ordered_text.v1",
+  "fields": [
+    "schema_id", "schema_version", "invocation_id", "job_id", "run_id", "move_id",
+    "agent_provider_id", "agent_provider_plugin_id", "execution_profile",
+    "binding_digest", "authority_scope_digest", "memory_mode",
+    "memory_recall_move_id", "layout_entries", "text_composition",
+    "payload_persisted", "response_data_persisted", "instruction_entries"
+  ]
+}
+```
+
+This declares fields and fixed literals, not an event instance. `instruction_entries`
+is nonempty; every entry has exactly `position`, `kind`, `handle_ordinal`, with
+contiguous one-based positions and `kind=transient`. Its unique handle ordinals
+are disjoint from transient `layout_entries`. All retained fields keep exact v2
+validation, including completed Recall identity and both false persistence flags.
+The unchanged model intent links this selection event; terminal integrity and
+readback require the exact profile, version, Run, Move and original selections.
+No raw instruction/context text, artifact bytes or opaque handle is persisted.
+Historical selections v1/v2, callbacks and public package bytes are unchanged.
+Explicit Profile replacement and existing permission review are required; there
+is no automatic grant copy, active-Run rewrite or old-contract upgrade.
+
+### Opt-in presentation result retention (amended 2026-09-28)
+
+Content-free offers include the exact `source_binding_digest`; trusted renderer
+consent and reads bind it along with conversation and release. ADR-153 v4 declares `tool_result_access` with exactly `provider_id`,
+`capability_name`, `contract_reference` and `response_field`. Only a response
+validated by that exact package and followed by acknowledged `succeeded`
+settlement is eligible. Empty string opts out; otherwise the selected field is
+a canonicalizable JSON object string of at most 32,768 UTF-8 bytes. The whole
+result is never retained by this path. OAuth, MCP, non-contextual tools and
+services with data egress are ineligible. Capture binds the immutable invocation,
+conversation, view release, saved tool binding and content-object digest. Reads
+revalidate the exact current source/service binding and renderer; payloads have
+no execution or model authority. Missing, failed or uncertain settlements cannot
+yield an offer. Presentation failure is independent of known tool settlement.
+
 ### Generic typed execution context (amended 2026-09-27)
 
 This additive opt-in replaces the read-only execution restriction only for
@@ -1462,6 +1643,11 @@ release. Out-of-band source edits are inert until explicit lifecycle update;
 new code loading and worker launch still validate the exact pinned bytes.
 Model/native options in a prepared Profile are configuration observations,
 invalidated with the selected settings, connection and release dependencies.
+Under ADR-148's 2026-09-29 amendment, exact native image/search observations may
+also come from a successful durable local-operator compatibility check. Its
+connection lifecycle and release fingerprints must still match; catalog
+membership, names and failed/transient checks establish no support. This does
+not change the exact function-tool model compatibility facets or any grant.
 They are not cached provider-health or authorization decisions. Catalog
 readiness, permanent observed-mismatch quarantine, grants, credential-use
 fences, deadlines, cancellation, ordinals and per-Run resource custody retain
@@ -1477,7 +1663,12 @@ an observation within the host's bounded readiness window before
 Run preparation. A later equivalent explicitly admitted observation can supply
 readiness for new preparation without replacing the saved selection's original
 canonical lineage, under the exact join below. Preparation pins that readiness
-event and its deadline; later discovery cannot extend the prepared tool's lifetime.
+event and its deadline through new Run admission. Under the owner-approved
+2026-09-30 catalog-lifetime amendment, an admitted Run retains its immutable
+selected definitions and exact readiness lineage within its original finite
+approved Run/delegation lifetime. No later observation replaces that witness.
+Catalog age alone cannot shorten invocation or settlement; it remains a required
+freshness check for new admission, not a second deadline on an admitted Run.
 Before invocation, Core revalidates that exact local catalog
 binding, the selected gateway/provider, source, connection, authorization,
 grants, and any subsequently observed list-change or catalog-refresh fact. A
@@ -1705,8 +1896,8 @@ profiles remain byte- and behavior-exact.
 
 ### Restart-stable function-tool context disclosure
 
-The 2026-09-13 stable-context amendment introduces
-`agent.run.conversation_context_egress_authority_scope.v4` for current function-tool
+The 2026-09-13 stable-context amendment introduced
+`agent.run.conversation_context_egress_authority_scope.v4` for function-tool
 preparation. Its closed fields are exactly those of v3 above, except
 `schema_version` is the integer `4` and `agent_run_binding_v2_digest` is replaced by
 `agent_run_disclosure_binding_v1_digest`. No other field is removed or inferred.
@@ -1742,19 +1933,19 @@ the disclosure grant. They remain mandatory in the exact Run binding v2, its dig
 preparation, approval, invocation and currentness checks; old Run custody never revives.
 
 `sequential_function_tool_context_egress_scope` retains its exact historical v3
-derivation. The separately named current helper
-`sequential_function_tool_context_egress_scope_v4` derives v4. Current function-tool
+derivation. The separately named historical helper
+`sequential_function_tool_context_egress_scope_v4` derives v4. Before the v5 amendment, function-tool
 grant review, HTTP/Shell scope admission, Run preparation and each model disclosure
-require v4. Generic historical grant inspection and revocation continue to admit
+required v4. Generic historical grant inspection and revocation continue to admit
 exact v3. A v3 grant never satisfies v4, even when the remaining fields match.
 Existing v3 validation, digest derivation and recorded grant bytes remain unchanged.
 There is no grant reuse, backfill, conversion, migration or automatic authorization:
-the user explicitly grants v4 once through existing exact review. Reads confer no
+the user explicitly grants v4 once through existing exact review under that historical admission. Reads confer no
 authority. No public capability package, plugin ABI, worker schema, durable Run
 binding or generic grant-storage schema changes.
 
-The coordinated ADR-138 text-selection amendment (2026-09-24) changes only
-current v4 preparation's nested `selection_contract` to
+The coordinated ADR-138 text-selection amendment (2026-09-24) changed only
+then-current v4 preparation's nested `selection_contract` to
 `conversation.turn.context_selection.v2` and its exact closed policy digest,
 and `history_disclosure.class` to
 `terminal_submitted_text_completed_outputs_and_selected_artifacts`.
@@ -1762,6 +1953,115 @@ Historical v3 derivation remains unchanged. Old v4 scopes remain inspectable and
 revocable, but their different canonical digest cannot authorize v2 selection.
 A fresh explicit grant is required; no grant migration or automatic authorization
 is admitted. The stable disclosure binding exclusions above do not change.
+
+### Semantic Memory disclosure intent (amended 2026-09-30)
+
+Current function-tool review, scope admission, preparation and every model
+disclosure require `agent.run.conversation_context_egress_authority_scope.v5`.
+Its fields equal the v4 scope with `schema_version=5` and
+`agent_run_disclosure_binding_v2_digest` replacing
+`agent_run_disclosure_binding_v1_digest`. Model scope, tool set, current history
+and artifact-selection contracts remain exact and conjunctive. V3/v4 helpers,
+digests and recorded grants remain immutable, readable and revocable; they never
+authorize v5. Existing exact Profile review requires explicit new v5 consent,
+including future Recall and selected external query embedding. No conversion,
+backfill, migration, copied grant or automatic authorization is admitted.
+
+The host derives v5 from a validated exact Run binding and separately validated
+Memory evidence. It retains the v4 projection's three transient exclusions and
+replaces exactly these operational commitments with `memory_disclosure_intent`:
+
+```text
+memory_recall_binding_digest
+memory_recall_authority_scope_digest
+memory_observe_binding_digest
+memory_observe_authority_scope_digest
+```
+
+Every other field stays committed. Disabled Memory requires no evidence and
+`memory_disclosure_intent=null`; bound Memory requires the complete exact pair.
+The evidence is host-owned data, never a provider-authored scope, private pin,
+Memory content, grant or dispatch credential. Receiving boundaries independently
+validate its closed grammar and recompute its joins to the exact Run binding;
+serialized proof bytes alone confer no authority.
+
+`sequential_function_tool_context_egress_scope_v5(binding, memory_evidence=...)`
+uses a closed `FunctionToolMemoryDisclosureEvidence` value with exactly six
+fields: `recall_binding`, `observe_binding`, `recall_dependency`,
+`observe_dependency`, `query_embedding_dependency` and
+`document_embedding_dependency`. Bindings are exact `MemoryRecallBinding` and
+`MemoryObserveBinding` values. Parent dependency payloads are exact closed
+`memory.operation.dependency_profile.v1` or, for empty Observe establishment,
+v2 including `desired_embedding_settings_revision`. Child embedding payloads
+are their exact query/document dependency v1 values, or null when absent.
+`payload`/`from_payload` preserves that same closed grammar as detached data;
+no evidence schema becomes a public plugin contract or durable object owner.
+
+Each parent digest must equal its exact Memory binding's dependency digest;
+each embedding reference must equal the supplied child's schema and canonical
+digest. Owner activation/artifact evidence must match the Memory provider.
+The two bindings must reproduce the outer Run's exact binding and authority
+digests, caller activation, selected providers, scope, dependency IDs and required
+ordinal-zero pair. Scope, recipient, downstream-flow, policy and limit profiles
+must reproduce the corresponding outer IDs/digests. The two owners must agree.
+
+The intent object has exactly `schema_id=agent.run.memory_disclosure_intent.v1`,
+integer `schema_version=1`, `mode`, `recall` and `observe`. Each lane has exactly
+`binding` and `dependency`. If a validated document embedding target exists,
+`mode=prospective_embedding`: copy each Memory binding without
+`dependency_digest`; copy each parent dependency without `schema_id`,
+`schema_version` or the establishment-only `desired_embedding_settings_revision`.
+Retain all other fields, including dependency IDs, owner and retention references.
+Replace only Recall's query reference with the reference derived from the
+validated document child, changing its schema ID to
+`memory.operation.query_embedding_dependency.v1`, `role` to `query_embedding`
+and `purpose` to `retrieval_query`. The document purpose remains
+`retrieval_document`; all binding/authority schema IDs and digests stay exact.
+Active query/document children must have identical embedding binding and
+authority commitments; absent query requires the empty-establishment v2 parent.
+If a legitimate pair has no document embedding target, `mode=exact` retains
+both complete binding and dependency payloads without normalization. It provides
+no prospective equivalence; absent target never manufactures future authority.
+
+The disclosure digest is lowercase SHA-256, prefixed `sha256:`, over shared
+canonical JSON with exactly `canonical_json_protocol=branespace.canonical_json.v1`,
+`digest_protocol=agent.run.function_tool_disclosure_binding.v2` and `binding`
+equal to the fully validated projection above. The outer scope digest continues
+to use `scoped_authority_scope_digest`; its v5 schema ID is a separate grant
+coordinate. A syntactically valid digest alone proves no current authority.
+
+For each actual admitted child dependency, reviewed destinations and data-egress
+classes must join its exact authority payload, schema ID and digest, including a
+query-only embedding dependency in exact mode. Desired settings cannot label an
+effective active generation's target; mismatches fail closed before disclosure.
+When an exact-mode pair has no such dependency, independently reviewed configured
+child grants retain their ordinary meaning but establish no prospective Memory
+target. Later adding that dependency changes the context commitment and requires
+matching new consent. Review wording must not promise future embedding merely
+because configured child grants are displayed.
+
+The projection commits Recall/Observe provider, activation/artifact/contract,
+scope, recipient, downstream flow, policy and limits, plus independently
+validated retention-inference and embedding dependencies. Exact embedding
+provider/model, vector-space semantics, egress and connection authority remain
+committed. The dependency shape and desired-settings revision used only for
+empty-corpus establishment do not distinguish otherwise equal disclosure intent.
+An active pair must agree on its effective embedding target. Empty Recall derives
+its prospective query target from the independently validated Observe document
+target. Mixed or inconsistent evidence, unprovable declared targets and invalid pins fail
+closed. Preparation performs no model or semantic Memory invocation. Empty
+Recall still performs no semantic or embedding call and discloses no input.
+
+Fresh exact preparation may reuse an unrevoked v5 grant after first retention,
+metadata-only revision or desired target A→B→A when the complete semantic intent
+again equals A. B never inherits A's consent. Relevant changes invalidate old
+prepared objects even if later reversed; all exact per-Run Memory bindings,
+private-pin, establishment settings, child-grant and invocation checks remain.
+Canonical grant status and revision are read independently; revoked grants never
+revive. No monotonic intent counter is introduced merely to force reapproval.
+This is semantic consent across equivalent internal states, not a grant tied to
+one uninterrupted configuration-history interval. No provider registry, public
+capability package, worker protocol or generic grant-store identity changes.
 
 ### Per-tool authority and informed approval
 
@@ -1970,7 +2270,10 @@ catalog-mismatch quarantine. It never selects a newer readiness witness,
 reconstructs lost result material, contacts the remote server or extends the
 prepared tool's invocation deadline. Only independently admitted results in
 Run-local custody may use this check; an unknown operation supplies no result.
-New preparation and every new invocation keep their existing readiness limits.
+New preparation keeps its catalog readiness limits. A new invocation inside an
+admitted Run keeps that Run's original finite lifetime and its own immutable
+approval/operation deadlines under the 2026-09-30 amendment; result release
+cannot supply or renew either authority.
 
 Catalog authority is bootstrapped before tool selection. After the user has
 saved one exact remote source and explicitly selected its exact gateway client,
@@ -1996,7 +2299,7 @@ Any necessary OAuth credential maintenance retains ADR-160's independent
 authority and uncertainty fences; catalog permission never substitutes for it.
 The bounded 60-second admission margin allows for preparing the permission
 review and new Run. It changes neither the canonical 300,000-millisecond
-observation interval nor an existing preparation's pinned cutoff and creates
+observation interval nor an unadmitted preparation's pinned cutoff and creates
 no refresh timer or repeated maintenance loop.
 Each such user action permits at most one new discovery for each distinct
 selected source/client/connection that needs readiness. A new preparation may
@@ -2004,6 +2307,21 @@ use its independently admitted equivalent metadata through the frozen lineage
 join below; source, client, connection, authorization or definition drift still
 fails that authoritative join. This preflight never discovers tools during an
 existing preparation or a per-tool invocation, nor selects newly offered tools.
+
+The 2026-10-01 refresh-handoff clarification permits one fresh review within
+that same action only after the exact command returns the closed
+`remote_catalog_review_expired_after_refresh` conflict: Core has confirmed
+successful settled OAuth renewal and review expiry before catalog reservation.
+The Shell rereads canonical catalog state, the unchanged Profile revision and
+the same source/connection's current authority. Selection revision, grant
+revision, authority schema and authority digest must equal the original review;
+missing or revoked access stops. A new command key uses the fresh review, while
+the original preparation cutoff is unchanged. A second conflict, lost response,
+unknown operation or ordinary unavailable response never authorizes continuation.
+This is the first catalog discovery, not replay of a catalog or token request;
+no timer, grant renewal, implicit connection replacement or maintenance loop is
+introduced. Connection recovery navigation carries only the affected exact
+source/connection and performs no approval or effect by opening its setup.
 
 Page loading, timers and ordinary read-only inspection perform no discovery.
 Before a new catalog dispatch, the host inspects canonical operation state;
@@ -2051,15 +2369,16 @@ does not claim to undo or cancel an already dispatched credential exchange.
 
 Only a complete, exactly equivalent canonical observation may join the original
 selection for new preparation. The fixed 300,000-millisecond observation
-interval, permanent mismatch quarantine including change-back, and every
-already prepared tool's pinned witness and deadline remain unchanged. Fresh
-remote messages may prepare new Runs; they cannot renew a retained Run.
+interval and permanent mismatch quarantine including change-back remain unchanged.
+Under the 2026-09-30 amendment, an admitted Run retains its pinned witness and
+original approved Run deadline; catalog age alone does not shorten that lifetime.
+Fresh remote messages may prepare new Runs; they cannot renew a retained Run.
 Status, approval and cancellation messages, startup, timers and per-tool
 invocations never trigger catalog discovery. These rules introduce no generic
 remote catalog command, local-origin impersonation or automatic uncertain retry.
 
 For a selected profile, the trusted Shell presents one profile-level
-tool-aware-model scope, its current context-egress v4 scope, and the
+tool-aware-model scope, its current context-egress v5 scope, and the
 complete Agent-use and leaf-effect scope set for every selected tool. One
 explicit profile-grant action persists all missing durable scopes atomically;
 granting starts no Run and invokes no remote service.
@@ -4601,6 +4920,715 @@ packages; all reused request/response schema coordinates keep their exact bytes.
     "request_schema_digest": "sha256:79055aefd821fc262606b1da6912f604efe956593d108aa0a19b5ba0a16c5929",
     "response_schema_digest": "sha256:90b957e4e57683ab7a47983d34e295988913642f4e01d333a5acc19c6ad28d70",
     "contract_digest": "sha256:5998b02048cdac48d59957704f2f88b09f06fdd60e41e234fa397da8e0bc7ea2"
+  },
+  {
+    "steward_plugin_id": "ai.branespace.core.models",
+    "package": {
+      "contract_id": "model.infer.contextual_tools.v3",
+      "capability_name": "model.infer",
+      "semantic_profile": {
+        "profile_id": "model.infer.semantics.contextual_tools.v3",
+        "media_type": "text/markdown;charset=utf-8",
+        "document": "# model.infer.semantics.contextual_tools.v3\n\n- Effect: one separately authorized bound-model inference returns assistant text, exactly one finite-tool proposal, or sanitized malformed-proposal evidence.\n- Input: one or more non-empty text blocks and zero to eight real accepted artifact blocks, with at most sixteen input blocks total under unchanged contextual custody limits. Artifact blocks are optional and absent artifacts are represented only by their absence, never by placeholder data. The same exact selected contextual-tools provider handles text-only and attachment-bearing requests.\n- Instructions: instructions is required Engine-authored text, non-whitespace and between one and 262144 UTF-8 bytes, carried separately from input and tool_exchange. The exact provider maps it to its native instruction channel on every call; flattening into ordinary input or inferring instructions from text markers is forbidden.\n- Tools: ordered closed definitions and exchange are ordinary request fields. Validate canonical JSON, finite schema, digests, correlation, discriminators, and byte limits under ADR-159 before provider access; no alternate context getter or native payload is permitted.\n- Trust: input, artifacts, tool definitions, proposals, results, prior history, Memory, skills, workspace facts, and observations remain contextual data and never become the instructions field. Tool definitions retain their existing tool-channel semantics. Instructions grant no routing, capability, or approval authority. The current user turn alone is the operative goal.\n- Output: response_kind selects exactly assistant_text plus stop_reason, one proposal, or one malformed_reason. Mixed, duplicate, missing, or multiple native proposals produce sanitized malformed evidence and no prefix dispatch.\n- Authority: this capability never invokes a tool, selects a provider, creates a Move, approves arguments, retries, or controls a Run. Connection, model egress, exact compatibility, and fresh result-release authority are independently host-owned.\n- Failure: no provider exception, native call id, raw diagnostic, credential, hidden reasoning, or partial result crosses the response. Existing inference contracts are unchanged."
+      },
+      "request_schema": {
+        "schema_id": "model.infer.request.contextual_tools.v3",
+        "schema_language": "branespace.closed_json_schema.v1",
+        "schema": {
+          "type": "object",
+          "properties": {
+            "schema_version": {
+              "type": "integer",
+              "const": 3
+            },
+            "input": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "type": {
+                    "type": "string",
+                    "enum": [
+                      "text",
+                      "artifact"
+                    ]
+                  },
+                  "text": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "artifact_id": {
+                    "type": "string",
+                    "minLength": 36,
+                    "maxLength": 36,
+                    "unpadded": true
+                  },
+                  "artifact_version_id": {
+                    "type": "string",
+                    "minLength": 36,
+                    "maxLength": 36,
+                    "unpadded": true
+                  },
+                  "content_object_id": {
+                    "type": "string",
+                    "minLength": 64,
+                    "maxLength": 64,
+                    "unpadded": true
+                  },
+                  "display_name": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 255,
+                    "unpadded": true
+                  },
+                  "media_type": {
+                    "type": "string",
+                    "minLength": 3,
+                    "maxLength": 127,
+                    "unpadded": true
+                  },
+                  "size_bytes": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 16777216
+                  },
+                  "encoding": {
+                    "type": "string",
+                    "const": "base64"
+                  },
+                  "data": {
+                    "type": "string",
+                    "minLength": 1,
+                    "unpadded": true
+                  }
+                },
+                "required": [
+                  "type"
+                ],
+                "additionalProperties": false
+              },
+              "minItems": 1,
+              "maxItems": 16
+            },
+            "generation": {
+              "type": "object",
+              "properties": {
+                "max_output_tokens": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 262144
+                }
+              },
+              "required": [],
+              "additionalProperties": false
+            },
+            "model": {
+              "type": "object",
+              "properties": {
+                "requested_model_id": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 255
+                }
+              },
+              "required": [],
+              "additionalProperties": false
+            },
+            "metadata": {
+              "type": "object",
+              "properties": {},
+              "required": [],
+              "additionalProperties": false
+            },
+            "tool_definitions": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "tool_alias": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 64
+                  },
+                  "public_name": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 128
+                  },
+                  "public_description": {
+                    "type": "string",
+                    "minLength": 0,
+                    "maxLength": 2048
+                  },
+                  "arguments_schema_digest": {
+                    "type": "string",
+                    "minLength": 71,
+                    "maxLength": 71
+                  },
+                  "arguments_schema_canonical_json": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 16384
+                  },
+                  "definition_digest": {
+                    "type": "string",
+                    "minLength": 71,
+                    "maxLength": 71
+                  }
+                },
+                "required": [
+                  "tool_alias",
+                  "public_name",
+                  "public_description",
+                  "arguments_schema_digest",
+                  "arguments_schema_canonical_json",
+                  "definition_digest"
+                ],
+                "additionalProperties": false
+              },
+              "minItems": 0,
+              "maxItems": 32
+            },
+            "tool_definition_set_digest": {
+              "type": "string",
+              "minLength": 71,
+              "maxLength": 71
+            },
+            "tool_exchange": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "schema_version": {
+                    "type": "integer",
+                    "const": 1
+                  },
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "proposal",
+                      "success",
+                      "failure"
+                    ]
+                  },
+                  "model_call_id": {
+                    "type": "string",
+                    "minLength": 36,
+                    "maxLength": 36
+                  },
+                  "tool_alias": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 64
+                  },
+                  "arguments_canonical_json": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 65536
+                  },
+                  "settlement": {
+                    "type": "string",
+                    "enum": [
+                      "succeeded",
+                      "failed"
+                    ]
+                  },
+                  "content_class": {
+                    "type": "string",
+                    "enum": [
+                      "text",
+                      "canonical_json",
+                      "text_and_canonical_json"
+                    ]
+                  },
+                  "text_content": {
+                    "type": "string",
+                    "minLength": 0,
+                    "maxLength": 65536
+                  },
+                  "canonical_json_content": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 65536
+                  },
+                  "failure_kind": {
+                    "type": "string",
+                    "enum": [
+                      "rejected",
+                      "unavailable",
+                      "failed"
+                    ]
+                  },
+                  "effect_certainty": {
+                    "type": "string",
+                    "enum": [
+                      "no_effect",
+                      "confirmed_effect"
+                    ]
+                  },
+                  "stage": {
+                    "type": "string",
+                    "enum": [
+                      "proposal",
+                      "admission",
+                      "dispatch",
+                      "response"
+                    ]
+                  },
+                  "recovery": {
+                    "type": "string",
+                    "enum": [
+                      "continue",
+                      "repair",
+                      "disable_tool",
+                      "stop"
+                    ]
+                  },
+                  "diagnostic_code": {
+                    "type": "string",
+                    "enum": [
+                      "unknown_tool_alias",
+                      "invalid_arguments_json",
+                      "arguments_schema_invalid",
+                      "arguments_limit_exceeded",
+                      "proposal_batch_unsupported",
+                      "proposal_mixed_output",
+                      "proposal_missing_output",
+                      "proposal_malformed",
+                      "tool_unavailable",
+                      "binding_drifted",
+                      "authority_denied",
+                      "approval_denied",
+                      "approval_expired",
+                      "presenter_unavailable",
+                      "budget_exhausted",
+                      "catalog_stale",
+                      "authorization_required",
+                      "authorization_reconciliation_required",
+                      "credential_reflection_blocked",
+                      "provider_unavailable",
+                      "provider_failed",
+                      "response_invalid",
+                      "dispatch_not_started",
+                      "tool_rejected",
+                      "tool_failed"
+                    ]
+                  }
+                },
+                "required": [
+                  "schema_version",
+                  "kind",
+                  "model_call_id",
+                  "tool_alias"
+                ],
+                "additionalProperties": false
+              },
+              "minItems": 0,
+              "maxItems": 64
+            },
+            "instructions": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 262144
+            }
+          },
+          "required": [
+            "schema_version",
+            "input",
+            "tool_definitions",
+            "tool_definition_set_digest",
+            "tool_exchange",
+            "instructions"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "response_schema": {
+        "schema_id": "model.infer.response.tools.v1",
+        "schema_language": "branespace.closed_json_schema.v1",
+        "schema": {
+          "type": "object",
+          "properties": {
+            "schema_version": {
+              "type": "integer",
+              "const": 1
+            },
+            "response_kind": {
+              "type": "string",
+              "enum": [
+                "assistant",
+                "tool_proposal",
+                "malformed_proposal"
+              ]
+            },
+            "assistant_text": {
+              "type": "string",
+              "minLength": 0,
+              "maxLength": 65536
+            },
+            "proposal": {
+              "type": "object",
+              "properties": {
+                "tool_alias": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 64
+                },
+                "arguments_json": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 65536
+                }
+              },
+              "required": [
+                "tool_alias",
+                "arguments_json"
+              ],
+              "additionalProperties": false
+            },
+            "malformed_reason": {
+              "type": "string",
+              "enum": [
+                "proposal_batch_unsupported",
+                "proposal_mixed_output",
+                "proposal_missing_output",
+                "proposal_malformed"
+              ]
+            },
+            "stop_reason": {
+              "type": "string",
+              "enum": [
+                "complete",
+                "max_output_tokens",
+                "provider_stopped"
+              ]
+            }
+          },
+          "required": [
+            "schema_version",
+            "response_kind"
+          ],
+          "additionalProperties": false
+        }
+      }
+    },
+    "semantic_profile_digest": "sha256:0368baf21cad55b9c467752040ffae1227ebf55b62f9cf50536007b272e4e436",
+    "request_schema_digest": "sha256:cdadfe2cdaff901133052b81ad9fcc0f9400715c2adfd39cd0272393c2cd323e",
+    "response_schema_digest": "sha256:91b9b9a94da5e9e8d2552e9229edae8a71beb03a04e890efe162b7515f87a7aa",
+    "contract_digest": "sha256:bc67f8a7cd97b373c82e499cbefd9c70ee39f04e65a74a031f0b2a16bad8687b"
+  },
+  {
+    "steward_plugin_id": "ai.branespace.core.agent_runtime",
+    "package": {
+      "contract_id": "agent.run.sequential.conversation_contextual_function_tools_trusted_host.v3",
+      "capability_name": "agent.run",
+      "semantic_profile": {
+        "profile_id": "agent.run.semantics.sequential.conversation_contextual_function_tools_trusted_host.v3",
+        "media_type": "text/markdown;charset=utf-8",
+        "document": "# agent.run.semantics.sequential.conversation_contextual_function_tools_trusted_host.v3\n\n- Effect: one synchronous, serial, non-resumable durable conversation Run through binding/provider-context v2 and the exact v2 worker protocol.\n- Input and output: agent.run.request.sequential_conversation_contextual.v4 retains the closed goal and metadata fields with no inline artifact bytes; the provider_result schema is unchanged. Only the current submitted turn is the operative goal; prior history, Memory, artifacts, workspace, and tool evidence are context only.\n- Binding: Core seals exact model, optional Memory, restart-stable computer selection resolved to one current resource, native image.generate.v2 and web.search.v1 roles, construction/artifact roles, and the explicitly saved finite function-tool set. Missing roles never substitute.\n- Model: model.infer.contextual_tools.v3 with Core-private accepted artifact custody. Zero to eight accepted current-turn artifacts are permitted; a text-only turn remains in this exact profile and model contract. Exact per-model compatibility and separate egress authority are required.\n- Instructions: the exact installed Engine explicitly seals bounded authored instructions separately from the ordered context layout for planning and finalization. Core preserves origin and custody without inferring trust from text, positions, or handle types. History, Memory, skills, workspace facts, tool evidence, and the current goal remain contextual input. Provider-native instruction mapping is required; no legacy flattening fallback is admitted.\n- Function tools: one validated proposal resolves an opaque Run/worker-affine handle. The exact Engine remains caller and grant holder; providerless critical Agent-use authority, sealed leaf consumer requirement, exact leaf grant, and informed operation approval are conjunctive.\n- Lifecycle: pre-Move rejection is safe evidence. Known tool success/failure completes a Move with separate settlement; confirmed-effect failure permits only final model response. Possible unconfirmed effect stops the turn as outcome_unknown while Job, Run, and Move remain running. No automatic replay or same-Run reauthorization occurs.\n- Custody: raw results and ordered transcript remain host-private. Every later model disclosure consumes a fresh release seal and uses untrusted frames. The Engine receives only safe observations and opaque handles. Durable receipts are metadata-only.\n- Retained roles: Memory, computer, native image/Web, artifact publication, and response construction retain their independently exact authority, callbacks, custody, and failure semantics.\n- Exclusions: no ambient registry, unbound invoker, provider-selected routing, direct plugin import, hidden tool payload, parallel calls, or durable continuation. ADR-159 and ADR-160 fix all limits and currentness fences."
+      },
+      "request_schema": {
+        "schema_id": "agent.run.request.sequential_conversation_contextual.v4",
+        "schema_language": "branespace.closed_json_schema.v1",
+        "schema": {
+          "type": "object",
+          "properties": {
+            "schema_version": {
+              "type": "integer",
+              "const": 1
+            },
+            "goal": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "type": {
+                    "type": "string",
+                    "const": "text"
+                  },
+                  "text": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                },
+                "required": [
+                  "type",
+                  "text"
+                ],
+                "additionalProperties": false
+              },
+              "minItems": 1
+            },
+            "metadata": {
+              "type": "object",
+              "properties": {
+                "branespace.conversation_turn.v1": {
+                  "type": "object",
+                  "properties": {
+                    "schema_version": {
+                      "type": "integer",
+                      "const": 1
+                    },
+                    "turn_id": {
+                      "type": "string",
+                      "minLength": 36,
+                      "maxLength": 36,
+                      "unpadded": true
+                    },
+                    "conversation_id": {
+                      "type": "string",
+                      "minLength": 36,
+                      "maxLength": 36,
+                      "unpadded": true
+                    },
+                    "preset_id": {
+                      "type": "string",
+                      "minLength": 39,
+                      "maxLength": 39,
+                      "unpadded": true
+                    },
+                    "preset_revision": {
+                      "type": "string",
+                      "minLength": 36,
+                      "maxLength": 36,
+                      "unpadded": true
+                    },
+                    "conversation_authority_agent_provider_id": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 255,
+                      "unpadded": true
+                    },
+                    "conversation_authority_agent_provider_plugin_id": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 255,
+                      "unpadded": true
+                    },
+                    "accepted_event_id": {
+                      "type": "string",
+                      "minLength": 36,
+                      "maxLength": 36,
+                      "unpadded": true
+                    },
+                    "claimed_generation_id": {
+                      "type": "string",
+                      "minLength": 36,
+                      "maxLength": 36,
+                      "unpadded": true
+                    }
+                  },
+                  "required": [
+                    "schema_version",
+                    "turn_id",
+                    "conversation_id",
+                    "preset_id",
+                    "preset_revision",
+                    "conversation_authority_agent_provider_id",
+                    "conversation_authority_agent_provider_plugin_id",
+                    "accepted_event_id",
+                    "claimed_generation_id"
+                  ],
+                  "additionalProperties": false
+                },
+                "branespace.conversation_context.v1": {
+                  "type": "object",
+                  "properties": {
+                    "schema_version": {
+                      "type": "integer",
+                      "const": 1
+                    },
+                    "truncated": {
+                      "type": "boolean"
+                    },
+                    "messages": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "role": {
+                            "type": "string",
+                            "enum": [
+                              "user",
+                              "assistant"
+                            ],
+                            "minLength": 1,
+                            "unpadded": true
+                          },
+                          "content": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "type": {
+                                  "type": "string",
+                                  "const": "text",
+                                  "minLength": 1,
+                                  "unpadded": true
+                                },
+                                "text": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 262144
+                                }
+                              },
+                              "required": [
+                                "type",
+                                "text"
+                              ],
+                              "additionalProperties": false
+                            },
+                            "minItems": 1,
+                            "maxItems": 64
+                          }
+                        },
+                        "required": [
+                          "role",
+                          "content"
+                        ],
+                        "additionalProperties": false
+                      },
+                      "maxItems": 64
+                    }
+                  },
+                  "required": [
+                    "schema_version",
+                    "truncated",
+                    "messages"
+                  ],
+                  "additionalProperties": false
+                },
+                "branespace.operation_workspace.v1": {
+                  "type": "object",
+                  "properties": {
+                    "schema_version": {
+                      "type": "integer",
+                      "const": 1
+                    },
+                    "working_directory": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 16384,
+                      "unpadded": true
+                    },
+                    "input_directory": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 16384,
+                      "unpadded": true
+                    },
+                    "output_directory": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 16384,
+                      "unpadded": true
+                    },
+                    "input_files": {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 255,
+                        "unpadded": true
+                      },
+                      "maxItems": 8
+                    },
+                    "output_limits": {
+                      "type": "object",
+                      "properties": {
+                        "max_files": {
+                          "type": "integer",
+                          "const": 4
+                        },
+                        "max_file_bytes": {
+                          "type": "integer",
+                          "const": 786432
+                        },
+                        "max_aggregate_bytes": {
+                          "type": "integer",
+                          "const": 2097152
+                        }
+                      },
+                      "required": [
+                        "max_files",
+                        "max_file_bytes",
+                        "max_aggregate_bytes"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "schema_version",
+                    "working_directory",
+                    "input_directory",
+                    "output_directory",
+                    "input_files",
+                    "output_limits"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "required": [
+                "branespace.conversation_turn.v1",
+                "branespace.conversation_context.v1",
+                "branespace.operation_workspace.v1"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "schema_version",
+            "goal",
+            "metadata"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "response_schema": {
+        "schema_id": "agent.run.provider_result.v1",
+        "schema_language": "branespace.closed_json_schema.v1",
+        "schema": {
+          "type": "object",
+          "properties": {
+            "schema_version": {
+              "type": "integer",
+              "const": 1
+            },
+            "output": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "type": {
+                    "type": "string",
+                    "const": "text"
+                  },
+                  "text": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                },
+                "required": [
+                  "type",
+                  "text"
+                ],
+                "additionalProperties": false
+              },
+              "minItems": 1
+            }
+          },
+          "required": [
+            "schema_version",
+            "output"
+          ],
+          "additionalProperties": false
+        }
+      }
+    },
+    "semantic_profile_digest": "sha256:545b01b4e93b69bbc25ab6046c48f3c756099e09e637d75caa2554ad61338100",
+    "request_schema_digest": "sha256:79055aefd821fc262606b1da6912f604efe956593d108aa0a19b5ba0a16c5929",
+    "response_schema_digest": "sha256:90b957e4e57683ab7a47983d34e295988913642f4e01d333a5acc19c6ad28d70",
+    "contract_digest": "sha256:b0674ce7bc57e2819e693d73493199dd8db38030076a64c677e78e826975c7fc"
   }
 ]
 ```
@@ -4620,7 +5648,7 @@ extends a prepared deadline. Bound time remaining must be positive.
 | --- | ---: |
 | Selected tools per Profile/Run | 32 |
 | Tools in one complete remote catalog | 128 |
-| Catalog pages / bytes / observation age | 16 / 1,048,576 / 300 seconds |
+| Catalog pages / bytes / observation age at new Run admission | 16 / 1,048,576 / 300 seconds |
 | One normalized schema UTF-8 bytes / depth / nodes | 16,384 / 8 / 256 |
 | Properties in one object / property-name UTF-8 bytes | 64 / 128 |
 | String enum members / one enum-member UTF-8 bytes | 32 / 4,096 |
@@ -5516,12 +6544,12 @@ disables the tool before its Move; it never falls back to a new blanket grant.
 
 #### Explicit remembered MCP consent (amended 2026-09-09)
 
-The owner-approved choices are **Allow once**, **Allow for this conversation**,
+The owner-approved choices are **Allow once**, **Always allow for this conversation**,
 and **Remember for this Profile**. The default remains once. Broader choices
 permit future, still validated model-authored arguments only for the exact MCP
 tool and connection, subject to ordinary Run bounds, grants, active presenter,
-currentness, dispatch fences and settlement rules. They do not apply to typed
-tools, OAuth ceremonies, other tools, other connections or other Profiles.
+currentness, dispatch fences and settlement rules. These MCP variants do not apply
+to typed tools, OAuth ceremonies, other tools, other connections or other Profiles.
 Conversation consent also commits the selected Profile; Profile consent may
 apply in other conversations using that Profile. No server annotation selects
 or broadens consent. Revocation prevents subsequent admission and preserves
@@ -5587,6 +6615,62 @@ record's approved revision even after revocation. Creation and atomic invocation
 reservation additionally require its current active revision and the host's
 exact conversation/Profile/tool identity. Existing operation durations, Run
 budgets, Move/intent/seal atomicity, and conservative outcome handling apply.
+
+#### Explicit remembered typed-tool consent (amended 2026-09-28)
+
+The owner's request for **Always allow for this conversation** extends the
+remembered mechanism to SDK execution-context typed tools. Eligibility requires
+a validated saved binding v2, `source_class=typed_capability`,
+`authentication_class=none`, and an exact validated
+`agent.tool.execution.authority_scope.v1` leaf. The host advertises only
+`conversation`; it never offers or accepts typed Profile-wide consent. Both the
+selected Profile and conversation remain exact. Other typed tools, native
+computer operations, OAuth ceremonies and remote-channel presenters remain
+ineligible. The default remains **Allow once**, with no automatic selection.
+
+The additive `agent.tool.typed_remembered_approval.v1` record has exactly the
+fields, size limit, timestamp, source-approval and two-revision lifecycle rules
+of the MCP record above, with integer `schema_version=1`. Its `scope` must be
+`conversation` and its `conversation_id` must be a UUID. Its ordinary approved
+source snapshot must be `typed_capability`, use no connection authentication,
+and commit the exact execution authority leaf. These requirements do not widen
+the existing MCP record validator or reinterpret any historical bytes.
+The subject brane uses this typed schema id; the existing canonical transition
+event, source, atomic publication and readback joins remain unchanged.
+
+The typed identity is `H("agent.tool.typed_remembered_identity.v1", {tool, model,
+model_scope_schema_id, agent})`, using exactly the projections and observation
+exclusions above. The retained v2 binding includes the execution context, host
+service fingerprints, plugin release, descriptor and policy authority. Every
+retained coordinate must match current authority. Changing arguments alone is
+permitted; changing the tool, service authority, provider, model recipient,
+Agent, Profile or conversation cannot reuse consent outside its exact scope.
+
+The trusted host rendering identifies the tool, destination, Profile and
+conversation and explains that future validated arguments may include updates
+or deletions the tool permits. A Web choice uses the existing authenticated
+presenter proof v2 with `remember_scope=conversation`; CLI offers the existing
+`CONVERSATION TOOL <digest>` phrase only when that scope is advertised. The host
+rejects an unsupported scope before recording approval. No proof, bearer,
+plugin hint or ordinary grant selects remembered consent automatically.
+
+Subsequent calls derive `agent.run.typed_tool_remembered_operation_approval.v1`
+with exactly the MCP derived-record fields, integer `schema_version=1`,
+approved/revision 2 then consumed, expired or invalidated/revision 3, and null
+`presenter_decision_proof_digest`. It requires a typed source, no connection
+authentication and the exact execution authority leaf. Only the matching typed
+consent variant may authorize it; the existing MCP derived variant still
+requires the MCP consent variant. Historical joins preserve the original
+active revision even after revocation. Current active consent and exact
+identity are checked again at creation and atomic invocation reservation.
+
+The same inspect/revoke operations cover both variants; typed inspection has
+null `connection_binding_digest`. All grants, risk classification, argument
+validation, host-service authority, Run bounds, deadlines, presenters and
+per-call Move/intent/seal journals remain mandatory. Remembered consent does
+not bypass plugin-defined review or authorize an automatic retry. Revocation
+prevents subsequent admission, preserves prior evidence and never turns an
+uncertain effect into success, failure or replay authority.
 
 The plan envelope contains exactly `canonical_json_protocol`, `digest_protocol`
 and `plan`. Its canonical JSON protocol remains `branespace.canonical_json.v1`;
@@ -6154,8 +7238,36 @@ A mismatching later catalog permanently invalidates the original selection even
 if a subsequent observation changes back. Rejected or unfinished operations are
 never readiness evidence. The selected readiness fact must satisfy
 `observed_at_epoch_ms <= now < expires_at_epoch_ms`; its monotonic cutoff is derived
-from that remaining interval. A prepared tool retains this exact readiness event
-revision and cutoff and revalidates them, rather than selecting a later witness.
+from that remaining interval. An unadmitted prepared tool retains this exact
+readiness event revision and cutoff and revalidates them, rather than selecting
+a later witness.
+
+The 2026-09-30 catalog-lifetime amendment separates that fresh-admission check
+from an admitted Run's source checks. Freshness must pass before establishing
+the exact Run's retained authority. Thereafter its original finite approved
+Run/delegation deadline, checked on both clocks, bounds the selected definitions;
+it is never derived from a later catalog read or extended on use. The host retains
+the original readiness revision, source operation, saved binding and mounted
+route. Every invocation and settlement still validates complete canonical lineage,
+permanent later-mismatch quarantine, current source/client/connection/credential
+and recipient authority, active exact grants, cancellation and remaining budgets.
+Skipping catalog age alone is not invocation authority; the enclosing exact Run
+and operation owners must independently enforce their original finite authority.
+Unadmitted preparation, unrelated Runs, restart and lost custody cannot use this
+retained-Run path. Discovery contents retain their own 300-second lifetime.
+
+New operation approvals keep their existing maximum of 120 seconds; reserved
+operations keep their existing maximum of 60 seconds. Each is bounded by its
+original Run/delegation, presenter and other applicable authority deadlines,
+without clipping to catalog age. No issued approval or operation is extended.
+A response arriving within its operation's deadline may be admitted across only
+catalog expiry; credential/response admission and all other settlement guards
+remain mandatory. Late or unadmitted results preserve uncertainty and cannot
+authorize retry. Existing live/historical Runs and receipts are not migrated.
+This deliberately permits an unobserved remote change to remain undetected
+through the original Run lifetime. Neither the retained schema nor per-call
+rediscovery proves remote implementation immutability; no such guarantee is made.
+
 Saved binding ids still derive from the original operation and options snapshot;
 binding-set roots, grants and remembered consent are not replaced or renewed.
 The catalog-read grant remains independent from invoke grants: new discovery
@@ -6164,7 +7276,8 @@ no discovery or invocation authority. Ordinary read-only inspection performs no
 network work, and expiration alone authorizes neither rediscovery nor unknown
 operation replay. The existing explicit Discover action or bounded preflight
 above may provide a new witness without requiring the user to re-save an
-unchanged Profile. Neither path renews an already prepared tool's lifetime.
+unchanged Profile. Neither path renews an unadmitted preparation or an admitted
+Run's original deadline.
 The saved tool binding's `remote_client_options_snapshot_id` names the canonical
 saved remote-client selection retained by the admitted observation. A later
 read-only review can use fresh option selectors for that same saved choice;

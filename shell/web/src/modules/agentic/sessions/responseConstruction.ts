@@ -13,6 +13,7 @@ export class ResponseConstructionController {
   readonly #details = document.createElement("details");
   readonly #approve = document.createElement("button");
   readonly #deny = document.createElement("button");
+  readonly #refresh = document.createElement("button");
   #turnId: string | undefined;
   #review: ResponseConstructionReview | null = null;
   #timer: ReturnType<typeof setTimeout> | undefined;
@@ -46,10 +47,18 @@ export class ResponseConstructionController {
       button.textContent = decision === "approve" ? "Approve filters" : "Deny filters";
       button.addEventListener("click", () => void this.decide(decision)); actions.append(button);
     }
+    this.#refresh.type = "button";
+    this.#refresh.className = "br-button agentic-secondary-action";
+    this.#refresh.textContent = "Check review";
+    this.#refresh.hidden = true;
+    this.#refresh.addEventListener("click", () => {
+      if (!this.#disposed && !this.#deciding && !this.#request) this.schedule(0);
+    });
+    actions.append(this.#refresh);
     this.root.append(title, this.#copy, this.#providers, this.#facts, this.#details, actions);
     elements.operationApprovalDock.append(this.root);
   }
-  get pending(): boolean { return !this.root.hidden; }
+  get pending(): boolean { return this.#review !== null && !this.#deciding; }
   sync(view: AgentSessionView): void {
     const active = view.summary.activeTurnId;
     const turn = view.turns.find((item) => item.turnId === active);
@@ -81,7 +90,9 @@ export class ResponseConstructionController {
       else if (observed.review) this.show(observed.review);
       else this.hide();
     } catch {
-      if (!this.#disposed && turnId === this.#turnId && !request.signal.aborted) {
+      if (!this.#disposed && turnId === this.#turnId && !request.signal.aborted && !this.root.hidden) {
+        // Background discovery does not prove a review exists. A previously
+        // displayed review or uncertain decision still retains visible recovery.
         this.issue("Response-filter review could not be confirmed. Branespace is checking again; no decision will be repeated automatically.");
       }
     } finally {
@@ -104,6 +115,7 @@ export class ResponseConstructionController {
     this.#facts.textContent = `Fingerprint ${review.fingerprint} · Expires ${review.expiresAt}`;
     this.#facts.hidden = false;
     this.#approve.hidden = this.#deny.hidden = false;
+    this.#refresh.hidden = true;
     this.#approve.disabled = this.#deny.disabled = Date.parse(review.expiresAt) <= Date.now();
     this.root.hidden = false; this.attention(true);
     if (changed && this.isActive()) this.root.focus({ preventScroll: true });
@@ -112,6 +124,7 @@ export class ResponseConstructionController {
     const turnId = this.#turnId, review = this.#review;
     if (!turnId || !review || !this.isActive() || this.#disposed || this.#deciding || Date.parse(review.expiresAt) <= Date.now()) return;
     this.#deciding = true; clearTimeout(this.#timer); this.#request?.abort();
+    this.attention(false);
     const request = this.request(15_000); this.#request = request;
     this.#approve.disabled = this.#deny.disabled = true;
     this.#copy.textContent = "Submitting your decision…";
@@ -129,7 +142,8 @@ export class ResponseConstructionController {
   private issue(message: string): void {
     this.#review = null; this.#copy.textContent = message;
     this.#facts.hidden = this.#details.hidden = this.#providers.hidden = this.#approve.hidden = this.#deny.hidden = true;
-    this.root.hidden = false; this.attention(true);
+    this.#refresh.hidden = false;
+    this.root.hidden = false; this.attention(false);
   }
   private hide(): void {
     const focused = this.root.contains(document.activeElement);

@@ -5,9 +5,10 @@ import {
 } from "../../../contracts/relevance/spatial";
 import { SpatialPresentationMedia } from "../media/presentationMedia";
 import type { SpatialMediaPreview } from "../media/types";
-import type { SpatialRendererFile, SpatialRendererMedia, SpatialRendererPrimary, SpatialRendererProjection, SpatialRendererProviderBody, SpatialRendererRelation, SpatialRendererSatellite, SpatialRendererTurn } from "../scene/renderer/contracts";
+import type { SpatialRendererFile, SpatialRendererMedia, SpatialRendererPrimary, SpatialRendererProjection, SpatialRendererProviderBody, SpatialRendererRelation, SpatialRendererSatellite, SpatialRendererTurn } from "../scene/renderer/host/contracts";
 import { domainRecordTargetIdentity } from "../records/neighborhoodPages";
-import { spatialHeadline } from "../text";
+import { spatialHeadline } from "../text/spatialText";
+import { semanticSourceNotice } from "./sourceNotice";
 import { SpatialCards } from "./cards";
 import { filesForItem, filesForSatellite, mediaForItem, mediaForSatellite } from "./media";
 import type { SpatialViewProjection } from "./projection";
@@ -139,6 +140,8 @@ export function rendererProjection(
     relations,
     turns,
     bodies,
+    // Core's own word on whether relevance work is still pending here.
+    indexing: { pending: semanticSourceNotice(view, undefined, () => false).pending !== "" },
   };
   return projection;
 }

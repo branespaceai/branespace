@@ -10,6 +10,7 @@ from branespace.app.services.governance.connections.catalog.authority import (
     RemoteCatalogAuthorityConflict,
     RemoteCatalogAuthorityOutcomeUnknown,
     RemoteCatalogAuthorityUnavailable,
+    RemoteCatalogCallerUnavailable,
     RemoteCatalogClientSelectionRequired,
     RemoteCatalogOAuthReauthorizationRequired,
 )
@@ -24,6 +25,7 @@ from branespace.app.services.governance.connections.catalog.discovery import (
     RemoteCatalogDiscoveryConflict,
     RemoteCatalogDiscoveryOutcomeUnknown,
     RemoteCatalogDiscoveryUnavailable,
+    RemoteCatalogReviewExpiredAfterRefresh,
 )
 from branespace.app.services.governance.connections.catalog.sources import (
     CustomRemoteSourceCommandError,
@@ -47,10 +49,12 @@ from branespace.surfaces.http.features.governance.connections.remote_tool_contra
     RemoteSourceMutationProjection,
     RemoteSourceOAuthUnavailable,
     RemoteSourceProjection,
+    RemoteToolEndpointCatalogCallerUnavailable,
     RemoteToolEndpointClientSelectionRequired,
     RemoteToolEndpointConflict,
     RemoteToolEndpointOAuthReauthorizationRequired,
     RemoteToolEndpointOutcomeUnknown,
+    RemoteToolEndpointReviewExpiredAfterRefresh,
     RemoteToolEndpointUnavailable,
 )
 
@@ -296,6 +300,12 @@ def _endpoint_errors():
         raise RemoteToolEndpointOAuthReauthorizationRequired(
             "remote_oauth_reauthorization_required"
         ) from None
+    except RemoteCatalogCallerUnavailable:
+        raise RemoteToolEndpointCatalogCallerUnavailable(
+            "remote_catalog_caller_unavailable"
+        ) from None
+    except RemoteCatalogReviewExpiredAfterRefresh:
+        raise RemoteToolEndpointReviewExpiredAfterRefresh from None
     except (
         RemoteToolClientOptionsConflict,
         RemoteCatalogAuthorityConflict,

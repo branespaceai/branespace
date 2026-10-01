@@ -6,7 +6,7 @@ import hashlib
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from enum import StrEnum
-from typing import Any, Protocol
+from typing import TYPE_CHECKING, Any, Protocol
 
 from branespace.app.services.extensions.domain_records.authority import (
     ResolvedDomainRecordAuthority,
@@ -29,6 +29,8 @@ from branespace.kernel.domain.models.model_embedding_authority import (
     ModelMultimodalProjectionAuthorityScope,
 )
 from branespace.kernel.domain.relevance.host_projection_jobs import (
+    RelevanceHostProjectionBaseGeneration,
+    RelevanceHostProjectionLifecycleState,
     RelevanceHostProjectionRankingDescriptor,
 )
 from branespace.kernel.domain.relevance.host_projection_maintenance_authority import (
@@ -45,6 +47,9 @@ from branespace.kernel.services.extensions.plugins.activated_contracts import (
 from ..sources.coordinates import RelevanceHostLocalSourceCoordinate
 from ..sources.routes import ActivatedRelevanceSource, SealedRelevanceRoute
 from .planner_protocol import RelevanceHostProjectionEmbeddingTarget
+
+if TYPE_CHECKING:
+    from ..sources.compatibility import RelevancePromotedSourceCompatibility
 
 RELEVANCE_HOST_PROJECTION_WORKER_REQUEST_SCHEMA_ID = (
     "relevance.projection.host_local.worker.request.v1"
@@ -68,6 +73,10 @@ MAX_RELEVANCE_HOST_PROJECTION_LINEAGE_LINKS = 8
 
 class RelevanceHostProjectionMaintenanceUnavailable(RuntimeError):
     """Raised when an exact maintenance fact or durable operation is unavailable."""
+
+
+class RelevanceHostProjectionSourceAdvanced(RelevanceHostProjectionMaintenanceUnavailable):
+    """Only a read-only plan was overtaken by a committed source mutation."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -109,13 +118,23 @@ class RelevanceEmbeddingPermission:
     caller_plugin_id: str
     authority_scope: ModelEmbeddingAuthorityScope | ModelMultimodalProjectionAuthorityScope
     binding_digest: str
+    compatible_promoted_generation: RelevanceHostProjectionBaseGeneration | None = None
 
     def __post_init__(self) -> None:
         validate_plugin_settings_plugin_id(self.caller_plugin_id)
-        if type(self.authority_scope) not in (
-            ModelEmbeddingAuthorityScope,
-            ModelMultimodalProjectionAuthorityScope,
-        ) or not _is_digest(self.binding_digest):
+        if (
+            type(self.authority_scope)
+            not in (
+                ModelEmbeddingAuthorityScope,
+                ModelMultimodalProjectionAuthorityScope,
+            )
+            or not _is_digest(self.binding_digest)
+            or (
+                self.compatible_promoted_generation is not None
+                and type(self.compatible_promoted_generation)
+                is not RelevanceHostProjectionBaseGeneration
+            )
+        ):
             raise ValueError("relevance embedding permission is invalid")
 
 
@@ -182,6 +201,10 @@ class RelevanceHostProjectionProviderPlan:
     embedding_target_digest: str
     embedding_binding_digest: str
     document_embedding_child: _PresealedModelEmbeddingChild = field(repr=False)
+    compatible_promoted_generation: RelevanceHostProjectionBaseGeneration | None = None
+    promoted_source_compatibility: RelevancePromotedSourceCompatibility | None = field(
+        default=None, repr=False
+    )
 
     def __post_init__(self) -> None:
         if (
@@ -192,6 +215,18 @@ class RelevanceHostProjectionProviderPlan:
             or type(self.document_embedding_child) is not _PresealedModelEmbeddingChild
             or self.document_embedding_child.purpose != MODEL_EMBED_DOCUMENT_PURPOSE
             or self.document_embedding_child.binding.digest != self.embedding_binding_digest
+            or not _source_compatibility_is_valid(
+                self.compatible_promoted_generation, self.promoted_source_compatibility
+            )
+            or (
+                self.compatible_promoted_generation is not None
+                and (
+                    type(self.compatible_promoted_generation)
+                    is not RelevanceHostProjectionBaseGeneration
+                    or self.compatible_promoted_generation.projection_space_digest
+                    != self.ranking_descriptor.projection_space_digest
+                )
+            )
         ):
             raise ValueError("relevance projection provider plan is unavailable")
 
@@ -205,6 +240,10 @@ class RelevanceHostProjectionEmbeddingPreplan:
     selection_digest: str
     selected_embedding_target: RelevanceHostProjectionEmbeddingTarget
     document_embedding_child: _PresealedModelEmbeddingChild = field(repr=False)
+    compatible_promoted_generation: RelevanceHostProjectionBaseGeneration | None = None
+    promoted_source_compatibility: RelevancePromotedSourceCompatibility | None = field(
+        default=None, repr=False
+    )
 
     def __post_init__(self) -> None:
         child = self.document_embedding_child
@@ -225,8 +264,19 @@ class RelevanceHostProjectionEmbeddingPreplan:
             or child.binding.provider_runtime_artifact_revision
             != target.provider_runtime_artifact_revision
             or child.binding.model_id != target.model_id
-            or child.binding.vector_space.payload["provider_artifact_digest"]
-            != target.provider_artifact_digest
+            or not _source_compatibility_is_valid(
+                self.compatible_promoted_generation, self.promoted_source_compatibility
+            )
+            or (
+                self.compatible_promoted_generation is not None
+                and type(self.compatible_promoted_generation)
+                is not RelevanceHostProjectionBaseGeneration
+            )
+            or (
+                child.binding.vector_space.payload["provider_artifact_digest"]
+                != target.provider_artifact_digest
+                and self.compatible_promoted_generation is None
+            )
         ):
             raise ValueError("relevance projection embedding preplan is unavailable")
 
@@ -247,7 +297,56 @@ class RelevanceHostProjectionEmbeddingPreplanResolver(Protocol):
         sealed_route: SealedRelevanceRoute,
         source_coordinate: RelevanceHostLocalSourceCoordinate,
         generation: int,
+        reuse_record: RelevanceHostProjectionCoordinationRecord | None = None,
+        reuse_source_proof: RelevancePromotedSourceCompatibility | None = None,
     ) -> RelevanceHostProjectionEmbeddingPreplan: ...
+
+
+def embedding_plan_reuses_promoted_generation(
+    record, plan, *, sealed_route, source_coordinate
+) -> bool:
+    """Match the exact immutable generation covered by host compatibility proof."""
+    base = getattr(plan, "compatible_promoted_generation", None)
+    if base is None:
+        return False
+    if not matches_promoted_vector_generation(
+        record,
+        base_generation=base,
+        vector_space_digest=plan.document_embedding_child.binding.vector_space_digest,
+    ):
+        return False
+    if record.maintenance_route_digest == source_coordinate.maintenance_route_digest(sealed_route):
+        return True
+    proof = getattr(plan, "promoted_source_compatibility", None)
+    return (
+        proof is not None
+        and _source_compatibility_is_valid(base, proof)
+        and proof.matches(
+            sealed_route=sealed_route, source_coordinate=source_coordinate, promoted_record=record
+        )
+    )
+
+
+def _source_compatibility_is_valid(base, proof) -> bool:
+    if proof is None:
+        return True
+    from ..sources.compatibility import RelevancePromotedSourceCompatibility
+
+    return (
+        type(base) is RelevanceHostProjectionBaseGeneration
+        and type(proof) is RelevancePromotedSourceCompatibility
+    )
+
+
+def matches_promoted_vector_generation(record, *, base_generation, vector_space_digest) -> bool:
+    """Validate a retained generation without treating its historical grant as authority."""
+    return (
+        type(record) is RelevanceHostProjectionCoordinationRecord
+        and type(base_generation) is RelevanceHostProjectionBaseGeneration
+        and record.lifecycle_state is RelevanceHostProjectionLifecycleState.PROMOTED
+        and base_generation == record.as_promoted_base_generation()
+        and vector_space_digest == record.ranking_descriptor.vector_space_digest
+    )
 
 
 class RelevanceHostProjectionProviderPlanCompleter(Protocol):
@@ -433,4 +532,5 @@ __all__ = (
     "RelevanceHostProjectionProviderPlanCompleter",
     "RelevanceHostProjectionReconciliation",
     "RelevanceHostProjectionRouteDrifted",
+    "RelevanceHostProjectionSourceAdvanced",
 )

@@ -84,7 +84,7 @@ Each path:
 
 ## 3. Stable Artifact Staging
 
-For each sorted path, activation staging:
+On POSIX, for each sorted path, activation staging:
 
 1. walks from a no-follow source-directory descriptor and opens every
    component directory-relative without following symlinks;
@@ -166,6 +166,71 @@ containment. A process already acting as the same OS user may delete or alter
 owner-controlled files after an event. Subsequent verification then fails
 closed. This protocol does not claim signatures, immutable storage, or
 persistence against local owner tampering.
+
+### 3.1 Windows Native Equivalent
+
+The 2026-09-30 amendment admits one Windows adapter while preserving Section 2's
+canonical path grammar, Section 4's revision v1 and all count/byte bounds. Windows
+does not reinterpret an existing POSIX revision. The following rules replace only
+POSIX filesystem mechanics; activation and snapshot loading above remain exact.
+
+- Admission requires a retained root handle whose resolved volume-GUID root is
+  a fixed local volume and whose handle-derived filesystem facts identify NTFS
+  with persistent ACLs. UNC, remote/mapped shares, other filesystems, or unavailable
+  proofs fail closed; a drive letter is not sufficient evidence.
+- Before native lookup, reject drive/device/UNC syntax, ADS/colon, forbidden or
+  control characters, reserved device names including extension and superscript
+  aliases, trailing dot/space, and names the OS cannot represent exactly. Retain
+  canonical code points: do not case-fold, trim, or rewrite the artifact identity.
+  Exact directory enumeration and stable file identities must reject case or
+  short-name aliases and duplicate physical files, including in case-sensitive
+  directories. Only declared files and their necessary parent directories occur
+  in the completed tree; named streams are not admitted.
+- Open roots without following reparses, then open one validated component at a
+  time with `NtCreateFile` relative to the retained parent directory handle and
+  `FILE_OPEN_REPARSE_POINT`. Reject every reparse attribute and non-regular or
+  multiply linked file. Retain the relevant handles, compare stable volume/file
+  identity, attributes, link count, size and change/write times before and after
+  bounded reads, and reject detected replacement or mutation. Directory sharing
+  may allow read/write/delete with relative-handle custody and identity checks;
+  artifact file reads allow only read sharing. Sharing is not proof against ACL
+  mutation: compare the exact security descriptor before and after staged reads
+  and traversal as well.
+- Source `executable` is true exactly when the final filename has an ASCII
+  case-insensitive `.exe`, `.com`, `.bat`, or `.cmd` suffix. A staged file's exact
+  DACL execute rights must round-trip that value. Do not infer it from `st_mode`
+  or a readonly attribute. This may intentionally produce a different revision
+  on another OS; there is no cross-OS compatibility assertion.
+- Create roots and temporary directories with an explicit protected DACL,
+  non-impersonating process user SID as owner, and exactly two non-inherited allow
+  ACEs for that user and BUILTIN Administrators, each `FILE_ALL_ACCESS`. Sealed directories
+  grant each SID exactly `FILE_GENERIC_READ | FILE_GENERIC_EXECUTE`; sealed files
+  grant `FILE_GENERIC_READ`, plus `FILE_GENERIC_EXECUTE` exactly when executable.
+  Validate owner, protection, absence of inheritance and exact ACE rights on
+  existing roots and staged readback. Null/broad/extra ACEs, unavailable token or
+  required rights, an impersonating thread, or unverifiable descriptors reject
+  admission. Acquire required write/security/delete handles before sealing; do not
+  weaken ACLs to regain them.
+- Before exposing a new stage, close its child creation handles and reverify the
+  sealed tree through ordinary read handles so retained writers cannot block
+  concurrent readers. Retain the directory handle needed for publication. After
+  relinquishing child cleanup rights, never reopen or unseal to regain them;
+  failed or race-losing publication may leave an unused sealed temporary tree.
+- Flush every written file with `FlushFileBuffers` before closing its writable
+  handle. Publish on the same proved volume using retained handles and
+  `SetFileInformationByHandle` with `FileRenameInfo`, replacement disabled. An
+  existing target is never overwritten: verify its exact complete stage or fail.
+  Verify the published target before the activation transaction and again inside
+  it. Cleanup failure may leave an unreferenced temporary directory; it cannot
+  turn failed custody or ambiguous publication into success. An ambiguous rename
+  must not trigger deletion through the former temporary handle.
+
+This Windows protocol does not claim directory-fsync or power-loss durability.
+After a crash, absent or corrupt event-pinned bytes fail verification and remain
+unavailable; no missing stage is reconstructed from mutable source. ACLs are
+accidental-mutation controls, not protection from the current owner or privileged
+administrators. Native Windows handle, ACL, alias/race and restart tests are
+required for platform conformance; mocks cannot establish these properties.
 
 ## 4. Revision Protocol
 

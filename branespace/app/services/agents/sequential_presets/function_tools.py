@@ -53,6 +53,7 @@ from branespace.kernel.domain.agents.presets.sequential_composition_presets impo
 from branespace.kernel.domain.agents.sequential.contracts.sequential_requirements import (
     CONTEXTUAL_FUNCTION_TOOLS_PROFILE,
     FUNCTION_TOOLS_PROFILE,
+    INSTRUCTION_CONTEXT_FUNCTION_TOOLS_PROFILE,
     OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE,
 )
 from branespace.kernel.domain.governance.commands import CommandDescriptor, CommandRequest
@@ -93,6 +94,7 @@ _MODEL_CONTRACTS = {
     FUNCTION_TOOLS_PROFILE: "model.infer.tools.v1",
     CONTEXTUAL_FUNCTION_TOOLS_PROFILE: "model.infer.contextual_tools.v1",
     OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE: "model.infer.contextual_tools.v2",
+    INSTRUCTION_CONTEXT_FUNCTION_TOOLS_PROFILE: "model.infer.contextual_tools.v3",
 }
 
 

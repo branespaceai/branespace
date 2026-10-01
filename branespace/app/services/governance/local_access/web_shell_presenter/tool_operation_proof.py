@@ -127,7 +127,13 @@ class ToolOperationPresenterProof:
         if (
             target["state"] != "prepared"
             or self.payload.get("remember_scope") is not None
-            and target["source_class"] != "remote_mcp"
+            and not (
+                target["source_class"] == "remote_mcp"
+                or target["source_class"] == "typed_capability"
+                and target["authentication_class"] == "none"
+                and target["leaf_scope_schema_id"] == "agent.tool.execution.authority_scope.v1"
+                and self.payload["remember_scope"] == "conversation"
+            )
             or target["presenter_origin"] != "local.http"
             or any(
                 value[key] != target[key]

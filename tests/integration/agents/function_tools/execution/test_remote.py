@@ -574,6 +574,111 @@ class RemoteFunctionToolExecutionTests(unittest.TestCase):
         self.assertEqual(len(self.harness.requests()), 1)
         self.assertNotIn("private-revoked-result", repr(self.harness.events.list_events()))
 
+    def test_post_response_deadline_reports_phase_and_preserves_unknown(self):
+        command = self.proposal()
+        original = self.executor._response
+
+        def expire_after_response(*args):
+            result = original(*args)
+            self.executor._live._cutoff = 0
+            return result
+
+        with (
+            fault_server(
+                self.base.http,
+                lambda body, _: reply(
+                    body, {"content": [{"type": "text", "text": "private-secret-result"}]}
+                ),
+            ) as seen,
+            patch.object(self.executor, "_response", side_effect=expire_after_response),
+            self.assertLogs(
+                "branespace.app.services.agents.runs.sequential.preparation.session.diagnostics",
+                level="WARNING",
+            ) as captured,
+            self.assertRaises(ToolInvocationOutcomeUnknown),
+        ):
+            self.executor.invoke(**command)
+        self.assertEqual(len(seen), 1)
+        self.assert_unknown_prefix(command)
+        message = " ".join(captured.output)
+        self.assertIn("tool_phase=settlement_currentness", message)
+        self.assertIn("provider_returned=true", message)
+        self.assertIn("provider_call_inclusive_seconds=", message)
+        self.assertIn("app.services.governance.connections.execution.tools:", message)
+        self.assertNotIn("private-secret-result", message)
+        self.assertNotIn("private-mcp-argument", message)
+        self.assertNotIn("mcp.example", message)
+
+    def test_pre_provider_failure_reports_phase_and_preserves_no_dispatch(self):
+        command = self.proposal()
+        with (
+            fault_server(self.base.http, lambda body, _: reply(body, {"content": []})) as seen,
+            patch.object(
+                self.executor._network, "prepare", side_effect=ValueError("private endpoint")
+            ),
+            self.assertLogs(
+                "branespace.app.services.agents.runs.sequential.preparation.session.diagnostics",
+                level="WARNING",
+            ) as captured,
+        ):
+            result = self.executor.invoke(**command)
+        self.assertEqual(seen, [])
+        self.assertEqual(result.observation.payload["effect_certainty"], "no_effect")
+        self.assertIsNone(self.invocation().dispatch)
+        message = " ".join(captured.output)
+        self.assertIn("tool_phase=provider_admission", message)
+        self.assertIn("provider_returned=false", message)
+        self.assertNotIn("private endpoint", message)
+
+    def test_diagnostic_observer_failure_preserves_unknown_without_replay(self):
+        command = self.proposal()
+        with (
+            fault_server(self.base.http, lambda body, _: reply(body, {"content": []})) as seen,
+            patch.object(self.executor, "_response", side_effect=ValueError("private result")),
+            patch(
+                "branespace.app.services.governance.connections.execution.tools.report_run_failure",
+                side_effect=RuntimeError("private observer failure"),
+            ) as observer,
+            patch(
+                "branespace.app.services.governance.connections.execution.tools.diagnostic_monotonic",
+                return_value=None,
+            ),
+            self.assertRaises(ToolInvocationOutcomeUnknown),
+        ):
+            self.executor.invoke(**command)
+        self.assertEqual(len(seen), 1)
+        self.assertEqual(observer.call_count, 1)
+        self.assert_unknown_prefix(command)
+
+    def test_no_dispatch_settlement_failure_reports_original_database_cause(self):
+        from branespace.data_layer.sqlite.transactions.write_queue import (
+            SQLiteWriterAdmissionTimeout,
+        )
+
+        command = self.proposal()
+        with (
+            fault_server(self.base.http, lambda body, _: reply(body, {"content": []})) as seen,
+            patch.object(
+                self.base.http, "prepare_endpoint", side_effect=ValueError("private host")
+            ),
+            patch.object(
+                self.journal, "settle", side_effect=SQLiteWriterAdmissionTimeout("private database")
+            ),
+            self.assertLogs(
+                "branespace.app.services.agents.runs.sequential.preparation.session.diagnostics",
+                level="WARNING",
+            ) as captured,
+            self.assertRaises(RemoteToolSettlementUnavailable),
+        ):
+            self.executor.invoke(**command)
+        self.assertEqual(seen, [])
+        self.assertIsNone(self.invocation().dispatch)
+        self.assertIsNone(self.invocation().settlement)
+        message = " ".join(captured.output)
+        self.assertIn("tool_phase=settlement", message)
+        self.assertIn("database_errors=SQLiteWriterAdmissionTimeout", message)
+        self.assertNotIn("private", message)
+
     def test_host_destination_change_before_marker_settles_only_proven_no_effect(self):
         command = self.proposal()
         with (

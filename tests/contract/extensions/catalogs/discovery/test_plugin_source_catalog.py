@@ -474,7 +474,7 @@ class PluginSourceCatalogTests(unittest.TestCase):
 
         self.assertEqual(manifest.entrypoints, {})
         self.assertEqual(manifest.capabilities.provides, ())
-        self.assertEqual(len(manifest.capabilities.contracts), 8)
+        self.assertEqual(len(manifest.capabilities.contracts), 9)
         self.assertEqual(
             tuple(contract.contract_id for contract in manifest.capabilities.contracts),
             (
@@ -486,6 +486,7 @@ class PluginSourceCatalogTests(unittest.TestCase):
                 "model.infer.contextual_tools.v1",
                 "model.infer.structured.v1",
                 "model.infer.contextual_tools.v2",
+                "model.infer.contextual_tools.v3",
             ),
         )
         self.assertEqual(manifest.capabilities.requires, ())
@@ -538,7 +539,7 @@ class PluginSourceCatalogTests(unittest.TestCase):
             MODEL_INFER_CAPABILITY,
         )
         self.assertEqual(declarations, ())
-        self.assertEqual(capability_contract_catalog.package_count(), 8)
+        self.assertEqual(capability_contract_catalog.package_count(), 9)
         packages_by_id = {
             package.contract_id: package for package in capability_contract_catalog.packages()
         }

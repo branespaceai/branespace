@@ -492,6 +492,70 @@ class MacOSKeychainSecretVaultTests(unittest.TestCase):
         return MacOSKeychainSecretVault(api=api), api
 
 
+class LinuxSecretServiceVaultTests(MacOSKeychainSecretVaultTests):
+    def _vault_with_fake_api(self) -> tuple[object, FakeSecurityAPI]:
+        from branespace.bootstrap.adapters.secrets.linux_secret_service import (
+            LinuxSecretServiceVault,
+        )
+
+        api = FakeSecurityAPI()
+        return LinuxSecretServiceVault(api=api), api
+
+
+class LinuxLibsecretAPITests(unittest.TestCase):
+    def test_absent_native_library_does_not_fall_back(self) -> None:
+        from branespace.bootstrap.adapters.secrets.linux_secret_service import LibsecretAPI
+        from branespace.kernel.ports.substrate.secrets import SecretBackendPreconditionUnavailable
+
+        with (
+            patch("sys.platform", "linux"),
+            patch("ctypes.CDLL", side_effect=OSError("private native diagnostic")),
+        ):
+            api = LibsecretAPI()
+        self.assertFalse(api._ready)
+        for action in (
+            lambda: api.has("service", "account"),
+            lambda: api.read("service", "account"),
+            lambda: api.store("service", "account", "synthetic-value"),
+            lambda: api.update("service", "account", "synthetic-value"),
+            lambda: api.delete("service", "account"),
+        ):
+            with (
+                self.subTest(action=action),
+                self.assertRaisesRegex(
+                    SecretBackendPreconditionUnavailable, "^secret backend is unavailable: os$"
+                ),
+            ):
+                action()
+
+    def test_missing_bus_prevents_even_opening_native_session(self) -> None:
+        from branespace.bootstrap.adapters.secrets.linux_secret_service import LibsecretAPI
+        from branespace.kernel.ports.substrate.secrets import SecretBackendPreconditionUnavailable
+
+        with patch("sys.platform", "unsupported"):
+            api = LibsecretAPI()
+        api._ready = True
+        with (
+            patch.dict(os.environ, {}, clear=True),
+            self.assertRaises(SecretBackendPreconditionUnavailable),
+        ):
+            api.store("service", "account", "synthetic-value")
+
+    def test_oversize_and_invalid_utf8_rejected_before_opening_service(self) -> None:
+        from branespace.bootstrap.adapters.secrets.linux_secret_service import LibsecretAPI
+        from branespace.kernel.ports.substrate.secrets import SecretBackendPreconditionUnavailable
+
+        with patch("sys.platform", "unsupported"):
+            api = LibsecretAPI()
+        for value in ("x" * (1024 * 1024 + 1), "bad-\ud800", ""):
+            with (
+                self.subTest(length=len(value)),
+                patch.object(api, "_operation", side_effect=AssertionError("no native call")),
+                self.assertRaises(SecretBackendPreconditionUnavailable),
+            ):
+                api.store("service", "account", value)
+
+
 class MacOSSecurityAPITests(unittest.TestCase):
     def test_non_darwin_operations_are_sanitized_unavailable(self) -> None:
         with patch("sys.platform", "linux"):
@@ -563,10 +627,22 @@ class DefaultSecretVaultRegistryTests(unittest.TestCase):
         self.assertEqual(len(created_vaults), 1)
         self.assertTrue(registry.has_secret(SecretRef(namespace="os", name="api_key")))
 
-    def test_default_registry_uses_unavailable_os_backend_off_darwin(self) -> None:
+    def test_default_registry_uses_linux_secret_service_on_linux(self) -> None:
         from branespace.bootstrap.adapters.secrets import registry as registry_module
 
-        with patch("sys.platform", "linux"):
+        fake = RecordingSecretVault(has_secret=True)
+        with (
+            patch("sys.platform", "linux"),
+            patch.object(registry_module, "LinuxSecretServiceVault", return_value=fake) as factory,
+        ):
+            registry = registry_module.default_secret_vault_registry()
+        factory.assert_called_once_with()
+        self.assertTrue(registry.has_secret(SecretRef("os", "synthetic_ref")))
+
+    def test_default_registry_uses_unavailable_os_backend_on_unsupported_host(self) -> None:
+        from branespace.bootstrap.adapters.secrets import registry as registry_module
+
+        with patch("sys.platform", "freebsd"):
             registry = registry_module.default_secret_vault_registry()
 
         with self.assertRaises(SecretBackendUnavailable) as context:

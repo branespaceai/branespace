@@ -13,7 +13,7 @@ const image = {
 function client(value: unknown) {
   return {
     get: vi.fn().mockResolvedValue(value),
-    post: vi.fn(), put: vi.fn(), delete: vi.fn(),
+    post: vi.fn().mockResolvedValue(value), put: vi.fn(), delete: vi.fn(),
     postBinary: vi.fn(), postWithoutBody: vi.fn(),
   } satisfies TrustedRouteClient;
 }
@@ -26,13 +26,13 @@ describe("native image and web role options", () => {
     const signal = new AbortController().signal;
     const options = await createOnboardingOperations(transport).listNativeToolOptions!({ signal });
     expect(options).toEqual([
-      { capabilityName: "image.generate", providerId: "fixture.image", providerPluginId: "fixture.provider", modelId: "exact-image-target" },
-      { capabilityName: "web.search", providerId: "independent.search", providerPluginId: "fixture.provider", modelId: "search-v1" },
+      { capabilityName: "image.generate", providerId: "fixture.image", providerPluginId: "fixture.provider", modelId: "exact-image-target", compatibility: "supported", checkScopeDigest: null },
+      { capabilityName: "web.search", providerId: "independent.search", providerPluginId: "fixture.provider", modelId: "search-v1", compatibility: "supported", checkScopeDigest: null },
     ]);
-    expect(transport.get).toHaveBeenCalledExactlyOnceWith("/api/v1/onboarding/native-tool-options", {
-      signal, maxResponseBytes: 262_144,
+    expect(transport.post).toHaveBeenCalledExactlyOnceWith("/api/v1/onboarding/native-tool-options/query", {
+      body: {}, signal, maxResponseBytes: 1_048_576,
     });
-    expect(transport.post).not.toHaveBeenCalled();
+    expect(transport.get).not.toHaveBeenCalled();
     expect(transport.put).not.toHaveBeenCalled();
     expect(transport.delete).not.toHaveBeenCalled();
   });
@@ -48,6 +48,10 @@ describe("native image and web role options", () => {
     { schema_version: 1, options: [{ ...image, model_id: "bad\0model" }] },
     { schema_version: 1, options: [{ ...image, model_id: "\uD800" }] },
     { schema_version: 1, options: [{ ...image, availability: "available" }] },
+    { schema_version: 1, options: [{ ...image, compatibility: "available" }] },
+    { schema_version: 1, options: [{ ...image, compatibility: null }] },
+    { schema_version: 1, options: [{ ...image, check_scope_digest: "invalid" }] },
+    { schema_version: 1, options: [{ ...image, compatibility: "supported" }, { ...image, compatibility: "unverified" }] },
     { schema_version: 1, options: Array.from({ length: 257 }, (_, i) => ({ ...image, model_id: `model-${i}` })) },
   ])("rejects malformed or ambiguous options without defaulting", async (response) => {
     await expect(createOnboardingOperations(client(response)).listNativeToolOptions!()).rejects.toThrow();
@@ -56,5 +60,47 @@ describe("native image and web role options", () => {
   test("empty current options stay empty", async () => {
     await expect(createOnboardingOperations(client({ schema_version: 1, options: [] })).listNativeToolOptions!())
       .resolves.toEqual([]);
+  });
+
+  test("keeps unverified models visible and permits 256 options per tool", async () => {
+    const values = ["image.generate", "web.search"].flatMap(capability_name => Array.from({ length: 256 }, (_, index) =>
+      ({ ...image, capability_name, model_id: `model-${index}`, compatibility: "unverified" })));
+    const result = await createOnboardingOperations(client({ schema_version: 1, options: values })).listNativeToolOptions!();
+    expect(result).toHaveLength(512);
+    expect(result.every(item => item.compatibility === "unverified")).toBe(true);
+  });
+
+  const operationId = "77777777-7777-4777-8777-777777777777";
+  const check = { operationId, expectedScopeDigest: `sha256:${"a".repeat(64)}`, capabilityName: "image.generate" as const, providerId: image.provider_id,
+    providerPluginId: image.provider_plugin_id, modelId: image.model_id, allowBillableCheck: true as const };
+  test.each(["supported", "not_confirmed", "outcome_unknown", "unavailable", "access_denied"])("checks only the explicitly consented target and validates %s", async state => {
+    const transport = client({ schema_version: 1, operation_id: operationId, state });
+    const result = await createOnboardingOperations(transport).checkNativeToolCompatibility!(check);
+    expect(result).toEqual({ operationId, state });
+    expect(transport.post).toHaveBeenCalledExactlyOnceWith("/api/v1/onboarding/native-tool-options/check", {
+      body: { operation_id: operationId, expected_scope_digest: check.expectedScopeDigest, capability_name: "image.generate", provider_id: image.provider_id,
+        provider_plugin_id: image.provider_plugin_id, model_id: image.model_id, allow_billable_check: true },
+      signal: undefined, maxResponseBytes: 65_536,
+    });
+  });
+  test.each([
+    { schema_version: 1, operation_id: "88888888-8888-4888-8888-888888888888", state: "supported" },
+    { schema_version: 2, operation_id: operationId, state: "supported" },
+    { schema_version: 1, operation_id: operationId, state: "ready" },
+    { schema_version: 1, operation_id: operationId, state: "supported", extra: "untrusted" },
+  ])("rejects uncorrelated compatibility evidence without repeating a check", async response => {
+    const transport = client(response);
+    await expect(createOnboardingOperations(transport).checkNativeToolCompatibility!(check)).rejects.toThrow();
+    expect(transport.post).toHaveBeenCalledOnce();
+  });
+  test("refuses missing explicit billable consent before transport", async () => {
+    const transport = client({});
+    await expect(createOnboardingOperations(transport).checkNativeToolCompatibility!({ ...check, allowBillableCheck: false as never })).rejects.toThrow();
+    expect(transport.post).not.toHaveBeenCalled();
+  });
+  test("refuses missing captured scope before transport", async () => {
+    const transport = client({});
+    await expect(createOnboardingOperations(transport).checkNativeToolCompatibility!({ ...check, expectedScopeDigest: undefined as never })).rejects.toThrow();
+    expect(transport.post).not.toHaveBeenCalled();
   });
 });

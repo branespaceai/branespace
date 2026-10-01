@@ -36,6 +36,9 @@ from branespace.app.services.governance.connections.catalog.recipient_review imp
     prepare_static_recipient,
     recipient_review,
 )
+from branespace.app.services.governance.connections.catalog.runtime_observation import (
+    _CatalogRuntimeObservation,
+)
 from branespace.app.services.governance.local_access.web_shell_presenter import (
     InMemoryWebShellPresenterRegistry,
 )
@@ -101,6 +104,10 @@ _POLICY = CommandPolicy(
 
 class RemoteCatalogAuthorityUnavailable(RuntimeError):
     """Fixed diagnostic; provider errors and connection material are never echoed."""
+
+
+class RemoteCatalogCallerUnavailable(RemoteCatalogAuthorityUnavailable):
+    """A healthy runtime has no admitted activation of the required catalog caller."""
 
 
 class RemoteCatalogAuthorityConflict(RemoteCatalogAuthorityUnavailable):
@@ -626,12 +633,27 @@ class RemoteCatalogAuthority:
 
     def _prepare_catalog_participants(self, selection, generation, *, _runtime_observation=None):
         """Materialize current caller and client facts before a credential read."""
+        if _runtime_observation is not None and (
+            type(_runtime_observation) is not _CatalogRuntimeObservation
+        ):
+            raise ValueError
         published_inputs = (
             self._options._published_inputs(generation) if _runtime_observation is None else None
         )
         published = published_inputs is not None
         discovery = published_inputs[0] if published else None
-        if not published:
+        if _runtime_observation is not None and _runtime_observation._fresh is not None:
+            # The independent command snapshot already includes the providerless
+            # caller. Revalidate its inputs, then reuse that same observation;
+            # loading the caller again at every reservation fence adds no proof.
+            fresh = _runtime_observation.fresh(
+                home=self._home, roots=self._roots, mounted=self._mounted, generation=generation
+            )
+            discovery = fresh._published_source_discovery
+            if discovery is None:
+                discovery = discover_source_plugins(self._roots)
+            runtimes = (generation, fresh)
+        elif not published:
             fresh = load_plugin_runtime_providers(
                 home=self._home,
                 plugin_source_roots=self._roots,
@@ -837,8 +859,6 @@ def _require_catalog_caller(runtime, manifest):
         or not runtime.active_capabilities.sealed
         or runtime_admission_unavailable_reason(runtime, caller_plugin_id=CATALOG_CALLER)
         is not None
-        or runtime.active_capabilities.required_by_plugin(CATALOG_CALLER) != (CATALOG_CAPABILITY,)
-        or runtime.active_capabilities.provided_by_plugin(CATALOG_CALLER)
         or manifest.entrypoints
         or manifest.runtime_artifacts
         or manifest.provider_runtime_artifacts
@@ -865,8 +885,16 @@ def _require_catalog_caller(runtime, manifest):
     activations = [
         item for item in runtime.activated_manifest_digests if item.plugin_id == CATALOG_CALLER
     ]
+    requirements = runtime.active_capabilities.required_by_plugin(CATALOG_CALLER)
+    providers = runtime.active_capabilities.provided_by_plugin(CATALOG_CALLER)
+    if not activations and not requirements and not providers:
+        # Only a consistent, healthy published absence is actionable. Corrupt
+        # or changed runtime facts keep the existing unavailable classification.
+        raise RemoteCatalogCallerUnavailable("remote_catalog_caller_unavailable")
     if (
         len(activations) != 1
+        or requirements != (CATALOG_CAPABILITY,)
+        or providers
         or activations[0].manifest_digest != manifest_contract_digest(manifest)
         or activations[0].runtime_artifact_revision is not None
     ):

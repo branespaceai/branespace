@@ -7760,3 +7760,1206 @@ blocked real-plugin verification. Historical anonymous reporting loss, the wider
 package-layout failure described above, and release qualification remain outside
 the passing claim. No exhaustive Cartesian product, production load guarantee,
 fresh browser end-to-end test, or live-home recovery is claimed.
+
+## 2026-09-27 — fresh development reset and current package inventories
+
+User explicitly requested a fresh environment after stopping Registry, Core and
+Web Shell, and authorized updating overly restrictive channel-related test
+expectations. This is R&D reset support, not release qualification.
+
+The failing check was a Core service-package inventory, not a third-party
+library restriction. `channel_setup` has a cohesive service/profile/review/journal
+layout; the test now records that exact supported layout instead of requiring
+empty DTO/query modules. Five existing owner modules from completed concurrent
+work were also missing from their inventories: domain-record `command_results`
+and `tool_service`, remote-channel `readiness`, onboarding `plugin_readiness`,
+and operational-failure `query`. Added only those exact filenames. No wildcard,
+runtime dependency, plugin import exemption or persistence-boundary change.
+
+| Scenario | Expected behavior | Actual result / evidence |
+| --- | --- | --- |
+| Channel setup package check | Recognize its cohesive layout and keep owner boundaries | Original missing-DTO/query failure reproduced; final focused checks pass |
+| Stopped environment reset | Preserve old state privately and create a blank home | Three paths archived; normal initializer applied 77 migrations |
+| Fresh onboarding | No inherited lifecycle, permissions or provider configuration | Doctor healthy; 31 valid source manifests, zero installed/enabled/activated/loaded plugins or active grants; onboarding `needs_setup`, no default models/connections |
+| Fresh local Registry | Advertise reviewed current development releases | Four migrations, seven non-publishable snapshots imported; persisted versions and artifact hashes exactly match the reviewed catalog |
+| Process cleanup | Leave user services stopped | Pre/post dry runs report zero service/worker processes and free ports 8774, 5173, 5179 |
+
+Retired home, local Registry D1/R2 state and Shell Vite cache are preserved at
+`/Users/ivansivak/Branespace-reset-archives/20260927T132757.001437Z`.
+The archive and new `/Users/ivansivak/.branespace-dev` are mode 0700. The archive
+manifest records the exact three moves. The old anonymous reporting marker and
+failure history remain in the inactive archive; reset is not evidence that
+their missing historical facts were reconstructed.
+
+Exact focused verification, all exit 0:
+
+```sh
+.venv/bin/python -m unittest -v tests.architecture.application.test_app_service_package_layout tests.architecture.repository.test_import_and_core_boundaries tests.architecture.application.test_service_and_cli_layout_boundaries.ArchitectureBoundaryTests.test_app_services_do_not_import_surfaces_server_or_cli
+.venv/bin/ruff check tests/architecture/application/test_app_service_package_layout.py
+.venv/bin/ruff format --check tests/architecture/application/test_app_service_package_layout.py
+git diff --check
+```
+
+Result: **37 tests passed in 27.104s**. The focused structure check also passed
+(four immediate entries; largest source 837 lines).
+
+Reset and normal Core verification commands, all exit 0:
+
+```sh
+bash tools/development/stop-dev-services.sh --dry-run --ports 8774,5173,5179
+.venv/bin/python -B /private/tmp/branespace-reset-20260927/reset.py
+.venv/bin/python -B -m branespace init --home /Users/ivansivak/.branespace-dev
+BRANESPACE_DEVELOPMENT_MODE=1 BRANESPACE_DEVELOPMENT_REGISTRY_URL=http://127.0.0.1:5179 .venv/bin/python -B -m branespace doctor --home /Users/ivansivak/.branespace-dev --plugin-source-root plugins --plugin-source-root ../branespace_plugins --plugin-source-root ../branespace_plugins/agentic_computer_resource_local/plugins
+BRANESPACE_DEVELOPMENT_MODE=1 BRANESPACE_DEVELOPMENT_REGISTRY_URL=http://127.0.0.1:5179 .venv/bin/python -B -m branespace onboarding status --home /Users/ivansivak/.branespace-dev --plugin-source-root plugins --plugin-source-root ../branespace_plugins --plugin-source-root ../branespace_plugins/agentic_computer_resource_local/plugins
+```
+
+The initializer above was invoked once by the guarded reset script. Before any
+move, that script refused symlinks, unexpected ownership or open reset paths.
+The first sandboxed service inspection could not inspect processes; the
+authorized host inspection then completed successfully before mutation.
+
+From the sibling `branespace_web` directory, local-only import completed:
+
+```sh
+WRANGLER_SEND_METRICS=false CI=1 WRANGLER_LOG_PATH=/private/tmp/branespace-reset-20260927/registry-import.log node apps/registry/scripts/development-catalog.mjs import --core-root /Users/ivansivak/dev/projects/branespace --python /Users/ivansivak/dev/projects/branespace/.venv/bin/python --bundle /private/tmp/branespace-reset-20260927/registry-development-catalog --persist-to /Users/ivansivak/dev/projects/branespace_web/.wrangler/state/registry
+```
+
+Catalog preparation/check/integrity commands and all seven versions are recorded
+in `/private/tmp/branespace-reset-20260927/registry-preparation-verification.md`.
+The local D1 verification output is `imported-catalog.json` in that directory;
+comparison confirmed all seven exact version/artifact pairs. This is an explicit
+non-publishable development catalog, not production publication or compatibility
+qualification. Source repositories and Ollama model storage were preserved.
+
+Browser storage was left unchanged. Start the usual three servers and open the
+new Core trusted launch URL in a fresh tab for onboarding. No model calls,
+onboarding authorizations, full product suites or release gates were run. The
+previous package-inventory limitation is closed by the focused checks above;
+the user's fresh interactive test remains to be performed.
+
+## 2026-09-27 — plugin rollover with an open conversation observer
+
+The user reported Uvicorn's `Cancel 1 running task(s), timeout graceful shutdown
+exceeded` and an ASGI `CancelledError` while changing Core Connection
+Authorization after first-run onboarding. The replacement Core started. The
+supplied trace does not identify its request route; it proves transport
+cancellation during a planned runtime replacement, not a plugin implementation
+exception or a failed installation receipt.
+
+R&D found and reproduced an omitted shutdown participant: session SSE observers
+did not consume the existing host `request_drain_signal`, although the corpus
+revision long poll already did. An observer retaining an active snapshot could
+outlive the one-second HTTP drain. The real Uvicorn regression reproduced the
+same timeout, ASGI traceback and `CancelledError`, plus the client's incomplete
+chunked response, before the fix. The stream now wakes on drain and closes with
+normal EOF. It starts no follow-up read after observing drain and fabricates no
+unavailable or terminal Agent event. Existing owner settlement, activity
+admission, timeout and planned-exit classification remain unchanged.
+
+The focused suite also exposed a pre-existing mismatch in sensitive-surface
+middleware: actual task cancellation of a read became an HTTP 503. Actual
+GET/HEAD task cancellation now propagates. Mutation acknowledgement handling
+retains its conservative unknown-outcome response; tests verify both cancelled
+policy writes still commit once and return `outcome_unknown`.
+
+These are HTTP transport corrections under Accepted ADR-164's existing drain
+contract and ADR-040's lifecycle admission. No kernel contract, permission,
+plugin algorithm, durable Run state, or automatic effect retry was added.
+
+| Scenario | Expected behavior | Observed result / regression |
+| --- | --- | --- |
+| Drain before snapshot, after snapshot, during polling or metadata read | Close observation without inventing completion or reading again | Five new focused SSE regressions pass |
+| Ordinary completion and text-snapshot feature negotiation | Preserve terminal/activity delivery and bounded projection reads | Existing session activity/snapshot cases pass |
+| Real supervised Uvicorn rollover with a held active observation | Deliver lifecycle fixture response once, clean SSE EOF, clean lifespan | Baseline fails in 2.708s; fixed scenario passes, including final composed run |
+| Actual Core Connections 0.1.2 install/enable/activate/disable with two held reads per replacement | Exact lifecycle/readback, renewed generation and retained binding/listener | Normal real HTTP lifecycle passes with six drained reads and no timeout/cancellation trace |
+| Completed-turn approval observation | Close presenters and stop browser polls | Read-only audit found terminal cleanup and existing terminal-wait coverage; no post-terminal leak demonstrated |
+| Cancelled read versus cancelled write acknowledgement | Preserve cancellation versus uncertain-effect distinction | Existing read regression and both policy acknowledgement regressions pass |
+| Cancelled lifecycle mutation | Settle once before rollover; rejected worker never requests it | Both focused cancellation regressions pass |
+
+Focused commands and results:
+
+```sh
+.venv/bin/python -m unittest -v tests.integration.agents.sessions.test_http_session_activity tests.integration.agents.sessions.test_http_activity_snapshot
+.venv/bin/python -m unittest -v tests.integration.agents.sessions.test_http_session_activity.HttpDurableAgentSessionTests.test_corpus_revision_http_task_cancellation_propagates tests.integration.governance.agent_run_policy.test_http.AgentRunPolicyHttpTests.test_cancelled_write_acknowledgement_stays_unknown tests.integration.governance.computer_delegation_policy.test_http.ComputerDelegationPolicyHttpTests.test_cancelled_write_acknowledgement_stays_unknown
+.venv/bin/python -m unittest -q tests.unit.app.server.test_web_shell_core_child
+.venv/bin/python -m unittest -q tests.architecture.repository.test_import_and_core_boundaries.ArchitectureBoundaryTests.test_http_surface_does_not_import_concrete_layers tests.integration.extensions.lifecycle.test_plugin_command_admission
+.venv/bin/python -m unittest -q tests.integration.extensions.lifecycle.test_http_plugin_lifecycle.HttpPluginLifecycleRouteTests.test_cancelled_route_settles_durable_success_before_requesting_rollover tests.integration.extensions.lifecycle.test_http_plugin_lifecycle.HttpPluginLifecycleRouteTests.test_cancelled_route_does_not_request_rollover_when_worker_rejects
+```
+
+The 29-case activity/snapshot run passed 28 in 231.005s and exposed the existing
+read-cancellation bug. The subsequent three-case targeted run passed in 26.814s
+after correcting that middleware, preserving the original assertion. Child
+adapter: six passed in 1.262s. HTTP boundary and lifecycle admission: eleven
+passed in 81.636s. Lifecycle cancellation: two passed in 13.192s.
+
+Final disposable process rehearsal on the complete patch:
+
+```sh
+.venv/bin/python -m unittest -v tests.system.agents.sessions.test_session_stream_server_shutdown tests.system.agents.sessions.test_corpus_revision_server_shutdown tests.unit.app.development.test_development_supervisor_process.DevelopmentSupervisorProcessTests.test_actual_connection_plugin_rollover_drains_pending_browser_reads
+```
+
+**Three passed in 28.700s.** Uses ephemeral loopback ports, temporary homes and a
+verbatim disposable copy of the actual Core Connections plugin, without OAuth
+or model calls. The existing repository-only Conversations lifecycle test was
+preserved and passed separately in 25.150s. Its declarative activation is
+distinct from executable runtime loading. An outdated system-test response
+expectation was corrected to include the already-existing `feedback_only`
+field. Initial sandbox bind denials and fixture expectation failures were
+preserved; these were not reported as product failures.
+
+Safe command outputs are in `/private/tmp/branespace-runtime-drain-*-20260927*.log`.
+Additional before/after details are in
+`/private/tmp/session-stream-rollover-verification-20260927.md` and
+`/private/tmp/branespace-plugin-rollover-drain-20260927/VERIFICATION.md`.
+Ruff check/format and diff checks pass on all six changed Python files.
+Affected structure checks pass; route module 980 lines, activity test 974.
+All owned subprocesses, sockets and temporary homes were cleaned up. The user's
+home, running servers, live plugins and permissions were untouched.
+
+Limits: the original unlabelled request cannot be identified retrospectively.
+This demonstrates one concrete matching failure mechanism, not attribution of
+every shutdown trace. Already-running owner reads or effectful requests may
+still exceed the short transport drain and follow their existing cancellation
+and settlement rules; no arbitrary thread interruption or effect replay was
+introduced. Active approval long polls were audited but not redesigned. No
+full product suite, browser rehearsal or release qualification was run. A Core
+restart when idle is needed to load these Core source changes into the user's
+current process; no further environment reset is needed.
+
+### 2026-09-27 — finite Registry reads during managed plugin rollover
+
+**Mode: R&D.** The user reproduced the one-task graceful-shutdown timeout after
+restarting with the observer fix, while installing Core Remote Tool Catalog
+Caller. The earlier stream fix covered a real defect but did not establish the
+identity of that user's outstanding request. The supplied trace still contains
+only shared middleware provenance. Launch secrets were not copied into evidence.
+
+A disposable reproduction establishes a second concrete cause: Core's managed
+rollover used the one-second transport-drain budget intended for externally
+requested shutdown. A normal Registry catalog read can make two sequential
+five-second bounded transport calls. In the reproduction, a real catalog GET
+was held at a local Registry while the actual caller plugin was installed and
+enabled through normal HTTP lifecycle operations. The enable response was
+delivered once; the Registry was released 2.5 seconds later. The unchanged
+one-second budget forced cancellation and an HTTP 500 before the healthy read
+could finish. A separate un-delayed GET first proved the Registry response valid.
+The valid baseline failed in 20.440s. A first exploratory fixture had an invalid
+empty-page count; that was corrected before this baseline and the final test.
+
+The correction stays within Accepted ADR-164's existing host drain and lifecycle
+ownership. Planned managed rollover now permits up to 30 seconds for admitted
+requests to complete. This is a ceiling, not a fixed pause or a promise that all
+dependencies finish. New channel intake, sequential execution-lane admission and
+computer acquisition are fenced before that wait. Destructive custody shutdown,
+presenter closure, worker settlement and runtime teardown remain in the existing
+lifespan afterward. External shutdown initiated before managed draining retains
+the one-second budget. An external signal arriving after the managed wait begins
+can retain its remaining budget, but disqualifies a planned replacement.
+
+The Shell's managed reconnection also needs a longer bounded observation window:
+its previous fast-failure retries could stop after about nine seconds. Its
+75-second managed window preserves exact generation and inventory verification,
+locked commands, explicit recovery after exhaustion and no lifecycle replay.
+The deadline is not reset by old-generation replies. An explicit recovery retry
+cannot share and invalidate a session still being returned to an older attempt.
+Sibling tabs use the same bounded managed wait without acquiring or clearing
+the initiating tab's hold. Expired replies are rejected by elapsed time even if
+a browser timer callback has been delayed. Ordinary transient recovery remains
+unchanged.
+
+A pure ASGI observer now reports `http_request_cancelled_during_shutdown` when
+actual task cancellation occurs during drain. It includes only a verified host
+endpoint identity, an allowlisted method and ASGI response progress. Raw paths,
+query strings, credentials, request values and exception text are excluded.
+Untrusted/custom endpoint metadata becomes `unknown`. Final ASGI send acceptance
+is not claimed as delivery or durable-effect proof. Cancellation and genuine
+timeout errors are preserved.
+
+| Scenario | Expected behavior | Evidence / regression |
+| --- | --- | --- |
+| Actual caller enable overlaps finite Registry GET | Finish the read once, then replace Core | Valid baseline forced HTTP 500; corrected test returns 200 with `no-store`, same binding and new generation |
+| Managed drain begins with host admission lanes | Fence new intake while retained requests complete | Idempotence, partial-fence failure/retry, preserved custody and ordinary stop ordering covered |
+| A request genuinely never finishes | Keep a bounded deadline and report its endpoint safely | Actual Uvicorn with a scaled 0.2-second ceiling preserves timeout and cancellation diagnostics; process exits within five seconds |
+| External stop before or during managed drain | Never classify it as permission to replace Core | Adapter tests cover both interleavings and the distinct drain budgets |
+| Open stream or revision poll during replacement | Wake on drain and settle cleanly | Both real-process observer tests pass with the combined patch |
+| Caller lifecycle with full source roots and aborted reads | No leaked observers; exact runtime readback | Separate baseline probe used actual MCP Gateway and caller: 18 aborted corpus polls and 15 concurrent inventory reads; passed in 26.850s |
+
+Focused verification commands:
+
+```sh
+.venv/bin/python -m unittest -v tests.system.extensions.runtime_core.test_registry_catalog_rollover
+.venv/bin/python -m unittest -v tests.unit.app.server.test_web_shell_core_child tests.unit.app.runtime.test_web_shell_supervisor.WebShellSupervisorTests.test_supervised_core_returns_private_rollover_exit_code_after_request tests.unit.app.runtime.test_web_shell_supervisor.WebShellSupervisorTests.test_supervised_core_does_not_classify_armed_external_shutdown_as_rollover
+.venv/bin/python -m unittest tests.unit.app.channels.test_host_lifecycle tests.system.computer.executions.test_server_lifespan_shutdown.ServerLifespanFailClosedShutdownTests -v
+.venv/bin/python -m unittest tests.unit.app.server.test_http_shutdown_diagnostics.HttpShutdownDeadlineTests -q
+.venv/bin/python -m unittest -v tests.unit.app.server.test_web_shell_core_child.WebShellCoreChildServerTests.test_reserved_rollover_result_requires_internal_clean_shutdown tests.architecture.repository.test_import_and_core_boundaries.ArchitectureBoundaryTests.test_http_surface_does_not_import_concrete_layers
+```
+
+Results: actual Registry lifecycle one passed in 22.511s; adapters nine passed in
+1.253s; lifespan fourteen passed in 0.044s; deliberately stalled real request one
+passed in 1.818s. Diagnostic unit/ASGI checks: eight passed in 0.219s; the related
+lifecycle response-finalizer/cancelled-mutation checks also pass. The final
+external-stop classification and HTTP import-boundary check passed (two tests).
+
+Combined disposable process rehearsal after the backend slices passed:
+
+```sh
+.venv/bin/python -m unittest -v tests.system.extensions.runtime_core.test_registry_catalog_rollover tests.system.agents.sessions.test_session_stream_server_shutdown tests.system.agents.sessions.test_corpus_revision_server_shutdown tests.unit.app.development.test_development_supervisor_process.DevelopmentSupervisorProcessTests.test_actual_connection_plugin_rollover_drains_pending_browser_reads
+```
+
+**Four passed in 50.640s.** Actual Core Connections activation/loading, actual
+caller installation/enablement, controlled local Registry traffic, ephemeral
+listeners, browser-binding renewal, and clean full restart are exercised. No
+model calls, live home changes or live service restarts were performed. Owned
+processes and temporary homes were cleaned up. Safe before/after evidence:
+`/private/tmp/registry-rollover-delayed-read-20260927/VERIFICATION.md`,
+`/private/tmp/branespace-managed-drain-integrated-20260927.log`,
+`/private/tmp/branespace-managed-drain-adapter-20260927.log`, and
+`/private/tmp/branespace-aborted-rollover-20260927/VERIFICATION.md`.
+
+The full-source-root caller/MCP Gateway rehearsal was rerun on the completed
+backend patch: **one passed in 25.886s**, including install/enable/activate/disable,
+18 aborted revision reads, 15 concurrent inventory reads and full restart.
+Command and final output:
+
+```sh
+PYTHONPATH=/Users/ivansivak/dev/projects/branespace .venv/bin/python -u /private/tmp/branespace-aborted-rollover-20260927/full-roots-probe.py
+```
+
+Output is `/private/tmp/branespace-aborted-rollover-20260927/full-roots-final.log`.
+The source-root probe uses normal local lifecycle commands for the actual MCP
+Gateway prerequisite; it configures or invokes no external MCP connection.
+
+Final Shell verification from `shell/web`:
+
+```sh
+npm run test:interaction -- src/bridge/authority/managedRuntimeRecoveryDeadline.test.ts src/bridge/authority/managedRuntimeReconciliation.test.ts src/bridge/authority/stableShellAuthority.test.ts
+npm run typecheck
+```
+
+**39 tests passed in 805ms; typecheck passed.** Includes delayed recovery beyond
+30 seconds, fixed-window expiry, unchanged-generation exhaustion, late reply
+rejection, explicit retry overlap, sibling recovery/expiry and unchanged ordinary
+recovery. Independent Core and Shell challenge reviews closed with no unresolved
+material findings. Focused Ruff/format, HTTP import-boundary and changed-source
+size/directory checks pass. These are focused conformance results, not release
+qualification or a real-browser interaction test.
+
+Remaining limits: the user's historical request identity remains unprovable from
+the original generic trace; the new diagnostic resolves that evidence gap for a
+future occurrence. Unbounded or stalled dependencies can still exhaust the
+managed ceiling and retain their existing uncertain-outcome rules. No full
+product suite, release build, compatibility repinning or release qualification
+was run. A test-tier inventory check encountered pre-existing drift (73 other
+unregistered modules before these three new regression modules); its repository
+counts/digests were not regenerated as part of this R&D slice.
+
+### 2026-09-27 — MCP catalog review hides an unactivated caller
+
+R&D scope: the last Tools step of a new Cloudflare MCP connection returned
+generic HTTP 503 and “Catalog access cannot be reviewed for this connection
+right now.” Read-only inspection found Core Remote Tool Catalog Caller v0.1.0
+installed and enabled, with no activation event. MCP Gateway v0.1.4, MCP
+Connections v0.1.0 and Core Connection Authorization v0.1.2 were activated.
+The connection's authorization snapshot was ready, with no unresolved lease.
+No credential contents were read. This establishes a concrete missing local
+prerequisite; it does not certify Cloudflare's subsequent remote response.
+
+Explicit gateway selection does not activate the separate catalog caller.
+The existing exact caller check correctly refused authority, but erased this
+recoverable cause into generic unavailability. A disposable reproduction with
+the caller unactivated confirmed that failure after a successful gateway choice.
+The correction classifies only consistent caller absence in an otherwise
+healthy, sealed runtime, after validating the exact caller manifest contract.
+Malformed/inconsistent runtime evidence, unrelated currentness failures and
+unknown failures remain generic. No extra lifecycle inference, settings rebind,
+permission grant or automatic activation was added.
+
+HTTP now returns the bounded `409 remote_catalog_caller_unavailable` reason.
+The Shell allowlists this exact response and shows named plugin activation
+guidance in its standard alert, with **Open plugins** using existing navigation.
+The saved connection details close only on that explicit action. Profile
+permission review carries the same reason. Late responses remain scoped to
+the original connection/read generation; OAuth reauthorization and gateway
+reconfirmation retain their separate recovery paths. This is diagnostic and
+presentation work under the existing ADR-159/160 ownership, not a new authority
+or lifecycle rule.
+
+| Sequence | Expected and observed result | Evidence / remaining limit |
+| --- | --- | --- |
+| Gateway selected; caller absent or enabled but unactivated | Actionable caller-unavailable response; no review-time event or network work | Focused HTTP regression; live read-only state confirms the unactivated case |
+| Explicit activation → new Core generation → same saved gateway | Review succeeds with missing grant; only explicit authorization creates authority | Complete disposable ASGI application rehearsal using actual sibling-repository plugins and normal HTTP lifecycle commands |
+| Ready OAuth → caller disable/remount → enable/activate/remount | Caller absence is reported; original ready OAuth snapshot, gateway choice and active exact grant survive recovery | OAuth integration regression, with DNS and vault reads forbidden during review/recovery |
+| Canonical disable against an old mounted generation | Existing generic currentness refusal; fresh generation can classify caller absence | Focused HTTP regression; no stale-generation authority admitted |
+| Unreadable or inconsistent runtime evidence | Generic sanitized failure, never a guessed plugin or sign-in repair | Focused owner/HTTP checks |
+| Typed failure → Open plugins → fresh successful review | Explicit navigation; error clears on confirmed review without granting or discovering tools | Shell interactions and bridge tests |
+| Old connection's delayed failure after refresh | No repair guidance appears in the new view | Shell generation-fence regression |
+
+The actual-plugin rehearsal used Core Explicit Tools v0.1.2 as its supported
+inert contract source, MCP Gateway v0.1.4 and MCP Connections v0.1.0 from the
+sibling plugin repository, and Catalog Caller v0.1.0. It exercised connection
+creation, saved gateway choice, failed review, exact HTTP activation, application
+lifespan replacement, browser-binding renewal, successful review and explicit
+catalog authorization. All six steps passed; zero DNS calls; the disposable
+home and copied sources were cleaned. Exact command:
+
+```sh
+.venv/bin/python /private/tmp/catalog-caller-activation-20260927/rehearse.py --evidence /private/tmp/catalog-caller-activation-20260927/green.json > /private/tmp/catalog-caller-activation-20260927/green.log 2>&1
+```
+
+Exit 0. The preliminary rehearsal fixture incorrectly attempted to activate the
+inert contract namespace; its setup failure is preserved and is not represented
+as a product regression. Full scope, versions, observations and cleanup are in
+`/private/tmp/catalog-caller-activation-20260927/VERIFICATION.md`. Content-free
+live observations are in
+`/private/tmp/branespace-catalog-caller-20260927/live-readonly.txt`.
+
+Shell verification, from `shell/web`:
+
+```sh
+npm run test:interaction -- src/bridge/connections/remoteToolClient.test.ts src/host/system/connections/RemoteToolSetup.interaction.test.tsx src/host/system/connections/SystemConnectionsPanel.interaction.test.tsx src/bridge/functionTools/profiles/functionToolCatalogReadiness.test.ts src/host/permissions/FunctionToolGrantPanel.interaction.test.tsx
+npm run typecheck
+```
+
+**124 tests passed across five files in 4.60s; typecheck passed.** Safe red/green
+logs are `/private/tmp/catalog-caller-shell-red-20260927.log` and
+`/private/tmp/catalog-caller-shell-green-20260927.log`.
+
+Focused backend verification from the repository root:
+
+```sh
+.venv/bin/python -m unittest tests.integration.extensions.mcp_gateway.commands.test_http_catalog_prerequisites -v
+.venv/bin/python -m unittest tests.integration.extensions.authorization.catalog.test_oauth_mcp.OAuthMcpCatalogTests.test_catalog_caller_reactivation_preserves_ready_oauth_and_saved_gateway -q
+.venv/bin/python -m unittest tests.integration.extensions.mcp_gateway.catalog.test_catalog_authority.RemoteCatalogAuthorityTests.test_loose_caller_source_edit_preserves_exact_published_authority tests.integration.extensions.mcp_gateway.catalog.test_catalog_authority.RemoteCatalogAuthorityTests.test_invalid_caller_facts_fail_but_loose_source_removal_preserves_publication -v
+.venv/bin/python -m unittest -v tests.architecture.http.test_surface_hygiene.ArchitectureBoundaryTests.test_http_contracts_are_framework_and_adapter_neutral tests.architecture.http.test_surface_hygiene.ArchitectureBoundaryTests.test_http_routes_do_not_import_command_policy_internals
+```
+
+Respectively: **4 passed in 53.422s**, **1 passed in 15.838s**, **2 passed in
+13.360s**, and **2 passed in 0.076s**. The final four-case HTTP log is
+`/private/tmp/branespace-catalog-caller-20260927/http-final.log`.
+An initial successful eight-test run accidentally collected imported tests;
+the module import was corrected, collection checked, and the exact four-case
+module rerun on the final tree as recorded above.
+
+Two old caller tests incorrectly expected loose source edits/deletion to
+invalidate an already published immutable release. The source-edit expectation
+was reproduced failing before correcting these tests to current ADR-159
+publication continuity. Malformed manifest, inconsistent activation metadata,
+canonical disable and stale mounted-generation refusals remain covered. No
+production currentness check was loosened to accommodate the test correction.
+
+Scoped Ruff check/format, diff whitespace and affected directory/source limits
+passed. Independent Core and Shell review found no unresolved material finding.
+
+No live home, connection, permissions or running service was changed by this
+investigation. No Cloudflare request or paid model call was made. The integrated
+rehearsal uses TestClient against the full ASGI application; it is not a browser
+rendering test or an actual Uvicorn process rollover. Those transport properties
+have separate preceding coverage. No exhaustive suite, release artifact build,
+compatibility repin or release qualification was run for this slice.
+
+## 2026-09-27 — Visible plugin activation badges
+
+R&D presentation slice following the missing catalog-caller activation report.
+Plugin cards previously relegated activation status to descriptive lifecycle
+text, making installed/enabled but unactivated plugins easy to overlook.
+Cards and details now share standard UIKit badges: amber **Not activated**,
+green **Activated**, and neutral **Status unknown** / **Activation unknown**
+when the relevant owner evidence is unavailable. Source-only contract definitions
+and uninstalled entries are not flagged as requiring activation. Activation
+labels are searchable and included in the card's accessible description.
+An activation badge expresses only activation; existing runtime/currentness
+information remains separate. Rendering does not invoke lifecycle actions.
+
+| Scenario | Expected / actual result | Coverage |
+| --- | --- | --- |
+| Installed, enabled or disabled, without activation | Visible Not activated badge, regardless of activation-check eligibility | Parameterized component interactions; real browser synthetic inventory |
+| Activated without a loaded runtime | Activated badge; separate runtime status remains truthful | Component interactions |
+| Installation or activation evidence unavailable | Neutral unknown status rather than a guessed activation state | Component interactions |
+| Inert source definitions or uninstalled entry | No false activation warning | Component interactions |
+| Inventory refresh while details are open | Both card and dialog update; no automatic lifecycle command | Component interaction |
+| Search for not activated | Only matching plugins remain visible | Disposable browser, two of three fixture cards |
+
+Verification from `shell/web`:
+
+```sh
+npm run test:interaction -- src/host/system/plugins/SystemPluginsPanel.interaction.test.tsx src/host/system/plugins/RegistryManager.interaction.test.tsx
+npm run typecheck
+```
+
+**41 tests passed in two files (2.52s); typecheck passed.** Existing JSDOM
+`Window.scrollTo` warnings did not fail the suite. Logs:
+`/private/tmp/plugin-activation-badges-tests.log` and
+`/private/tmp/plugin-activation-badges-typecheck.log`.
+
+From the repository root:
+
+```sh
+.venv/bin/python /Users/ivansivak/.agents/skills/elite-software-engineering/scripts/check_repository_structure.py --root shell/web/src/host/system/plugins
+git diff --check
+node /private/tmp/plugin-activation-badges-browser-20260927/server.mjs
+```
+
+Structure and whitespace checks passed. The temporary Vite fixture served the
+actual SystemPluginsPanel and UIKit styles on isolated localhost port 5198,
+with synthetic inventory and no Core connection. Browser inspection confirmed
+badge appearance and search behavior. Screenshot:
+`/private/tmp/plugin-activation-badges-browser-20260927/activation-badges.png`.
+The first fixture setup selected Solid's server export; fixing fixture module
+resolution restored rendering without product changes. The fixture process
+and browser tab were stopped after verification. No live home, activation,
+permissions or running application service was changed. No backend or exhaustive
+suite, release build, or release qualification was run for this UI-only slice.
+
+## 2026-09-27 — CRM source growth, receipt contention and stale query admission
+
+R&D investigation of the two reported maintenance traces and the concurrent
+“Related items from Simple CRM could not be checked” warning. These are separate
+failure paths sharing a generic indexing/relevance presentation. The first
+maintenance trace reaches the exact domain-record cardinality check; a committed
+CRM write can overtake the captured source revision. This is not a database lock.
+The second trace was reproduced with actual SQLite writer contention at receipt
+checkpoint settlement. The original diagnostic did not retain the native error
+code, so the reproduction establishes a matching failure, not forensic proof of
+the original SQLite code.
+
+Content-free, read-only live inspection found failed, nonce-unconsumed CRM, ERP
+and conversation query receipts with `relevance.invocation.source_no_longer_current`,
+followed by later successful queries. The public reason alone is insufficient:
+the same reason can occur after provider dispatch. No live home, permission,
+release, connection or service was changed.
+
+Fixes preserve ownership:
+
+- The data layer distinguishes positively proved corpus growth from missing,
+  regressed or malformed projections. The maintenance owner defers replanning
+  only while its exact durable coordination record is unchanged and has no
+  in-flight operation. Growth after settled work preserves its checkpoint.
+- Eight standalone coordination mutations now acquire short queued transactions;
+  existing outer transactions retain rollback ownership. Busy checkpoint
+  admission retains the exact in-flight operation for receipt lookup. It never
+  redispatches the provider call. Unknown commit/rollback outcomes remain unknown.
+- The query owner permits one fresh admission only after every participating
+  lane has exact durable proof that it never dispatched. It reconstructs focus,
+  current routes, grants and nonces within the original deadline. Sustained
+  proved pre-dispatch drift becomes HTTP 425 `relevance.source_refresh_pending`;
+  the Shell uses its existing bounded backoff. Mixed, dispatched, unsettled and
+  uncertain attempts do not qualify. No warning suppression was added.
+- Diagnostic extraction recognizes fixed native SQLite codes even when caught
+  before database-session exit. It accepts neither arbitrary class names nor
+  exception prose, and supplies no retry authority.
+
+| Scenario | Expected / actual focused result | Evidence / regression |
+| --- | --- | --- |
+| Canonical CRM write between source coordinate and count | Safe deferred plan, unchanged checkpoint, no provider dispatch or failure incident | Domain-record, production and maintenance contention tests; real-plugin rehearsal |
+| Missing or regressed projection | Remains an error, never mislabeled as ordinary growth | Domain-record and production tests |
+| Growth with an in-flight or changed coordination record | No benign pre-plan deferral; retain exact recovery | Maintenance contention tests |
+| SQLite writer held after a completed provider receipt | Wait with exact in-flight identity, then receipt recovery without embedding replay | Native held-writer reproduction, coordination tests and real-plugin rehearsal |
+| Enclosing transaction rollback | All coordination changes roll back together | Coordination SQLite regression |
+| Lost COMMIT or ROLLBACK acknowledgement | Preserve uncertainty; do not convert to safe busy waiting | Coordination and contention regressions |
+| Stale query snapshot rejected before nonce consumption | At most one fresh owner admission; current grant and original deadline rechecked | Real membrane and SQLite receipt regressions |
+| All refreshed query lanes again proved undispatched | Exact no-store 425; existing Shell backoff, no generic failure panel | Real ASGI and both Shell bridge tests |
+| Same public reason after dispatch, mixed lanes, missing settlement or forged proof | No automatic fresh admission or 425 | Adversarial query tests |
+| Native SQLite error caught inside session / forged lookalike | Fixed code reported / untrusted metadata omitted | Content-free diagnostic regressions |
+
+Focused commands from the repository root:
+
+```sh
+.venv/bin/python -m unittest tests.unit.relevance.test_domain_record_changes tests.unit.app.services.relevance.test_production tests.integration.relevance.maintenance.test_database_contention
+.venv/bin/python -m unittest tests.integration.relevance.maintenance.test_database_contention tests.integration.relevance.maintenance.test_coordination_sqlite -q
+.venv/bin/python -m unittest tests.integration.relevance.maintenance.test_coordination_sqlite.SQLiteHostProjectionCoordinationTests.test_checkpoint_and_promotion_keep_enclosing_transaction_rollback tests.integration.relevance.maintenance.test_coordination_sqlite.SQLiteHostProjectionCoordinationTests.test_lost_checkpoint_commit_acknowledgement_is_not_safe_write_deferral
+.venv/bin/python -m unittest tests.integration.relevance.federation.test_stale_query_admission.StaleQueryAdmissionTests tests.unit.app.services.relevance.test_invocations tests.unit.app.services.relevance.test_coordinator -v
+.venv/bin/python -m unittest tests.unit.app.services.relevance.test_preparation -v
+```
+
+Respectively: **37 passed in 41.538s**, **25 passed in 162.066s**, **2 passed in
+26.977s**, **39 passed in 15.266s**, and **8 passed in 108.680s**. These are
+overlapping focused suites, not an aggregate count of distinct regressions.
+Logs: `/private/tmp/crm-source-race-regression.log`,
+`/private/tmp/relevance-coordination-contention-tests.log`,
+`/private/tmp/relevance-coordination-outcome-tests.log`,
+`/private/tmp/stale-query-admission-final.log`, and
+`/private/tmp/stale-query-preparation.log`.
+
+A final review found that refreshed discovery could switch to an authority-local
+route: its readiness call also needs the original query deadline ceiling. The
+existing ceiling is now passed through preparation to readiness, in addition to
+query dispatch. The final focused command was:
+
+```sh
+.venv/bin/python -m unittest tests.integration.relevance.federation.test_stale_query_admission.StaleQueryAdmissionTests tests.unit.app.services.relevance.test_coordinator.RelevanceCoordinatorTests.test_slow_readiness_cannot_expire_a_healthy_query_before_dispatch tests.unit.app.services.relevance.test_preparation.ProductionRelevanceQueryServiceTests.test_readiness_and_query_have_distinct_durable_success_settlement -v
+.venv/bin/python -m unittest tests.architecture.application.test_app_service_package_layout -v
+```
+
+**15 passed in 28.547s; 1 package-layout check passed.** Final deadline log:
+`/private/tmp/stale-query-deadline-final.log`. This closes the readiness branch
+without extending the original deadline or adding another retry.
+
+HTTP boundary checks also passed (**2 tests, 0.092s**):
+
+```sh
+.venv/bin/python -m unittest tests.architecture.http.test_surface_hygiene.ArchitectureBoundaryTests.test_http_contracts_are_framework_and_adapter_neutral tests.architecture.http.test_surface_hygiene.ArchitectureBoundaryTests.test_http_routes_do_not_import_command_policy_internals -q
+```
+
+```sh
+.venv/bin/python -m unittest tests.integration.substrate.operational_failures.test_relevance_settlement.IndexingSettlementTests.test_raw_database_failure_diagnostic_before_session_exit_is_content_free tests.integration.substrate.operational_failures.test_relevance_settlement.IndexingSettlementTests.test_raw_database_lookalikes_are_not_trusted_for_diagnostics tests.integration.substrate.operational_failures.test_relevance_settlement.IndexingSettlementTests.test_database_diagnostic_prints_only_validated_backend_codes tests.system.substrate.persistence.test_database.DatabaseInitializationTests.test_session_failure_metadata_accepts_only_native_closed_sqlite_codes tests.system.substrate.persistence.test_database.DatabaseInitializationTests.test_non_sqlite_lookalikes_and_uncertain_transactions_are_not_classified -v
+.venv/bin/python -m unittest tests.architecture.repository.test_import_and_core_boundaries.ArchitectureBoundaryTests.test_sqlite_code_lives_only_in_data_layer tests.architecture.repository.test_import_and_core_boundaries.ArchitectureBoundaryTests.test_data_layer_does_not_import_app_bootstrap_or_surfaces tests.architecture.repository.test_accepted_operational_failure_adr -q
+```
+
+**5 diagnostic tests passed in 13.275s; 5 architecture tests passed in 5.649s.**
+The raw-code regression was reproduced failing first. Safe evidence:
+`/private/tmp/relevance-raw-diagnostic-red-20260927.log`,
+`/private/tmp/relevance-raw-diagnostic-green-20260927.log`,
+`/private/tmp/branespace-indexing-races-20260927/architecture.log`,
+`/private/tmp/relevance-settlement-lock-repro.log`, and
+`/private/tmp/branespace-indexing-races-20260927/live-content-free-evidence.json`.
+
+From `shell/web`:
+
+```sh
+npm run test:interaction -- src/bridge/relevance/relevanceSemanticRecordClient.test.ts src/bridge/relevance/spatialSemanticNeighborhoodClient.test.ts src/modules/agentic/semantic/neighborhood.test.ts src/modules/spatial/records/neighborhood.test.ts
+npm run typecheck
+```
+
+**136 tests passed across four files in 1.63s; typecheck passed.** Logs:
+`/private/tmp/stale-query-shell.log` and `/private/tmp/stale-query-typecheck.log`.
+
+The final complete disposable integrated rehearsal passed in **75.684s**, exit 0:
+
+```sh
+.venv/bin/python /private/tmp/branespace-index-races-final-20260927/rehearse.py > /private/tmp/branespace-index-races-final-20260927/run.log 2>&1
+```
+
+It wraps the repository's normal lifecycle rehearsal with deterministic race
+injection. Actual plugins: Core Conversations 0.2.5, Local Vector 0.1.3 and Simple
+CRM 0.6.0; model embedding is an offline deterministic fixture. It exercises
+normal install/enable/activation/settings/permissions, historical indexing,
+canonical conversation growth, target coalescing, output during embedding and
+finalization, receipt recovery, composition restart, partial rebuild/revocation,
+explicit regrant, release/model/dimension change, overlapping queries, plugin
+disable and recovery. The final source hashes remained unchanged during the run.
+
+The CRM count race preserved the checkpoint and made no provider call or failure
+incident. The blocked receipt write made one embedding call, then recovered that
+same exact operation by receipt lookup with the count still one. The stale CRM
+query made two admissions and zero embeddings: first a durable failed receipt
+with unconsumed nonce, then explicit indexing-pending preparation. After ordinary
+maintenance, a later explicit query succeeded with one embedding; the original
+receipt was unchanged and operational mode was Normal. Total fixture embedding
+calls for the complete workflow: 17; remaining newly started threads: 0.
+
+Interface limits: full ASGI TestClient, normal CRM HTTP creation and status
+inspection, and actual mounted plugin execution were used. The CRM-only stale
+query invokes the production query owner with its already-authorized HTTP caller
+and internal source filter because federation HTTP has no source filter. This is
+not a new browser-rendering, live-provider, or Uvicorn process-restart test.
+Shell polling/projection behavior is covered by the focused interaction tests.
+
+Safe evidence is in `/private/tmp/branespace-index-races-final-20260927/result.json`
+and `run.log`. Two preliminary fixture errors were preserved: expecting 200 from
+normal CRM creation (which returns 201), and expecting pending while the manual
+fixture's background owner was stopped with no scheduled job. The latter was
+verified without embedding by `inspect-pending.py`, then corrected by normal
+manual reconciliation after the injected write. The corrected isolated query
+slice passed in 10.837s before the final full fresh-home run. These fixture errors
+did not justify any production relaxation. Red scripts/logs/results, targeted
+results and final source hashes are retained in the same evidence directory.
+`VERIFICATION.md` records the final command, interface limits and cleanup. All
+owned clients and worker threads were stopped; no standalone service was started.
+Synthetic fixture homes remain inert beside the evidence for reproducibility.
+
+Scoped Ruff, source/directory limits, HTTP and package boundaries, and final
+whitespace checks passed. Independent review found no material issue in the
+three fixes or the diagnostic change. Earlier unrelated dirty-tree work was
+preserved.
+
+Separate observed limit: after an earlier embedding operation completes, source
+growth during a subsequent worker preflight can prevent that next operation
+from entering the provider. At that reproduction point, ADR-161 permitted terminal
+abort only when the entire unfinished generation never dispatched to the model.
+The local-vector plugin conservatively returned unknown in this sequence.
+Reproduction: `/private/tmp/crm-preentry-recovery-reproduction.py`; result:
+`/private/tmp/crm-preentry-recovery-result.json`. A narrow rule amendment was
+proposed for explicit review; the following entry records its subsequent approval
+and implementation. The three fixes above did not weaken that recovery rule.
+Long writer overload outside the narrowly proved admission cases, real provider
+failures, revoked authority and genuinely uncertain effects remain reportable.
+
+No exhaustive suite, release artifact build, compatibility repin, paid model
+call or release qualification was run. This bounded investigation does not
+establish an unbounded concurrency guarantee.
+
+## 2026-09-27 — Approved recovery after confirmed earlier indexing work
+
+Mode: R&D. The owner approved the narrower proof proposed in the preceding
+entry. ADR-161, ADR-167, the Current Decision Spine, and the security policy now
+permit closure of an exact current operation that never dispatched when every
+earlier dispatch has an exact completed receipt, no unresolved operation or
+effect remains, and a provider transaction records a terminal tombstone that
+excludes late execution. Absence of a row alone is not proof. Earlier receipts,
+history, and checkpoint remain unchanged. A successor needs fresh identities
+and current grants; it may recompute confirmed work but cannot replay an
+uncertain effect. No new kernel contract or concrete-plugin dependency was added.
+
+Local Vector 0.1.4 replaces its whole-generation no-dispatch condition with
+a bounded provider-private journal proof. It validates prior operation, batch,
+generation, ranking, coverage and checkpoint evidence, then closes the current
+operation and abandons the building generation atomically. Recovery neither
+reads content/model bindings nor calls embeddings. Existing terminal unknown
+outcomes are not reinterpreted. Additive migration 003 indexes the scoped proof
+queries; migrations 001/002 remain byte-identical. The applied source version is
+0.1.4, with both runtime artifact declarations updated.
+
+| Scenario | Expected / actual focused result | Evidence / regression |
+| --- | --- | --- |
+| Earlier APPLY completed; next operation absent or reserved before dispatch | Exact abort, prior receipt retained, generation abandoned | Two reproduced red cases; provider dispatch-checkpoint tests |
+| Reopen database and repeat exact recovery | Same terminal proof, no embedding or changed prior receipt | Provider restart/idempotency regression |
+| Late dispatch races recovery | Recovery wins and late dispatch fails, or dispatch wins and outcome stays unknown | Both orderings in provider regression |
+| Missing/corrupt receipt, mismatched identities, orphan batch, lost creation witness, invalid flags or another unfinished operation | No safe abort proof | Provider adversarial regressions; independent SQL-NULL probes |
+| Current abort after an earlier Core checkpoint | Preserve checkpoint, completed receipt and closed-operation evidence across reopen | New SQLite coordination integration test |
+| 128 prior completed operations | Proof fits host result budgets | Independent probe: 1,864 cells, 289,714 bytes, at most 128 rows per fetch |
+| More than 128 prior operations | Conservative unresolved outcome; operator recovery required | 129-operation boundary regression |
+| Large unrelated retained history | Indexed scoped lookup; no global journal scan | 20,000 operations plus 20,000 batches, 50,000 SQLite VM-instruction bound; independent query-plan inspection |
+| Apply migration 003 to an existing plugin database | Add indexes without altering earlier receipt data | Migration preservation regression |
+
+Focused provider command from the Core repository root:
+
+```sh
+PYTHONPATH=/private/tmp/vector-safe-recovery-20260927/plugin:/private/tmp/vector-safe-recovery-20260927/plugin/tests .venv/bin/python -m unittest test_dispatch_checkpoint test_operator_retirement test_projection_lifecycle test_contract_and_registration
+```
+
+**70 passed in 1.503s.** Independent recovery-class run: **11 passed in
+0.443s**. Ruff and format checks passed for six changed Python files. Safe
+evidence, reviewed patch, baseline/draft hashes and exact commands are in
+`/private/tmp/vector-safe-recovery-20260927/{RESULTS.md,verification.log,provider-recovery.patch,changed-files.json}`.
+
+Core regression commands:
+
+```sh
+.venv/bin/python -m unittest tests.integration.relevance.maintenance.test_coordination_sqlite.SQLiteHostProjectionCoordinationTests.test_nondispatch_abort_preserves_a_previously_completed_checkpoint tests.integration.relevance.maintenance.test_service.HostProjectionMaintenanceServiceTests.test_terminal_not_committed_recovery_invalidates_without_checkpoint_advance tests.integration.relevance.maintenance.test_service.HostProjectionMaintenanceServiceTests.test_unknown_embedding_effect_freezes_generation_without_automatic_retry -v
+.venv/bin/python -m unittest tests.integration.relevance.maintenance.test_coordination_sqlite.SQLiteHostProjectionCoordinationTests.test_nondispatch_abort_preserves_a_previously_completed_checkpoint -v
+.venv/bin/python -m unittest tests.architecture.repository.test_accepted_semantic_snapshot_adr.AcceptedRelevanceAdrTests tests.architecture.repository.test_accepted_operational_failure_adr -q
+```
+
+The first command passed both existing recovery tests but exposed an invalid new
+fixture coverage value (`partial` instead of `lagging` for watermark 1/target 2).
+Correcting that fixture made the new test pass in **13.993s**; no production
+relaxation was needed. Logs: `/private/tmp/vector-safe-recovery-core-tests-20260927.log`
+and `/private/tmp/vector-safe-recovery-checkpoint-20260927.log`. The final ADR
+checks passed **9 tests in 0.018s**. Seven applicable ADR register metadata/link
+checks also passed. Scoped Core Ruff, formatting, whitespace and the maintenance
+test directory structure checks passed.
+
+Independent review found and corrected one performance defect in the draft:
+the bounded result query initially scanned unrelated historical rows. The final
+queries use persistent indexed searches, with no global scan, automatic index
+or temporary sort. No remaining material review finding was identified.
+
+The complete disposable integrated rehearsal passed, **exit 0 in 73.600s**:
+
+```sh
+.venv/bin/python /private/tmp/branespace-preentry-after-receipt-20260927/rehearse.py --draft-provider /private/tmp/vector-safe-recovery-20260927/plugin > /private/tmp/branespace-preentry-after-receipt-20260927/run.log 2>&1
+```
+
+Actual mounted plugins were Local Vector 0.1.4, Simple CRM 0.6.0 and Core
+Conversations 0.2.5, installed/enabled/activated through the normal disposable
+workflow. A normal CRM HTTP write between a completed APPLY and the real next
+worker invocation caused the real currentness fence to reject before provider
+execution. Recovery entered only `recover_receipt`, returned exact
+`not_committed`, preserved the earlier checkpoint/receipt/history, and made no
+embedding call (1 before refusal, 1 after closure). A fresh authorized successor
+promoted and Operational status changed from Alternate/1 issue to Normal/0.
+
+The same case with maintenance authority revoked before recovery also closed
+only the exact operation, with embedding count unchanged (3 to 3). No successor
+or embedding occurred while revoked; an explicit HTTP regrant allowed ordinary
+fresh work and promotion. Each refused operation had zero provider execute
+entries and exactly one receipt-recovery entry. The complete baseline also
+passed restart, upgrade, explicit unknown-outcome retirement, model/dimension
+changes, query, partial-work and permission cases. There were 18 deterministic
+fixture embedding calls overall; no paid or network model calls occurred.
+
+Evidence: `/private/tmp/branespace-preentry-after-receipt-20260927/{VERIFICATION.md,result.json,run.log}`.
+The first attempt's scheduler-order assumption failed after 19.024s because
+another eligible conversation job ran before the target CRM recovery. Its
+script/log/result were preserved as `attempt1-scheduling-*`; the corrected
+fixture permits bounded unrelated successful scheduler steps and asserts the
+exact target identity. No production change was made for that fixture failure.
+All eight recorded Core source hashes stayed unchanged during the passing run;
+all owned clients/workers closed and zero newly started threads remained.
+
+Interface limits: actual plugins, SQLite, full ASGI TestClient, normal CRM HTTP
+writes/grants/status and maintenance owner execution; deterministic offline
+embedding and manual scheduler driving. This was not a browser-rendering,
+standalone Uvicorn restart, live-model or release-qualification run. The provider
+proof remains bounded to 128 prior operations and cannot reconcile lost or
+rolled-back private storage. Existing terminal unknown outcomes are preserved.
+
+The owner approved finishing after the explicit two-file structural exception
+request on 2026-09-27. This narrow exception retains existing `store.py` at 2,009
+lines (down from 2,032) and `test_projection_lifecycle.py` at 2,168 (down from
+2,177); it does not waive other limits or authorize future growth. The new
+recovery module is 217 lines, expanded dispatch tests are 602 lines, and the
+runtime stays at 15 files.
+
+The exact reviewed delta was applied to
+`/Users/ivansivak/dev/projects/branespace_plugins/relevance.local_vector` with
+`/private/tmp/vector-safe-recovery-20260927/apply-reviewed.py --apply`. All 12
+paths matched their preserved dirty baseline before writing, then matched the
+reviewed after-hashes. Independent closeout confirmed those hashes, unchanged
+migrations 001/002, version 0.1.4 in both metadata files, and valid runtime
+artifact/migration declarations. Unrelated work was preserved.
+
+Post-application focused command from the Core repository root:
+
+```sh
+PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=/Users/ivansivak/dev/projects/branespace_plugins/relevance.local_vector:/Users/ivansivak/dev/projects/branespace_plugins/relevance.local_vector/tests .venv/bin/python -m unittest test_dispatch_checkpoint test_contract_and_registration -v > /private/tmp/vector-safe-recovery-20260927/applied-source-tests.log 2>&1
+```
+
+**31 tests passed in 0.872s** against the applied source. Scoped Ruff and final
+whitespace checks passed. The previously verified full 70-test and integrated
+rehearsal inputs match the applied plugin bytes; unchanged scenarios were not
+rerun. `/private/tmp/vector-safe-recovery-20260927/APPLICATION.md` supersedes the
+pending-application status in the earlier draft `RESULTS.md`.
+
+Installed immutable releases, the live home, running services and Registry
+state were not changed. Normal explicit Plugin updates/replacement/activation
+is still required to use this source change in the user's environment; merely
+restarting Core does not replace the installed plugin. No exhaustive suite,
+release qualification, artifact build or compatibility repin ran.
+
+## 2026-09-28 — Mixed-source pending coverage and dispatched-query diagnostics
+
+Mode: **R&D**. Trigger: a 20–30 second “Related items from Simple CRM and
+Simple ERP could not be checked” notice with “Review indexing”, clearing later.
+The screenshot alone was not evidence of a maintenance failure.
+
+Read-only live inspection confirmed active Local Vector **0.1.4**, matching all
+18 activated runtime artifacts, and 168 recent query receipts: **165 succeeded,
+three CRM outcomes unknown** (two deadlines, one provider failure). ERP was
+41/41 successful and Conversations 86/86. Preparation-only busy responses have
+no query receipt, so those totals cannot exclude transient pending coverage.
+The supplied `provider_invocation_failure` for `66b96eb1-2c07-4657-ac70-aea29ca2903c`
+confirmed `phase=provider_handler`; `code=unavailable` did not retain its cause.
+It is not proof of SQLite contention or an indexing failure. Later successful
+queries neither settle nor erase those older unknown outcomes.
+
+Evidence: `/private/tmp/branespace-relevance-forensics-detailed-20260928.json`
+and its read-only script; no live query/model API call or live write was made.
+
+| Sequence | Expected and actual result | Regression/evidence |
+| --- | --- | --- |
+| Accepted source plus a host-local source changing before provider entry | Keep accepted results; classify only the exact proved nondispatched source as pending; no repeated accepted work | Real SQLite receipt/fence tests and real-plugin mixed HTTP200 rehearsal |
+| Older timed-out worker occupies its invocation lane; new exact query never enters | New request is busy only with terminal FAILED/unconsumed nonce and exact identity proof; retain older unknown outcome | Real occupied deadline-lane fixture; both conversation and record HTTP adapters return429; mixed results stay200partial |
+| Missing/mismatched receipt, consumed nonce, foreign operation nonce or unknown outcome | No pending normalization or safe-repeat inference | Focused negative receipt tests |
+| Mixed pending source before particles or after previous results become empty | Existing Related disclosure remains reachable, with incomplete coverage and explicit refresh; no composer warning or forced particle layout | Actual Chrome/Cards regressions, CSS checks, isolated browser at1280 and820px |
+| Pending coverage during an explicit refresh | Keep the disclosure open and disable unavailable refresh; no timer-triggered query | Fake-clock30-second presentation and callback assertions |
+| Genuine generic provider failure | Finite existing warning grace, then failure notice and Try again when admitted; no false Review indexing | Source-notice regression and real browser |
+| Known indexing attention or missing permission | Immediate owner-specific action remains available | Focused source-notice regressions |
+| Exception before generic provider membrane sanitization | Log only validated operation ID, fixed stage/families, verified host sites and validated SQLite code; preserve original result/revocation | Query context tests and shared maintenance/settlement privacy tests |
+| Forged Core traceback filename or copied host namespace | No private path, newline or canary in diagnostics | Red reproduction and adversarial regression; actual host frames remain visible |
+
+Owner changes stay transport-neutral. The query owner validates durable proof
+and supplies bounded presentation facts. HTTP adapts those facts. The Shell
+projects pending coverage separately from failures and offers an explicit
+refresh; it does not retry a mixed response automatically. Existing all-source
+stale-before-entry readmission stays bounded to one fresh admission within the
+original deadline. No new kernel primitive, plugin identity branch, database
+schema, permission bypass or operational-failure dismissal was added.
+
+The generic exception cause used to disappear before relevance-specific code
+could diagnose it. New `relevance_query_provider_failure` and
+`relevance_query_deadline` lines preserve content-free evidence at that boundary.
+The shared helper was hardened after independent review reproduced forged host
+filename leakage. These diagnostics are not outcome proof or replay authority.
+
+Exact focused verification commands from the Core checkout:
+
+```sh
+.venv/bin/python -m unittest tests.integration.relevance.federation.test_stale_query_admission tests.unit.app.server.test_relevance_federation_composition
+.venv/bin/python -m unittest tests.unit.app.services.relevance.test_provider_context tests.unit.app.services.relevance.test_invocations -q
+.venv/bin/python -m unittest tests.integration.substrate.operational_failures.test_relevance_settlement.IndexingSettlementTests.test_maintenance_diagnostics_follow_cause_without_leaking_plugin_type_or_paths tests.integration.substrate.operational_failures.test_relevance_settlement.IndexingSettlementTests.test_worker_diagnostic_preserves_uncertainty_and_excludes_private_errors tests.integration.substrate.operational_failures.test_relevance_settlement.IndexingSettlementTests.test_unexpected_acquisition_failure_has_content_free_diagnostic_and_no_dispatch tests.integration.substrate.operational_failures.test_query_settlement.QuerySettlementTests.test_failed_resolution_publication_rolls_back_receipt_and_withholds_normal -q
+```
+
+Results: **33 passed in21.109s**, **30 passed in0.268s**, and **4 passed in27.449s**.
+Logs: `/private/tmp/mixed-federation-deferral-final.log`,
+`/private/tmp/relevance-query-diagnostics-20260928.log`, and
+`/private/tmp/relevance-query-diagnostics-shared-helper-20260928.log`.
+
+From `shell/web`:
+
+```sh
+npm run test:interaction -- src/modules/spatial/presentation/sourceNotice.test.ts src/modules/spatial/records/domainRecordSpatial.integration.test.ts src/modules/spatial/filtering/recordThreshold.interaction.test.ts src/modules/spatial/styles/spatial.css.test.ts
+npm run typecheck
+```
+
+**52 tests passed, four files,1.83s**; full Shell typecheck passed. The final
+subsequent change only sets the existing typed element's `hidden` property and
+adds CSS/its assertions. The record integration needed its existing browser
+emulation for Kobalte's transient `calc(NaN%)`: an isolated unchanged-slider
+reproduction proved the jsdom parser discrepancy before this fixture-only fix.
+Logs: `/private/tmp/source-notice-browser-closeout-20260928.log`,
+`/private/tmp/source-notice-current-empty-typecheck-20260928.log`, and
+`/private/tmp/source-notice-slider-baseline-20260928.log`. Scoped Ruff,
+formatting, diff checks and file/directory structural limits passed. Full app
+package inventory detected unrelated concurrent `remote_channels/operational.py`
+inventory work; the exact query package inventory passed separately. That
+unrelated file was not changed by this slice.
+
+The disposable integrated command passed, **exit0 in27.394s**:
+
+```sh
+.venv/bin/python /private/tmp/relevance-mixed-pending-20260928/rehearse.py > /private/tmp/relevance-mixed-pending-20260928/run.log 2>&1
+```
+
+Actual Local Vector0.1.4, Simple CRM0.6.0 and Core Conversations0.2.5 used normal
+installation/enablement/activation, settings and grants in a fresh home. A normal
+CRM HTTP write just before its query entry produced200partial, preserved two
+accepted conversation results, retained the exact FAILED/unconsumed receipt,
+and made one admission with one invocation attempt per source. No embedding
+occurred in that mixed request; indexed conversation focus was reused. Ordinary
+maintenance then a new explicit query succeeded with one embedding call and
+unchanged old receipt. Deliberately losing a real CRM provider return remained
+outcome_unknown and generic, with no repeat. Six deterministic embedding calls
+occurred overall. No paid/network model was used.
+
+Three earlier fixture-only failures are retained: tuple-to-JSON conversion and
+incorrect assumptions about one embedding call per query. Final assertions
+measure actual per-source calls and independently prove one admission and one
+attempt per source. No production change was made for those fixture assertions.
+All recorded source hashes stayed unchanged during the passing run; owned
+clients/runtimes closed and no newly started threads remained. Evidence is in
+`/private/tmp/relevance-mixed-pending-20260928/{VERIFICATION.md,result.json,run.log}`.
+
+Limits: this slice fixes proved pending classification and misleading actions,
+not the historical CRM handler exception. Its cause remains unknown until safe
+cause evidence is available. It does not clear uncertain operation history or
+prove every timing combination. No exhaustive suite, release qualification,
+release artifact build, compatibility repin, live restart or live mutation ran.
+
+Browser closeout used the actual current SpatialChrome, SpatialCards and UIKit
+styles on isolated `127.0.0.1:5196`, with synthetic projection inputs and local
+callback counters (no Core or network model connection). Pending coverage stayed
+quiet with zero automatic refresh callbacks; explicit Refresh incremented only
+once. At820px the same disclosure and action were visible. Generic failure
+showed Try again after its grace, indexing-attention showed Review indexing
+immediately, and recovery cleared the notice. Prior nonempty results followed by
+zero pending results retained `readerReady=true` while the Related disclosure
+remained visible. Full spatial-mode disclosure also retained its refresh action.
+No browser console errors were recorded. Screenshots:
+`/private/tmp/relevance-mixed-pending-20260928/browser/{pending-wide,pending-narrow,true-failure}.png`.
+The temporary viewport was reset, the fixture tab closed, and only the owned
+Vite process was terminated; port5196 has no listener. Final `git diff --check`
+passed. Browser evidence is presentation-only; the separate actual-plugin ASGI
+rehearsal supplies lifecycle and contract evidence.
+
+## 2026-09-28 — Typed conversation consent and approval observation recovery (R&D)
+
+Scope: the reported CRM **Always allow for this conversation** decision and the
+brief **File approval needs attention** notice during an otherwise normal Run.
+Current Accepted ADR-159 and its 2026-09-28 typed remembered-consent amendment
+already admit this exact conversation scope. This slice repairs conformance;
+it adds no grant, consent scope, plugin-specific policy, or replay authority.
+
+Read-only inspection of the reported conversation found two CRM approval
+records that remained prepared until their two-minute deadlines, then became
+invalidated. Neither was approved or consumed, and neither dispatched a CRM
+Move. The Web proof validator still rejected all remembered non-MCP decisions,
+although the owner and Shell advertised typed conversation consent. A delayed
+pending observation then converted every previously submitted decision into
+`outcome_unknown`, even when its HTTP receipt had explicitly said `rejected`.
+This explains both the failed click and the misleading second warning.
+
+The separate file observer had two defects: an already admitted long poll could
+lose its normal closed response when the Run retired its presenter; and one
+failed background read immediately claimed that file approval needed attention,
+even without a pending file request. These were reproduced with controlled
+closure/retirement ordering and failed status reads, not inferred from screenshots.
+
+| Scenario | Expected and actual after repair | Regression / evidence |
+| --- | --- | --- |
+| Typed CRM conversation choice through Web HTTP | Exact signed v2 proof accepted; schema read and subsequent contact creation both succeed; one scoped consent, one created contact, two successful receipts | `test_typed_web_consent`; actual sibling CRM/ERP installation and activation, saved Profile, grants, ASGI routes, host worker and durable receipts; deterministic model only |
+| Typed Profile scope or obsolete authority leaf | Rejected before CAS; valid exact nonce remains usable; proof cannot be consumed twice | `test_remembered_web_proof` (both tests failed before correction) |
+| Delayed old pending review after a decision | Old controls stay unavailable; known receipt is not recast as unknown; a genuinely unknown receipt remains unknown; no second decision POST | Five receipt-state cases in `functionToolRememberedConsent.test.ts` (four failed before correction) |
+| Core acknowledges queued tool decision | Applying decision / waiting for confirmation; no false unknown warning and no second approval controls | `functionToolControls.test.ts`; Chrome click on actual production controls |
+| Next tool review arrives before previous decision reply | New exact controls appear immediately; old late reply cannot hide or replace them | Focused UI regression failed before correction, now passes |
+| Approved decision after observer failure | Keep a reachable read-only recovery action; acknowledge receipt without claiming the next status was read | Focused tool and file control tests |
+| Normal file owner close during admitted wait | Content-free closed response survives child retirement; no new read admitted after closure | `test_terminal_wait`; old implementation failed the controlled race |
+| Authority revoked before close | No closure receipt minted; waiter remains unavailable | `test_terminal_wait` |
+| One failed background file-status read, then closed | Quiet read-only retry; no warning, approval attention, or decision submission | UI regression and Chrome rehearsal: two reads, zero warning displays, zero submissions |
+| Persistent background file-status failure | Recovery panel after a bounded five-second confirmation period; six failed reads at one-second spacing, then observation stops | UI fake-clock test and Chrome; genuine review/decision uncertainty is not delayed |
+
+Implementation remains within existing owners. Web proof validation recognizes
+only the already-admitted typed `authentication_class=none`, exact execution
+leaf, conversation-only lane. The artifact presenter retains an empty closure
+receipt solely for already admitted waiters when closure was authorized. New
+reads, revoked authority and private pending content cannot use that receipt.
+The Shell retains decision outcomes, fences replies by exact review identity,
+and retries only status reads. No effect or approval decision is repeated.
+
+Verification commands (repository root unless stated otherwise):
+
+```sh
+.venv/bin/python -m unittest tests.integration.agents.function_tools.admission.test_typed_web_consent
+# 1 passed, 48.467 s; real CRM Web HTTP workflow in a disposable home
+.venv/bin/python -m unittest tests.integration.agents.function_tools.admission.test_remembered_web_proof tests.integration.agents.artifact_approvals.test_terminal_wait
+# 6 passed, 40.943 s; proof rejection/admission and closure evidence
+.venv/bin/python -m unittest tests.integration.agents.artifact_approvals.test_terminal_wait tests.integration.agents.artifact_approvals.test_approvals
+# 23 passed, 31.049 s; includes expiry, revocation, lost commit acknowledgement,
+# separate read/disclosure and no repeated consumption
+.venv/bin/python -m unittest tests.integration.agents.function_tool_approval.review.test_remote_review.RemoteToolOperationReviewTests.test_remembered_scope_cannot_be_changed_after_signing tests.integration.agents.function_tool_approval.review.test_remote_review.RemoteToolOperationReviewTests.test_exact_rendering_and_real_web_decision_drive_three_completed_moves
+# 2 passed, 30.451 s; disposable loopback MCP fixture, no external account
+.venv/bin/python -m unittest tests.architecture.capabilities.test_accepted_agent_tools_adrs tests.architecture.capabilities.test_typed_execution_context_adr
+# 40 passed, 0.564 s
+cd shell/web
+npm run test:interaction -- src/modules/agentic/functionTools/functionToolControls.test.ts src/modules/agentic/functionTools/computerArtifactApproval.test.ts src/bridge/functionTools/execution/functionToolRunClient.test.ts src/bridge/functionTools/execution/computerArtifactApproval.test.ts src/bridge/functionTools/execution/functionToolRememberedConsent.test.ts
+# 147 passed, 4.19 s
+npm run typecheck
+# passed
+```
+
+Ruff check and format check passed on the two changed Python modules and three
+new tests. Affected source files remain below 1,000 physical lines (largest890)
+and their directories have3–13 source entries with no mixed source layout;
+generated `__pycache__` directories are excluded from that source inventory.
+`git diff --check` passed. The original Shell baseline had135passes and one
+outdated assertion: a transport failure now performs an additional public
+`GET /api/v1/status`. Its assertion now checks the exact POST-plus-status-read
+sequence and continues to prohibit resubmission or recovery after authority loss.
+The loopback MCP tests initially could not bind sockets in the filesystem
+sandbox; their authorized isolated rerun passed. Initial rehearsal setup mistakes
+(missing fixture helper and an incorrect synthetic model envelope) were fixed in
+the test harness; no production behavior was relaxed for them.
+
+Browser evidence used actual production controls and deterministic transport
+responses on isolated `127.0.0.1:15187`, separate from the actual-plugin ASGI
+rehearsal above. It verified the explicit conversation choice, queued receipt,
+receipt confirmation, quiet transient recovery and persistent failure recovery
+controls. No browser console errors/warnings were recorded. Screenshot and
+reproduction fixture: `/private/tmp/branespace-approval-rd-cA22kL/`; screenshot
+`confirmed-pending.png`. The owned tab closed, server PID3391 stopped, and
+port15187 has no listener. No live home mutation, server restart, plugin
+activation, paid model call, environment reset or uncertain-effect replay ran.
+
+Limits: historical failed turns remain historical and are not replayed. Core
+must be restarted by its operator when idle to load the Python repair; the Shell
+must load the updated bundle. These are focused R&D results, not release
+qualification or an unbounded concurrency claim. The existing explicit test-tier
+inventory has77 pre-existing missing module assignments, plus these3 new test
+modules; it was inspected but not globally repinned in this slice. All new tests
+were executed directly by the focused commands above. Exhaustive suites, release
+artifacts, compatibility-lock regeneration and live CRM retesting were not run.
+
+## 2026-09-28 — Read-only relevance queries during projection writes (R&D)
+
+The five reported `relevance_query_provider_failure` traces all reached the
+same data-layer predicate at the then-current `provider_database.py:687`:
+reject an existing `-journal` file. Two failed after a read had finished and
+three failed while opening its connection. `database_errors=unavailable` did
+not identify a SQLite lock timeout; this was the host's own refusal. A normal
+background maintenance write creates such a journal, so the predicate rejected
+valid concurrent readers. This is a retrieval/custody race, not proof that the
+index or embedding model failed.
+
+Baseline HEAD: `07486693`, with substantial unrelated dirty work preserved.
+Four deterministic real-SQLite interleavings reproduced the refusal. Restoring
+only the old read-side journal predicate after the repair reproduced all four
+errors again; safe traceback evidence is retained at
+`/private/tmp/branespace-relevance-journal-rd-20260928/negative-control.log`.
+The initial test callback used `count(*)`, which the existing SQL authorizer
+rejects because SQLite reports no database name for its empty-column read.
+The fixture was corrected to `count(document_id)` and the negative control
+repeated; no SQL authorization rule was widened.
+
+The data-layer read path now lets SQLite's read-only pager decide whether a
+rollback journal is compatible with a read. URI `mode=ro`, `query_only`, SQL
+authorization, exact file/release/migration bindings, deadlines, revocation and
+result checks remain enforced. Maintenance admission still refuses an existing
+journal, including its preliminary read-only sealing connection. No plugin
+identity branches, kernel contracts, permission semantics, indexing algorithms
+or UI warning rules changed. This follows SQLite's documented distinction
+between an active writer's journal and a hot journal requiring recovery:
+[locking protocol](https://www.sqlite.org/lockingv3.html) and
+[read-only rollback refusal](https://www.sqlite.org/rescode.html#readonly_rollback).
+
+| Scenario | Expected and actual result | Regression/evidence |
+| --- | --- | --- |
+| Seal and open a reader while a writer holds a journal | Read the committed snapshot; after commit a fresh read sees the new row | New `test_provider_database_read_concurrency` test |
+| Start an already prepared read during a write | Successful read, no invented provider failure | New focused test; old predicate negative control fails |
+| Writer starts after the read callback, before result release | Retain the valid read result | New focused test reproduces the post-read trace |
+| 16 concurrent readers and one background writer | All 16 enter their read snapshots together and return committed data; writer then commits | Barrier-coordinated test, no timing-only stress assumption |
+| Writer subprocess spills pages and exits without commit/rollback | Both new and prepared reads refuse recovery; database and journal bytes remain unchanged | Actual crash fixture; `SQLITE_READONLY_ROLLBACK` verified |
+| Revoked read authority or attempted write through read facade | Refuse before release/effect | New adversarial test plus existing custody tests |
+| Real CRM indexing transaction overlaps message query | Web API returns HTTP 200 with complete empty message result; maintenance succeeds; zero operational issues | Added scenario in the disposable real-plugin rehearsal |
+| Restart, revoke/regrant, explicit rebuild, model/dimension change and plugin disable | Existing authority, generation and uncertain-effect recovery behavior remains intact | Complete disposable rehearsal passes |
+
+Exact verification commands from the repository root:
+
+```sh
+.venv/bin/python -m unittest tests.integration.relevance.runtime.test_provider_database_read_concurrency tests.integration.relevance.runtime.test_provider_database tests.unit.app.services.relevance.test_provider_context tests.unit.app.services.relevance.test_invocations tests.architecture.repository.test_accepted_semantic_snapshot_adr.AcceptedRelevanceAdrTests
+# 49 passed in 0.443 s. Deliberate failure/timeout fixtures emit safe diagnostics.
+.venv/bin/python -m tools.development.reliability_rehearsal --plugin-root /Users/ivansivak/dev/projects/branespace_plugins --work-dir /private/tmp/branespace-relevance-journal-rd-20260928
+# Exit 0. Real vector/CRM/conversation plugins through install/enable/activate,
+# settings, grants, HTTP, maintenance and restart. Deterministic embedding
+# fixture only: 16 calls, no paid model or external service.
+.venv/bin/python -m ruff check branespace/data_layer/sqlite/relevance/projections/provider_database.py tests/integration/relevance/runtime/test_provider_database_read_concurrency.py tools/development/reliability_rehearsal.py
+# Passed.
+.venv/bin/python -m ruff format --check branespace/data_layer/sqlite/relevance/projections/provider_database.py tests/integration/relevance/runtime/test_provider_database_read_concurrency.py
+# Passed, 2 files already formatted.
+git diff --check -- branespace/data_layer/sqlite/relevance/projections/provider_database.py tests/integration/relevance/runtime/test_provider_database_read_concurrency.py tools/development/reliability_rehearsal.py docs/development/reliability-scenario-ledger.md
+# Passed.
+```
+
+The engineering skill's read-only structure checker passed separately for
+`branespace/data_layer/sqlite/relevance/projections`,
+`tests/integration/relevance/runtime`, and `tools/development`, using its default
+policy. No source file or directory limit was increased. The safe verification
+summary and disposable rehearsal home remain in the directory above; all owned
+test processes completed. No live home, running service, grant or active release
+was changed. No reset, reindex or plugin release update is needed for this code
+fix; the operator must restart Core when idle to load it.
+
+Limits: this proves the reproduced read/write interleavings, not 16 full
+model-driven Agents under sustained production load. Genuine exclusive-lock
+timeouts, damaged databases and abandoned hot journals remain failures; query
+does not repair them or replay effects. Browser presentation was unchanged and
+no browser rehearsal or exhaustive/release gate ran in this slice. The existing
+test-tier inventory still has unrelated missing module assignments plus this
+new test module; it was inspected, not globally repinned. The new tests ran
+directly in the focused command above.
+
+## 2026-09-28 — Query availability versus historical uncertainty (R&D)
+
+The reported seven active issues were inspected without changing the live home.
+They were seven historical query incidents, not seven newly failed indexes:
+five matched the read/journal refusal diagnosed in the preceding slice; one was
+an unfinished query across a Core restart; and one was a completed response
+whose claims could not be released. The six uncertain attempts belonged to
+conversation `038f3003-d071-4d18-9b69-5382c13c3347`; the known response rejection
+belonged to `e1a167e2-c263-4a77-bb8c-bd5e3eec4b2b`, which had not subsequently
+been queried. In the current runtime, 27 later queries succeeded with durable
+availability proof and no new failures. Reindexing supplied no proof about
+these separate query outcomes. Original exception prose was not retained and
+cannot be reconstructed from these records.
+
+The owner explicitly approved **separating availability from historical
+uncertainty**. ADR-156/167 and the Current Decision Spine now admit that bounded
+distinction for host-local read-only queries without connection custody. The
+query owner captures affected incidents before a separately authorized query,
+then resolves availability only on a complete, current, validated result with
+proved completion. Durable records must match the conversation, provider release,
+route, caller, purpose and permission scope. Resolution uses the original
+captured observation revision. It changes neither old query receipts nor their
+uncertain observation outcomes and grants no replay or child-effect settlement.
+Opaque/authority-local routes and missing legacy scope proof remain excluded.
+The kernel and status UI still use their generic resolution contract; no concrete
+plugin identity or indexing algorithm was added to either.
+
+A second defect was reproduced independently: the durable invocation nonce was
+consumed **before** opening the host-only read database context. Setup could fail
+before any plugin entered, yet its receipt became uncertain. The nonce now moves
+to the last guarded boundary immediately before the concrete handler call.
+Setup failures settle as undispatched failures. Source, runtime, grant and
+deadline checks remain in place, including changes during context preparation;
+actual dispatched failures retain conservative uncertainty. The narrow context
+wrapper moved into the existing relevance runtime package to keep the invocation
+module within the source-size bound.
+
+| Scenario | Expected and actual result | Evidence / coverage |
+| --- | --- | --- |
+| Read database setup fails before concrete handler entry | No nonce consumption, model call or uncertain incident; the next normal query succeeds | Unit negative control failed before repair; focused admission test and actual-plugin HTTP rehearsal pass |
+| Deadline or grant changes during setup | Refuse before handler entry and preserve the correct reason | Focused `test_setup_cannot_admit_provider_after_deadline_or_grant_revocation` and existing grant regression pass |
+| Six old unknowns plus one rejection in another conversation | First conversation's new accepted query resolves only its six availability incidents; the other conversation's later success resolves its own rejection | New real-SQLite availability regression; canonical projection rebuild preserves unchanged uncertain history |
+| Different conversation, release, permission scope, opaque route or missing historical identity | Supplies no recovery proof | Focused negative cases pass |
+| Partial/stale/unavailable result, unproved completion, or failed capture | Old incidents remain active; no query replay | Focused negative cases pass |
+| A newer failure observation arrives while a query runs | Captured revision cannot clear the newer observation | CAS and foreign-capture regression pass |
+| A fresh failure occurs after recovery | It becomes a new active incident; replaying the old resolution is idempotent | Recurrence regression passes |
+| Receipt/resolution persistence fails | Atomic write rolls back; Normal status is withheld | Existing publication rollback regression passes |
+| Real provider fails after dispatch, then Core composition restarts | Unknown remains active after restart; a new normal HTTP query restores availability, with old receipt and observation unchanged | Extended real-plugin disposable rehearsal passes |
+| Nonempty related-conversation results | Complete accepted claims, not merely an empty-result happy path | Two canonical conversations queried through actual HTTP and LocalVector runtime |
+
+Verification from repository root, preserving the dirty baseline at `07486693`:
+
+```sh
+.venv/bin/python -m unittest tests.unit.app.services.relevance.test_invocations.RelevanceQueryInvocationTests.test_local_database_setup_failure_does_not_record_provider_dispatch
+# Before repair: failed because the nonce was consumed once, with zero handler entries.
+.venv/bin/python -m unittest tests.unit.app.services.relevance.test_invocations
+# Initial repaired invocation slice: 18 passed in 0.220 s.
+.venv/bin/python -m unittest tests.unit.app.services.relevance.test_invocations tests.integration.relevance.federation.test_stale_query_admission.StaleQueryAdmissionTests.test_new_admission_rechecks_grants tests.integration.relevance.federation.test_stale_query_admission.StaleQueryAdmissionTests.test_setup_cannot_admit_provider_after_deadline_or_grant_revocation tests.integration.substrate.operational_failures.test_query_availability tests.architecture.repository.test_accepted_operational_failure_adr tests.architecture.repository.test_accepted_semantic_snapshot_adr.AcceptedRelevanceAdrTests
+# 37 passed in 123.456 s.
+.venv/bin/python -m unittest tests.integration.substrate.operational_failures.test_query_settlement.QuerySettlementTests.test_completed_rejection_recovers_on_current_same_conversation_query tests.integration.substrate.operational_failures.test_query_settlement.QuerySettlementTests.test_failed_resolution_publication_rolls_back_receipt_and_withholds_normal tests.integration.substrate.operational_failures.test_query_settlement.QuerySettlementTests.test_success_and_unknown_remain_separate_even_for_same_conversation tests.integration.substrate.operational_failures.test_query_availability
+# Final capture-identity guards: 11 passed in 146.932 s.
+.venv/bin/python -u -m tools.development.reliability_rehearsal --plugin-root /Users/ivansivak/dev/projects/branespace_plugins --work-dir /private/tmp/branespace-query-availability-rd-20260928
+# Exit 0; normal installation/enablement/activation, grants, indexing, rebuild,
+# upgrade/settings review, dimension change, restart, journal overlap, queries,
+# plugin disable and unknown-query availability recovery all passed.
+# 17 deterministic local embedding calls; no network model calls.
+.venv/bin/python -m unittest tests.architecture.application.test_app_service_package_layout
+# 1 passed in 0.026 s, after registering the new query runtime module and the
+# already-present channel operational owner in the explicit layout inventory.
+.venv/bin/python -m unittest tests.architecture.repository.test_accepted_operational_failure_adr tests.architecture.repository.test_accepted_semantic_snapshot_adr.AcceptedRelevanceAdrTests tests.architecture.application.test_app_service_package_layout
+# Final architecture checks: 10 passed in 0.054 s.
+```
+
+Final Ruff check passed on all 13 changed Python files in this slice, and format
+check passed on the 12 production/test files (the existing rehearsal keeps its
+prior formatting). Scoped `git diff --check` passed. The engineering skill's
+read-only structure checker, with its default policy, passed separately for
+`app/services/operational_failures`, `app/services/relevance/query`,
+`app/services/relevance/runtime`, `data_layer/sqlite/operational_failures`,
+`app/server/features/operational_status` (all under `branespace/`),
+`tests/integration/substrate/operational_failures`,
+`tests/integration/relevance/federation`, `tests/unit/app/services/relevance`,
+`tests/architecture/repository`, and `tools/development`. Each command used
+`.venv/bin/python /Users/ivansivak/.agents/skills/elite-software-engineering/scripts/check_repository_structure.py --root <scope>`.
+No structural exception or limit increase was introduced.
+
+Intermediate failures were kept distinct from final results. An earlier
+65-test batch had 64 passes and one failure: moving preparation before dispatch
+initially lost the precise revoked-grant reason. The guard now retains that
+reason, and the exact failed test passes in the 37-test command above. The first
+eight-test availability run had one invalid stale-observation fixture: changing
+only diagnostic text did not create a new observation identity. It now advances
+the evidence revision and verifies actual compare-and-swap rejection. The layout
+check initially identified the other slice's existing `remote_channels/operational.py`
+as missing from its inventory; only that inventory was corrected, not the channel
+implementation. No broad gate was repeatedly rerun.
+
+The rehearsal log is `/private/tmp/branespace-query-availability-rd-20260928.log`;
+its disposable home and plugin copies remain in the adjacent directory. Injected
+failures deliberately emit safe diagnostics. There are no owned listening servers
+or unfinished test processes. All operations used temporary homes and copied
+plugin sources; the user's home, grants, active releases and running services
+were not changed. No live reindex, restart, paid call or uncertain-effect replay ran.
+
+Latency is a separate remaining limit, not hidden by this recovery change. The
+27 live successful query-operation durations ranged from 0.962 to 9.728 s,
+median 6.091 s; those receipts include orchestration and cannot identify model
+or database time individually. Three warm HTTP queries in the disposable
+two-conversation fixture took 0.8385, 0.8458 and 0.8358 s. These are descriptive
+samples, not a production load guarantee. A separate content-free profile of
+the disposable owner/provider paths found 15 provider database transactions and
+946 SQLite execute calls in one provider query; most provider time was loading
+the generation chain and repeatedly checking authority. In this runtime the
+plugin document cache includes an operation-scoped database controller in its
+key, so it reloads across query invocations. This identifies an optimization
+target, not authority to reuse data across unproved scopes or skip live grants.
+No cross-query permission cache or plugin algorithm change was introduced here.
+The profile script/log and owner/provider reports are in `/private/tmp/branespace-query-availability-profile.py`,
+`/private/tmp/branespace-query-availability-profile.log` and the rehearsal directory.
+The first profiling attempt incorrectly activated two Python 3.14 profilers at
+once and was refused before dispatch; separate successful passes corrected the
+instrumentation without changing product code.
+
+The substantive challenge pass checked cross-scope recovery, stale capture,
+atomic publication, retained-receipt recovery, original outcome preservation,
+and setup-versus-dispatch accounting. The exact-scope active capture is bounded
+to 128 records; it does not scan all historical events. Legacy records lacking
+proof and genuine uncertain effects remain inspectable and are never silently
+settled. The operator must restart Core when idle to load this Python change;
+normal new queries in the affected conversations can then publish recovery.
+Past successful queries are not replayed or retroactively used as fresh proof.
+
+This is focused R&D, not release qualification. No exhaustive suite, browser
+presentation rehearsal, artifact rebuild, compatibility repin or live recovery
+mutation ran. The existing test-tier inventory remains stale across unrelated
+R&D additions; the new regression module ran explicitly in the commands above.

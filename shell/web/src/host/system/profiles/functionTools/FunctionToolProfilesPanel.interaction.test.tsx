@@ -22,6 +22,8 @@ import {
   type FunctionToolLeafDependents as DependencyPage,
 } from "../../../../contracts/functionTools/functionTools";
 import type { OnboardingOperations, SequentialCompositionPresetV5 } from "../../../../contracts/onboarding/onboarding";
+import type { AgentDebuggerOperations } from "../../../../contracts/agents/agentDebugger";
+import { debuggerOverview } from "../debugger/agentDebugger.test.fixture";
 import type { FunctionToolProfileDetailsNavigationRequest } from "../../../../contracts/functionTools/profileNavigation";
 import { FunctionToolProfileToolsChangedError } from "../../../../contracts/functionTools/functionToolGrants";
 import { SystemProfilesPanel } from "../catalog/SystemProfilesPanel";
@@ -75,7 +77,7 @@ function savedToolProfile(input: Partial<FunctionToolProfile> & { readonly bindi
 
 function fixture(initial: readonly FunctionToolProfile[] = [], initialAgents: readonly SequentialCompositionPresetV5[] = [],
   savedLimits = { computerAllowance: 16, delegationLifetimeSeconds: 1800 },
-  profileDetailsRequest?: FunctionToolProfileDetailsNavigationRequest) {
+  profileDetailsRequest?: FunctionToolProfileDetailsNavigationRequest, agentDebugger?: AgentDebuggerOperations) {
   let agents = initialAgents;
   let savedTools = initial;
   let agentDefault: string | null = initialAgents[0]?.presetId ?? null;
@@ -129,6 +131,8 @@ function fixture(initial: readonly FunctionToolProfile[] = [], initialAgents: re
     setDefaultSequentialCompositionPreset: vi.fn().mockImplementation(async ({ presetId }) => { agentDefault = presetId; }),
     clearDefaultSequentialCompositionPreset: vi.fn().mockImplementation(async () => { agentDefault = null; }),
     deleteSequentialCompositionPreset: vi.fn(),
+    listNativeToolOptions: vi.fn().mockResolvedValue([]),
+    checkNativeToolCompatibility: vi.fn(),
   };
   const profiles = {
     listFunctionToolLeafDependents: vi.fn(),
@@ -189,6 +193,7 @@ function fixture(initial: readonly FunctionToolProfile[] = [], initialAgents: re
           operations={old as unknown as OnboardingOperations}
           agenticHost={undefined}
           onRunProfilesChanged={changed}
+          agentDebugger={agentDebugger}
           profileDetailsRequest={profileDetailsRequest}
           onProfileDetailsClose={closeDetails}
           runControls={runControls}
@@ -212,6 +217,32 @@ function change(_host: HTMLElement, label: string, value: string) {
 }
 
 describe("function-tool profiles in Settings", () => {
+  test.each(["function-tools", "ordinary"])("opens the debugger for the exact %s Agent without enabling capture", async family => {
+    const profile = family === "function-tools" ? GRANT_PROFILE : plainAgent();
+    const overview = debuggerOverview();
+    const operations: AgentDebuggerOperations = {
+      inspectProfile: vi.fn().mockResolvedValue({ ...overview, profile: { ...overview.profile,
+        presetId: profile.presetId, revision: profile.revision, displayName: profile.displayName }, runs: [] }),
+      inspectRequest: vi.fn(), setCapture: vi.fn(), clearCapture: vi.fn(),
+    };
+    const { host, profiles, old } = fixture(family === "function-tools" ? [GRANT_PROFILE] : [],
+      family === "ordinary" ? [plainAgent()] : [], undefined, undefined, operations);
+    await vi.waitFor(() => expect(host.querySelectorAll("[data-profile-id]")).toHaveLength(1));
+    const open = button(host, `Open Agent debugger for ${profile.displayName}`);
+    expect(operations.inspectProfile).not.toHaveBeenCalled();
+    open.focus(); open.click();
+    await vi.waitFor(() => expect(operations.inspectProfile).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      presetId: profile.presetId, expectedRevision: profile.revision,
+    })));
+    expect(document.body.textContent).toContain(`Agent debugger · ${profile.displayName}`);
+    expect(operations.setCapture).not.toHaveBeenCalled();
+    expect(operations.inspectRequest).not.toHaveBeenCalled();
+    expect(profiles.replaceFunctionToolProfile).not.toHaveBeenCalled();
+    expect(old.replaceSequentialCompositionPreset).not.toHaveBeenCalled();
+    button(document.body, "Close Agent debugger").click();
+    await vi.waitFor(() => expect(document.activeElement).toBe(open));
+  });
+
   test("searches profile names and models without changing saved profiles", async () => {
     const { host, profiles, old } = fixture([GRANT_PROFILE]);
     await vi.waitFor(() => expect(host.querySelectorAll("[data-profile-id]")).toHaveLength(1));
@@ -234,7 +265,7 @@ describe("function-tool profiles in Settings", () => {
     button(document.body, `View details for ${GRANT_PROFILE.displayName}`).click();
     grants.inspectFunctionToolGrants.mockRejectedValueOnce(new FunctionToolProfileToolsChangedError());
     button(document.body, "Review current permissions").click();
-    await vi.waitFor(() => expect(document.body.textContent).toContain("Tools changed."));
+    await vi.waitFor(() => expect(document.body.textContent).toContain("Tools or their model provider changed."));
     button(document.body, "Review profile tools").click();
     await vi.waitFor(() => expect(document.body.querySelector('.profile-wizard__progress')?.textContent).toContain("Tools & connections"));
     expect(document.body.querySelector<HTMLInputElement>('input[aria-label="Profile name"]')?.value).toBe(GRANT_PROFILE.displayName);
@@ -264,6 +295,31 @@ describe("function-tool profiles in Settings", () => {
     expect(current.closeDetails).not.toHaveBeenCalled();
     expect(current.profiles.replaceFunctionToolProfile).toHaveBeenCalledOnce();
     expect(current.profiles.createFunctionToolProfile).not.toHaveBeenCalled();
+    expect(current.grants.authorizeFunctionToolGrants).not.toHaveBeenCalled();
+  });
+
+  test("navigation recovery receives native operations from Settings and accepts freshly supported saved tools", async () => {
+    const profile = fixtureProfile({ functionToolBindings: [{ ...TOOL_OPTIONS[0]!, ordinal: 1 }],
+      imageGenerationProviderId: "image-provider", imageGenerationProviderPluginId: "image-plugin", imageGenerationModelId: "image-model" });
+    const current = fixture([profile], [], undefined, { id: 32, target: {
+      presetId: profile.presetId, expectedRevision: profile.revision, mode: "tools", computerAllowance: 16, delegationLifetimeSeconds: 1800,
+    } });
+    current.profiles.listFunctionToolOptions.mockResolvedValue({ ...OPTIONS, presetId: profile.presetId, presetRevision: profile.revision, options: [TOOL_OPTIONS[0]!] });
+    current.old.listNativeToolOptions.mockResolvedValue([{ capabilityName: "image.generate", providerId: "image-provider",
+      providerPluginId: "image-plugin", modelId: "image-model", compatibility: "supported" }]);
+    await vi.waitFor(() => expect(current.profiles.listFunctionToolOptions).toHaveBeenCalledOnce());
+    expect(current.old.listNativeToolOptions).not.toHaveBeenCalled();
+    expect(button(current.host, "Cancel").disabled).toBe(false);
+    button(current.host, "Next").click();
+    expect(current.host.querySelector('.profile-wizard__progress')?.textContent).toContain("Tools & connections");
+    expect(button(current.host, "Fetch image and Web tools").disabled).toBe(false);
+    button(current.host, "Fetch image and Web tools").click();
+    await vi.waitFor(() => expect(button(current.host, "Fetch image and Web tools").disabled).toBe(false));
+    button(current.host, "Next").click();
+    button(current.host, "Finish").click();
+    await vi.waitFor(() => expect(current.profiles.replaceFunctionToolProfile).toHaveBeenCalledOnce());
+    expect(current.old.listNativeToolOptions).toHaveBeenCalledOnce();
+    expect(current.old.checkNativeToolCompatibility).not.toHaveBeenCalled();
     expect(current.grants.authorizeFunctionToolGrants).not.toHaveBeenCalled();
   });
 

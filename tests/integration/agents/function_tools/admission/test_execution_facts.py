@@ -29,11 +29,13 @@ from branespace.kernel.domain.agents.sequential.contracts import (
 )
 from branespace.kernel.domain.agents.sequential.contracts.sequential_session_metadata import (
     SequentialAgentRunBinding,
-    sequential_function_tool_context_egress_scope_v4,
 )
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
 from branespace.kernel.domain.governance.permissions import RiskClass
 from branespace.kernel.domain.substrate.json_values import to_json_compatible
+from branespace.kernel.domain.tools.agent.authority.disclosure import (
+    sequential_function_tool_context_egress_scope_v5,
+)
 from branespace.kernel.domain.tools.agent.authority.scopes import (
     CONTEXTUAL_FUNCTION_TOOLS_PROFILE,
     FUNCTION_TOOLS_PROFILE,
@@ -57,7 +59,7 @@ class FunctionToolExecutionFactsTests(unittest.TestCase):
                     binding.payload["model_authority_scope_schema_id"],
                     binding.payload["model_tools_authority_scope"],
                 )
-                context = sequential_function_tool_context_egress_scope_v4(binding)
+                context = sequential_function_tool_context_egress_scope_v5(binding)
                 self.assertEqual(facts.binding_bytes, canonical_json_bytes(binding.payload))
                 self.assertEqual(facts.binding_digest, binding.digest)
                 self.assertEqual(
@@ -125,6 +127,9 @@ class FunctionToolExecutionFactsTests(unittest.TestCase):
             facts._replace(caller_plugin_id="fixture.other"),
             facts._replace(binding_digest="sha256:" + "0" * 64),
             facts._replace(binding_bytes=bytearray(facts.binding_bytes)),
+            facts._replace(memory_evidence_bytes=b"{}"),
+            facts._replace(memory_evidence_bytes=bytearray(b"{}")),
+            facts._replace(memory_evidence_bytes=b'{"x":1,"x":2}'),
             facts._replace(model_scope=facts.context_scope),
             facts._replace(context_scope=facts.context_scope._replace(payload_bytes=b"{}")),
             facts._replace(context_scope=facts.context_scope._replace(digest="sha256:" + "0" * 64)),
@@ -176,8 +181,8 @@ class FunctionToolExecutionFactsAdmissionTests(unittest.TestCase):
     def test_cold_handoffs_derive_scopes_but_hot_releases_reuse_expected_bytes(self):
         with patch.object(
             facts_module,
-            "sequential_function_tool_context_egress_scope_v4",
-            wraps=facts_module.sequential_function_tool_context_egress_scope_v4,
+            "sequential_function_tool_context_egress_scope_v5",
+            wraps=facts_module.sequential_function_tool_context_egress_scope_v5,
         ) as derive_scope:
             self.use_admitted_facts()
             self.assertEqual(derive_scope.call_count, 2)

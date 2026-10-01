@@ -36,6 +36,10 @@ class PreparedSequentialNativeTool:
     resolved: ResolvedAgentToolProviderOption = field(repr=False, compare=False)
 
 
+class NativeToolCompatibilityReviewRequired(RuntimeError):
+    """An exact saved tool choice lacks current observed compatibility."""
+
+
 def prepare_sequential_native_tool(
     *,
     home: Path,
@@ -58,9 +62,12 @@ def prepare_sequential_native_tool(
         model_id=model_id,
         _source_discovery=_source_discovery,
         _activation_candidates=_activation_candidates,
+        _include_unverified=True,
     )
     if resolved is None:
         return None
+    if resolved.option.availability == "unverified":
+        raise NativeToolCompatibilityReviewRequired("native_tool_compatibility_review_required")
     authority_type: type[ImageGenerationAuthorityScope] | type[WebSearchAuthorityScope]
     if capability_name == IMAGE_GENERATE_CAPABILITY_NAME:
         authority_type = ImageGenerationAuthorityScope
@@ -111,4 +118,8 @@ def prepare_sequential_native_tool(
     )
 
 
-__all__ = ("PreparedSequentialNativeTool", "prepare_sequential_native_tool")
+__all__ = (
+    "NativeToolCompatibilityReviewRequired",
+    "PreparedSequentialNativeTool",
+    "prepare_sequential_native_tool",
+)

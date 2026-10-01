@@ -60,6 +60,18 @@ _AUTHORITY_ID = "ai.branespace.crm.simple/supabase"
 
 
 class AppRelevanceFederationEndpointTests(unittest.TestCase):
+    def test_explicit_source_subset_reaches_existing_query_admission(self) -> None:
+        service = _QueryService(_accepted_result())
+        endpoint = AppRelevanceFederationEndpoint(query_service=service)
+        endpoint.query(
+            focus_session_id="00000000-0000-4000-8000-000000000001",
+            focus_turn_id=None,
+            max_results=4,
+            caller_coordinate="local-node:test",
+            source_plugin_ids=(_SOURCE_PLUGIN_ID,),
+        )
+        self.assertEqual(service.calls[0]["source_plugin_ids"], (_SOURCE_PLUGIN_ID,))
+
     def test_injected_query_service_is_called_once_and_returns_coordinator_federation(self) -> None:
         coordinated = _accepted_result()
         service = _QueryService(coordinated)

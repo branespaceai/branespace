@@ -35,6 +35,7 @@ from branespace.kernel.domain.models.model_inference_contextual import (
 )
 from branespace.kernel.domain.substrate.branes import RelationParticipant, RelationTargetType
 from branespace.kernel.domain.tools.agent.authority.scopes import (
+    INSTRUCTION_CONTEXT_FUNCTION_TOOLS_PROFILE,
     OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE,
 )
 from branespace.kernel.domain.tools.agent.execution.artifact_acquisition_facts import (
@@ -52,7 +53,10 @@ def read_acquired_artifacts(
     connection, *, app_home: Path, record: AgentSessionTurnRecord
 ) -> tuple[AgentSessionTurnAttachment, ...]:
     """Return only exact committed snapshots, independent of final Run success."""
-    if record.execution_profile != OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE:
+    if record.execution_profile not in {
+        OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE,
+        INSTRUCTION_CONTEXT_FUNCTION_TOOLS_PROFILE,
+    }:
         return ()
     if record.job_id is None or record.run_id is None:
         return ()

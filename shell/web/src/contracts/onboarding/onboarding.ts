@@ -275,10 +275,20 @@ export interface NativeToolOption {
   readonly providerId: string;
   readonly providerPluginId: string;
   readonly modelId: string;
+  readonly compatibility?: "supported" | "unverified";
+  readonly checkScopeDigest?: string | null;
 }
+
+export type NativeToolCompatibilityState = "supported" | "not_confirmed" | "outcome_unknown" | "unavailable" | "access_denied";
 
 export interface OnboardingOperations {
   listNativeToolOptions?(options?: { signal?: AbortSignal }): Promise<readonly NativeToolOption[]>;
+  checkNativeToolCompatibility?(input: Omit<NativeToolOption, "compatibility" | "checkScopeDigest"> & {
+    readonly operationId: string;
+    readonly expectedScopeDigest: string;
+    readonly allowBillableCheck: true;
+    readonly signal?: AbortSignal;
+  }): Promise<{ readonly operationId: string; readonly state: NativeToolCompatibilityState }>;
   inspectOnboarding(options?: { signal?: AbortSignal }): Promise<OnboardingSnapshot>;
   prepareProvider(input: {
     readonly providerKey: string;

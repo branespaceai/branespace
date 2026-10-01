@@ -200,6 +200,44 @@ def _fixture():
 
 
 class ProfileMetadataSnapshotTests(unittest.TestCase):
+    def test_contextual_view_metadata_is_detached_and_changes_are_detected(self):
+        from branespace.kernel.domain.capabilities.contract_declarations import (
+            CapabilityContractReference,
+        )
+        from branespace.kernel.domain.extensions.plugin_views import (
+            PluginViewOperationDeclaration,
+            PluginViewSubjectAccessDeclaration,
+            PluginViewToolResultAccessDeclaration,
+        )
+
+        reference = CapabilityContractReference(
+            "test.steward", "records.dml.v1", "sha256:" + "a" * 64
+        )
+        declarations = (
+            PluginViewSubjectAccessDeclaration("domain_record", "crm.contact.v2"),
+            PluginViewOperationDeclaration(
+                "records.read", "test.provider", "records.dml", reference
+            ),
+            PluginViewToolResultAccessDeclaration(
+                "test.provider", "records.dml", reference, "result"
+            ),
+        )
+        original = _fixture()
+        object.__setattr__(original[2], "payload", {"view_metadata": declarations})
+        snapshot = subject.capture_profile_metadata(*original)
+        first, second = snapshot.materialize(), snapshot.materialize()
+        for index, declaration in enumerate(declarations):
+            captured = first[2].payload["view_metadata"][index]
+            self.assertEqual(captured, declaration)
+            self.assertIsNot(captured, declaration)
+            self.assertIsNot(captured, second[2].payload["view_metadata"][index])
+        for index, name in enumerate(("record_type_id", "operation_id", "response_field")):
+            fresh = snapshot.materialize()
+            object.__setattr__(fresh[2].payload["view_metadata"][index], name, "changed")
+            with self.assertRaises(subject._ProfileMetadataUnavailable):
+                snapshot.require_matches(*fresh)
+        snapshot.require_matches(*second)
+
     def test_immutable_snapshot_carrier_rejects_object_setattr(self):
         snapshot = subject.capture_profile_metadata(*_fixture())
         for name in ("_tree", "_leaves", "_nodes"):

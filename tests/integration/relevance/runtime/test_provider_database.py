@@ -16,6 +16,7 @@ from branespace.data_layer.sqlite.extensions.plugins.migrations import (
     plugin_database_path,
     run_plugin_migrations,
 )
+from branespace.data_layer.sqlite.relevance.projections import provider_database as database_module
 from branespace.data_layer.sqlite.relevance.projections.provider_database import (
     RELEVANCE_PROVIDER_DATABASE_UNAVAILABLE_REASON,
     RelevanceProviderDatabaseMigration,
@@ -137,6 +138,61 @@ class RelevanceProviderDatabaseTests(unittest.TestCase):
         )
         with self.assertRaises(RelevanceProviderDatabaseUnavailable):
             controller.with_transaction(lambda _database: None)
+
+    def test_diagnostic_observer_failures_preserve_commit_rollback_and_uncertainty(self):
+        def fail():
+            raise RuntimeError("private diagnostic failure")
+
+        for failure_stage in ("start", "finish"):
+            for outcome in ("commit", "rollback", "unknown"):
+                with self.subTest(stage=failure_stage, outcome=outcome):
+                    controller = self._controller(RelevanceProviderDatabaseMode.MAINTENANCE)
+                    observer = fail if failure_stage == "start" else lambda: fail
+                    self.assertTrue(controller._set_transaction_observer(observer))
+                    identity = f"{failure_stage}-{outcome}"
+
+                    def work(database, identity=identity, outcome=outcome):
+                        database.execute(
+                            "INSERT INTO relevance_documents (document_id, body) VALUES (?, ?)",
+                            (identity, "synthetic"),
+                        )
+                        if outcome == "rollback":
+                            raise ValueError("actual provider failure")
+                        return "actual result"
+
+                    if outcome == "unknown":
+                        with (
+                            patch.object(
+                                database_module,
+                                "_run_transaction",
+                                side_effect=database_module._OutcomeUnknown,
+                            ),
+                            self.assertRaises(RelevanceProviderDatabaseUnavailable),
+                        ):
+                            controller.with_transaction(work)
+                    elif outcome == "rollback":
+                        with self.assertRaises(RelevanceProviderDatabaseUnavailable):
+                            controller.with_transaction(work)
+                    else:
+                        self.assertEqual(controller.with_transaction(work), "actual result")
+                    self.assertFalse(controller._set_transaction_observer(lambda: None))
+                    snapshot = controller.freeze_and_revoke()
+                    self.assertIsNone(controller._transaction_observer)
+                    expected = {
+                        "commit": "known_committed",
+                        "rollback": "known_rolled_back",
+                        "unknown": "outcome_unknown",
+                    }[outcome]
+                    self.assertEqual(snapshot.sessions[0].outcome.value, expected)
+                    reader = self._controller(RelevanceProviderDatabaseMode.READ)
+                    row = reader.with_transaction(
+                        lambda database, identity=identity: database.fetch_one(
+                            "SELECT body FROM relevance_documents WHERE document_id = ?",
+                            (identity,),
+                        )
+                    )
+                    self.assertEqual(row, ("synthetic",) if outcome == "commit" else None)
+                    reader.freeze_and_revoke()
 
     def test_read_mode_denies_writes_attach_and_foreign_threads(self) -> None:
         controller = self._controller(RelevanceProviderDatabaseMode.READ)

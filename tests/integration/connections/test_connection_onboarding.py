@@ -22,10 +22,17 @@ from branespace.app.services.governance.connections import (
     get_connection,
     onboard_connection,
 )
+from branespace.app.services.governance.connections.lifecycle.onboarding import (
+    SecretOnboardingPlan,
+    _write_secret_values,
+)
 from branespace.app.services.governance.connections.lifecycle.secret_cleanup import (
     is_generated_connection_secret_ref_shape,
 )
-from branespace.app.services.governance.secrets import SecretCommandError
+from branespace.app.services.governance.secrets import (
+    SecretCommandError,
+    SecretStoragePreconditionUnavailable,
+)
 from branespace.bootstrap.home.paths import ensure_home
 from branespace.data_layer.sqlite.database.manager import (
     connect_database,
@@ -48,7 +55,11 @@ from branespace.kernel.domain.substrate.secrets import (
     SecretRef,
     SecretValue,
 )
-from branespace.kernel.ports.substrate.secrets import SecretBackendUnavailable
+from branespace.kernel.ports.substrate.secrets import (
+    SecretBackendPreconditionUnavailable,
+    SecretBackendUnavailable,
+)
+from branespace.kernel.services.secrets.service import SecretService
 from tools.repository.repository_paths import REPOSITORY_ROOT as PROJECT_ROOT
 
 PLUGIN_SOURCE_ROOTS = (PROJECT_ROOT / "plugins",)
@@ -59,6 +70,42 @@ LOCAL_HTTP_EVENT_ORIGIN = {"surface": "local_http", "authority": "trusted_local_
 
 
 class ConnectionOnboardingTests(unittest.TestCase):
+    def test_vault_precondition_is_not_inferred_after_a_prior_secret_write(self) -> None:
+        for completed, generated in ((0, True), (1, True), (1, False)):
+            with self.subTest(completed=completed, generated=generated):
+                vault = RecordingSecretVault()
+                plans = tuple(
+                    SecretOnboardingPlan(
+                        requirement_name=f"key_{index}",
+                        secret_ref=SecretRef.parse(f"os:test.key_{index}"),
+                        secret_value=SecretValue(RAW_SECRET),
+                        operation="store",
+                        event_type=SECRET_STORED_EVENT_TYPE,
+                        generated=generated,
+                    )
+                    for index in range(completed + 1)
+                )
+                with (
+                    patch.object(
+                        vault, "store_secret", side_effect=[
+                            *([None] * completed),
+                            SecretBackendPreconditionUnavailable(RAW_SECRET),
+                        ],
+                    ) as write,
+                    self.assertRaises(SecretCommandError) as caught,
+                ):
+                    _write_secret_values(SecretService(vault=vault), plans)
+                self.assertEqual(write.call_count, completed + 1)
+                self.assertEqual(
+                    isinstance(caught.exception, SecretStoragePreconditionUnavailable),
+                    completed == 0,
+                )
+                self.assertEqual(
+                    vault.revealed_calls(),
+                    (("delete", "os:test.key_0", None),) if completed and generated else (),
+                )
+                self.assert_sanitized_exception(caught.exception, disallowed=(RAW_SECRET,))
+
     def test_onboard_connection_accepts_local_http_and_records_local_http_origins(
         self,
     ) -> None:

@@ -308,3 +308,19 @@ class OAuthMetadataHttpTests(unittest.TestCase):
         self.assertEqual(
             http._MetadataResponse(FakeTlsSocket(response(body)), lambda: 1).body(), body
         )
+
+    def test_set_cookie_is_discarded_unread_while_other_duplicates_still_reject(self):
+        cookies = ((b"Set-Cookie", b"a=1; Secure"), (b"set-cookie", b"b=2; HttpOnly"))
+        parsed = http._MetadataResponse(FakeTlsSocket(response(fields=cookies)), lambda: 1)
+        self.assertEqual(parsed.body(), b"{}")
+        self.assertNotIn("set-cookie", parsed.headers)
+        for fields in (
+            cookies + ((b"Vary", b"origin"), (b"Vary", b"accept")),
+            ((b"Set-Cookie", b"a=\x7f"),),
+            ((b"Set-Cookie", b"a=1"), (b"Content-Type", b"text/html")),
+        ):
+            with (
+                self.subTest(fields=fields),
+                self.assertRaises(http.OAuthMetadataTransportUnavailable),
+            ):
+                http._MetadataResponse(FakeTlsSocket(response(fields=fields)), lambda: 1).body()

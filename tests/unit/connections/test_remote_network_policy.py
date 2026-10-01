@@ -20,6 +20,7 @@ from tests.support.extensions.mcp_gateway import projection, public_dns
 class RemoteNetworkPolicyTests(unittest.TestCase):
     def test_canonical_endpoint_is_required_without_rewriting_granted_bytes(self):
         for endpoint, expected in (
+            ("https://mcp.example", ("mcp.example", 443)),
             ("https://mcp.example/endpoint", ("mcp.example", 443)),
             ("https://mcp.example:8443/a/%E2%82%AC", ("mcp.example", 8443)),
             ("https://xn--bcher-kva.example/a:b/%3A/", ("xn--bcher-kva.example", 443)),
@@ -30,7 +31,6 @@ class RemoteNetworkPolicyTests(unittest.TestCase):
             "http://mcp.example/a",
             "HTTPS://mcp.example/a",
             "https://MCP.example/a",
-            "https://mcp.example",
             "https://mcp.example:443/a",
             "https://mcp.example:0443/a",
             "https://mcp.example:0/a",
@@ -63,6 +63,33 @@ class RemoteNetworkPolicyTests(unittest.TestCase):
         ):
             with self.subTest(endpoint=endpoint), self.assertRaises(ValueError):
                 _exact_endpoint(endpoint)
+
+    def test_root_resource_keeps_exact_url_identity_through_network_pin(self):
+        policy = CatalogNetworkPolicy()
+        root = AgentToolRemoteEndpointProjection(
+            dict(projection().payload) | {"endpoint": "https://mcp.example"}
+        )
+        slash = AgentToolRemoteEndpointProjection(
+            dict(projection().payload) | {"endpoint": "https://mcp.example/"}
+        )
+        deadline = time.monotonic_ns() + 60_000_000_000
+        with patch("socket.getaddrinfo", side_effect=public_dns):
+            pin = policy.prepare(root, deadline_ns=deadline)
+            policy.require_current(pin, deadline_ns=deadline)
+            slash_pin = policy.prepare(slash, deadline_ns=deadline)
+        self.assertIs(pin.projection, root)
+        self.assertEqual(pin.projection.payload["endpoint"], "https://mcp.example")
+        self.assertEqual((pin.host, pin.port, pin.addresses), ("mcp.example", 443, ("8.8.8.8",)))
+        self.assertEqual(
+            (pin.host, pin.port, pin.addresses),
+            (
+                slash_pin.host,
+                slash_pin.port,
+                slash_pin.addresses,
+            ),
+        )
+        self.assertNotEqual(pin, slash_pin)
+        self.assertNotEqual(root.digest, slash.digest)
 
     def test_full_public_address_set_is_pinned_and_order_does_not_matter(self):
         policy = CatalogNetworkPolicy()

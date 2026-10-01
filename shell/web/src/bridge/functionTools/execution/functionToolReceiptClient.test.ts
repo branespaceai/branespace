@@ -1,5 +1,5 @@
 import { expect, test, vi } from "vitest";
-import { TEXT_FUNCTION_TOOLS, CONTEXTUAL_FUNCTION_TOOLS, OPTIONAL_CONTEXT_FUNCTION_TOOLS } from "../../../contracts/functionTools/functionTools";
+import { TEXT_FUNCTION_TOOLS, CONTEXTUAL_FUNCTION_TOOLS, OPTIONAL_CONTEXT_FUNCTION_TOOLS, INSTRUCTION_CONTEXT_FUNCTION_TOOLS } from "../../../contracts/functionTools/functionTools";
 import {
   receiptId,
   receiptPage,
@@ -32,7 +32,7 @@ function fixture() {
 }
 const query = { sessionId: receiptTurn.sessionId, turnId: receiptTurn.turnId };
 
-test.each([TEXT_FUNCTION_TOOLS, CONTEXTUAL_FUNCTION_TOOLS, OPTIONAL_CONTEXT_FUNCTION_TOOLS])(
+test.each([TEXT_FUNCTION_TOOLS, CONTEXTUAL_FUNCTION_TOOLS, OPTIONAL_CONTEXT_FUNCTION_TOOLS, INSTRUCTION_CONTEXT_FUNCTION_TOOLS])(
   "reads only metadata for %s and distinguishes unknown from failed", async (executionProfile) => {
   const f = fixture();
   f.get.mockResolvedValueOnce({ ...receiptPageResponse(), execution_profile: executionProfile });

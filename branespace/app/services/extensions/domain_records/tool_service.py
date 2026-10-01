@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import hashlib
 from collections.abc import Callable, Mapping
+from contextlib import nullcontext
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from threading import get_ident
@@ -15,6 +16,9 @@ from typing import Any
 from uuid import UUID, uuid5
 
 from branespace.app.services.extensions.runtime import MountedPluginRuntime
+from branespace.app.services.extensions.runtime.mounted.mounted_currentness import (
+    _borrow_published_runtime_sources,
+)
 from branespace.bootstrap.adapters.secrets.registry import default_secret_vault_registry
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
 from branespace.kernel.domain.domain_records.external_authority import (
@@ -44,6 +48,7 @@ from .authority import (
 from .catalog import (
     ActivatedDomainRecordType,
     DomainRecordCatalogUnavailable,
+    _list_activated_domain_record_types_from_sources,
     list_activated_domain_record_types,
 )
 from .commands import (
@@ -145,6 +150,7 @@ class PreparedDomainRecordService:
         self._roots = tuple(Path(root) for root in plugin_source_roots)
         self._runtime, self._plugin, self._vault = mounted_runtime, provider_plugin_id, vault
         self._scope = validate_domain_record_service_scope(scope)
+        self._source_inputs = None
         self._source = self._capture()
         allowed = {
             entry["record_type_id"]: entry["operations"] for entry in self._scope["record_access"]
@@ -165,19 +171,50 @@ class PreparedDomainRecordService:
         self.dependencies = self._source.dependencies
 
     def _capture(self) -> _Source:
-        records = tuple(
-            record
-            for record in list_activated_domain_record_types(
-                app_home=self._home,
-                plugin_source_roots=self._roots,
+        borrowed = nullcontext(None)
+        if self._runtime is not None:
+            runtime = self._runtime.loading_result_for_host(
+                app_home=self._home, source_roots=self._roots
             )
-            if record.declaring_plugin_id == self._plugin
-        )
+            borrowed = _borrow_published_runtime_sources(
+                home=self._home,
+                plugin_source_roots=self._roots,
+                mounted_runtime=self._runtime,
+                runtime=runtime,
+            )
+        with borrowed as inputs:
+            return self._capture_with_sources(inputs)
+
+    def _capture_with_sources(self, inputs) -> _Source:
+        previous = getattr(self, "_source", None)
+        if inputs is not None and inputs is self._source_inputs and previous is not None:
+            records = previous.records
+        else:
+            catalog = (
+                list_activated_domain_record_types(
+                    app_home=self._home, plugin_source_roots=self._roots
+                )
+                if inputs is None
+                else _list_activated_domain_record_types_from_sources(
+                    app_home=self._home, activation_candidates=inputs[1]
+                )
+            )
+            records = tuple(
+                record for record in catalog if record.declaring_plugin_id == self._plugin
+            )
         if not records:
             raise DomainRecordServiceUnavailable("domain_record_service_source_unavailable")
         selected = resolve_domain_record_authority(app_home=self._home, activated=records[0])
         dependencies = {("plugin", self._plugin)}
         if selected.is_core_local:
+            if (
+                previous is not None
+                and records is previous.records
+                and selected == previous.selected
+            ):
+                # Only immutable release facts are reused. Settings above are
+                # live; the namespace/mount guard surrounds this whole read.
+                return previous
             digest = local_domain_record_authority_coordinate_digest(records, selected=selected)
             egress = "none"
         elif selected.is_external and self._runtime is not None:
@@ -202,6 +239,8 @@ class PreparedDomainRecordService:
             )
         else:
             raise DomainRecordServiceUnavailable("domain_record_service_source_unavailable")
+        if previous is None:
+            self._source_inputs = inputs
         return _Source(records, selected, digest, egress, tuple(sorted(dependencies)))
 
     def _descriptor(self, source: _Source) -> Mapping[str, Any]:
@@ -232,7 +271,11 @@ class PreparedDomainRecordService:
 
     def require_current(self) -> None:
         try:
-            if self._descriptor(self._capture()) != self.authority_descriptor:
+            current = self._capture()
+            if (
+                current is not self._source
+                and self._descriptor(current) != self.authority_descriptor
+            ):
                 raise ValueError
         except Exception:
             raise DomainRecordServiceUnavailable("domain_record_service_source_changed") from None

@@ -20,7 +20,9 @@ import {
 import { SpatialPresentationMedia } from "../media/presentationMedia";
 import type { SpatialMediaTarget } from "../media/types";
 import { feedbackControls } from "../records/feedbackControls";
-import type { SpatialRendererInteraction } from "../scene/renderer/contracts";
+import { FeedbackVisibility } from "../filtering/feedbackVisibility";
+import { SpatialInstrumentBay } from "../instruments/instrumentBay";
+import type { SpatialRendererInteraction } from "../scene/renderer/host/contracts";
 import { SpatialCards } from "../presentation/cards";
 import { SpatialChrome } from "../presentation/chrome";
 import { cancelFrame, requestFrame } from "../presentation/dom";
@@ -30,7 +32,7 @@ import { SpatialReaderLayout } from "../presentation/readerLayout";
 import { rendererProjection } from "../presentation/rendererProjection";
 import { SpatialRecordNeighborhood, type RecordNeighborhoodChange } from "../records/neighborhood";
 import type { SpatialModuleOptions } from "./options";
-import "./spatial.css";
+import "../styles/spatial.css";
 import {
   requireSpatialSurface,
   semanticLineageSourceBraneIds,
@@ -84,6 +86,9 @@ class SpatialFallbackController implements Disposable {
   readonly #perspective: SpatialPerspective;
   readonly #records: SpatialRecordNeighborhood;
   readonly #presentationMedia: SpatialPresentationMedia;
+  readonly #feedbackVisibility: FeedbackVisibility;
+  readonly #feedbackVisibilitySubscription: Disposable | undefined;
+  #toolResultSubjects: readonly FeedbackSubject[] = [];
   #itemById = new Map<string, SpatialSemanticItem>();
   #satelliteById = new Map<string, SpatialSemanticNeighborhoodNode>();
   #items: readonly SpatialSemanticItem[] = [];
@@ -112,9 +117,39 @@ class SpatialFallbackController implements Disposable {
       surface.refreshSemanticNeighborhood?.();
       this.#records.invalidateDomainRecordProjection();
     }, () => this.scheduleLayout(), surface.composerRoot, surface.recoveryNotice, options.sourceName);
+    this.#feedbackVisibility = new FeedbackVisibility(() => {
+      if (this.#disposed) return;
+      const focused = document.activeElement;
+      this.rebuildCards();
+      this.#records.refreshFeedbackVisibility();
+      this.renderInspector();
+      this.syncRendererProjection();
+      this.updateStatus();
+      this.scheduleLayout();
+      if (focused instanceof HTMLElement && (!focused.isConnected || focused.closest("[hidden], [inert]")))
+        (this.#feedbackVisibility.control.hidden ? this.chrome.mode : this.#feedbackVisibility.control)
+          .focus({ preventScroll: true });
+    }, this.#abort.signal, () => this.options.feedback?.());
+    this.chrome.toolbar.append(this.#feedbackVisibility.control);
+    this.#feedbackVisibilitySubscription = options.subscribeFeedbackInvalidation?.(() => this.#feedbackVisibility.invalidate());
     this.#records = new SpatialRecordNeighborhood(
       options,
-      (change) => this.recordProjectionChanged(change)
+      (change) => this.recordProjectionChanged(change),
+      id => this.allowsContextualPresentation(id)
+        ? this.#feedbackVisibility.eligibleForAutomaticOffer(this.feedbackSubject(id)) : Promise.resolve(false),
+      id => this.allowsContextualPresentation(id) && this.#feedbackVisibility.allowsAutomaticOffer(this.feedbackSubject(id)),
+      {
+        controls: (subject, signal) => feedbackControls({
+          operations: () => options.feedback?.(), subject, signal, visibility: this.#feedbackVisibility,
+        }),
+        suppresses: subject => this.#feedbackVisibility.suppresses(subject),
+        subjectsChanged: subjects => {
+          if (this.#disposed || JSON.stringify(subjects) === JSON.stringify(this.#toolResultSubjects)) return;
+          this.#toolResultSubjects = subjects;
+          this.rebuildCards();
+          this.scheduleLayout();
+        },
+      },
     );
     this.#presentationMedia = new SpatialPresentationMedia(
       (request) => surface.resolveMessagePresentation(request),
@@ -163,6 +198,7 @@ class SpatialFallbackController implements Disposable {
       clearHover: () => {
         this.#hoveredId = undefined;
         this.#hoveredSatelliteId = undefined;
+        this.syncRendererInteraction();
       },
       hasSelection: () => this.#selectedId !== undefined || this.#selectedSatelliteId !== undefined,
       clearSelection: () => this.clearSelection(),
@@ -183,7 +219,19 @@ class SpatialFallbackController implements Disposable {
       return;
     }
     this.chrome.mount();
-    this.#records.mount(this.chrome.toolbar, this.chrome.root);
+    // Interactive views rest as instrument tiles while the full scene is up;
+    // the abort signal owns the bay's lifetime. A view in hand attaches the
+    // scene to the record particle it stands for.
+    new SpatialInstrumentBay(this.chrome.root, this.chrome.readerContextualLayer, this.#abort.signal, {
+      onProjectedChange: (article) => {
+        const satelliteId = article === undefined ? undefined : SpatialInstrumentBay.identityOf(article);
+        this.#perspective.setInstrument(
+          article === undefined || satelliteId === undefined ? undefined : { satelliteId, element: article },
+        );
+      },
+    });
+    this.#records.mount(this.chrome.toolbar, this.chrome.root,
+      this.chrome.readerContextualLayer, () => this.scheduleLayout());
     this.ensureDomainRecordCatalog();
     this.#perspective.mount(this.#abort.signal);
     const signal = this.#abort.signal;
@@ -234,6 +282,7 @@ class SpatialFallbackController implements Disposable {
     this.#disposed = true;
     this.#perspective.dispose();
     this.#abort.abort();
+    this.#feedbackVisibilitySubscription?.dispose();
     this.#presentationMedia.dispose();
     this.#records.dispose();
     this.#reader.dispose();
@@ -251,15 +300,22 @@ class SpatialFallbackController implements Disposable {
   }
 
   private snapshot(): SpatialViewProjection {
+    const targets = [...this.#satelliteById.keys(), ...this.#records.targets.keys()];
+    this.#feedbackVisibility.update(
+      this.surface.getSemanticFocus?.()?.sessionId ?? this.#neighborhood?.focusSessionId ??
+        this.#records.neighborhood?.focusSessionId,
+      [...targets.map(id => this.feedbackSubject(id)), ...this.#toolResultSubjects],
+    );
+    const visible = (id: string) => !this.#feedbackVisibility.suppresses(this.feedbackSubject(id));
     return {
       items: this.#items,
       itemById: this.#itemById,
-      satelliteById: this.#satelliteById,
+      satelliteById: new Map([...this.#satelliteById].filter(([id]) => visible(id))),
       neighborhood: this.#neighborhood,
       neighborhoodFreshness: this.#neighborhoodFreshness,
       itemProjectionAvailable: this.#itemProjectionAvailable,
       neighborhoodProjectionAvailable: this.#neighborhoodProjectionAvailable,
-      domainRecordTargetById: new Map(this.#records.targets),
+      domainRecordTargetById: new Map([...this.#records.targets].filter(([id]) => visible(id))),
       domainRecordNeighborhood: this.#records.neighborhood,
       domainRecordFreshness: this.#records.freshness,
       domainRecordRelevanceState: this.#records.relevanceState,
@@ -279,11 +335,19 @@ class SpatialFallbackController implements Disposable {
 
   private ensureDomainRecordCatalog(): void {
     this.#records.sync({
+      active: this.surface.isActive(),
       focus: this.surface.getSemanticFocus?.(),
       neighborhood: this.#neighborhood,
       neighborhoodFreshness: this.#neighborhoodFreshness,
       items: this.#items
     });
+  }
+
+  private allowsContextualPresentation(identity: string): boolean {
+    const target = this.#records.targets.get(identity)?.node;
+    return target !== undefined && (this.#records.neighborhood?.edges.some(edge =>
+      edge.targetRecordTypeId === target.recordTypeId && edge.targetRecordId === target.recordId &&
+      edge.targetRevision === target.revision && this.#reader.allowsContextualOffer(edge, this.#perspective.fullSpatial)) ?? false);
   }
 
   private recordProjectionChanged(change: RecordNeighborhoodChange): void {
@@ -761,6 +825,7 @@ class SpatialFallbackController implements Disposable {
       operations: () => this.options.feedback?.(),
       subject: () => this.feedbackSubject(identity),
       signal: this.#abort.signal,
+      visibility: this.#feedbackVisibility,
     });
   }
 

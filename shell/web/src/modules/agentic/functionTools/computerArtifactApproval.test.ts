@@ -6,7 +6,7 @@ import { ComputerArtifactApprovalControls } from "./computerArtifactApproval";
 import { FunctionToolRunControls } from "./functionToolControls";
 
 const disposals: (() => void)[] = [];
-afterEach(() => { disposals.splice(0).forEach(dispose => dispose()); document.body.replaceChildren(); });
+afterEach(() => { disposals.splice(0).forEach(dispose => dispose()); document.body.replaceChildren(); vi.useRealTimers(); });
 function deferred<T>() {
   let resolve!: (value: T) => void;
   const promise = new Promise<T>(done => { resolve = done; });
@@ -162,4 +162,83 @@ test("an owned Run without acquisition support stays quiet on content-free absen
   expect(f.root.hidden).toBe(true);
   expect(f.operations.decideComputerArtifact).not.toHaveBeenCalled();
   expect(f.attention).not.toHaveBeenCalledWith(true);
+});
+
+test("a transient background read failure cannot invent a file approval request", async () => {
+  vi.useFakeTimers();
+  const f = fixture();
+  f.operations.observeComputerArtifact.mockRejectedValueOnce(new Error("temporary read failure"))
+    .mockResolvedValueOnce({ state: "closed", revision: 1, review: null });
+  f.controls.start("turn");
+  await vi.advanceTimersByTimeAsync(0);
+  expect(f.root.hidden).toBe(true);
+  await vi.advanceTimersByTimeAsync(1_000);
+  expect(f.operations.observeComputerArtifact).toHaveBeenCalledTimes(2);
+  expect(f.root.hidden).toBe(true);
+  expect(f.attention).not.toHaveBeenCalledWith(true);
+  expect(f.operations.decideComputerArtifact).not.toHaveBeenCalled();
+});
+
+test("a persistent background read failure exposes recovery after bounded confirmation", async () => {
+  vi.useFakeTimers();
+  const f = fixture();
+  f.operations.observeComputerArtifact.mockRejectedValue(new Error("read unavailable"));
+  f.controls.start("turn");
+  await vi.advanceTimersByTimeAsync(4_999);
+  expect(f.root.hidden).toBe(true);
+  await vi.advanceTimersByTimeAsync(1);
+  expect(f.root.hidden).toBe(false);
+  expect(f.root.textContent).toContain("status could not be confirmed");
+  expect(f.button("Refresh status").hidden).toBe(false);
+  expect(f.operations.observeComputerArtifact).toHaveBeenCalledTimes(6);
+  expect(f.attention).not.toHaveBeenCalledWith(true);
+  await vi.advanceTimersByTimeAsync(10_000);
+  expect(f.operations.observeComputerArtifact).toHaveBeenCalledTimes(6);
+  expect(f.operations.decideComputerArtifact).not.toHaveBeenCalled();
+});
+
+test("read recovery presents a genuine request immediately and stops on disposal", async () => {
+  vi.useFakeTimers();
+  const f = fixture();
+  f.operations.observeComputerArtifact.mockRejectedValueOnce(new Error("temporary read failure"))
+    .mockResolvedValueOnce(pending("read"));
+  f.controls.start("turn");
+  await vi.advanceTimersByTimeAsync(1_000);
+  expect(f.root.textContent).toContain("Read this file?");
+  expect(f.button("Read file once").disabled).toBe(false);
+  expect(f.attention).toHaveBeenLastCalledWith(true);
+  f.controls.dispose();
+  const count = f.operations.observeComputerArtifact.mock.calls.length;
+  await vi.advanceTimersByTimeAsync(10_000);
+  expect(f.operations.observeComputerArtifact).toHaveBeenCalledTimes(count);
+  expect(f.operations.decideComputerArtifact).not.toHaveBeenCalled();
+});
+
+test("background file reviews release their holding read without cancelling a submitted decision", async () => {
+  vi.useFakeTimers();
+  const f = fixture();
+  const decision = deferred<FunctionToolDecisionState>();
+  f.operations.observeComputerArtifact.mockResolvedValueOnce(pending("read"))
+    .mockImplementation(options => options.waitMilliseconds === 0
+      ? Promise.resolve(pending("read")) : untilAborted(options.signal));
+  f.operations.decideComputerArtifact.mockReturnValueOnce(decision.promise);
+  f.controls.start("turn");
+  await vi.advanceTimersByTimeAsync(0);
+  expect(f.root.hidden).toBe(false);
+  f.button("Read file once").click();
+  const held = f.operations.observeComputerArtifact.mock.calls.at(-1)![0].signal!;
+  f.controls.setActive(false);
+  expect(held.aborted).toBe(true);
+  expect(f.operations.decideComputerArtifact.mock.calls[0]![0].signal!.aborted).toBe(false);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(f.operations.observeComputerArtifact).toHaveBeenCalledTimes(3);
+  expect(f.operations.observeComputerArtifact.mock.calls.at(-1)![0].waitMilliseconds).toBe(0);
+  await vi.advanceTimersByTimeAsync(4_999);
+  expect(f.operations.observeComputerArtifact).toHaveBeenCalledTimes(3);
+  decision.resolve("outcome_unknown");
+  await vi.advanceTimersByTimeAsync(0);
+  expect(f.root.textContent).toContain("will not be sent again");
+  f.controls.setActive(true);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(f.operations.decideComputerArtifact).toHaveBeenCalledTimes(1);
 });

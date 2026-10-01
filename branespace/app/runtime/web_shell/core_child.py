@@ -106,6 +106,7 @@ def _core_child_main(argv: list[str] | None = None) -> int:
             request_drain_signal=request_drain_signal,
             publish_ready=publish_ready,
             runtime_rollover_requested=lambda: runtime_rollover_latch.armed,
+            begin_request_drain=app.state.begin_request_drain,
         )
         return _CORE_RUNTIME_ROLLOVER_EXIT_CODE if runtime_rollover_completed else 0
     finally:

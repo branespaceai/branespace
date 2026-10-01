@@ -10,6 +10,7 @@ import type { PluginInventory, PluginLifecycleProjection } from "../../../contra
 import { UiAlert, UiKeyValueTable, UiLoadingIndicator } from "../../ui/UiPrimitives";
 import {
   PluginIcon,
+  PluginActivationBadge,
   lifecycleOperationLabel,
   pluginLifecycleActions,
   pluginLifecycleOperationAvailable,
@@ -164,7 +165,8 @@ function PluginDetailContent(props: {
           <tr><th scope="row">Source</th><td>{booleanLabel(plugin().sourceDiscovered)}</td></tr>
           <tr><th scope="row">Installed</th><td>{booleanLabel(plugin().installed)}</td></tr>
           <tr><th scope="row">Enabled</th><td>{booleanLabel(plugin().enabled)}</td></tr>
-          <tr><th scope="row">Activated</th><td>{booleanLabel(plugin().activated)}</td></tr>
+          <tr><th scope="row">Activation</th><td><PluginActivationBadge plugin={plugin()} inventory={props.inventory}
+            fallback={plugin().sourceOnly ? "Not required" : "Not installed"} /></td></tr>
           <tr><th scope="row">Runtime</th><td>{plugin().sourceOnly ? "Not required" : plugin().runtimeLoaded ? "Loaded" : "Not loaded"}</td></tr>
           <tr><th scope="row">Activation check</th><td>{plugin().sourceOnly ? "Not required" : plugin().preflightState === "eligible" ? "Ready" : plugin().preflightState === "blocked" ? "Needs attention" : "Not checked"}</td></tr>
         </UiKeyValueTable>

@@ -226,6 +226,7 @@ class _ChannelReceiver:
         self._queue = Queue(maxsize=128)
         self._guard = Condition()
         self._revoked = False
+        self._observation = None
 
     @property
     def active(self):
@@ -293,6 +294,27 @@ class _ChannelReceiver:
 
     def __reduce_ex__(self, protocol):
         raise TypeError("channel_receiver_not_serializable")
+
+
+def _declared_connection_type(runtime, plugin_id):
+    """The provider plugin's single declared connection type in its loaded release.
+
+    Ownership, activation currentness and the default connection are rechecked by
+    the host resolver on every use; zero or several declarations bind nothing.
+    """
+    from branespace.kernel.services.extensions.plugins.connection_type_catalog import (
+        DeclaredPluginConnectionTypeCatalog,
+    )
+
+    manifests = [
+        item.manifest
+        for item in runtime._published_activation_candidates or ()
+        if item.plugin_id == plugin_id and item.manifest is not None
+    ]
+    if len(manifests) != 1:
+        return None
+    declared = DeclaredPluginConnectionTypeCatalog.from_manifests(manifests).connection_types()
+    return declared[0].connection_type_id if len(declared) == 1 else None
 
 
 def _create_channel_receiver(*, route, direction, require_current, clock=None):
@@ -383,6 +405,7 @@ class _ChannelProviderCalls:
         )
         if self.participant is None:
             raise RemoteChannelUnavailable("channel_runtime_unavailable")
+        self.connection_type_id = _declared_connection_type(self.runtime, self.plugin_id)
 
     def require_current(self, capability_name, *, runtime_revision=None):
         from .queries import _channel_provider, _require_channel_grant
@@ -491,6 +514,8 @@ class _ChannelProviderCalls:
         )
         if handler is None or not handler.accepts_context:
             raise RemoteChannelUnavailable("channel_handler_unavailable")
+        observation = None if receiver is None else receiver._observation
+        reporter = None if observation is None else observation.reporter(envelope.invocation_id)
         with self.mounted.open_operation_scope() as lifetime:
 
             def current():
@@ -512,7 +537,13 @@ class _ChannelProviderCalls:
                 plugin_source_roots=self.roots,
                 vault=None,
                 enforce_bound_connection_type=True,
-                bound_connection_type_id=None,
+                # ADR-170 2026-09-28: transport calls may use only the default
+                # connection of the provider's own single declared type; setup
+                # calls receive no credentials.
+                bound_connection_type_id=(
+                    None if capability_name in CHANNEL_SETUP_CAPABILITIES
+                    else self.connection_type_id
+                ),
                 channel_receive_context=receiver,
                 operation_authority_guard=current,
                 pre_handler_check=lambda: None if current() else "channel_authority_unavailable",
@@ -522,6 +553,7 @@ class _ChannelProviderCalls:
                 response_validator=lambda value: validate(
                     capability_name, value, response=True
                 ),
+                _operational_result_reporter=reporter,
             )
         if (
             capability_name == CHANNEL_SETUP_ACTION_CAPABILITY
@@ -612,8 +644,11 @@ class _ChannelRouteTransport:
     def listen(self):
         from branespace.kernel.domain.governance.channel_transport import CHANNEL_RECEIVE_CAPABILITY
 
+        from .operational import capture_receive_observation
+
         try:
             self.require_current(CHANNEL_RECEIVE_CAPABILITY)
+            self.receiver._observation = capture_receive_observation(self)
             return self.calls.invoke(
                 CHANNEL_RECEIVE_CAPABILITY,
                 {"schema_version": 1, "route": self._route_payload()},
@@ -638,6 +673,11 @@ class _ChannelRouteTransport:
                         )
                 finally:
                     self.close()
+
+    def receive_admitted(self, connection, authority, message, scope):
+        observation = self.receiver._observation
+        if observation is not None:
+            observation.admitted(connection, authority, message, scope)
 
     def turn_admission(self, message):
         from .dtos import _ChannelTurnAdmission

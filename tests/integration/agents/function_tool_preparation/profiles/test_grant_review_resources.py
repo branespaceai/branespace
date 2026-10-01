@@ -8,12 +8,21 @@ from dataclasses import asdict, replace
 from unittest.mock import patch
 from uuid import uuid4
 
+from fastapi.testclient import TestClient
+
+from branespace.app.server.features.agents.sequential_agent_run_composition_presets.function_tool_grants import (
+    AppFunctionToolGrantReviews,
+)
+from branespace.app.services.agents.runs.sequential.callbacks.native.preparation import (
+    NativeToolCompatibilityReviewRequired,
+)
 from branespace.app.services.agents.sequential_presets import (
     function_tool_grant_reviews as reviews_module,
 )
 from branespace.app.services.agents.sequential_presets.function_tool_authority import (
     FunctionToolAuthorityConflict,
     FunctionToolAuthorityOutcomeUnknown,
+    FunctionToolAuthorityToolsChanged,
     FunctionToolAuthorityUnavailable,
     FunctionToolProfileAuthority,
 )
@@ -27,10 +36,20 @@ from branespace.kernel.domain.agents.presets.sequential_composition_presets impo
 from branespace.kernel.domain.substrate.json_values import to_json_compatible
 from branespace.kernel.domain.tools.agent.declarations.bindings import SavedToolBindingSet
 from branespace.kernel.services.permissions.scoped_grants import ScopedPermissionGrantService
+from branespace.surfaces.http.application.asgi import create_asgi_app
 from tests.integration.agents.function_tool_preparation.coordinators import (
     test_memory as memory_fixture,
 )
 from tests.integration.agents.function_tool_preparation.profiles import test_preparation as profile
+from tests.integration.agents.function_tool_preparation.profiles.test_model_preparation import (
+    upgrade_model_runtime,
+)
+from tests.integration.agents.function_tools.profiles.test_http_presets import (
+    AUTHORIZATION,
+    PATH,
+    services,
+)
+from tests.support.http.fakes import FakeAuthorityVerifier
 
 
 class FunctionToolGrantReviewResourceTests(unittest.TestCase):
@@ -166,6 +185,77 @@ class FunctionToolGrantReviewResourceTests(unittest.TestCase):
             service.revoke(**self.revoke_command(request, active, retained))
             self.assertEqual(len(harness.events.list_events()), len(after_authorize) + 1)
             self.assert_released(harness, memory=True)
+
+    def test_provider_upgrade_grant_review_reports_changed_profile_without_writes(self):
+        harness = self.harness()
+        registry, service, _, request = self.web_review(harness)
+        self.assertTrue(service.inspect(**request).inspection.requirements)
+        service.close()
+        registry.close()
+        upgrade_model_runtime(harness)
+        registry, _, _, request = self.web_review(harness)
+        endpoint = AppFunctionToolGrantReviews(
+            home=harness.home,
+            plugin_source_roots=(harness.root,),
+            mounted_runtime=harness.mounted,
+            remote_catalog=None,
+            presenter_registry=registry,
+            shell_origin=request["shell_origin"],
+        )
+        self.addCleanup(endpoint.close)
+        before = harness.events.list_events()
+        grants = SQLiteScopedPermissionGrantStore(harness.connection).list_grants()
+        with (
+            TestClient(
+                create_asgi_app(
+                    services=services(
+                        endpoint,
+                        verifier=FakeAuthorityVerifier(authority_scope=request["authority_scope"]),
+                    )
+                )
+            ) as client,
+            patch("socket.getaddrinfo", side_effect=AssertionError("Unexpected network lookup")),
+        ):
+            response = client.get(
+                f"{PATH}/{harness.preset.preset_id}/grant-requirements",
+                headers=AUTHORIZATION
+                | {
+                    "Origin": request["shell_origin"],
+                    "Branespace-Presenter-Session-Id": request["presenter_session_id"],
+                },
+                params={
+                    key: request[key]
+                    for key in (
+                        "expected_revision",
+                        "computer_allowance",
+                        "delegation_lifetime_seconds",
+                    )
+                },
+            )
+        self.assertEqual(response.status_code, 409, response.text)
+        self.assertEqual(response.json(), {"detail": "profile_tools_changed"})
+        self.assertEqual(response.headers["cache-control"], "no-store")
+        self.assertEqual(harness.events.list_events(), before)
+        self.assertEqual(SQLiteScopedPermissionGrantStore(harness.connection).list_grants(), grants)
+        self.assertEqual(harness.requests(), [])
+        self.assertFalse(harness.computer_calls.exists())
+
+    def test_native_compatibility_review_reason_survives_hosted_profile_preparation(self):
+        harness = self.harness(native=True)
+        _, service, _, request = self.web_review(harness)
+        before = harness.events.list_events()
+        with (
+            patch(
+                "branespace.app.services.agents.tools.preparation.profile."
+                "prepare_sequential_native_tool",
+                side_effect=NativeToolCompatibilityReviewRequired(),
+            ),
+            self.assertRaisesRegex(FunctionToolAuthorityToolsChanged, "^profile_tools_changed$"),
+        ):
+            service.inspect(**request)
+        self.assertEqual(harness.events.list_events(), before)
+        self.assertEqual(harness.requests(), [])
+        self.assertFalse(harness.computer_calls.exists())
 
     def test_duplicate_and_stale_profile_revocation_need_no_preparation(self):
         harness, service, request, _ = self.setup_review()

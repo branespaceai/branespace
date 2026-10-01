@@ -26,6 +26,9 @@ from branespace.app.services.agents.sessions.context.turn_context import (
     turn_binding,
 )
 from branespace.app.services.agents.sessions.lifecycle.commands import AgentSessionService
+from branespace.app.services.agents.tools.authority.execution_facts import (
+    function_tool_context_scope,
+)
 from branespace.bootstrap.adapters.object_store.local.store import LocalObjectStore
 from branespace.data_layer.sqlite.agents.conversation_turns.history import (
     conversation_history_before,
@@ -42,9 +45,7 @@ from branespace.data_layer.sqlite.substrate.branes.store import SQLiteBraneStore
 from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
 from branespace.data_layer.sqlite.substrate.relations.store import SQLiteRelationStore
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
-from branespace.kernel.domain.agents.sequential.contracts.sequential_session_metadata import (
-    sequential_function_tool_context_egress_scope_v4,
-)
+from branespace.data_layer.sqlite.transactions.write_queue import SQLiteWriterAdmissionTimeout
 from branespace.kernel.domain.agents.sessions.context_selection import (
     context_selection_event_payload,
 )
@@ -70,6 +71,14 @@ class FunctionToolTurnContextUnavailable(RuntimeError):
 class FunctionToolTurnContextOutcomeUnknown(RuntimeError):
     def __init__(self):
         super().__init__("function_tool_turn_context_outcome_unknown")
+
+
+class FunctionToolTurnContextPermissionRequired(FunctionToolTurnContextUnavailable):
+    """An exact model/context grant is absent; no Run has been admitted here."""
+
+
+class FunctionToolTurnContextStorageBusy(FunctionToolTurnContextUnavailable):
+    """An exact host writer admission timeout interrupted context preparation."""
 
 
 def prepare_function_tool_cli_turn(
@@ -173,8 +182,31 @@ def _prepare_function_tool_turn(
             )
     except TransactionOutcomeUnknownError:
         raise FunctionToolTurnContextOutcomeUnknown() from None
-    except Exception:
-        raise FunctionToolTurnContextUnavailable() from None
+    except FunctionToolTurnContextPermissionRequired:
+        raise
+    except Exception as error:
+        raise _context_failure(error) from None
+
+
+def _context_failure(error):
+    """Retain only host exception identities; text never supplies a diagnosis."""
+    current, seen, storage_busy = error, set(), False
+    for _ in range(8):
+        if current is None:
+            return (
+                FunctionToolTurnContextStorageBusy()
+                if storage_busy
+                else FunctionToolTurnContextUnavailable()
+            )
+        if id(current) in seen:
+            break
+        seen.add(id(current))
+        if isinstance(current, TransactionOutcomeUnknownError):
+            return FunctionToolTurnContextOutcomeUnknown()
+        storage_busy |= type(current) is SQLiteWriterAdmissionTimeout
+        current = current.__cause__ or current.__context__
+    # A cycle or truncated chain cannot prove a classified pre-Run failure.
+    return FunctionToolTurnContextUnavailable()
 
 
 def _prepare(
@@ -239,7 +271,9 @@ def _prepare(
             _require_selection(connection, profile, binding, claimed, origin, presenter_id)
             if function_tool_turn_context_events(connection, turn_id=claimed.turn_id):
                 raise ValueError
-            require_function_tool_context_authority(connection, profile=profile, binding=binding)
+            require_function_tool_context_authority(
+                connection, profile=profile, binding=binding, memory=memory
+            )
             blocks = sessions.read_submitted_text_blocks(
                 claimed=claimed, generation_id=claimed.claimed_generation_id
             )
@@ -318,11 +352,14 @@ def _prepare(
     return prepared
 
 
-def require_function_tool_context_authority(connection, *, profile, binding):
-    """The exact tool-aware model and v4 disclosure grants are conjunctive."""
+def require_function_tool_context_authority(connection, *, profile, binding, memory=None):
+    """The exact tool-aware model and v5 disclosure grants are conjunctive."""
     model = profile.agent.model
     grants = SQLiteScopedPermissionGrantStore(connection)
-    for scope in (model.authority_scope, sequential_function_tool_context_egress_scope_v4(binding)):
+    for scope in (
+        model.authority_scope,
+        function_tool_context_scope(binding, memory=memory),
+    ):
         record, _ = grants.get_current_with_event_revision(
             caller_plugin_id=binding.payload["agent_provider_plugin_id"],
             capability_name="model.infer",
@@ -335,12 +372,14 @@ def require_function_tool_context_authority(connection, *, profile, binding):
             or record.status is not ScopedPermissionGrantStatus.ACTIVE
             or record.authority_scope != scope.payload
         ):
-            raise FunctionToolTurnContextUnavailable()
+            raise FunctionToolTurnContextPermissionRequired()
 
 
 def require_function_tool_turn_context(connection, *, consent, rows):
     turn, profile = rows.turn, consent.profile
-    require_function_tool_context_authority(connection, profile=profile, binding=consent.binding)
+    require_function_tool_context_authority(
+        connection, profile=profile, binding=consent.binding, memory=consent.memory
+    )
     if (
         turn.conversation_authority_agent_provider_id
         != consent.binding.payload["agent_provider_id"]

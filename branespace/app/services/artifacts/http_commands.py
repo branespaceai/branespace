@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+import logging
 from collections.abc import Callable, Iterable
 from contextlib import suppress
 from datetime import datetime
@@ -17,6 +18,7 @@ from branespace.app.services.governance.local_access.http_setup import (
     timestamp_string,
     utc_now,
 )
+from branespace.data_layer.sqlite.database.manager import database_error_identity
 from branespace.kernel.domain.governance.command_idempotency import (
     CommandIdempotencyRecord,
     CommandIdempotencyReservationResult,
@@ -40,6 +42,40 @@ from .dtos import ArtifactImportResult, LocalHttpArtifactImportResult
 
 ARTIFACT_IMPORT_FAILURE_CATEGORY = "artifact_import"
 ARTIFACT_IMPORT_FAILURE_REASON = "command_failed"
+_LOGGER = logging.getLogger(__name__)
+
+
+def _report_import_failure(stage: str, error: Exception) -> None:
+    """Keep phase and closed error identities, never file, authority or exception prose."""
+    with suppress(Exception):
+        families, database_errors, seen = [], [], set()
+        current = error
+        for _ in range(8):
+            if current is None or id(current) in seen:
+                break
+            seen.add(id(current))
+            family = next(
+                (
+                    kind.__name__
+                    for kind in (OSError, ValueError, TypeError, RuntimeError)
+                    if isinstance(current, kind)
+                ),
+                "Exception",
+            )
+            families.append(family)
+            identity = database_error_identity(current)
+            if identity is not None:
+                name, code = identity
+                label = name if code is None else f"{name}:{code}"
+                if label not in database_errors:
+                    database_errors.append(label)
+            current = current.__cause__ or current.__context__
+        _LOGGER.warning(
+            "artifact_import_failure stage=%s exception_families=%s database_errors=%s",
+            stage,
+            ",".join(families),
+            ",".join(database_errors) or "unavailable",
+        )
 
 
 def import_artifact_from_local_http(
@@ -70,16 +106,20 @@ def import_artifact_from_local_http(
     }
     request_digest = command_idempotency_request_digest(scope=scope, payload=payload)
     now = clock()
-    reservation = reserve_command_idempotency(
-        home=home,
-        scope=scope,
-        idempotency_key=idempotency_key,
-        request_digest=request_digest,
-        selected_provider_id=None,
-        invocation_id=None,
-        now=timestamp_string(now),
-        expires_at=timestamp_string(now + IDEMPOTENCY_TTL),
-    )
+    try:
+        reservation = reserve_command_idempotency(
+            home=home,
+            scope=scope,
+            idempotency_key=idempotency_key,
+            request_digest=request_digest,
+            selected_provider_id=None,
+            invocation_id=None,
+            now=timestamp_string(now),
+            expires_at=timestamp_string(now + IDEMPOTENCY_TTL),
+        )
+    except Exception as exc:
+        _report_import_failure("reservation", exc)
+        raise
     if reservation.state is not CommandIdempotencyReservationState.RESERVED:
         return _duplicate_result(reservation)
 
@@ -93,10 +133,12 @@ def import_artifact_from_local_http(
             command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
             actor_id=actor_id,
         )
-    except ArtifactImportOutcomeUnknown:
+    except ArtifactImportOutcomeUnknown as exc:
         # The original reservation must continue to fence any possible commit.
+        _report_import_failure("graph", exc)
         raise
-    except ArtifactImportError:
+    except ArtifactImportError as exc:
+        _report_import_failure("graph", exc)
         with suppress(CommandIdempotencyCommandError):
             fail_command_idempotency(
                 home=home,
@@ -112,6 +154,9 @@ def import_artifact_from_local_http(
                 now=timestamp_string(clock()),
             )
         raise
+    except Exception as exc:
+        _report_import_failure("graph", exc)
+        raise
 
     try:
         completed = complete_command_idempotency(
@@ -125,10 +170,11 @@ def import_artifact_from_local_http(
             trace_event_sequence=None,
             now=timestamp_string(clock()),
         )
-    except CommandIdempotencyCommandError:
+    except CommandIdempotencyCommandError as exc:
+        _report_import_failure("completion", exc)
         raise ArtifactImportOutcomeUnknown(
             "artifact import outcome is unknown; inspect durable state before retrying."
-        ) from None
+        ) from exc
     return _completed_result(reservation, completed, artifact)
 
 

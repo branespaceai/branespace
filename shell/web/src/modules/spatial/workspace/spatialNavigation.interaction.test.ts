@@ -187,12 +187,13 @@ describe("Spatial semantic surface interaction", () => {
       expect(readerRoot.inert).not.toBe(true);
       expect(composerRoot.hidden).toBe(false);
       expect(composerRoot.inert).not.toBe(true);
+      // The feedback-visibility control belongs to the reader, not the scene.
       const fullSpatialControls = [
         ...container.querySelectorAll<HTMLButtonElement>(
-          ".spatial-toolbar .spatial-control:not(.spatial-control--primary)",
+          ".spatial-toolbar .spatial-control:not(.spatial-control--primary):not(.spatial-feedback-hidden)",
         ),
       ];
-      expect(fullSpatialControls).toHaveLength(5);
+      expect(fullSpatialControls).toHaveLength(6);
       expect(document.body.querySelector(".spatial-retrieval-retry")).toBeNull();
       expect(fullSpatialControls.every((control) => control.hidden)).toBe(true);
       const cards = [
@@ -560,6 +561,7 @@ describe("Spatial semantic surface interaction", () => {
     const navigateToTarget = vi.fn(async () => true);
     const surface: AgenticSpatialSurfaceV3 = {
       apiVersion: 3,
+      isActive: () => true,
       viewId: "view-current",
       readerRoot,
       composerRoot,
@@ -798,7 +800,10 @@ describe("Spatial semantic surface interaction", () => {
     expect(inspector.hidden).toBe(true);
     expect(inspector.textContent).toBe("");
 
+    // The scene opens clean: a preview the reader held does not carry over.
     mode.click();
+    expect(inspector.hidden).toBe(true);
+    card.dispatchEvent(new MouseEvent("mouseenter"));
     expect(inspector.hidden).toBe(false);
     expect(inspector.dataset.spatialInspectorState).toBe("preview");
     card.click();

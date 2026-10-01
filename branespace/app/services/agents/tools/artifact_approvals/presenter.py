@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import time
+from contextlib import suppress
 from dataclasses import dataclass
 from threading import Condition, current_thread
 
@@ -56,6 +57,7 @@ class ComputerArtifactApprovalPresenter:
         self._owner, self._thread = owner, current_thread()
         self._condition = Condition()
         self._snapshot = ComputerArtifactApprovalSnapshot(0, "idle", None)
+        self._closed_receipt: ComputerArtifactApprovalSnapshot | None = None
         self._commands, self._queued = {}, None
         self._running = self._in_flight = self._closed = False
         self._waiters = 0
@@ -133,15 +135,27 @@ class ComputerArtifactApprovalPresenter:
         if type(after_revision) is not int or after_revision < 0:
             self._unavailable()
         deadline = self._wait_deadline(wait_ms)
+        if wait_ms == 0:
+            return self._owner._active(lambda: self._read(after_revision))
         self._enter_waiter()
+        admitted = False
         try:
             while True:
-                snapshot = self._owner._active(lambda: self._read(after_revision))
-                if snapshot.approval_revision > after_revision or time.monotonic() >= deadline:
+                try:
+                    snapshot = self._owner._active(lambda: self._read(after_revision))
+                except ComputerArtifactApprovalUnavailable:
+                    with self._condition:
+                        if not admitted or self._closed_receipt is None:
+                            raise
+                        snapshot = self._closed_receipt
+                admitted = True
+                if (
+                    snapshot.approval_revision > after_revision
+                    or time.monotonic() >= deadline
+                    or snapshot.state == "closed"
+                ):
                     return snapshot
                 with self._condition:
-                    if self._closed:
-                        return self._snapshot
                     if self._snapshot.approval_revision == snapshot.approval_revision:
                         self._condition.wait(timeout=max(0, min(1, deadline - time.monotonic())))
         finally:
@@ -212,7 +226,7 @@ class ComputerArtifactApprovalPresenter:
 
     def _read(self, revision):
         with self._condition:
-            if revision > self._snapshot.approval_revision:
+            if self._closed or revision > self._snapshot.approval_revision:
                 self._unavailable()
             return self._snapshot
 
@@ -290,10 +304,24 @@ class ComputerArtifactApprovalPresenter:
 
     def close(self):
         with self._condition:
+            if self._closed:
+                return
+        try:
+            with suppress(Exception):
+                # Match registry -> condition lock order. Only an already
+                # admitted waiter may finish with this content-free receipt.
+                self._owner._active(lambda: self._close_delivery(deliver_receipt=True))
+        finally:
+            self._close_delivery(deliver_receipt=False)
+
+    def _close_delivery(self, *, deliver_receipt):
+        with self._condition:
             if not self._closed:
                 self._closed = True
                 self._owner._closed.set()
-                self._publish_locked("closed", self._snapshot.approval_id)
+                self._publish_locked("closed", None)
+                if deliver_receipt:
+                    self._closed_receipt = self._snapshot
                 if self._queued is not None:
                     self._complete_locked(self._queued, "unavailable")
                     self._queued = None

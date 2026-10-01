@@ -95,6 +95,13 @@ one utility. Keep header height modest and give the content the available space.
 Long content scrolls without clipping actions or overlays. Preserve correct
 focus return when a menu opens a dialog and when nested dialogs close.
 
+Profile access review keeps Review, Allow permissions, and return actions in the
+shared dialog footer, outside the scrolling permission list. Show the current
+review/allow/completion step and one primary next action. Keep exact destinations,
+risks, Run limits and consent disclosures visible; use standard disclosures for
+existing grants, remembered approvals and profile metadata. An uncertain change
+keeps its warning and explicit review action visible and never shows completion.
+
 Wizard warnings belong near the bottom, centered horizontally, above Back/Next
 with balanced margins. They remain readable without being interleaved with the
 step's form fields. While the final action runs, show a circular spinner in
@@ -273,6 +280,15 @@ preserves failure history and explains that a new attempt may repeat model work.
   their timers when leaving the conversation. Known permission, source setup
   and indexing problems remain immediately actionable. This grace changes
   presentation only: it neither proves a cause nor authorizes another request.
+- Distinguish incomplete coverage from a failed check. Exact owner-reported
+  query contention, indexing in progress, or proved source refresh pending
+  belongs in the existing Related disclosure or reader coverage controls with
+  an explicit refresh action, including when no related items are available.
+  Keep successful sources visible; do not turn pending sources into a composer
+  warning or silently claim complete coverage. A mixed response does not permit
+  automatic repetition of its already dispatched queries. Generic query failures
+  use the normal failure notice and retry availability; offer Review indexing
+  only when an owner-defined indexing problem actually requires attention.
 
 ## Themes, assets, and verification
 
@@ -284,8 +300,13 @@ skin. Diagnose ownership and clipping before introducing a skin-specific patch.
 
 The full spatial scene is a hologram lit by one token, `--spatial-hologram`,
 which each skin sets through `--br-spatial-hologram` and which falls back to
-the accent. Role colors still identify user and assistant branes; the hologram
-color owns the globe, rings, glows, links, brackets and ordinals. Decorative
+the accent. Role tints still tell user from assistant branes, but each skin
+sets them through `--br-spatial-user` and `--br-spatial-assistant` as soft
+members of the hologram's family, so the scene stays one colour with rare
+amber: `--spatial-attention` alone marks approval waits, tool beads, the live
+hand and cancellation. The hologram color owns the globe, rings, glows, links,
+brackets and ordinals, and every link thins with depth beyond the end the eye
+is on, so distant relations read as hairlines. Decorative
 scene furniture (the globe shell, rings, glows and link pulses) is named
 `spatial-atmosphere:*`, is never pickable, never depends on semantic results,
 and must never be mistaken for a semantic particle. The full scene is never
@@ -320,6 +341,12 @@ results, secrets or context selection cross it.
   the message to the provider that produced it, and one amber bead per tool
   attempt the browser observed. They never claim which earlier messages the
   model saw, because that selection is not a fact the Shell holds.
+- **The frame loop draws on demand.** The full scene heartbeats at thirty
+  frames a second for ambient motion only while someone is there: it pauses
+  while the page or pane is hidden, never runs under reduced motion, and
+  after ninety seconds without pointer, wheel or key input it rests, with the
+  idle orbit resting too, so a scene nobody is looking at costs nothing. The
+  next input, or the page coming back into view, wakes it.
 - **Run gyroscopes** ring the live result card while Core reports a turn as
   queued or running; this is the one layer allowed to keep the frame loop
   alive on its own. The rings spin and their axes precess; a ticked reticle
@@ -332,12 +359,104 @@ results, secrets or context selection cross it.
   Panes carry a slow scan band and a faint brightness waver in CSS, so
   projected light never looks perfectly steady; both stop under reduced
   motion.
-- **HUD callouts** snap a bracket reticle onto the hovered or selected card
-  and lead a line to a small plate: the turn's state and model, the tool
-  attempts the browser observed, artifact and attachment counts, a live
-  turn's elapsed time and the message's clock time. Progressive disclosure
-  keeps the scene quiet until a message is in focus; nothing on the plate is
-  inferred.
+- **HUD callouts** snap a bracket reticle onto the hovered, else selected,
+  card. Hovering a card or a related particle also leads a line to a compact
+  telemetry plate, smaller than the card it annotates, its body solid so the
+  lines crossing the scene stay behind it, one mono line per fact and no
+  title: position and state (`03 · PROMPT · COMPLETED`), pairing
+  and turn timing (`→ 04 · TURN 9.2 S · 15:39`, or `TURN 0:45 LIVE`), the
+  provider route with its egress class, tool attempts by name and outcome,
+  outputs (artifacts, attachments, approval waits, failure codes), and how
+  many related particles anchor to the message with the strongest score and
+  its source. A particle's plate states its kind, source, similarity and
+  anchoring messages, and what it carries. A selection alone shows only the
+  bracket, because the inspector owns the details; a line with nothing to
+  say is left out, and nothing on the plate is inferred.
+- **Related-brane callouts** bring the content of the strongest related
+  branes to the thing you hover, where it can be read. At most six plates,
+  ranked by similarity, stack on a short rail below the telemetry plate at
+  the hovered brane's own depth and width, so they are legible exactly when
+  the telemetry plate is. Each plate lifts off from its brane, deep in the
+  scene, and glides to its slot in a third of a second, strongest first,
+  keeping a thin tether to the brane's corner so the relation stays visible
+  in depth; once the last plate has landed the tethers settle to a faint
+  trace, since the lit relation edges already draw the same connections.
+  Reduced motion shows the stack in place with its traces. Each plate is a
+  target: a hover survives a short grace so the pointer can cross the gap
+  from the brane to the rail, hovering a plate keeps the stack, rests the
+  other plates and brightens its tether, and a click selects the brane it
+  stands for exactly as clicking that brane in the scene would. A
+  plate has two lines: the score with the message's ordinal and role
+  (`0.93 · 02 · YOU`) or with the particle's kind and source
+  (`0.85 · RESPONSE · SIMPLE CRM`), then the brane's own lead line. They are
+  hover-only like the telemetry plate, and every line is the brane's own
+  text or a projection fact. Both plates show detail by their size on
+  screen: narrower than about 170 px they keep their first two lines, wider
+  than about 210 px the related plates add the brane's own telemetry, with
+  the gap between so a drifting camera never makes them flicker.
+- **Kind symbology.** A particle's card carries a glyph before its eyebrow
+  in its own colour: a point for a message, a square for a module's record,
+  a ring for another source. Shape carries the class so colour stays free
+  for role and attention, and the bracket reticle on a record wears a tick
+  off its top-right corner, the cue that it opens a native dialog. Hovering
+  a record also threads it to the module card it came from, the way a reply
+  threads to its provider.
+- **Targeting keys.** In the full scene the arrow keys walk the bracket
+  reticle across the related particles in their ranked order, previewing
+  exactly as a hover would, Enter opens the targeted one and Escape lets it
+  go; each step is announced. Typing fields and modifier chords are left
+  alone.
+- **Orbit ticks.** Every cluster ring carries a tick at each of its branes'
+  bearings, and the shell wears a degree scale in the horizontal plane, a
+  longer tick every thirty degrees with zero toward +Z, which is where the
+  readout's azimuth reads 000°. Both are drawn from positions the layout
+  already holds and stay still while the rings turn.
+- **Refresh flicker.** When a projection update rebuilds a tile's words or a
+  particle's card, it flickers once and settles, so change is visible
+  without ambient noise. Off under reduced motion.
+- **Arrival ripples.** A message that has just landed in the scene spreads
+  one ring from its card that grows and dies away. It answers only a real
+  arrival, a primary the projection did not hold a moment ago; the first
+  projection is the baseline, and nothing spreads without animation.
+- **The table view.** The `T` key or the toolbar's Table view flies the
+  camera high above the pivot, looking down over the grid at the home
+  distance and keeping the current bearing: the war-table framing, with the
+  globe rising from the console.
+- **The instrument bay.** Interactive views from plugins rest in the full
+  scene as instrument tiles seated in round wells along the bottom edge
+  beside the Related dock,
+  each showing its title and attribution behind the glyph of an interactive
+  brane. Clicking a tile projects the view above the bay, capped at about
+  two fifths of the viewport, one at a time; clicking its title or pressing
+  Escape folds it back, and the host's own Expand still opens it
+  full-screen. The scene only tags and dresses the host's articles, so the
+  sandboxed frame never moves in the DOM and stays crisp and untinted. A
+  projected record view is an instrument in hand: a tether runs from the
+  pane's facing edge to the corner of the particle it stands for, the
+  bracket reticle rests on that particle, rack focus keeps it and its
+  relations sharp, and the idle orbit waits until the view folds.
+- **Lines build themselves.** The HUD leader, the related stack's rail and
+  the instrument tether draw in from their origin over the same beat as the
+  plate or view they belong to, segment by segment, and a stack tether grows
+  out of its plate as the plate flies. Without animation every line is
+  complete on its first frame. Instrument text, the readout, lamps, eyebrows,
+  tiles and the canvas plates, takes one token, `--spatial-instrument-font`,
+  which every skin points at B612, the open cockpit-screen face, self-hosted
+  from the public folder with its licence beside it and the system mono
+  stack behind it; the readout keeps tabular figures so its numbers hold
+  still. The renderer waits briefly for the face before its first plates.
+- **The annunciator.** Under the readout, one lamp per subsystem state Core
+  reports, in a fixed order: `INDEX`, `GRANT`, `SRC`, `APPR`, `PROV`, `OUTC`.
+  Off lamps are dim outlines; work in progress is lit in the hologram
+  colour; only a state that needs a person is caution, in the scene's amber,
+  and the compass ring takes the master caution with it. Each lamp's tooltip
+  is the plain sentence behind it, and none of them infers a cause: the
+  provider lamp reads the latest turn's own failure code, the outcome lamp a
+  turn Core left unknown.
+- **Index sweep.** While Core reports relevance work still pending for the
+  view, a radar sweep turns around the globe and the readout says
+  `indexing`; both stop the moment Core reports the work settled. The sweep
+  never says what will be found, only that looking is still in progress.
 - **The instrument frame** makes the scene read as a console rather than a
   picture. A readout in the top-left corner shows the camera's bearing around
   the orbit pivot (azimuth, elevation and distance, with a compass needle)
@@ -351,14 +470,38 @@ results, secrets or context selection cross it.
   real elapsed time, one revolution per minute. Both are facts, never
   atmosphere: the dial is empty when there are no messages and the hand
   disappears when the turn settles.
+- **Rack focus and lens texture** are the scene's optics, WebGPU only. Rack
+  focus follows what the HUD frames (the hovered particle or card, else the
+  selected card) and keeps its relations in focus with it: the focus and
+  every brane related to it (relations by similarity, plus the pairing
+  prompt or reply) each project a soft screen-space island from their live
+  footprints, and only what lies outside every island dissolves into a
+  half-resolution blur. The CSS3D cards soften by the same falloff through
+  `--spatial-focus-blur`, so the DOM and GPU layers read as one image, while
+  the HUD and the callouts render in their own overlay pass composited after
+  the optics and never blur. The scene is transparent and most of its light
+  writes no depth, so a depth-based pass could not tell a link at the card's
+  distance from the backdrop; the islands are projected from footprints
+  instead and rack in or out over a third of a second (instantly under
+  reduced motion). On dark skins a lens texture adds a faint chromatic
+  fringe toward the edges, horizontal streaks drawn out of hot light, and
+  static scanlines three device pixels apart; light skins keep a clean
+  image, as with fog. WebGL renders without any of it.
 - **Reactive particles** answer the pointer. Hovering a related particle (or
   a message) lights its relation edges from the hovered end, and a hot scan
-  pulse leaves that end and travels each edge to the other; a bracket reticle
+  pulse leaves that end and travels each edge to the other. Every edge, and
+  every provenance thread, leaves as a lifted arc, perpendicular to its
+  chord in the screen plane and bulging toward the camera's up, so links read
+  as trajectories and crossings separate in height; an edge carries its
+  similarity as light, the strongest full and the weakest under half. A
+  bracket reticle
   snaps onto the hovered particle from slightly outside and holds, and stays
   on the selected particle while the inspector is open. Every edge and pulse
   is a real relation from the projection; nothing is drawn for a particle
   without one. Reduced motion keeps the lit edge and the reticle but shows no
-  pulse and no snap. The Related dock item glows in step through the same
+  pulse and no snap. Entering the scene clears any preview the reader still
+  held under the pointer, so it opens with nothing lit; a selection made in
+  the reader is a deliberate act and stays. The Related dock item glows in step through the same
   hover state.
 
 Message cards in the scene are glanceable tiles, not reading surfaces. A
@@ -399,6 +542,50 @@ qualified contributions, retain a card if any reaches the cutoff; never average
 scores or reorder results. Preserve the slider and explicit loading of more
 results when no loaded card matches. This filter does not alter the full spatial
 scene or the provider's whole-conversation matching scope.
+
+Confirmed **Strong** negative feedback hides that exact related item in the
+assessed conversation until the feedback changes or is undone. Show a compact
+**Hidden by feedback (N)** control to reveal hidden items and their existing
+feedback controls. This is separate from the Minimum cosine filter and provider
+rank: weaker negatives lower priority according to the provider, while the
+strong visibility choice is local to that conversation and target version.
+Do not hide from optimistic, stale or uncertain feedback. Preserve the existing
+items and their order when temporarily revealing them; never turn a hide into
+deletion or Agent-context selection.
+
+Apply this feedback visibility in both the reader's related cards and the full
+scene's related particles and dock. An independently opened interactive view
+stays open until explicitly closed; hiding its suggestion does not discard a
+draft or change its source authority.
+
+Plugin-owned interactive views belong in the Related area beside semantic
+cards. Keep opened views in stable containers so ranking refreshes, filtering
+and expansion cannot reload their frames or discard local controls and drafts.
+The trusted host owns the title, attribution, consent, expansion, close and
+revocation controls; the plugin owns the chart, table or workflow inside the
+frame. Existing CRUD card actions remain available. Opening a view does not
+approve a mutation, and a report card must state
+snapshot and partial-result coverage rather than imply live or complete data.
+For a related type whose only reading interface is contextual, the Shell may
+offer the highest-ranked visible candidate directly as a trusted consent card.
+It reads no record and loads no executable view before the existing renderer
+consent. Offer at most one automatically, respect the three-view limit, do not
+steal focus, and remember explicit dismissal for that conversation. Feedback
+visibility applies before making the offer.
+
+Completed tool-result views use the same stable Related region. Their offers
+come from exact completed tool provenance in the selected conversation, so a
+semantic cutoff must not hide them. Attribute the plugin and capture time, ask
+for renderer/source/conversation consent before mounting, and describe retained
+rows as a snapshot. Grouping, filtering and sorting are local interactions.
+Respect the shared three-open-view limit. Close releases the renderer and leaves
+a compact particle with an explicit Open action; revocation keeps that particle
+and requires consent again. Use the existing contextual feedback controls and
+shared Hidden by feedback reveal/undo mechanism for these immutable results. A
+confirmed Strong negative hides the result and closes its read-only renderer;
+revealing it restores the card without automatically reopening the frame.
+Changed source authority or renderer release invalidates the grant. Existing
+record cards and CRUD controls keep their own semantics.
 
 Use the canonical [brand assets](../../../../../shell/web/README.md#brand-assets)
 and preserve their proportions and original colors.

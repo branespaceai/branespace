@@ -61,7 +61,9 @@ export class SpatialNeighborhoodController {
     // Switching views does not change the observed corpus or authority. Keep
     // a settled result; inactive invalidations still clear its key below.
     if (this.#queryKey === undefined) {
-      this.#freshness = this.#projection === null ? "unavailable" : "refreshing";
+      const pendingFocus = typeof this.options.query === "function" &&
+        (this.options.getSession()?.turns.length ?? 0) > 0;
+      this.#freshness = this.#projection !== null || pendingFocus ? "refreshing" : "unavailable";
     }
     this.options.onChange();
   }

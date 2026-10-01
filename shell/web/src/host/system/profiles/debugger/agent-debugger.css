@@ -1,0 +1,29 @@
+@layer br.layout {
+  .agent-debugger .br-dialog-window__body { overflow: auto; }
+  .agent-debugger__capture { display: flex; align-items: center; flex-wrap: wrap; gap: .8rem; }
+  .agent-debugger__capture .br-switch-row { gap: .5rem; }
+  .agent-debugger__capture-note { max-width: 80ch; line-height: 1.5; }
+  .agent-debugger__selection { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: .8rem; }
+  .agent-debugger .ui-key-value-table td { overflow-wrap: anywhere; white-space: pre-wrap; }
+  .agent-debugger-graph__canvas { overflow: auto; max-height: 21rem; border-block: 1px solid var(--br-border); margin-block: .8rem; }
+  .agent-debugger-graph__svg { display: block; }
+  .agent-debugger-graph__svg marker path { fill: var(--br-text-muted); }
+  .agent-debugger-graph__edge { fill: none; stroke: var(--br-text-muted); stroke-width: 1.2; }
+  .agent-debugger-graph__node { cursor: pointer; }
+  .agent-debugger-graph__node rect { fill: var(--br-raised); stroke: var(--br-border); }
+  .agent-debugger-graph__node[data-selected] rect { stroke: var(--br-primary); stroke-width: 2; }
+  .agent-debugger-graph__node text { fill: var(--br-text); font-family: var(--br-font-ui); font-size: 12px; }
+  .agent-debugger-graph__node .agent-debugger-graph__kind { fill: var(--br-text-muted); font-size: 10px; }
+  .agent-debugger-graph__inspection { display: grid; grid-template-columns: minmax(9rem, 25%) minmax(0, 1fr); gap: 1rem; }
+  .agent-debugger-graph__index { display: flex; flex-direction: column; align-items: stretch; gap: .2rem; max-height: 25rem; overflow: auto; }
+  .agent-debugger-graph__index button { justify-content: flex-start; text-align: left; white-space: normal; overflow-wrap: anywhere; }
+  .agent-debugger-graph__index button[aria-pressed="true"] { color: var(--br-primary); background: var(--br-inset); }
+  .agent-debugger-graph__details { min-width: 0; }
+  .agent-debugger-graph__details h3 { margin: .3rem 0 .7rem; font-size: .9rem; font-weight: 600; }
+  .agent-debugger-graph__details pre { margin: .4rem 0; padding: .8rem; background: var(--br-inset); border-radius: .4rem; font-family: var(--br-font-mono); font-size: .75rem; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 24rem; overflow: auto; }
+  .agent-debugger-graph__connections { margin-top: .8rem; color: var(--br-text-muted); font-size: .75rem; overflow-wrap: anywhere; }
+  @media (max-width: 650px) {
+    .agent-debugger__selection, .agent-debugger-graph__inspection { grid-template-columns: minmax(0, 1fr); }
+    .agent-debugger-graph__index { max-height: 10rem; }
+  }
+}

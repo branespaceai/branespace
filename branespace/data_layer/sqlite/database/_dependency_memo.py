@@ -1,6 +1,6 @@
 """Bounded reuse of pure SQLite reconstruction after every exact SQL read is renewed.
 
-Only the two explicit historical reconstruction adapters use this private helper.
+Only explicit historical reconstruction adapters use this private helper.
 It does not carry currentness, permission, readiness or callback authority. Each
 consumer owns its cache, limits, snapshot envelope and successful-result rule.
 """
@@ -62,6 +62,12 @@ class _ReplayReader:
         self.reads = {}
         self.retained_bytes = 0
         self.cacheable = True
+
+    @property
+    def in_transaction(self):
+        # Captures are created only inside the consumer's existing snapshot.
+        # Nested pure readers can recognize it without issuing transaction SQL.
+        return self._connection.in_transaction
 
     def __getattr__(self, name):
         raise _Uncacheable

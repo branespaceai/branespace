@@ -3,6 +3,30 @@ import { SpatialChrome } from "./chrome";
 
 afterEach(() => { document.body.innerHTML = ""; });
 
+describe("SpatialChrome annunciator", () => {
+  test("renders one lamp per state with its reason, and the ring takes the master caution", () => {
+    const abort = new AbortController();
+    const container = document.createElement("section");
+    document.body.append(container);
+    const chrome = new SpatialChrome(container, abort.signal, vi.fn(), vi.fn());
+    chrome.mount();
+    chrome.setAnnunciator([
+      { id: "index", label: "INDEX", state: "lit", reason: "Relevance work is still pending for this view." },
+      { id: "approval", label: "APPR", state: "caution", reason: "A turn is waiting for your approval." },
+    ]);
+    const lamps = [...chrome.readout.querySelectorAll<HTMLElement>(".spatial-annunciator__lamp")];
+    expect(lamps.map((lamp) => [lamp.dataset.lamp, lamp.dataset.state, lamp.textContent])).toEqual([
+      ["index", "lit", "INDEX"],
+      ["approval", "caution", "APPR"],
+    ]);
+    expect(lamps[1]?.title).toBe("A turn is waiting for your approval.");
+    expect(chrome.readout.dataset.caution).toBe("true");
+    chrome.setAnnunciator([{ id: "index", label: "INDEX", state: "off", reason: "Relevance index settled." }]);
+    expect(chrome.readout.querySelectorAll(".spatial-annunciator__lamp")).toHaveLength(1);
+    expect(chrome.readout.dataset.caution).toBe("false");
+  });
+});
+
 describe("SpatialChrome instrument readout", () => {
   test("formats bearing and counts, turns the compass needle, and hides outside a scene", () => {
     const abort = new AbortController();
@@ -20,7 +44,7 @@ describe("SpatialChrome instrument readout", () => {
       distance: 14.25,
       messages: 12,
       related: 8,
-      sources: 1,
+      sources: 1, indexing: false
     });
     expect(chrome.readout.hidden).toBe(false);
     const values = [...chrome.readout.querySelectorAll(".spatial-readout__value")].map((node) => node.textContent);
@@ -30,7 +54,9 @@ describe("SpatialChrome instrument readout", () => {
     const needle = chrome.readout.querySelector(".spatial-readout__needle")?.parentElement;
     expect(needle?.getAttribute("transform")).toBe("rotate(12)");
 
-    chrome.setReadout({ azimuthDegrees: 0, elevationDegrees: 4, distance: 9, messages: 1, related: 0, sources: 0 });
+    chrome.setReadout({ azimuthDegrees: 0, elevationDegrees: 4, distance: 9, messages: 1, related: 0, sources: 0, indexing: true });
+    expect(chrome.readout.querySelector(".spatial-readout__counts")?.textContent).toContain(" · indexing");
+    chrome.setReadout({ azimuthDegrees: 0, elevationDegrees: 4, distance: 9, messages: 1, related: 0, sources: 0, indexing: false });
     expect([...chrome.readout.querySelectorAll(".spatial-readout__value")].map((node) => node.textContent))
       .toEqual(["000°", "+04°", "9.0"]);
     expect(chrome.readout.querySelector(".spatial-readout__counts")?.textContent)

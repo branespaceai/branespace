@@ -19,6 +19,8 @@ from branespace.kernel.domain.tools.agent.authority.run_admission import (
 from branespace.kernel.domain.tools.agent.authority.scopes import (
     CONTEXTUAL_FUNCTION_TOOLS_PROFILE,
     FUNCTION_TOOLS_PROFILE,
+    INSTRUCTION_CONTEXT_FUNCTION_TOOLS_PROFILE,
+    INSTRUCTION_CONTEXT_MODEL_TOOLS_SCOPE_ID,
     OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE,
     OPTIONAL_CONTEXT_MODEL_TOOLS_SCOPE_ID,
     RESULT_DISCLOSURE_CLASS,
@@ -50,6 +52,9 @@ TOOL_OPERATION_APPROVAL_SCHEMA_ID = "agent.run.tool_operation_approval.v1"
 TOOL_REMOTE_OPERATION_APPROVAL_SCHEMA_ID = "agent.run.remote_tool_operation_approval.v1"
 TOOL_DELEGATED_OPERATION_APPROVAL_SCHEMA_ID = "agent.run.tool_delegated_operation_approval.v1"
 TOOL_REMEMBERED_OPERATION_APPROVAL_SCHEMA_ID = "agent.run.tool_remembered_operation_approval.v1"
+TYPED_TOOL_REMEMBERED_OPERATION_APPROVAL_SCHEMA_ID = (
+    "agent.run.typed_tool_remembered_operation_approval.v1"
+)
 TOOL_DELEGATION_ALLOWANCE_SCHEMA_ID = "agent.run.tool_delegation_allowance.v1"
 TOOL_APPROVAL_EVENT_SOURCE = "kernel.agent_tools"
 TOOL_APPROVAL_EVENT_TYPE = "kernel.agent_tool.operation_approval.transitioned"
@@ -200,6 +205,7 @@ def _common(value: Mapping[str, Any], schema_id: str) -> None:
     if value["execution_profile"] not in (
         FUNCTION_TOOLS_PROFILE,
         CONTEXTUAL_FUNCTION_TOOLS_PROFILE,
+        INSTRUCTION_CONTEXT_FUNCTION_TOOLS_PROFILE,
         OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE,
     ):
         _invalid()
@@ -230,10 +236,10 @@ class ToolOperationApproval:
             isinstance(snapshot, Mapping)
             and snapshot.get("schema_id") == TOOL_DELEGATED_OPERATION_APPROVAL_SCHEMA_ID
         )
-        remembered = (
-            isinstance(snapshot, Mapping)
-            and snapshot.get("schema_id") == TOOL_REMEMBERED_OPERATION_APPROVAL_SCHEMA_ID
-        )
+        remembered = isinstance(snapshot, Mapping) and snapshot.get("schema_id") in {
+            TOOL_REMEMBERED_OPERATION_APPROVAL_SCHEMA_ID,
+            TYPED_TOOL_REMEMBERED_OPERATION_APPROVAL_SCHEMA_ID,
+        }
         remote = (
             isinstance(snapshot, Mapping)
             and snapshot.get("schema_id") == TOOL_REMOTE_OPERATION_APPROVAL_SCHEMA_ID
@@ -257,7 +263,7 @@ class ToolOperationApproval:
             value,
             TOOL_DELEGATED_OPERATION_APPROVAL_SCHEMA_ID
             if delegated
-            else TOOL_REMEMBERED_OPERATION_APPROVAL_SCHEMA_ID
+            else snapshot["schema_id"]
             if remembered
             else TOOL_REMOTE_OPERATION_APPROVAL_SCHEMA_ID
             if remote
@@ -311,6 +317,7 @@ class ToolOperationApproval:
             FUNCTION_TOOLS_PROFILE: "model.infer.tools.authority_scope.v1",
             CONTEXTUAL_FUNCTION_TOOLS_PROFILE: "model.infer.contextual_tools.authority_scope.v1",
             OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE: OPTIONAL_CONTEXT_MODEL_TOOLS_SCOPE_ID,
+            INSTRUCTION_CONTEXT_FUNCTION_TOOLS_PROFILE: INSTRUCTION_CONTEXT_MODEL_TOOLS_SCOPE_ID,
         }[value["execution_profile"]]
         if model["authority_scope_schema_id"] != expected_scope:
             _invalid()
@@ -364,7 +371,13 @@ class ToolOperationApproval:
                 or value["revision"] != (2 if state == "approved" else 3)
                 or type(value["remembered_approval_revision"]) is not int
                 or value["remembered_approval_revision"] != 1
-                or value["source_class"] != "remote_mcp"
+                or (
+                    value["source_class"] != "typed_capability"
+                    or value["authentication_class"] != "none"
+                    or value["leaf_scope_schema_id"] != "agent.tool.execution.authority_scope.v1"
+                    if value["schema_id"] == TYPED_TOOL_REMEMBERED_OPERATION_APPROVAL_SCHEMA_ID
+                    else value["source_class"] != "remote_mcp"
+                )
                 or value["presenter_decision_proof_digest"] is not None
             ):
                 _invalid()
@@ -392,7 +405,10 @@ class ToolOperationApproval:
 
     @property
     def remembered(self) -> bool:
-        return self.payload["schema_id"] == TOOL_REMEMBERED_OPERATION_APPROVAL_SCHEMA_ID
+        return self.payload["schema_id"] in {
+            TOOL_REMEMBERED_OPERATION_APPROVAL_SCHEMA_ID,
+            TYPED_TOOL_REMEMBERED_OPERATION_APPROVAL_SCHEMA_ID,
+        }
 
     @property
     def derived(self) -> bool:

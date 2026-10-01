@@ -12,7 +12,7 @@ from pydantic import ValidationError
 from starlette.concurrency import run_in_threadpool
 
 from branespace.surfaces.http.application.dependencies import get_http_services
-from branespace.surfaces.http.application.services import HttpServices
+from branespace.surfaces.http.application.services import HttpRequestDrainSignal, HttpServices
 from branespace.surfaces.http.features.agents.agent_sessions.contracts import (
     AgentSessionActivityProjection,
     AgentSessionAttachmentSelection,
@@ -139,8 +139,8 @@ async def wait_for_agent_session_corpus_revision(
             break
         if await request.is_disconnected():
             break
-        if await _wait_for_corpus_revision_poll(
-            services=services,
+        if await _wait_for_request_drain(
+            request_drain_signal=services.request_drain_signal,
             delay_seconds=min(CORPUS_REVISION_POLL_SECONDS, remaining),
         ):
             break
@@ -153,12 +153,11 @@ async def wait_for_agent_session_corpus_revision(
     )
 
 
-async def _wait_for_corpus_revision_poll(
+async def _wait_for_request_drain(
     *,
-    services: HttpServices,
+    request_drain_signal: HttpRequestDrainSignal | None,
     delay_seconds: float,
 ) -> bool:
-    request_drain_signal = services.request_drain_signal
     if request_drain_signal is None:
         await asyncio.sleep(delay_seconds)
         return False
@@ -169,6 +168,10 @@ async def _wait_for_corpus_revision_poll(
     except TimeoutError:
         return request_drain_signal.is_set()
     return True
+
+
+def _request_drain_started(signal: HttpRequestDrainSignal | None) -> bool:
+    return signal is not None and signal.is_set()
 
 
 @router.post("", response_model=AgentSessionCreateResponse)
@@ -383,6 +386,7 @@ async def stream_agent_session(
             initial=initial,
             initial_activity_cursor=activity_after_by_turn,
             output_text_snapshot=bool(snapshot_values),
+            request_drain_signal=services.request_drain_signal,
         ),
         media_type="text/event-stream",
         headers={
@@ -666,6 +670,7 @@ async def _session_stream(
     initial: AgentSessionProjection,
     initial_activity_cursor: dict[str, int] | None = None,
     output_text_snapshot: bool = False,
+    request_drain_signal: HttpRequestDrainSignal | None = None,
 ) -> AsyncIterator[bytes]:
     projection = initial
     fingerprint: tuple[object, ...] | None = None
@@ -673,12 +678,16 @@ async def _session_stream(
     elapsed_since_keepalive = 0.0
     elapsed_since_projection = 0.0
     while not await request.is_disconnected():
+        if _request_drain_started(request_drain_signal):
+            return
         next_fingerprint = _session_projection_fingerprint(projection)
         if next_fingerprint != fingerprint:
             response = AgentSessionResponse.from_projection(projection)
             yield _encode_session_snapshot(response)
             fingerprint = next_fingerprint
             elapsed_since_keepalive = 0.0
+        if _request_drain_started(request_drain_signal):
+            return
         try:
             activity = await run_in_threadpool(
                 endpoint.activity_snapshot,
@@ -686,9 +695,14 @@ async def _session_stream(
                 after_by_turn=activity_cursor,
             )
         except AgentSessionEndpointRejected, AgentSessionEndpointUnavailable:
-            yield b"event: unavailable\ndata: {}\n\n"
+            if not _request_drain_started(request_drain_signal):
+                yield b"event: unavailable\ndata: {}\n\n"
+            return
+        if _request_drain_started(request_drain_signal):
             return
         for item in activity:
+            if _request_drain_started(request_drain_signal):
+                return
             previous_sequence = activity_cursor.setdefault(item.turn_id, 0)
             activity_cursor[item.turn_id] = max(
                 previous_sequence,
@@ -713,26 +727,34 @@ async def _session_stream(
         if projection.summary.active_turn_state is None:
             return
 
-        await asyncio.sleep(SESSION_STREAM_POLL_SECONDS)
+        if await _wait_for_request_drain(
+            request_drain_signal=request_drain_signal,
+            delay_seconds=SESSION_STREAM_POLL_SECONDS,
+        ):
+            return
         elapsed_since_keepalive += SESSION_STREAM_POLL_SECONDS
         elapsed_since_projection += SESSION_STREAM_POLL_SECONDS
-        if await request.is_disconnected():
+        if await request.is_disconnected() or _request_drain_started(request_drain_signal):
             return
         if elapsed_since_projection < SESSION_STREAM_PROJECTION_POLL_SECONDS:
             continue
         elapsed_since_projection = 0.0
         try:
+            projection = await run_in_threadpool(
+                endpoint.get,
+                session_id=session_id,
+                limit=limit,
+                after_sequence=None,
+            )
+            if _request_drain_started(request_drain_signal):
+                return
             projection = await _projection_with_latest_turn(
                 endpoint=endpoint,
-                projection=await run_in_threadpool(
-                    endpoint.get,
-                    session_id=session_id,
-                    limit=limit,
-                    after_sequence=None,
-                ),
+                projection=projection,
             )
         except AgentSessionEndpointRejected, AgentSessionEndpointUnavailable:
-            yield b"event: unavailable\ndata: {}\n\n"
+            if not _request_drain_started(request_drain_signal):
+                yield b"event: unavailable\ndata: {}\n\n"
             return
 
 

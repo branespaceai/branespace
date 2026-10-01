@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import tempfile
+import time
 import unittest
+from contextlib import closing
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -23,8 +25,13 @@ from branespace.app.services.governance.capabilities.invocations.dtos import (
 )
 from branespace.bootstrap.home.paths import ensure_home
 from branespace.data_layer.sqlite.database.manager import (
+    connect_existing_database,
     database_path,
 )
+from branespace.data_layer.sqlite.governance.authorizations.direct_invocations import (
+    SQLiteDirectResourceInvocationStore,
+)
+from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.agents.runs.capability_invocation_traces import (
     CAPABILITY_INVOCATION_TRACE_EVENT_SOURCE,
     CAPABILITY_INVOCATION_TRACED_EVENT_TYPE,
@@ -70,6 +77,66 @@ from tests.support.substrate.home import initialized_home
 
 
 class CapabilityInvocationTraceCommandTests(unittest.TestCase):
+    def test_optional_trace_preserves_exact_direct_resource_terminal_trace(self) -> None:
+        from branespace.plugin_api.contracts.connection_authorization_oauth_v1._journals.direct_invocations import (
+            direct_resource_dispatch,
+            direct_resource_trace,
+        )
+        from tests.contract.authorization.ceremonies.test_direct_resource_invocations import (
+            records,
+        )
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = initialized_home(Path(tmpdir))
+            base, reservation, dispatch = records()
+            reservation = dict(reservation) | {
+                "deadline_epoch_ms": time.time_ns() // 1_000_000 + 30_000
+            }
+            dispatch = direct_resource_dispatch(
+                reservation, dispatch["protected_resource_dispatch"]
+            )
+            terminal = {
+                "state": "succeeded",
+                "diagnostic_code": None,
+                "response_admission_digest": "sha256:" + "a" * 64,
+            }
+            with closing(connect_existing_database(database_path(app_home))) as connection:
+                store = SQLiteDirectResourceInvocationStore(
+                    connection, transactions=SQLiteUnitOfWork(connection)
+                )
+                for marker, settlement in ((None, None), (dispatch, None), (dispatch, terminal)):
+                    event = store._append(
+                        direct_resource_trace(
+                            base, reservation=reservation, dispatch=marker, settlement=settlement
+                        )
+                    )
+            result = CapabilityProviderInvocationResult(
+                app_home=app_home,
+                command_name=base["command_name"],
+                command_origin=base["command_origin"],
+                command_allowed=True,
+                command_reason="allowed",
+                caller_plugin_id=base["caller_plugin_id"],
+                capability_name=base["capability_name"],
+                requested_provider_id=base["requested_provider_id"],
+                invocation_state="succeeded",
+                invocation_reason="succeeded",
+                preparation=None,
+                request_envelope=SimpleNamespace(**base),
+                response_envelope=None,
+                provider_error_type=None,
+                provider_error_reason=None,
+                response_error=None,
+            )
+            before = len(read_events(app_home))
+            for options in ({}, {"busy_timeout_ms": 0}):
+                with self.subTest(options=options):
+                    traced = trace_capability_provider_invocation_result(result, **options)
+                    self.assertEqual(traced.trace_state, TRACE_RECORDED_STATE)
+                    self.assertEqual(traced.trace_event_id, event.id)
+                    self.assertIs(traced.invocation_result, result)
+                    self.assertEqual(len(read_events(app_home)), before)
+
     def test_successful_invocation_records_metadata_only_trace_event(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = initialized_home(Path(tmpdir))

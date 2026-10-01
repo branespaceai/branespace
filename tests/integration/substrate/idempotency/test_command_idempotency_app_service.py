@@ -2,18 +2,31 @@ from __future__ import annotations
 
 import tempfile
 import unittest
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing, contextmanager
 from pathlib import Path
+from threading import Event
+from unittest.mock import patch
 
 from branespace.app.services.governance.local_access.command_idempotency import (
     CommandIdempotencyCommandError,
+    commands,
     complete_command_idempotency,
     fail_command_idempotency,
+    read_command_idempotency,
     reserve_command_idempotency,
 )
+from branespace.data_layer.sqlite.database.manager import (
+    connect_existing_database,
+    database_path,
+)
+from branespace.data_layer.sqlite.transactions import write_queue
+from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.governance.command_idempotency import (
     CommandIdempotencyRecordState,
     CommandIdempotencyReservationState,
 )
+from branespace.kernel.ports.substrate.transactions import TransactionCommitOutcomeUnknownError
 from tests.support.substrate.command_idempotency import (
     EXPIRES_AT,
     LATER,
@@ -26,6 +39,33 @@ from tests.support.substrate.command_idempotency import (
 
 
 class CommandIdempotencyAppServiceTests(unittest.TestCase):
+    def _reserve(self, app_home, scope):
+        return reserved_record(
+            reserve_command_idempotency(
+                home=app_home,
+                scope=scope,
+                idempotency_key="request-1",
+                request_digest=digest_for(scope, value=1),
+                selected_provider_id=None,
+                invocation_id=None,
+                now=NOW,
+                expires_at=EXPIRES_AT,
+            )
+        )
+
+    def _complete(self, app_home, scope, expected):
+        return complete_command_idempotency(
+            home=app_home,
+            expected_reservation=expected,
+            scope=scope,
+            idempotency_key="request-1",
+            selected_provider_id=None,
+            invocation_id=None,
+            trace_event_id=None,
+            trace_event_sequence=None,
+            now=LATER,
+        )
+
     def test_app_service_reserve_does_not_create_missing_home_or_database(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = Path(tmpdir) / ".branespace"
@@ -209,6 +249,130 @@ class CommandIdempotencyAppServiceTests(unittest.TestCase):
                     trace_event_sequence=None,
                     now="2026-06-24T10:00:02Z",
                 )
+
+    def test_completion_is_not_overtaken_by_a_later_cooperating_writer(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = initialize_home(tmpdir)
+            scope = command_scope()
+            expected = self._reserve(app_home, scope)
+            db_path = database_path(app_home)
+            key = str(db_path.resolve())
+            raw_update_started, later_entered, completion_finished = Event(), Event(), Event()
+            registry = write_queue._registry
+
+            def wait_for_tickets(count, *, raw_update_is_ready=False):
+                with registry.condition:
+                    self.assertTrue(
+                        registry.condition.wait_for(
+                            lambda: (
+                                (
+                                    key in registry.entries
+                                    and len(registry.entries[key].tickets) >= count
+                                )
+                                or (raw_update_is_ready and raw_update_started.is_set())
+                            ),
+                            timeout=1,
+                        ),
+                        "writer fixture did not reach its controlled handoff",
+                    )
+
+            def receipt_connection(path):
+                connection = connect_existing_database(path)
+                connection.execute("PRAGMA busy_timeout = 500")
+
+                def before_statement(statement):
+                    if not connection.in_transaction and statement.strip().startswith(
+                        "UPDATE command_idempotency"
+                    ):
+                        # Model preemption immediately before an unadmitted
+                        # autocommit write. No SQL result or failure is mocked.
+                        raw_update_started.set()
+                        with registry.condition:
+                            registry.condition.notify_all()
+                        later_entered.wait(2)
+
+                connection.set_trace_callback(before_statement)
+                return connection
+
+            def complete():
+                try:
+                    return self._complete(app_home, scope, expected)
+                finally:
+                    completion_finished.set()
+
+            def later_writer():
+                with (
+                    closing(connect_existing_database(db_path)) as connection,
+                    SQLiteUnitOfWork(connection).transaction(),
+                ):
+                    # A later turn may own the writer for a long time. Its
+                    # read must already see the preceding receipt committed.
+                    observed = read_command_idempotency(
+                        home=app_home, scope=scope, idempotency_key="request-1"
+                    )
+                    later_entered.set()
+                    self.assertTrue(completion_finished.wait(2))
+                    return observed
+
+            with (
+                closing(connect_existing_database(db_path)) as holder,
+                ThreadPoolExecutor(max_workers=2) as executor,
+                patch.object(commands, "connect_existing_database", receipt_connection),
+            ):
+                with SQLiteUnitOfWork(holder).transaction():
+                    completion = executor.submit(complete)
+                    wait_for_tickets(2, raw_update_is_ready=True)
+                    later = executor.submit(later_writer)
+                    wait_for_tickets(2 if raw_update_started.is_set() else 3)
+                self.assertEqual(
+                    completion.result(timeout=2).state,
+                    CommandIdempotencyRecordState.COMPLETED,
+                )
+                self.assertEqual(
+                    later.result(timeout=2).state,
+                    CommandIdempotencyRecordState.COMPLETED,
+                )
+
+    def test_receipt_read_does_not_need_writer_admission(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = initialize_home(tmpdir)
+            scope = command_scope()
+            expected = self._reserve(app_home, scope)
+            with (
+                closing(connect_existing_database(database_path(app_home))) as holder,
+                SQLiteUnitOfWork(holder).transaction(),
+            ):
+                self.assertEqual(
+                    read_command_idempotency(
+                        home=app_home, scope=scope, idempotency_key="request-1"
+                    ),
+                    expected,
+                )
+
+    def test_lost_receipt_commit_acknowledgement_remains_a_command_error(self) -> None:
+        class LostCommitAcknowledgement(SQLiteUnitOfWork):
+            @contextmanager
+            def transaction(self):
+                with super().transaction() as transaction:
+                    yield transaction
+                raise TransactionCommitOutcomeUnknownError("lost receipt acknowledgement")
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = initialize_home(tmpdir)
+            scope = command_scope()
+            expected = self._reserve(app_home, scope)
+            with (
+                patch.object(commands, "SQLiteUnitOfWork", LostCommitAcknowledgement),
+                self.assertRaises(CommandIdempotencyCommandError) as raised,
+            ):
+                self._complete(app_home, scope, expected)
+            self.assertIsInstance(raised.exception.__cause__, TransactionCommitOutcomeUnknownError)
+            completed = read_command_idempotency(
+                home=app_home, scope=scope, idempotency_key="request-1"
+            )
+            self.assertEqual(completed.state, CommandIdempotencyRecordState.COMPLETED)
+            with self.assertRaisesRegex(CommandIdempotencyCommandError, "no longer current"):
+                self._complete(app_home, scope, expected)
 
 
 if __name__ == "__main__":

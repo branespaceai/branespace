@@ -11,6 +11,11 @@ from importlib.resources.abc import Traversable
 from pathlib import Path
 from typing import Protocol
 
+from branespace.data_layer.sqlite.transactions.write_queue import (
+    SQLiteWriterAdmissionReentry,
+    SQLiteWriterAdmissionTimeout,
+)
+
 MIGRATION_TABLE = "kernel_migrations"
 MIGRATIONS_PACKAGE = "branespace.data_layer.sqlite.migrations"
 DATABASE_BUSY_TIMEOUT_MS = 5_000
@@ -98,6 +103,28 @@ class DatabaseSessionError(RuntimeError):
     @property
     def sqlite_error_name(self) -> str | None:
         return _SQLITE_ERROR_NAMES.get(self._sqlite_error_code)
+
+
+def database_error_identity(error: BaseException) -> tuple[str, int | None] | None:
+    """Bounded diagnostic identity, including errors caught before session exit.
+
+    This supplies no retry or outcome proof. Never trust arbitrary exception
+    attributes, arbitrary subclasses, prose, or native error-name strings. Exact
+    host admission failures have a closed name and no synthetic SQLite code.
+    """
+    if type(error) is SQLiteWriterAdmissionTimeout:
+        return "SQLiteWriterAdmissionTimeout", None
+    if type(error) is SQLiteWriterAdmissionReentry:
+        return "SQLiteWriterAdmissionReentry", None
+    if type(error) is DatabaseSessionError:
+        code = error.sqlite_error_code
+    elif type(error) in _SQLITE_NATIVE_ERRORS:
+        code = getattr(error, "sqlite_errorcode", None)
+    else:
+        return None
+    if type(code) is not int or code not in _SQLITE_ERROR_NAMES:
+        return None
+    return _SQLITE_ERROR_NAMES[code], code
 
 
 class DatabaseSessionFactory(Protocol):
@@ -199,7 +226,7 @@ def connect_database(path: Path) -> sqlite3.Connection:
     )
     connection.row_factory = sqlite3.Row
     try:
-        configure_writable_database_connection(connection)
+        configure_writable_database_connection(connection, busy_timeout_ms=DATABASE_BUSY_TIMEOUT_MS)
     except Exception:
         connection.close()
         raise
@@ -207,8 +234,10 @@ def connect_database(path: Path) -> sqlite3.Connection:
 
 
 def connect_existing_database(
-    path: Path, *, busy_timeout_ms: int = DATABASE_BUSY_TIMEOUT_MS
+    path: Path, *, busy_timeout_ms: int | None = None
 ) -> sqlite3.Connection:
+    if busy_timeout_ms is None:
+        busy_timeout_ms = DATABASE_BUSY_TIMEOUT_MS
     if type(busy_timeout_ms) is not int or not 0 <= busy_timeout_ms <= DATABASE_BUSY_TIMEOUT_MS:
         raise ValueError("database busy timeout is invalid")
     database_file = path.expanduser().resolve()
@@ -227,23 +256,29 @@ def connect_existing_database(
     return connection
 
 
-def connect_readonly_database(path: Path, *, check_same_thread: bool = True) -> sqlite3.Connection:
+def connect_readonly_database(
+    path: Path, *, check_same_thread: bool = True, busy_timeout_ms: int | None = None
+) -> sqlite3.Connection:
     """Open read-only while retaining SQLite's live-database locking.
 
     A caller disabling thread affinity must serialize use and own the close.
     """
 
+    if busy_timeout_ms is None:
+        busy_timeout_ms = DATABASE_BUSY_TIMEOUT_MS
+    if type(busy_timeout_ms) is not int or not 0 <= busy_timeout_ms <= DATABASE_BUSY_TIMEOUT_MS:
+        raise ValueError("database busy timeout is invalid")
     database_file = path.expanduser().resolve()
     connection = sqlite3.connect(
         f"{database_file.as_uri()}?mode=ro",
         uri=True,
         isolation_level=None,
-        timeout=DATABASE_BUSY_TIMEOUT_MS / 1000,
+        timeout=busy_timeout_ms / 1000,
         check_same_thread=check_same_thread,
     )
     connection.row_factory = sqlite3.Row
     try:
-        connection.execute(f"PRAGMA busy_timeout = {DATABASE_BUSY_TIMEOUT_MS}")
+        connection.execute(f"PRAGMA busy_timeout = {busy_timeout_ms}")
     except Exception:
         connection.close()
         raise
@@ -251,8 +286,10 @@ def connect_readonly_database(path: Path, *, check_same_thread: bool = True) -> 
 
 
 def configure_writable_database_connection(
-    connection: sqlite3.Connection, *, busy_timeout_ms: int = DATABASE_BUSY_TIMEOUT_MS
+    connection: sqlite3.Connection, *, busy_timeout_ms: int | None = None
 ) -> None:
+    if busy_timeout_ms is None:
+        busy_timeout_ms = DATABASE_BUSY_TIMEOUT_MS
     if type(busy_timeout_ms) is not int or not 0 <= busy_timeout_ms <= DATABASE_BUSY_TIMEOUT_MS:
         raise ValueError("database busy timeout is invalid")
     connection.execute(f"PRAGMA busy_timeout = {busy_timeout_ms}")
@@ -285,7 +322,7 @@ def initialize_database_with_result(home: Path) -> DatabaseInitResult:
     return DatabaseInitResult(path=path, applied_count=applied_count)
 
 
-def inspect_database(path: Path) -> DatabaseInspection:
+def inspect_database(path: Path, *, busy_timeout_ms: int | None = None) -> DatabaseInspection:
     database_file = path.expanduser().resolve()
     if not database_file.is_file():
         return DatabaseInspection(
@@ -299,7 +336,7 @@ def inspect_database(path: Path) -> DatabaseInspection:
 
     try:
         expected_migrations = load_migrations()
-        connection = connect_readonly_database(database_file)
+        connection = connect_readonly_database(database_file, busy_timeout_ms=busy_timeout_ms)
         try:
             tables = frozenset(
                 row["name"]
@@ -501,6 +538,11 @@ def split_sql_statements(migration: Migration) -> tuple[str, ...]:
 
     for character in migration.sql:
         buffer.append(character)
+        # A complete SQLite statement ends at a semicolon. Let SQLite handle
+        # quoted/commented semicolons and trigger bodies, but do not repeatedly
+        # copy and parse the growing prefix at every other character.
+        if character != ";":
+            continue
         candidate = "".join(buffer).strip()
         if sqlite3.complete_statement(candidate):
             statements.append(candidate)

@@ -23,6 +23,7 @@ import {
 import { agenticRuntimeOperations } from "../../../../bridge/agents/agenticClient";
 import {
   CONTEXTUAL_FUNCTION_TOOLS,
+  INSTRUCTION_CONTEXT_FUNCTION_TOOLS,
   FunctionToolProfileMutationError,
   OPTIONAL_CONTEXT_FUNCTION_TOOLS,
   TEXT_FUNCTION_TOOLS,
@@ -585,7 +586,31 @@ describe("function-tool Profile editor", () => {
     );
   });
 
-  test.each([TEXT_FUNCTION_TOOLS, CONTEXTUAL_FUNCTION_TOOLS, OPTIONAL_CONTEXT_FUNCTION_TOOLS] as const)(
+  test("updates a saved profile to recommended inputs only after explicit selection and save", async () => {
+    const preset = fixtureProfile({ executionProfile: OPTIONAL_CONTEXT_FUNCTION_TOOLS, functionToolBindings: [] });
+    const { host, profiles } = fixture(preset);
+    await vi.waitFor(() => expect(profileOptions(select(host, "Agent provider")).length).toBe(1));
+    expect(profileValue(select(host, "Function-tool input support"))).toBe(OPTIONAL_CONTEXT_FUNCTION_TOOLS);
+    change(select(host, "Function-tool input support"), INSTRUCTION_CONTEXT_FUNCTION_TOOLS);
+    await vi.waitFor(() => expect(profiles.listFunctionToolCompositionOptions).toHaveBeenLastCalledWith(
+      expect.objectContaining({ executionProfile: INSTRUCTION_CONTEXT_FUNCTION_TOOLS }),
+    ));
+    expect(profiles.replaceFunctionToolProfile).not.toHaveBeenCalled();
+    expect(host.textContent).toContain("Review its permissions before your next Run.");
+    await loadTools(host);
+    expect(profiles.listFunctionToolOptions).toHaveBeenLastCalledWith(
+      expect.objectContaining({ executionProfile: INSTRUCTION_CONTEXT_FUNCTION_TOOLS }),
+    );
+    expect(finishButton(host).disabled).toBe(false);
+    finishButton(host).click();
+    await vi.waitFor(() => expect(profiles.replaceFunctionToolProfile).toHaveBeenCalledOnce());
+    expect(profiles.replaceFunctionToolProfile).toHaveBeenCalledWith(expect.objectContaining({
+      presetId: preset.presetId, expectedRevision: preset.revision,
+      executionProfile: INSTRUCTION_CONTEXT_FUNCTION_TOOLS,
+    }));
+  });
+
+  test.each([TEXT_FUNCTION_TOOLS, CONTEXTUAL_FUNCTION_TOOLS, OPTIONAL_CONTEXT_FUNCTION_TOOLS, INSTRUCTION_CONTEXT_FUNCTION_TOOLS] as const)(
     "preserves saved selections and explicitly saves the complete replacement for %s", async (executionProfile) => {
     const preset = fixtureProfile({
       executionProfile,
@@ -604,7 +629,7 @@ describe("function-tool Profile editor", () => {
     await vi.waitFor(() =>
       expect(profileOptions(select(host, "Agent provider")).length).toBe(1),
     );
-    const expectedProfile = executionProfile === CONTEXTUAL_FUNCTION_TOOLS ? OPTIONAL_CONTEXT_FUNCTION_TOOLS : executionProfile;
+    const expectedProfile = executionProfile;
     expect(profileValue(select(host, "Function-tool input support"))).toBe(expectedProfile);
     expect(profiles.replaceFunctionToolProfile).not.toHaveBeenCalled();
     await loadTools(host);
@@ -746,13 +771,13 @@ describe("function-tool Profile editor", () => {
     change(select(host, "Function-tool input support"), TEXT_FUNCTION_TOOLS);
     profiles.listFunctionToolCompositionOptions.mockResolvedValueOnce({
       ...CHOICES,
-      executionProfile: OPTIONAL_CONTEXT_FUNCTION_TOOLS,
+      executionProfile: INSTRUCTION_CONTEXT_FUNCTION_TOOLS,
       agentOptions: [],
       modelOptions: [],
     });
     change(
       select(host, "Function-tool input support"),
-      OPTIONAL_CONTEXT_FUNCTION_TOOLS,
+      INSTRUCTION_CONTEXT_FUNCTION_TOOLS,
     );
     await vi.waitFor(() =>
       expect(profiles.listFunctionToolCompositionOptions).toHaveBeenCalledTimes(

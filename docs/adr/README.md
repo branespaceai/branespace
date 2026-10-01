@@ -145,6 +145,73 @@ otherwise it merely builds on the prior decision.
 
 ## Current Decision Spine
 
+ADR-159's owner-approved 2026-10-01 refresh-handoff clarification permits one
+fresh exact review after confirmed successful OAuth renewal exhausts the old
+review before catalog reservation. The original preparation budget, unchanged
+selection/grant, at-most-one discovery, and ADR-160's no-uncertain-retry fences
+remain. Typed recovery opens the affected connection without granting authority.
+
+ADR-159's owner-approved 2026-09-30 catalog-lifetime amendment, coordinated with
+ADR-170, keeps 300-second freshness for new Run admission. An admitted Run retains
+its immutable selected definitions and pinned lineage within its original finite
+approved lifetime. Catalog age alone no longer shortens invocation or settlement;
+operation deadlines, revocation, current authority and permanent observed-mismatch
+quarantine remain binding. No rediscovery, witness replacement or existing Run,
+approval or operation extension is admitted. The explicit tradeoff is a longer
+window of undetected remote change; public packages and ADR-160 custody stay exact.
+
+ADR-159's owner-approved 2026-09-30 temporary-debugger amendment, coordinated
+with ADR-071/123, admits explicitly enabled bounded process-memory copies of
+prepared portable requests, separately from unchanged execution custody and
+content-free durable audit. Exact Profile revisions and actual Run/model calls
+remain distinct from configuration; no wire capture, restart recovery or replay
+is admitted. Editable Engine guidance stays plugin-owned settings with current
+revision fences. The existing companion fixes limits and clear/disable semantics.
+
+ADR-159's owner-approved 2026-09-30 instruction-separation amendment, coordinated
+with ADR-071/081/123/136, adds contextual-tools v3 model and Agent identities.
+Explicit Engine instruction handles and context retain separate content-free
+lineage; provider plugins own native instruction-channel translation. Historical
+packages, profiles and selections remain immutable, explicit replacement needs
+existing permission review, and no flattening fallback or continuation state is
+admitted. The existing ADR-159 companion fixes this bounded seam; no new ADR or
+companion is introduced.
+
+ADR-161's owner-approved 2026-09-30 amendment, coordinated with ADR-118/121/156/157,
+separates completed projection compatibility from current runtime authority.
+Verified same-semantic vectors survive embedding, source or relevance-provider
+release changes; a changed route needs a fresh current-authority Job and model-free
+transfer of its exact proved base. Historical Jobs and uncertainty stay immutable.
+Current grants never arise from compatibility, meaningful semantic changes still
+require rebuilding, and unavailable proof is not evidence of required reindexing.
+No new ADR, companion, vector relabeling or cross-authority fallback is introduced.
+
+ADR-159's owner-approved 2026-09-30 amendment, coordinated with ADR-121/163,
+uses additive context-disclosure v5 for function-tool Profiles. Closed host-derived
+Memory intent replaces operational Memory commitments while exact per-Run
+bindings, empty Recall's no-egress behavior and invocation checks stay intact.
+Explicit new consent covers prospective selected recipients; fresh equivalent
+semantics may reuse an unrevoked grant across internal revisions or change-back.
+Historical v3/v4 grants never authorize v5, and stale custody or revoked authority
+never revives. No new ADR identity or consent-churn counter is introduced.
+
+ADR-156/167's owner-approved 2026-09-28 amendment separates host-local read-only
+query availability from historical uncertainty. A new complete/current query may
+resolve captured same-scope incidents; old receipts, external-effect uncertainty,
+exact revision fences and no-replay rules remain unchanged.
+
+ADR-156's 2026-09-28 clarification keeps lexical/embedding hybrid cosine in its
+provider-owned versioned ranking space. The Shell's local cutoff remains
+independent of federation and feedback. ADR-153/159's coordinated tool-result
+view amendment admits opt-in bounded presentation snapshots of successful typed
+tools, without retaining raw transcripts or changing existing CRUD contracts.
+
+ADR-159's owner-approved 2026-09-28 amendment extends explicit remembered consent
+to SDK execution-context typed tools, scoped to the exact conversation, Profile
+and tool authority. Future validated arguments may include writes. Separate
+typed consent identities preserve the existing MCP records and scopes; ordinary
+grants, revocation, per-call dispatch fences and uncertain-effect rules remain.
+
 ADR-159's owner-approved 2026-09-27 generic execution-context amendment admits
 plugin-defined typed tools with optional, finite host-service dependencies and
 an invocation-bound effect acknowledgement. The generic SDK owns no application
@@ -179,6 +246,18 @@ ADR-004/016/023/123/134/147/159 only for that route; local authority remains exa
 The 2026-09-27 clarification locates local setup in a contract-derived trusted
 module, retains distinct native capabilities and a separately reviewed Core
 host policy, and binds managed listening to Core lifetime after turn recovery.
+Its 2026-09-28 clarification lets a single-session transport send through the
+exact route's live receive session: one attempt per send, no send custody beyond
+the listener, no reconnect or retry, and unchanged v1 contract digests. Its
+owner-approved 2026-09-28 amendment lets transport calls, never setup calls, use
+the default connection of the provider plugin's single declared connection type
+through ADR-074's lifecycle; a same-day clarification permits a pre-close
+replacement on a service-announced refresh while unannounced loss still ends intake,
+and another lets a polling transport repeat a failed read of the same unconfirmed
+position at most three times without skipping or replaying input. A further
+owner-approved amendment lets inspection and receive run a credential-free loopback
+child listener for signed HTTPS push delivery through an operator-run tunnel; Core's
+own HTTP node stays loopback-only.
 The coordinated ADR-023/170 origin clarification keeps surface allowlists at
 outer command admission. Bound internal model operations retain exact origin
 provenance, parent authority and child grants without another surface allowlist;
@@ -287,6 +366,12 @@ enter the shared kernel lifecycle. Historical unknown effects remain unchanged.
 Its 2026-09-27 clarification permits recovery of reporting completeness through
 the existing operation owner's exact custody and atomic startup reconciliation.
 It admits no effect replay or automatic removal of anonymous lost-report evidence.
+Its further 2026-09-27 clarification makes provider independence mandatory for the
+kernel, operational-status backend and dialog: typed contract owners validate
+scoped facts; the shared algorithm applies identity/revision checks and lifecycle.
+Normal owner workflows publish available recovery proof automatically. Concrete
+plugin IDs may identify provenance or labels, never choose lifecycle behavior;
+missing contract integration cannot be patched with plugin-specific clearing.
 
 ```text
 global operational envelope and owner-specific recovery
@@ -337,7 +422,7 @@ invalidate prepared facts, including change-back; ordinary Run events do not.
 ADR-016/118's loaded release remains in use after out-of-band source edits until
 explicit lifecycle update. Model/native option observations may be retained for
 unchanged Profile configuration under ADR-071/148; fresh grants, credential use,
-catalog deadlines and per-Run resource custody remain required.
+fresh catalog admission, original Run deadlines and per-Run resource custody remain required.
 
 ADR-160's 2026-09-11 catalog terminal-rejection amendment distinguishes completed
 catalog custody from unfinished credential use. Ordinary canonical rejection
@@ -347,6 +432,10 @@ above adds independent closure proof for OAuth MCP tool use; ADR-159's
 outcome facts and prohibition on replay are unchanged.
 
 ADR-166 records shared contextual feedback facts and provider-owned interpretation.
+Its owner-approved 2026-09-28 presentation amendment hides confirmed strong
+negative items in their assessed conversation by default, with explicit reveal
+and feedback controls. This changes Shell visibility only; canonical sources,
+provider scoring, raw cosine, eligibility and other conversations stay distinct.
 ADR-156/161's 2026-09-10 amendments admit immutable message sources, whole-focus
 retrieval and the existing durable maintenance workflow. The active message
 surface supersedes ADR-140/155's lexical path; ADR-133/140's corresponding
@@ -357,6 +446,16 @@ an unfinished host-local index and separately authorized rebuilding. A durable
 provider retirement receipt and Core abandonment event release the exact source
 quarantine while retaining the old uncertain effect and failure history. Ordinary
 reads, automatic retries, and later independent success cannot clear uncertainty.
+
+ADR-161's owner-approved 2026-09-27 amendment, reflected in ADR-167, replaces
+whole-generation non-dispatch with exact current-operation non-dispatch when
+every earlier dispatch has an exact completed receipt and no unresolved work
+remains. An atomic terminal tombstone excludes late entry before proof is returned.
+History and the checkpoint remain intact; successors require current grants and
+fresh identities. Missing evidence or any unresolved effect still forbids replay
+or automatic successors. This changes no authority-local maintenance ownership.
+Fresh authorized generations may recompute confirmed work, never replay the exact
+closed operation or an uncertain effect.
 
 ```text
 contextual assessment facts
@@ -382,7 +481,8 @@ Its 2026-09-13 readiness amendment lets new preparation join unchanged saved
 lineage to a later explicitly discovered, exactly equivalent canonical catalog
 observation. Binding identities and grants remain unchanged; mismatch quarantine
 survives change-back, and an existing preparation's observation/deadline is never
-renewed. Read-only inspection still performs no discovery.
+renewed. The 2026-09-30 amendment above separates that new-admission freshness from
+an admitted Run's original approved lifetime. Read-only inspection performs no discovery.
 Its further owner-requested 2026-09-13 preflight amendment permits automatic
 catalog freshening before a requested new Run or explicit permission review
 when readiness is expired, unavailable or has at most 60 seconds remaining,
@@ -393,6 +493,7 @@ Its 2026-09-13 stable-context amendment separates persistent function-tool discl
 ADR-163's transient mounted identities. Additive context v4 commits the exact semantic binding while Run
 binding v2 and currentness remain unchanged. Historical v3 never authorizes v4; one explicit new grant is
 required through existing review, with no conversion, migration, package or worker ABI change.
+The 2026-09-30 amendment above makes v5 current; this v4 derivation and its grants remain historical and exact.
 Its 2026-09-14 no-additional-effect initiation amendment extends ADR-147's ordinary
 rule only to original undelegated, unconstructed already accepted Shell turns.
 All computer/tool operation approvals remain independent; direct initial
@@ -519,8 +620,9 @@ reuse selects the captured version through existing attachment admission.
 Automatic history selection does not gain acquired inputs; such a change would
 require a separately reviewed selection contract.
 
-The 2026-09-26 result-release clarification keeps catalog readiness expiry on
-new remote calls. Already acknowledged results in the original live Run retain
+The 2026-09-26 result-release clarification originally kept catalog readiness expiry on
+new remote calls. The 2026-09-30 amendment replaces that invocation cutoff with
+the admitted Run's original approved lifetime. Already acknowledged results retain
 their independent disclosure checks without renewing tool readiness. Exact
 pinned lineage, mismatch quarantine, current recipient/bindings and grants
 remain mandatory; unknown results and lost custody cannot be reconstructed.
@@ -602,6 +704,10 @@ when the reviewed request names no scopes. The exact returned set binds the new
 generation; named-request ceilings, fixed refresh scopes and separate tool
 approval remain unchanged. Scope lists are bounded at 512 tokens within the
 existing byte, depth and object limits.
+The 2026-09-29 scope-choice amendment keeps an explicitly empty registration
+choice unnamed when there are no previous grants, even when metadata advertises
+basic scopes or refresh support. New reviews record the selection rule;
+historical consent, named ceilings and exact refresh scopes retain their meaning.
 Old canonical setup records remain decodable; new effect and runtime admission
 uses the amended packages and discovery schema. Scope requirements receive fresh
 consent; no same-Run escalation or uncertain-effect replay is introduced.
@@ -650,6 +756,9 @@ one-use reservation/dispatch CAS and terminal trace. Each discovery role has
 one attempt per authorization operation; uncertain acknowledgement never retries.
 The concrete discovery-policy commitment binds the public-address rules and
 bounded DNS/TLS/HTTP behavior used by the host reader.
+Its owner-approved 2026-09-28 response-cookie amendment discards `Set-Cookie`
+fields unread in every Core OAuth reader. Other repeated fields still reject,
+no cookie is kept or sent, and the pinned policy digests are unchanged.
 The discovery-input clarification fixes the derived resource/endpoint preimages
 and exact correspondence with the independently admitted MCP projection.
 The terminal-discovery clarification closes option, rendering and initial
@@ -869,6 +978,11 @@ declaration nor host hashing proves transitive or remote semantic closure;
 omission conservatively retains the whole revision as provider artifact. New
 activation facts retain the normalized subset declaration, including explicit
 empty fallback evidence, for ADR-121 compatibility checks.
+Its owner-approved 2026-09-30 Windows amendment admits a closed local-NTFS
+relative-handle and protected-DACL staging adapter. Platform-local executable
+identity, no-replace publication, file flushing and exact readback preserve v1;
+no cross-OS identity or directory-fsync/power-loss guarantee is inferred. Native
+conformance and current activation authority remain separate requirements.
 ADR-117's 2026-07-31 in-place amendment retains the ordinary
 `capability_name + ".response."` schema-id rule and admits only the exact
 `agent.run.provider_result.v1` provider return in the `agent.run` package's
@@ -1007,6 +1121,9 @@ bounded content-free metadata read. Results remain transient and distinguish
 account availability from adapter compatibility. Static provider options still
 govern exact target resolution, saved presets remain unchanged by one-run
 overrides, and every selected model still requires exact operation authority.
+The 2026-09-29 amendment admits provider-declared same-connection catalog links
+for native-tool options v2 and bounded process-local metadata caches. Unverified
+candidates require ADR-148's exact explicit check, never catalog inference.
 
 ADR-132 admits one bounded trusted-local artifact import operation over the
 existing ADR-065 graph and object identities. It does not widen either accepted
@@ -1028,6 +1145,11 @@ with the exact same activated identity and normalized non-callable
 contribution projection, but onboarding cannot newly load, replace, remount,
 or replay it. A host-owned pre-import include set limits mounted candidates to
 current plus requested IDs and keeps the ephemeral path wholly closed.
+ADR-146's 2026-09-30 amendment limits its computer addition to the exact
+host-selected macOS, Windows, or Linux plugin before any entrypoint import.
+ADR-133/146's further 2026-09-30 amendment adds only the exact Gemini and Anthropic
+inference runtimes to the registration-only set, preserving monotonic publication
+and exact model authority without function-tool compatibility or effect grants.
 
 ADR-134 admits a Core-owned durable Agentic session over the existing
 conversation identity and the first explicit conversation-turn brane and state
@@ -1217,10 +1339,17 @@ selection. The retired `conversation_artifacts` pair remains reserved and
 readable as historical durable identity but cannot be newly registered or
 bound.
 
-ADR-146 makes local Memory and the local macOS computer standard onboarding
+ADR-146 makes local Memory and the host-selected local computer standard onboarding
 foundations, admits one exact resource-bearing monotonic generation expansion,
 configures Memory from the selected model targets, and creates a complete
-default sequential preset. ADR-163 replaces its per-restart resource-reference
+default sequential preset. Its 2026-09-30 amendment maps Core's own OS to one
+closed macOS, Windows, or Linux plugin. Unknown OS or absent exact sources block
+setup without fallback; selection confers no native conformance or authority.
+Historical macOS lineage and saved exact selections are never reinterpreted.
+Its coordinated ADR-133 amendment also admits the exact Gemini and Anthropic
+registration-only runtimes for ordinary text-contract Agent profiles. Catalog
+availability does not supply function-tool support or bypass native protocol state.
+ADR-163 replaces its per-restart resource-reference
 rewrite with the same stable computer selection used by every Profile. The old
 v4 reference may support one eventful exact-lineage migration, but only while
 no nonterminal turn retains that profile revision; ambiguity is never
@@ -1318,6 +1447,11 @@ checked without reading secret values or returning refs. Onboarding omits an
 unconfigured optional role and may add it later only through ADR-146's managed
 identity reconciliation; a credential loss makes a bound preset unavailable
 without silently rewriting it. Selection grants no effect.
+The 2026-09-29 amendment admits one-use, explicitly consented local-operator
+compatibility checks through the registered image/search contracts. Canonical
+metadata receipts survive restart for unchanged model, connection and release;
+uncertain checks never replay and no check creates an Agent grant. ADR-131 and
+ADR-159 retain their separate catalog, model and Profile authority boundaries.
 
 ADR-163 separates durable logical computer selection from ADR-122's
 generation-local operation handle. Current sequential preset family v5 stores

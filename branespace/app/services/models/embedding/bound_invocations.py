@@ -8,6 +8,7 @@ from uuid import uuid4
 
 from branespace.app.services.extensions.runtime import (
     ActiveProviderInspectionResult,
+    MountedPluginRuntime,
     PluginRuntimeLoadingResult,
     PluginRuntimeLoadState,
     handler_ready_active_capabilities,
@@ -17,6 +18,7 @@ from branespace.app.services.extensions.runtime import (
 )
 from branespace.app.services.extensions.runtime.mounted.mounted_currentness import (
     _capture_published_runtime_participant,
+    _require_mounted_runtime_current,
 )
 from branespace.app.services.governance.capabilities.invocation_envelopes.dtos import (
     CapabilityInvocationEnvelopePreparationResult,
@@ -117,6 +119,7 @@ from .bound_types import (
 from .contract_dispatch import request_for_binding, response_for_binding
 from .multimodal_binding import (
     MultimodalEmbeddingTargetBinding,
+    _resolve_compatible_projection_embedding_binding,
     resolve_projection_embedding_binding,
 )
 
@@ -132,6 +135,7 @@ def _invoke_presealed_model_embedding(
     vault: SecretVault | None,
     pre_provider_revalidation: Callable[[], str | None],
     before_provider_dispatch: Callable[[], str | None] | None = None,
+    _mounted_runtime: MountedPluginRuntime | None = None,
 ) -> _BoundModelEmbeddingInvocationResult:
     """Invoke one exact child without accepting route, model, or purpose overrides.
 
@@ -166,6 +170,7 @@ def _invoke_presealed_model_embedding(
         app_home=resolved_home,
         plugin_source_roots=source_roots,
         child=child,
+        _mounted_runtime=_mounted_runtime,
     )
     if current.state is not _CurrentEmbeddingChildState.READY:
         return _bound_result(
@@ -232,6 +237,7 @@ def _invoke_presealed_model_embedding(
         plugin_source_roots=source_roots,
         child=child,
         _previous=current,
+        _mounted_runtime=_mounted_runtime,
     )
     if current.state is not _CurrentEmbeddingChildState.READY:
         return _terminal_revalidation_failure(
@@ -259,6 +265,7 @@ def _invoke_presealed_model_embedding(
         plugin_source_roots=source_roots,
         child=child,
         _previous=current,
+        _mounted_runtime=_mounted_runtime,
     )
     if current.state is not _CurrentEmbeddingChildState.READY:
         return _terminal_revalidation_failure(
@@ -281,6 +288,7 @@ def _invoke_presealed_model_embedding(
                 child=child,
                 outer_revalidation=pre_provider_revalidation,
                 _previous=current,
+                _mounted_runtime=_mounted_runtime,
             ),
             before_provider_dispatch=before_provider_dispatch,
         )
@@ -342,6 +350,7 @@ def _bound_operation_is_current(
     child: _PresealedModelEmbeddingChild,
     outer_revalidation: Callable[[], str | None],
     _previous: _CurrentEmbeddingChild | None = None,
+    _mounted_runtime: MountedPluginRuntime | None = None,
 ) -> bool:
     if not _outer_operation_is_current(outer_revalidation):
         return False
@@ -350,6 +359,7 @@ def _bound_operation_is_current(
         plugin_source_roots=plugin_source_roots,
         child=child,
         _previous=_previous,
+        _mounted_runtime=_mounted_runtime,
     )
     return (
         current.state is _CurrentEmbeddingChildState.READY
@@ -371,6 +381,7 @@ def _inspect_current_embedding_child(
     plugin_source_roots: tuple[Path, ...],
     child: _PresealedModelEmbeddingChild,
     _previous: _CurrentEmbeddingChild | None = None,
+    _mounted_runtime: MountedPluginRuntime | None = None,
 ) -> _CurrentEmbeddingChild:
     stage = "child_validation"
     try:
@@ -379,7 +390,19 @@ def _inspect_current_embedding_child(
             raise ValueError
         publication = None if _previous is None else _previous._publication
         stage = "runtime_currentness"
-        if publication is None:
+        if _mounted_runtime is not None:
+            runtime = _require_mounted_runtime_current(
+                home=app_home,
+                plugin_source_roots=plugin_source_roots,
+                mounted_runtime=_mounted_runtime,
+                selected_plugin_ids=(
+                    child.binding.caller_plugin_id,
+                    child.binding.provider_plugin_id,
+                ),
+            )
+            if _previous is not None and _previous.runtime is not runtime:
+                raise ValueError
+        elif publication is None:
             runtime = load_plugin_runtime_providers(
                 home=app_home, plugin_source_roots=plugin_source_roots
             )
@@ -413,6 +436,13 @@ def _inspect_current_embedding_child(
             model_id=child.binding.model_id,
         )
         if type(child.binding) is MultimodalEmbeddingTargetBinding:
+            if current_binding.vector_space.digest != child.binding.vector_space_digest:
+                current_binding = _resolve_compatible_projection_embedding_binding(
+                    home=app_home,
+                    runtime_snapshot=runtime,
+                    resolution=current_binding,
+                    expected_vector_space_digest=child.binding.vector_space_digest,
+                )
             current_binding = current_binding.binding
         if (
             type(child.binding) is ModelEmbeddingOperationBindingContext
@@ -492,6 +522,7 @@ def _inspect_current_embedding_child(
                     plugin_source_roots=plugin_source_roots,
                     runtime_snapshot=runtime,
                     selected_plugin_ids=selected,
+                    mounted_runtime=_mounted_runtime,
                 )
             except OSError, RuntimeError, TypeError, ValueError:
                 _report_preflight_failure("runtime_publication")
@@ -874,7 +905,10 @@ def _attempt_generic_trace(
             provider_error_reason=provider_error_reason,
             response_error=response_error,
         )
-        trace_capability_provider_invocation_result(result)
+        # Started/terminal embedding facts already own child custody. This
+        # optional generic trace must not consume the parent's deadline waiting
+        # for SQLite after the child has completed.
+        trace_capability_provider_invocation_result(result, busy_timeout_ms=0)
     except Exception:
         return
 

@@ -14,6 +14,7 @@ from threading import get_ident
 from typing import Any
 from uuid import uuid4
 
+from branespace.app.runtime.plugins.snapshot_imports import plugin_runtime_callback_gate
 from branespace.app.services.agents.runs.sequential.execution.currentness.transactions import (
     runtime_currentness_transaction,
 )
@@ -549,7 +550,10 @@ class FunctionToolInvocationJournal:
         self._check()
         if self._operation_approvals is None:
             return operation()
-        return self._operation_approvals._guard_admission(approval, operation)
+        # Currentness owns this lane before the writer and may read a presenter.
+        # Waiting for it under presenter custody would invert that lock order.
+        with plugin_runtime_callback_gate():
+            return self._operation_approvals._guard_admission(approval, operation)
 
     def close(self) -> None:
         if get_ident() != self._thread:

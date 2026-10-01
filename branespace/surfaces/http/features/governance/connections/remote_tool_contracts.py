@@ -14,6 +14,10 @@ class RemoteSourceOAuthUnavailable(RuntimeError):
     """Local source setup was refused before mutation: OAuth runtime is not current."""
 
 
+class RemoteToolEndpointCatalogCallerUnavailable(RuntimeError):
+    """The required catalog caller has no admitted activation in this runtime."""
+
+
 class RemoteToolEndpointConflict(RuntimeError):
     pass
 
@@ -24,6 +28,10 @@ class RemoteToolEndpointClientSelectionRequired(RemoteToolEndpointConflict):
 
 class RemoteToolEndpointOAuthReauthorizationRequired(RemoteToolEndpointConflict):
     """Consumed sign-in approval does not cover the current connection/source revision."""
+
+
+class RemoteToolEndpointReviewExpiredAfterRefresh(RemoteToolEndpointConflict):
+    """OAuth settled successfully; catalog admission never started."""
 
 
 class RemoteToolEndpointOutcomeUnknown(RuntimeError):

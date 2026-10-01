@@ -18,6 +18,7 @@ import type { ConnectionOperations } from "../../../../contracts/connections/con
 import type { RemoteToolOperations } from "../../../../contracts/connections/remoteTools";
 import {
   CONTEXTUAL_FUNCTION_TOOLS,
+  INSTRUCTION_CONTEXT_FUNCTION_TOOLS,
   TEXT_FUNCTION_TOOLS,
   type FunctionToolProfile,
   type FunctionToolProfileOperations,
@@ -37,7 +38,8 @@ export function fixture(preset?: FunctionToolProfile, oauth = false) {
     listFunctionToolOptions: vi.fn().mockImplementation(async (query) => ({
       ...OPTIONS,
       modelContractId: query.executionProfile === TEXT_FUNCTION_TOOLS ? "model.infer.tools.v1"
-        : query.executionProfile === CONTEXTUAL_FUNCTION_TOOLS ? "model.infer.contextual_tools.v1" : "model.infer.contextual_tools.v2",
+        : query.executionProfile === CONTEXTUAL_FUNCTION_TOOLS ? "model.infer.contextual_tools.v1"
+        : query.executionProfile === INSTRUCTION_CONTEXT_FUNCTION_TOOLS ? "model.infer.contextual_tools.v3" : "model.infer.contextual_tools.v2",
       presetId: query.presetId ?? null,
       presetRevision: query.presetRevision ?? null,
       options: query.remoteCatalogOperationIds?.length

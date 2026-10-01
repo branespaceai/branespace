@@ -4,6 +4,7 @@ import tempfile
 import unittest
 import uuid
 from contextlib import closing
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
@@ -242,6 +243,33 @@ class ProductionRelevanceQueryServiceTests(unittest.TestCase):
             )
             self.assertEqual(route.disclosure_class, "query_content")
 
+            discovered = self._service._discover_routes(resolve_grants=True)[0]
+            excluded = replace(discovered, source=replace(
+                discovered.source, source_plugin_id="ai.branespace.core.conversations"
+            ))
+            focus = SimpleNamespace(context_focus={
+                "authority_id": "ai.branespace.core.conversations/local",
+                "conversation_brane_id": _id(30),
+                "conversation_version_brane_id": _id(31),
+                "completed_content_revision": 1,
+                "completed_content_digest": _sha("a"),
+            })
+            with (
+                patch.object(self._service, "_read_completed_focus", return_value=focus),
+                patch.object(self._service, "_discover_routes", return_value=(excluded, discovered)),
+                patch.object(self._service, "_prepare_query_lane", wraps=self._service._prepare_query_lane) as prepare,
+            ):
+                narrowed = self._service.query(
+                    focus_session_id=_id(30), focus_turn_id=None, max_results=24,
+                    caller_coordinate="trusted-http-session", source_plugin_ids=("example.records",),
+                )
+            self.assertEqual(prepare.call_count, 1)
+            self.assertIs(prepare.call_args.args[0], discovered)
+            self.assertEqual(len(narrowed.lanes), 1)
+            self.assertEqual(narrowed.lanes[0].source_plugin_id, "example.records")
+            self.assertEqual(narrowed.lanes[0].reason_code, "relevance.scoped_grant_unavailable")
+            self.assertEqual(self._durable_counts(), counts_before)
+
             assert route.authority_scope is not None
             with closing(connect_existing_database(database_path(self._home))) as connection:
                 SQLiteScopedPermissionGrantStore(connection).grant(
@@ -413,8 +441,10 @@ class ProductionRelevanceQueryServiceTests(unittest.TestCase):
             )
         assert discovered.resolution is not None
         assert discovered.resolution.sealed_route is not None
+        readiness_deadlines = []
 
         def observe_readiness(**kwargs: object) -> object:
+            readiness_deadlines.append(kwargs["deadline_unix_ms"])
             consume = kwargs["consume_operation_nonce"]
             self.assertTrue(consume(kwargs["operation_nonce"]))
             route = discovered.resolution.sealed_route
@@ -461,8 +491,10 @@ class ProductionRelevanceQueryServiceTests(unittest.TestCase):
             preparation, query_operation = self._service._prepare_query_lane(
                 discovered,
                 focus=focus,
+                deadline_ceiling_unix_ms=self._service._clock() + 1_000,
             )
 
+        self.assertEqual(readiness_deadlines, [self._service._clock() + 1_000])
         self.assertIs(preparation.state, RelevanceLanePreparationState.READY)
         assert preparation.facts is not None
         assert query_operation is not None

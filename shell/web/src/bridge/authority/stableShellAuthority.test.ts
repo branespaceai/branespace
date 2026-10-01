@@ -222,9 +222,11 @@ describe("stable Shell authority controller", () => {
       );
 
       first.invalidate();
-      await vi.advanceTimersByTimeAsync(10_000);
+      await vi.advanceTimersByTimeAsync(74_999);
+      expect(controller.snapshot()).toEqual({ generation: 1, state: "reconnecting" });
+      await vi.advanceTimersByTimeAsync(1);
 
-      expect(recovery.renew).toHaveBeenCalledTimes(5);
+      expect(recovery.renew).toHaveBeenCalledTimes(18);
       expect(controller.snapshot()).toEqual({
         generation: 1,
         state: "reconnecting",

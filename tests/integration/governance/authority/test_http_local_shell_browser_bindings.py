@@ -1,9 +1,12 @@
 from __future__ import annotations
 
+import asyncio
 import json
 import unittest
+from threading import Event
 
 from fastapi.testclient import TestClient
+from httpx import ASGITransport, AsyncClient
 
 from branespace.app.services.governance.local_access.browser_bindings.contracts import (
     BrowserBindingProtocolError,
@@ -121,6 +124,45 @@ class HttpLocalShellBrowserBindingTests(unittest.TestCase):
     def setUp(self) -> None:
         self.endpoint = StubBrowserBindingEndpoint()
         self.client = TestClient(_app(self.endpoint))
+
+    def test_waiting_renewal_does_not_block_unrelated_http_requests(self) -> None:
+        entered, release, finished = Event(), Event(), Event()
+
+        class WaitingEndpoint(StubBrowserBindingEndpoint):
+            def complete_renewal(self, *, binding_id, payload):
+                entered.set()
+                try:
+                    if not release.wait(2):
+                        raise TimeoutError("test renewal was not released")
+                    return super().complete_renewal(binding_id=binding_id, payload=payload)
+                finally:
+                    finished.set()
+
+        async def scenario():
+            endpoint = WaitingEndpoint()
+            async with AsyncClient(
+                transport=ASGITransport(app=_app(endpoint)), base_url="http://testserver"
+            ) as client:
+                renewal = asyncio.create_task(
+                    client.post(
+                        f"/api/v2/shell/browser-bindings/{BINDING_ID}/renewals",
+                        headers={"Origin": SHELL_ORIGIN, "Branespace-Shell-Host": SHELL_HOST},
+                        json={"schema": "test-proof"},
+                    )
+                )
+                try:
+                    self.assertTrue(await asyncio.to_thread(entered.wait, 1))
+                    status = await asyncio.wait_for(client.get("/api/v1/status"), 1)
+                    self.assertEqual(status.status_code, 200)
+                    self.assertFalse(finished.is_set(), "renewal blocked the HTTP event loop")
+                finally:
+                    release.set()
+                    response = await renewal
+                self.assertEqual(response.status_code, 201)
+                self.assertEqual(response.headers["cache-control"], "no-store")
+                self.assertEqual(sum(call[0] == "renewal" for call in endpoint.calls), 1)
+
+        asyncio.run(scenario())
 
     def test_registration_challenge_requires_authority_and_exact_proxy_context(self) -> None:
         response = self.client.post(

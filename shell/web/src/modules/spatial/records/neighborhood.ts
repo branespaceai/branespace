@@ -16,6 +16,7 @@ import {
 } from "../../../contracts/relevance/spatial";
 import { DomainRecordPresentationHost } from "../../../host/recordPresentations/domainRecordPresentationHost";
 import { ContextualPluginViewHost } from "../../../host/contextualViews/ContextualPluginViewHost";
+import type { ToolResultFeedback } from "../../../host/contextualViews/ToolResultViewHost";
 import { semanticProviderLabel } from "../presentation/dom";
 import type {
   DomainRecordRelevanceUiState,
@@ -34,6 +35,7 @@ const MAX_DOMAIN_RECORD_NEIGHBORS = 24;
 // currentness). This is a UI wait bound, not renewed provider authority.
 const DOMAIN_RECORD_QUERY_DEADLINE_MS = 45_000;
 interface RecordQueryContext {
+  readonly active: boolean;
   readonly focus: SpatialSemanticFocus | undefined;
   readonly neighborhood: SpatialSemanticNeighborhood | null;
   readonly neighborhoodFreshness: SpatialSemanticNeighborhoodFreshness;
@@ -58,6 +60,7 @@ export class SpatialRecordNeighborhood {
   #domainRecordCatalogRefresh: Promise<void> | undefined;
   #disposed = false;
   #context: RecordQueryContext = {
+    active: false,
     focus: undefined,
     neighborhood: null,
     neighborhoodFreshness: "unavailable",
@@ -66,15 +69,20 @@ export class SpatialRecordNeighborhood {
   readonly #domainRecordTargetById = new Map<string, DomainRecordSpatialTarget>();
   #authorizationSubscription: Disposable | undefined;
   #feedbackSubscription: Disposable | undefined;
+  #automaticOfferPending = false;
 
   constructor(
     private readonly options: SpatialModuleOptions,
     private readonly changed: (
       change: RecordNeighborhoodChange
-    ) => void
+    ) => void,
+    private readonly eligibleForAutomaticOffer?: (identity: string) => Promise<boolean>,
+    private readonly stillEligibleForAutomaticOffer?: (identity: string) => boolean,
+    private readonly toolResultFeedback?: ToolResultFeedback,
   ) { }
 
-  mount(toolbar: HTMLElement, overlayOwner: HTMLElement): void {
+  mount(toolbar: HTMLElement, overlayOwner: HTMLElement, contextualOwner: HTMLElement,
+    onContextualLayout: () => void): void {
     this.#domainRecordHost = new DomainRecordPresentationHost({
       toolbar,
       overlayOwner,
@@ -83,6 +91,9 @@ export class SpatialRecordNeighborhood {
     });
     this.#contextualViewHost = new ContextualPluginViewHost({
       overlayOwner,
+      contextualOwner,
+      toolResultFeedback: this.toolResultFeedback,
+      onLayoutChanged: onContextualLayout,
       pluginViews: () => this.options.pluginViews?.(),
       domainRecords: () => this.options.domainRecords?.(),
       authorities: () => this.options.domainRecordAuthorities?.(),
@@ -104,8 +115,18 @@ export class SpatialRecordNeighborhood {
     this.#context = context;
     this.#contextualViewHost?.setConversation(context.focus?.sessionId);
     if (this.options.pluginViews?.() === undefined) this.#contextualViewHost?.invalidate();
+    if (!context.active && this.#domainRecordRetryTimer !== undefined) {
+      window.clearTimeout(this.#domainRecordRetryTimer);
+      this.#domainRecordRetryTimer = undefined;
+      // Only proved pre-dispatch refusals have a retry timer. Resume that
+      // admission on activation; keep settled uncertain attempts fenced.
+      this.#domainRecordQueryKey = undefined;
+    }
     this.ensureDomainRecordCatalog();
+    this.refreshAfterFeedback();
   }
+
+  refreshFeedbackVisibility(): void { this.#contextualViewHost?.refreshFeedbackVisibility(); }
 
   get neighborhood() { return this.#domainRecordNeighborhood; }
 
@@ -138,12 +159,12 @@ export class SpatialRecordNeighborhood {
       this.interactiveSourceAvailable(target!.node, reference.declaringPluginId);
   }
 
-  async openInteractive(identity: string, trigger?: HTMLElement): Promise<boolean> {
+  async openInteractive(identity: string, trigger?: HTMLElement, automatic = false): Promise<boolean> {
     if (!this.supportsInteractive(identity)) return false;
     const target = this.#domainRecordTargetById.get(identity)!;
     const reference = this.#domainRecordHost!.recordType(target.node.recordTypeId)!;
     const provenance = this.domainRecordProvenance(target.node);
-    return await this.#contextualViewHost?.open({
+    const contextualTarget = {
       reference,
       recordId: target.node.recordId,
       observedRevision: target.node.revision,
@@ -154,7 +175,12 @@ export class SpatialRecordNeighborhood {
       }),
       title: target.node.label,
       ...(trigger === undefined ? {} : { trigger }),
-    }) ?? false;
+    };
+    return automatic
+      ? await this.#contextualViewHost?.offer(contextualTarget, () =>
+        this.supportsInteractive(identity) && this.#domainRecordTargetById.get(identity)?.node === target.node &&
+        this.stillEligibleForAutomaticOffer?.(identity) === true) ?? false
+      : await this.#contextualViewHost?.open(contextualTarget) ?? false;
   }
 
   private domainRecordProvenance(target: SpatialSemanticRecordNode) {
@@ -190,7 +216,7 @@ export class SpatialRecordNeighborhood {
   }
 
   ensureDomainRecordCatalog(): void {
-    if (this.#disposed)
+    if (this.#disposed || !this.#context.active)
       return;
     const operations = this.options.domainRecords?.();
     const revision = this.options.catalogRevision?.() ?? 0;
@@ -256,7 +282,7 @@ export class SpatialRecordNeighborhood {
   }
 
   private refreshAfterFeedback(): void {
-    if (!this.#feedbackRefreshPending || this.#disposed ||
+    if (!this.#feedbackRefreshPending || this.#disposed || !this.#context.active ||
       this.#domainRecordRequest !== undefined ||
       this.#domainRecordRetryTimer !== undefined ||
       this.#domainRecordCatalogRefresh !== undefined)
@@ -281,6 +307,9 @@ export class SpatialRecordNeighborhood {
   }
 
   private refreshDomainRecordProjection(admissionDeferrals = 0, feedbackOnly = false): void {
+    // Navigation pauses optional admission, not an already dispatched read.
+    // Its result may settle once, without replay on the next activation.
+    if (this.#disposed || !this.#context.active) return;
     if (this.#domainRecordCatalogRefresh !== undefined) {
       this.#domainRecordFreshness = "refreshing";
       this.changed("status");
@@ -382,6 +411,10 @@ export class SpatialRecordNeighborhood {
       const indexingPending = error instanceof SpatialRelevanceIndexingPending;
       if ((indexingPending || error instanceof SpatialRelevanceQueryBusy) &&
         !request.signal.aborted && operations === this.options.semanticRecords?.()) {
+        if (!this.#context.active) {
+          this.#domainRecordQueryKey = undefined;
+          return;
+        }
         this.#domainRecordRetryTimer = window.setTimeout(() => {
           this.#domainRecordRetryTimer = undefined;
           if (this.#disposed || sequence !== this.#domainRecordQuerySequence ||
@@ -447,6 +480,35 @@ export class SpatialRecordNeighborhood {
         declaringPluginId: recordType.declaringPluginId,
         sourceTitle: semanticProviderLabel(recordType.declaringPluginId),
       });
+    }
+    void this.offerContextualCard();
+  }
+
+  private async offerContextualCard(): Promise<void> {
+    if (this.#automaticOfferPending || !this.eligibleForAutomaticOffer || !this.stillEligibleForAutomaticOffer ||
+      this.#contextualViewHost?.hasAutomaticOffer || this.#domainRecordFreshness !== "current") return;
+    const projection = this.#domainRecordNeighborhood;
+    const conversation = this.#context.focus?.sessionId;
+    this.#automaticOfferPending = true;
+    try {
+      const inspected = new Set<string>();
+      for (const edge of [...(projection?.edges ?? [])].sort((left, right) => left.rank - right.rank)) {
+        const identity = domainRecordTargetIdentity(edge.targetRecordTypeId, edge.targetRecordId, edge.targetRevision);
+        if (inspected.has(identity)) continue;
+        inspected.add(identity);
+        const type = this.#domainRecordHost?.recordType(edge.targetRecordTypeId);
+        if (!type || type.presentations.some(item => item.operation === "read") || !this.supportsInteractive(identity)) continue;
+        const eligible = await this.eligibleForAutomaticOffer(identity);
+        if (this.#disposed || projection !== this.#domainRecordNeighborhood ||
+          conversation !== this.#context.focus?.sessionId || !this.supportsInteractive(identity)) return;
+        if (!eligible) continue;
+        await this.openInteractive(identity, undefined, true);
+        return;
+      }
+    } catch { /* An automatic offer is optional; explicit activation remains available. */ }
+    finally {
+      this.#automaticOfferPending = false;
+      if (!this.#disposed && projection !== this.#domainRecordNeighborhood) void this.offerContextualCard();
     }
   }
 

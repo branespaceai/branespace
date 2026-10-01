@@ -3,7 +3,7 @@ from __future__ import annotations
 import re
 import sqlite3
 
-from branespace.data_layer.sqlite.relevance.projections import _operations
+from branespace.data_layer.sqlite.relevance.projections import _bases, _operations
 from branespace.data_layer.sqlite.relevance.projections._records import (
     COLUMN_NAMES,
     COLUMNS,
@@ -13,12 +13,12 @@ from branespace.data_layer.sqlite.relevance.projections._records import (
 from branespace.data_layer.sqlite.relevance.projections._records import (
     promotion_fences_match as _promotion_fences_match,
 )
+from branespace.data_layer.sqlite.relevance.projections._writes import queued_coordination_write
 from branespace.data_layer.sqlite.serialization.json_codec import (
     JsonCodecError,
     decode_json,
     encode_canonical_json,
 )
-from branespace.data_layer.sqlite.transactions.admission import defer_unstarted_write
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.extensions.runtime import JobState
 from branespace.kernel.domain.relevance.host_projection_jobs import (
@@ -251,6 +251,24 @@ class SQLiteRelevanceHostProjectionCoordinationStore:
             states=("promoted",),
         )
 
+    def get_promoted_for_source(
+        self,
+        *,
+        source_authority_id: str,
+        source_corpus_id: str,
+        source_plugin_id: str,
+        provider_id: str,
+        provider_plugin_id: str,
+    ) -> RelevanceHostProjectionCoordinationRecord | None:
+        return _bases.get_promoted_source_generation(
+            self._connection,
+            source_authority_id=source_authority_id,
+            source_corpus_id=source_corpus_id,
+            source_plugin_id=source_plugin_id,
+            provider_id=provider_id,
+            provider_plugin_id=provider_plugin_id,
+        )
+
     def list_recoverable(
         self,
         *,
@@ -382,6 +400,7 @@ class SQLiteRelevanceHostProjectionCoordinationStore:
             )
         return record_from_row(row)
 
+    @queued_coordination_write
     def coalesce_target(
         self,
         *,
@@ -459,6 +478,7 @@ class SQLiteRelevanceHostProjectionCoordinationStore:
             )
         return record_from_row(row)
 
+    @queued_coordination_write(defer_busy=True)
     def begin_operation(
         self,
         *,
@@ -475,25 +495,25 @@ class SQLiteRelevanceHostProjectionCoordinationStore:
         now: str,
     ) -> RelevanceHostProjectionCoordinationRecord:
         try:
-            with defer_unstarted_write(self._connection):
-                return _operations.begin_operation(
-                    self._connection,
-                    current=self._exact_record(job_id, authorization_digest),
-                    expected_acquisition_generation=expected_acquisition_generation,
-                    expected_checkpoint_revision=expected_checkpoint_revision,
-                    expected_target_revision=expected_target_revision,
-                    operation_id=operation_id,
-                    operation_kind=operation_kind,
-                    from_revision=from_revision,
-                    through_revision=through_revision,
-                    batch_digest=batch_digest,
-                    now=now,
-                )
+            return _operations.begin_operation(
+                self._connection,
+                current=self._exact_record(job_id, authorization_digest),
+                expected_acquisition_generation=expected_acquisition_generation,
+                expected_checkpoint_revision=expected_checkpoint_revision,
+                expected_target_revision=expected_target_revision,
+                operation_id=operation_id,
+                operation_kind=operation_kind,
+                from_revision=from_revision,
+                through_revision=through_revision,
+                batch_digest=batch_digest,
+                now=now,
+            )
         except sqlite3.IntegrityError as exc:
             raise RelevanceHostProjectionValidationError(
                 "host relevance projection operation violated durable coordination."
             ) from exc
 
+    @queued_coordination_write(defer_busy=True)
     def advance_checkpoint(
         self,
         *,
@@ -532,6 +552,7 @@ class SQLiteRelevanceHostProjectionCoordinationStore:
                 "host relevance projection settlement violated durable coordination."
             ) from exc
 
+    @queued_coordination_write
     def reserve_promotion(
         self,
         *,
@@ -618,6 +639,7 @@ class SQLiteRelevanceHostProjectionCoordinationStore:
             )
         return record_from_row(row)
 
+    @queued_coordination_write
     def promote(
         self,
         *,
@@ -718,6 +740,7 @@ class SQLiteRelevanceHostProjectionCoordinationStore:
             self._connection.execute("RELEASE SAVEPOINT relevance_host_projection_promote")
             raise
 
+    @queued_coordination_write
     def invalidate(
         self,
         *,
@@ -784,6 +807,7 @@ class SQLiteRelevanceHostProjectionCoordinationStore:
             )
         return record_from_row(row)
 
+    @queued_coordination_write
     def invalidate_after_terminal_provider_outcome(
         self,
         *,
@@ -811,6 +835,7 @@ class SQLiteRelevanceHostProjectionCoordinationStore:
             now=now,
         )
 
+    @queued_coordination_write
     def freeze_after_unknown_provider_effect(
         self,
         *,
@@ -903,33 +928,7 @@ class SQLiteRelevanceHostProjectionCoordinationStore:
         authorization: RelevanceHostProjectionJobAuthorization,
         target_corpus_revision: int,
     ) -> None:
-        base = authorization.base_generation
-        if base is None:
-            return
-        row = self._connection.execute(
-            f"""
-            SELECT {COLUMNS}
-            FROM relevance_host_projection_coordination
-            WHERE job_id = ?
-                AND lifecycle_state = 'promoted'
-            """,
-            (base.job_id,),
-        ).fetchone()
-        if row is None:
-            raise RelevanceHostProjectionValidationError(
-                "base relevance generation is not currently Core-promoted."
-            )
-        record = record_from_row(row)
-        if (
-            record.as_promoted_base_generation() != base
-            or base.maintenance_route_digest != authorization.payload["maintenance_route_digest"]
-            or base.projection_space_digest
-            != authorization.target_generation.projection_space_digest
-            or base.indexed_through_revision > target_corpus_revision
-        ):
-            raise RelevanceHostProjectionValidationError(
-                "base relevance generation does not match the successor authorization."
-            )
+        _bases.require_matching_base(self._connection, authorization, target_corpus_revision)
 
 
 def _authorization(value: object) -> RelevanceHostProjectionJobAuthorization:

@@ -1,4 +1,4 @@
-import { Checkbox, Icon, NumberField, Select, TextField } from "@brane-uikit";
+import { Button, Checkbox, Icon, NumberField, Select, TextField } from "@brane-uikit";
 import { For, Show, createSignal } from "solid-js";
 import type { JsonValue } from "../../contracts/plugins/pluginSettings";
 import { CapabilityModelSelector, modelSelectorCapability, type CapabilityModelOptionsOperations } from "./CapabilityModelSelector";
@@ -25,9 +25,14 @@ export function schemaDefaults(
 ): Record<string, JsonValue> {
   return Object.fromEntries(
     schemaFields(schema)
-      .filter(([, field]) => field.default !== undefined)
+      .filter(([name, field]) => field.default !== undefined && !inheritedTextDefault(schema, name, field))
       .map(([name, field]) => [name, field.default!]),
   );
+}
+
+function inheritedTextDefault(schema: JsonValue, name: string, field: Record<string, JsonValue>): boolean {
+  return field.type === "string" && field["x-branespace-ui"] === "multiline" && typeof field.default === "string" &&
+    !(jsonObject(schema) && Array.isArray(schema.required) && schema.required.includes(name));
 }
 
 export function schemaValuesIssue(
@@ -48,13 +53,13 @@ export function schemaValuesIssue(
       typeof value !== (field.type === "integer" ? "number" : field.type)
     )
       return `${label} has an invalid value.`;
-    if (
-      typeof value === "string" &&
-      ((typeof field.minLength === "number" &&
-        value.length < field.minLength) ||
-        (typeof field.maxLength === "number" && value.length > field.maxLength))
-    )
-      return `Check the length of ${label.toLowerCase()}.`;
+    if (typeof value === "string") {
+      if (/[\uD800-\uDFFF]/u.test(value)) return `${label} contains an invalid character.`;
+      const length = Array.from(value).length;
+      if ((typeof field.minLength === "number" && length < field.minLength) ||
+          (typeof field.maxLength === "number" && length > field.maxLength))
+        return `Check the length of ${label.toLowerCase()}.`;
+    }
     if (
       typeof value === "number" &&
       (!Number.isFinite(value) ||
@@ -68,7 +73,7 @@ export function schemaValuesIssue(
   }
 }
 
-/** Renders only supplied schema declarations; defaults are applied by the owning form. */
+/** Renders supplied declarations; inherited text defaults remain absent from the document. */
 export function SchemaFields(props: {
   schema: JsonValue;
   values: Record<string, JsonValue>;
@@ -97,6 +102,10 @@ export function SchemaFields(props: {
       const invalid = () => (touched() || props.values[name] !== undefined) && !!issue();
       const description = () => typeof field.description === "string" ? field.description : undefined;
       const options = () => (Array.isArray(field.enum) ? field.enum : []).map(value => ({ value: String(value), label: String(value) }));
+      const multiline = field.type === "string" && field["x-branespace-ui"] === "multiline";
+      const inheritsDefault = () => inheritedTextDefault(props.schema, name, field);
+      const custom = () => props.values[name] !== undefined;
+      const textValue = () => String(props.values[name] ?? (inheritsDefault() ? field.default : ""));
       const capability = modelSelectorCapability(field);
       if (capability && props.modelOptions) return <CapabilityModelSelector label={label} description={description()} capability={capability}
         required={required()} value={props.values[name]} operations={props.modelOptions} disabled={props.disabled} onChange={value => change(name, value)} />;
@@ -119,12 +128,23 @@ export function SchemaFields(props: {
             <Checkbox.ErrorMessage class="br-error">{issue()}</Checkbox.ErrorMessage>
           </Checkbox> :
         field.type === "string" ?
-          <TextField class="br-field" value={String(props.values[name] ?? "")}
-            onChange={value => change(name, value === "" ? undefined : value)} disabled={props.disabled} required={required()}
+          <TextField class="br-field" value={textValue()}
+            onChange={value => change(name, !multiline && value === "" ? undefined : value)} disabled={props.disabled} required={required()}
             validationState={invalid() ? "invalid" : "valid"}>
             <TextField.Label class="br-label">{label}{required() ? " *" : ""}</TextField.Label>
-            <TextField.Input class="br-input" aria-label={label} onBlur={() => setTouched(true)} />
+            <Show when={multiline} fallback={<TextField.Input class="br-input" aria-label={label} onBlur={() => setTouched(true)} />}>
+              <TextField.TextArea class="br-input schema-field__multiline" rows={6} aria-label={label} onBlur={() => setTouched(true)} />
+            </Show>
             <Show when={description()}>{text => <TextField.Description class="schema-field__description">{text()}</TextField.Description>}</Show>
+            <Show when={inheritsDefault()}>
+              <div class="schema-field__default-actions">
+                <span class="schema-field__description">{custom() ? "Custom" : "Plugin default"}</span>
+                <Button variant="quiet" size="small" disabled={props.disabled || !custom()}
+                  aria-label={`Use plugin default for ${label.toLowerCase()}`} onClick={() => change(name, undefined)}>
+                  Use plugin default
+                </Button>
+              </div>
+            </Show>
             <TextField.ErrorMessage class="br-error">{issue()}</TextField.ErrorMessage>
           </TextField> :
           <NumberField class="br-field br-number" value={String(props.values[name] ?? "")} format={false}

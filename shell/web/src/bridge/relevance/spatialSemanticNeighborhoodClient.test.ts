@@ -67,17 +67,18 @@ describe("spatial semantic neighborhood Core adapter", () => {
   });
 
   test("recognizes only the exact pre-dispatch busy response and never retries in transport", async () => {
-    for (const [status, detailCode] of [[429, "relevance.query_busy"], [429, undefined],
+    for (const [status, detailCode] of [[429, "relevance.query_busy"], [425, "relevance.source_refresh_pending"], [429, undefined],
       [503, "relevance.query_busy"]] as const) {
       const error = new ApiClientError("Unavailable", "http", status, detailCode);
       const post = vi.fn<TrustedRouteClient["post"]>().mockRejectedValue(error);
       const result = queryPagedSpatialSemanticNeighborhood(routeClient(post), { focusSessionId: SESSION_ID });
-      if (status === 429 && detailCode === "relevance.query_busy") {
+      if ((status === 429 && detailCode === "relevance.query_busy") ||
+        (status === 425 && detailCode === "relevance.source_refresh_pending")) {
         await expect(result).rejects.toBeInstanceOf(SpatialRelevanceQueryBusy);
       } else await expect(result).rejects.toBe(error);
       expect(post).toHaveBeenCalledOnce();
       expect(post.mock.calls[0]?.[1].errorDetails).toEqual({
-        429: ["relevance.query_busy"], 503: ["relevance.source_unavailable"],
+        425: ["relevance.source_refresh_pending"], 429: ["relevance.query_busy"], 503: ["relevance.source_unavailable"],
       });
     }
   });

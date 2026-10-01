@@ -4,7 +4,7 @@ import {
 } from "../../../contracts/functionTools/functionToolGrants";
 import {
   RemoteCatalogAccessReviewError, RemoteToolMutationError,
-  type RemoteCatalogOperation,
+  type RemoteCatalogAccess, type RemoteCatalogOperation,
   type RemoteTarget,
 } from "../../../contracts/connections/remoteTools";
 import { createFunctionToolProfileOperations } from "./functionToolClient";
@@ -31,11 +31,19 @@ export function createFunctionToolCatalogReadiness(
   // A lost response has no attributable operation id. Keep its request key;
   // an arbitrary later target operation cannot prove this call settled.
   const unknown = new Map<string, string>();
-  let busy = false;
+  const preparations = new Map<string, {
+    promise: Promise<void>;
+    request: AbortController;
+    subscribers: number;
+    settled: boolean;
+    started: boolean;
+  }>();
+  let preparationTail = Promise.resolve();
+  let pendingCount = 0;
 
   return {
     async refreshFunctionToolCatalogs(options: Request) {
-      if (busy) throw new FunctionToolCatalogReadinessError("unavailable");
+      if (options.signal?.aborted) throw new DOMException("Tool refresh cancelled.", "AbortError");
       let presetId: string, expected: string, presenter: string;
       try {
         presetId = functionToolProfileId(options.presetId);
@@ -44,60 +52,114 @@ export function createFunctionToolCatalogReadiness(
       } catch {
         throw new FunctionToolCatalogReadinessError("unavailable");
       }
-      const cutoff = performance.now() + PREFLIGHT_MS;
-      busy = true;
-      function fence() {
-        if (options.signal?.aborted)
-          throw new DOMException("Tool refresh cancelled.", "AbortError");
-        if (currentPresenterId() !== presenter || performance.now() >= cutoff)
-          throw new FunctionToolCatalogReadinessError("unavailable");
-      }
-      async function step<T>(work: (signal: AbortSignal) => Promise<T>): Promise<T> {
-        fence();
-        const controller = new AbortController();
-        const abort = () => controller.abort();
-        options.signal?.addEventListener("abort", abort, { once: true });
-        const timeout = setTimeout(abort, Math.min(STEP_MS, cutoff - performance.now()));
-        let rejectAbort!: () => void;
-        const stopped = new Promise<never>((_, reject) => {
-          rejectAbort = () => reject(new DOMException("Tool refresh interrupted.", "AbortError"));
-          controller.signal.addEventListener("abort", rejectAbort, { once: true });
+      const key = JSON.stringify([presenter, presetId, expected]);
+      let preparation = preparations.get(key);
+      if (!preparation) {
+        if (pendingCount >= 16) throw new FunctionToolCatalogReadinessError("unavailable");
+        pendingCount += 1;
+        const cutoff = performance.now() + PREFLIGHT_MS;
+        const pending = { promise: undefined! as Promise<void>, request: new AbortController(),
+          subscribers: 0, settled: false, started: false };
+        // Only in-flight preparations for one exact presenter/profile revision
+        // coalesce. Different profiles serialize because their remote targets
+        // may overlap; each reads current metadata before any new dispatch.
+        pending.promise = preparationTail.then(() => {
+          pending.started = true;
+          return prepare({ presetId, expectedRevision: expected, signal: pending.request.signal }, presenter, cutoff);
+        }).finally(() => {
+          pendingCount -= 1;
+          pending.settled = true;
+          if (preparations.get(key) === pending) preparations.delete(key);
         });
-        try {
-          const result = await Promise.race([work(controller.signal), stopped]);
-          fence();
-          return result;
-        } finally {
-          clearTimeout(timeout);
-          options.signal?.removeEventListener("abort", abort);
-          controller.signal.removeEventListener("abort", rejectAbort);
+        preparationTail = pending.promise.catch(() => undefined);
+        preparations.set(key, pending);
+        preparation = pending;
+      }
+      preparation.subscribers += 1;
+      let subscribed = true;
+      const release = () => {
+        if (!subscribed) return;
+        subscribed = false;
+        preparation.subscribers -= 1;
+        if (!preparation.subscribers && !preparation.settled) {
+          preparation.request.abort();
+          // A cancelled queued check did not dispatch. A later explicit Send
+          // needs its own check; the abandoned queue slot stays counted until
+          // settlement so cancellation cannot grow the bounded queue.
+          if (!preparation.started && preparations.get(key) === preparation) preparations.delete(key);
         }
-      }
-      async function profile() {
-        const result = await step((signal) => profiles.inspectFunctionToolProfile({ presetId, signal }));
-        if (result.presetId !== presetId || result.revision !== expected || result.status !== "active")
-          throw new FunctionToolCatalogReadinessError("conflict");
-        return result;
-      }
+      };
       try {
-        const before = await profile();
-        const targets = new Map<string, RemoteTarget>();
-        const freshnessDeadlines: number[] = [];
-        for (const binding of before.functionToolBindings) {
-          if (binding.sourceClass !== "remote_mcp") continue;
-          if (binding.connectionId === null)
-            throw new FunctionToolCatalogReadinessError("unavailable");
-          const target = { sourceId: binding.sourceId, connectionId: binding.connectionId };
-          targets.set(JSON.stringify(target), target);
-        }
-        for (const [targetKey, target] of targets) {
+        await waitForPreparation(preparation.promise, options.signal, () => {
+          release();
+          // The last waiter retains the dispatch outcome when cancellation
+          // interrupts a POST. A queued action has not performed any effect.
+          return !preparation.subscribers && preparation.started ? preparation.promise : undefined;
+        });
+      } finally {
+        release();
+      }
+    },
+  };
+
+  async function prepare(options: Request, presenter: string, cutoff: number): Promise<void> {
+    const presetId = options.presetId, expected = options.expectedRevision;
+    let recoveryTarget: RemoteTarget | undefined;
+    function fence() {
+      if (options.signal?.aborted)
+        throw new DOMException("Tool refresh cancelled.", "AbortError");
+      if (currentPresenterId() !== presenter || performance.now() >= cutoff)
+        throw new FunctionToolCatalogReadinessError("unavailable");
+    }
+    async function step<T>(work: (signal: AbortSignal) => Promise<T>): Promise<T> {
+      fence();
+      const controller = new AbortController();
+      const abort = () => controller.abort();
+      options.signal?.addEventListener("abort", abort, { once: true });
+      const timeout = setTimeout(abort, Math.min(STEP_MS, cutoff - performance.now()));
+      let rejectAbort!: () => void;
+      const stopped = new Promise<never>((_, reject) => {
+        rejectAbort = () => reject(new DOMException("Tool refresh interrupted.", "AbortError"));
+        controller.signal.addEventListener("abort", rejectAbort, { once: true });
+      });
+      try {
+        const result = await Promise.race([work(controller.signal), stopped]);
+        fence();
+        return result;
+      } finally {
+        clearTimeout(timeout);
+        options.signal?.removeEventListener("abort", abort);
+        controller.signal.removeEventListener("abort", rejectAbort);
+      }
+    }
+    async function profile() {
+      const result = await step((signal) => profiles.inspectFunctionToolProfile({ presetId, signal }));
+      if (result.presetId !== presetId || result.revision !== expected || result.status !== "active")
+        throw new FunctionToolCatalogReadinessError("conflict");
+      return result;
+    }
+    try {
+      const before = await profile();
+      const targets = new Map<string, RemoteTarget>();
+      const freshnessDeadlines: number[] = [];
+      for (const binding of before.functionToolBindings) {
+        if (binding.sourceClass !== "remote_mcp") continue;
+        if (binding.connectionId === null)
+          throw new FunctionToolCatalogReadinessError("unavailable");
+        const target = { sourceId: binding.sourceId, connectionId: binding.connectionId };
+        targets.set(JSON.stringify(target), target);
+      }
+      for (const [targetKey, target] of targets) {
+        recoveryTarget = target;
+        let priorReview: RemoteCatalogAccess | undefined;
+        for (let reviewAttempt = 0; reviewAttempt < 2; reviewAttempt += 1) {
           const latest = await step((signal) => remote.inspectLatestRemoteCatalog({ ...target, signal }));
           if (fresh(latest.operation)) {
             // A NEW readiness check may use independently admitted metadata,
             // without attributing this observation to an earlier lost POST.
             unknown.delete(targetKey);
             freshnessDeadlines.push(latest.operation!.expiresAtEpochMs!);
-            continue;
+            break;
           }
           if (unknown.has(targetKey) || (latest.operation !== null &&
             (!["observed", "rejected"].includes(latest.operation.status) ||
@@ -110,6 +172,11 @@ export function createFunctionToolCatalogReadiness(
             throw new FunctionToolCatalogReadinessError("authorization_required");
           if (access.expiresInSeconds <= 0)
             throw new FunctionToolCatalogReadinessError("unavailable");
+          if (priorReview !== undefined && (
+            access.selectionRevision !== priorReview.selectionRevision ||
+            access.grantRevision !== priorReview.grantRevision ||
+            access.authorityScopeDigest !== priorReview.authorityScopeDigest
+          )) throw new FunctionToolCatalogReadinessError("conflict");
           await profile();
           fence();
           if (unknown.size >= 32)
@@ -129,6 +196,14 @@ export function createFunctionToolCatalogReadiness(
             });
           } catch (error) {
             if (!dispatched) throw error;
+            if (reviewAttempt === 0 && error instanceof RemoteToolMutationError &&
+              error.outcome === "conflict" && error.reason === "review_expired_after_refresh") {
+              // Core proved OAuth renewal settled and no catalog operation was
+              // issued. Read a fresh review for the SAME authority; never retry a
+              // lost response or enlarge the original preparation budget.
+              priorReview = access;
+              continue;
+            }
             if (error instanceof RemoteToolMutationError && error.outcome !== "outcome_unknown")
               throw new FunctionToolCatalogReadinessError(error.outcome === "conflict" ? "conflict" : "unavailable");
             unknown.set(targetKey, idempotencyKey);
@@ -147,23 +222,39 @@ export function createFunctionToolCatalogReadiness(
             throw new FunctionToolCatalogReadinessError("unavailable");
           }
           freshnessDeadlines.push(result.expiresAtEpochMs!);
+          break;
         }
-        const after = await profile();
-        if (after.functionToolBindingSetDigest !== before.functionToolBindingSetDigest)
-          throw new FunctionToolCatalogReadinessError("conflict");
-        if (freshnessDeadlines.some((deadline) => deadline - Date.now() <= READINESS_MARGIN_MS))
-          throw new FunctionToolCatalogReadinessError("unavailable");
-      } catch (error) {
-        if (error instanceof RemoteCatalogAccessReviewError)
-          throw new FunctionToolCatalogReadinessError(error.reason);
-        if (error instanceof FunctionToolCatalogReadinessError ||
-          error instanceof DOMException && error.name === "AbortError" && options.signal?.aborted) throw error;
-        throw new FunctionToolCatalogReadinessError("unavailable");
-      } finally {
-        busy = false;
       }
-    },
-  };
+      recoveryTarget = undefined;
+      const after = await profile();
+      if (after.functionToolBindingSetDigest !== before.functionToolBindingSetDigest)
+        throw new FunctionToolCatalogReadinessError("conflict");
+      if (freshnessDeadlines.some((deadline) => deadline - Date.now() <= READINESS_MARGIN_MS))
+        throw new FunctionToolCatalogReadinessError("unavailable");
+    } catch (error) {
+      if (error instanceof RemoteCatalogAccessReviewError)
+        throw new FunctionToolCatalogReadinessError(error.reason, undefined, recoveryTarget);
+      if (error instanceof FunctionToolCatalogReadinessError)
+        throw new FunctionToolCatalogReadinessError(error.state, error.idempotencyKey, error.target ?? recoveryTarget);
+      if (error instanceof DOMException && error.name === "AbortError" && options.signal?.aborted) throw error;
+      throw new FunctionToolCatalogReadinessError("unavailable", undefined, recoveryTarget);
+    }
+  }
+}
+
+function waitForPreparation(pending: Promise<void>, signal: AbortSignal | undefined,
+  cancel: () => Promise<void> | undefined): Promise<void> {
+  if (!signal) return pending;
+  return new Promise((resolve, reject) => {
+    const abort = () => {
+      const settlement = cancel();
+      if (settlement) settlement.then(resolve, reject);
+      else reject(new DOMException("Tool refresh cancelled.", "AbortError"));
+    };
+    pending.then(resolve, reject).finally(() => signal.removeEventListener("abort", abort));
+    if (signal.aborted) abort();
+    else signal.addEventListener("abort", abort, { once: true });
+  });
 }
 
 function fresh(operation: RemoteCatalogOperation | null): boolean {

@@ -104,6 +104,7 @@ class ProductionSequentialHttpResponseConstructionChallengeOwnerFactory:
         "_computer_process_gates",
         "_create_lock",
         "_metadata_classifier",
+        "_model_input_capture",
         "_mounted_runtime",
         "_presenter_registry",
         "_shell_origin",
@@ -122,6 +123,7 @@ class ProductionSequentialHttpResponseConstructionChallengeOwnerFactory:
         metadata_classifier: SQLiteSequentialHttpDurableMetadataAdapter,
         presenter_registry: InMemoryWebShellPresenterRegistry | None,
         shell_origin: str | None,
+        model_input_capture=None,
     ) -> None:
         app_home = resolve_home(home)
         source_roots = _canonical_source_roots(plugin_source_roots)
@@ -150,6 +152,7 @@ class ProductionSequentialHttpResponseConstructionChallengeOwnerFactory:
         self._verified_authority_scope = verified_authority_scope
         self._computer_process_gates = computer_process_gates
         self._metadata_classifier = metadata_classifier
+        self._model_input_capture = model_input_capture
         self._presenter_registry = presenter_registry
         self._shell_origin = shell_origin
         self._create_lock = Lock()
@@ -172,6 +175,7 @@ class ProductionSequentialHttpResponseConstructionChallengeOwnerFactory:
                     verified_authority_scope=self._verified_authority_scope,
                     computer_process_gates=self._computer_process_gates,
                     metadata_classifier=self._metadata_classifier,
+                    model_input_capture=self._model_input_capture,
                 )
                 return ProductionSequentialHttpResponseConstructionChallengeOwner(
                     _guard=_OWNER_GUARD,

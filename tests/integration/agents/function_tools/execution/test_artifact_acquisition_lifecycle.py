@@ -28,8 +28,11 @@ from branespace.app.services.agents.runs.sequential.execution.terminal.fact_inte
 from branespace.app.services.agents.runs.sequential.execution.terminal.terminalization import (
     _require_known_terminal_snapshot,
 )
+from branespace.app.services.agents.runs.sequential.inspection.sqlite import _move_evidence
+from branespace.data_layer.sqlite.agents.delegations.inspection import SQLiteSequentialMoveFactRows
 from branespace.kernel.domain.extensions.runtime import MoveState
 from branespace.kernel.domain.tools.agent.authority.scopes import (
+    INSTRUCTION_CONTEXT_FUNCTION_TOOLS_PROFILE,
     OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE,
 )
 from branespace.kernel.domain.tools.agent.execution.artifact_acquisition_facts import (
@@ -52,12 +55,12 @@ from tests.integration.agents.runs.sequential.execution.test_move_lifecycle impo
 _ROLE = SequentialMoveRole.COMPUTER_ARTIFACT_ACQUISITION
 
 
-def _metadata():
+def _metadata(profile=OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE):
     result = _move_metadata(_ROLE)
     result.pop("allowance_ordinal")
     return result | {
         "schema_id": ACQUISITION_MOVE_METADATA_SCHEMA_ID,
-        "execution_profile": OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE,
+        "execution_profile": profile,
     }
 
 
@@ -199,6 +202,50 @@ class _Facts:
 
 
 class ArtifactAcquisitionLifecycleTests(unittest.TestCase):
+    def test_instruction_profile_acquisition_remains_inspectable_with_exact_facts(self):
+        with (
+            tempfile.TemporaryDirectory() as directory,
+            _lifecycle_harness(
+                Path(directory), execution_profile=INSTRUCTION_CONTEXT_FUNCTION_TOOLS_PROFILE
+            ) as harness,
+        ):
+            facts = _Facts(harness)
+            result = harness.owner.invoke_computer_artifact_acquisition(
+                move_metadata=_metadata(INSTRUCTION_CONTEXT_FUNCTION_TOOLS_PROFILE),
+                facts=facts,
+                execute_effect=lambda **_: SequentialMoveEffect(MoveState.COMPLETED, "acquired"),
+            )
+            facts.validate(result.move)
+            value = result.move.payload
+            metadata = dict(value) | {
+                "binding": {
+                    "computer_binding": {
+                        "provider_id": value["computer_provider_id"],
+                        "provider_plugin_id": value["computer_provider_plugin_id"],
+                        "resource_reference": value["resource_reference"],
+                    }
+                },
+            }
+            delegation = SimpleNamespace(
+                delegation_id=value["delegation_id"],
+                delegation_scope_digest=value["delegation_scope_digest"],
+                scope=SimpleNamespace(job_id=harness.owner._job.id),
+            )
+            bundle = SQLiteSequentialMoveFactRows(
+                move=result.move,
+                events=(facts.intent, facts.terminal),
+                relations=(facts.relation,),
+                computer_operation=None,
+                computer_reservation_identity=None,
+                prior_recall_move=None,
+                prior_computer_move_count=0,
+            )
+            evidence = _move_evidence(bundle, metadata=metadata, delegation=delegation)
+            self.assertEqual(evidence.move, result.move)
+            self.assertEqual(evidence.terminal_event_id, facts.terminal.id)
+            self.assertEqual(harness.session.revision, 1)
+            _require_known_terminal_snapshot(harness.owner.freeze(), cancellation=False)
+
     def test_acquired_and_known_unavailable_settle_without_execution_allowance(self):
         with (
             tempfile.TemporaryDirectory() as directory,

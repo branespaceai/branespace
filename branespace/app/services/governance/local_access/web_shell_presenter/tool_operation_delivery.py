@@ -192,6 +192,8 @@ class FunctionToolOperationPresenter:
         self._selectors("wait", command_origin, job_id, presenter_session_id, shell_origin)
         revision = _revision(after_revision, allow_zero=True)
         cutoff = self._wait_deadline(wait_ms)
+        if wait_ms == 0:
+            return self._active_call(lambda: self._read_snapshot(revision))
         self._enter_waiter()
         admitted = False
         try:

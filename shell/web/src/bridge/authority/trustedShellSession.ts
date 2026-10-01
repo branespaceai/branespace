@@ -61,6 +61,8 @@ import { createDomainRecordAuthorityOperations } from "../records/domainRecordAu
 import { createFeedbackOperations } from "../feedback/feedbackClient";
 import { createOperationalFailureOperations } from "../operational/client";
 import { createNotificationOperations } from "../operational/notificationClient";
+import { createAgentDebuggerOperations } from "../operational/agentDebuggerClient";
+import type { AgentDebuggerOperations } from "../../contracts/agents/agentDebugger";
 import type { NotificationOperations } from "../../contracts/operational/notifications";
 import { fetchKernelStatus } from "../operational/statusClient";
 import type { OperationalFailureOperations } from "../operational/types";
@@ -132,6 +134,7 @@ export interface TrustedCommandOperations
     NotificationOperations,
     Partial<BrowserBindingOperations> {
   readonly nativeStats?: NativeStatsOperations;
+  readonly agentDebugger?: AgentDebuggerOperations;
 }
 
 export interface TrustedShellSession {
@@ -529,6 +532,10 @@ export function createTrustedShellSession(
     options.browserBindingOperations ?? unavailableBrowserBindingOperations();
   const commands: TrustedCommandOperations = Object.freeze({
     nativeStats: createNativeStatsOperations(routeClient),
+    agentDebugger: createAgentDebuggerOperations(routeClient, () => {
+      if (!isActive() || !retainedPresenterMetadata) throw new Error("Presenter authority unavailable.");
+      return retainedPresenterMetadata.presenterSessionId;
+    }),
     ...createCapabilityInvocationOperations(routeClient),
     ...createPermissionPromptabilityOperations(routeClient),
     ...createPermissionRecoveryOperations(routeClient),

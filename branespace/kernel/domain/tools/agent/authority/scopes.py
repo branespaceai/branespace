@@ -7,6 +7,9 @@ from dataclasses import dataclass
 from typing import Any
 
 from branespace.kernel.domain.agents.sessions.history_contracts import (
+    AGENT_SESSION_CONTEXT_SELECTION_SCHEMA_ID,
+    AGENT_SESSION_HISTORY_LIMIT_CONTRACT_DIGEST,
+    CONVERSATION_HISTORY_DISCLOSURE_CLASS,
     LEGACY_DISCLOSURE_CLASS,
     LEGACY_SELECTION_SCHEMA_ID,
     valid_history_disclosure,
@@ -20,6 +23,7 @@ from branespace.kernel.domain.models.model_inference_authority import (
 from branespace.kernel.domain.models.model_inference_tools import (
     MODEL_INFER_CONTEXTUAL_TOOLS_CONTRACT_ID,
     MODEL_INFER_CONTEXTUAL_TOOLS_V2_CONTRACT_ID,
+    MODEL_INFER_CONTEXTUAL_TOOLS_V3_CONTRACT_ID,
     MODEL_INFER_TOOLS_CONTRACT_ID,
 )
 from branespace.kernel.domain.tools.agent.declarations.bindings import (
@@ -46,12 +50,17 @@ CONTEXTUAL_FUNCTION_TOOLS_PROFILE = (
 OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE = (
     "agent.run.sequential.conversation_contextual_function_tools_trusted_host.v2"
 )
+INSTRUCTION_CONTEXT_FUNCTION_TOOLS_PROFILE = (
+    "agent.run.sequential.conversation_contextual_function_tools_trusted_host.v3"
+)
 MODEL_TOOLS_SCOPE_ID = "model.infer.tools.authority_scope.v1"
 CONTEXTUAL_MODEL_TOOLS_SCOPE_ID = "model.infer.contextual_tools.authority_scope.v1"
 OPTIONAL_CONTEXT_MODEL_TOOLS_SCOPE_ID = "model.infer.contextual_tools.authority_scope.v2"
+INSTRUCTION_CONTEXT_MODEL_TOOLS_SCOPE_ID = "model.infer.contextual_tools.authority_scope.v3"
 TOOL_USE_SCOPE_ID = "agent.run.tool_use.authority_scope.v1"
 CONTEXT_EGRESS_SCOPE_ID = "agent.run.conversation_context_egress_authority_scope.v3"
 STABLE_CONTEXT_EGRESS_SCOPE_ID = "agent.run.conversation_context_egress_authority_scope.v4"
+MEMORY_INTENT_CONTEXT_EGRESS_SCOPE_ID = "agent.run.conversation_context_egress_authority_scope.v5"
 DEFINITION_DISCLOSURE_CLASS = "untrusted_tool_definitions"
 RESULT_DISCLOSURE_CLASS = "untrusted_tool_results"
 _MODEL_BASE_FIELDS = frozenset({"schema_version", "provider", "model", "data_egress", "connection"})
@@ -73,6 +82,10 @@ _PROFILE_MODEL = {
     OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE: (
         OPTIONAL_CONTEXT_MODEL_TOOLS_SCOPE_ID,
         MODEL_INFER_CONTEXTUAL_TOOLS_V2_CONTRACT_ID,
+    ),
+    INSTRUCTION_CONTEXT_FUNCTION_TOOLS_PROFILE: (
+        INSTRUCTION_CONTEXT_MODEL_TOOLS_SCOPE_ID,
+        MODEL_INFER_CONTEXTUAL_TOOLS_V3_CONTRACT_ID,
     ),
 }
 _AGENT_PROVIDER_FIELDS = frozenset(
@@ -154,9 +167,10 @@ def function_tool_profile_accepts_artifacts(execution_profile: str, has_artifact
     _profile(execution_profile)
     if type(has_artifacts) is not bool:
         _invalid()
-    return execution_profile == OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE or has_artifacts == (
-        execution_profile == CONTEXTUAL_FUNCTION_TOOLS_PROFILE
-    )
+    return execution_profile in {
+        OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE,
+        INSTRUCTION_CONTEXT_FUNCTION_TOOLS_PROFILE,
+    } or has_artifacts == (execution_profile == CONTEXTUAL_FUNCTION_TOOLS_PROFILE)
 
 
 def _connection(value: Mapping[str, Any], *, source_class: str) -> None:
@@ -389,12 +403,14 @@ class FunctionToolContextEgressAuthorityScope:
         if not isinstance(payload, Mapping):
             _invalid()
         version = payload.get("schema_version")
-        if type(version) is not int or version not in {3, 4}:
+        if type(version) is not int or version not in {3, 4, 5}:
             _invalid()
         binding_field = (
             "agent_run_binding_v2_digest"
             if version == 3
             else "agent_run_disclosure_binding_v1_digest"
+            if version == 4
+            else "agent_run_disclosure_binding_v2_digest"
         )
         value = _object(
             payload,
@@ -429,7 +445,13 @@ class FunctionToolContextEgressAuthorityScope:
             _invalid()
         classification = _object(value["history_disclosure"], {"class"})["class"]
         selection = _object(value["selection_contract"], {"schema_id", "digest"})
-        if (
+        if version == 5:
+            if classification != CONVERSATION_HISTORY_DISCLOSURE_CLASS or selection != {
+                "schema_id": AGENT_SESSION_CONTEXT_SELECTION_SCHEMA_ID,
+                "digest": AGENT_SESSION_HISTORY_LIMIT_CONTRACT_DIGEST,
+            }:
+                _invalid()
+        elif (
             classification == LEGACY_DISCLOSURE_CLASS
             and selection["schema_id"] == LEGACY_SELECTION_SCHEMA_ID
         ):
@@ -448,6 +470,8 @@ class FunctionToolContextEgressAuthorityScope:
             CONTEXT_EGRESS_SCOPE_ID
             if self.payload["schema_version"] == 3
             else STABLE_CONTEXT_EGRESS_SCOPE_ID
+            if self.payload["schema_version"] == 4
+            else MEMORY_INTENT_CONTEXT_EGRESS_SCOPE_ID
         )
 
     @property

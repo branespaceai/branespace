@@ -32,7 +32,7 @@ describe("Agentic workspace interaction boundary", () => {
     goal.dispatchEvent(new Event("input", { bubbles: true }));
     queryButton(host, "Send")!.click();
     await vi.advanceTimersByTimeAsync(0);
-    expect(host.textContent).toContain("Tools changed. Review this profile’s tools before sending.");
+    expect(host.textContent).toContain("Tools or their model provider changed. Review and save this profile’s tools before continuing.");
     if (phase === "submit") expect(host.textContent).toContain("Your message has not been sent.");
     expect(goal.value).toBe("Preserve this unsent draft.");
     expect(goal.disabled).toBe(false);
@@ -85,7 +85,7 @@ describe("Agentic workspace interaction boundary", () => {
     expect(goal.value).toBe("Keep my draft after repair.");
     expect(goal.disabled).toBe(false);
     expect(host.querySelector<HTMLDetailsElement>(".agentic-run-details")!.hidden).toBe(true);
-    expect(host.textContent).not.toContain("Tools changed. Review this profile’s tools before sending.");
+    expect(host.textContent).not.toContain("Tools or their model provider changed. Review and save this profile’s tools before continuing.");
     expect(queryButton(host, "Send")?.disabled).toBe(false);
     expect(tools.submit).toHaveBeenCalledOnce();
     expect(tools.decideInitial).not.toHaveBeenCalled();
@@ -479,6 +479,8 @@ describe("Agentic workspace interaction boundary", () => {
     }
     await waitFor(() => host.textContent?.includes("Your message has not been sent"));
     if (finish) { finish(); await Promise.resolve(); await Promise.resolve(); }
+    expect(host.querySelector(".agentic-result-card .agentic-notice__message")?.textContent)
+      .not.toBe("Your message has not been sent.");
     expect(goal.value).toBe("Preserve this goal.");
     expect(goal.disabled).toBe(false);
     expect(host.textContent).not.toContain("Locked pending reconciliation");

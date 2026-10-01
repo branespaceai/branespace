@@ -59,6 +59,8 @@ from branespace.kernel.domain.substrate.json_values import (
 )
 from branespace.kernel.domain.tools.agent.authority.scopes import (
     CONTEXTUAL_MODEL_TOOLS_SCOPE_ID,
+    INSTRUCTION_CONTEXT_FUNCTION_TOOLS_PROFILE,
+    INSTRUCTION_CONTEXT_MODEL_TOOLS_SCOPE_ID,
     MODEL_TOOLS_SCOPE_ID,
     OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE,
     OPTIONAL_CONTEXT_MODEL_TOOLS_SCOPE_ID,
@@ -415,7 +417,9 @@ def validate_sequential_agent_run_binding(payload: Any) -> Mapping[str, Any]:
     expected_model_scope = "model.infer.authority_scope.v1"
     if function_tools:
         expected_model_scope = (
-            OPTIONAL_CONTEXT_MODEL_TOOLS_SCOPE_ID
+            INSTRUCTION_CONTEXT_MODEL_TOOLS_SCOPE_ID
+            if profile == INSTRUCTION_CONTEXT_FUNCTION_TOOLS_PROFILE
+            else OPTIONAL_CONTEXT_MODEL_TOOLS_SCOPE_ID
             if profile == OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE
             else (CONTEXTUAL_MODEL_TOOLS_SCOPE_ID if contextual else MODEL_TOOLS_SCOPE_ID)
         )

@@ -1,4 +1,4 @@
-import { Button, DropdownMenu, Icon } from "@brane-uikit";
+import { Badge, Button, DropdownMenu, Icon } from "@brane-uikit";
 import { For, Show, createSignal, createUniqueId, onMount, type JSX } from "solid-js";
 
 import type { PluginLifecycleOperation } from "../../../contracts/plugins/pluginLifecycle";
@@ -26,6 +26,7 @@ export function PluginCard(props: {
   readonly onOpen: (origin: HTMLButtonElement) => void;
 }) {
   const summaryId = `plugin-summary-${createUniqueId()}`;
+  const releaseId = `plugin-release-${createUniqueId()}`;
   const [owner, setOwner] = createSignal<HTMLElement>();
   const [menuOpen, setMenuOpen] = createSignal(false);
   let detailsButton!: HTMLButtonElement;
@@ -39,12 +40,12 @@ export function PluginCard(props: {
   }
   return <article class="plugin-card">
     <button class="plugin-card__open" type="button" ref={detailsButton}
-      aria-label={`Open details for ${props.name}`} aria-haspopup="dialog" aria-describedby={summaryId}
+      aria-label={`Open details for ${props.name}`} aria-haspopup="dialog" aria-describedby={`${releaseId} ${summaryId}`}
       onClick={(event) => props.onOpen(event.currentTarget)} />
     <header class="plugin-card__header">
       <div class="plugin-card__identity">
         {props.icon ?? <PluginIcon pluginId={props.pluginId} />}
-        <div><h4>{props.name}</h4><div class="plugin-card__releases">{props.release}</div></div>
+        <div><h4>{props.name}</h4><div id={releaseId} class="plugin-card__releases">{props.release}</div></div>
       </div>
       <Show when={props.actions !== undefined}>
         <div class="plugin-card__tools">
@@ -124,6 +125,24 @@ export function PluginIcon(props: { pluginId: string }) {
 
 export function pluginSummary(plugin: PluginLifecycleProjection, inventory?: PluginInventory): string {
   return plugin.summary ?? pluginLifecycleSummary(plugin, inventory);
+}
+
+export function pluginActivationLabel(plugin: PluginLifecycleProjection, inventory?: PluginInventory): string | undefined {
+  if (plugin.sourceOnly || plugin.installed === false) return undefined;
+  if (plugin.installed === null) return "Status unknown";
+  if (inventory?.activationError != null) return "Activation unknown";
+  return plugin.activated ? "Activated" : "Not activated";
+}
+
+export function PluginActivationBadge(props: {
+  plugin: PluginLifecycleProjection; inventory?: PluginInventory; fallback?: JSX.Element;
+}) {
+  return <Show when={pluginActivationLabel(props.plugin, props.inventory)} fallback={props.fallback}>{(label) =>
+    <Badge class="br-badge plugin-activation-badge" aria-label={`Activation status: ${label()}`}
+      data-tone={label() === "Not activated" ? "warning" : label() === "Activated" ? "success" : undefined}>
+      {label()}
+    </Badge>
+  }</Show>;
 }
 
 export function pluginLifecycleSummary(plugin: PluginLifecycleProjection, inventory?: PluginInventory): string {
@@ -226,6 +245,8 @@ export function InfoIcon() {
 
 export function pluginActivationRepair(code: string): { readonly title: string; readonly nextStep: string } {
   switch (code) {
+    case "activation_runtime_artifact_drift":
+      return { title: "Plugin source changed without a new release version", nextStep: "Ask the plugin publisher for a new release version. Once that release is available from a configured local source, refresh Settings, choose Replace release, then enable and activate it. Retrying the unchanged release cannot activate the changed code." };
     case "manifest_version_mismatch":
     case "manifest_path_mismatch":
       return { title: "Installed release and source differ", nextStep: "Review the configured local release, choose Replace release, then enable and activate it again." };

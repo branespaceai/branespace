@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import fcntl
 import http.client
 import os
 import signal
@@ -936,6 +935,10 @@ def _validate_launch_spec(spec: WebShellLaunchSpec) -> None:
 def _acquire_installed_runtime_lock(home: Path) -> int:
     if os.name != "posix":
         raise WebShellLaunchError("installed Web Shell runtime locking is unsupported.")
+    try:
+        import fcntl
+    except ImportError:
+        raise WebShellLaunchError("installed Web Shell runtime locking is unsupported.") from None
     app_home = ensure_home(home)
     config = app_home / "config"
     flags = os.O_RDWR | os.O_CREAT | os.O_CLOEXEC | os.O_NOFOLLOW

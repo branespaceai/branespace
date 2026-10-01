@@ -10,6 +10,7 @@ from branespace.app.services.relevance.maintenance.contracts import RelevanceRei
 from branespace.app.services.relevance.maintenance.runtime import (
     RelevanceHostProjectionMaintenanceRuntime,
 )
+from branespace.app.services.relevance.query.admission import relevance_lane_is_proved_busy
 from branespace.app.services.relevance.query.authorization import (
     RelevanceAuthorizationCeremony,
     RelevanceAuthorizationCeremonyConflict,
@@ -36,6 +37,7 @@ from branespace.surfaces.http.features.relevance.relevance_federation.contracts 
     RelevanceFederationEndpointPending,
     RelevanceFederationEndpointPermissionNeeded,
     RelevanceFederationEndpointProjection,
+    RelevanceFederationEndpointSourceRefreshPending,
     RelevanceFederationEndpointUnavailable,
     RelevanceMaintenanceAuthorizationListProjection,
     RelevanceMaintenanceAuthorizationRouteProjection,
@@ -54,6 +56,7 @@ class RelevanceFederationQueryService(Protocol):
         focus_turn_id: str | None,
         max_results: int,
         caller_coordinate: str,
+        source_plugin_ids: tuple[str, ...] | None = None,
     ) -> RelevanceCoordinationResult: ...
 
 
@@ -117,6 +120,7 @@ class AppRelevanceFederationEndpoint:
         focus_turn_id: str | None,
         max_results: int,
         caller_coordinate: str,
+        source_plugin_ids: tuple[str, ...] | None = None,
     ) -> RelevanceFederationEndpointProjection:
         service = self._query_service
         if service is None:
@@ -127,11 +131,16 @@ class AppRelevanceFederationEndpoint:
                 focus_turn_id=focus_turn_id,
                 max_results=max_results,
                 caller_coordinate=caller_coordinate,
+                **({} if source_plugin_ids is None else {
+                    "source_plugin_ids": source_plugin_ids,
+                }),
             )
         except Exception:
             raise RelevanceFederationEndpointUnavailable from None
         if type(result) is not RelevanceCoordinationResult:
             raise RelevanceFederationEndpointUnavailable
+        if result.source_refresh_pending:
+            raise RelevanceFederationEndpointSourceRefreshPending
 
         enabled_lanes = tuple(
             lane
@@ -154,7 +163,8 @@ class AppRelevanceFederationEndpoint:
             # Only explicit pre-dispatch deferrals can invite another read.
             # A partial federation, lost response or unavailable route cannot.
             if all(
-                lane.reason_code in {
+                lane.reason_code
+                in {
                     RelevanceLanePreparationState.INDEXING_PENDING.value,
                     RelevanceLanePreparationState.QUERY_BUSY.value,
                 }
@@ -166,12 +176,7 @@ class AppRelevanceFederationEndpoint:
                 for lane in enabled_lanes
             ):
                 raise RelevanceFederationEndpointPending
-            if all(
-                lane.reason_code == RelevanceLanePreparationState.QUERY_BUSY.value
-                and lane.state is RelevanceCoordinationLaneState.PREPARATION_UNAVAILABLE
-                and lane.request is None
-                for lane in enabled_lanes
-            ):
+            if all(relevance_lane_is_proved_busy(result, lane) for lane in enabled_lanes):
                 raise RelevanceFederationEndpointBusy
             if any(
                 lane.reason_code == RelevanceLanePreparationState.INDEXING_NEEDS_ATTENTION.value
